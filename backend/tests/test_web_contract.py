@@ -10,6 +10,7 @@ from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
 from apps.deals import funnels
+from apps.jobs import service as jobs
 from apps.vault import service as vault
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,7 +20,8 @@ BACKEND = ROOT / "backend"
 
 def keys_of(block: str) -> set[str]:
     body = re.search(rf"^  {block}: \{{\n(.*?)^  \}}", STRINGS, re.S | re.M).group(1)
-    return set(re.findall(r"^    (\w+):", body, re.M))
+    # Ключ с точкой стоит в кавычках: "channels.transcribe".
+    return set(re.findall(r'^    "?([\w.]+)"?:', body, re.M))
 
 
 def error_codes_of_the_server() -> set[str]:
@@ -95,6 +97,10 @@ def test_channel_codes_have_labels():
 def test_every_key_of_the_console_has_a_label_and_a_hint():
     assert keys_of("secretNames") == set(vault.NAMES)
     assert keys_of("secretHints") == set(vault.NAMES)
+
+
+def test_every_kind_of_a_background_job_has_a_label():
+    assert keys_of("jobKinds") == set(jobs.HANDLERS)
 
 
 def test_every_reason_of_a_handoff_has_a_text():

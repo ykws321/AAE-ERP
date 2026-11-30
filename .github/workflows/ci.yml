@@ -98,6 +98,23 @@ jobs:
           docker compose exec -T web wget -q -O /dev/null --post-data='{}' \
             http://backend:8000/api/v1/chat/hook 2>&1 | tee /tmp/hook.txt || true
           grep -q "401" /tmp/hook.txt
+      - name: Служба заданий исполняет задание
+        # Сервер ставит задание. Служба worker в своём контейнере закрывает его за 30 секунд.
+        run: |
+          docker compose exec -T backend python manage.py shell <<'PY'
+          import time
+          from apps.jobs import service
+          from apps.jobs.models import Job
+          job = service.enqueue("jobs.prune")
+          for _ in range(30):
+              state = Job.objects.get(pk=job.pk).state
+              if state == "done":
+                  break
+              time.sleep(1)
+          assert state == "done", state
+          assert service.alive(), "служба заданий не отмечается"
+          print("задание закрыто:", state)
+          PY
       - name: Сервер CRM получает расшифровку от службы по закрытой сети
         # Звук пробы: тон без слов. Ответ: пустой текст и длина 1 секунда.
         run: |

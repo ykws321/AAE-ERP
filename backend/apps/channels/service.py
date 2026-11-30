@@ -5,7 +5,7 @@ import io
 import mimetypes
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import segno
@@ -19,6 +19,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.clients import service as clients
 from apps.deals import service as deals
+from apps.jobs import service as jobs
 from config.errors import ApiProblem
 
 from . import gateway, transcribe
@@ -27,6 +28,9 @@ from .models import Channel, Dialog, Member, Message
 User = get_user_model()
 PAGE = 50
 MAX_TEXT = 4000
+# Фоновое задание: расшифровка голосового сразу после его прихода.
+TRANSCRIBE = "channels.transcribe"
+BUSY_PAUSE = 20  # секунд до повтора, когда служба расшифровки занята другим сообщением
 MAX_UPLOAD = 16 * 1024 * 1024
 # Файлы, которые сотрудник отправляет из системы: расширение -> тип. Другие виды система не шлёт.
 UPLOADS = {
@@ -377,7 +381,7 @@ def _store(channel: Channel, event: dict) -> str:
                 _link_client(dialog, channel, name)
             if name and not dialog.title:
                 dialog.title = name
-            Message.objects.create(
+            message = Message.objects.create(
                 dialog=dialog,
                 remote_id=remote_id,
                 direction=Message.Direction.OUT if from_me else Message.Direction.IN,
@@ -396,6 +400,7 @@ def _store(channel: Channel, event: dict) -> str:
     if verdict:
         _drop_file(media.get("media_path", ""))
         return verdict
+    _ask_transcript(message)
     return "stored"
 
 
@@ -442,31 +447,84 @@ def messages(user, dialog_id: int, *, before: int | None = None) -> tuple[Dialog
     return dialog, page[::-1]
 
 
+VOICE_KINDS = (Message.Kind.VOICE, Message.Kind.AUDIO)
+# Отказ службы расшифровки: вид отказа → статус и код ответа API.
+VOICE_PROBLEMS = {
+    "off": (409, "transcriber_off"),
+    "bad": (422, "voice_unreadable"),
+    "long": (422, "voice_too_long"),
+    "empty": (422, "voice_empty"),
+    "busy": (503, "transcriber_busy"),
+    "down": (502, "transcriber_down"),
+}
+
+
+def _write_transcript(message: Message, path: Path, *, actor=None, request=None) -> Message:
+    """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError."""
+    text, seconds = transcribe.to_text(path.read_bytes())
+    if not text:
+        raise transcribe.TranscribeError("empty")
+    message.transcript = text[:MAX_TEXT]
+    message.save(update_fields=["transcript"])
+    # Журнал хранит длину звука. Текст расшифровки в журнал не идёт.
+    record("chat.voice_transcribed", actor=actor, request=request, obj=message.dialog,
+           data={"message": message.pk, "seconds": seconds, "auto": actor is None})  # fmt: skip
+    return message
+
+
 def transcribe_message(user, message_id: int, *, request=None) -> Message:
-    """Текст голосового сообщения. Готовый текст система не считает второй раз."""
+    """Текст голосового сообщения по кнопке. Готовый текст система не считает второй раз."""
     path, message = media_file(user, message_id)
-    if message.kind not in (Message.Kind.VOICE, Message.Kind.AUDIO):
+    if message.kind not in VOICE_KINDS:
         raise ApiProblem(422, "not_voice")
     if message.transcript:
         return message
     try:
-        text, seconds = transcribe.to_text(path.read_bytes())
+        return _write_transcript(message, path, actor=user, request=request)
     except transcribe.TranscribeError as problem:
-        codes = {
-            "off": (409, "transcriber_off"),
-            "bad": (422, "voice_unreadable"),
-            "long": (422, "voice_too_long"),
-            "busy": (503, "transcriber_busy"),
-        }
-        raise ApiProblem(*codes.get(problem.kind, (502, "transcriber_down"))) from None
-    if not text:
-        raise ApiProblem(422, "voice_empty")
-    message.transcript = text[:MAX_TEXT]
-    message.save(update_fields=["transcript"])
-    # Журнал хранит длину звука. Текст расшифровки в журнал не идёт.
-    record("chat.voice_transcribed", actor=user, request=request, obj=message.dialog,
-           data={"message": message.pk, "seconds": seconds})  # fmt: skip
-    return message
+        raise ApiProblem(*VOICE_PROBLEMS.get(problem.kind, VOICE_PROBLEMS["down"])) from None
+
+
+def _transcript_key(message_id: int) -> str:
+    return f"transcribe:{message_id}"
+
+
+def _ask_transcript(message: Message) -> None:
+    """Ставит голосовое в очередь расшифровки. Служба выключена — заданий нет."""
+    if message.kind in VOICE_KINDS and message.media_path and transcribe.is_on():
+        jobs.enqueue(TRANSCRIBE, {"message": message.pk}, key=_transcript_key(message.pk))
+
+
+def transcribing(messages: list[Message]) -> set[int]:
+    """Номера сообщений, расшифровка которых стоит в очереди или идёт.
+
+    Служба заданий не работает: список пуст, экран оставляет кнопку «Расшифровать».
+    """
+    if not jobs.alive():
+        return set()
+    keys = {_transcript_key(row.pk): row.pk for row in messages}
+    return {keys[key] for key in jobs.alive_keys(list(keys))}
+
+
+@jobs.handler(TRANSCRIBE, attempts=3)
+def _transcribe_job(payload: dict) -> None:
+    """Расшифровка голосового в фоне. Занятая служба: повтор позже. Плохой звук: без повтора."""
+    message = Message.objects.select_related("dialog").filter(pk=payload.get("message")).first()
+    # Сообщение стёрто (личный диалог) или текст уже есть (сотрудник нажал кнопку): работы нет.
+    if message is None or message.transcript or not message.media_path:
+        return
+    path = Path(settings.MEDIA_ROOT) / message.media_path
+    if not path.is_file():
+        raise jobs.Failed("no_file")
+    try:
+        _write_transcript(message, path)
+    except transcribe.TranscribeError as problem:
+        if problem.kind == "busy":
+            raise jobs.Later(timezone.now() + timedelta(seconds=BUSY_PAUSE)) from None
+        code = VOICE_PROBLEMS[problem.kind][1]
+        if problem.kind == "down":
+            raise jobs.Retry(code) from None  # служба не отвечает: повтор с паузой
+        raise jobs.Failed(code) from None
 
 
 def history(dialog: Dialog, limit: int = 20) -> list[Message]:

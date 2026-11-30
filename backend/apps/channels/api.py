@@ -105,6 +105,7 @@ class MessageOut(Schema):
     media: MediaOut | None
     media_error: bool
     transcript: str
+    transcribing: bool
 
 
 class FeedOut(Schema):
@@ -173,7 +174,7 @@ def _dialog(dialog) -> dict:
     }
 
 
-def _message(message) -> dict:
+def _message(message, busy=()) -> dict:
     media = None
     if message.media_path:
         media = {
@@ -194,6 +195,7 @@ def _message(message) -> dict:
         "media": media,
         "media_error": message.media_error,
         "transcript": message.transcript,
+        "transcribing": message.pk in busy,
     }
 
 
@@ -278,11 +280,12 @@ def dialogs(request, filters: Query[DialogFilter]):
 @require_action("chat.work")
 def feed(request, dialog_id: int, before: int | None = None):
     dialog, rows = service.messages(request.user, dialog_id, before=before)
+    busy = service.transcribing(rows)
     return {
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
         "can_transcribe": service.transcribe.is_on(),
-        "items": [_message(row) for row in rows],
+        "items": [_message(row, busy) for row in rows],
     }
 
 

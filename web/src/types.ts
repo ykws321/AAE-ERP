@@ -226,6 +226,7 @@ export type ChatMessage = {
   media: { url: string; mime: string; name: string; size: number } | null;
   media_error: boolean;
   transcript: string;
+  transcribing: boolean;
 };
 
 export type ChatFeed = {
@@ -262,3 +263,12 @@ export type AgentDraft = {
   message_id: number;
   created_at: string;
 };
+
+export interface JobsState {
+  worker_alive: boolean;
+  worker_seen_at: string | null;
+  queued: number;
+  running: number;
+  failed_day: number;
+  last_failed: { kind: string; error: string; finished_at: string }[];
+}

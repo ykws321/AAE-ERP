@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "apps.channels",
     "apps.vault",
     "apps.agent",
+    "apps.jobs",
 ]
 
 MIDDLEWARE = [

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
@@ -17,6 +18,8 @@ from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client, Contact
 from apps.deals import service as deals
 from apps.deals.models import Deal, Task
+from apps.jobs import service as jobs
+from apps.jobs.models import Job
 from config.errors import ApiProblem
 
 from .conftest import do_login, post_json
@@ -814,9 +817,9 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     done = post_json(client, url)
     assert done.status_code == 200 and calls == [b"voice-bytes"]
     assert done.json()["transcript"] == "Здравствуйте, нужна глазурь"
-    assert AuditLog.objects.get(action="chat.voice_transcribed").data == {
-        "message": first.pk, "seconds": 7.5,
-    }  # fmt: skip
+    log = AuditLog.objects.get(action="chat.voice_transcribed")
+    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": False}
+    assert log.actor_id == staff["m1"].pk
     post_json(client, url)  # текст уже есть: второго запроса к службе нет
     assert calls == [b"voice-bytes"]
 
@@ -845,6 +848,132 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     }
     text = Message.objects.get(remote_id="IN-3")
     assert post_json(client, f"{CHAT}/messages/{text.pk}/transcribe").status_code == 404
+
+
+def voice_in(client, channel, remote_id, **options):
+    voice = media_message("audioMessage", mimetype="audio/ogg", ptt=True, caption="")
+    hook(client, upsert(channel.code, remote_id, message=voice, **options))
+    return Message.objects.get(remote_id=remote_id)
+
+
+def test_incoming_voice_goes_to_the_transcription_queue(client, staff, gw, settings, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    gw.media = (b"voice-bytes", "audio/ogg", "")
+    quiet = voice_in(client, channel, "IN-0")  # служба выключена: заданий нет
+    assert Job.objects.count() == 0 and service.transcribing([quiet]) == set()
+
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
+    first = voice_in(client, channel, "IN-1")
+    mine = voice_in(client, channel, "OUT-1", from_me=True)  # голосовое сотрудника с телефона
+    hook(client, upsert(channel.code, "IN-2", message=media_message()))
+    hook(client, upsert(channel.code, "IN-3"))
+    hook(client, upsert(channel.code, "IN-1", message=media_message("audioMessage")))  # повтор
+    gw.fail = {"download"}  # шлюз не отдал звук: расшифровывать нечего
+    lost = voice_in(client, channel, "IN-4")
+    gw.fail = set()
+    assert lost.media_error and lost.media_path == ""
+    jobs_ = list(Job.objects.order_by("pk"))
+    assert [(job.kind, job.payload, job.key, job.lane) for job in jobs_] == [
+        ("channels.transcribe", {"message": first.pk}, f"transcribe:{first.pk}", ""),
+        ("channels.transcribe", {"message": mine.pk}, f"transcribe:{mine.pk}", ""),
+    ]
+    login(client, staff["m1"])
+    items = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
+    assert not any(row["transcribing"] for row in items)  # служба заданий не работает: кнопка
+    jobs.beat()
+    items = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
+    assert {row["id"] for row in items if row["transcribing"]} == {first.pk, mine.pk}
+
+    calls = []
+
+    def fake(data):
+        calls.append(data)
+        return "Здравствуйте, нужна глазурь", 7.5
+
+    monkeypatch.setattr(service.transcribe, "to_text", fake)
+    assert jobs.work_once() is True
+    assert Message.objects.get(pk=first.pk).transcript == "Здравствуйте, нужна глазурь"
+    log = AuditLog.objects.get(action="chat.voice_transcribed")
+    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": True} and log.actor is None
+    assert Job.objects.get(pk=jobs_[0].pk).state == Job.State.DONE
+    items = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
+    assert {row["id"] for row in items if row["transcribing"]} == {mine.pk}
+
+    # Сотрудник нажал кнопку раньше очереди: задание не зовёт службу второй раз.
+    Message.objects.filter(pk=mine.pk).update(transcript="готовый текст")
+    assert jobs.work_once() is True and calls == [b"voice-bytes"]
+    assert Job.objects.get(pk=jobs_[1].pk).state == Job.State.DONE
+
+
+def test_transcription_job_handles_each_refusal(client, staff, gw, settings, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    gw.media = (b"voice-bytes", "audio/ogg", "")
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
+
+    def refuse(kind):
+        def broken(data):
+            raise service.transcribe.TranscribeError(kind)
+
+        monkeypatch.setattr(service.transcribe, "to_text", broken)
+
+    def run(remote_id):
+        message = voice_in(client, channel, remote_id)
+        before = timezone.now()
+        assert jobs.work_once() is True
+        return message, Job.objects.get(key=f"transcribe:{message.pk}"), before
+
+    refuse("busy")
+    _, job, before = run("IN-1")  # служба занята: перенос без попытки
+    pause = (job.run_at - before).total_seconds()
+    assert (job.state, job.attempts, job.waits) == (Job.State.QUEUED, 0, 1)
+    assert service.BUSY_PAUSE <= pause <= service.BUSY_PAUSE + 5
+    Job.objects.all().delete()
+
+    refuse("down")
+    _, job, _ = run("IN-2")  # служба не отвечает: повтор с паузой
+    assert (job.state, job.attempts, job.error) == (Job.State.QUEUED, 1, "transcriber_down")
+    Job.objects.all().delete()
+
+    codes = {"bad": "voice_unreadable", "long": "voice_too_long", "off": "transcriber_off"}
+    for index, (kind, code) in enumerate(codes.items()):
+        refuse(kind)
+        _, job, _ = run(f"IN-bad-{index}")  # повтор не поможет: задание закрыто с кодом
+        assert (job.state, job.attempts, job.error) == (Job.State.FAILED, 1, code), kind
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data: ("", 2.0))
+    message, job, _ = run("IN-empty")
+    assert (job.state, job.error) == (Job.State.FAILED, "voice_empty")
+    assert Message.objects.get(pk=message.pk).transcript == ""
+    assert not AuditLog.objects.filter(action="chat.voice_transcribed").exists()
+
+    calls = []
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data: calls.append(1) or ("т", 1.0))
+    gw.media = (b"other-voice", "audio/ogg", "")
+    message = voice_in(client, channel, "IN-gone")
+    (Path(settings.MEDIA_ROOT) / message.media_path).unlink()
+    jobs.work_once()
+    job = Job.objects.get(key=f"transcribe:{message.pk}")
+    assert (job.state, job.error) == (Job.State.FAILED, "no_file") and calls == []
+
+    message = voice_in(client, channel, "IN-erased", jid="77015556677@s.whatsapp.net")
+    login(client, staff["m1"])
+    post_json(client, f"{CHAT}/dialogs/{message.dialog_id}/personal", {"personal": True})
+    assert not Message.objects.filter(pk=message.pk).exists()
+    assert jobs.work_once() is True and calls == []  # сообщение стёрто: работы нет
+    assert Job.objects.get(key=f"transcribe:{message.pk}").state == Job.State.DONE
+
+
+def test_worker_process_knows_the_handlers():
+    """Служба worker не читает маршруты API. Обработчики загружает запуск Django."""
+    import subprocess
+    import sys
+
+    code = "from apps.jobs import service; print(sorted(service.HANDLERS))"
+    run = subprocess.run(  # noqa: S603
+        [sys.executable, "manage.py", "shell", "-c", code],
+        capture_output=True, text=True, timeout=60, cwd=Path(__file__).resolve().parents[1],
+    )  # fmt: skip
+    assert run.returncode == 0, run.stderr[-300:]
+    assert "'channels.transcribe'" in run.stdout and "'jobs.prune'" in run.stdout
 
 
 def test_transcriber_request(monkeypatch, settings):

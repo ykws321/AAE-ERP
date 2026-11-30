@@ -1,4 +1,4 @@
-# Вся система в 3 контейнерах. Запуск: docker compose up -d --build
+# Вся система в 4 контейнерах. Запуск: docker compose up -d --build
 # Шлюз WhatsApp (2 контейнера) и расшифровку голосовых (1 контейнер) включает строка
 # COMPOSE_PROFILES в файле .env.
 # Значения берутся из файла .env (образец: .env.example).
@@ -26,7 +26,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    environment:
+    environment: &backend-env
       APP_ENV: ${APP_ENV:-prod}
       SECRET_KEY: ${SECRET_KEY:?Задайте SECRET_KEY в файле .env}
       # Имя backend: шлюз WhatsApp шлёт события на адрес http://backend:8000 внутри сети Docker.
@@ -58,6 +58,28 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+      start_period: 30s
+
+  # Служба фоновых заданий: тот же образ, что и сервер. Она расшифровывает голосовые
+  # и ведёт очередь отправки (D-044). Настройки и том вложений общие с сервером.
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "manage.py", "runjobs"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment: *backend-env
+    volumes:
+      - media_data:/srv/media
+    networks:
+      - default
+      - voice
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "runjobs", "--check"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
       start_period: 30s
 
   web:
