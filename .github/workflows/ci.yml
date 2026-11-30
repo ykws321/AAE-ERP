@@ -89,6 +89,12 @@ jobs:
         run: curl --fail --silent http://localhost/ | grep -q '<div id="root">'
       - name: Консоль получает статические файлы
         run: curl --fail --silent --output /dev/null http://localhost/admin/login/
+      - name: Вебхук шлюза доходит до сервера по имени контейнера
+        # Ответ 401: маршрут найден, ключа нет. Ответ 400: сервер не знает адрес backend.
+        run: |
+          docker compose exec -T web wget -q -O /dev/null --post-data='{}' \
+            http://backend:8000/api/v1/chat/hook 2>&1 | tee /tmp/hook.txt || true
+          grep -q "401" /tmp/hook.txt
       - name: Журнал при ошибке
         if: failure()
         run: docker compose logs --no-color
