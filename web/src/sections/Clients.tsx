@@ -62,7 +62,7 @@ export default function Clients({ me }: { me: Me }) {
       <div className="section-head">
         <h1>{t.menu.clients}</h1>
         <span className="head-actions">
-          {canMerge && questions > 0 && (
+          {canMerge && (
             <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
               <CopyCheck aria-hidden="true" />
               {t.pairs.button(questions)}

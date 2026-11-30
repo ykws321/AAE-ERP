@@ -6,6 +6,7 @@ from io import StringIO
 
 import pytest
 from django.core.management import call_command
+from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
@@ -184,6 +185,29 @@ def test_finish_builds_products_and_prices(client, key):
     assert run.finished_at is not None and run.token.name == "office-pc"
     log = AuditLog.objects.get(action="onec.sync_finished")
     assert (log.data["connector"], log.data["products"]) == ("office-pc", 4)
+
+
+def test_rebuild_command_builds_tables_from_the_raw_layer_without_1c(client, key):
+    load(client, key)
+    # След обновления версии: таблица хранит расчёт старого кода.
+    Product.objects.filter(onec_ref="p-1").update(name="старый расчёт", pack_size=None)
+    out = StringIO()
+    call_command("rebuild_tables", stdout=out)
+    glaze = Product.objects.get(onec_ref="p-1")
+    assert (glaze.name, glaze.pack_size) == ("Глазурь белая (25кг)", Decimal("25"))
+    assert "Товаров: 4." in out.getvalue()
+    assert AuditLog.objects.get(action="onec.tables_rebuilt").data["products_changed"] == 1
+
+
+def test_rebuild_command_changes_nothing_when_the_raw_layer_is_empty(db):
+    Product.objects.create(
+        onec_ref="x", code="1", name="Товар", name_key="товар", synced_at=timezone.now()
+    )
+    out = StringIO()
+    call_command("rebuild_tables", stdout=out)
+    assert Product.objects.get(onec_ref="x").is_active is True
+    assert "Сырой слой пуст" in out.getvalue()
+    assert not AuditLog.objects.filter(action="onec.tables_rebuilt").exists()
 
 
 def test_second_run_changes_nothing_and_third_run_follows_1c(client, key):

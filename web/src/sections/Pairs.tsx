@@ -86,7 +86,7 @@ export default function Pairs({ onClose }: { onClose: (changed: boolean) => void
 
   return (
     <Modal title={t.pairs.title} wide sticky onClose={() => onClose(merged)}>
-      <p className="muted hint">{t.pairs.hint}</p>
+      {left > 0 && <p className="muted hint">{t.pairs.hint}</p>}
       <div className="pairs-bar">
         <span className="num">{list.data ? t.pairs.left(left) : t.loading}</span>
         <button className="link" type="button" disabled={busy} onClick={scan}>

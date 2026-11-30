@@ -9,7 +9,7 @@ import json
 import secrets
 from collections.abc import Iterator
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.audit.service import record
@@ -18,6 +18,7 @@ from config.errors import ApiProblem
 from .models import ConnectorToken, RawRecord, SyncRun
 
 MAX_RECORDS = 500  # столько записей принимает 1 запрос
+BUILD_LOCK = 7303  # номер замка базы на время сборки таблиц из сырого слоя
 # Сущности 1С, которые система принимает. Новая сущность = новая строка и решение.
 ENTITIES = {
     "Catalog_КлассификаторЕдиницИзмерения",
@@ -108,6 +109,7 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, reque
     if any(entity not in ENTITIES for entity in complete):
         raise ApiProblem(422, "unknown_entity")
     with transaction.atomic():
+        _lock_build()
         sync, _ = SyncRun.objects.select_for_update().get_or_create(
             run=run, defaults={"token": token}
         )
@@ -126,6 +128,27 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, reque
         sync.save()
     record("onec.sync_finished", request=request, obj=sync, data={"connector": token.name, **stats})
     return stats
+
+
+def rebuild_tables(apply) -> dict | None:
+    """Строит таблицы системы из сырого слоя заново. 1С функция не читает.
+
+    Запуск: при старте сервера. После обновления версии новый код строит таблицы
+    из старых записей. Пустой сырой слой: функция ничего не меняет и отдаёт None.
+    """
+    with transaction.atomic():
+        _lock_build()
+        if not RawRecord.objects.filter(gone=False).exists():
+            return None
+        stats = apply(payloads)
+    record("onec.tables_rebuilt", data=stats)
+    return stats
+
+
+def _lock_build():
+    """Замок: 2 сборки таблиц не идут в 1 время."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [BUILD_LOCK])
 
 
 def payloads(entity: str) -> Iterator[dict]:
