@@ -10,7 +10,8 @@ from .conftest import do_login
 
 URL = "/api/v1/audit"
 # Маршруты без раздела. Каждый новый пункт списка — решение в governance/decisions.csv.
-OPEN_ROUTES = {"/health", "/me"}
+# Профиль доступен каждой роли: свой пароль и своя почта (D-030).
+OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email"}
 # Маршруты коннектора 1С: вход по ключу коннектора, а не по сессии человека (D-025).
 MACHINE_ROUTES = {"/onec/ingest", "/onec/finish"}
 

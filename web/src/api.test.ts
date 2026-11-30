@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchMe, getJson, login, logout, postJson, upload } from "./api";
+import { ApiError, fetchMe, fetchSetup, getJson, login, logout, postJson, setup, upload } from "./api";
 import { errorText, t } from "./strings";
 
 const me = { email: "a@b.kz", first_name: "", last_name: "", role: "manager", menu: ["my_day"], actions: [] };
@@ -173,5 +173,25 @@ describe("postJson and upload", () => {
     const file = new File(["x"], "clients.xls");
     await expect(upload("/api/v1/clients/imports", file)).rejects.toBeInstanceOf(ApiError);
     expect(errorText("xls_not_supported")).toBe(t.errors.xls_not_supported);
+  });
+});
+
+describe("first run", () => {
+  it("reads whether the first-run screen is needed", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { needed: true, code: false }));
+    expect(await fetchSetup()).toEqual({ needed: true, code: false });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/auth/setup-state");
+  });
+
+  it("creates the owner with the CSRF token and gives the server error code", async () => {
+    document.cookie = "csrftoken=abc";
+    fetchMock.mockResolvedValueOnce(json(200, me));
+    expect(await setup("a@b.kz", "Long-Password-1", "")).toEqual(me);
+    const init = fetchMock.mock.calls[0][1];
+    expect(tokenOf(init)).toBe("abc");
+    expect(JSON.parse(String(init?.body))).toEqual({ email: "a@b.kz", password: "Long-Password-1", code: "" });
+    fetchMock.mockResolvedValueOnce(json(422, { error: "weak_password" }));
+    await expect(setup("a@b.kz", "short", "")).rejects.toMatchObject({ code: "weak_password" });
+    expect(errorText("weak_password")).toBe(t.errors.weak_password);
   });
 });

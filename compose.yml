@@ -30,6 +30,7 @@ services:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Задайте ALLOWED_HOSTS в файле .env}
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
+      SETUP_CODE: ${SETUP_CODE:-}
       DB_NAME: ${DB_NAME:-aae_crm}
       DB_USER: ${DB_USER:-aae}
       DB_PASSWORD: ${DB_PASSWORD}

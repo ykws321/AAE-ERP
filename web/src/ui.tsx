@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { X } from "lucide-react";
+import { Eye, EyeOff, X } from "lucide-react";
 import { t } from "./strings";
 
 // Окно поверх экрана. Материал — стекло: окно плавает над рабочей областью.
@@ -66,5 +66,56 @@ export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => voi
         </button>
       )}
     </p>
+  );
+}
+
+// Поле пароля с кнопкой «показать». Человек видит, что он ввёл.
+export function PasswordField(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: "current-password" | "new-password";
+}) {
+  const [shown, setShown] = useState(false);
+  const Icon = shown ? EyeOff : Eye;
+  const hint = shown ? t.hidePassword : t.showPassword;
+  return (
+    <label className="field">
+      {props.label}
+      <span className="password">
+        <input
+          type={shown ? "text" : "password"}
+          autoComplete={props.autoComplete}
+          required
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+        <button className="icon-button" type="button" aria-label={hint} title={hint} onClick={() => setShown(!shown)}>
+          <Icon aria-hidden="true" />
+        </button>
+      </span>
+    </label>
+  );
+}
+
+export function TextField(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: "text" | "email";
+  autoComplete?: string;
+  required?: boolean;
+}) {
+  return (
+    <label className="field">
+      {props.label}
+      <input
+        type={props.type ?? "text"}
+        autoComplete={props.autoComplete ?? "off"}
+        required={props.required}
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </label>
   );
 }

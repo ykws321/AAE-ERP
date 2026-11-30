@@ -111,3 +111,15 @@ export async function login(email: string, password: string): Promise<Me> {
 export async function logout(): Promise<void> {
   await post("/api/auth/logout");
 }
+
+export type SetupState = { needed: boolean; code: boolean };
+
+// Нужен ли экран первого запуска: в системе ещё нет пользователей.
+export async function fetchSetup(): Promise<SetupState> {
+  const response = await send("/api/auth/setup-state", { method: "GET" });
+  return (await response.json()) as SetupState;
+}
+
+export async function setup(email: string, password: string, code: string): Promise<Me> {
+  return postJson<Me>("/api/auth/setup", { email, password, code });
+}

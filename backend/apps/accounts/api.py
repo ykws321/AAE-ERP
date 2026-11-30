@@ -1,0 +1,107 @@
+"""Маршруты профиля (каждая роль) и раздела «Доступы»."""
+
+from datetime import datetime
+
+from django.contrib.auth import update_session_auth_hash
+from ninja import Router, Schema
+from pydantic import Field
+
+from . import service
+from .permissions import require_section
+
+account = Router(tags=["account"])
+users = Router(tags=["access"])
+
+
+class PasswordIn(Schema):
+    current: str = Field(max_length=200)
+    new: str = Field(max_length=200)
+
+
+class EmailIn(Schema):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+
+
+class UserOut(Schema):
+    id: int
+    email: str
+    first_name: str
+    last_name: str
+    role: str
+    is_active: bool
+    last_login: datetime | None
+
+
+class UsersOut(Schema):
+    roles: list[str]
+    me: int
+    items: list[UserOut]
+
+
+class UserIn(Schema):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+    role: str
+    first_name: str = Field("", max_length=150)
+    last_name: str = Field("", max_length=150)
+
+
+class UserChange(Schema):
+    role: str | None = None
+    is_active: bool | None = None
+    first_name: str | None = Field(None, max_length=150)
+    last_name: str | None = Field(None, max_length=150)
+
+
+class NewPasswordIn(Schema):
+    password: str = Field(max_length=200)
+
+
+@account.post("/password")
+def change_password(request, body: PasswordIn):
+    """Человек меняет свой пароль. Нужен текущий пароль."""
+    service.change_own_password(request.user, current=body.current, new=body.new, request=request)
+    # Сессия этого окна остаётся. Сессии на других устройствах закрываются.
+    update_session_auth_hash(request, request.user)
+    return {"ok": True}
+
+
+@account.post("/email")
+def change_email(request, body: EmailIn):
+    """Человек меняет свою почту. Нужен текущий пароль."""
+    service.change_own_email(
+        request.user, email=body.email, password=body.password, request=request
+    )
+    return {"email": request.user.email}
+
+
+@users.get("", response=UsersOut)
+@require_section("access")
+def list_users(request):
+    return {
+        "roles": service.roles_for(request.user),
+        "me": request.user.id,
+        "items": service.list_users(),
+    }
+
+
+@users.post("", response=UserOut)
+@require_section("access")
+def create_user(request, body: UserIn):
+    return service.create_user(request.user, request=request, **body.dict())
+
+
+@users.post("/{user_id}", response=UserOut)
+@require_section("access")
+def update_user(request, user_id: int, body: UserChange):
+    return service.update_user(
+        request.user, user_id, changes=body.dict(exclude_unset=True), request=request
+    )
+
+
+@users.post("/{user_id}/password")
+@require_section("access")
+def reset_password(request, user_id: int, body: NewPasswordIn):
+    service.reset_password(request.user, user_id, password=body.password, request=request)
+    return {"ok": True}

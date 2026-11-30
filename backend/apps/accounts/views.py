@@ -13,7 +13,9 @@ from django.views.decorators.http import require_GET, require_POST
 from apps.audit import service as audit
 from apps.audit.models import AuditLog
 from config.api import me_payload
+from config.errors import ApiProblem
 
+from . import service
 from .models import Role, normalize_email
 
 
@@ -86,3 +88,32 @@ def logout_view(request):
         audit.record("auth.logout", actor=request.user, request=request)
         logout(request)
     return JsonResponse({"ok": True})
+
+
+@require_GET
+@ensure_csrf_cookie
+def setup_state(request):
+    """Нужен ли экран первого запуска. Адрес открыт: пользователей ещё нет."""
+    return JsonResponse(service.setup_state())
+
+
+@require_POST
+@csrf_protect
+def setup_view(request):
+    """Первый запуск: создаёт владельца платформы и входит под ним."""
+    try:
+        payload = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    email, password, code = payload.get("email"), payload.get("password"), payload.get("code", "")
+    if not all(isinstance(value, str) for value in (email, password, code)) or not password:
+        return JsonResponse({"error": "bad_request"}, status=400)
+    try:
+        user = service.setup(email=email, password=password[:200], code=code[:200], request=request)
+    except ApiProblem as problem:
+        return JsonResponse({"error": problem.code}, status=problem.status)
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    audit.record("auth.login", actor=user, request=request)
+    return JsonResponse(me_payload(user))

@@ -60,10 +60,83 @@
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-/* Правило «.page p» из App.css сильнее 1 класса: абзацам разделов нужен селектор с тегом. */
-.page p.muted {
+/* Правило «.page p» из App.css сильнее 1 класса. Селектор «p.класс» равен ему по силе и стоит позже.
+   Окно профиля лежит вне .page, поэтому селектор не содержит .page. */
+p.muted {
   max-width: none;
   margin: 0 0 12px;
+}
+
+/* Поля форм: первый запуск, профиль, «Доступы» */
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.field input,
+.field select {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.field input:focus-visible,
+.field select:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.field select:disabled {
+  opacity: 0.6;
+}
+.password {
+  position: relative;
+  display: block;
+}
+.password input {
+  padding-right: 50px;
+}
+.password .icon-button {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+}
+.form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.form h3 {
+  margin: 4px 0 0;
+  font-size: var(--t-l);
+}
+.form .actions {
+  padding-top: 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+p.form-hint {
+  max-width: none;
+  margin: 0;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+p.ok-line {
+  margin: 0;
+  font-weight: 600;
+  color: var(--accent);
+}
+.rows.people .rows-head,
+.rows.people .row {
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* Панель поиска и фильтров */
@@ -291,7 +364,7 @@
 }
 
 /* Карточка клиента */
-.page p.card-line {
+p.card-line {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -351,7 +424,7 @@
   margin: 2px 0 0;
   overflow-wrap: anywhere;
 }
-.page p.note {
+p.note {
   max-width: none;
   margin: 0;
   color: var(--ink);
@@ -542,6 +615,24 @@
   .rows.clients .cell-date,
   .rows.clients .cell-manager {
     display: none;
+  }
+  .rows.people .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rows.people .cell-status {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .rows.people .cell-role,
+  .rows.people .cell-date {
+    font-size: var(--t-s);
+    color: var(--ink-2);
+  }
+  .rows.people .cell-date {
+    text-align: right;
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
   }
   .rows.products .row {
     grid-template-columns: repeat(3, auto) minmax(0, 1fr);
