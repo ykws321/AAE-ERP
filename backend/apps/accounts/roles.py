@@ -1,0 +1,41 @@
+"""Разделы меню для каждой роли.
+
+Версия 0. Список нужно сверить с вкладкой «Роли и экраны» перед срезом 7.
+Сервер отдаёт только ключи разделов. Подписи хранит веб-приложение.
+"""
+
+from .models import Role
+
+ALL_SECTIONS = [
+    "my_day",
+    "clients",
+    "orders",
+    "chat",
+    "products",
+    "campaigns",
+    "reports",
+    "stock",
+    "documents",
+    "catalog_queue",
+    "console",
+    "audit",
+    "access",
+]
+
+MENU: dict[str, list[str]] = {
+    Role.MANAGER: ["my_day", "clients", "orders", "chat", "products"],
+    Role.TEAM_LEAD: ["my_day", "clients", "orders", "chat", "products", "reports"],
+    Role.SALES_HEAD: ["my_day", "clients", "orders", "chat", "products", "campaigns", "reports"],
+    Role.DIRECTOR: ["reports", "clients", "orders", "access"],
+    Role.MARKETER: ["campaigns", "clients", "reports"],
+    Role.TECHNOLOGIST: ["products", "documents", "chat"],
+    Role.ACCOUNTANT: ["orders", "documents", "reports"],
+    Role.STOREKEEPER: ["stock", "orders"],
+    Role.CATALOG_KEEPER: ["products", "catalog_queue", "documents"],
+    Role.PLATFORM_OWNER: list(ALL_SECTIONS),
+    Role.AGENT: [],
+}
+
+
+def menu_for(role: str) -> list[str]:
+    return list(MENU.get(role, []))

@@ -1,0 +1,25 @@
+"""Права на разделы. Каждый маршрут API называет раздел, к которому он относится."""
+
+from functools import wraps
+
+from config.errors import ApiProblem
+
+from .roles import ALL_SECTIONS, menu_for
+
+
+def require_section(section: str):
+    """Пускает только роль, у которой есть этот раздел. Иначе ответ 403 forbidden."""
+    if section not in ALL_SECTIONS:
+        raise ValueError(f"Unknown section: {section}")
+
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            if section not in menu_for(request.user.role):
+                raise ApiProblem(403, "forbidden")
+            return view(request, *args, **kwargs)
+
+        wrapper.section = section
+        return wrapper
+
+    return decorator

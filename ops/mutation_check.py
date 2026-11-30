@@ -1,0 +1,73 @@
+"""Мутационная проверка защитных условий сервера.
+
+Скрипт по очереди портит 1 условие в коде и запускает тесты.
+Тесты должны упасть на каждой порче. Порча, которую тесты не заметили, — дыра в тестах.
+
+Запуск из корня репозитория: python ops/mutation_check.py
+Нужны uv и PostgreSQL, как для обычных тестов. Время: около 1 минуты.
+Новое защитное условие в коде = новая строка в списке MUTATIONS.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parent.parent / "backend"
+
+# (файл, текст в коде, чем заменить)
+MUTATIONS = [
+    ("config/api.py", "    except DatabaseError:", "    except ZeroDivisionError:"),
+    ("apps/accounts/views.py", "    if user.role == Role.AGENT:", "    if False:"),
+    ("apps/accounts/views.py", ">= settings.LOGIN_FAILURE_LIMIT", "> settings.LOGIN_FAILURE_LIMIT"),
+    ("apps/accounts/views.py", "    if last_success:\n        since = last_success\n", ""),
+    ("apps/accounts/views.py", "created_at__gt=since\n", "created_at__gt=since - timedelta(days=1)\n"),
+    (
+        "apps/accounts/views.py",
+        "failures.filter(ip__isnull=True) if ip is None else failures.filter(ip=ip)",
+        "failures",
+    ),
+    ("apps/accounts/views.py", "data__email=email, ", ""),
+    ("apps/accounts/permissions.py", "if section not in menu_for(request.user.role):", "if False:"),
+    ("apps/accounts/permissions.py", "        wrapper.section = section\n", ""),
+    ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
+    ("apps/audit/api.py", "rows.filter(id__lt=before)", "rows"),
+    ("apps/audit/admin.py", "return False", "return True"),
+    ("config/settings.py", "DEBUG = APP_ENV == \"dev\"", "DEBUG = True"),
+]
+
+
+def run_tests() -> bool:
+    result = subprocess.run(
+        ["uv", "run", "pytest", "-q", "-x", "-p", "no:cacheprovider"],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def main() -> int:
+    if not run_tests():
+        print("STOP: tests fail before any mutation. Fix the tests first.")
+        return 2
+    bad = 0
+    for path, old, new in MUTATIONS:
+        target = BACKEND / path
+        source = target.read_text(encoding="utf-8")
+        if old not in source:
+            print(f"STALE     {path}: text not found: {old[:50]!r}")
+            bad += 1
+            continue
+        target.write_text(source.replace(old, new), encoding="utf-8")
+        try:
+            survived = run_tests()
+        finally:
+            target.write_text(source, encoding="utf-8")
+        print(f"{'SURVIVED' if survived else 'killed  '}  {path}: {old[:50]!r}")
+        bad += 1 if survived else 0
+    print(f"Mutations: {len(MUTATIONS)}. Problems: {bad}.")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

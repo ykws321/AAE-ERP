@@ -1,0 +1,37 @@
+"""Запись в журнал действий. Каждый модуль пишет в журнал только через record()."""
+
+import ipaddress
+
+from django.conf import settings
+
+from .models import AuditLog
+
+
+def client_ip(request) -> str | None:
+    """Адрес клиента. Заголовку X-Forwarded-For система верит только за Caddy."""
+    if request is None:
+        return None
+    raw = request.META.get("REMOTE_ADDR", "")
+    if settings.TRUST_PROXY_HEADERS:
+        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        if forwarded:
+            raw = forwarded.split(",")[0]
+    try:
+        return str(ipaddress.ip_address(raw.strip()))
+    except ValueError:
+        return None
+
+
+def record(action: str, *, actor=None, request=None, obj=None, data: dict | None = None):
+    """Добавляет 1 запись. Не передавайте в data пароли, ключи и токены."""
+    if actor is not None and not getattr(actor, "is_authenticated", False):
+        actor = None
+    return AuditLog.objects.create(
+        action=action,
+        actor=actor,
+        actor_email=getattr(actor, "email", "") or "",
+        object_type=obj._meta.label_lower if obj is not None else "",
+        object_id=str(obj.pk) if obj is not None else "",
+        data=data or {},
+        ip=client_ip(request),
+    )

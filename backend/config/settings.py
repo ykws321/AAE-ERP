@@ -1,0 +1,175 @@
+"""Настройки системы.
+
+Все значения, которые зависят от среды, приходят из переменных среды (файл .env).
+"""
+
+import os
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default)
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in env(name, default).split(",") if item.strip()]
+
+
+def env_bool(name: str, default: bool) -> bool:
+    value = env(name)
+    if not value:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# 3 среды: dev — разработка, test — проверка на копии 1С, prod — работа.
+APP_ENV = env("APP_ENV", "dev")
+if APP_ENV not in {"dev", "test", "prod"}:
+    raise ImproperlyConfigured("APP_ENV must be dev, test or prod")
+
+DEBUG = APP_ENV == "dev"
+
+SECRET_KEY = env("SECRET_KEY")
+if not SECRET_KEY:
+    if APP_ENV != "dev":
+        raise ImproperlyConfigured("SECRET_KEY is required when APP_ENV is test or prod")
+    SECRET_KEY = "dev-only-key-not-for-test-or-prod"
+
+DB_PASSWORD = env("DB_PASSWORD")
+if not DB_PASSWORD:
+    if APP_ENV != "dev":
+        raise ImproperlyConfigured("DB_PASSWORD is required when APP_ENV is test or prod")
+    DB_PASSWORD = "aae"
+
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
+# В среде dev веб-приложение работает на другом порту, чем сервер.
+# Браузер шлёт заголовок Origin с этим портом, и Django должен ему верить.
+# Порт 5173 — npm run dev, порт 4173 — npm run preview.
+DEV_ORIGINS = (
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+)
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", DEV_ORIGINS if APP_ENV == "dev" else "")
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "apps.accounts",
+    "apps.audit",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+# В средах test и prod статические файлы отдаёт WhiteNoise.
+# В среде dev их отдаёт сервер разработки Django.
+if APP_ENV != "dev":
+    MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": env("DB_NAME", "aae_crm"),
+        "USER": env("DB_USER", "aae"),
+        "PASSWORD": DB_PASSWORD,
+        "HOST": env("DB_HOST", "localhost"),
+        "PORT": env("DB_PORT", "5432"),
+    }
+}
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Вход
+AUTH_USER_MODEL = "accounts.User"
+
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 10},
+    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# Защита входа: число неверных попыток для пары «почта и адрес» и окно в минутах.
+LOGIN_FAILURE_LIMIT = 5
+LOGIN_FAILURE_WINDOW_MINUTES = 15
+
+# Сессия живёт 12 часов. Значение нужно сверить с вкладкой «Роли и экраны».
+SESSION_COOKIE_AGE = 60 * 60 * 12
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+
+# В test и prod система стоит за Caddy с HTTPS.
+# COOKIE_SECURE=false нужен только для работы по HTTP в закрытой сети.
+COOKIE_SECURE = env_bool("COOKIE_SECURE", APP_ENV != "dev")
+SESSION_COOKIE_SECURE = COOKIE_SECURE
+CSRF_COOKIE_SECURE = COOKIE_SECURE
+
+# Заголовкам прокси система верит только за Caddy.
+TRUST_PROXY_HEADERS = APP_ENV != "dev"
+if TRUST_PROXY_HEADERS:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Caddy переводит HTTP на HTTPS и ставит заголовок HSTS (ops/Caddyfile).
+# Поэтому 2 проверки Django про эти настройки отключены.
+SILENCED_SYSTEM_CHECKS = ["security.W004", "security.W008"]
+
+# Язык и время
+LANGUAGE_CODE = "ru"
+TIME_ZONE = "Asia/Almaty"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if APP_ENV == "dev"
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        )
+    },
+}

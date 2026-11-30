@@ -1,0 +1,93 @@
+# Проверки на каждый коммит и каждый запрос на слияние.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  order:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s ops/tests
+      - run: python ops/check_order.py
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: aae_crm
+          POSTGRES_USER: aae
+          POSTGRES_PASSWORD: aae
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aae -d aae_crm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run python manage.py makemigrations --check --dry-run
+      - run: uv run pytest
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  # Первый настоящий запуск всей связки: сборка образов, старт, вход на экран.
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Файл .env для пробы
+        run: |
+          cat > .env <<'ENV'
+          APP_ENV=test
+          SECRET_KEY=ci-only-secret-key-not-for-real-use
+          DB_PASSWORD=ci-only-password
+          SITE_ADDRESS=:80
+          ALLOWED_HOSTS=localhost
+          COOKIE_SECURE=false
+          ENV
+      - run: docker compose up -d --build --wait
+      - name: Сервер отвечает через Caddy
+        run: curl --fail --silent http://localhost/api/v1/health
+      - name: Веб-приложение открывается
+        run: curl --fail --silent http://localhost/ | grep -q '<div id="root">'
+      - name: Консоль получает статические файлы
+        run: curl --fail --silent --output /dev/null http://localhost/admin/login/
+      - name: Журнал при ошибке
+        if: failure()
+        run: docker compose logs --no-color

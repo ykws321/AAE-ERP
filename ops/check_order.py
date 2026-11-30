@@ -1,0 +1,222 @@
+"""Проверка порядка в репозитории. Правила: AGENTS.md и governance/standards/.
+
+Запуск из любого места: python ops/check_order.py
+Код выхода 0: порядок соблюдён. Код выхода 1: есть нарушения, список на экране.
+Скрипт использует только стандартную библиотеку Python.
+"""
+
+import csv
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "dist", "staticfiles", "data",
+    "__pycache__", ".pytest_cache", ".ruff_cache",
+}  # fmt: skip
+REQUIRED = [
+    "AGENTS.md", "CLAUDE.md", "NOW.md", "README.md", ".env.example", ".gitignore",
+    "governance/decisions.csv", "registry/queue.csv", "registry/risks.csv", "claude/lessons.md",
+]  # fmt: skip
+SIZE_LIMITS = {"AGENTS.md": 3072, "NOW.md": 2048}
+FOLDER_README_LIMIT = 1024
+MAX_ACTIVE = 7
+
+BAD_NAME_WORDS = {"final", "финал", "new", "новый", "copy", "копия", "old", "backup", "bak", "испр"}
+VERSION_WORD = re.compile(r"^v\d+$")
+
+QUEUE_HEADER = [
+    "id", "задача", "ключевой результат", "владелец", "статус",
+    "зависимость", "критерий готовности", "доказательство", "дата",
+]  # fmt: skip
+QUEUE_STATUSES = {"активна", "бэклог", "готово", "архив"}
+DECISIONS_HEADER = [
+    "id", "дата", "решение", "кто", "почему", "где применено", "как проверить", "заменяет",
+]  # fmt: skip
+RISKS_HEADER = ["риск", "вероятность", "ущерб", "признак раннего предупреждения", "ответ", "владелец"]
+
+SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{36}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+]
+TEXT_SUFFIXES = {
+    ".py", ".ts", ".tsx", ".js", ".json", ".md", ".csv", ".yml", ".yaml", ".toml",
+    ".css", ".html", ".txt", ".example", ".webmanifest", "",
+}  # fmt: skip
+CYRILLIC = re.compile(r"[А-Яа-яЁё]")
+RAW_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
+BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+
+
+def walk(root: Path):
+    """Все файлы дерева, кроме служебных папок."""
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and not SKIP_DIRS.intersection(path.relative_to(root).parts):
+            yield path
+
+
+def is_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return len(text) == 10
+
+
+def read_csv(path: Path, header: list[str], problems: list[str]) -> list[dict]:
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.reader(file))
+    if not rows or rows[0] != header:
+        problems.append(f"{path.name}: заголовок не совпадает со стандартом")
+        return []
+    result = []
+    for number, row in enumerate(rows[1:], start=2):
+        if len(row) != len(header):
+            problems.append(f"{path.name}:{number}: в строке {len(row)} полей, нужно {len(header)}")
+            continue
+        result.append(dict(zip(header, (cell.strip() for cell in row), strict=True)))
+    return result
+
+
+def check_names(root: Path, files: list[Path], problems: list[str]) -> None:
+    seen = set()
+    for path in files:
+        relative = path.relative_to(root)
+        if "migrations" in relative.parts:
+            continue
+        for index, part in enumerate(relative.parts):
+            key = relative.parts[: index + 1]
+            if key in seen:
+                continue
+            seen.add(key)
+            words = [word for word in re.split(r"[^0-9a-zа-яё]+", part.lower()) if word]
+            bad = BAD_NAME_WORDS.intersection(words)
+            if len(words) > 1 and any(VERSION_WORD.match(word) for word in words):
+                bad.add("версия в имени")
+            if bad:
+                problems.append(f"{'/'.join(key)}: запрещённое слово в имени: {', '.join(sorted(bad))}")
+
+
+def check_queue(root: Path, problems: list[str]) -> None:
+    rows = read_csv(root / "registry/queue.csv", QUEUE_HEADER, problems)
+    ids = [row["id"] for row in rows]
+    for task_id in {i for i in ids if ids.count(i) > 1 or not i}:
+        problems.append(f"queue.csv: id пустой или повторяется: {task_id!r}")
+    active = 0
+    for row in rows:
+        name = f"queue.csv {row['id']}"
+        if row["статус"] not in QUEUE_STATUSES:
+            problems.append(f"{name}: неизвестный статус {row['статус']!r}")
+        if len(row["задача"]) > 300 or not row["задача"]:
+            problems.append(f"{name}: задача пустая или длиннее 300 знаков")
+        if row["дата"] and not is_date(row["дата"]):
+            problems.append(f"{name}: дата не в виде ГГГГ-ММ-ДД")
+        if row["статус"] == "активна":
+            active += 1
+            if not row["владелец"] or not row["критерий готовности"]:
+                problems.append(f"{name}: активная задача без владельца или без критерия готовности")
+        if row["статус"] == "готово" and not (row["доказательство"] and row["дата"]):
+            problems.append(f"{name}: статус «готово» без доказательства или без даты")
+        for other in filter(None, (part.strip() for part in row["зависимость"].split(";"))):
+            if other not in ids:
+                problems.append(f"{name}: зависимость {other!r} не найдена")
+    if active > MAX_ACTIVE:
+        problems.append(f"queue.csv: активных задач {active}, предел {MAX_ACTIVE}")
+
+
+def check_decisions(root: Path, problems: list[str]) -> None:
+    rows = read_csv(root / "governance/decisions.csv", DECISIONS_HEADER, problems)
+    ids = [row["id"] for row in rows]
+    for row in rows:
+        name = f"decisions.csv {row['id']}"
+        if not row["id"] or ids.count(row["id"]) > 1:
+            problems.append(f"{name}: id пустой или повторяется")
+        if not is_date(row["дата"]):
+            problems.append(f"{name}: дата не в виде ГГГГ-ММ-ДД")
+        if not (row["решение"] and row["кто"] and row["почему"]):
+            problems.append(f"{name}: пустое поле «решение», «кто» или «почему»")
+        if len(row["почему"]) > 200:
+            problems.append(f"{name}: поле «почему» длиннее 200 знаков")
+        if row["заменяет"] and row["заменяет"] not in ids:
+            problems.append(f"{name}: поле «заменяет» называет неизвестное решение")
+
+
+def check_risks(root: Path, problems: list[str]) -> None:
+    for number, row in enumerate(read_csv(root / "registry/risks.csv", RISKS_HEADER, problems), 2):
+        if not all(row.values()):
+            problems.append(f"risks.csv:{number}: пустое поле")
+
+
+def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
+    for path in files:
+        relative = path.relative_to(root).as_posix()
+        is_env = path.name == ".env" or (path.name.startswith(".env.") and path.name != ".env.example")
+        if is_env or path.suffix not in TEXT_SUFFIXES or path.stat().st_size > 1_000_000:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+            problems.append(f"{relative}: в файле лежит ключ или секрет")
+        in_web = relative.startswith("web/src/")
+        if in_web and path.suffix == ".tsx":
+            clean = BLOCK_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text)
+            for number, line in enumerate(clean.splitlines(), start=1):
+                if CYRILLIC.search(line.split("//")[0]):
+                    problems.append(f"{relative}:{number}: русский текст в компоненте; место текста — strings.ts")
+        if in_web and path.suffix == ".css" and path.name != "theme.css":
+            if RAW_COLOR.search(BLOCK_COMMENT.sub("", text)):
+                problems.append(f"{relative}: цвет задан числом; место цвета — токен в theme.css")
+
+
+def check(root: Path) -> tuple[list[str], int]:
+    """Возвращает список нарушений и число проверенных файлов."""
+    problems: list[str] = []
+    missing = [name for name in REQUIRED if not (root / name).is_file()]
+    problems += [f"{name}: обязательный файл не найден" for name in missing]
+
+    for name, limit in SIZE_LIMITS.items():
+        if (root / name).is_file() and (root / name).stat().st_size > limit:
+            problems.append(f"{name}: {(root / name).stat().st_size} байт, предел {limit}")
+    if (root / "CLAUDE.md").is_file() and "@AGENTS.md" not in (root / "CLAUDE.md").read_text("utf-8"):
+        problems.append("CLAUDE.md: нет строки @AGENTS.md")
+
+    for folder in sorted(item for item in root.iterdir() if item.is_dir()):
+        if folder.name.startswith(".") or folder.name in SKIP_DIRS:
+            continue
+        readme = folder / "README.md"
+        if not readme.is_file():
+            problems.append(f"{folder.name}/: нет README.md")
+        elif readme.stat().st_size > FOLDER_README_LIMIT:
+            problems.append(f"{folder.name}/README.md: {readme.stat().st_size} байт, предел {FOLDER_README_LIMIT}")
+
+    if (root / ".gitignore").is_file():
+        ignored = {line.strip() for line in (root / ".gitignore").read_text("utf-8").splitlines()}
+        problems += [f".gitignore: нет строки {line}" for line in (".env", "data/") if line not in ignored]
+
+    files = list(walk(root))
+    check_names(root, files, problems)
+    check_content(root, files, problems)
+    if "registry/queue.csv" not in missing:
+        check_queue(root, problems)
+    if "governance/decisions.csv" not in missing:
+        check_decisions(root, problems)
+    if "registry/risks.csv" not in missing:
+        check_risks(root, problems)
+    return problems, len(files)
+
+
+def main() -> int:
+    # Консоль Windows по умолчанию не печатает русский текст в UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    root = Path(__file__).resolve().parent.parent
+    problems, count = check(root)
+    for problem in problems:
+        print(f"НАРУШЕНИЕ  {problem}")
+    print(f"Проверено файлов: {count}. Нарушений: {len(problems)}.")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

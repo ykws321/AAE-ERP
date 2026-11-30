@@ -1,0 +1,88 @@
+"""Вход и выход. Сессия хранится в cookie. Каждый POST требует токен CSRF."""
+
+import json
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth import authenticate, login, logout
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from django.views.decorators.http import require_GET, require_POST
+
+from apps.audit import service as audit
+from apps.audit.models import AuditLog
+from config.api import me_payload
+
+from .models import Role, normalize_email
+
+
+@require_GET
+@ensure_csrf_cookie
+def csrf(request):
+    """Выдаёт cookie с токеном CSRF. Веб-приложение вызывает этот адрес перед входом."""
+    return JsonResponse({"ok": True})
+
+
+def _too_many_failures(email: str, ip: str | None) -> bool:
+    """Считает неверные попытки для пары «почта и адрес» после последнего успешного входа."""
+    since = timezone.now() - timedelta(minutes=settings.LOGIN_FAILURE_WINDOW_MINUTES)
+    last_success = (
+        AuditLog.objects.filter(action="auth.login", actor_email=email, created_at__gte=since)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    if last_success:
+        since = last_success
+    failures = AuditLog.objects.filter(
+        action="auth.login_failed", data__email=email, created_at__gt=since
+    )
+    failures = failures.filter(ip__isnull=True) if ip is None else failures.filter(ip=ip)
+    return failures.count() >= settings.LOGIN_FAILURE_LIMIT
+
+
+@require_POST
+@csrf_protect
+def login_view(request):
+    try:
+        payload = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "bad_request"}, status=400)
+
+    email = payload.get("email")
+    password = payload.get("password")
+    if not isinstance(email, str) or not isinstance(password, str):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    email = normalize_email(email)[:254]
+    if not email or not password:
+        return JsonResponse({"error": "bad_request"}, status=400)
+
+    if _too_many_failures(email, audit.client_ip(request)):
+        audit.record("auth.login_blocked", request=request, data={"email": email})
+        return JsonResponse({"error": "too_many_attempts"}, status=429)
+
+    user = authenticate(request, username=email, password=password)
+    if user is None:
+        audit.record("auth.login_failed", request=request, data={"email": email})
+        return JsonResponse({"error": "invalid_credentials"}, status=401)
+
+    if user.role == Role.AGENT:
+        # Агент — служебный пользователь. Он не входит через экран входа.
+        audit.record("auth.login_denied", actor=user, request=request, data={"reason": "agent"})
+        return JsonResponse({"error": "role_cannot_login"}, status=403)
+
+    login(request, user)
+    audit.record("auth.login", actor=user, request=request)
+    return JsonResponse(me_payload(user))
+
+
+@require_POST
+@csrf_protect
+def logout_view(request):
+    if request.user.is_authenticated:
+        audit.record("auth.logout", actor=request.user, request=request)
+        logout(request)
+    return JsonResponse({"ok": True})

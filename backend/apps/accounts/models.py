@@ -1,0 +1,79 @@
+from django.contrib.auth.base_user import BaseUserManager
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.db.models.functions import Lower
+
+
+class Role(models.TextChoices):
+    """10 ролей людей и роль агента. Источник: вкладка «Роли и экраны»."""
+
+    MANAGER = "manager", "Менеджер"
+    TEAM_LEAD = "team_lead", "Руководитель группы"
+    SALES_HEAD = "sales_head", "РОП"
+    DIRECTOR = "director", "Директор"
+    MARKETER = "marketer", "Маркетолог"
+    TECHNOLOGIST = "technologist", "Технолог"
+    ACCOUNTANT = "accountant", "Бухгалтер"
+    STOREKEEPER = "storekeeper", "Кладовщик"
+    CATALOG_KEEPER = "catalog_keeper", "Ответственный за справочник"
+    PLATFORM_OWNER = "platform_owner", "Владелец платформы"
+    AGENT = "agent", "Агент"
+
+
+def normalize_email(email: str) -> str:
+    """Почта хранится строчными буквами. Вход не зависит от регистра."""
+    return (email or "").strip().lower()
+
+
+class UserManager(BaseUserManager):
+    use_in_migrations = True
+
+    def _create(self, email, password, **extra):
+        email = normalize_email(email)
+        if not email:
+            raise ValueError("email is required")
+        user = self.model(email=email, **extra)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+    def create_user(self, email, password=None, **extra):
+        extra.setdefault("is_staff", False)
+        extra.setdefault("is_superuser", False)
+        return self._create(email, password, **extra)
+
+    def create_superuser(self, email, password=None, **extra):
+        extra.setdefault("is_staff", True)
+        extra.setdefault("is_superuser", True)
+        extra.setdefault("role", Role.PLATFORM_OWNER)
+        return self._create(email, password, **extra)
+
+    def get_by_natural_key(self, email):
+        return self.get(email=normalize_email(email))
+
+
+class User(AbstractUser):
+    """Сотрудник. Входит по почте и паролю. Имеет 1 роль."""
+
+    username = None
+    email = models.EmailField("почта", unique=True)
+    role = models.CharField("роль", max_length=32, choices=Role.choices, default=Role.MANAGER)
+
+    USERNAME_FIELD = "email"
+    REQUIRED_FIELDS = []
+
+    objects = UserManager()
+
+    class Meta:
+        verbose_name = "сотрудник"
+        verbose_name_plural = "сотрудники"
+        constraints = [
+            models.UniqueConstraint(Lower("email"), name="accounts_user_email_lower_uniq"),
+        ]
+
+    def __str__(self):
+        return self.email
+
+    def save(self, *args, **kwargs):
+        self.email = normalize_email(self.email)
+        super().save(*args, **kwargs)

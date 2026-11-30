@@ -1,0 +1,198 @@
+/*
+ * Токены дизайна. Правила: governance/standards/design.md
+ * Компонент не задаёт цвет, тень, радиус и время сам. Он берёт токен из этого файла.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Цвет: нейтральная основа и 1 акцент */
+  --bg: #eef0f2;
+  --spot-a: #cfe1d6;
+  --spot-b: #d3dcea;
+  --spot-c: #f4ead9;
+  --ink: #1a1d21;
+  --ink-2: #5a626c;
+  --line: rgb(26 29 33 / 10%);
+  --accent: #1f6f43;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(31 111 67 / 12%);
+  --danger: #b93a24;
+
+  /* Стекло */
+  --glass-bg: rgb(255 255 255 / 58%);
+  --glass-bg-strong: rgb(255 255 255 / 78%);
+  --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 95%), rgb(255 255 255 / 30%) 42%, rgb(255 255 255 / 60%));
+  --glass-blur: blur(26px) saturate(170%);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 24px 60px -30px rgb(26 29 33 / 38%);
+  --field-bg: rgb(255 255 255 / 70%);
+  --pill-shadow: 0 1px 0 rgb(255 255 255 / 60%) inset, 0 8px 20px -12px rgb(26 29 33 / 45%);
+
+  /* Форма */
+  --r-s: 10px;
+  --r-m: 16px;
+  --r-l: 28px;
+  --gap: 16px;
+
+  /* Шрифт */
+  --font: "Golos Text Variable", system-ui, "Segoe UI", Roboto, sans-serif;
+  --t-s: 13px;
+  --t-m: 15px;
+  --t-l: 18px;
+  --t-xl: 24px;
+  --t-2xl: 32px;
+
+  /* Движение */
+  --fast: 140ms;
+  --slow: 320ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1113;
+    --spot-a: #173326;
+    --spot-b: #1b2738;
+    --spot-c: #2e2618;
+    --ink: #eceff1;
+    --ink-2: #a3acb5;
+    --line: rgb(255 255 255 / 12%);
+    --accent: #58b987;
+    --accent-ink: #0c1a13;
+    --accent-soft: rgb(88 185 135 / 16%);
+    --danger: #ff8a73;
+    --glass-bg: rgb(32 36 40 / 55%);
+    --glass-bg-strong: rgb(32 36 40 / 80%);
+    --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 28%), rgb(255 255 255 / 5%) 42%, rgb(255 255 255 / 14%));
+    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 24px 60px -30px rgb(0 0 0 / 70%);
+    --field-bg: rgb(255 255 255 / 7%);
+    --pill-shadow: 0 1px 0 rgb(255 255 255 / 10%) inset, 0 8px 20px -12px rgb(0 0 0 / 80%);
+  }
+}
+
+/* Человек просит меньше прозрачности, или браузер не умеет размытие: панели плотные. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: var(--glass-bg-strong);
+    --glass-blur: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-bg: var(--glass-bg-strong);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font);
+  font-size: var(--t-m);
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Числа в таблицах стоят ровно в столбик. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Стеклянная панель: общий материал для всех плавающих окон. */
+.glass {
+  background:
+    linear-gradient(var(--glass-bg), var(--glass-bg)) padding-box,
+    var(--glass-rim) border-box;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Фон: 3 мягких световых пятна медленно плывут за стеклом. */
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ambient i {
+  position: absolute;
+  width: 62vmax;
+  height: 62vmax;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: 0.9;
+  animation: drift 48s var(--ease) infinite alternate;
+}
+
+.ambient i:nth-child(1) {
+  top: -24vmax;
+  left: -16vmax;
+  background: var(--spot-a);
+}
+
+.ambient i:nth-child(2) {
+  right: -22vmax;
+  bottom: -26vmax;
+  background: var(--spot-b);
+  animation-duration: 62s;
+  animation-direction: alternate-reverse;
+}
+
+.ambient i:nth-child(3) {
+  top: 30%;
+  left: 38%;
+  width: 40vmax;
+  height: 40vmax;
+  background: var(--spot-c);
+  animation-duration: 74s;
+}
+
+@keyframes drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(9vmax, 6vmax, 0) scale(1.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

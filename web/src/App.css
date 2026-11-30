@@ -1,0 +1,354 @@
+/* Компоненты каркаса. Все значения берутся из theme.css. */
+
+.center {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--gap);
+  color: var(--ink-2);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger);
+}
+
+/* ---------- Вход ---------- */
+
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--gap);
+}
+
+.login form {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  max-width: 380px;
+  padding: 32px 28px 28px;
+  animation: settle var(--slow) var(--ease) both;
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+.brand {
+  margin: 0;
+  font-size: var(--t-l);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand small {
+  display: block;
+  font-size: var(--t-s);
+  font-weight: 400;
+  color: var(--ink-2);
+  letter-spacing: 0;
+}
+
+.login h2 {
+  margin: 10px 0 2px;
+  font-size: var(--t-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.login label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+
+.login input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  transition:
+    border-color var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
+}
+
+.login input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.primary {
+  min-height: 48px;
+  margin-top: 6px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--r-m);
+  transition:
+    transform var(--fast) var(--ease),
+    filter var(--fast) var(--ease);
+}
+
+.primary:hover {
+  filter: brightness(1.08);
+}
+
+.primary:active {
+  transform: scale(0.98);
+}
+
+.primary:disabled {
+  cursor: progress;
+  filter: saturate(0.5);
+  opacity: 0.7;
+}
+
+/* ---------- Каркас: компьютер ---------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: var(--gap);
+  min-height: 100dvh;
+  padding: var(--gap);
+}
+
+.rail {
+  position: sticky;
+  top: var(--gap);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: calc(100dvh - 2 * var(--gap));
+  padding: 22px 12px 12px;
+}
+
+.rail .brand {
+  padding: 0 12px;
+}
+
+.nav {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.nav button {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--r-m);
+  transition: color var(--fast) var(--ease);
+}
+
+.nav button:hover,
+.nav button[aria-current="page"] {
+  color: var(--ink);
+}
+
+.nav button[aria-current="page"] svg {
+  color: var(--accent);
+}
+
+.nav svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+/* Подсветка активного раздела. Она плавно переезжает к выбранной кнопке. */
+.pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--pill-w, 0);
+  height: var(--pill-h, 0);
+  background: var(--glass-bg-strong);
+  border-radius: var(--r-m);
+  box-shadow: var(--pill-shadow);
+  transform: translate(var(--pill-x, 0), var(--pill-y, 0));
+  transition:
+    transform var(--slow) var(--ease),
+    width var(--slow) var(--ease),
+    height var(--slow) var(--ease);
+}
+
+.who {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 6px 4px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.who div {
+  flex: 1;
+  min-width: 0;
+}
+
+.who b,
+.who span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who b {
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+
+.who span {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+
+.icon-button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  border-radius: var(--r-m);
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.icon-button:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+.icon-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+.page {
+  min-width: 0;
+  padding: 28px 32px;
+  animation: page-in var(--slow) var(--ease) both;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.page h1 {
+  margin: 0 0 8px;
+  font-size: var(--t-2xl);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.page p {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.topbar {
+  display: none;
+}
+
+/* ---------- Каркас: телефон ---------- */
+
+@media (max-width: 860px) {
+  .shell {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 12px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .topbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 6px 6px 6px 18px;
+    border-radius: var(--r-l);
+  }
+
+  .topbar .brand {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--t-m);
+  }
+
+  /* На телефоне навигация — плавающая панель внизу, под большим пальцем. */
+  .rail {
+    position: fixed;
+    top: auto;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    z-index: 10;
+    height: auto;
+    padding: 6px;
+  }
+
+  .rail .brand,
+  .rail .who {
+    display: none;
+  }
+
+  .nav {
+    flex-direction: row;
+    overflow: auto hidden;
+  }
+
+  .nav button {
+    flex-direction: column;
+    gap: 3px;
+    justify-content: center;
+    min-width: 72px;
+    min-height: 56px;
+    padding: 0 10px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .page {
+    flex: 1;
+    padding: 22px 20px;
+  }
+
+  .page h1 {
+    font-size: var(--t-xl);
+  }
+}

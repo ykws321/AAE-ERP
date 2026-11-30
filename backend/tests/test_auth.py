@@ -1,0 +1,205 @@
+from datetime import timedelta
+
+import pytest
+from django.db import DatabaseError, IntegrityError
+from django.test import Client
+from django.utils import timezone
+
+from apps.accounts.models import Role, User
+from apps.accounts.roles import ALL_SECTIONS, MENU
+from apps.audit.models import AuditLog
+
+from .conftest import EMAIL, LOGIN_URL, LOGOUT_URL, PASSWORD, do_login, post_json
+
+
+def test_health_needs_no_login(client, db):
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_health_reports_a_lost_database(client, db, monkeypatch):
+    class LostConnection:
+        def cursor(self):
+            raise DatabaseError("no connection")
+
+    monkeypatch.setattr("config.api.connection", LostConnection())
+    response = client.get("/api/v1/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "database_unavailable"}
+
+
+def test_me_requires_login(client, db):
+    assert client.get("/api/v1/me").status_code == 401
+
+
+def test_login_returns_role_and_menu(client, make_user):
+    make_user(role=Role.SALES_HEAD)
+    response = do_login(client)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["role"] == "sales_head"
+    assert "campaigns" in body["menu"]
+    assert "console" not in body["menu"]
+    me = client.get("/api/v1/me")
+    assert me.status_code == 200
+    assert me.json() == body
+    assert AuditLog.objects.filter(action="auth.login", actor_email=EMAIL).count() == 1
+
+
+def test_login_ignores_email_case(client, make_user):
+    make_user()
+    assert do_login(client, email="  Manager@Example.KZ ").status_code == 200
+
+
+def test_wrong_password_is_refused_and_logged(client, make_user):
+    make_user()
+    response = do_login(client, password="wrong-password")
+    assert response.status_code == 401
+    assert response.json() == {"error": "invalid_credentials"}
+    assert client.get("/api/v1/me").status_code == 401
+    log = AuditLog.objects.get(action="auth.login_failed")
+    assert log.data == {"email": EMAIL}
+    assert log.ip == "127.0.0.1"
+
+
+def test_unknown_email_gets_the_same_answer(client, db):
+    response = do_login(client, email="nobody@example.kz")
+    assert response.status_code == 401
+    assert response.json() == {"error": "invalid_credentials"}
+
+
+def test_inactive_user_cannot_login(client, make_user):
+    make_user(is_active=False)
+    assert do_login(client).status_code == 401
+
+
+def test_agent_role_cannot_login(client, make_user):
+    make_user(role=Role.AGENT)
+    response = do_login(client)
+    assert response.status_code == 403
+    assert response.json() == {"error": "role_cannot_login"}
+    assert client.get("/api/v1/me").status_code == 401
+    assert AuditLog.objects.filter(action="auth.login_denied").count() == 1
+
+
+def test_login_requires_csrf_token(make_user):
+    make_user()
+    strict = Client(enforce_csrf_checks=True)
+    assert do_login(strict).status_code == 403
+    assert strict.get("/api/auth/csrf").status_code == 200
+    token = strict.cookies["csrftoken"].value
+    response = post_json(
+        strict, LOGIN_URL, {"email": EMAIL, "password": PASSWORD}, HTTP_X_CSRFTOKEN=token
+    )
+    assert response.status_code == 200
+
+
+def test_4_failures_do_not_lock(client, make_user):
+    make_user()
+    for _ in range(4):
+        assert do_login(client, password="wrong-password").status_code == 401
+    assert do_login(client).status_code == 200
+
+
+def test_5_failures_lock_the_right_password_too(client, make_user):
+    make_user()
+    for _ in range(5):
+        assert do_login(client, password="wrong-password").status_code == 401
+    response = do_login(client)
+    assert response.status_code == 429
+    assert response.json() == {"error": "too_many_attempts"}
+    assert AuditLog.objects.filter(action="auth.login_blocked").count() == 1
+    assert AuditLog.objects.filter(action="auth.login").count() == 0
+
+
+def test_old_failures_do_not_lock(client, make_user, settings):
+    make_user()
+    for _ in range(5):
+        do_login(client, password="wrong-password")
+    age = timedelta(minutes=settings.LOGIN_FAILURE_WINDOW_MINUTES + 1)
+    AuditLog.objects.filter(action="auth.login_failed").update(created_at=timezone.now() - age)
+    assert do_login(client).status_code == 200
+
+
+def test_success_resets_the_failure_count(client, make_user):
+    make_user()
+    for _ in range(4):
+        do_login(client, password="wrong-password")
+    assert do_login(client).status_code == 200
+    post_json(client, LOGOUT_URL)
+    for _ in range(4):
+        do_login(client, password="wrong-password")
+    assert do_login(client).status_code == 200
+
+
+def test_lock_is_for_1_email_only(client, make_user):
+    make_user()
+    make_user(email="other@example.kz")
+    for _ in range(5):
+        do_login(client, password="wrong-password")
+    assert do_login(client, email="other@example.kz").status_code == 200
+
+
+def test_lock_is_for_1_address_only(client, make_user):
+    make_user()
+    body = {"email": EMAIL, "password": "wrong-password"}
+    for _ in range(5):
+        post_json(client, LOGIN_URL, body, REMOTE_ADDR="10.0.0.1")
+    good = {"email": EMAIL, "password": PASSWORD}
+    assert post_json(client, LOGIN_URL, good, REMOTE_ADDR="10.0.0.1").status_code == 429
+    assert post_json(client, LOGIN_URL, good, REMOTE_ADDR="10.0.0.2").status_code == 200
+
+
+def test_logout_ends_the_session(client, make_user):
+    make_user()
+    do_login(client)
+    assert post_json(client, LOGOUT_URL).status_code == 200
+    assert client.get("/api/v1/me").status_code == 401
+    assert AuditLog.objects.filter(action="auth.logout", actor_email=EMAIL).count() == 1
+
+
+def test_logout_without_session_is_ok(client, db):
+    assert post_json(client, LOGOUT_URL).status_code == 200
+    assert AuditLog.objects.count() == 0
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{",
+        "[]",
+        '{"email": 5, "password": "x"}',
+        '{"email": "a@b.kz"}',
+        '{"email": "", "password": "x"}',
+    ],
+)
+def test_bad_body_is_refused(client, db, raw):
+    response = client.post(LOGIN_URL, data=raw, content_type="application/json")
+    assert response.status_code == 400
+    assert response.json() == {"error": "bad_request"}
+
+
+def test_login_refuses_get(client, db):
+    assert client.get(LOGIN_URL).status_code == 405
+
+
+def test_email_is_unique_without_case(make_user):
+    make_user(email="a@example.kz")
+    with pytest.raises(IntegrityError):
+        make_user(email="A@Example.kz")
+
+
+def test_database_refuses_a_case_duplicate(make_user):
+    make_user(email="a@example.kz")
+    # bulk_create не вызывает save(). Дубль должна остановить сама база.
+    with pytest.raises(IntegrityError):
+        User.objects.bulk_create([User(email="A@EXAMPLE.KZ", password="!")])
+
+
+def test_every_role_has_a_menu_from_known_sections():
+    assert set(MENU) == set(Role.values)
+    for sections in MENU.values():
+        assert set(sections) <= set(ALL_SECTIONS)
+    assert MENU[Role.AGENT] == []
+    assert MENU[Role.PLATFORM_OWNER] == ALL_SECTIONS

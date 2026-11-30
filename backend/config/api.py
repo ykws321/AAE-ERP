@@ -1,0 +1,79 @@
+"""API версии 1. Каждый модуль системы добавляет сюда свой роутер."""
+
+from django.conf import settings
+from django.db import connection
+from django.db.utils import DatabaseError
+from ninja import NinjaAPI, Schema, Status
+from ninja.errors import AuthenticationError, ValidationError
+from ninja.security import django_auth
+
+from apps.accounts.roles import menu_for
+from config.errors import ApiProblem
+
+api = NinjaAPI(
+    title="AlmatyAgroExport CRM API",
+    version="0.1.0",
+    auth=django_auth,
+    docs_url="/docs" if settings.DEBUG else None,
+)
+
+
+# 1 формат ошибки для всего API: {"error": "<код>"}. Веб-приложение читает только код.
+@api.exception_handler(ApiProblem)
+def on_problem(request, exc):
+    return api.create_response(request, {"error": exc.code}, status=exc.status)
+
+
+@api.exception_handler(AuthenticationError)
+def on_unauthorized(request, exc):
+    return api.create_response(request, {"error": "unauthorized"}, status=401)
+
+
+@api.exception_handler(ValidationError)
+def on_invalid(request, exc):
+    return api.create_response(request, {"error": "bad_request"}, status=422)
+
+
+class HealthOut(Schema):
+    status: str
+
+
+class MeOut(Schema):
+    email: str
+    first_name: str
+    last_name: str
+    role: str
+    menu: list[str]
+
+
+@api.get("/health", auth=None, response={200: HealthOut, 503: HealthOut})
+def health(request):
+    """Проверка: система работает и видит базу данных."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except DatabaseError:
+        return Status(503, {"status": "database_unavailable"})
+    return Status(200, {"status": "ok"})
+
+
+@api.get("/me", response=MeOut)
+def me(request):
+    """Текущий пользователь, его роль и разделы меню."""
+    return me_payload(request.user)
+
+
+def me_payload(user) -> dict:
+    return {
+        "email": user.email,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "role": user.role,
+        "menu": menu_for(user.role),
+    }
+
+
+# Роутеры модулей. Импорт стоит в конце файла: модули сами импортируют config.api.
+from apps.audit.api import router as audit_router  # noqa: E402
+
+api.add_router("/audit", audit_router)
