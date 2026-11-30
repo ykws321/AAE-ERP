@@ -125,6 +125,12 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
         raise ApiProblem(409, "nothing_to_answer")
     old = dialog.drafts.filter(status__in=LIVE, message=message).first()
     draft = Draft(dialog=dialog, message=message, asked_by=user, instruction=instruction)
+    if not message.text and not message.transcript and message.kind in ("voice", "audio"):
+        # Голосовое без текста: агент просит расшифровку. Службы нет — диалог идёт человеку.
+        try:
+            message = channels.transcribe_message(user, message.pk, request=request)
+        except ApiProblem:
+            pass
     said = message.text or message.transcript
     reason = rules.handoff_reason(said) if said else "no_text"
     if reason:

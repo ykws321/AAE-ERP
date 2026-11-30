@@ -19,6 +19,7 @@ jobs:
           python-version: "3.13"
       - run: python -m unittest discover -s ops/tests
       - run: python -m unittest discover -s connector-1c/tests
+      - run: python -m unittest discover -s transcriber/tests
       - run: python ops/check_order.py
 
   backend:
@@ -95,6 +96,8 @@ jobs:
           docker compose exec -T web wget -q -O /dev/null --post-data='{}' \
             http://backend:8000/api/v1/chat/hook 2>&1 | tee /tmp/hook.txt || true
           grep -q "401" /tmp/hook.txt
+      - name: Образ службы расшифровки собирается и читает звук
+        run: docker compose --profile voice build transcriber
       - name: Журнал при ошибке
         if: failure()
         run: docker compose logs --no-color

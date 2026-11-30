@@ -21,12 +21,31 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from config.errors import ApiProblem
 
-from . import gateway
+from . import gateway, transcribe
 from .models import Channel, Dialog, Member, Message
 
 User = get_user_model()
 PAGE = 50
 MAX_TEXT = 4000
+MAX_UPLOAD = 16 * 1024 * 1024
+# Файлы, которые сотрудник отправляет из системы: расширение -> тип. Другие виды система не шлёт.
+UPLOADS = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".txt": "text/plain",
+    ".mp4": "video/mp4",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+}
 
 
 # --- Номера ---------------------------------------------------------------------
@@ -258,7 +277,11 @@ def _save_media(channel: Channel, media: dict, *, voice: bool) -> dict:
     except gateway.GatewayError:
         return lost
     mime = (mime.split(";")[0].strip().lower() or media["mime"])[:120]
-    name = (media["name"] or name)[:255]
+    return _store_file(channel, data, mime, (media["name"] or name)[:255])
+
+
+def _store_file(channel: Channel, data: bytes, mime: str, name: str) -> dict:
+    """Кладёт файл в папку MEDIA_ROOT. Имя файла на диске — хеш его содержимого."""
     extension = mimetypes.guess_extension(mime) or Path(name).suffix or ".bin"
     if not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", extension):
         extension = ".bin"
@@ -419,6 +442,28 @@ def messages(user, dialog_id: int, *, before: int | None = None) -> tuple[Dialog
     return dialog, page[::-1]
 
 
+def transcribe_message(user, message_id: int, *, request=None) -> Message:
+    """Текст голосового сообщения. Готовый текст система не считает второй раз."""
+    path, message = media_file(user, message_id)
+    if message.kind not in (Message.Kind.VOICE, Message.Kind.AUDIO):
+        raise ApiProblem(422, "not_voice")
+    if message.transcript:
+        return message
+    try:
+        text, seconds = transcribe.to_text(path.read_bytes())
+    except transcribe.TranscribeError as problem:
+        codes = {"off": (409, "transcriber_off"), "bad": (422, "voice_unreadable")}
+        raise ApiProblem(*codes.get(problem.kind, (502, "transcriber_down"))) from None
+    if not text:
+        raise ApiProblem(422, "voice_empty")
+    message.transcript = text[:MAX_TEXT]
+    message.save(update_fields=["transcript"])
+    # Журнал хранит длину звука. Текст расшифровки в журнал не идёт.
+    record("chat.voice_transcribed", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk, "seconds": seconds})  # fmt: skip
+    return message
+
+
 def history(dialog: Dialog, limit: int = 20) -> list[Message]:
     """Последние сообщения диалога для агента: старые сверху."""
     return list(dialog.messages.order_by("-sent_at", "-id")[:limit])[::-1]
@@ -478,13 +523,8 @@ def can_send(dialog: Dialog) -> bool:
     )
 
 
-def send(user, dialog_id: int, text: str, *, request=None) -> Message:
-    """Ответ из системы. Номер в режиме «зеркало» только читает."""
-    text = str(text or "").strip()
-    if not text:
-        raise ApiProblem(422, "text_required")
-    if len(text) > MAX_TEXT:
-        raise ApiProblem(422, "too_long")
+def _open_for_reply(user, dialog_id: int) -> Dialog:
+    """Диалог, в который сотрудник может ответить из системы. Иначе ошибка с причиной."""
     dialog = get_dialog(user, dialog_id)
     if dialog.is_personal:
         raise ApiProblem(409, "personal_dialog")
@@ -492,6 +532,17 @@ def send(user, dialog_id: int, text: str, *, request=None) -> Message:
         raise ApiProblem(409, "mirror_mode")
     if dialog.channel.state != Channel.State.WORKING:
         raise ApiProblem(409, "channel_offline")
+    return dialog
+
+
+def send(user, dialog_id: int, text: str, *, request=None) -> Message:
+    """Ответ из системы. Номер в режиме «зеркало» только читает."""
+    text = str(text or "").strip()
+    if not text:
+        raise ApiProblem(422, "text_required")
+    if len(text) > MAX_TEXT:
+        raise ApiProblem(422, "too_long")
+    dialog = _open_for_reply(user, dialog_id)
     try:
         remote_id = gateway.send_text(dialog.channel.code, dialog.chat_id, text)
     except gateway.GatewayError:
@@ -517,6 +568,50 @@ def send(user, dialog_id: int, text: str, *, request=None) -> Message:
     # Журнал хранит факт отправки без текста: текст лежит в ленте диалога.
     record("chat.message_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk})  # fmt: skip
+    return message
+
+
+def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = "",
+              request=None) -> Message:  # fmt: skip
+    """Файл из системы: фото, документ, видео или аудио. Вид файла система берёт по расширению."""
+    caption = str(caption or "").strip()
+    if len(caption) > MAX_TEXT:
+        raise ApiProblem(422, "too_long")
+    name = Path(str(name or "")).name[:255]
+    mime = UPLOADS.get(Path(name).suffix.lower())
+    if mime is None:
+        raise ApiProblem(422, "attachment_type")
+    if not data:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_UPLOAD:
+        raise ApiProblem(422, "file_too_big")
+    dialog = _open_for_reply(user, dialog_id)
+    kind = mime.split("/")[0] if mime.split("/")[0] in ("image", "video", "audio") else "file"
+    try:
+        remote_id = gateway.send_media(dialog.channel.code, dialog.chat_id, kind=kind, mime=mime,
+                                       name=name, data=data, caption=caption)  # fmt: skip
+    except gateway.GatewayError:
+        raise ApiProblem(502, "gateway_down") from None
+    now = timezone.now()
+    stored = _store_file(dialog.channel, data, mime, name)
+    message, _ = Message.objects.update_or_create(
+        dialog=dialog,
+        remote_id=remote_id,
+        defaults={
+            "direction": Message.Direction.OUT,
+            "origin": Message.Origin.SYSTEM,
+            "kind": kind,
+            "text": caption,
+            "status": Message.Status.SENT,
+            "author": user,
+            "sent_at": now,
+            **stored,
+        },
+    )
+    Dialog.objects.filter(pk=dialog.pk).update(last_at=now, last_text=caption[:160], unread=0)
+    # Журнал хранит вид и размер файла. Имя файла и подпись в журнал не идут.
+    record("chat.file_sent", actor=user, request=request, obj=dialog,
+           data={"message": message.pk, "kind": kind, "size": len(data)})  # fmt: skip
     return message
 
 

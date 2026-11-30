@@ -1,5 +1,6 @@
 # Вся система в 3 контейнерах. Запуск: docker compose up -d --build
-# Свой шлюз WhatsApp — ещё 2 контейнера. Их включает строка COMPOSE_PROFILES=whatsapp в .env.
+# Шлюз WhatsApp (2 контейнера) и расшифровку голосовых (1 контейнер) включает строка
+# COMPOSE_PROFILES в файле .env.
 # Значения берутся из файла .env (образец: .env.example).
 name: aae-crm
 
@@ -44,6 +45,9 @@ services:
       GATEWAY_URL: http://gateway:8080
       GATEWAY_KEY: ${GATEWAY_KEY:-}
       GATEWAY_HOOK_KEY: ${GATEWAY_HOOK_KEY:-}
+      # Расшифровка голосовых. Пустой ключ: кнопки «Расшифровать» на экране нет.
+      TRANSCRIBER_URL: http://transcriber:8090
+      TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
     volumes:
       - media_data:/srv/media
     healthcheck:
@@ -118,6 +122,18 @@ services:
     logging:
       driver: none
 
+  # Расшифровка голосовых: модель Whisper на процессоре сервера (D-042). Звук не уходит из сети.
+  # Включение: слово voice в строке COMPOSE_PROFILES файла .env. Первый запрос скачивает модель.
+  transcriber:
+    build: ./transcriber
+    profiles: ["voice"]
+    restart: unless-stopped
+    environment:
+      TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+    volumes:
+      - transcriber_models:/models
+
   gateway-db:
     image: postgres:17
     profiles: ["whatsapp"]
@@ -139,5 +155,6 @@ volumes:
   media_data:
   gateway_data:
   gateway_db_data:
+  transcriber_models:
   caddy_data:
   caddy_config:

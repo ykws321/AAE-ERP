@@ -7,6 +7,7 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
@@ -15,6 +16,7 @@ from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client, Contact
 from apps.deals import service as deals
 from apps.deals.models import Deal, Task
+from config.errors import ApiProblem
 
 from .conftest import do_login, post_json
 
@@ -84,6 +86,11 @@ class FakeGateway:
         self.sent.append((code, chat_id, text))
         return self.next_id
 
+    def send_media(self, code, chat_id, *, kind, mime, name, data, caption=""):
+        self._check("send")
+        self.sent.append((code, chat_id, kind, mime, name, data, caption))
+        return self.next_id
+
     def download(self, code, raw, *, voice=False):
         self.downloads.append((code, raw, voice))
         self._check("download")
@@ -93,7 +100,8 @@ class FakeGateway:
 @pytest.fixture
 def gw(monkeypatch):
     fake = FakeGateway()
-    for name in ("start", "state", "qr_text", "me", "logout", "send_text", "download"):
+    names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download")
+    for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
 
@@ -698,6 +706,166 @@ def test_reply_from_the_system_needs_send_mode(client, staff, gw):
     refused("personal_dialog")
 
 
+def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    dialog = Dialog.objects.get()
+    url = f"{CHAT}/dialogs/{dialog.pk}/send-file"
+    body = b"%PDF-1.4 price list"
+
+    def post(name, data=body, caption="", kind="application/pdf"):
+        upload = SimpleUploadedFile(name, data, content_type=kind)
+        return client.post(url, {"file": upload, "caption": caption})
+
+    login(client, staff["m1"])
+    closed = post("Прайс.pdf")
+    assert (closed.status_code, closed.json()) == (409, {"error": "mirror_mode"})
+    Channel.objects.update(mode="send")
+    assert post("Прайс.pdf").json() == {"error": "channel_offline"}
+    Channel.objects.update(state="working")
+    assert gw.sent == []
+
+    answer = post("Прайс 2026.pdf", caption="  Прайс на декабрь ")
+    assert answer.status_code == 200
+    data = answer.json()
+    assert (data["kind"], data["text"], data["origin"]) == ("file", "Прайс на декабрь", "system")
+    assert data["author"] == "Тимур" and data["media"]["name"] == "Прайс 2026.pdf"
+    assert gw.sent == [
+        (channel.code, JID, "file", "application/pdf", "Прайс 2026.pdf", body, "Прайс на декабрь")
+    ]
+    file = client.get(data["media"]["url"])
+    assert b"".join(file.streaming_content) == body and "attachment" in file["Content-Disposition"]
+    dialog.refresh_from_db()
+    assert dialog.last_text == "Прайс на декабрь" and dialog.unread == 0
+    log = AuditLog.objects.get(action="chat.file_sent")
+    assert log.data == {"message": data["id"], "kind": "file", "size": len(body)}
+
+    # Вид файла система берёт по расширению. Тип из браузера она не слушает.
+    gw.next_id = "OUT-2"
+    photo = post("Фото.JPG", b"jpeg-bytes", kind="text/html").json()
+    assert photo["kind"] == "image" and photo["media"]["mime"] == "image/jpeg"
+    assert gw.sent[-1][2:4] == ("image", "image/jpeg")
+    gw.next_id = "OUT-3"
+    assert post("Запись.m4a", b"audio", kind="audio/mp4").json()["kind"] == "audio"
+
+    def refused(response, code, status=422):
+        assert (response.status_code, response.json()) == (status, {"error": code})
+
+    count = Message.objects.count()
+    refused(post("run.exe", b"MZ"), "attachment_type")
+    refused(post("без расширения", b"x"), "attachment_type")
+    refused(post("Пусто.pdf", b""), "file_required")
+    refused(post("Прайс.pdf", caption="х" * 4001), "too_long")
+    limit = service.MAX_UPLOAD
+    monkeypatch.setattr(service, "MAX_UPLOAD", 10)
+    refused(post("Большой.pdf", b"x" * 11), "file_too_big")
+    monkeypatch.setattr(service, "MAX_UPLOAD", limit)
+    sent = len(gw.sent)
+    gw.fail = {"send"}
+    refused(post("Прайс.pdf"), "gateway_down", 502)
+    assert Message.objects.count() == count and len(gw.sent) == sent
+    gw.fail = set()
+    gw.next_id = "OUT-4"
+    assert post("Прайс.pdf").status_code == 200  # поддельный шлюз на месте: отказ выше был его
+    # Имя файла с папками: система берёт только имя.
+    gw.next_id = "OUT-5"
+    odd = service.send_file(staff["m1"], dialog.pk, name="../../etc/Прайс.pdf", data=body)
+    assert odd.media_name == "Прайс.pdf" and gw.sent[-1][4] == "Прайс.pdf"
+    monkeypatch.setattr(service, "MAX_UPLOAD", 10)
+    with pytest.raises(ApiProblem) as problem:
+        service.send_file(staff["m1"], dialog.pk, name="Большой.pdf", data=b"x" * 11)
+    assert problem.value.code == "file_too_big"
+    monkeypatch.setattr(service, "MAX_UPLOAD", limit)
+    gw.fail = set()
+    Dialog.objects.update(is_personal=True)
+    refused(post("Прайс.pdf"), "personal_dialog", 409)
+    login(client, staff["m2"])
+    assert post("Прайс.pdf").status_code == 404
+
+
+def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    gw.media = (b"voice-bytes", "audio/mp4", "")
+    voice = media_message("audioMessage", mimetype="audio/ogg", ptt=True, caption="")
+    hook(client, upsert(channel.code, "IN-1", message=voice))
+    hook(client, upsert(channel.code, "IN-2", message=media_message()))
+    hook(client, upsert(channel.code, "IN-3"))
+    first = Message.objects.get(remote_id="IN-1")
+    url = f"{CHAT}/messages/{first.pk}/transcribe"
+    calls = []
+
+    def fake(data):
+        calls.append(data)
+        return "Здравствуйте, нужна глазурь", 7.5
+
+    login(client, staff["m1"])
+    feed = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()
+    assert feed["can_transcribe"] is False
+    off = post_json(client, url)  # служба выключена: адреса и ключа нет
+    assert (off.status_code, off.json()) == (409, {"error": "transcriber_off"})
+
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
+    assert client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["can_transcribe"]
+    monkeypatch.setattr(service.transcribe, "to_text", fake)
+    login(client, staff["m2"])
+    assert post_json(client, url).status_code == 404 and calls == []
+    login(client, staff["m1"])
+    done = post_json(client, url)
+    assert done.status_code == 200 and calls == [b"voice-bytes"]
+    assert done.json()["transcript"] == "Здравствуйте, нужна глазурь"
+    assert AuditLog.objects.get(action="chat.voice_transcribed").data == {
+        "message": first.pk, "seconds": 7.5,
+    }  # fmt: skip
+    post_json(client, url)  # текст уже есть: второго запроса к службе нет
+    assert calls == [b"voice-bytes"]
+
+    Message.objects.filter(pk=first.pk).update(transcript="")
+    for kind, status, code in (("down", 502, "transcriber_down"), ("bad", 422, "voice_unreadable")):
+
+        def broken(data, kind=kind):
+            raise service.transcribe.TranscribeError(kind)
+
+        monkeypatch.setattr(service.transcribe, "to_text", broken)
+        answer = post_json(client, url)
+        assert (answer.status_code, answer.json()) == (status, {"error": code})
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data: ("", 3.0))
+    assert post_json(client, url).json() == {"error": "voice_empty"}
+    assert Message.objects.get(pk=first.pk).transcript == ""
+
+    photo = Message.objects.get(remote_id="IN-2")
+    assert post_json(client, f"{CHAT}/messages/{photo.pk}/transcribe").json() == {
+        "error": "not_voice"
+    }
+    text = Message.objects.get(remote_id="IN-3")
+    assert post_json(client, f"{CHAT}/messages/{text.pk}/transcribe").status_code == 404
+
+
+def test_transcriber_request(monkeypatch, settings):
+    from apps.channels import transcribe
+
+    with pytest.raises(transcribe.TranscribeError) as problem:
+        transcribe.to_text(b"x")
+    assert problem.value.kind == "off" and not transcribe.is_on()
+    settings.TRANSCRIBER_URL = "http://gateway.test/"  # адрес есть, ключа нет: служба выключена
+    assert not transcribe.is_on()
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "", "voice-key"  # ключ есть, адреса нет
+    assert not transcribe.is_on()
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://gateway.test/", "voice-key"
+    http = FakeHttp({"/transcribe": {"text": " Привет ", "language": "ru", "seconds": 2.5}})
+    monkeypatch.setattr(transcribe.urllib.request, "urlopen", http)
+    assert transcribe.is_on() and transcribe.to_text(b"audio") == ("Привет", 2.5)
+    method, path, _body, headers = http.requests[0]
+    assert (method, path) == ("POST", "/transcribe")
+    assert headers["Authorization"] == "Bearer voice-key"
+    cases = ((422, "bad"), (413, "bad"), (500, "down"), (401, "down"), (URLError(), "down"),
+             (["x"], "down"))  # fmt: skip
+    for answer, kind in cases:
+        http.answers["/transcribe"] = answer
+        with pytest.raises(transcribe.TranscribeError) as problem:
+            transcribe.to_text(b"audio")
+        assert problem.value.kind == kind, answer
+
+
 def test_feed_pages_search_and_read_mark(client, staff, gw):
     channel = make_channel(staff, owner="m1")
     for index in range(service.PAGE + 2):
@@ -761,7 +929,10 @@ class FakeHttp:
 
     def __call__(self, request, timeout=None):
         path = request.full_url.replace("http://gateway.test", "")
-        body = json.loads(request.data) if request.data else None
+        try:
+            body = json.loads(request.data) if request.data else None
+        except ValueError:
+            body = request.data  # файл звука, а не JSON
         self.requests.append((request.get_method(), path, body, dict(request.header_items())))
         answer = self.answers.get(path, {})
         if isinstance(answer, int):
@@ -789,6 +960,8 @@ def test_gateway_requests(monkeypatch, settings):
             "/instance/fetchInstances?instanceName=wa2": [],
             "/message/sendText/wa1": {"key": {"remoteJid": JID, "fromMe": True, "id": "OUT-7"}},
             "/message/sendText/wa2": {"status": "PENDING"},
+            "/message/sendMedia/wa1": {"key": {"remoteJid": JID, "fromMe": True, "id": "OUT-8"}},
+            "/message/sendMedia/wa2": {},
             "/chat/getBase64FromMediaMessage/wa1": {
                 "mimetype": "image/jpeg",
                 "fileName": "a.jpg",
@@ -822,6 +995,20 @@ def test_gateway_requests(monkeypatch, settings):
     assert gateway.me("wa1") == "+77010000001" and gateway.me("wa2") == ""
     assert gateway.send_text("wa1", JID, "Привет") == "OUT-7"
     assert http.requests[-1][2] == {"number": JID, "text": "Привет"}
+    sent = gateway.send_media("wa1", JID, kind="file", mime="application/pdf", name="a.pdf",
+                              data=b"pdf", caption="Прайс")  # fmt: skip
+    assert sent == "OUT-8" and http.requests[-1][2] == {
+        "number": JID,
+        "mediatype": "document",
+        "mimetype": "application/pdf",
+        "media": base64.b64encode(b"pdf").decode(),
+        "fileName": "a.pdf",
+        "caption": "Прайс",
+    }
+    gateway.send_media("wa1", JID, kind="image", mime="image/png", name="a.png", data=b"x")
+    assert http.requests[-1][2]["mediatype"] == "image"
+    with pytest.raises(gateway.GatewayError):
+        gateway.send_media("wa2", JID, kind="file", mime="x", name="a", data=b"x")
     assert gateway.download("wa1", {"key": {"id": "A"}}, voice=True) == (
         b"picture", "image/jpeg", "a.jpg",
     )  # fmt: skip
