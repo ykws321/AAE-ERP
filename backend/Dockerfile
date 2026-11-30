@@ -19,7 +19,8 @@ COPY . .
 # Статические файлы консоли. Значения ключей здесь нужны только для сборки.
 RUN APP_ENV=prod SECRET_KEY=build-only DB_PASSWORD=build-only python manage.py collectstatic --noinput
 
-RUN useradd --system --no-create-home app
+# Папка вложений сообщений. Том Docker получает владельца папки при первом запуске.
+RUN useradd --system --no-create-home app && mkdir -p /srv/media && chown app /srv/media
 USER app
 
 EXPOSE 8000

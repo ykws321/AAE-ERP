@@ -1,0 +1,338 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Pencil, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
+import { postJson } from "../api";
+import type { Me } from "../api";
+import { formatPhone } from "../format";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { ChatChannel, ChatChannels } from "../types";
+import { Empty, ErrorLine, Modal, TextField } from "../ui";
+
+const API = "/api/v1/chat/channels";
+// QR-код живёт 20–60 секунд: окно просит новую картинку и состояние номера через эти паузы.
+const QR_EVERY = 8000;
+const STATE_EVERY = 4000;
+
+function QrWindow({ channel, onClose }: { channel: ChatChannel; onClose: () => void }) {
+  const [tick, setTick] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const check = () =>
+      postJson<ChatChannel>(`${API}/${channel.id}/refresh`)
+        .then((now) => {
+          if (!active) return;
+          setError("");
+          if (now.state === "working") setDone(true);
+        })
+        .catch((problem) => active && setError(problemText(problem)));
+    const first = window.setInterval(() => setTick((value) => value + 1), QR_EVERY);
+    const second = window.setInterval(() => void check(), STATE_EVERY);
+    return () => {
+      active = false;
+      window.clearInterval(first);
+      window.clearInterval(second);
+    };
+  }, [channel.id]);
+
+  return (
+    <Modal title={t.chat.qrTitle(channel.title)} sticky onClose={onClose}>
+      <div className="qr-box">
+        {done ? (
+          <p className="qr-done">{t.chat.qrDone}</p>
+        ) : (
+          <>
+            <ol className="qr-steps">
+              {t.chat.qrSteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+            {/* Картинку отдаёт сервер. Новый адрес каждые 8 секунд: QR-код живёт недолго. */}
+            <img
+              src={`${API}/${channel.id}/qr?t=${tick}`}
+              alt={t.chat.qrAlt}
+              hidden={!ready}
+              onLoad={() => setReady(true)}
+              onError={() => setReady(false)}
+            />
+            {!ready && <p className="muted">{t.chat.qrWait}</p>}
+          </>
+        )}
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="button" onClick={onClose}>
+            {done ? t.chat.done : t.close}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NumberForm(props: {
+  channel: ChatChannel | null;
+  data: ChatChannels;
+  canMode: boolean;
+  onClose: (saved: boolean) => void;
+}) {
+  const { channel, data } = props;
+  const [title, setTitle] = useState(channel?.title ?? "");
+  const [owner, setOwner] = useState(channel?.owner_id ? String(channel.owner_id) : "");
+  const [members, setMembers] = useState<number[]>(
+    channel?.members.map((person) => person.id) ?? [],
+  );
+  const [rule, setRule] = useState(channel?.lead_rule ?? "");
+  const [mode, setMode] = useState(channel?.mode ?? "mirror");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const body: Record<string, unknown> = {
+      title,
+      owner_id: owner ? Number(owner) : null,
+      member_ids: members,
+    };
+    if (rule) body.lead_rule = rule;
+    if (channel && props.canMode && mode !== channel.mode) body.mode = mode;
+    try {
+      await postJson(channel ? `${API}/${channel.id}` : API, body);
+      props.onClose(true);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  function toggle(id: number) {
+    setMembers((rows) => (rows.includes(id) ? rows.filter((item) => item !== id) : [...rows, id]));
+  }
+
+  return (
+    <Modal
+      title={channel ? t.chat.editNumber : t.chat.addNumber}
+      sticky
+      onClose={() => props.onClose(false)}
+    >
+      <form className="form card-form" onSubmit={save}>
+        <TextField label={t.chat.numberTitle} value={title} onChange={setTitle} required />
+        <p className="form-hint">{t.chat.numberHint}</p>
+        <fieldset className="checks">
+          <legend>{t.chat.members}</legend>
+          <p className="form-hint">{t.chat.membersHint}</p>
+          {data.people.map((person) => (
+            <label key={person.id}>
+              <input
+                type="checkbox"
+                checked={members.includes(person.id) || String(person.id) === owner}
+                disabled={String(person.id) === owner}
+                onChange={() => toggle(person.id)}
+              />
+              {person.name}
+              <small>{t.roles[person.role] ?? person.role}</small>
+            </label>
+          ))}
+        </fieldset>
+        <div className="pair">
+          <label className="field">
+            {t.chat.owner}
+            <select value={owner} onChange={(event) => setOwner(event.target.value)}>
+              <option value="">{t.chat.noOwner}</option>
+              {data.people.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {t.chat.rule}
+            <select value={rule} onChange={(event) => setRule(event.target.value)}>
+              {!channel && <option value="" />}
+              {data.rules.map((code) => (
+                <option key={code} value={code}>
+                  {t.chatRules[code] ?? code}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {channel && props.canMode && (
+          <label className="field">
+            {t.chat.mode}
+            <select value={mode} onChange={(event) => setMode(event.target.value)}>
+              {Object.entries(t.chatModes).map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <small className="form-hint">{t.chat.modeHint}</small>
+          </label>
+        )}
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : t.chat.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// «Номера»: РОП подключает номер по QR-коду и ставит на него сотрудников.
+export default function Numbers(props: {
+  me: Me;
+  data: ChatChannels | null;
+  onChange: () => void;
+}) {
+  const { data, onChange } = props;
+  const canManage = props.me.actions.includes("chat.numbers");
+  const [editing, setEditing] = useState<ChatChannel | "new" | null>(null);
+  const [qr, setQr] = useState<ChatChannel | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function act(run: () => Promise<unknown>) {
+    setBusy(true);
+    try {
+      await run();
+      setError("");
+      onChange();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function connect(channel: ChatChannel) {
+    void act(async () => {
+      await postJson(`${API}/${channel.id}/connect`);
+      setQr(channel);
+    });
+  }
+
+  function logout(channel: ChatChannel) {
+    if (!window.confirm(t.chat.logoutAsk)) return;
+    void act(() => postJson(`${API}/${channel.id}/logout`));
+  }
+
+  if (!data) return <p className="muted">{t.loading}</p>;
+  return (
+    <>
+      {canManage && (
+        <div className="toolbar">
+          <button className="primary compact" type="button" onClick={() => setEditing("new")}>
+            <Plus aria-hidden="true" />
+            {t.chat.addNumber}
+          </button>
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+      {data.items.length === 0 && (
+        <Empty title={canManage ? t.chat.noNumbers : t.chat.noNumbersForYou} />
+      )}
+      <ul className="numbers">
+        {data.items.map((channel) => {
+          const owner = channel.members.find((person) => person.id === channel.owner_id);
+          const rule = t.chatRules[channel.lead_rule] ?? channel.lead_rule;
+          return (
+            <li key={channel.id} className="number-card">
+              <header>
+                <b>{channel.title}</b>
+                <span className={`badge state-${channel.state}`}>
+                  {t.chatStates[channel.state] ?? channel.state}
+                </span>
+              </header>
+              <p className="num">
+                {[t.chatKinds[channel.kind], formatPhone(channel.phone)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <dl>
+                <dt>{t.chat.members}</dt>
+                <dd>{channel.members.map((person) => person.name).join(", ") || t.chat.nobody}</dd>
+                <dt>{t.chat.rule}</dt>
+                <dd>{owner && channel.lead_rule === "owner" ? owner.name : rule}</dd>
+                <dt>{t.chat.mode}</dt>
+                <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
+              </dl>
+              <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
+              {canManage && (
+                <div className="actions">
+                  {channel.state !== "working" && (
+                    <button
+                      className="primary compact"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => connect(channel)}
+                    >
+                      <QrCode aria-hidden="true" />
+                      {t.chat.connect}
+                    </button>
+                  )}
+                  <button
+                    className="ghost compact"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void act(() => postJson(`${API}/${channel.id}/refresh`))}
+                  >
+                    <RefreshCw aria-hidden="true" />
+                    {t.chat.check}
+                  </button>
+                  <button
+                    className="ghost compact"
+                    type="button"
+                    onClick={() => setEditing(channel)}
+                  >
+                    <Pencil aria-hidden="true" />
+                    {t.chat.edit}
+                  </button>
+                  {channel.state === "working" && (
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => logout(channel)}
+                    >
+                      <Unplug aria-hidden="true" />
+                      {t.chat.logout}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="muted">{t.chat.gateway}</p>
+      {editing !== null && (
+        <NumberForm
+          channel={editing === "new" ? null : editing}
+          data={data}
+          canMode={props.me.actions.includes("chat.mode")}
+          onClose={(saved) => {
+            setEditing(null);
+            if (saved) onChange();
+          }}
+        />
+      )}
+      {qr && (
+        <QrWindow
+          channel={qr}
+          onClose={() => {
+            setQr(null);
+            onChange();
+          }}
+        />
+      )}
+    </>
+  );
+}

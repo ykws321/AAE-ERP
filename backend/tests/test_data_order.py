@@ -191,6 +191,7 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
     make_user(role=Role.MANAGER)
     do_login(client)
     assert client.get("/api/v1/me").json()["actions"] == [
+        "chat.work",
         "clients.edit",
         "clients.pairs",
         "deals.work",
@@ -264,6 +265,9 @@ def test_head_answers_same_and_different(client, head):
     assert client.get(PAIRS).json()["total"] == 0
     assert AuditLog.objects.filter(action="clients.pair_different").count() == 1
     assert client.get("/api/v1/me").json()["actions"] == [
+        "chat.all",
+        "chat.numbers",
+        "chat.work",
         "clients.edit",
         "clients.import",
         "clients.merge",

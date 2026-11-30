@@ -1,4 +1,5 @@
 # Вся система в 3 контейнерах. Запуск: docker compose up -d --build
+# Свой шлюз WhatsApp — ещё 2 контейнера. Их включает строка COMPOSE_PROFILES=whatsapp в .env.
 # Значения берутся из файла .env (образец: .env.example).
 name: aae-crm
 
@@ -36,6 +37,14 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: db
       DB_PORT: "5432"
+      # Вложения сообщений лежат в томе media_data.
+      MEDIA_DIR: /srv/media
+      # Свой шлюз WhatsApp. Пустой ключ: шлюз выключен, экран «Номера» покажет ошибку шлюза.
+      GATEWAY_URL: http://gateway:8080
+      GATEWAY_KEY: ${GATEWAY_KEY:-}
+      GATEWAY_HOOK_KEY: ${GATEWAY_HOOK_KEY:-}
+    volumes:
+      - media_data:/srv/media
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
@@ -62,7 +71,72 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
+  # Свой шлюз WhatsApp: программа Evolution API (Apache 2.0 с условиями, D-038).
+  # У шлюза нет открытых портов: его видит только сервер CRM внутри сети Docker.
+  gateway:
+    image: evoapicloud/evolution-api:${GATEWAY_VERSION:-v2.3.7}
+    profiles: ["whatsapp"]
+    restart: unless-stopped
+    depends_on:
+      gateway-db:
+        condition: service_healthy
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://gateway:8080
+      TZ: Asia/Almaty
+      AUTHENTICATION_API_KEY: ${GATEWAY_KEY:-}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      # Шлюз не шлёт статистику своему автору.
+      TELEMETRY_ENABLED: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://gateway:${GATEWAY_DB_PASSWORD:-}@gateway-db:5432/gateway?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: aae_crm
+      # Шлюз хранит только вход номера. Сообщения, контакты и чаты хранит CRM.
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      DATABASE_SAVE_IS_ON_WHATSAPP: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      DEL_INSTANCE: "false"
+      QRCODE_LIMIT: "30"
+      LOG_LEVEL: ERROR,WARN
+      LOG_BAILEYS: error
+      # Имя устройства в списке «Связанные устройства» телефона.
+      CONFIG_SESSION_PHONE_CLIENT: AlmatyAgroExport CRM
+      CONFIG_SESSION_PHONE_NAME: Chrome
+    volumes:
+      - gateway_data:/evolution/instances
+    # Шлюз печатает текст каждого сообщения и адрес своей базы в вывод контейнера.
+    # Журнал контейнера выключен: текст клиентов не попадает в файлы Docker.
+    logging:
+      driver: none
+
+  gateway-db:
+    image: postgres:17
+    profiles: ["whatsapp"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: ${GATEWAY_DB_PASSWORD:-}
+    volumes:
+      - gateway_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   db_data:
+  media_data:
+  gateway_data:
+  gateway_db_data:
   caddy_data:
   caddy_config:

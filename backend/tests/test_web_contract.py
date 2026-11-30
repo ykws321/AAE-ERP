@@ -5,6 +5,7 @@ from pathlib import Path
 
 from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
+from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
 from apps.deals import funnels
@@ -78,3 +79,12 @@ def test_deal_codes_have_labels():
     text = (BACKEND / "apps/deals/service.py").read_text(encoding="utf-8")
     events = set(re.findall(r'record\(\s*"deals\.(\w+)"', text))
     assert len(events) >= 8 and keys_of("dealEvents") == events
+
+
+def test_channel_codes_have_labels():
+    assert keys_of("chatStates") == set(Channel.State.values)
+    assert keys_of("chatModes") == set(Channel.Mode.values)
+    assert keys_of("chatRules") == set(Channel.LeadRule.values)
+    assert keys_of("chatKinds") == set(Channel.Kind.values)
+    assert keys_of("chatStatus") == set(Message.Status.values)
+    assert keys_of("chatOrigins") == set(Message.Origin.values)

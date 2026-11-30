@@ -125,6 +125,24 @@ def create_deal(data: dict, *, actor, request=None) -> Deal:
     return deal
 
 
+def open_lead(client, *, owner=None, source: str = "") -> Deal:
+    """Лид из канала: сделка в воронке «Новый клиент» и задача «ответить».
+
+    У клиента уже есть открытая сделка в этой воронке — функция отдаёт её.
+    """
+    known = Deal.objects.filter(client=client, funnel="new_client", result=Deal.Result.OPEN).first()
+    if known is not None:
+        return known
+    deal = Deal(client=client, funnel="new_client", owner=owner,
+                source=source if source in funnels.SOURCES else "")  # fmt: skip
+    with transaction.atomic():
+        _enter_new(deal, None)
+    record("deals.created", obj=deal,
+           data={"funnel": deal.funnel, "client": client.pk,
+                 "owner": owner.pk if owner else None, "source": deal.source})  # fmt: skip
+    return deal
+
+
 def _enter_new(deal: Deal, actor):
     first = funnels.stages(deal.funnel)[0]
     deal.stage, deal.stage_at = first, timezone.now()

@@ -182,3 +182,50 @@ export type Board = {
   won: number;
   lost: number;
 };
+
+export type ChatPerson = { id: number; name: string; role: string };
+
+export type ChatChannel = {
+  id: number;
+  kind: string;
+  title: string;
+  phone: string;
+  state: string;
+  mode: string;
+  lead_rule: string;
+  owner_id: number | null;
+  members: ChatPerson[];
+  dialogs: number;
+};
+
+export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };
+
+export type ChatDialog = {
+  id: number;
+  channel_id: number;
+  channel: string;
+  title: string;
+  phone: string;
+  client_id: number | null;
+  client: string;
+  is_personal: boolean;
+  unread: number;
+  last_at: string | null;
+  last_text: string;
+};
+
+export type ChatMessage = {
+  id: number;
+  direction: "in" | "out";
+  origin: string;
+  kind: string;
+  text: string;
+  status: string;
+  author: string;
+  sent_at: string;
+  media: { url: string; mime: string; name: string; size: number } | null;
+  media_error: boolean;
+  transcript: string;
+};
+
+export type ChatFeed = { dialog: ChatDialog; can_send: boolean; items: ChatMessage[] };

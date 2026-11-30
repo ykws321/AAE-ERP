@@ -3,6 +3,7 @@ import pytest
 from apps.accounts.models import Role
 from apps.accounts.permissions import require_action, require_section
 from apps.audit.service import record
+from apps.channels.api import HookAuth
 from apps.onec.api import ConnectorAuth
 from config.api import api
 
@@ -12,8 +13,20 @@ URL = "/api/v1/audit"
 # Маршруты без раздела. Каждый новый пункт списка — решение в governance/decisions.csv.
 # Профиль доступен каждой роли: свой пароль и своя почта (D-030).
 OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email"}
-# Маршруты коннектора 1С: вход по ключу коннектора, а не по сессии человека (D-025).
-MACHINE_ROUTES = {"/onec/ingest", "/onec/finish"}
+# Маршруты программ: вход по ключу программы, а не по сессии человека.
+# Коннектор 1С (D-025) и свой шлюз WhatsApp (D-038).
+MACHINE_ROUTES = {
+    "/onec/ingest": ConnectorAuth,
+    "/onec/finish": ConnectorAuth,
+    "/chat/hook": HookAuth,
+}
+# Право на действие для маршрутов раздела «Общение». Первое совпадение по концу пути.
+CHAT_ACTIONS = (
+    ("/connect", "chat.numbers"),
+    ("/refresh", "chat.numbers"),
+    ("/qr", "chat.numbers"),
+    ("/logout", "chat.numbers"),
+)
 
 
 def test_anonymous_gets_401(client, db):
@@ -68,9 +81,17 @@ def test_every_route_names_its_section():
                     continue
                 if full in MACHINE_ROUTES:
                     kinds = [type(callback) for callback in operation.auth_callbacks]
-                    assert kinds == [ConnectorAuth], f"{full} has no connector key check"
+                    assert kinds == [MACHINE_ROUTES[full]], f"{full} has no key check"
                     continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
+                # Раздел «Общение»: диалоги ведёт отдел продаж, номера ведёт РОП.
+                if full.startswith("/chat"):
+                    action = getattr(operation.view_func, "action", None)
+                    wanted = next((a for end, a in CHAT_ACTIONS if full.endswith(end)), "chat.work")
+                    if full.startswith("/chat/channels") and "POST" in operation.methods:
+                        wanted = "chat.numbers"
+                    assert action == wanted, f"{full} must require {wanted}"
+                    assert operation.view_func.section == "chat", f"{full} is not in chat"
                 # Каждый маршрут загрузки клиентов требует право на загрузку.
                 if full.startswith("/clients/imports"):
                     action = getattr(operation.view_func, "action", None)
@@ -94,7 +115,7 @@ def test_every_route_names_its_section():
                 if full.startswith("/clients") and "POST" in operation.methods:
                     assert getattr(operation.view_func, "action", None), f"{full} has no action"
     assert checked >= 12
-    assert OPEN_ROUTES | MACHINE_ROUTES <= {
+    assert OPEN_ROUTES | set(MACHINE_ROUTES) <= {
         f"{prefix}{path}".rstrip("/") or "/"
         for prefix, router in api._routers
         for path in router.path_operations

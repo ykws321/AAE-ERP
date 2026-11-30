@@ -22,6 +22,7 @@ import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
 import Access from "./sections/Access";
 import CatalogQueue from "./sections/CatalogQueue";
+import Chat from "./sections/Chat";
 import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
@@ -274,8 +275,9 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         {section === "access" && <Access />}
         {section === "catalog_queue" && <CatalogQueue />}
         {section === "my_day" && <MyDay me={me} />}
+        {section === "chat" && <Chat me={me} />}
         {section &&
-          !["clients", "products", "access", "catalog_queue", "my_day"].includes(section) && (
+          !["clients", "products", "access", "catalog_queue", "my_day", "chat"].includes(section) && (
             <>
               <h1>{t.menu[section] ?? section}</h1>
               <p>{t.sectionInWork}</p>
