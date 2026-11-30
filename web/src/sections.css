@@ -87,6 +87,95 @@ p.muted.hint {
   height: 18px;
 }
 
+/* Форма карточки клиента */
+.card-form .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.field textarea {
+  width: 100%;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  min-height: 96px;
+  padding: 10px 14px;
+  font-family: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+.field textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.phone-rows {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.phone-rows legend {
+  padding: 0 6px;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.phone-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 40px;
+  gap: 8px;
+  align-items: end;
+}
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.icon-button svg,
+.link.with-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.link.with-icon {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-self: start;
+}
+.card-edit {
+  margin-left: auto;
+}
+.merges {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.merges li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.merges small {
+  display: block;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+
 /* Вопросы о похожих клиентах */
 .pairs-bar {
   display: flex;
@@ -765,8 +854,16 @@ p.note {
     grid-template-columns: minmax(0, 1fr);
   }
   .pair-sides,
-  .groups li {
+  .groups li,
+  .card-form .pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .phone-row {
+    grid-template-columns: minmax(0, 1fr) 40px;
+  }
+  .phone-row label:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1 / -1;
   }
   .rows.products .row {
     grid-template-columns: repeat(3, auto) minmax(0, 1fr);

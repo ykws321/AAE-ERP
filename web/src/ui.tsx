@@ -102,7 +102,7 @@ export function TextField(props: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "email";
+  type?: "text" | "email" | "tel" | "date";
   autoComplete?: string;
   required?: boolean;
 }) {
