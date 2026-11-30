@@ -134,6 +134,9 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 # Защита входа: число неверных попыток для пары «почта и адрес» и окно в минутах.
+# Код первого запуска. В среде prod экран первого запуска закрыт без этого кода.
+SETUP_CODE = env("SETUP_CODE")
+
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15
 

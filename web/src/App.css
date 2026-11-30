@@ -204,9 +204,29 @@
   border-top: 1px solid var(--line);
 }
 
-.who div {
+.who-button {
   flex: 1;
   min-width: 0;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+  transition: background var(--fast) var(--ease);
+}
+.who-button:hover,
+.who-button:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.topbar-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
 }
 
 .who b,

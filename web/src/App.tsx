@@ -13,17 +13,22 @@ import {
   Package,
   SlidersHorizontal,
   Sun,
+  UserRound,
   Users,
   Warehouse,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { ApiError, fetchMe, login, logout } from "./api";
+import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
+import Access from "./sections/Access";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
+import Profile from "./sections/Profile";
+import SetupForm from "./sections/Setup";
 import { errorText, t } from "./strings";
 import "./App.css";
 import "./sections.css";
+import { PasswordField } from "./ui";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -45,6 +50,7 @@ type State =
   | { kind: "loading" }
   | { kind: "failed" }
   | { kind: "anonymous" }
+  | { kind: "setup"; code: boolean }
   | { kind: "user"; me: Me };
 
 export default function App() {
@@ -53,8 +59,14 @@ export default function App() {
   useEffect(() => {
     let active = true;
     fetchMe()
-      .then((me) => {
-        if (active) setState(me ? { kind: "user", me } : { kind: "anonymous" });
+      .then(async (me) => {
+        if (me) return { kind: "user", me } as State;
+        // Никто не вошёл. В пустой системе вместо входа идёт экран первого запуска.
+        const first = await fetchSetup();
+        return (first.needed ? { kind: "setup", code: first.code } : { kind: "anonymous" }) as State;
+      })
+      .then((next) => {
+        if (active) setState(next);
       })
       .catch(() => {
         if (active) setState({ kind: "failed" });
@@ -75,6 +87,9 @@ export default function App() {
       {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
       {state.kind === "anonymous" && (
         <LoginForm onLogin={(me) => setState({ kind: "user", me })} />
+      )}
+      {state.kind === "setup" && (
+        <SetupForm needCode={state.code} brand={<Brand />} onDone={(me) => setState({ kind: "user", me })} />
       )}
       {state.kind === "user" && (
         <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
@@ -125,16 +140,12 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
             onChange={(event) => setEmail(event.target.value)}
           />
         </label>
-        <label>
-          {t.login.password}
-          <input
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
+        <PasswordField
+          label={t.login.password}
+          autoComplete="current-password"
+          value={password}
+          onChange={setPassword}
+        />
         {error && (
           <p className="error" role="alert">
             {error}
@@ -148,7 +159,9 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
   );
 }
 
-function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
+function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
+  const [me, setMe] = useState(first);
+  const [profile, setProfile] = useState(false);
   const [section, setSection] = useState(me.menu[0] ?? "");
   const [error, setError] = useState("");
   const nav = useRef<HTMLElement>(null);
@@ -193,7 +206,18 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     <div className="shell">
       <header className="topbar glass">
         <Brand />
-        {exit}
+        <span className="topbar-actions">
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={t.profile.open}
+            title={t.profile.open}
+            onClick={() => setProfile(true)}
+          >
+            <UserRound aria-hidden="true" />
+          </button>
+          {exit}
+        </span>
       </header>
       <aside className="rail glass">
         <Brand />
@@ -215,10 +239,10 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           })}
         </nav>
         <div className="who">
-          <div>
+          <button className="who-button" type="button" title={t.profile.open} onClick={() => setProfile(true)}>
             <b>{me.email}</b>
             <span>{t.roles[me.role] ?? me.role}</span>
-          </div>
+          </button>
           {exit}
         </div>
       </aside>
@@ -230,7 +254,8 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         )}
         {section === "clients" && <Clients me={me} />}
         {section === "products" && <Products />}
-        {section && section !== "clients" && section !== "products" && (
+        {section === "access" && <Access />}
+        {section && !["clients", "products", "access"].includes(section) && (
           <>
             <h1>{t.menu[section] ?? section}</h1>
             <p>{t.sectionInWork}</p>
@@ -238,6 +263,9 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         )}
         {!section && <p>{t.noSections}</p>}
       </main>
+      {profile && (
+        <Profile me={me} onClose={() => setProfile(false)} onEmail={(email) => setMe({ ...me, email })} />
+      )}
     </div>
   );
 }
