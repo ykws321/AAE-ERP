@@ -1334,6 +1334,49 @@ video.msg-media {
   justify-self: end;
 }
 
+/* Консоль платформы: список ключей и каналов. */
+.console-block {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+.console-block h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.console-block > p {
+  max-width: none;
+  margin: 0;
+}
+.keys {
+  padding: 0;
+  margin: 4px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.keys li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.keys li > div {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 2px;
+  min-width: 0;
+}
+.keys small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.keys .actions {
+  display: flex;
+  gap: 8px;
+}
+
 @media (max-width: 860px) {
   .chat {
     grid-template-columns: minmax(0, 1fr);

@@ -9,6 +9,7 @@ from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
 from apps.deals import funnels
+from apps.vault import service as vault
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = (ROOT / "web" / "src" / "strings.ts").read_text(encoding="utf-8")
@@ -88,3 +89,8 @@ def test_channel_codes_have_labels():
     assert keys_of("chatKinds") == set(Channel.Kind.values)
     assert keys_of("chatStatus") == set(Message.Status.values)
     assert keys_of("chatOrigins") == set(Message.Origin.values)
+
+
+def test_every_key_of_the_console_has_a_label_and_a_hint():
+    assert keys_of("secretNames") == set(vault.NAMES)
+    assert keys_of("secretHints") == set(vault.NAMES)

@@ -84,6 +84,11 @@ def test_every_route_names_its_section():
                     assert kinds == [MACHINE_ROUTES[full]], f"{full} has no key check"
                     continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
+                # Ключи и токены видит и меняет только владелец платформы.
+                if full.startswith("/console/secrets"):
+                    action = getattr(operation.view_func, "action", None)
+                    assert action == "console.secrets", f"{full} has no action"
+                    assert operation.view_func.section == "console", f"{full} is not in console"
                 # Раздел «Сообщения»: диалоги ведёт отдел продаж, номера ведёт РОП.
                 if full.startswith("/chat"):
                     action = getattr(operation.view_func, "action", None)
