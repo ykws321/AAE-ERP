@@ -180,15 +180,47 @@ def head(client, make_user):
     return user
 
 
-def test_manager_cannot_read_or_answer_questions(client, make_user):
+def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, make_user):
+    make("Сластена", phones=["+77010000001"], manager_name="Тимур")
+    make("Сластена", phones=["+77010000002"], manager_name="  тимур ")
+    make("Ромашка", phones=["+77010000003"], manager_name="Тимур")
+    make("Ромашка", phones=["+77010000004"])
+    mine = make("Лютик", phones=["+77010000005"], manager_name="Тимур")
+    other = make("Лютик", phones=["+77010000006"], manager_name="Зульфира")
+    dedup.scan()
+    make_user(role=Role.MANAGER)
+    do_login(client)
+    assert client.get("/api/v1/me").json()["actions"] == ["clients.pairs"]
+    items = {item["low"]["name"]: item for item in client.get(PAIRS).json()["items"]}
+    assert {name: item["needs_head"] for name, item in items.items()} == {
+        "Сластена": False,
+        "Ромашка": False,
+        "Лютик": True,
+    }
+    # Свои пары менеджер решает сам.
+    same = {"verdict": "same", "keep": items["Сластена"]["low"]["id"]}
+    assert post_json(client, f"{PAIRS}/{items['Сластена']['id']}", same).json() == {"ok": True}
+    different = {"verdict": "different"}
+    assert post_json(client, f"{PAIRS}/{items['Ромашка']['id']}", different).json() == {"ok": True}
+    # Пару 2 разных исполнителей менеджер не решает: ни «один», ни «разные».
+    for body in ({"verdict": "same", "keep": mine.id}, different):
+        refused = post_json(client, f"{PAIRS}/{items['Лютик']['id']}", body)
+        assert (refused.status_code, refused.json()) == (403, {"error": "needs_head"})
+    assert Client.objects.filter(id__in=[mine.id, other.id]).count() == 2
+    assert ClientPair.objects.get(low=mine).status == ClientPair.Status.OPEN
+    # Новый поиск запускает руководитель.
+    assert post_json(client, f"{PAIRS}/scan").json() == {"error": "forbidden"}
+    assert Client.objects.count() == 5
+
+
+def test_role_outside_sales_does_not_see_questions(client, make_user):
     make("Сластена", phones=["+77010000001"])
     make("Сластена", phones=["+77010000002"])
     dedup.scan()
     pair = ClientPair.objects.get()
-    make_user(role=Role.MANAGER)
+    make_user(role=Role.MARKETER)
     do_login(client)
     assert client.get(PAIRS).json() == {"error": "forbidden"}
-    assert post_json(client, f"{PAIRS}/scan").status_code == 403
     body = {"verdict": "same", "keep": pair.low_id}
     assert post_json(client, f"{PAIRS}/{pair.id}", body).status_code == 403
     assert Client.objects.count() == 2
@@ -227,7 +259,11 @@ def test_head_answers_same_and_different(client, head):
     assert post_json(client, f"{PAIRS}/999999", {"verdict": "different"}).status_code == 404
     assert client.get(PAIRS).json()["total"] == 0
     assert AuditLog.objects.filter(action="clients.pair_different").count() == 1
-    assert client.get("/api/v1/me").json()["actions"] == ["clients.import", "clients.merge"]
+    assert client.get("/api/v1/me").json()["actions"] == [
+        "clients.import",
+        "clients.merge",
+        "clients.pairs",
+    ]
 
 
 def test_import_starts_the_search_and_merged_card_does_not_come_back(client, head):

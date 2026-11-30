@@ -45,7 +45,15 @@ def menu_for(role: str) -> list[str]:
 ACTIONS: dict[str, set[str]] = {
     # Загрузка клиентов из файла меняет базу для всего отдела.
     "clients.import": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
-    # Слияние клиентов убирает карточку. Решение принимает руководитель.
+    # На вопрос о похожих клиентах отвечает отдел продаж.
+    "clients.pairs": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
+    # Пару с 2 разными исполнителями и новый поиск решает руководитель.
     "clients.merge": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 

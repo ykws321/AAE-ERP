@@ -74,11 +74,15 @@ def test_manager_reads_clients_but_cannot_import(client, make_user):
     assert client.get(f"{IMPORTS}/1").status_code == 403
     assert commit(client, 1).status_code == 403
     assert ImportBatch.objects.count() == 0
-    assert client.get("/api/v1/me").json()["actions"] == []
+    assert client.get("/api/v1/me").json()["actions"] == ["clients.pairs"]
 
 
 def test_me_lists_the_import_action_for_the_sales_head(client, head):
-    assert client.get("/api/v1/me").json()["actions"] == ["clients.import", "clients.merge"]
+    assert client.get("/api/v1/me").json()["actions"] == [
+        "clients.import",
+        "clients.merge",
+        "clients.pairs",
+    ]
 
 
 def test_upload_reads_every_sheet_and_plans_rows(client, head):

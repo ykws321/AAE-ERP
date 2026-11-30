@@ -8,7 +8,7 @@ import { ErrorLine, Modal } from "../ui";
 
 const PAIRS = "/api/v1/clients/pairs";
 
-function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep: () => void }) {
+function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep?: () => void }) {
   const facts = [
     client.city,
     client.contact_person,
@@ -29,15 +29,18 @@ function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep:
         <small>{facts.filter(Boolean).join(" · ")}</small>
         {client.note && <small className="side-note">{client.note}</small>}
       </div>
-      <button className="ghost" type="button" disabled={busy} onClick={onKeep}>
-        {t.pairs.keep}
-      </button>
+      {onKeep && (
+        <button className="ghost" type="button" disabled={busy} onClick={onKeep}>
+          {t.pairs.keep}
+        </button>
+      )}
     </div>
   );
 }
 
 // Вопросы о похожих клиентах. Человек отвечает: 1 клиент или 2 разных.
-export default function Pairs({ onClose }: { onClose: (changed: boolean) => void }) {
+// head — у человека есть право руководителя: новый поиск и пары 2 разных исполнителей.
+export default function Pairs({ head, onClose }: { head: boolean; onClose: (changed: boolean) => void }) {
   const list = useList<Pair, PairPage>((offset) => getJson<PairPage>(PAIRS, { offset, limit: 20 }), "open");
   const [done, setDone] = useState<number[]>([]);
   const [merged, setMerged] = useState(false);
@@ -89,9 +92,11 @@ export default function Pairs({ onClose }: { onClose: (changed: boolean) => void
       {left > 0 && <p className="muted hint">{t.pairs.hint}</p>}
       <div className="pairs-bar">
         <span className="num">{list.data ? t.pairs.left(left) : t.loading}</span>
-        <button className="link" type="button" disabled={busy} onClick={scan}>
-          {busy ? t.pairs.scanning : t.pairs.scan}
-        </button>
+        {head && (
+          <button className="link" type="button" disabled={busy} onClick={scan}>
+            {busy ? t.pairs.scanning : t.pairs.scan}
+          </button>
+        )}
       </div>
       {note && (
         <p className="ok-line" role="status">
@@ -101,25 +106,40 @@ export default function Pairs({ onClose }: { onClose: (changed: boolean) => void
       {(error || list.error) && <ErrorLine text={error || list.error} />}
       {list.data && shown.length === 0 && left === 0 && <p className="muted">{t.pairs.empty}</p>}
       <ul className="pairs" aria-busy={busy || list.busy}>
-        {shown.map((pair) => (
-          <li key={pair.id}>
-            <p className="pair-why">
-              <span className="badge num">{t.pairs.likeness(Math.round(pair.score * 100))}</span>
-              {pair.reasons.map((code) => (
-                <span className="badge" key={code}>
-                  {t.pairReasons[code] ?? code}
-                </span>
-              ))}
-            </p>
-            <div className="pair-sides">
-              <Side client={pair.low} busy={busy} onKeep={() => answer(pair, "same", pair.low.id)} />
-              <Side client={pair.high} busy={busy} onKeep={() => answer(pair, "same", pair.high.id)} />
-            </div>
-            <button className="link" type="button" disabled={busy} onClick={() => answer(pair, "different")}>
-              {t.pairs.different}
-            </button>
-          </li>
-        ))}
+        {shown.map((pair) => {
+          const open = head || !pair.needs_head;
+          return (
+            <li key={pair.id}>
+              <p className="pair-why">
+                <span className="badge num">{t.pairs.likeness(Math.round(pair.score * 100))}</span>
+                {pair.reasons.map((code) => (
+                  <span className="badge" key={code}>
+                    {t.pairReasons[code] ?? code}
+                  </span>
+                ))}
+              </p>
+              <div className="pair-sides">
+                <Side
+                  client={pair.low}
+                  busy={busy}
+                  onKeep={open ? () => answer(pair, "same", pair.low.id) : undefined}
+                />
+                <Side
+                  client={pair.high}
+                  busy={busy}
+                  onKeep={open ? () => answer(pair, "same", pair.high.id) : undefined}
+                />
+              </div>
+              {open ? (
+                <button className="link" type="button" disabled={busy} onClick={() => answer(pair, "different")}>
+                  {t.pairs.different}
+                </button>
+              ) : (
+                <p className="muted pair-note">{t.pairs.needsHead}</p>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {shown.length > 0 && list.items.length < (list.data?.total ?? 0) && (
         <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>

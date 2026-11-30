@@ -271,14 +271,29 @@ def list_pairs(*, limit: int = 20, offset: int = 0) -> tuple[list[ClientPair], i
     return list(page[offset : offset + limit]), rows.count()
 
 
-def decide(pair_id: int, *, verdict: str, keep: int | None = None, actor=None, request=None):
-    """Ответ человека: «same» сливает клиентов, «different» закрывает вопрос навсегда."""
+def needs_head(pair: ClientPair) -> bool:
+    """У карточек 2 разных исполнителя: вопрос решает руководитель."""
+    low = importer.clean(pair.low.manager_name)
+    high = importer.clean(pair.high.manager_name)
+    return bool(low and high and low != high)
+
+
+def decide(
+    pair_id: int, *, verdict: str, keep: int | None = None, head=True, actor=None, request=None
+):
+    """Ответ человека: «same» сливает клиентов, «different» закрывает вопрос навсегда.
+
+    head — у человека есть право руководителя. Без него пара с 2 разными
+    исполнителями закрыта: менеджер не решает судьбу клиента другого менеджера.
+    """
     with transaction.atomic():
         pair = ClientPair.objects.select_for_update().filter(pk=pair_id).first()
         if pair is None:
             raise ApiProblem(404, "not_found")
         if pair.status != ClientPair.Status.OPEN:
             raise ApiProblem(409, "pair_closed")
+        if not head and needs_head(pair):
+            raise ApiProblem(403, "needs_head")
         if verdict == "different":
             pair.status = ClientPair.Status.DIFFERENT
             pair.decided_by, pair.decided_at = actor, timezone.now()

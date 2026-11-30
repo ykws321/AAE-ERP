@@ -93,7 +93,14 @@ export type ProductPage = {
   items: Product[];
 };
 
-export type Pair = { id: number; score: number; reasons: string[]; low: Client; high: Client };
+export type Pair = {
+  id: number;
+  score: number;
+  reasons: string[];
+  low: Client;
+  high: Client;
+  needs_head: boolean;
+};
 export type PairPage = { total: number; items: Pair[] };
 
 export type GroupItem = { id: number; code: string; is_main: boolean; prices: number };

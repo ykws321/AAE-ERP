@@ -75,10 +75,11 @@ def test_every_route_names_its_section():
                 if full.startswith("/clients/imports"):
                     action = getattr(operation.view_func, "action", None)
                     assert action == "clients.import", f"{full} has no action"
-                # Каждый маршрут вопросов о похожих клиентах требует право на слияние.
+                # Похожие клиенты: ответ — право отдела продаж, поиск — право руководителя.
                 if full.startswith("/clients/pairs"):
                     action = getattr(operation.view_func, "action", None)
-                    assert action == "clients.merge", f"{full} has no action"
+                    wanted = "clients.merge" if full.endswith("/scan") else "clients.pairs"
+                    assert action == wanted, f"{full} has action {action}"
     assert checked >= 12
     assert OPEN_ROUTES | MACHINE_ROUTES <= {
         f"{prefix}{path}".rstrip("/") or "/"
