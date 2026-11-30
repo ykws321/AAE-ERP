@@ -29,6 +29,7 @@ export default function Clients({ me }: { me: Me }) {
     `${query}|${city}|${status}`,
   );
   const canImport = me.actions.includes("clients.import");
+  const canAnswer = me.actions.includes("clients.pairs");
   const canMerge = me.actions.includes("clients.merge");
   const [pairs, setPairs] = useState(false);
   const [questions, setQuestions] = useState(0);
@@ -36,7 +37,7 @@ export default function Clients({ me }: { me: Me }) {
 
   // Число вопросов о похожих клиентах для кнопки. Ошибка здесь не мешает списку.
   useEffect(() => {
-    if (!canMerge) return;
+    if (!canAnswer) return;
     let active = true;
     getJson<PairPage>("/api/v1/clients/pairs", { limit: 1 })
       .then((page) => {
@@ -46,7 +47,7 @@ export default function Clients({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [canMerge, round]);
+  }, [canAnswer, round]);
   const filtered = Boolean(query || city || status);
   const total = list.data?.total ?? 0;
 
@@ -62,7 +63,7 @@ export default function Clients({ me }: { me: Me }) {
       <div className="section-head">
         <h1>{t.menu.clients}</h1>
         <span className="head-actions">
-          {canMerge && (
+          {canAnswer && (canMerge || questions > 0) && (
             <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
               <CopyCheck aria-hidden="true" />
               {t.pairs.button(questions)}
@@ -163,6 +164,7 @@ export default function Clients({ me }: { me: Me }) {
       )}
       {pairs && (
         <Pairs
+          head={canMerge}
           onClose={(changed) => {
             setPairs(false);
             setRound((value) => value + 1);

@@ -25,6 +25,11 @@ def require_section(section: str):
     return decorator
 
 
+def has_action(user, action: str) -> bool:
+    """Есть ли у человека право на действие. Для выбора внутри маршрута."""
+    return user.role in ACTIONS[action]
+
+
 def require_action(action: str):
     """Пускает только роль, которой разрешено это действие. Ставьте под require_section."""
     if action not in ACTIONS:

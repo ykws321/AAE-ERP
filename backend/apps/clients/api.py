@@ -5,7 +5,7 @@ from datetime import date, datetime
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_action, require_section
+from apps.accounts.permissions import has_action, require_action, require_section
 
 from . import dedup, importer, service
 
@@ -176,6 +176,7 @@ class PairOut(Schema):
     reasons: list[str]
     low: ClientOut
     high: ClientOut
+    needs_head: bool
 
 
 class PairPage(Schema):
@@ -190,7 +191,7 @@ class VerdictIn(Schema):
 
 @router.get("/pairs", response=PairPage)
 @require_section("clients")
-@require_action("clients.merge")
+@require_action("clients.pairs")
 def list_pairs(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
     """Вопросы о похожих клиентах: сначала самые похожие."""
     items, total = dedup.list_pairs(limit=limit, offset=offset)
@@ -203,6 +204,7 @@ def list_pairs(request, limit: int = Query(20, ge=1, le=50), offset: int = Query
                 "reasons": pair.reasons,
                 "low": _client(pair.low),
                 "high": _client(pair.high),
+                "needs_head": dedup.needs_head(pair),
             }
             for pair in items
         ],
@@ -219,10 +221,17 @@ def scan_pairs(request):
 
 @router.post("/pairs/{pair_id}")
 @require_section("clients")
-@require_action("clients.merge")
+@require_action("clients.pairs")
 def decide_pair(request, pair_id: int, body: VerdictIn):
     """Ответ на вопрос: «same» с id карточки, которая остаётся, или «different»."""
-    dedup.decide(pair_id, verdict=body.verdict, keep=body.keep, actor=request.user, request=request)
+    dedup.decide(
+        pair_id,
+        verdict=body.verdict,
+        keep=body.keep,
+        head=has_action(request.user, "clients.merge"),
+        actor=request.user,
+        request=request,
+    )
     return {"ok": True}
 
 
