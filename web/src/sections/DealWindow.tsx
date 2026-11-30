@@ -1,0 +1,339 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { getJson, postJson } from "../api";
+import type { Me } from "../api";
+import { stageName, taskText, useDealsMeta } from "../deals";
+import { formatMoment, toLocalInput } from "../format";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { DealFull } from "../types";
+import { ErrorLine, Modal, TextField } from "../ui";
+
+const DEALS = "/api/v1/deals";
+
+// Окно сделки: этап, квалификация, задачи, отказ или успех, история.
+export default function DealWindow(props: {
+  me: Me;
+  dealId: number;
+  onClose: (changed: boolean) => void;
+}) {
+  const { me } = props;
+  const meta = useDealsMeta();
+  const [deal, setDeal] = useState<DealFull | null>(null);
+  const [facts, setFacts] = useState<Record<string, string>>({});
+  const [changed, setChanged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [title, setTitle] = useState("");
+  const [due, setDue] = useState(() => toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)));
+  const [losing, setLosing] = useState(false);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+
+  function show(next: DealFull) {
+    setDeal(next);
+    setFacts(next.facts);
+  }
+
+  useEffect(() => {
+    let active = true;
+    getJson<DealFull>(`${DEALS}/${props.dealId}`)
+      .then((data) => {
+        if (active) show(data);
+      })
+      .catch((problem) => {
+        if (active) setError(problemText(problem));
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.dealId]);
+
+  async function send(path: string, body: object = {}) {
+    setBusy(true);
+    setError("");
+    try {
+      show(await postJson<DealFull>(`${DEALS}/${props.dealId}${path}`, body));
+      setChanged(true);
+      return true;
+    } catch (problem) {
+      setError(problemText(problem));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finish(taskId: number) {
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(`${DEALS}/tasks/${taskId}/done`);
+      show(await getJson<DealFull>(`${DEALS}/${props.dealId}`));
+      setChanged(true);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addTask(event: FormEvent) {
+    event.preventDefault();
+    if (await send("/tasks", { title, due_at: new Date(due).toISOString() })) setTitle("");
+  }
+
+  const close = () => props.onClose(changed);
+  if (!deal) {
+    return (
+      <Modal title={t.loading} onClose={close}>
+        {error && <ErrorLine text={error} />}
+      </Modal>
+    );
+  }
+  const stages = meta?.funnels.find((item) => item.code === deal.funnel)?.stages ?? [];
+  const index = stages.findIndex((item) => item.code === deal.stage);
+  const open = deal.result === "open";
+  const last = index === stages.length - 1;
+  const dirty = (meta?.facts ?? []).some(
+    (name) => (facts[name] ?? "") !== (deal.facts[name] ?? ""),
+  );
+  const canAssign = me.actions.includes("deals.all");
+
+  return (
+    <Modal title={deal.client} wide onClose={close}>
+      <p className="card-line">
+        <span className="badge">{t.dealFunnels[deal.funnel] ?? deal.funnel}</span>
+        {deal.source && <span className="badge">{t.dealSources[deal.source] ?? deal.source}</span>}
+        <span>{[deal.city, deal.title].filter(Boolean).join(" · ")}</span>
+      </p>
+      {!open && (
+        <p className={deal.result === "won" ? "ok-line" : "error-line"} role="status">
+          {deal.result === "won"
+            ? t.deals.resultWon
+            : t.deals.resultLost(
+                [t.dealReasons[deal.lost_reason] ?? deal.lost_reason, deal.lost_note]
+                  .filter(Boolean)
+                  .join(". "),
+              )}
+        </p>
+      )}
+      {error && <ErrorLine text={error} />}
+
+      <section className="card-part">
+        <h3>{t.deals.stage}</h3>
+        <ol className="stage-steps">
+          {stages.map((item, at) => (
+            <li key={item.code}>
+              <button
+                type="button"
+                className={at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"}
+                aria-current={at === index ? "step" : undefined}
+                disabled={busy || !open || at === index}
+                onClick={() => void send("/stage", { stage: item.code })}
+              >
+                {stageName(deal.funnel, item.code)}
+              </button>
+            </li>
+          ))}
+        </ol>
+        {open && (
+          <p className="muted">
+            {[
+              deal.due_at
+                ? deal.overdue
+                  ? t.deals.overdue
+                  : t.deals.due(formatMoment(deal.due_at))
+                : "",
+              t.deals.stageHint,
+            ]
+              .filter(Boolean)
+              .join(". ")}
+          </p>
+        )}
+      </section>
+
+      <section className="card-part">
+        <h3>{t.deals.owner}</h3>
+        {canAssign && open ? (
+          <label className="field">
+            <select
+              aria-label={t.deals.owner}
+              value={deal.owner_id ?? ""}
+              disabled={busy}
+              onChange={(event) => void send("/owner", { owner_id: Number(event.target.value) })}
+            >
+              {deal.owner_id === null && <option value="" />}
+              {(meta?.people ?? []).map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p>{deal.owner}</p>
+        )}
+      </section>
+
+      {deal.funnel === "new_client" && (
+        <section className="card-part">
+          <h3>{t.deals.facts}</h3>
+          <div className="form card-form">
+            <div className="pair">
+              {(meta?.facts ?? []).map((name) => (
+                <TextField
+                  key={name}
+                  label={t.dealFacts[name] ?? name}
+                  value={facts[name] ?? ""}
+                  onChange={(value) => setFacts((old) => ({ ...old, [name]: value }))}
+                />
+              ))}
+            </div>
+            {open && dirty && (
+              <div className="actions">
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void send("/facts", facts)}
+                >
+                  {t.deals.saveFacts}
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section className="card-part">
+        <h3>{t.deals.tasks}</h3>
+        <ul className="task-list">
+          {deal.tasks.map((task) => (
+            <li key={task.id} className={task.state === "open" ? "" : "closed"}>
+              <span>
+                <b>{taskText(task, deal.funnel)}</b>
+                <small className={task.overdue ? "late num" : "num"}>
+                  {[
+                    formatMoment(task.due_at),
+                    task.assignee,
+                    task.state === "done"
+                      ? t.deals.taskDone
+                      : task.state === "cancelled"
+                        ? t.deals.taskCancelled
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              {task.state === "open" && (
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finish(task.id)}
+                >
+                  {t.deals.done}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {open && (
+          <form className="task-add" onSubmit={addTask}>
+            <TextField label={t.deals.taskTitle} required value={title} onChange={setTitle} />
+            <label className="field">
+              {t.deals.taskDue}
+              <input
+                type="datetime-local"
+                required
+                value={due}
+                onChange={(event) => setDue(event.target.value)}
+              />
+            </label>
+            <button className="ghost" type="submit" disabled={busy}>
+              {t.deals.addTask}
+            </button>
+          </form>
+        )}
+      </section>
+
+      {open && (
+        <section className="card-part">
+          <div className="deal-ends">
+            {last && (
+              <button
+                className="primary compact"
+                type="button"
+                disabled={busy}
+                onClick={() => void send("/won")}
+              >
+                {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
+              </button>
+            )}
+            {!losing && (
+              <button
+                className="ghost"
+                type="button"
+                disabled={busy}
+                onClick={() => setLosing(true)}
+              >
+                {t.deals.lost}
+              </button>
+            )}
+          </div>
+          {losing && (
+            <div className="form card-form">
+              <div className="pair">
+                <label className="field">
+                  {t.deals.lostReason}
+                  <select value={reason} onChange={(event) => setReason(event.target.value)}>
+                    <option value="" />
+                    {(meta?.reasons ?? []).map((code) => (
+                      <option key={code} value={code}>
+                        {t.dealReasons[code] ?? code}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
+              </div>
+              <div className="actions">
+                <button
+                  className="ghost danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void send("/lost", { reason, note })}
+                >
+                  {t.deals.confirmLost}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="card-part">
+        <h3>{t.deals.history}</h3>
+        <ul className="events">
+          {deal.events.map((event, at) => {
+            const code = event.action.split(".")[1] ?? event.action;
+            const to =
+              typeof event.data.to === "string" ? stageName(deal.funnel, event.data.to) : "";
+            const why =
+              typeof event.data.reason === "string" ? (t.dealReasons[event.data.reason] ?? "") : "";
+            return (
+              <li key={at}>
+                <span>{[t.dealEvents[code] ?? code, to, why].filter(Boolean).join(": ")}</span>
+                <small className="num">
+                  {[formatMoment(event.at), event.by].filter(Boolean).join(" · ")}
+                </small>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </Modal>
+  );
+}

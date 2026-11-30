@@ -9,7 +9,7 @@
 import itertools
 from collections import Counter, defaultdict
 
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
@@ -135,6 +135,7 @@ def scan(*, actor=None, request=None) -> dict:
     Ответ человека «разные» остаётся в силе: такую пару система больше не спрашивает.
     """
     merged = 0
+    blocked: set[tuple[int, int]] = set()
     with transaction.atomic():
         # Замок: 2 поиска в 1 время не создают 2 одинаковых вопроса.
         with connection.cursor() as cursor:
@@ -147,14 +148,22 @@ def scan(*, actor=None, request=None) -> dict:
                     "low_id", "high_id"
                 )
             )
-            strong = [pair for pair in strong if pair not in decided]
+            strong = [pair for pair in strong if pair not in decided and pair not in blocked]
             if not strong:
                 break
             low, high = strong[0]
             reasons = candidates(_facts())[(low, high)][1]
-            merge(
-                Client.objects.get(id=low), Client.objects.get(id=high), reasons=reasons, auto=True
-            )
+            try:
+                merge(
+                    Client.objects.get(id=low),
+                    Client.objects.get(id=high),
+                    reasons=reasons,
+                    auto=True,
+                )
+            except ApiProblem:
+                # Слияние невозможно без человека: пара остаётся вопросом.
+                blocked.add((low, high))
+                continue
             merged += 1
         found = candidates(_facts())
         known = {(pair.low_id, pair.high_id): pair for pair in ClientPair.objects.all()}
@@ -248,6 +257,7 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         ClientAlias.objects.bulk_create(
             [ClientAlias(client=kept, source_key=key) for key in keys - known]
         )
+        moved = _move_related(absorbed, kept)
         MergeRecord.objects.create(
             kept=kept,
             absorbed_id=absorbed.pk,
@@ -255,7 +265,7 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
             reasons=list(reasons),
             auto=auto,
             merged_by=actor if getattr(actor, "is_authenticated", False) else None,
-            kept_before={**before, "added_lines": added},
+            kept_before={**before, "added_lines": added, "moved": moved},
         )
         absorbed_id = absorbed.pk
         absorbed.delete()  # пары и строки загрузок с этим клиентом база снимает сама
@@ -267,6 +277,34 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         data={"absorbed": absorbed_id, "auto": auto, "reasons": list(reasons)},
     )
     return kept
+
+
+def _move_related(source: Client, target: Client, only: dict | None = None) -> dict:
+    """Переносит записи других модулей (сделки и подобные) от клиента source к клиенту target.
+
+    only — словарь «таблица.поле -> id записей»: тогда идут только эти записи.
+    Отдаёт такой же словарь о том, что перенесено.
+    """
+    moved = {}
+    for relation in Client._meta.related_objects:
+        model, name = relation.related_model, relation.field.name
+        if model._meta.app_label == "clients":
+            continue  # свои таблицы слияние ведёт само
+        key = f"{model._meta.label_lower}.{name}"
+        rows = model.objects.filter(**{name: source})
+        if only is not None:
+            rows = rows.filter(pk__in=only.get(key, []))
+        ids = list(rows.values_list("pk", flat=True))
+        if not ids:
+            continue
+        try:
+            with transaction.atomic():
+                model.objects.filter(pk__in=ids).update(**{name: target})
+        except IntegrityError:
+            # Пример: у обеих карточек открытая сделка в 1 воронке.
+            raise ApiProblem(409, "merge_conflict") from None
+        moved[key] = ids
+    return moved
 
 
 def list_merges(client_id: int) -> list[MergeRecord]:
@@ -338,6 +376,9 @@ def undo(record_id: int, *, actor=None, request=None) -> Client:
                 changed.append("note")
             if changed:
                 kept.save(update_fields=[*set(changed), "updated_at"])
+
+        if before and before.get("moved"):
+            _move_related(kept, restored, only=before["moved"])
 
         low, high = sorted([kept.pk, restored.pk])
         ClientPair.objects.update_or_create(

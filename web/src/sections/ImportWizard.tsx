@@ -65,7 +65,11 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
     <Modal title={t.imports.title} wide sticky onClose={() => onClose(Boolean(done))}>
       <ol className="steps" ref={top} aria-label={t.imports.title}>
         {t.imports.steps.map((title, index) => (
-          <li key={title} aria-current={index === step ? "step" : undefined} data-done={index < step || done}>
+          <li
+            key={title}
+            aria-current={index === step ? "step" : undefined}
+            data-done={index < step || done}
+          >
             <span className="num">{index + 1}</span>
             {title}
           </li>
@@ -89,7 +93,12 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
               if (file) void run(() => upload<ImportData>(IMPORTS, file), 1);
             }}
           />
-          <button className="primary compact" type="button" disabled={busy} onClick={() => input.current?.click()}>
+          <button
+            className="primary compact"
+            type="button"
+            disabled={busy}
+            onClick={() => input.current?.click()}
+          >
             {t.imports.choose}
           </button>
         </div>
@@ -123,7 +132,11 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             ))}
           </ul>
           <label className="check">
-            <input type="checkbox" checked={fromSheet} onChange={(event) => setFromSheet(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={fromSheet}
+              onChange={(event) => setFromSheet(event.target.checked)}
+            />
             {t.imports.cityFromSheet}
           </label>
           <div className="actions">
@@ -188,16 +201,24 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
                 <div>
                   <b>{row.parsed.name}</b>
                   <small>
-                    {[t.imports.rowPlace(row.sheet, row.number), row.parsed.city, row.parsed.contact]
+                    {[
+                      t.imports.rowPlace(row.sheet, row.number),
+                      row.parsed.city,
+                      row.parsed.contact,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </small>
-                  <small className="num">{row.parsed.phones.map((phone) => formatPhone(phone.number)).join(", ")}</small>
+                  <small className="num">
+                    {row.parsed.phones.map((phone) => formatPhone(phone.number)).join(", ")}
+                  </small>
                 </div>
                 <div className="marks">
                   <span className={`badge action-${row.action}`}>
                     {t.importActions[row.action]}
-                    {row.action !== "new" && row.parsed.target_text ? `: ${row.parsed.target_text}` : ""}
+                    {row.action !== "new" && row.parsed.target_text
+                      ? `: ${row.parsed.target_text}`
+                      : ""}
                   </span>
                   {row.problems
                     .filter((code) => code !== "empty")
@@ -217,7 +238,9 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
               className="primary compact"
               type="button"
               disabled={busy || data.stats.new + data.stats.merge_existing === 0}
-              onClick={() => void run(() => postJson<ImportData>(`${IMPORTS}/${data.id}/commit`), 2)}
+              onClick={() =>
+                void run(() => postJson<ImportData>(`${IMPORTS}/${data.id}/commit`), 2)
+              }
             >
               {busy ? t.imports.committing : t.imports.commit(data.stats.new)}
             </button>

@@ -18,7 +18,11 @@ function NoteLine({ note }: { note: Note }) {
 }
 
 // Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
-export default function Profile(props: { me: Me; onClose: () => void; onEmail: (email: string) => void }) {
+export default function Profile(props: {
+  me: Me;
+  onClose: () => void;
+  onEmail: (email: string) => void;
+}) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -52,7 +56,10 @@ export default function Profile(props: { me: Me; onClose: () => void; onEmail: (
     event.preventDefault();
     setBusy(true);
     try {
-      const done = await postJson<{ email: string }>("/api/v1/account/email", { email, password: confirm });
+      const done = await postJson<{ email: string }>("/api/v1/account/email", {
+        email,
+        password: confirm,
+      });
       props.onEmail(done.email);
       setEmail("");
       setConfirm("");
@@ -72,9 +79,24 @@ export default function Profile(props: { me: Me; onClose: () => void; onEmail: (
       </p>
       <form className="form" onSubmit={changePassword}>
         <h3>{t.profile.passwordTitle}</h3>
-        <PasswordField label={t.profile.current} autoComplete="current-password" value={current} onChange={setCurrent} />
-        <PasswordField label={t.profile.newPassword} autoComplete="new-password" value={next} onChange={setNext} />
-        <PasswordField label={t.profile.repeat} autoComplete="new-password" value={repeat} onChange={setRepeat} />
+        <PasswordField
+          label={t.profile.current}
+          autoComplete="current-password"
+          value={current}
+          onChange={setCurrent}
+        />
+        <PasswordField
+          label={t.profile.newPassword}
+          autoComplete="new-password"
+          value={next}
+          onChange={setNext}
+        />
+        <PasswordField
+          label={t.profile.repeat}
+          autoComplete="new-password"
+          value={repeat}
+          onChange={setRepeat}
+        />
         <p className="form-hint">{t.passwordRules}</p>
         <NoteLine note={passwordNote} />
         <button className="primary compact" type="submit" disabled={busy}>
@@ -83,8 +105,19 @@ export default function Profile(props: { me: Me; onClose: () => void; onEmail: (
       </form>
       <form className="form" onSubmit={changeEmail}>
         <h3>{t.profile.emailTitle}</h3>
-        <TextField label={t.profile.newEmail} type="email" required value={email} onChange={setEmail} />
-        <PasswordField label={t.profile.confirm} autoComplete="current-password" value={confirm} onChange={setConfirm} />
+        <TextField
+          label={t.profile.newEmail}
+          type="email"
+          required
+          value={email}
+          onChange={setEmail}
+        />
+        <PasswordField
+          label={t.profile.confirm}
+          autoComplete="current-password"
+          value={confirm}
+          onChange={setConfirm}
+        />
         <NoteLine note={emailNote} />
         <button className="primary compact" type="submit" disabled={busy}>
           {t.profile.changeEmail}

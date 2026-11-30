@@ -53,6 +53,18 @@ ACTIONS: dict[str, set[str]] = {
         Role.DIRECTOR,
         Role.PLATFORM_OWNER,
     },
+    # Сделки и задачи ведёт отдел продаж. Менеджер видит свои сделки.
+    "deals.work": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
+    # Все сделки отдела и передача сделки другому сотруднику.
+    "deals.all": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # «РОП утвердил условия»: переход к первому заказу.
+    "deals.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # На вопрос о похожих клиентах отвечает отдел продаж.
     "clients.pairs": {
         Role.MANAGER,

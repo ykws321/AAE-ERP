@@ -40,8 +40,17 @@ function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep?
 
 // Вопросы о похожих клиентах. Человек отвечает: 1 клиент или 2 разных.
 // head — у человека есть право руководителя: новый поиск и пары 2 разных исполнителей.
-export default function Pairs({ head, onClose }: { head: boolean; onClose: (changed: boolean) => void }) {
-  const list = useList<Pair, PairPage>((offset) => getJson<PairPage>(PAIRS, { offset, limit: 20 }), "open");
+export default function Pairs({
+  head,
+  onClose,
+}: {
+  head: boolean;
+  onClose: (changed: boolean) => void;
+}) {
+  const list = useList<Pair, PairPage>(
+    (offset) => getJson<PairPage>(PAIRS, { offset, limit: 20 }),
+    "open",
+  );
   const [done, setDone] = useState<number[]>([]);
   const [merged, setMerged] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -131,7 +140,12 @@ export default function Pairs({ head, onClose }: { head: boolean; onClose: (chan
                 />
               </div>
               {open ? (
-                <button className="link" type="button" disabled={busy} onClick={() => answer(pair, "different")}>
+                <button
+                  className="link"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => answer(pair, "different")}
+                >
                   {t.pairs.different}
                 </button>
               ) : (

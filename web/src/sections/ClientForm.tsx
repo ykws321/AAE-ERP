@@ -35,7 +35,9 @@ function valuesOf(client: Client | null): Values {
 }
 
 function phonesOf(client: Client | null): Phone[] {
-  const rows = client ? client.contacts.map((contact) => ({ phone: contact.phone, name: contact.name })) : [];
+  const rows = client
+    ? client.contacts.map((contact) => ({ phone: contact.phone, name: contact.name }))
+    : [];
   return rows.length > 0 ? rows : [{ phone: "", name: "" }];
 }
 
@@ -49,7 +51,10 @@ function samePhones(left: Phone[], right: Phone[]) {
 }
 
 // Форма новой карточки и правки карточки. Правка шлёт только изменённые поля.
-export default function ClientForm(props: { client: Client | null; onClose: (saved: Client | null) => void }) {
+export default function ClientForm(props: {
+  client: Client | null;
+  onClose: (saved: Client | null) => void;
+}) {
   const { client } = props;
   const form = t.clients.form;
   const card = t.clients.card;
@@ -57,7 +62,8 @@ export default function ClientForm(props: { client: Client | null; onClose: (sav
   const [phones, setPhones] = useState(() => phonesOf(client));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const set = (name: FieldName) => (value: string) => setValues((old) => ({ ...old, [name]: value }));
+  const set = (name: FieldName) => (value: string) =>
+    setValues((old) => ({ ...old, [name]: value }));
 
   function setPhone(index: number, patch: Partial<Phone>) {
     setPhones((rows) => rows.map((row, at) => (at === index ? { ...row, ...patch } : row)));
@@ -68,9 +74,11 @@ export default function ClientForm(props: { client: Client | null; onClose: (sav
     const before = valuesOf(client);
     const body: Record<string, unknown> = {};
     for (const name of FIELDS) {
-      if (!client || values[name] !== before[name]) body[name] = values[name] || (name === "next_contact_on" ? null : "");
+      if (!client || values[name] !== before[name])
+        body[name] = values[name] || (name === "next_contact_on" ? null : "");
     }
-    if (!client || !samePhones(phones, phonesOf(client))) body.contacts = phones.filter((row) => row.phone.trim());
+    if (!client || !samePhones(phones, phonesOf(client)))
+      body.contacts = phones.filter((row) => row.phone.trim());
     if (client && Object.keys(body).length === 0) {
       props.onClose(null);
       return;
@@ -87,14 +95,23 @@ export default function ClientForm(props: { client: Client | null; onClose: (sav
   }
 
   return (
-    <Modal title={client ? form.editTitle : form.newTitle} wide sticky onClose={() => props.onClose(null)}>
+    <Modal
+      title={client ? form.editTitle : form.newTitle}
+      wide
+      sticky
+      onClose={() => props.onClose(null)}
+    >
       <form className="form card-form" onSubmit={save}>
         <div className="pair">
           <TextField label={form.name} required value={values.name} onChange={set("name")} />
           <TextField label={t.clients.columns.city} value={values.city} onChange={set("city")} />
         </div>
         <div className="pair">
-          <TextField label={card.contactPerson} value={values.contact_person} onChange={set("contact_person")} />
+          <TextField
+            label={card.contactPerson}
+            value={values.contact_person}
+            onChange={set("contact_person")}
+          />
           <label className="field">
             {t.clients.columns.status}
             <select value={values.status} onChange={(event) => set("status")(event.target.value)}>
@@ -116,29 +133,52 @@ export default function ClientForm(props: { client: Client | null; onClose: (sav
                 value={row.phone}
                 onChange={(phone) => setPhone(index, { phone })}
               />
-              <TextField label={form.phoneLabel} value={row.name} onChange={(name) => setPhone(index, { name })} />
+              <TextField
+                label={form.phoneLabel}
+                value={row.name}
+                onChange={(name) => setPhone(index, { name })}
+              />
               <button
                 className="icon-button"
                 type="button"
                 aria-label={form.removePhone}
                 title={form.removePhone}
-                onClick={() => setPhones((rows) => (rows.length > 1 ? rows.filter((_, at) => at !== index) : [{ phone: "", name: "" }]))}
+                onClick={() =>
+                  setPhones((rows) =>
+                    rows.length > 1
+                      ? rows.filter((_, at) => at !== index)
+                      : [{ phone: "", name: "" }],
+                  )
+                }
               >
                 <X aria-hidden="true" />
               </button>
             </div>
           ))}
-          <button className="link with-icon" type="button" onClick={() => setPhones((rows) => [...rows, { phone: "", name: "" }])}>
+          <button
+            className="link with-icon"
+            type="button"
+            onClick={() => setPhones((rows) => [...rows, { phone: "", name: "" }])}
+          >
             <Plus aria-hidden="true" />
             {form.addPhone}
           </button>
         </fieldset>
         <div className="pair">
           <TextField label={card.activity} value={values.activity} onChange={set("activity")} />
-          <TextField label={card.manager} value={values.manager_name} onChange={set("manager_name")} />
+          <TextField
+            label={card.manager}
+            value={values.manager_name}
+            onChange={set("manager_name")}
+          />
         </div>
         <div className="pair">
-          <TextField label={card.nextContact} type="date" value={values.next_contact_on} onChange={set("next_contact_on")} />
+          <TextField
+            label={card.nextContact}
+            type="date"
+            value={values.next_contact_on}
+            onChange={set("next_contact_on")}
+          />
           <TextField label={card.nextStep} value={values.next_step} onChange={set("next_step")} />
         </div>
         <div className="pair">
@@ -151,7 +191,11 @@ export default function ClientForm(props: { client: Client | null; onClose: (sav
         </div>
         <label className="field">
           {card.note}
-          <textarea rows={4} value={values.note} onChange={(event) => set("note")(event.target.value)} />
+          <textarea
+            rows={4}
+            value={values.note}
+            onChange={(event) => set("note")(event.target.value)}
+          />
         </label>
         {error && <ErrorLine text={error} />}
         <div className="actions">

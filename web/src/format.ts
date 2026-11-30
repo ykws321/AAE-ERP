@@ -12,6 +12,20 @@ export function formatDate(day: string | null): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
 
+// Момент ISO → «30.11 18:45» по часам устройства. Плохой момент даёт пустую строку.
+export function formatMoment(moment: string | null): string {
+  const date = new Date(moment ?? "");
+  if (!moment || Number.isNaN(date.getTime())) return "";
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${two(date.getDate())}.${two(date.getMonth() + 1)} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+// Момент для поля «дата и время»: «2026-12-01T10:00» по часам устройства.
+export function toLocalInput(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
 // «3100.00» → «3 100», «3500.50» → «3 500,50». Разделитель групп — неразрывный пробел.
 export function formatMoney(value: string): string {
   const [whole, cents = ""] = value.split(".");

@@ -38,9 +38,13 @@ export default function Products() {
         </label>
         {list.data && <span className="count num">{t.products.count(total)}</span>}
       </div>
-      {list.data?.synced_at && <p className="muted num">{t.products.synced(formatDate(list.data.synced_at))}</p>}
+      {list.data?.synced_at && (
+        <p className="muted num">{t.products.synced(formatDate(list.data.synced_at))}</p>
+      )}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && !query && <Empty title={t.products.empty} hint={t.products.emptyHint} />}
+      {list.data && total === 0 && !query && (
+        <Empty title={t.products.empty} hint={t.products.emptyHint} />
+      )}
       {list.data && total === 0 && query && <Empty title={t.products.nothingFound} />}
       {list.items.length > 0 && (
         <div
@@ -64,7 +68,9 @@ export default function Products() {
                 <small>
                   {[
                     product.article,
-                    product.other_codes.length > 0 ? t.products.otherCodes(product.other_codes) : product.group_name,
+                    product.other_codes.length > 0
+                      ? t.products.otherCodes(product.other_codes)
+                      : product.group_name,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

@@ -87,6 +87,191 @@ p.muted.hint {
   height: 18px;
 }
 
+/* Сделки: переключатель, воронка, «Мой день», окно сделки */
+.switch {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.switch button {
+  min-height: 36px;
+  padding: 0 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.switch button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--pill-shadow);
+}
+.board {
+  display: grid;
+  grid-auto-columns: minmax(230px, 1fr);
+  grid-auto-flow: column;
+  gap: 12px;
+  padding-bottom: 8px;
+  overflow-x: auto;
+}
+.board-column,
+.day-block {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+.board-column h3,
+.day-block h2 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  margin: 0;
+  font-size: var(--t-m);
+  border-bottom: 1px solid var(--line);
+}
+.board-column h3 .num,
+.day-block h2 .num {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.deal-card {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.deal-card:hover {
+  border-color: var(--accent);
+}
+.deal-card b,
+.deal-card small {
+  overflow-wrap: anywhere;
+}
+.deal-card small,
+.task-list small,
+.events small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.deal-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.deal-marks:empty {
+  display: none;
+}
+.day-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.task-list,
+.events,
+.stage-steps {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.task-list li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.task-list li.closed b {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.task-list span,
+.task-open {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.task-open {
+  flex: 1;
+  padding: 0;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.task-list small.late {
+  color: var(--danger);
+}
+.task-add {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto;
+  gap: 8px;
+  align-items: end;
+  margin-top: 12px;
+}
+.stage-steps {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.modal-body > [role="alert"] {
+  margin-bottom: 12px;
+}
+.stage-step {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.stage-step.past {
+  color: var(--ink);
+}
+.stage-step.now {
+  color: var(--accent-ink);
+  cursor: default;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.stage-step:disabled:not(.now) {
+  cursor: default;
+  opacity: 0.6;
+}
+.events li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.deal-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ghost.danger {
+  color: var(--danger);
+}
+
 /* Форма карточки клиента */
 .card-form .pair {
   display: grid;
@@ -427,11 +612,17 @@ p.ok-line {
 }
 .rows.clients .rows-head,
 .rows.clients .row {
-  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(
+      0,
+      1.2fr
+    ) minmax(0, 1fr);
 }
 .rows.products .rows-head,
 .rows.products .row {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) 48px 76px repeat(var(--price-columns), minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) 48px 76px repeat(
+      var(--price-columns),
+      minmax(0, 1fr)
+    );
 }
 .rows-head {
   font-size: var(--t-s);
@@ -855,8 +1046,19 @@ p.note {
   }
   .pair-sides,
   .groups li,
-  .card-form .pair {
+  .card-form .pair,
+  .day-grid,
+  .task-add {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .board {
+    grid-auto-columns: auto;
+    grid-auto-flow: row;
+    overflow-x: visible;
+  }
+  .stage-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
   }
   .phone-row {
     grid-template-columns: minmax(0, 1fr) 40px;

@@ -10,7 +10,10 @@ const GROUPS = "/api/v1/products/groups";
 // Очередь справочника: товары, которые 1С хранит под 2 и более кодами.
 // CRM не меняет 1С. Человек выбирает главный код и убирает лишние коды в 1С.
 export default function CatalogQueue() {
-  const list = useList<Group, GroupPage>((offset) => getJson<GroupPage>(GROUPS, { offset, limit: 50 }), "all");
+  const list = useList<Group, GroupPage>(
+    (offset) => getJson<GroupPage>(GROUPS, { offset, limit: 50 }),
+    "all",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const total = list.data?.total ?? 0;
@@ -34,7 +37,9 @@ export default function CatalogQueue() {
         <h1>{t.menu.catalog_queue}</h1>
       </div>
       <p className="muted hint">{t.queue.hint}</p>
-      {list.data && total > 0 && <p className="muted num">{t.queue.count(total, list.data.copies)}</p>}
+      {list.data && total > 0 && (
+        <p className="muted num">{t.queue.count(total, list.data.copies)}</p>
+      )}
       {(error || list.error) && <ErrorLine text={error || list.error} onRetry={list.reload} />}
       {list.data && total === 0 && <Empty title={t.queue.empty} />}
       {!list.data && !list.error && <p className="muted">{t.loading}</p>}
@@ -56,7 +61,12 @@ export default function CatalogQueue() {
                     {item.is_main ? (
                       <span className="badge status-active">{t.queue.main}</span>
                     ) : (
-                      <button className="link" type="button" disabled={busy} onClick={() => void makeMain(item.id)}>
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void makeMain(item.id)}
+                      >
                         {t.queue.makeMain}
                       </button>
                     )}

@@ -7,7 +7,11 @@ import { t } from "../strings";
 import { PasswordField, TextField } from "../ui";
 
 // Первый запуск: в системе нет пользователей. Человек создаёт владельца платформы в браузере.
-export default function SetupForm(props: { needCode: boolean; brand: ReactNode; onDone: (me: Me) => void }) {
+export default function SetupForm(props: {
+  needCode: boolean;
+  brand: ReactNode;
+  onDone: (me: Me) => void;
+}) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -37,11 +41,30 @@ export default function SetupForm(props: { needCode: boolean; brand: ReactNode; 
         {props.brand}
         <h2>{t.setup.title}</h2>
         <p className="form-hint">{t.setup.hint}</p>
-        <TextField label={t.setup.email} type="email" autoComplete="username" required value={email} onChange={setEmail} />
-        <PasswordField label={t.setup.password} autoComplete="new-password" value={password} onChange={setPassword} />
-        <PasswordField label={t.setup.repeat} autoComplete="new-password" value={repeat} onChange={setRepeat} />
+        <TextField
+          label={t.setup.email}
+          type="email"
+          autoComplete="username"
+          required
+          value={email}
+          onChange={setEmail}
+        />
+        <PasswordField
+          label={t.setup.password}
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+        />
+        <PasswordField
+          label={t.setup.repeat}
+          autoComplete="new-password"
+          value={repeat}
+          onChange={setRepeat}
+        />
         <p className="form-hint">{t.passwordRules}</p>
-        {props.needCode && <TextField label={t.setup.code} required value={code} onChange={setCode} />}
+        {props.needCode && (
+          <TextField label={t.setup.code} required value={code} onChange={setCode} />
+        )}
         {error && (
           <p className="error" role="alert">
             {error}

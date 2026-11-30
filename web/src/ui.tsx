@@ -46,7 +46,15 @@ export function Modal(props: {
   );
 }
 
-export function Empty({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="empty">
       <b>{title}</b>
@@ -90,7 +98,13 @@ export function PasswordField(props: {
           value={props.value}
           onChange={(event) => props.onChange(event.target.value)}
         />
-        <button className="icon-button" type="button" aria-label={hint} title={hint} onClick={() => setShown(!shown)}>
+        <button
+          className="icon-button"
+          type="button"
+          aria-label={hint}
+          title={hint}
+          onClick={() => setShown(!shown)}
+        >
           <Icon aria-hidden="true" />
         </button>
       </span>

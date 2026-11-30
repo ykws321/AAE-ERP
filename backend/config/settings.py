@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.clients",
     "apps.catalog",
     "apps.onec",
+    "apps.deals",
 ]
 
 MIDDLEWARE = [

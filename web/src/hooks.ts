@@ -26,7 +26,12 @@ export function useList<Item, Data extends Page<Item>>(
   key: string,
 ) {
   const [round, setRound] = useState(0);
-  const [state, setState] = useState<Loaded<Item, Data>>({ mark: "", data: null, items: [], error: "" });
+  const [state, setState] = useState<Loaded<Item, Data>>({
+    mark: "",
+    data: null,
+    items: [],
+    error: "",
+  });
   const [adding, setAdding] = useState(false);
   const turn = useRef(0);
   const loader = useRef(load);
@@ -44,7 +49,8 @@ export function useList<Item, Data extends Page<Item>>(
         if (mine === turn.current) setState({ mark, data, items: data.items, error: "" });
       })
       .catch((problem: unknown) => {
-        if (mine === turn.current) setState({ mark, data: null, items: [], error: problemText(problem) });
+        if (mine === turn.current)
+          setState({ mark, data: null, items: [], error: problemText(problem) });
       });
   }, [mark]);
 
@@ -54,7 +60,8 @@ export function useList<Item, Data extends Page<Item>>(
     loader
       .current(state.items.length)
       .then((data) => {
-        if (mine === turn.current) setState({ mark, data, items: [...state.items, ...data.items], error: "" });
+        if (mine === turn.current)
+          setState({ mark, data, items: [...state.items, ...data.items], error: "" });
       })
       .catch((problem: unknown) => {
         if (mine === turn.current) setState({ ...state, error: problemText(problem) });

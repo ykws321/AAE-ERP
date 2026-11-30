@@ -22,13 +22,22 @@ function fullName(person: Person): string {
   return [person.first_name, person.last_name].filter(Boolean).join(" ");
 }
 
-function RoleSelect(props: { value: string; roles: string[]; disabled?: boolean; onChange: (role: string) => void }) {
+function RoleSelect(props: {
+  value: string;
+  roles: string[];
+  disabled?: boolean;
+  onChange: (role: string) => void;
+}) {
   // Роль, которую этот человек выдать не может, видна в списке, но выбрать другую такую нельзя.
   const options = props.roles.includes(props.value) ? props.roles : [props.value, ...props.roles];
   return (
     <label className="field">
       {t.access.role}
-      <select value={props.value} disabled={props.disabled} onChange={(event) => props.onChange(event.target.value)}>
+      <select
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(event) => props.onChange(event.target.value)}
+      >
         {options.map((role) => (
           <option key={role} value={role}>
             {t.roles[role] ?? role}
@@ -72,11 +81,20 @@ export default function Access() {
             ))}
           </div>
           {list.items.map((person) => (
-            <button className="row" role="row" type="button" key={person.id} onClick={() => setOpen(person)}>
+            <button
+              className="row"
+              role="row"
+              type="button"
+              key={person.id}
+              onClick={() => setOpen(person)}
+            >
               <span className="cell-name" role="cell">
                 <b>{fullName(person) || person.email}</b>
                 <small>
-                  {[fullName(person) ? person.email : "", person.id === list.data?.me ? t.access.you : ""]
+                  {[
+                    fullName(person) ? person.email : "",
+                    person.id === list.data?.me ? t.access.you : "",
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </small>
@@ -134,7 +152,13 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
     setBusy(true);
     setError("");
     try {
-      await postJson("/api/v1/users", { email, password, role, first_name: firstName, last_name: lastName });
+      await postJson("/api/v1/users", {
+        email,
+        password,
+        role,
+        first_name: firstName,
+        last_name: lastName,
+      });
       onClose(true);
     } catch (problem) {
       setError(problemText(problem));
@@ -151,7 +175,12 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
           <TextField label={t.access.lastName} value={lastName} onChange={setLastName} />
         </div>
         <RoleSelect value={role} roles={roles} onChange={setRole} />
-        <PasswordField label={t.access.password} autoComplete="new-password" value={password} onChange={setPassword} />
+        <PasswordField
+          label={t.access.password}
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+        />
         <p className="form-hint">
           {t.passwordRules} {t.access.passwordHint}
         </p>
@@ -166,7 +195,12 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
   );
 }
 
-function EditPerson(props: { person: Person; roles: string[]; mine: boolean; onClose: (changed: boolean) => void }) {
+function EditPerson(props: {
+  person: Person;
+  roles: string[];
+  mine: boolean;
+  onClose: (changed: boolean) => void;
+}) {
   const { person } = props;
   const [firstName, setFirstName] = useState(person.first_name);
   const [lastName, setLastName] = useState(person.last_name);
@@ -225,7 +259,12 @@ function EditPerson(props: { person: Person; roles: string[]; mine: boolean; onC
           <TextField label={t.access.firstName} value={firstName} onChange={setFirstName} />
           <TextField label={t.access.lastName} value={lastName} onChange={setLastName} />
         </div>
-        <RoleSelect value={role} roles={props.roles} disabled={props.mine || locked} onChange={setRole} />
+        <RoleSelect
+          value={role}
+          roles={props.roles}
+          disabled={props.mine || locked}
+          onChange={setRole}
+        />
         <label className="check">
           <input
             type="checkbox"
@@ -246,7 +285,12 @@ function EditPerson(props: { person: Person; roles: string[]; mine: boolean; onC
       {!props.mine && !locked && (
         <form className="form" onSubmit={setNewPassword}>
           <h3>{t.access.newPasswordTitle}</h3>
-          <PasswordField label={t.access.newPassword} autoComplete="new-password" value={password} onChange={setPassword} />
+          <PasswordField
+            label={t.access.newPassword}
+            autoComplete="new-password"
+            value={password}
+            onChange={setPassword}
+          />
           <p className="form-hint">
             {t.passwordRules} {t.access.passwordHint}
           </p>
