@@ -7,7 +7,7 @@ from ninja import NinjaAPI, Schema, Status
 from ninja.errors import AuthenticationError, ValidationError
 from ninja.security import django_auth
 
-from apps.accounts.roles import menu_for
+from apps.accounts.roles import actions_for, menu_for
 from config.errors import ApiProblem
 
 api = NinjaAPI(
@@ -44,6 +44,7 @@ class MeOut(Schema):
     last_name: str
     role: str
     menu: list[str]
+    actions: list[str]
 
 
 @api.get("/health", auth=None, response={200: HealthOut, 503: HealthOut})
@@ -70,10 +71,17 @@ def me_payload(user) -> dict:
         "last_name": user.last_name,
         "role": user.role,
         "menu": menu_for(user.role),
+        "actions": actions_for(user.role),
     }
 
 
 # Роутеры модулей. Импорт стоит в конце файла: модули сами импортируют config.api.
 from apps.audit.api import router as audit_router  # noqa: E402
+from apps.catalog.api import router as catalog_router  # noqa: E402
+from apps.clients.api import router as clients_router  # noqa: E402
+from apps.onec.api import router as onec_router  # noqa: E402
 
 api.add_router("/audit", audit_router)
+api.add_router("/clients", clients_router)
+api.add_router("/products", catalog_router)
+api.add_router("/onec", onec_router)

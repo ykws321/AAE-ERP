@@ -1,0 +1,338 @@
+"""Раздел «Клиенты»: права, поиск, карточка и 3 шага загрузки из файла."""
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+
+from apps.accounts.models import Role
+from apps.audit.models import AuditLog
+from apps.clients import service
+from apps.clients.models import Client, Contact, ImportBatch
+
+from .conftest import do_login, post_json
+from .test_clients_importer import HEADER, xlsx
+
+URL = "/api/v1/clients"
+IMPORTS = f"{URL}/imports"
+BOOK = {
+    "Алматы": [
+        HEADER,
+        [
+            1, 'ТОО "Ромашка"', "Айгуль - технолог", "8 701 000 00 01 Серик, ул. Абая 5",
+            "кондитерский цех", "Работаем", "06 июня 2024 г.", "10.07.24 выслать прайс",
+            "Отработать", "Зульфира", "дозвон",
+        ],
+        [
+            2, "Ромашка (склад)", "Олег", "87010000001, 8 777 000 00 02", "склад", "Отказ",
+            None, None, None, "Тимур", "второй номер",
+        ],
+        [3, "Пекарня", None, None, "пекарня"],
+        [4],
+        [5, "Пекарня", "Асель", "952266", "пекарня"],
+    ],
+    "Астана": [
+        HEADER,
+        [1, "Лютик", "Марат 87010000003", "000001, ф. 000002", None, "В обработке"],
+    ],
+}  # fmt: skip
+
+
+def upload(client, book=BOOK, name="clients.xlsx"):
+    return client.post(IMPORTS, {"file": SimpleUploadedFile(name, xlsx(book))})
+
+
+def commit(client, batch_id):
+    return post_json(client, f"{IMPORTS}/{batch_id}/commit")
+
+
+@pytest.fixture
+def head(client, make_user):
+    user = make_user(role=Role.SALES_HEAD)
+    do_login(client)
+    return user
+
+
+def test_anonymous_gets_401(client, db):
+    assert client.get(URL).status_code == 401
+    assert upload(client).status_code == 401
+
+
+@pytest.mark.parametrize("role", [Role.ACCOUNTANT, Role.STOREKEEPER, Role.TECHNOLOGIST])
+def test_role_without_the_section_gets_403(client, make_user, role):
+    make_user(role=role)
+    do_login(client)
+    assert client.get(URL).json() == {"error": "forbidden"}
+    assert client.get(f"{URL}/1").status_code == 403
+    assert upload(client).status_code == 403
+
+
+def test_manager_reads_clients_but_cannot_import(client, make_user):
+    make_user(role=Role.MANAGER)
+    do_login(client)
+    assert client.get(URL).status_code == 200
+    response = upload(client)
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    assert client.get(f"{IMPORTS}/1").status_code == 403
+    assert commit(client, 1).status_code == 403
+    assert ImportBatch.objects.count() == 0
+    assert client.get("/api/v1/me").json()["actions"] == []
+
+
+def test_me_lists_the_import_action_for_the_sales_head(client, head):
+    assert client.get("/api/v1/me").json()["actions"] == ["clients.import"]
+
+
+def test_upload_reads_every_sheet_and_plans_rows(client, head):
+    body = upload(client).json()
+    assert body["status"] == "preview"
+    assert body["sheets"] == [
+        {"name": "Алматы", "rows": 4, "header": True},
+        {"name": "Астана", "rows": 1, "header": True},
+    ]
+    assert body["options"] == {"city_from_sheet": True}
+    assert (body["mapping"]["name"], body["mapping"]["phone"], body["mapping"]["city"]) == (
+        1,
+        3,
+        None,
+    )
+    assert body["columns"][1] == {
+        "index": 1,
+        "title": "Организация",
+        "samples": ['ТОО "Ромашка"', "Ромашка (склад)", "Пекарня"],
+    }
+    assert body["stats"] == {
+        "rows": 5, "new": 4, "merge_existing": 0, "merge_file": 1, "skip": 0, "phones": 6,
+        "problems": {"no_phone": 2, "bad_phone": 1, "possible_duplicate": 1},
+    }  # fmt: skip
+    rows = body["rows"]
+    assert [(row["sheet"], row["number"], row["action"]) for row in rows] == [
+        ("Алматы", 2, "new"),
+        ("Алматы", 3, "merge_file"),
+        ("Алматы", 4, "new"),
+        ("Алматы", 6, "new"),
+        ("Астана", 2, "new"),
+    ]
+    assert (rows[1]["matched_by"], rows[1]["parsed"]["target_text"]) == ("phone", "Алматы строка 2")
+    assert (rows[3]["problems"], rows[3]["parsed"]["target_text"]) == (
+        ["bad_phone", "no_phone", "possible_duplicate"],
+        "Алматы строка 4",
+    )
+    assert rows[4]["parsed"]["city"] == "Астана"
+    assert Client.objects.count() == 0  # проверка не пишет клиентов
+
+
+def test_commit_creates_clients_and_keeps_every_text(client, head):
+    body = commit(client, upload(client).json()["id"]).json()
+    assert body["status"] == "committed"
+    assert body["stats"]["result"] == {"created": 4, "updated": 0, "unchanged": 0, "skipped": 0}
+    daisy = Client.objects.get(name='ТОО "Ромашка"')
+    assert (daisy.city, daisy.status, daisy.status_text) == ("Алматы", "active", "Работаем")
+    assert (daisy.contact_person, daisy.address) == ("Айгуль - технолог", "ул. Абая 5")
+    assert (daisy.activity, daisy.manager_name) == ("кондитерский цех", "Зульфира")
+    assert (str(daisy.last_contact_on), str(daisy.next_contact_on)) == ("2024-06-06", "2024-07-10")
+    assert (daisy.next_step, daisy.task_status) == ("выслать прайс", "Отработать")
+    assert list(daisy.contacts.values_list("phone", "kind", "name", "is_primary")) == [
+        ("+77010000001", "mobile", "Серик", True),
+        ("+77770000002", "mobile", "", False),
+    ]
+    # Вторая строка этого клиента не теряет свои значения: они идут в заметку.
+    assert daisy.note.split("\n") == [
+        "дозвон",
+        "второй номер",
+        "Из файла (Алматы строка 3): название «Ромашка (склад)»; деятельность «склад»; "
+        "статус «Отказ»; контакт «Олег»; исполнитель «Тимур»",
+    ]
+    lily = Client.objects.get(name="Лютик")
+    assert (lily.city, lily.status, lily.contact_person) == ("Астана", "in_progress", "Марат")
+    assert list(lily.contacts.values_list("phone", "kind", "name")) == [
+        ("+77010000003", "mobile", "Марат"),
+        ("+77172000001", "landline", ""),
+        ("+77172000002", "landline", "факс"),
+    ]
+    bakeries = Client.objects.filter(name="Пекарня").order_by("id")
+    assert bakeries.count() == 2  # одинаковое название не сливает клиентов
+    assert bakeries[1].note == "Номер не разобран: 952266"
+    assert all(bakery.source_key for bakery in bakeries)
+    log = AuditLog.objects.get(action="clients.import_committed")
+    assert (log.actor_email, log.data["created"]) == (head.email, 4)
+
+
+def test_second_upload_of_the_same_file_changes_nothing(client, head):
+    commit(client, upload(client).json()["id"])
+    before = (Client.objects.count(), Contact.objects.count())
+    notes = list(Client.objects.order_by("id").values_list("note", flat=True))
+    second = upload(client).json()
+    assert (second["stats"]["new"], second["stats"]["merge_existing"]) == (0, 5)
+    result = commit(client, second["id"]).json()["stats"]["result"]
+    assert result == {"created": 0, "updated": 0, "unchanged": 4, "skipped": 0}
+    assert (Client.objects.count(), Contact.objects.count()) == before
+    assert list(Client.objects.order_by("id").values_list("note", flat=True)) == notes
+
+
+def test_commit_fills_empty_fields_and_keeps_filled_ones(client, head):
+    old = Client.objects.create(
+        name="Ромашка", name_key="ромашка", city="Астана", note="старое", status="waiting",
+        last_contact_on="2024-01-01",
+    )  # fmt: skip
+    Contact.objects.create(client=old, phone="+77010000001", is_primary=True)
+    body = upload(client).json()
+    assert body["stats"]["merge_existing"] == 2
+    assert body["rows"][0]["parsed"]["target_text"] == "Ромашка"
+    result = commit(client, body["id"]).json()["stats"]["result"]
+    assert result == {"created": 3, "updated": 1, "unchanged": 0, "skipped": 0}
+    old.refresh_from_db()
+    assert (old.name, old.city, old.status) == ("Ромашка", "Астана", "waiting")  # не меняем
+    assert (old.activity, old.address) == ("кондитерский цех", "ул. Абая 5")  # заполняем
+    assert str(old.last_contact_on) == "2024-06-06"  # берём более позднюю дату
+    assert "старое" in old.note and "город «Алматы»" in old.note
+    assert sorted(old.contacts.values_list("phone", flat=True)) == ["+77010000001", "+77770000002"]
+
+
+def test_phone_of_another_client_is_not_moved(client, head):
+    first = Client.objects.create(name="А", name_key="а")
+    second = Client.objects.create(name="Б", name_key="б")
+    Contact.objects.create(client=first, phone="+77010000001")
+    Contact.objects.create(client=second, phone="+77770000002")
+    body = upload(client).json()
+    assert body["stats"]["problems"]["phone_conflict"] == 1
+    commit(client, body["id"])
+    assert list(first.contacts.values_list("phone", flat=True)) == ["+77010000001"]
+    assert list(second.contacts.values_list("phone", flat=True)) == ["+77770000002"]
+
+
+def test_mapping_can_be_changed_before_commit(client, head):
+    # Слова заголовка незнакомы: система берёт строку без чисел как заголовок и ждёт человека.
+    rows = [["Кто", "Куда звонить"], ["Ромашка", "87010000001"]]
+    body = upload(client, rows).json()
+    assert [column["title"] for column in body["columns"]] == ["Кто", "Куда звонить"]
+    assert (body["mapping"]["name"], body["mapping"]["phone"]) == (None, None)
+    refused = commit(client, body["id"])
+    assert (refused.status_code, refused.json()) == (422, {"error": "bad_mapping"})
+    assert Client.objects.count() == 0
+    fixed = post_json(
+        client, f"{IMPORTS}/{body['id']}/mapping", {"mapping": {"name": 0, "phone": 1}}
+    )
+    assert fixed.json()["stats"]["new"] == 1
+    assert fixed.json()["rows"][0]["parsed"]["phones"][0]["number"] == "+77010000001"
+
+
+def test_city_from_the_sheet_name_can_be_turned_off(client, head):
+    body = upload(client).json()
+    mapping = {name: index for name, index in body["mapping"].items() if index is not None}
+    off = post_json(
+        client, f"{IMPORTS}/{body['id']}/mapping", {"mapping": mapping, "city_from_sheet": False}
+    ).json()
+    assert off["options"] == {"city_from_sheet": False}
+    assert off["rows"][0]["parsed"]["city"] == ""
+    # Без города местный номер нельзя дополнить кодом.
+    assert off["stats"]["problems"]["bad_phone"] == 2
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"name": 99},
+        {"name": 0, "phone": 0},
+        {"unknown": 0},
+        {"city": 0},
+        {"name": -1},
+    ],
+)
+def test_bad_mapping_is_refused(client, head, mapping):
+    batch_id = upload(client).json()["id"]
+    response = post_json(client, f"{IMPORTS}/{batch_id}/mapping", {"mapping": mapping})
+    assert (response.status_code, response.json()) == (422, {"error": "bad_mapping"})
+    assert ImportBatch.objects.get(id=batch_id).mapping["name"] == 1
+
+
+def test_committed_import_is_closed(client, head):
+    batch_id = upload(client).json()["id"]
+    commit(client, batch_id)
+    again = commit(client, batch_id)
+    assert (again.status_code, again.json()) == (409, {"error": "import_closed"})
+    change = post_json(client, f"{IMPORTS}/{batch_id}/mapping", {"mapping": {"name": 1}})
+    assert change.status_code == 409
+    assert Client.objects.count() == 4
+
+
+def test_another_user_does_not_see_the_import(client, make_user, head):
+    batch_id = upload(client).json()["id"]
+    make_user(email="director@example.kz", role=Role.DIRECTOR)
+    client.logout()
+    do_login(client, email="director@example.kz")
+    assert client.get(f"{IMPORTS}/{batch_id}").json() == {"error": "not_found"}
+    assert commit(client, batch_id).status_code == 404
+    assert (
+        post_json(client, f"{IMPORTS}/{batch_id}/mapping", {"mapping": {"name": 1}}).status_code
+        == 404
+    )
+    assert Client.objects.count() == 0
+
+
+def test_platform_owner_sees_the_import_of_another_user(client, make_user, head):
+    batch_id = upload(client).json()["id"]
+    make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    client.logout()
+    do_login(client, email="owner@example.kz")
+    assert client.get(f"{IMPORTS}/{batch_id}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "code"),
+    [
+        ("clients.xls", b"x", "xls_not_supported"),
+        ("clients.txt", b"x", "bad_file_type"),
+        ("clients.xlsx", b"broken", "bad_file"),
+        ("clients.csv", "Название\n".encode(), "empty_file"),
+    ],
+)
+def test_bad_file_is_refused(client, head, name, data, code):
+    response = client.post(IMPORTS, {"file": SimpleUploadedFile(name, data)})
+    assert (response.status_code, response.json()) == (422, {"error": code})
+    assert ImportBatch.objects.count() == 0
+
+
+def test_large_file_is_refused(client, head, monkeypatch):
+    monkeypatch.setattr(service, "MAX_FILE_BYTES", 10)
+    response = upload(client)
+    assert (response.status_code, response.json()) == (413, {"error": "file_too_large"})
+
+
+def test_only_problem_rows_can_be_read(client, head):
+    batch_id = upload(client).json()["id"]
+    rows = client.get(f"{IMPORTS}/{batch_id}", {"only_problems": "true"}).json()["rows"]
+    assert [(row["sheet"], row["number"]) for row in rows] == [("Алматы", 4), ("Алматы", 6)]
+
+
+def test_search_filters_and_paging(client, head):
+    commit(client, upload(client).json()["id"])
+
+    def names(**query):
+        return [item["name"] for item in client.get(URL, query).json()["items"]]
+
+    assert names(q="ромашка") == ['ТОО "Ромашка"']
+    assert names(q="ТОО Ромашка") == ['ТОО "Ромашка"']
+    assert names(q="8 777 000-00-02") == ['ТОО "Ромашка"']
+    assert names(q="айгуль") == ['ТОО "Ромашка"']
+    assert names(q="нет такого") == []
+    assert names(city="Астана") == ["Лютик"]
+    assert names(status="in_progress") == ["Лютик"]
+    assert names(status="") == ["Пекарня", "Пекарня"]
+    # Название из цифр идёт после названий с буквы.
+    Client.objects.create(name="1000 мелочей", name_key="1000 мелочей")
+    assert names()[-1] == "1000 мелочей"
+    Client.objects.filter(name="1000 мелочей").delete()
+    page = client.get(URL, {"limit": 3}).json()
+    assert (page["total"], len(page["items"]), page["cities"]) == (4, 3, ["Алматы", "Астана"])
+    assert client.get(URL, {"limit": 101}).json() == {"error": "bad_request"}
+
+
+def test_client_card_and_unknown_client(client, head):
+    commit(client, upload(client).json()["id"])
+    daisy = Client.objects.get(name='ТОО "Ромашка"')
+    body = client.get(f"{URL}/{daisy.id}").json()
+    assert (body["name"], len(body["contacts"]), body["last_contact_on"]) == (
+        'ТОО "Ромашка"',
+        2,
+        "2024-06-06",
+    )
+    assert client.get(f"{URL}/999999").json() == {"error": "not_found"}

@@ -6,6 +6,7 @@ export type Me = {
   last_name: string;
   role: string;
   menu: string[];
+  actions: string[];
 };
 
 export class ApiError extends Error {
@@ -42,16 +43,14 @@ async function errorCode(response: Response): Promise<string> {
   return "server_error";
 }
 
-async function post(path: string, body: object = {}): Promise<Response> {
+async function send(path: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    await ensureCsrf();
-    response = await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
-      body: JSON.stringify(body),
-    });
+    if (init.method === "POST") {
+      await ensureCsrf();
+      init.headers = { ...init.headers, "X-CSRFToken": csrfToken() };
+    }
+    response = await fetch(path, { credentials: "same-origin", ...init });
   } catch {
     throw new ApiError(0, "server_error");
   }
@@ -59,6 +58,38 @@ async function post(path: string, body: object = {}): Promise<Response> {
     throw new ApiError(response.status, await errorCode(response));
   }
   return response;
+}
+
+function post(path: string, body: object = {}): Promise<Response> {
+  return send(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+type Params = Record<string, string | number | boolean | undefined>;
+
+// Чтение данных. Пустой параметр в адрес не идёт.
+export async function getJson<T>(path: string, params: Params = {}): Promise<T> {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") query.set(name, String(value));
+  }
+  const text = query.toString();
+  const response = await send(text ? `${path}?${text}` : path, { method: "GET" });
+  return (await response.json()) as T;
+}
+
+export async function postJson<T>(path: string, body: object = {}): Promise<T> {
+  return (await (await post(path, body)).json()) as T;
+}
+
+// Отправка файла. Браузер сам ставит заголовок Content-Type с границей частей.
+export async function upload<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  return (await (await send(path, { method: "POST", body: form })).json()) as T;
 }
 
 export async function fetchMe(): Promise<Me | null> {

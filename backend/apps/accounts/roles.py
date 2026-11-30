@@ -39,3 +39,14 @@ MENU: dict[str, list[str]] = {
 
 def menu_for(role: str) -> list[str]:
     return list(MENU.get(role, []))
+
+
+# Действия, которые внутри раздела доступны не каждой роли.
+ACTIONS: dict[str, set[str]] = {
+    # Загрузка клиентов из файла меняет базу для всего отдела.
+    "clients.import": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+}
+
+
+def actions_for(role: str) -> list[str]:
+    return sorted(action for action, roles in ACTIONS.items() if role in roles)

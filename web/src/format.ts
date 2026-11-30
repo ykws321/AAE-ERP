@@ -1,0 +1,45 @@
+// Вид чисел, дат и телефонов на экране. Функции не меняют данные.
+
+// «+77011234567» → «+7 701 123 45 67». Другой номер остаётся как есть.
+export function formatPhone(phone: string): string {
+  const match = /^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(phone);
+  return match ? `+7 ${match[1]} ${match[2]} ${match[3]} ${match[4]}` : phone;
+}
+
+// «2024-06-10» → «10.06.2024». Плохая дата даёт пустую строку.
+export function formatDate(day: string | null): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
+}
+
+// «3100.00» → «3 100», «3500.50» → «3 500,50». Разделитель групп — неразрывный пробел.
+export function formatMoney(value: string): string {
+  const [whole, cents = ""] = value.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return /^0*$/.test(cents) ? grouped : `${grouped},${cents.padEnd(2, "0").slice(0, 2)}`;
+}
+
+// «25.000» и «кг» → «25 кг». «0.500» → «0,5».
+export function formatPack(size: string | null, unit: string): string {
+  if (!size) return "";
+  const text = size.includes(".") ? size.replace(/0+$/, "").replace(/\.$/, "") : size;
+  return `${text.replace(".", ",")} ${unit}`;
+}
+
+// Колонка файла → поле клиента. Сервер ждёт обратный вид: поле → колонка.
+export function toMapping(fields: string[], choice: Record<number, string>) {
+  const mapping: Record<string, number | null> = {};
+  for (const field of fields) mapping[field] = null;
+  for (const [index, field] of Object.entries(choice)) {
+    if (field) mapping[field] = Number(index);
+  }
+  return mapping;
+}
+
+export function fromMapping(mapping: Record<string, number | null>): Record<number, string> {
+  const choice: Record<number, string> = {};
+  for (const [field, index] of Object.entries(mapping)) {
+    if (index !== null) choice[index] = field;
+  }
+  return choice;
+}

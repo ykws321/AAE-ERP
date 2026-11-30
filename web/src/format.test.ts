@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { formatDate, formatMoney, formatPack, formatPhone, fromMapping, toMapping } from "./format";
+
+describe("formatPhone", () => {
+  it("groups a Kazakhstan number", () => {
+    expect(formatPhone("+77011234567")).toBe("+7 701 123 45 67");
+  });
+  it("keeps another number as it is", () => {
+    expect(formatPhone("+996555123456")).toBe("+996555123456");
+    expect(formatPhone("")).toBe("");
+  });
+});
+
+describe("formatDate", () => {
+  it("shows day, month, year", () => {
+    expect(formatDate("2024-06-10")).toBe("10.06.2024");
+    expect(formatDate("2026-11-30T15:00:00Z")).toBe("30.11.2026");
+  });
+  it("gives an empty text for no date", () => {
+    expect(formatDate(null)).toBe("");
+    expect(formatDate("soon")).toBe("");
+  });
+});
+
+describe("formatMoney", () => {
+  it("groups thousands and hides zero cents", () => {
+    expect(formatMoney("3100.00")).toBe("3 100");
+    expect(formatMoney("1234567.00")).toBe("1 234 567");
+    expect(formatMoney("815")).toBe("815");
+  });
+  it("keeps real cents", () => {
+    expect(formatMoney("3500.50")).toBe("3 500,50");
+    expect(formatMoney("0.05")).toBe("0,05");
+  });
+});
+
+describe("formatPack", () => {
+  it("drops zeros after the point", () => {
+    expect(formatPack("25.000", "кг")).toBe("25 кг");
+    expect(formatPack("0.500", "л")).toBe("0,5 л");
+    expect(formatPack("100", "г")).toBe("100 г");
+  });
+  it("gives an empty text for no pack", () => {
+    expect(formatPack(null, "")).toBe("");
+  });
+});
+
+describe("mapping", () => {
+  const fields = ["name", "phone", "city"];
+  it("turns column choices into the server form", () => {
+    expect(toMapping(fields, { 1: "name", 3: "phone", 4: "" })).toEqual({ name: 1, phone: 3, city: null });
+  });
+  it("turns the server form into column choices and back", () => {
+    const mapping = { name: 1, phone: 3, city: null };
+    expect(fromMapping(mapping)).toEqual({ 1: "name", 3: "phone" });
+    expect(toMapping(fields, fromMapping(mapping))).toEqual(mapping);
+  });
+});

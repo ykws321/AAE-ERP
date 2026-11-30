@@ -4,7 +4,7 @@ from functools import wraps
 
 from config.errors import ApiProblem
 
-from .roles import ALL_SECTIONS, menu_for
+from .roles import ACTIONS, ALL_SECTIONS, menu_for
 
 
 def require_section(section: str):
@@ -20,6 +20,24 @@ def require_section(section: str):
             return view(request, *args, **kwargs)
 
         wrapper.section = section
+        return wrapper
+
+    return decorator
+
+
+def require_action(action: str):
+    """Пускает только роль, которой разрешено это действие. Ставьте под require_section."""
+    if action not in ACTIONS:
+        raise ValueError(f"Unknown action: {action}")
+
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            if request.user.role not in ACTIONS[action]:
+                raise ApiProblem(403, "forbidden")
+            return view(request, *args, **kwargs)
+
+        wrapper.action = action
         return wrapper
 
     return decorator

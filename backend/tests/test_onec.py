@@ -1,0 +1,270 @@
+"""Связь с 1С: вход коннектора по ключу, сырой слой, сборка товаров и цен, раздел «Товары»."""
+
+import json
+from decimal import Decimal
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+
+from apps.accounts.models import Role
+from apps.audit.models import AuditLog
+from apps.catalog import service as catalog
+from apps.catalog.models import Price, Product
+from apps.onec import service
+from apps.onec.models import ConnectorToken, RawRecord, SyncRun
+
+from .conftest import do_login
+
+INGEST = "/api/v1/onec/ingest"
+FINISH = "/api/v1/onec/finish"
+PRODUCTS = "/api/v1/products"
+RUN = "20261130-150000-aaaa1111"
+KZT, KG, GROUP, WHOLESALE, RETAIL = "cur-kzt", "unit-kg", "group-1", "type-opt", "type-roz"
+ORG = "org-1"
+
+
+def good(ref, name, code, **extra):
+    return {
+        "Ref_Key": ref, "Description": name, "Code": code, "IsFolder": False, "Parent_Key": GROUP,
+        "DeletionMark": False, "Артикул": "", "БазоваяЕдиницаИзмерения_Key": KG, "Услуга": False,
+        **extra,
+    }  # fmt: skip
+
+
+def price(ref, type_ref, value, period="2026-11-30T00:00:00"):
+    return {
+        "Period": period, "Active": True, "Организация_Key": ORG, "Номенклатура_Key": ref,
+        "ТипЦен_Key": type_ref, "Валюта_Key": KZT, "Цена": value,
+    }  # fmt: skip
+
+
+DATA = {
+    "Catalog_КлассификаторЕдиницИзмерения": [{"Ref_Key": KG, "Description": "кг"}],
+    "Catalog_Валюты": [{"Ref_Key": KZT, "Description": "KZT"}],
+    "Catalog_ТипыЦенНоменклатуры": [
+        {"Ref_Key": WHOLESALE, "Description": "Оптовая", "ВалютаЦены_Key": KZT},
+        {"Ref_Key": RETAIL, "Description": "Розничная", "ВалютаЦены_Key": KZT},
+    ],
+    "Catalog_Номенклатура": [
+        {"Ref_Key": GROUP, "Description": "Товары", "Code": "1", "IsFolder": True},
+        good("p-1", "Глазурь  белая (25кг)", "00000000001", Артикул="GL-25"),
+        good("p-2", "Ванилин кристалл", "00000000002"),
+        good("p-3", "Доставка", "00000000003", Услуга=True),
+        good("p-4", "Старый товар", "00000000004", DeletionMark=True),
+    ],
+    "InformationRegister_ЦеныНоменклатуры": [
+        price("p-1", WHOLESALE, 3100),
+        price("p-1", RETAIL, 3500.5),
+        price("p-2", WHOLESALE, 9000, "2026-10-01T00:00:00"),
+        price("p-unknown", WHOLESALE, 1),
+    ],
+}
+KEYS = {
+    "InformationRegister_ЦеныНоменклатуры": ("Организация_Key", "Номенклатура_Key", "ТипЦен_Key")
+}
+
+
+@pytest.fixture
+def key(db):
+    return service.issue_token("office-pc")
+
+
+def send(client, key, url, body):
+    extra = {"HTTP_AUTHORIZATION": f"Bearer {key}"} if key else {}
+    return client.post(url, data=json.dumps(body), content_type="application/json", **extra)
+
+
+def load(client, key, data=DATA, run=RUN, complete=None):
+    for entity, items in data.items():
+        fields = KEYS.get(entity, ("Ref_Key",))
+        records = [{"key": "|".join(item[name] for name in fields), "data": item} for item in items]
+        response = send(client, key, INGEST, {"run": run, "entity": entity, "records": records})
+        assert response.status_code == 200, response.content
+    done = list(data) if complete is None else complete
+    return send(client, key, FINISH, {"run": run, "complete": done})
+
+
+def test_connector_routes_need_a_connector_key(client, make_user, key):
+    body = {"run": RUN, "entity": "Catalog_Валюты", "records": []}
+    assert send(client, None, INGEST, body).json() == {"error": "unauthorized"}
+    assert send(client, "wrong-key", INGEST, body).status_code == 401
+    assert send(client, None, FINISH, {"run": RUN, "complete": []}).status_code == 401
+    # Сессия человека, даже владельца платформы, не открывает маршрут коннектора.
+    make_user(role=Role.PLATFORM_OWNER)
+    do_login(client)
+    assert send(client, None, INGEST, body).status_code in (401, 403)
+    assert RawRecord.objects.count() == 0
+    assert send(client, key, INGEST, body).status_code == 200
+
+
+def test_switched_off_key_is_refused(client, key):
+    ConnectorToken.objects.update(is_active=False)
+    body = {"run": RUN, "entity": "Catalog_Валюты", "records": []}
+    assert send(client, key, INGEST, body).status_code == 401
+
+
+def test_database_keeps_only_the_hash_of_the_key(key):
+    token = ConnectorToken.objects.get()
+    assert key not in (token.token_hash, token.name)
+    assert len(token.token_hash) == 64
+
+
+def test_token_command_prints_the_key_once(db):
+    out = StringIO()
+    call_command("onec_token", "office-pc", stdout=out)
+    assert service.check_token(out.getvalue().strip()).name == "office-pc"
+    with pytest.raises(Exception, match="уже есть"):
+        call_command("onec_token", "office-pc", stdout=StringIO())
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        ({"run": RUN, "entity": "Document_Секрет", "records": []}, 422, "unknown_entity"),
+        ({"run": "x", "entity": "Catalog_Валюты", "records": []}, 422, "bad_request"),
+        (
+            {"run": RUN, "entity": "Catalog_Валюты", "records": [{"key": "", "data": {}}]},
+            422,
+            "bad_request",
+        ),
+        ({"run": RUN, "entity": "Catalog_Валюты"}, 422, "bad_request"),
+    ],
+)
+def test_bad_ingest_is_refused(client, key, body, status, code):
+    response = send(client, key, INGEST, body)
+    assert (response.status_code, response.json()) == (status, {"error": code})
+    assert RawRecord.objects.count() == 0
+
+
+def test_too_many_records_are_refused(client, key, monkeypatch):
+    monkeypatch.setattr(service, "MAX_RECORDS", 1)
+    records = [{"key": "a", "data": {}}, {"key": "b", "data": {}}]
+    response = send(
+        client, key, INGEST, {"run": RUN, "entity": "Catalog_Валюты", "records": records}
+    )
+    assert (response.status_code, response.json()) == (413, {"error": "too_many_records"})
+
+
+def test_ingest_is_idempotent_and_sees_changes(client, key):
+    def push(description):
+        records = [{"key": KZT, "data": {"Ref_Key": KZT, "Description": description}}]
+        return send(
+            client, key, INGEST, {"run": RUN, "entity": "Catalog_Валюты", "records": records}
+        ).json()
+
+    assert push("KZT") == {"created": 1, "updated": 0, "unchanged": 0}
+    assert push("KZT") == {"created": 0, "updated": 0, "unchanged": 1}
+    assert push("Тенге") == {"created": 0, "updated": 1, "unchanged": 0}
+    assert RawRecord.objects.get().payload["Description"] == "Тенге"
+
+
+def test_finish_builds_products_and_prices(client, key):
+    stats = load(client, key).json()
+    assert stats == {
+        "gone": 0, "raw": 13, "products": 4, "products_new": 4, "products_changed": 0,
+        "products_hidden": 0, "price_types": 2, "prices": 3,
+    }  # fmt: skip
+    glaze = Product.objects.get(onec_ref="p-1")
+    assert (glaze.name, glaze.code, glaze.article) == (
+        "Глазурь белая (25кг)",
+        "00000000001",
+        "GL-25",
+    )
+    assert (glaze.unit, glaze.group_name) == ("кг", "Товары")
+    assert (glaze.pack_size, glaze.pack_unit) == (Decimal("25"), "кг")
+    prices = {p.price_type.name: (p.value, p.currency, str(p.period)) for p in glaze.prices.all()}
+    assert prices == {
+        "Оптовая": (Decimal("3100.00"), "KZT", "2026-11-30"),
+        "Розничная": (Decimal("3500.50"), "KZT", "2026-11-30"),
+    }
+    assert Product.objects.get(onec_ref="p-4").is_active is False
+    run = SyncRun.objects.get(run=RUN)
+    assert run.finished_at is not None and run.token.name == "office-pc"
+    log = AuditLog.objects.get(action="onec.sync_finished")
+    assert (log.data["connector"], log.data["products"]) == ("office-pc", 4)
+
+
+def test_second_run_changes_nothing_and_third_run_follows_1c(client, key):
+    load(client, key)
+    stamp = Product.objects.get(onec_ref="p-1").synced_at
+    again = load(client, key, run=RUN.replace("aaaa", "bbbb")).json()
+    assert (again["products_new"], again["products_changed"], again["gone"]) == (0, 0, 0)
+    assert Product.objects.get(onec_ref="p-1").synced_at == stamp
+    # В 1С цену подняли, товар 2 убрали, товар 1 назвали по-новому.
+    changed = {
+        **DATA,
+        "Catalog_Номенклатура": [
+            DATA["Catalog_Номенклатура"][0],
+            good("p-1", "Глазурь белая (20 кг)", "00000000001"),
+        ],
+        "InformationRegister_ЦеныНоменклатуры": [
+            price("p-1", WHOLESALE, 3300, "2026-12-01T00:00:00")
+        ],
+    }
+    stats = load(client, key, changed, run=RUN.replace("aaaa", "cccc")).json()
+    assert (stats["gone"], stats["products_changed"], stats["products_hidden"]) == (6, 1, 2)
+    glaze = Product.objects.get(onec_ref="p-1")
+    assert (glaze.name, glaze.pack_size) == ("Глазурь белая (20 кг)", Decimal("20"))
+    assert list(glaze.prices.values_list("value", flat=True)) == [Decimal("3300.00")]
+    assert Product.objects.get(onec_ref="p-2").is_active is False  # товар не удаляем
+    assert Price.objects.count() == 1
+
+
+def test_partial_run_does_not_hide_records(client, key):
+    load(client, key)
+    part = {"Catalog_Номенклатура": DATA["Catalog_Номенклатура"][:2]}
+    stats = load(client, key, part, run=RUN.replace("aaaa", "dddd"), complete=[]).json()
+    assert (stats["gone"], stats["products_hidden"]) == (0, 0)
+    assert Product.objects.filter(is_active=True).count() == 3
+
+
+@pytest.mark.parametrize(
+    ("name", "pack"),
+    [
+        ("Глазурь (25кг)", (Decimal("25"), "кг")),
+        ('Конфитюр "Вишня" (6 кг)', (Decimal("6"), "кг")),
+        ("Ароматизатор (0,5 л)", (Decimal("0.5"), "л")),
+        ("Краситель (100гр.)", (Decimal("100"), "г")),
+        ("Ванилин (Китай)", (None, "")),
+        ("Сахар (25кг) новый", (None, "")),  # фасовка стоит только в конце названия
+        ("Мука", (None, "")),
+    ],
+)
+def test_pack_from_the_name(name, pack):
+    assert catalog.parse_pack(name) == pack
+
+
+def test_products_list_needs_the_section(client, make_user, key):
+    load(client, key)
+    assert client.get(PRODUCTS).json() == {"error": "unauthorized"}
+    make_user(role=Role.ACCOUNTANT)
+    do_login(client)
+    assert client.get(PRODUCTS).json() == {"error": "forbidden"}
+
+
+def test_manager_searches_products(client, make_user, key):
+    load(client, key)
+    make_user(role=Role.MANAGER)
+    do_login(client)
+    page = client.get(PRODUCTS).json()
+    # Услуга и товар с пометкой удаления в список не входят.
+    assert [item["name"] for item in page["items"]] == ["Ванилин кристалл", "Глазурь белая (25кг)"]
+    assert (page["total"], page["price_types"]) == (2, ["Оптовая", "Розничная"])
+    assert page["synced_at"] is not None
+    glaze = page["items"][1]
+    assert (glaze["unit"], glaze["pack_size"], glaze["pack_unit"]) == ("кг", "25.000", "кг")
+    assert [(p["type"], p["value"]) for p in glaze["prices"]] == [
+        ("Оптовая", "3100.00"),
+        ("Розничная", "3500.50"),
+    ]
+
+    def names(query):
+        return [item["name"] for item in client.get(PRODUCTS, {"q": query}).json()["items"]]
+
+    assert names("белая глазурь") == ["Глазурь белая (25кг)"]
+    assert names("GL-25") == ["Глазурь белая (25кг)"]
+    assert names("00000000002") == ["Ванилин кристалл"]
+    assert names("сахар") == []
+    assert client.get(PRODUCTS, {"limit": 0}).json() == {"error": "bad_request"}
+    assert len(client.get(PRODUCTS, {"limit": 1, "offset": 1}).json()["items"]) == 1

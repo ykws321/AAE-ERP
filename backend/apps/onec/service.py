@@ -1,0 +1,138 @@
+"""Связь с 1С: приём записей от коннектора в сырой слой.
+
+Коннектор читает 1С и шлёт записи сюда. 1С остаётся главной книгой учёта:
+этот модуль в 1С не пишет.
+"""
+
+import hashlib
+import json
+import secrets
+from collections.abc import Iterator
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.audit.service import record
+from config.errors import ApiProblem
+
+from .models import ConnectorToken, RawRecord, SyncRun
+
+MAX_RECORDS = 500  # столько записей принимает 1 запрос
+# Сущности 1С, которые система принимает. Новая сущность = новая строка и решение.
+ENTITIES = {
+    "Catalog_КлассификаторЕдиницИзмерения",
+    "Catalog_Валюты",
+    "Catalog_ТипыЦенНоменклатуры",
+    "Catalog_Номенклатура",
+    "InformationRegister_ЦеныНоменклатуры",
+}
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def issue_token(name: str) -> str:
+    """Создаёт ключ коннектора и отдаёт его 1 раз. База хранит только хеш."""
+    plain = secrets.token_urlsafe(32)
+    ConnectorToken.objects.create(name=name, token_hash=_hash(plain))
+    return plain
+
+
+def check_token(plain: str) -> ConnectorToken | None:
+    token = ConnectorToken.objects.filter(token_hash=_hash(plain), is_active=True).first()
+    if token is not None:
+        token.last_seen_at = timezone.now()
+        token.save(update_fields=["last_seen_at"])
+    return token
+
+
+def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict]) -> dict:
+    """Кладёт записи в сырой слой. Повтор того же запроса ничего не меняет."""
+    if entity not in ENTITIES:
+        raise ApiProblem(422, "unknown_entity")
+    if len(records) > MAX_RECORDS:
+        raise ApiProblem(413, "too_many_records")
+    counts = {"created": 0, "updated": 0, "unchanged": 0}
+    with transaction.atomic():
+        SyncRun.objects.get_or_create(run=run, defaults={"token": token})
+        keys = [item["key"] for item in records]
+        known = {
+            row.key: row
+            for row in RawRecord.objects.select_for_update().filter(entity=entity, key__in=keys)
+        }
+        fresh, changed, seen = [], [], []
+        for item in records:
+            digest = _hash(json.dumps(item["data"], sort_keys=True, ensure_ascii=False))
+            row = known.get(item["key"])
+            if row is None:
+                row = RawRecord(
+                    entity=entity,
+                    key=item["key"],
+                    payload=item["data"],
+                    content_hash=digest,
+                    seen_run=run,
+                )
+                known[item["key"]] = row  # ключ повторился в запросе: берём первую запись
+                fresh.append(row)
+                counts["created"] += 1
+            elif row.pk is None:
+                continue
+            elif row.content_hash != digest or row.gone:
+                row.payload, row.content_hash, row.seen_run, row.gone = (
+                    item["data"],
+                    digest,
+                    run,
+                    False,
+                )
+                changed.append(row)
+                counts["updated"] += 1
+            else:
+                seen.append(row.pk)
+                counts["unchanged"] += 1
+        RawRecord.objects.bulk_create(fresh)
+        RawRecord.objects.bulk_update(
+            changed, ["payload", "content_hash", "seen_run", "gone", "fetched_at"]
+        )
+        RawRecord.objects.filter(pk__in=seen).update(seen_run=run)
+    return counts
+
+
+def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, request=None) -> dict:
+    """Закрывает прогон: помечает пропавшие записи и строит таблицы системы.
+
+    complete — сущности, которые коннектор прочитал целиком. Только для них запись,
+    которой нет в прогоне, считается пропавшей. apply — функция модуля, который
+    строит свои таблицы из сырого слоя. Она получает функцию чтения payloads.
+    """
+    if any(entity not in ENTITIES for entity in complete):
+        raise ApiProblem(422, "unknown_entity")
+    with transaction.atomic():
+        sync, _ = SyncRun.objects.select_for_update().get_or_create(
+            run=run, defaults={"token": token}
+        )
+        gone = (
+            RawRecord.objects.filter(entity__in=complete, gone=False)
+            .exclude(seen_run=run)
+            .update(gone=True)
+        )
+        stats = {
+            "gone": gone,
+            "raw": RawRecord.objects.filter(gone=False).count(),
+            **apply(payloads),
+        }
+        sync.stats = stats
+        sync.finished_at = timezone.now()
+        sync.save()
+    record("onec.sync_finished", request=request, obj=sync, data={"connector": token.name, **stats})
+    return stats
+
+
+def payloads(entity: str) -> Iterator[dict]:
+    """Живые записи сущности из сырого слоя. Модули читают 1С только этой функцией."""
+    rows = RawRecord.objects.filter(entity=entity, gone=False).order_by("key")
+    return (row.payload for row in rows.iterator(chunk_size=1000))
+
+
+def last_sync() -> SyncRun | None:
+    return SyncRun.objects.exclude(finished_at=None).order_by("-finished_at").first()

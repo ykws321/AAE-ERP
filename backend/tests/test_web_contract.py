@@ -5,6 +5,8 @@ from pathlib import Path
 
 from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
+from apps.clients import importer
+from apps.clients.models import Client
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = (ROOT / "web" / "src" / "strings.ts").read_text(encoding="utf-8")
@@ -22,6 +24,8 @@ def error_codes_of_the_server() -> set[str]:
         text = path.read_text(encoding="utf-8")
         codes |= set(re.findall(r'"error": "(\w+)"', text))
         codes |= set(re.findall(r'ApiProblem\(\d+, "(\w+)"\)', text))
+        # Код ошибки файла идёт в ответ через ApiProblem(422, problem.code).
+        codes |= set(re.findall(r'TableError\("(\w+)"\)', text))
     return codes
 
 
@@ -35,5 +39,20 @@ def test_every_role_has_a_label():
 
 def test_every_error_code_has_a_text():
     codes = error_codes_of_the_server()
-    assert {"invalid_credentials", "forbidden", "unauthorized"} <= codes
+    assert {"invalid_credentials", "forbidden", "unauthorized", "xls_not_supported"} <= codes
     assert codes <= keys_of("errors")
+
+
+def test_import_fields_problems_and_statuses_have_labels():
+    assert keys_of("importFields") == set(importer.FIELDS)
+    assert keys_of("importProblems") == set(importer.PROBLEMS)
+    assert keys_of("importActions") == {"new", "merge_existing", "merge_file", "skip"}
+    assert keys_of("clientStatus") == {value or "unknown" for value in Client.Status.values}
+
+
+def test_every_row_problem_of_the_code_is_in_the_list():
+    text = (BACKEND / "apps/clients/importer.py").read_text(encoding="utf-8")
+    text += (BACKEND / "apps/clients/service.py").read_text(encoding="utf-8")
+    used = set(re.findall(r'problems(?:\.append\(| = \[)"(\w+)"', text))
+    used |= set(re.findall(r'notes\.append\("(\w+)"\)', text))
+    assert used == set(importer.PROBLEMS)

@@ -1,0 +1,395 @@
+"""Клиенты: поиск, карточка и загрузка из файла. Другие модули зовут только этот файл."""
+
+from datetime import date
+
+from django.db import transaction
+from django.db.models import Case, Q, When
+from django.utils import timezone
+
+from apps.audit.service import record
+from config.errors import ApiProblem
+
+from . import importer
+from .models import Client, Contact, ImportBatch, ImportRow
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+SAMPLE_ROWS = 50
+# Поля клиента, которые загрузка заполняет из строки: поле клиента -> поле строки.
+PLAIN_FIELDS = {
+    "city": "city",
+    "activity": "activity",
+    "status": "status",
+    "status_text": "status_text",
+    "contact_person": "contact",
+    "bin": "bin",
+    "address": "address",
+    "email": "email",
+    "site": "site",
+    "manager_name": "manager",
+    "next_step": "next_step",
+    "task_status": "task_status",
+}
+LABELS = {
+    "city": "город",
+    "activity": "деятельность",
+    "status_text": "статус",
+    "contact_person": "контакт",
+    "bin": "БИН",
+    "address": "адрес",
+    "email": "почта",
+    "site": "сайт",
+    "manager_name": "исполнитель",
+    "next_step": "задача",
+    "task_status": "статус задачи",
+}
+
+
+# --- Чтение -----------------------------------------------------------------
+
+
+def search_clients(
+    query: str = "", *, city: str = "", status: str | None = None, limit: int = 50, offset: int = 0
+) -> tuple[list[Client], int]:
+    """Клиенты по названию, контакту, городу, БИН или телефону. Отдаёт страницу и общее число."""
+    rows = Client.objects.all()
+    if city:
+        rows = rows.filter(city=city)
+    if status is not None:
+        rows = rows.filter(status=status)
+    text = " ".join(query.split())
+    if text:
+        digits = "".join(char for char in text if char.isdigit())
+        condition = (
+            Q(name__icontains=text)
+            | Q(name_key__contains=importer.name_key(text) or "\x00")
+            | Q(contact_person__icontains=text)
+            | Q(city__icontains=text)
+        )
+        if len(digits) >= 4:
+            condition |= Q(contacts__phone__contains=digits[-10:]) | Q(bin__startswith=digits)
+        rows = rows.filter(condition).distinct()
+    total = rows.count()
+    # Названия с буквы идут первыми. Названия из цифр и знаков идут в конце списка.
+    ordered = rows.annotate(
+        no_letter=Case(When(name_key__regex=r"^[a-zа-яәғқңөұүһі]", then=0), default=1)
+    ).order_by("no_letter", "name_key", "id")
+    page = list(ordered.prefetch_related("contacts")[offset : offset + limit])
+    return page, total
+
+
+def cities() -> list[str]:
+    """Города клиентов для фильтра списка."""
+    names = Client.objects.exclude(city="").values_list("city", flat=True)
+    return sorted(set(names))
+
+
+def get_client(client_id: int) -> Client:
+    client = Client.objects.prefetch_related("contacts").filter(id=client_id).first()
+    if client is None:
+        raise ApiProblem(404, "not_found")
+    return client
+
+
+# --- Загрузка из файла ---------------------------------------------------------
+
+
+def start_import(*, data: bytes, file_name: str, user, request=None) -> ImportBatch:
+    """Шаг 1: читает листы файла, находит заголовок и колонки, готовит проверку."""
+    if len(data) > MAX_FILE_BYTES:
+        raise ApiProblem(413, "file_too_large")
+    try:
+        table = importer.build_table(importer.read_book(data, file_name))
+    except importer.TableError as problem:
+        raise ApiProblem(422, problem.code) from problem
+    if not table.rows:
+        raise ApiProblem(422, "empty_file")
+    with transaction.atomic():
+        batch = ImportBatch.objects.create(
+            file_name=file_name[:255],
+            sheets=table.sheets,
+            columns=table.columns,
+            mapping=table.mapping,
+            # Листы названы городами: город строки берём из имени листа.
+            options={
+                "city_from_sheet": any(importer.city_from_sheet(s["name"]) for s in table.sheets)
+            },
+            uploaded_by=user,
+        )
+        ImportRow.objects.bulk_create(
+            [
+                ImportRow(batch=batch, position=place, sheet=sheet[:120], number=number, raw=cells)
+                for place, (sheet, number, cells) in enumerate(table.rows)
+            ],
+            batch_size=1000,
+        )
+        _replan(batch)
+    record(
+        "clients.import_started",
+        actor=user,
+        request=request,
+        obj=batch,
+        data={"file": batch.file_name, "rows": len(table.rows)},
+    )
+    return batch
+
+
+def get_import(batch_id: int, user) -> ImportBatch:
+    """Загрузку видит тот, кто её начал, и владелец платформы."""
+    batch = ImportBatch.objects.filter(id=batch_id).first()
+    if batch is None or not (batch.uploaded_by_id == user.id or user.role == "platform_owner"):
+        raise ApiProblem(404, "not_found")
+    return batch
+
+
+def set_mapping(
+    batch: ImportBatch, mapping: dict, city_from_sheet: bool | None = None
+) -> ImportBatch:
+    """Шаг 2: человек поправил колонки. Система считает проверку заново."""
+    clean: dict[str, int | None] = dict.fromkeys(importer.FIELDS)
+    used = set()
+    for name, index in mapping.items():
+        if name not in clean:
+            raise ApiProblem(422, "bad_mapping")
+        if index is not None:
+            if not isinstance(index, int) or not 0 <= index < len(batch.columns) or index in used:
+                raise ApiProblem(422, "bad_mapping")
+            used.add(index)
+        clean[name] = index
+    if clean["name"] is None and clean["phone"] is None:
+        raise ApiProblem(422, "bad_mapping")
+    with transaction.atomic():
+        batch = _lock_open(batch)
+        batch.mapping = clean
+        if city_from_sheet is not None:
+            batch.options = {**batch.options, "city_from_sheet": city_from_sheet}
+        _replan(batch)
+    return batch
+
+
+def commit_import(batch: ImportBatch, *, user, request=None) -> ImportBatch:
+    """Шаг 3: создаёт и дополняет клиентов. Вся загрузка — 1 транзакция."""
+    with transaction.atomic():
+        batch = _lock_open(batch)
+        if batch.mapping.get("name") is None and batch.mapping.get("phone") is None:
+            raise ApiProblem(422, "bad_mapping")
+        # Между проверкой и загрузкой база могла измениться: считаем план заново.
+        rows = _replan(batch)
+        created, skipped = 0, 0
+        existing: dict[int, bool] = {}  # id клиента базы -> изменился ли он
+        by_place: dict[int, Client] = {}
+        for row in rows:
+            if row.action == "skip":
+                skipped += 1
+                continue
+            parsed = row.parsed
+            phones = [p for p in parsed["phones"] if p["number"] not in parsed["conflicts"]]
+            if row.action == "new":
+                client = Client(
+                    name=parsed["name"],
+                    name_key=parsed["key"],
+                    note=parsed["note"],
+                    source_key=parsed["print"],
+                    last_contact_on=_date(parsed["last_contact"]),
+                    next_contact_on=_date(parsed["next_contact"]),
+                    **{name: parsed[source] for name, source in PLAIN_FIELDS.items()},
+                )
+                client.save()
+                _add_contacts(client, phones)
+                created += 1
+            else:
+                if row.action == "merge_file":
+                    client = by_place[int(row.target)]
+                else:
+                    client = Client.objects.select_for_update().get(id=int(row.target))
+                changed = _merge(client, parsed, phones, where=str(row))
+                if row.action == "merge_existing" or client.id in existing:
+                    existing[client.id] = existing.get(client.id, False) or changed
+            by_place[row.position] = client
+            row.client = client
+        ImportRow.objects.bulk_update(rows, ["client"], batch_size=1000)
+        # Итог считает клиентов, а не строки: 2 строки 1 клиента дают 1 клиента.
+        result = {
+            "created": created,
+            "updated": sum(existing.values()),
+            "unchanged": len(existing) - sum(existing.values()),
+            "skipped": skipped,
+        }
+        batch.stats = {**batch.stats, "result": result}
+        batch.status = ImportBatch.Status.COMMITTED
+        batch.committed_at = timezone.now()
+        batch.save()
+    record(
+        "clients.import_committed",
+        actor=user,
+        request=request,
+        obj=batch,
+        data={"file": batch.file_name, **result},
+    )
+    return batch
+
+
+def import_rows(batch: ImportBatch, *, only_problems=False, limit=SAMPLE_ROWS, offset=0):
+    rows = batch.rows.all()
+    if only_problems:
+        rows = rows.exclude(problems=[])
+    return list(rows[offset : offset + limit])
+
+
+# --- Внутренние функции ---------------------------------------------------------
+
+
+def _date(text: str) -> date | None:
+    return date.fromisoformat(text) if text else None
+
+
+def _lock_open(batch: ImportBatch) -> ImportBatch:
+    """Берёт загрузку под замок. Закрытую загрузку менять нельзя."""
+    batch = ImportBatch.objects.select_for_update().get(id=batch.id)
+    if batch.status != ImportBatch.Status.PREVIEW:
+        raise ApiProblem(409, "import_closed")
+    return batch
+
+
+def _replan(batch: ImportBatch) -> list[ImportRow]:
+    """Разбирает строки по колонкам, ищет дубли в файле и в базе, считает итоги проверки."""
+    rows = list(batch.rows.all())
+    from_sheet = batch.options.get("city_from_sheet", False)
+    sheet_city = {
+        sheet["name"]: importer.city_from_sheet(sheet["name"]) if from_sheet else ""
+        for sheet in batch.sheets
+    }
+    parsed = [
+        (row.position, importer.parse_row(row.raw, batch.mapping, sheet_city.get(row.sheet, "")))
+        for row in rows
+    ]
+    phones = {number for _, item in parsed for number in item.numbers}
+    bins = {item.bin for _, item in parsed if item.bin}
+    prints = {item.print for _, item in parsed if item.print}
+    keys = {item.key for _, item in parsed if item.key}
+    # Сортировка от нового клиента к старому: в словаре остаётся самый старый клиент.
+    by_phone = dict(
+        Contact.objects.filter(phone__in=phones).order_by("-id").values_list("phone", "client_id")
+    )
+    by_bin = dict(Client.objects.filter(bin__in=bins).order_by("-id").values_list("bin", "id"))
+    by_print = dict(
+        Client.objects.filter(source_key__in=prints).order_by("-id").values_list("source_key", "id")
+    )
+    by_key = {
+        (key, city): client_id
+        for key, city, client_id in Client.objects.filter(name_key__in=keys)
+        .order_by("-id")
+        .values_list("name_key", "city", "id")
+    }
+    steps = importer.plan(parsed, by_phone, by_bin, by_print, by_key)
+    db_ids = {
+        int(ref.split(":")[1])
+        for step in steps.values()
+        for ref in (f"db:{step.target}" if step.action == "merge_existing" else "", step.twin)
+        if ref.startswith("db:")
+    }
+    db_names = dict(Client.objects.filter(id__in=db_ids).values_list("id", "name"))
+    by_position = {row.position: row for row in rows}
+
+    def describe(ref: str) -> str:
+        """Понятное имя цели: название клиента базы или лист и строка файла."""
+        kind, _, value = ref.partition(":")
+        if kind == "db":
+            return db_names.get(int(value), "")
+        return str(by_position[int(value)]) if value else ""
+
+    stats = {"rows": len(rows), "new": 0, "merge_existing": 0, "merge_file": 0, "skip": 0}
+    problems: dict[str, int] = {}
+    for row, (_, item) in zip(rows, parsed, strict=True):
+        step = steps[row.position]
+        notes = list(item.problems)
+        if step.conflicts:
+            notes.append("phone_conflict")
+        if step.twin:
+            notes.append("possible_duplicate")
+        target_ref = ""
+        if step.action == "merge_existing":
+            target_ref = f"db:{step.target}"
+        elif step.action == "merge_file":
+            target_ref = f"file:{step.target}"
+        row.parsed = {
+            **item.as_dict(),
+            "conflicts": step.conflicts,
+            "target_text": describe(target_ref or step.twin),
+        }
+        row.action, row.matched_by, row.target, row.problems = (
+            step.action,
+            step.matched_by,
+            step.target,
+            notes,
+        )
+        stats[step.action] += 1
+        for code in notes:
+            problems[code] = problems.get(code, 0) + 1
+    ImportRow.objects.bulk_update(
+        rows, ["parsed", "action", "matched_by", "target", "problems"], batch_size=1000
+    )
+    batch.stats = {
+        **stats,
+        "problems": problems,
+        "phones": sum(len(item.phones) for _, item in parsed),
+    }
+    batch.save()
+    return rows
+
+
+def _add_contacts(client: Client, phones: list[dict]) -> bool:
+    """Добавляет новые телефоны. Подпись пишет только в пустое поле."""
+    changed = False
+    known = {contact.phone: contact for contact in client.contacts.all()}
+    for phone in phones:
+        contact = known.get(phone["number"])
+        if contact is None:
+            known[phone["number"]] = Contact.objects.create(
+                client=client,
+                phone=phone["number"],
+                kind=phone["kind"],
+                name=phone["label"],
+                is_primary=not known,
+            )
+            changed = True
+        elif phone["label"] and not contact.name:
+            contact.name = phone["label"]
+            contact.save(update_fields=["name"])
+            changed = True
+    return changed
+
+
+def _merge(client: Client, parsed: dict, phones: list[dict], *, where: str) -> bool:
+    """Дополняет клиента строкой файла. Заполненное поле система не меняет.
+
+    Значение строки, которое не совпало с полем клиента, идёт в заметку: текст не теряется.
+    """
+    changed, extra = [], []
+    if parsed["key"] != client.name_key:
+        extra.append(f"название «{parsed['name']}»")
+    for name, source in PLAIN_FIELDS.items():
+        value, current = parsed[source], getattr(client, name)
+        if not value or value == current:
+            continue
+        if not current:
+            setattr(client, name, value)
+            changed.append(name)
+        elif name in LABELS and importer.clean(value) not in importer.clean(current):
+            extra.append(f"{LABELS[name]} «{value}»")
+    last, upcoming = _date(parsed["last_contact"]), _date(parsed["next_contact"])
+    if last and (client.last_contact_on is None or last > client.last_contact_on):
+        client.last_contact_on = last
+        changed.append("last_contact_on")
+    if upcoming and client.next_contact_on is None:
+        client.next_contact_on = upcoming
+        changed.append("next_contact_on")
+    lines = [parsed["note"]] if parsed["note"] else []
+    if extra:
+        lines.append(f"Из файла ({where}): " + "; ".join(extra))
+    for line in lines:
+        if line not in client.note:
+            client.note = (client.note + "\n" + line).strip()
+            changed.append("note")
+    if changed:
+        client.save(update_fields=[*dict.fromkeys(changed), "updated_at"])
+    return _add_contacts(client, phones) or bool(changed)
