@@ -1,8 +1,9 @@
-"""Служба расшифровки с поддельной моделью: ключ, размер, длина звука, ошибка модели."""
+"""Служба расшифровки с поддельной моделью: ключ, размер, длина звука, время работы, очередь."""
 
 import json
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -18,13 +19,33 @@ class FakeModel:
         self.duration = 12.34
         self.fail = False
         self.files = []
+        self.clock = None  # список: время, которое «тратит» модель на каждую часть текста
 
     def transcribe(self, path, **options):
         self.files.append((Path(path).read_bytes(), options))
         if self.fail:
             raise ValueError("no audio stream")
         parts = [SimpleNamespace(text=" Здравствуйте, "), SimpleNamespace(text="нужна глазурь. ")]
-        return iter(parts), SimpleNamespace(language="ru", duration=self.duration)
+        return self.speak(parts), SimpleNamespace(language="ru", duration=self.duration)
+
+    def speak(self, parts):
+        for part in parts:
+            if self.clock:
+                server.time.sleep(self.clock.pop(0))
+            yield part
+
+
+class FakeTime:
+    """Часы теста: sleep двигает время без ожидания."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
 
 
 class ServerTest(unittest.TestCase):
@@ -58,7 +79,9 @@ class ServerTest(unittest.TestCase):
                                 "seconds": 12.3})  # fmt: skip
         sent, options = self.model.files[-1]
         self.assertEqual(sent, b"audio-bytes")
-        self.assertTrue(options["vad_filter"])
+        # Настройки держат время работы в границах: 1 проход, без повторов с другой температурой.
+        self.assertEqual(options, {"beam_size": 1, "temperature": 0.0, "vad_filter": True,
+                                   "condition_on_previous_text": False})  # fmt: skip
 
     def test_key_is_required(self):
         before = len(self.model.files)
@@ -84,6 +107,51 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post(), (422, {"error": "bad_audio"}))
         self.model.fail = False
         self.assertEqual(self.post(path="/other")[0], 404)
+
+    def test_slow_audio_stops_at_the_work_limit(self):
+        clock, real = FakeTime(), server.time
+        server.time = clock
+        try:
+            self.model.fail, self.model.duration = False, 60
+            self.model.clock = [server.MAX_WORK - 1, 0.5]  # обе части пришли до границы
+            self.assertEqual(self.post()[0], 200)
+            self.model.clock = [1, server.MAX_WORK]  # вторая часть пришла после границы
+            self.assertEqual(self.post(), (422, {"error": "too_slow"}))
+        finally:
+            server.time, self.model.clock = real, None
+
+    def test_busy_service_answers_at_once(self):
+        wait, server.MAX_WAIT = server.MAX_WAIT, 0.05
+        before = len(self.model.files)
+        try:
+            with server.LOCK:  # идёт другая расшифровка
+                started = time.monotonic()
+                self.assertEqual(self.post(), (503, {"error": "busy"}))
+                self.assertLess(time.monotonic() - started, 2)  # служба ждёт MAX_WAIT, не дольше
+            self.assertEqual(len(self.model.files), before)
+            self.assertEqual(self.post()[0], 200)  # замок свободен после отказа
+        finally:
+            server.MAX_WAIT = wait
+
+    def test_warm_loads_the_model_once(self):
+        loads, real, model = [], server.load_model, server.STATE["model"]
+        server.load_model = lambda: loads.append(1) or model
+        try:
+            server.STATE["model"] = None
+            self.assertTrue(server.warm())
+            self.assertIs(server.STATE["model"], model)
+            self.assertTrue(server.warm())
+            self.assertEqual(loads, [1])
+            server.STATE["model"] = None
+
+            def broken():
+                raise OSError("no model files")
+
+            server.load_model = broken
+            self.assertFalse(server.warm())  # ошибка загрузки не роняет службу
+            self.assertEqual(self.post(), (503, {"error": "no_model"}))
+        finally:
+            server.load_model, server.STATE["model"] = real, model
 
     def test_health(self):
         with urllib.request.urlopen(self.url + "/health", timeout=10) as response:

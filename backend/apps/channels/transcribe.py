@@ -6,11 +6,17 @@ import urllib.request
 
 from django.conf import settings
 
-TIMEOUT = 180
+# Служба ждёт очередь 15 секунд и работает 80 секунд. Сервер gunicorn рвёт запрос через 120.
+TIMEOUT = 100
+LONG = ("audio_too_long", "too_slow")
 
 
 class TranscribeError(Exception):
-    """Служба не дала текст. kind: off (выключена), down (не отвечает), bad (звук не разобран)."""
+    """Служба не дала текст.
+
+    kind: off (выключена), down (не отвечает), busy (занята другим сообщением),
+    bad (звук не разобран), long (звук длиннее границы службы).
+    """
 
     def __init__(self, kind: str):
         super().__init__(kind)
@@ -19,6 +25,20 @@ class TranscribeError(Exception):
 
 def is_on() -> bool:
     return bool(settings.TRANSCRIBER_URL and settings.TRANSCRIBER_KEY)
+
+
+def _kind(problem: urllib.error.HTTPError) -> str:
+    """Вид отказа службы по статусу и коду в теле ответа."""
+    try:
+        body = json.loads(problem.read(1024))
+    except (ValueError, OSError):
+        body = None
+    code = body.get("error") if isinstance(body, dict) else None
+    if problem.code == 503 and code == "busy":
+        return "busy"
+    if problem.code in (413, 422):
+        return "long" if code in LONG else "bad"
+    return "down"
 
 
 def to_text(data: bytes) -> tuple[str, float]:
@@ -38,7 +58,7 @@ def to_text(data: bytes) -> tuple[str, float]:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
             answer = json.loads(response.read(1024 * 1024))
     except urllib.error.HTTPError as problem:
-        raise TranscribeError("bad" if problem.code in (413, 422) else "down") from None
+        raise TranscribeError(_kind(problem)) from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise TranscribeError("down") from None
     if not isinstance(answer, dict):

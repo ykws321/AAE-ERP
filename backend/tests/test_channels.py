@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import re
 import urllib.error
 from pathlib import Path
 
@@ -820,7 +821,13 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     assert calls == [b"voice-bytes"]
 
     Message.objects.filter(pk=first.pk).update(transcript="")
-    for kind, status, code in (("down", 502, "transcriber_down"), ("bad", 422, "voice_unreadable")):
+    kinds = (
+        ("down", 502, "transcriber_down"),
+        ("bad", 422, "voice_unreadable"),
+        ("long", 422, "voice_too_long"),
+        ("busy", 503, "transcriber_busy"),
+    )
+    for kind, status, code in kinds:
 
         def broken(data, kind=kind):
             raise service.transcribe.TranscribeError(kind)
@@ -857,13 +864,39 @@ def test_transcriber_request(monkeypatch, settings):
     method, path, _body, headers = http.requests[0]
     assert (method, path) == ("POST", "/transcribe")
     assert headers["Authorization"] == "Bearer voice-key"
-    cases = ((422, "bad"), (413, "bad"), (500, "down"), (401, "down"), (URLError(), "down"),
-             (["x"], "down"))  # fmt: skip
+    cases = (
+        (422, "bad"),
+        (413, "bad"),
+        ((422, {"error": "bad_audio"}), "bad"),
+        ((422, {"error": "audio_too_long"}), "long"),
+        ((422, {"error": "too_slow"}), "long"),
+        ((422, ["too_slow"]), "bad"),
+        ((503, {"error": "busy"}), "busy"),
+        ((503, {"error": "no_model"}), "down"),
+        (503, "down"),
+        (500, "down"),
+        (401, "down"),
+        (URLError(), "down"),
+        (["x"], "down"),
+    )
+    assert http.timeout == transcribe.TIMEOUT
     for answer, kind in cases:
         http.answers["/transcribe"] = answer
         with pytest.raises(transcribe.TranscribeError) as problem:
             transcribe.to_text(b"audio")
         assert problem.value.kind == kind, answer
+
+
+def test_voice_time_limits_fit_each_other():
+    """Служба ждёт и работает меньше, чем ждёт сервер CRM. Сервер ждёт меньше, чем gunicorn."""
+    from apps.channels import transcribe
+
+    root = Path(__file__).resolve().parents[2]
+    gunicorn = re.search(r"--timeout (\d+)", (root / "backend/Dockerfile").read_text())
+    source = (root / "transcriber/server.py").read_text()
+    wait = re.search(r"^MAX_WAIT = (\d+)", source, re.M)
+    work = re.search(r"^MAX_WORK = (\d+)", source, re.M)
+    assert int(wait[1]) + int(work[1]) < transcribe.TIMEOUT < int(gunicorn[1])
 
 
 def test_feed_pages_search_and_read_mark(client, staff, gw):
@@ -928,6 +961,7 @@ class FakeHttp:
         self.answers, self.requests = answers, []
 
     def __call__(self, request, timeout=None):
+        self.timeout = timeout
         path = request.full_url.replace("http://gateway.test", "")
         try:
             body = json.loads(request.data) if request.data else None
@@ -937,6 +971,9 @@ class FakeHttp:
         answer = self.answers.get(path, {})
         if isinstance(answer, int):
             raise urllib.error.HTTPError(request.full_url, answer, "error", {}, io.BytesIO(b""))
+        if isinstance(answer, tuple):  # (статус, тело): ошибка HTTP с телом JSON
+            body = io.BytesIO(json.dumps(answer[1]).encode())
+            raise urllib.error.HTTPError(request.full_url, answer[0], "error", {}, body)
         if isinstance(answer, Exception):
             raise answer
         raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
