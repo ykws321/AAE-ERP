@@ -461,7 +461,8 @@ VOICE_PROBLEMS = {
 
 def _write_transcript(message: Message, path: Path, *, actor=None, request=None) -> Message:
     """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError."""
-    text, seconds = transcribe.to_text(path.read_bytes())
+    # Служба заданий (actor нет) не держит экран: служба расшифровки даёт ей больше времени.
+    text, seconds = transcribe.to_text(path.read_bytes(), patient=actor is None)
     if not text:
         raise transcribe.TranscribeError("empty")
     message.transcript = text[:MAX_TEXT]

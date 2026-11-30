@@ -147,19 +147,20 @@ services:
     logging:
       driver: none
 
-  # Расшифровка голосовых: модель Whisper на процессоре сервера (D-042). Модель лежит в образе.
+  # Расшифровка голосовых: модели Whisper на процессоре сервера (D-042, D-045). Модели лежат в образе.
   # Включение: слово voice в строке COMPOSE_PROFILES файла .env.
   # Сеть voice закрыта: у службы нет выхода в интернет, звук клиентов не уходит с сервера (D-043).
   transcriber:
     build:
       context: ./transcriber
       args:
-        WHISPER_MODEL: ${WHISPER_MODEL:-small}
+        WHISPER_MODEL: ${WHISPER_MODEL:-duo}
     profiles: ["voice"]
     restart: unless-stopped
     environment:
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
       WHISPER_THREADS: ${WHISPER_THREADS:-4}
+      WHISPER_LANGUAGES: ${WHISPER_LANGUAGES:-ru,kk}
     networks:
       - voice
 

@@ -51,7 +51,7 @@ def kinds(deal_id, state="open"):
 # --- Новый лид -----------------------------------------------------------------------
 
 
-def test_manager_creates_a_lead(client, staff):
+def test_manager_creates_a_lead(client, staff, at_noon):
     login(client, staff["manager"])
     before = timezone.now()
     response = new_lead(client, source="instagram", contact_person="Марат", note="Просит прайс")
