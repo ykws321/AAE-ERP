@@ -152,6 +152,8 @@ TRANSCRIBER_URL = env("TRANSCRIBER_URL")
 TRANSCRIBER_KEY = env("TRANSCRIBER_KEY")
 # Адрес службы модели ИИ: Claude API, метод Messages. Ключ лежит в хранилище ключей.
 AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
+# Расшифровка голосовых службой ElevenLabs. Ключ лежит в хранилище ключей: elevenlabs_key.
+ELEVENLABS_URL = env("ELEVENLABS_URL", "https://api.elevenlabs.io/v1/speech-to-text")
 # Вложения сообщений. Папка лежит вне репозитория.
 MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", "media")
 

@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { AgentPolicy, ChatChannels, JobsState, SecretRow } from "../types";
+import type { AgentPolicy, ChatChannels, JobsState, SecretRow, VoiceState } from "../types";
 import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
 
 const API = "/api/v1/console/secrets";
@@ -136,6 +136,119 @@ function AgentBlock({ turn }: { turn: number }) {
         </form>
       )}
       {!policy && error && <ErrorLine text={error} />}
+    </section>
+  );
+}
+
+// Способ расшифровки голосовых: своя служба или ElevenLabs. Способ решает, куда идёт звук клиента.
+function VoiceBlock({ turn }: { turn: number }) {
+  const [state, setState] = useState<VoiceState | null>(null);
+  const [provider, setProvider] = useState("own");
+  const [auto, setAuto] = useState(true);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function fill(data: VoiceState) {
+    setState(data);
+    setProvider(data.provider);
+    setAuto(data.auto);
+  }
+
+  useEffect(() => {
+    let active = true;
+    getJson<VoiceState>("/api/v1/console/voice")
+      .then((data) => active && fill(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!state) return;
+    // Звук клиентов пойдёт внешней службе: человек подтверждает это решение.
+    const outward = provider === "elevenlabs" && state.provider !== "elevenlabs";
+    if (outward && !window.confirm(t.console.voiceAsk)) return;
+    setBusy(true);
+    setNote("");
+    try {
+      fill(await postJson<VoiceState>("/api/v1/console/voice", { provider, auto }));
+      setError("");
+      setNote(t.agent.saved);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const names: Record<string, string> = {
+    own: t.console.voiceOwn,
+    elevenlabs: t.console.voiceEleven,
+  };
+  return (
+    <section className="console-block">
+      <h2>{t.console.voice}</h2>
+      <p className="muted">{t.console.voiceHint}</p>
+      {!state && !error && <p className="muted">{t.loading}</p>}
+      {state && (
+        <form className="form agent-form" onSubmit={save}>
+          <fieldset className="checks">
+            <label>
+              <input
+                type="radio"
+                name="voice-provider"
+                checked={provider === "own"}
+                onChange={() => setProvider("own")}
+              />
+              <span>
+                {t.console.voiceOwn}
+                <br />
+                <small>{state.own_on ? t.console.voiceOwnHint : t.console.voiceOwnOff}</small>
+              </span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="voice-provider"
+                checked={provider === "elevenlabs"}
+                onChange={() => setProvider("elevenlabs")}
+              />
+              <span>
+                {t.console.voiceEleven}
+                <br />
+                <small>
+                  {state.key_set ? t.console.voiceElevenHint : t.console.voiceElevenNoKey}
+                </small>
+              </span>
+            </label>
+          </fieldset>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(event) => setAuto(event.target.checked)}
+            />
+            {t.console.voiceAuto}
+          </label>
+          <p className="muted">
+            {state.active ? t.console.voiceActive(names[state.active]) : t.console.voiceOff}
+          </p>
+          {state.provider === "elevenlabs" && state.own_on && (
+            <p className="form-hint">{t.console.voiceFallback}</p>
+          )}
+          {error && <ErrorLine text={error} />}
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {busy ? t.saving : t.console.save}
+            </button>
+            {note && <span className="muted">{note}</span>}
+          </div>
+        </form>
+      )}
+      {!state && error && <ErrorLine text={error} />}
     </section>
   );
 }
@@ -295,6 +408,7 @@ export default function Console() {
         </ul>
       </section>
       <AgentBlock turn={keysTurn} />
+      <VoiceBlock turn={keysTurn} />
       <JobsBlock />
       <section className="console-block">
         <h2>{t.console.channels}</h2>

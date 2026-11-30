@@ -272,3 +272,11 @@ export interface JobsState {
   failed_day: number;
   last_failed: { kind: string; error: string; finished_at: string }[];
 }
+
+export interface VoiceState {
+  provider: string;
+  auto: boolean;
+  own_on: boolean;
+  key_set: boolean;
+  active: string;
+}

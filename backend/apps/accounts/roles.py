@@ -77,6 +77,8 @@ ACTIONS: dict[str, set[str]] = {
     "console.secrets": {Role.PLATFORM_OWNER},
     # Настройку агента общения меняет владелец платформы.
     "console.agent": {Role.PLATFORM_OWNER},
+    # Способ расшифровки голосовых: своя служба или ElevenLabs. Решает, куда идёт звук клиента.
+    "console.voice": {Role.PLATFORM_OWNER},
     # На вопрос о похожих клиентах отвечает отдел продаж.
     "clients.pairs": {
         Role.MANAGER,
