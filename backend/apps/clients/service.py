@@ -9,8 +9,8 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from . import importer
-from .models import Client, Contact, ImportBatch, ImportRow
+from . import dedup, importer
+from .models import Client, ClientAlias, Contact, ImportBatch, ImportRow
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 SAMPLE_ROWS = 50
@@ -225,6 +225,8 @@ def commit_import(batch: ImportBatch, *, user, request=None) -> ImportBatch:
         obj=batch,
         data={"file": batch.file_name, **result},
     )
+    # После загрузки система ищет похожих клиентов и ставит вопросы руководителю.
+    dedup.scan(actor=user, request=request)
     return batch
 
 
@@ -271,7 +273,11 @@ def _replan(batch: ImportBatch) -> list[ImportRow]:
         Contact.objects.filter(phone__in=phones).order_by("-id").values_list("phone", "client_id")
     )
     by_bin = dict(Client.objects.filter(bin__in=bins).order_by("-id").values_list("bin", "id"))
+    # Отпечаток слитой карточки ведёт к клиенту, в которого её слили.
     by_print = dict(
+        ClientAlias.objects.filter(source_key__in=prints).values_list("source_key", "client_id")
+    )
+    by_print.update(
         Client.objects.filter(source_key__in=prints).order_by("-id").values_list("source_key", "id")
     )
     by_key = {

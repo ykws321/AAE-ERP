@@ -28,6 +28,7 @@ class ProductOut(Schema):
     group_name: str
     pack_size: Decimal | None
     pack_unit: str
+    other_codes: list[str]
     prices: list[PriceOut]
 
 
@@ -54,8 +55,9 @@ def list_products(
                 **{
                     name: getattr(item, name)
                     for name in ProductOut.model_fields
-                    if name != "prices"
+                    if name not in ("prices", "other_codes")
                 },
+                "other_codes": sorted(copy.code for copy in item.copies.all() if copy.is_active),
                 "prices": [
                     {
                         "type": price.price_type.name,
@@ -69,3 +71,72 @@ def list_products(
             for item in items
         ],
     }
+
+
+class GroupItem(Schema):
+    id: int
+    code: str
+    is_main: bool
+    prices: int
+
+
+class GroupOut(Schema):
+    id: int
+    name: str
+    unit: str
+    chosen: bool
+    items: list[GroupItem]
+
+
+class GroupPage(Schema):
+    total: int
+    copies: int
+    items: list[GroupOut]
+
+
+class MainIn(Schema):
+    product_id: int
+
+
+def _item(product, is_main: bool) -> dict:
+    return {
+        "id": product.id,
+        "code": product.code,
+        "is_main": is_main,
+        "prices": len(product.prices.all()),
+    }
+
+
+@router.get("/groups", response=GroupPage)
+@require_section("catalog_queue")
+def list_groups(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    """Товары, которые 1С хранит под 2 и более кодами."""
+    mains, total, copies = service.list_groups(limit=limit, offset=offset)
+    return {
+        "total": total,
+        "copies": copies,
+        "items": [
+            {
+                "id": main.id,
+                "name": main.name,
+                "unit": main.unit,
+                "chosen": main.main_fixed,
+                "items": [
+                    _item(main, True),
+                    *(
+                        _item(copy, False)
+                        for copy in sorted(main.copies.all(), key=lambda c: c.code)
+                    ),
+                ],
+            }
+            for main in mains
+        ],
+    }
+
+
+@router.post("/groups/main", response=GroupItem)
+@require_section("catalog_queue")
+def set_main(request, body: MainIn):
+    """Человек выбирает главную запись группы."""
+    product = service.set_main(body.product_id, actor=request.user, request=request)
+    return _item(product, True)

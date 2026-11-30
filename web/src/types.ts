@@ -82,6 +82,7 @@ export type Product = {
   group_name: string;
   pack_size: string | null;
   pack_unit: string;
+  other_codes: string[];
   prices: Price[];
 };
 
@@ -91,3 +92,10 @@ export type ProductPage = {
   price_types: string[];
   items: Product[];
 };
+
+export type Pair = { id: number; score: number; reasons: string[]; low: Client; high: Client };
+export type PairPage = { total: number; items: Pair[] };
+
+export type GroupItem = { id: number; code: string; is_main: boolean; prices: number };
+export type Group = { id: number; name: string; unit: string; chosen: boolean; items: GroupItem[] };
+export type GroupPage = { total: number; copies: number; items: Group[] };

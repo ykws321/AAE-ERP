@@ -121,3 +121,74 @@ class ImportRow(models.Model):
 
     def __str__(self):
         return f"{self.sheet} строка {self.number}".strip()
+
+
+class ClientAlias(models.Model):
+    """Отпечаток строки файла, которая слита в этого клиента.
+
+    Повторная загрузка файла узнаёт клиента по отпечатку и не создаёт дубль заново.
+    """
+
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="aliases")
+    source_key = models.CharField(max_length=32, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["client", "source_key"], name="clients_alias_uniq")
+        ]
+
+    def __str__(self):
+        return self.source_key
+
+
+class ClientPair(models.Model):
+    """2 клиента, которые похожи на 1 клиента. Человек отвечает: один или разные."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "вопрос"
+        SAME = "same", "один клиент"
+        DIFFERENT = "different", "разные клиенты"
+
+    # low — клиент с меньшим id. 1 пара хранится 1 раз.
+    low = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="+")
+    high = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="+")
+    score = models.FloatField()
+    reasons = models.JSONField(default=list)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-score", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["low", "high"], name="clients_pair_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(low__lt=models.F("high")), name="clients_pair_order"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.low_id} и {self.high_id}"
+
+
+class MergeRecord(models.Model):
+    """Слияние 2 клиентов. Снимок хранит все поля и телефоны клиента, которого убрали."""
+
+    kept = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="merges")
+    absorbed_id = models.PositiveBigIntegerField()
+    snapshot = models.JSONField()
+    reasons = models.JSONField(default=list)
+    auto = models.BooleanField(default=False)
+    merged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.absorbed_id} в {self.kept_id}"

@@ -1,13 +1,14 @@
-import { useState } from "react";
-import { Search, Upload } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CopyCheck, Search, Upload } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatPhone } from "../format";
 import { t } from "../strings";
-import type { Client, ClientPage } from "../types";
+import type { Client, ClientPage, PairPage } from "../types";
 import { useDebounced, useList } from "../hooks";
 import { Empty, ErrorLine, Modal } from "../ui";
 import ImportWizard from "./ImportWizard";
+import Pairs from "./Pairs";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
 
@@ -28,6 +29,24 @@ export default function Clients({ me }: { me: Me }) {
     `${query}|${city}|${status}`,
   );
   const canImport = me.actions.includes("clients.import");
+  const canMerge = me.actions.includes("clients.merge");
+  const [pairs, setPairs] = useState(false);
+  const [questions, setQuestions] = useState(0);
+  const [round, setRound] = useState(0);
+
+  // Число вопросов о похожих клиентах для кнопки. Ошибка здесь не мешает списку.
+  useEffect(() => {
+    if (!canMerge) return;
+    let active = true;
+    getJson<PairPage>("/api/v1/clients/pairs", { limit: 1 })
+      .then((page) => {
+        if (active) setQuestions(page.total);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canMerge, round]);
   const filtered = Boolean(query || city || status);
   const total = list.data?.total ?? 0;
 
@@ -42,7 +61,15 @@ export default function Clients({ me }: { me: Me }) {
     <>
       <div className="section-head">
         <h1>{t.menu.clients}</h1>
-        {importButton}
+        <span className="head-actions">
+          {canMerge && questions > 0 && (
+            <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
+              <CopyCheck aria-hidden="true" />
+              {t.pairs.button(questions)}
+            </button>
+          )}
+          {importButton}
+        </span>
       </div>
       <div className="toolbar">
         <label className="search">
@@ -127,6 +154,18 @@ export default function Clients({ me }: { me: Me }) {
         <ImportWizard
           onClose={(changed) => {
             setImporting(false);
+            if (changed) {
+              list.reload();
+              setRound((value) => value + 1);
+            }
+          }}
+        />
+      )}
+      {pairs && (
+        <Pairs
+          onClose={(changed) => {
+            setPairs(false);
+            setRound((value) => value + 1);
             if (changed) list.reload();
           }}
         />

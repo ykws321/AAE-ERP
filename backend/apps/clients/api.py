@@ -7,7 +7,7 @@ from ninja.files import UploadedFile
 
 from apps.accounts.permissions import require_action, require_section
 
-from . import importer, service
+from . import dedup, importer, service
 
 router = Router(tags=["clients"])
 
@@ -168,6 +168,62 @@ def commit_import(request, batch_id: int):
         service.get_import(batch_id, request.user), user=request.user, request=request
     )
     return _import(batch)
+
+
+class PairOut(Schema):
+    id: int
+    score: float
+    reasons: list[str]
+    low: ClientOut
+    high: ClientOut
+
+
+class PairPage(Schema):
+    total: int
+    items: list[PairOut]
+
+
+class VerdictIn(Schema):
+    verdict: str
+    keep: int | None = None
+
+
+@router.get("/pairs", response=PairPage)
+@require_section("clients")
+@require_action("clients.merge")
+def list_pairs(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    """Вопросы о похожих клиентах: сначала самые похожие."""
+    items, total = dedup.list_pairs(limit=limit, offset=offset)
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": pair.id,
+                "score": pair.score,
+                "reasons": pair.reasons,
+                "low": _client(pair.low),
+                "high": _client(pair.high),
+            }
+            for pair in items
+        ],
+    }
+
+
+@router.post("/pairs/scan")
+@require_section("clients")
+@require_action("clients.merge")
+def scan_pairs(request):
+    """Ищет похожих клиентов заново."""
+    return dedup.scan(actor=request.user, request=request)
+
+
+@router.post("/pairs/{pair_id}")
+@require_section("clients")
+@require_action("clients.merge")
+def decide_pair(request, pair_id: int, body: VerdictIn):
+    """Ответ на вопрос: «same» с id карточки, которая остаётся, или «different»."""
+    dedup.decide(pair_id, verdict=body.verdict, keep=body.keep, actor=request.user, request=request)
+    return {"ok": True}
 
 
 @router.get("/{client_id}", response=ClientOut)

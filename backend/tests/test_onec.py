@@ -164,6 +164,7 @@ def test_finish_builds_products_and_prices(client, key):
     assert stats == {
         "gone": 0, "raw": 13, "products": 4, "products_new": 4, "products_changed": 0,
         "products_hidden": 0, "price_types": 2, "prices": 3,
+        "duplicate_groups": 0, "duplicate_copies": 0,
     }  # fmt: skip
     glaze = Product.objects.get(onec_ref="p-1")
     assert (glaze.name, glaze.code, glaze.article) == (
