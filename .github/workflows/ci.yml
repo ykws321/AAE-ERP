@@ -82,6 +82,8 @@ jobs:
           SITE_ADDRESS=:80
           ALLOWED_HOSTS=localhost
           COOKIE_SECURE=false
+          COMPOSE_PROFILES=voice
+          TRANSCRIBER_KEY=ci-only-voice-key
           ENV
       - run: docker compose up -d --build --wait
       - name: Сервер отвечает через Caddy
@@ -96,8 +98,38 @@ jobs:
           docker compose exec -T web wget -q -O /dev/null --post-data='{}' \
             http://backend:8000/api/v1/chat/hook 2>&1 | tee /tmp/hook.txt || true
           grep -q "401" /tmp/hook.txt
-      - name: Образ службы расшифровки собирается и читает звук
-        run: docker compose --profile voice build transcriber
+      - name: Сервер CRM получает расшифровку от службы по закрытой сети
+        # Звук пробы: тон без слов. Ответ: пустой текст и длина 1 секунда.
+        run: |
+          docker compose exec -T backend python manage.py shell <<'PY'
+          import io, math, struct, wave
+          from apps.channels import transcribe
+          sound = io.BytesIO()
+          with wave.open(sound, "wb") as file:
+              file.setnchannels(1)
+              file.setsampwidth(2)
+              file.setframerate(16000)
+              file.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(16000)))
+          answer = transcribe.to_text(sound.getvalue())
+          assert answer == ("", 1.0), answer
+          print("расшифровка отвечает:", answer)
+          PY
+      - name: У службы расшифровки нет выхода в интернет
+        # Контроль: тот же запрос из контейнера backend проходит. Проба видит разницу.
+        run: |
+          cat > /tmp/egress.py <<'PY'
+          import socket, sys
+          try:
+              socket.create_connection(("1.1.1.1", 443), 5).close()
+          except OSError as problem:
+              print("выхода нет:", type(problem).__name__)
+              sys.exit(1)
+          print("выход есть")
+          PY
+          docker compose exec -T backend python - < /tmp/egress.py
+          if docker compose exec -T transcriber python - < /tmp/egress.py; then
+            echo "Служба расшифровки вышла в интернет"; exit 1
+          fi
       - name: Журнал при ошибке
         if: failure()
         run: docker compose logs --no-color

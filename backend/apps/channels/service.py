@@ -452,7 +452,12 @@ def transcribe_message(user, message_id: int, *, request=None) -> Message:
     try:
         text, seconds = transcribe.to_text(path.read_bytes())
     except transcribe.TranscribeError as problem:
-        codes = {"off": (409, "transcriber_off"), "bad": (422, "voice_unreadable")}
+        codes = {
+            "off": (409, "transcriber_off"),
+            "bad": (422, "voice_unreadable"),
+            "long": (422, "voice_too_long"),
+            "busy": (503, "transcriber_busy"),
+        }
         raise ApiProblem(*codes.get(problem.kind, (502, "transcriber_down"))) from None
     if not text:
         raise ApiProblem(422, "voice_empty")

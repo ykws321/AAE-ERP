@@ -1,13 +1,14 @@
-"""Проверка при сборке образа: библиотека расшифровки читает звук.
+"""Проверка при сборке образа: модель лежит в образе и читает звук без сети.
 
-Несовместимая версия библиотеки av роняет сборку здесь, а не первую расшифровку в работе.
+Несовместимая версия библиотеки или пустая папка модели роняет сборку здесь,
+а не первую расшифровку в работе.
 """
 
 import math
 import struct
 import wave
 
-from faster_whisper.audio import decode_audio
+import server
 
 PATH = "/tmp/selfcheck.wav"  # noqa: S108
 with wave.open(PATH, "wb") as sound:
@@ -15,8 +16,9 @@ with wave.open(PATH, "wb") as sound:
     sound.setsampwidth(2)
     sound.setframerate(16000)
     sound.writeframes(
-        b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(8000))
+        b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(16000))
     )
-samples = decode_audio(PATH)
-assert len(samples) == 8000, len(samples)
-print("selfcheck ok")
+assert server.warm(), "модель не загружена"
+answer = server.transcribe(PATH)
+assert answer["seconds"] == 1.0, answer
+print("selfcheck ok:", server.MODEL, answer["seconds"])

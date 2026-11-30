@@ -50,6 +50,9 @@ services:
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
     volumes:
       - media_data:/srv/media
+    networks:
+      - default
+      - voice
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
@@ -122,17 +125,21 @@ services:
     logging:
       driver: none
 
-  # Расшифровка голосовых: модель Whisper на процессоре сервера (D-042). Звук не уходит из сети.
-  # Включение: слово voice в строке COMPOSE_PROFILES файла .env. Первый запрос скачивает модель.
+  # Расшифровка голосовых: модель Whisper на процессоре сервера (D-042). Модель лежит в образе.
+  # Включение: слово voice в строке COMPOSE_PROFILES файла .env.
+  # Сеть voice закрыта: у службы нет выхода в интернет, звук клиентов не уходит с сервера (D-043).
   transcriber:
-    build: ./transcriber
+    build:
+      context: ./transcriber
+      args:
+        WHISPER_MODEL: ${WHISPER_MODEL:-small}
     profiles: ["voice"]
     restart: unless-stopped
     environment:
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
-      WHISPER_MODEL: ${WHISPER_MODEL:-small}
-    volumes:
-      - transcriber_models:/models
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+    networks:
+      - voice
 
   gateway-db:
     image: postgres:17
@@ -155,6 +162,10 @@ volumes:
   media_data:
   gateway_data:
   gateway_db_data:
-  transcriber_models:
   caddy_data:
   caddy_config:
+
+networks:
+  # Закрытая сеть службы расшифровки: в ней только сервер CRM и служба. Выхода наружу нет.
+  voice:
+    internal: true
