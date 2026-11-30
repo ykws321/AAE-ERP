@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "apps.onec",
     "apps.deals",
     "apps.channels",
+    "apps.vault",
 ]
 
 MIDDLEWARE = [

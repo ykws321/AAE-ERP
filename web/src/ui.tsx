@@ -82,7 +82,7 @@ export function PasswordField(props: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  autoComplete: "current-password" | "new-password";
+  autoComplete: "current-password" | "new-password" | "off";
 }) {
   const [shown, setShown] = useState(false);
   const Icon = shown ? EyeOff : Eye;

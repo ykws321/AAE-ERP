@@ -84,6 +84,7 @@ from apps.channels.api import router as chat_router  # noqa: E402
 from apps.clients.api import router as clients_router  # noqa: E402
 from apps.deals.api import router as deals_router  # noqa: E402
 from apps.onec.api import router as onec_router  # noqa: E402
+from apps.vault.api import router as console_router  # noqa: E402
 
 api.add_router("/account", account_router)
 api.add_router("/users", users_router)
@@ -91,5 +92,6 @@ api.add_router("/audit", audit_router)
 api.add_router("/clients", clients_router)
 api.add_router("/deals", deals_router)
 api.add_router("/chat", chat_router)
+api.add_router("/console", console_router)
 api.add_router("/products", catalog_router)
 api.add_router("/onec", onec_router)

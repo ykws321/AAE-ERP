@@ -229,3 +229,11 @@ export type ChatMessage = {
 };
 
 export type ChatFeed = { dialog: ChatDialog; can_send: boolean; items: ChatMessage[] };
+
+export type SecretRow = {
+  name: string;
+  is_set: boolean;
+  readable: boolean;
+  updated_at: string | null;
+  updated_by: string;
+};
