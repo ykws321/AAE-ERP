@@ -5,6 +5,10 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    ignore:
+      # Решение D-002: Django остаётся на версии с долгой поддержкой.
+      - dependency-name: django
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /web
     schedule:
