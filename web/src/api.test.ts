@@ -1,8 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchMe, fetchSetup, getJson, login, logout, postJson, setup, upload } from "./api";
+import {
+  ApiError,
+  fetchMe,
+  fetchSetup,
+  getJson,
+  login,
+  logout,
+  postJson,
+  setup,
+  upload,
+} from "./api";
 import { errorText, t } from "./strings";
 
-const me = { email: "a@b.kz", first_name: "", last_name: "", role: "manager", menu: ["my_day"], actions: [] };
+const me = {
+  email: "a@b.kz",
+  first_name: "",
+  last_name: "",
+  role: "manager",
+  menu: ["my_day"],
+  actions: [],
+};
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -123,23 +140,33 @@ describe("errorText", () => {
 describe("getJson", () => {
   it("puts filled parameters into the address and skips empty ones", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { total: 0 }));
-    expect(await getJson("/api/v1/clients", { q: "ТОО Ромашка", city: "", offset: 0, flag: undefined })).toEqual({
+    expect(
+      await getJson("/api/v1/clients", { q: "ТОО Ромашка", city: "", offset: 0, flag: undefined }),
+    ).toEqual({
       total: 0,
     });
     const [address, init] = fetchMock.mock.calls[0];
-    expect(address).toBe("/api/v1/clients?q=%D0%A2%D0%9E%D0%9E+%D0%A0%D0%BE%D0%BC%D0%B0%D1%88%D0%BA%D0%B0&offset=0");
+    expect(address).toBe(
+      "/api/v1/clients?q=%D0%A2%D0%9E%D0%9E+%D0%A0%D0%BE%D0%BC%D0%B0%D1%88%D0%BA%D0%B0&offset=0",
+    );
     expect(init?.method).toBe("GET");
     expect(tokenOf(init)).toBeNull();
   });
 
   it("throws the error code of the server", async () => {
     fetchMock.mockResolvedValueOnce(json(403, { error: "forbidden" }));
-    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({
+      status: 403,
+      code: "forbidden",
+    });
   });
 
   it("turns a network failure into server_error", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({ status: 0, code: "server_error" });
+    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({
+      status: 0,
+      code: "server_error",
+    });
   });
 });
 
@@ -189,7 +216,11 @@ describe("first run", () => {
     expect(await setup("a@b.kz", "Long-Password-1", "")).toEqual(me);
     const init = fetchMock.mock.calls[0][1];
     expect(tokenOf(init)).toBe("abc");
-    expect(JSON.parse(String(init?.body))).toEqual({ email: "a@b.kz", password: "Long-Password-1", code: "" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: "a@b.kz",
+      password: "Long-Password-1",
+      code: "",
+    });
     fetchMock.mockResolvedValueOnce(json(422, { error: "weak_password" }));
     await expect(setup("a@b.kz", "short", "")).rejects.toMatchObject({ code: "weak_password" });
     expect(errorText("weak_password")).toBe(t.errors.weak_password);

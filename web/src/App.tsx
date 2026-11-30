@@ -22,6 +22,7 @@ import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
 import Access from "./sections/Access";
 import CatalogQueue from "./sections/CatalogQueue";
+import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
 import Profile from "./sections/Profile";
@@ -64,7 +65,9 @@ export default function App() {
         if (me) return { kind: "user", me } as State;
         // Никто не вошёл. В пустой системе вместо входа идёт экран первого запуска.
         const first = await fetchSetup();
-        return (first.needed ? { kind: "setup", code: first.code } : { kind: "anonymous" }) as State;
+        return (
+          first.needed ? { kind: "setup", code: first.code } : { kind: "anonymous" }
+        ) as State;
       })
       .then((next) => {
         if (active) setState(next);
@@ -86,11 +89,13 @@ export default function App() {
       </div>
       {state.kind === "loading" && <p className="center">{t.loading}</p>}
       {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
-      {state.kind === "anonymous" && (
-        <LoginForm onLogin={(me) => setState({ kind: "user", me })} />
-      )}
+      {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
       {state.kind === "setup" && (
-        <SetupForm needCode={state.code} brand={<Brand />} onDone={(me) => setState({ kind: "user", me })} />
+        <SetupForm
+          needCode={state.code}
+          brand={<Brand />}
+          onDone={(me) => setState({ kind: "user", me })}
+        />
       )}
       {state.kind === "user" && (
         <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
@@ -198,7 +203,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   }
 
   const exit = (
-    <button className="icon-button" type="button" onClick={leave} aria-label={t.logout} title={t.logout}>
+    <button
+      className="icon-button"
+      type="button"
+      onClick={leave}
+      aria-label={t.logout}
+      title={t.logout}
+    >
       <LogOut aria-hidden="true" />
     </button>
   );
@@ -240,7 +251,12 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           })}
         </nav>
         <div className="who">
-          <button className="who-button" type="button" title={t.profile.open} onClick={() => setProfile(true)}>
+          <button
+            className="who-button"
+            type="button"
+            title={t.profile.open}
+            onClick={() => setProfile(true)}
+          >
             <b>{me.email}</b>
             <span>{t.roles[me.role] ?? me.role}</span>
           </button>
@@ -257,16 +273,22 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         {section === "products" && <Products />}
         {section === "access" && <Access />}
         {section === "catalog_queue" && <CatalogQueue />}
-        {section && !["clients", "products", "access", "catalog_queue"].includes(section) && (
-          <>
-            <h1>{t.menu[section] ?? section}</h1>
-            <p>{t.sectionInWork}</p>
-          </>
-        )}
+        {section === "my_day" && <MyDay me={me} />}
+        {section &&
+          !["clients", "products", "access", "catalog_queue", "my_day"].includes(section) && (
+            <>
+              <h1>{t.menu[section] ?? section}</h1>
+              <p>{t.sectionInWork}</p>
+            </>
+          )}
         {!section && <p>{t.noSections}</p>}
       </main>
       {profile && (
-        <Profile me={me} onClose={() => setProfile(false)} onEmail={(email) => setMe({ ...me, email })} />
+        <Profile
+          me={me}
+          onClose={() => setProfile(false)}
+          onEmail={(email) => setMe({ ...me, email })}
+        />
       )}
     </div>
   );

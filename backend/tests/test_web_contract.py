@@ -7,6 +7,7 @@ from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
 from apps.clients import importer
 from apps.clients.models import Client
+from apps.deals import funnels
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = (ROOT / "web" / "src" / "strings.ts").read_text(encoding="utf-8")
@@ -64,3 +65,16 @@ def test_every_reason_of_a_client_pair_has_a_label():
     used |= set(re.findall(r'reasons = [\d.]+(?: \+ [\d.]+ \* \w+)?, \["(\w+)"\]', text))
     assert {"same_phone", "same_name", "similar_name", "generic_name"} <= used
     assert keys_of("pairReasons") == used
+
+
+def test_deal_codes_have_labels():
+    stages = {f"{name}_{code}" for name, order in funnels.FUNNELS.items() for code, _ in order}
+    assert keys_of("dealFunnels") == set(funnels.FUNNELS)
+    assert keys_of("dealStages") == stages
+    assert keys_of("dealTasks") == stages  # задача этапа носит код этапа
+    assert keys_of("dealReasons") == set(funnels.LOST_REASONS)
+    assert keys_of("dealSources") == set(funnels.SOURCES)
+    assert keys_of("dealFacts") == set(funnels.FACTS)
+    text = (BACKEND / "apps/deals/service.py").read_text(encoding="utf-8")
+    events = set(re.findall(r'record\(\s*"deals\.(\w+)"', text))
+    assert len(events) >= 8 and keys_of("dealEvents") == events

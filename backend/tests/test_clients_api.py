@@ -74,7 +74,11 @@ def test_manager_reads_clients_but_cannot_import(client, make_user):
     assert client.get(f"{IMPORTS}/1").status_code == 403
     assert commit(client, 1).status_code == 403
     assert ImportBatch.objects.count() == 0
-    assert client.get("/api/v1/me").json()["actions"] == ["clients.edit", "clients.pairs"]
+    assert client.get("/api/v1/me").json()["actions"] == [
+        "clients.edit",
+        "clients.pairs",
+        "deals.work",
+    ]
 
 
 def test_me_lists_the_import_action_for_the_sales_head(client, head):
@@ -83,6 +87,9 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "clients.import",
         "clients.merge",
         "clients.pairs",
+        "deals.all",
+        "deals.approve",
+        "deals.work",
     ]
 
 

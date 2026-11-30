@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatMoney, formatPack, formatPhone, fromMapping, toMapping } from "./format";
+import {
+  formatDate,
+  formatMoment,
+  formatMoney,
+  formatPack,
+  formatPhone,
+  fromMapping,
+  toLocalInput,
+  toMapping,
+} from "./format";
 
 describe("formatPhone", () => {
   it("groups a Kazakhstan number", () => {
@@ -48,7 +57,11 @@ describe("formatPack", () => {
 describe("mapping", () => {
   const fields = ["name", "phone", "city"];
   it("turns column choices into the server form", () => {
-    expect(toMapping(fields, { 1: "name", 3: "phone", 4: "" })).toEqual({ name: 1, phone: 3, city: null });
+    expect(toMapping(fields, { 1: "name", 3: "phone", 4: "" })).toEqual({
+      name: 1,
+      phone: 3,
+      city: null,
+    });
   });
   it("turns the server form into column choices and back", () => {
     const mapping = { name: 1, phone: 3, city: null };
@@ -56,3 +69,22 @@ describe("mapping", () => {
     expect(toMapping(fields, fromMapping(mapping))).toEqual(mapping);
   });
 });
+
+describe("formatMoment", () => {
+  it("shows day, month and time by the clock of the device", () => {
+    // Момент собран из местных частей: тест не зависит от часового пояса.
+    const moment = new Date(2026, 10, 30, 18, 5);
+    expect(formatMoment(moment.toISOString())).toBe("30.11 18:05");
+  });
+  it("gives an empty text for a bad moment", () => {
+    expect(formatMoment(null)).toBe("");
+    expect(formatMoment("завтра")).toBe("");
+  });
+});
+
+describe("toLocalInput", () => {
+  it("writes the moment in the form of the date and time field", () => {
+    expect(toLocalInput(new Date(2026, 11, 1, 9, 5))).toBe("2026-12-01T09:05");
+  });
+});
+

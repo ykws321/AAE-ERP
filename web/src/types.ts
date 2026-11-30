@@ -117,3 +117,68 @@ export type Merge = {
   reasons: string[];
   undone: boolean;
 };
+
+export type DealsMeta = {
+  funnels: { code: string; stages: { code: string; minutes: number | null }[] }[];
+  facts: string[];
+  reasons: string[];
+  sources: string[];
+  people: { id: number; name: string; role: string }[];
+};
+
+export type TaskItem = {
+  id: number;
+  deal_id: number;
+  client: string;
+  kind: string;
+  title: string;
+  due_at: string;
+  state: string;
+  overdue: boolean;
+  assignee: string;
+};
+
+export type Deal = {
+  id: number;
+  funnel: string;
+  stage: string;
+  result: string;
+  source: string;
+  title: string;
+  client_id: number;
+  client: string;
+  city: string;
+  owner_id: number | null;
+  owner: string;
+  stage_at: string;
+  due_at: string | null;
+  overdue: boolean;
+  has_task: boolean | null;
+  created_at: string;
+  closed_at: string | null;
+  lost_reason: string;
+};
+
+export type DealEvent = { action: string; at: string; by: string; data: Record<string, unknown> };
+
+export type DealFull = Deal & {
+  facts: Record<string, string>;
+  lost_note: string;
+  tasks: TaskItem[];
+  events: DealEvent[];
+};
+
+export type Day = {
+  overdue: TaskItem[];
+  today: TaskItem[];
+  later: number;
+  leads: Deal[];
+  idle: Deal[];
+  open: number;
+};
+
+export type Board = {
+  stages: { code: string; total: number; deals: Deal[] }[];
+  won: number;
+  lost: number;
+};

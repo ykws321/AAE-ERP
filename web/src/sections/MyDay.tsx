@@ -1,0 +1,174 @@
+import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import { getJson, postJson } from "../api";
+import type { Me } from "../api";
+import { formatMoment } from "../format";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { Day, TaskItem } from "../types";
+import { ErrorLine } from "../ui";
+import DealWindow from "./DealWindow";
+import { DealCard, ScopeSwitch } from "./Funnel";
+import LeadForm from "./LeadForm";
+
+// «Мой день»: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
+export default function MyDay({ me }: { me: Me }) {
+  const canAll = me.actions.includes("deals.all");
+  const [scope, setScope] = useState("mine");
+  const [day, setDay] = useState<Day | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const reload = () => setTurn((value) => value + 1);
+
+  useEffect(() => {
+    let active = true;
+    getJson<Day>("/api/v1/deals/my-day", { scope })
+      .then((data) => {
+        if (active) {
+          setDay(data);
+          setError("");
+        }
+      })
+      .catch((problem) => {
+        if (active) setError(problemText(problem));
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope, turn]);
+
+  async function finish(task: TaskItem) {
+    setBusy(true);
+    try {
+      await postJson(`/api/v1/deals/tasks/${task.id}/done`);
+      reload();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function tasks(title: string, rows: TaskItem[]) {
+    return (
+      <section className="day-block">
+        <h2>
+          {title}
+          <span className="num">{rows.length}</span>
+        </h2>
+        {rows.length === 0 && <p className="muted">{t.day.none}</p>}
+        <ul className="task-list">
+          {rows.map((task) => (
+            <li key={task.id}>
+              <button className="task-open" type="button" onClick={() => setOpen(task.deal_id)}>
+                <b>{task.client}</b>
+                <small className={task.overdue ? "late num" : "num"}>
+                  {[
+                    task.title || t.dealTasks[`new_client_${task.kind}`] || task.kind,
+                    formatMoment(task.due_at),
+                    scope === "all" ? task.assignee : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </button>
+              <button
+                className="ghost"
+                type="button"
+                disabled={busy}
+                onClick={() => void finish(task)}
+              >
+                {t.deals.done}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.my_day}</h1>
+        <span className="head-actions">
+          {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
+          <button className="primary compact" type="button" onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            {t.deals.newLead}
+          </button>
+        </span>
+      </div>
+      {error && <ErrorLine text={error} onRetry={reload} />}
+      {!day && !error && <p className="muted">{t.loading}</p>}
+      {day && (
+        <>
+          <p className="muted num">{t.day.summary(day.open, day.later)}</p>
+          <div className="day-grid">
+            {tasks(t.day.overdue, day.overdue)}
+            {tasks(t.day.today, day.today)}
+            <section className="day-block">
+              <h2>
+                {t.day.leads}
+                <span className="num">{day.leads.length}</span>
+              </h2>
+              {day.leads.length === 0 && <p className="muted">{t.day.none}</p>}
+              {day.leads.map((deal) => (
+                <DealCard
+                  key={deal.id}
+                  deal={deal}
+                  showOwner={scope === "all"}
+                  onOpen={() => setOpen(deal.id)}
+                />
+              ))}
+            </section>
+            <section className="day-block">
+              <h2>
+                {t.day.idle}
+                <span className="num">{day.idle.length}</span>
+              </h2>
+              {day.idle.length === 0 ? (
+                <p className="muted">{t.day.none}</p>
+              ) : (
+                <p className="muted">{t.day.idleHint}</p>
+              )}
+              {day.idle.map((deal) => (
+                <DealCard
+                  key={deal.id}
+                  deal={deal}
+                  showOwner={scope === "all"}
+                  onOpen={() => setOpen(deal.id)}
+                />
+              ))}
+            </section>
+          </div>
+        </>
+      )}
+      {open !== null && (
+        <DealWindow
+          me={me}
+          dealId={open}
+          onClose={(changed) => {
+            setOpen(null);
+            if (changed) reload();
+          }}
+        />
+      )}
+      {adding && (
+        <LeadForm
+          me={me}
+          onClose={(deal) => {
+            setAdding(false);
+            if (deal) {
+              reload();
+              setOpen(deal.id);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+}

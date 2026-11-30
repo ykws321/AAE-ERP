@@ -35,3 +35,9 @@ def record(action: str, *, actor=None, request=None, obj=None, data: dict | None
         data=data or {},
         ip=client_ip(request),
     )
+
+
+def history(obj, limit: int = 100) -> list[AuditLog]:
+    """Записи журнала об 1 объекте: новые сверху."""
+    rows = AuditLog.objects.filter(object_type=obj._meta.label_lower, object_id=str(obj.pk))
+    return list(rows.select_related("actor").order_by("-id")[:limit])

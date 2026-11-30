@@ -85,6 +85,11 @@ def test_every_route_names_its_section():
                     assert getattr(operation.view_func, "action", None) == "clients.edit", full
                 if full.startswith("/clients/merges"):
                     assert getattr(operation.view_func, "action", None) == "clients.merge", full
+                # Сделки: каждый маршрут называет действие. Маркетолог видит клиентов, но не сделки.
+                if full.startswith("/deals"):
+                    action = getattr(operation.view_func, "action", None)
+                    wanted = "deals.all" if full.endswith("/owner") else "deals.work"
+                    assert action == wanted, f"{full} has action {action}"
                 # Каждый маршрут раздела «Клиенты», который меняет данные, называет действие.
                 if full.startswith("/clients") and "POST" in operation.methods:
                     assert getattr(operation.view_func, "action", None), f"{full} has no action"

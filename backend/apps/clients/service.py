@@ -94,6 +94,21 @@ def get_client(client_id: int) -> Client:
 
 # --- Карточка: создание и правка ------------------------------------------------
 
+
+def find_by_phone(text: str, city: str = "") -> Client | None:
+    """Клиент с этим телефоном. Номер приходит в любом виде. Плохой номер — ошибка."""
+    found = importer.extract(" ".join(text.split()), city)
+    if len(found.phones) != 1 or found.loose:
+        raise ApiProblem(422, "bad_phone")
+    contact = (
+        Contact.objects.filter(phone=found.phones[0]["number"])
+        .select_related("client")
+        .order_by("client_id")
+        .first()
+    )
+    return contact.client if contact else None
+
+
 # Поля, которые человек правит руками. Статус задачи и статус из файла приходят из Excel.
 EDITABLE = (
     "name", "city", "activity", "status", "contact_person", "bin", "address", "email", "site",
