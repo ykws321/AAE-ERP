@@ -255,7 +255,7 @@ def test_agent_asks_for_a_transcript_of_a_voice_message(
     draft = post_json(client, url(ready)).json()["draft"]
     assert (draft["status"], draft["reason"]) == ("handoff", "no_text") and model.calls == []
     heard = ("Нужен фундук 50 кг", 4.0)
-    monkeypatch.setattr(service.channels.transcribe, "to_text", lambda data: heard)
+    monkeypatch.setattr(service.channels.transcribe, "to_text", lambda data, patient=False: heard)
     draft = post_json(client, url(ready)).json()["draft"]
     assert draft["status"] == "ready"
     assert "Клиент: [голосовое] Нужен фундук 50 кг" in model.calls[0]["user"]

@@ -2,7 +2,10 @@
 
 Запрос: POST /transcribe, тело — файл звука, заголовок Authorization: Bearer <TRANSCRIBER_KEY>.
 Ответ: {"text": "...", "language": "ru", "seconds": 12.3}. Звук служба не хранит.
-Модель лежит в образе. Служба работает без выхода в интернет.
+Модели лежат в образе. Служба работает без выхода в интернет.
+
+Набор моделей задаёт WHISPER_MODEL (см. catalog.py). Основная модель определяет язык
+среди языков компании (WHISPER_LANGUAGES). Язык со своей моделью расшифровывает она.
 """
 
 import hmac
@@ -14,15 +17,25 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import catalog
+
 KEY = os.environ.get("TRANSCRIBER_KEY", "")
-MODEL = os.environ.get("WHISPER_MODEL", "small")
+MODEL = os.environ.get("WHISPER_MODEL", "duo")
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 THREADS = int(os.environ.get("WHISPER_THREADS", "4"))
+# Языки компании. Служба выбирает язык звука только из этого списка.
+LANGUAGES = tuple(
+    code.strip() for code in os.environ.get("WHISPER_LANGUAGES", "ru,kk").split(",") if code.strip()
+)
+RATE = 16000  # отсчётов звука в секунду после чтения файла
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SECONDS = 300
 # Границы времени. Сервер CRM ждёт ответ 100 секунд: ожидание и работа вместе короче.
 MAX_WAIT = 15  # секунд ждать, пока идёт другая расшифровка
 MAX_WORK = 80  # секунд работы на 1 сообщение
+# Запрос службы заданий (заголовок X-Patient: 1) не держит экран: границы шире.
+PATIENT_WAIT = 30
+PATIENT_WORK = 420
 # 1 проход без повторов: повтор с другой температурой умножает время в 6 раз на плохом звуке.
 DECODE = {
     "beam_size": 1,
@@ -32,7 +45,8 @@ DECODE = {
 }
 # Модель занимает процессор: служба расшифровывает 1 сообщение за раз.
 LOCK = threading.Lock()
-STATE = {"model": None}
+# Загруженные модели: {"main": модель, "<код языка>": модель}.
+STATE = {"models": None}
 
 
 class Refused(Exception):
@@ -43,48 +57,90 @@ class Refused(Exception):
         self.status, self.code = status, code
 
 
-def load_model():
+def load_models() -> dict:
     from faster_whisper import WhisperModel  # импорт долгий: он идёт при старте службы
 
-    return WhisperModel(
-        MODEL,
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=THREADS,
-        download_root=MODELS_DIR,
-        local_files_only=True,  # модель лежит в образе; сети у службы нет
-    )
+    return {
+        role: WhisperModel(
+            f"{MODELS_DIR}/{name}",
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=THREADS,
+            local_files_only=True,  # модели лежат в образе; сети у службы нет
+        )
+        for role, name in catalog.preset(MODEL).items()
+    }
+
+
+def decode(path: str):
+    """Звук файла: массив отсчётов с частотой RATE."""
+    from faster_whisper.audio import decode_audio
+
+    return decode_audio(path, sampling_rate=RATE)
+
+
+def silence():
+    import numpy
+
+    return numpy.zeros(RATE, dtype=numpy.float32)
+
+
+def pick_language(main, audio) -> str | None:
+    """Язык звука из списка языков компании. Пустой список: язык выбирает модель."""
+    if not LANGUAGES:
+        return None
+    if len(LANGUAGES) == 1:
+        return LANGUAGES[0]
+    _language, _probability, scores = main.detect_language(audio)
+    known = [(score, code) for code, score in scores if code in LANGUAGES]
+    return max(known)[1] if known else LANGUAGES[0]
+
+
+def read(models: dict, audio, deadline: float | None = None) -> tuple[str, str]:
+    """Текст и язык звука. Язык со своей моделью расшифровывает она."""
+    language = pick_language(models["main"], audio)
+    model = models.get(language, models["main"])
+    segments, info = model.transcribe(audio, language=language, **DECODE)
+    parts = []
+    for part in segments:  # модель отдаёт текст частями: граница времени идёт между ними
+        if deadline is not None and time.monotonic() > deadline:
+            raise Refused(422, "too_slow")
+        parts.append(part.text.strip())
+    return " ".join(parts).strip(), language or info.language
 
 
 def warm() -> bool:
-    """Загрузка модели при старте: первый запрос не ждёт. Ошибка не роняет службу."""
+    """Загрузка моделей при старте: первый запрос не ждёт. Ошибка не роняет службу.
+
+    Каждая модель читает 1 секунду тишины: служба здорова, когда модели готовы к работе.
+    """
     with LOCK:
-        if STATE["model"] is None:
+        if STATE["models"] is None:
             try:
-                STATE["model"] = load_model()
+                models = load_models()
+                for role in models:
+                    read({"main": models[role]}, silence())
+                STATE["models"] = models
             except Exception as problem:
                 print(f"model load failed: {type(problem).__name__}", file=sys.stderr, flush=True)
                 return False
     return True
 
 
-def transcribe(path: str) -> dict:
-    if not LOCK.acquire(timeout=MAX_WAIT):
+def transcribe(path: str, *, wait: float | None = None, work: float | None = None) -> dict:
+    if not LOCK.acquire(timeout=MAX_WAIT if wait is None else wait):
         raise Refused(503, "busy")
     try:
-        model = STATE["model"]
-        if model is None:
+        models = STATE["models"]
+        if models is None:
             raise Refused(503, "no_model")
-        deadline = time.monotonic() + MAX_WORK
+        deadline = time.monotonic() + (MAX_WORK if work is None else work)
         try:
-            segments, info = model.transcribe(path, **DECODE)
-            if info.duration > MAX_SECONDS:
+            audio = decode(path)
+            seconds = len(audio) / RATE
+            if seconds > MAX_SECONDS:
                 raise Refused(422, "audio_too_long")
-            parts = []
-            for part in segments:  # модель отдаёт текст частями: граница времени идёт между ними
-                if time.monotonic() > deadline:
-                    raise Refused(422, "too_slow")
-                parts.append(part.text.strip())
+            text, language = read(models, audio, deadline)
         except Refused:
             raise
         except Exception as problem:
@@ -93,8 +149,7 @@ def transcribe(path: str) -> dict:
             raise Refused(422, "bad_audio") from None
     finally:
         LOCK.release()
-    text = " ".join(parts).strip()
-    return {"text": text, "language": info.language, "seconds": round(info.duration, 1)}
+    return {"text": text, "language": language, "seconds": round(seconds, 1)}
 
 
 def key_is_good(header: str) -> bool:
@@ -117,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.answer(
-                200, {"status": "ok", "model": MODEL, "loaded": bool(STATE["model"])}
+                200, {"status": "ok", "model": MODEL, "loaded": bool(STATE["models"])}
             )
         return self.answer(404, {"error": "not_found"})
 
@@ -137,8 +192,10 @@ class Handler(BaseHTTPRequestHandler):
         with tempfile.NamedTemporaryFile(suffix=".audio") as file:
             file.write(self.rfile.read(size))
             file.flush()
+            patient = self.headers.get("X-Patient") == "1"
+            limits = {"wait": PATIENT_WAIT, "work": PATIENT_WORK} if patient else {}
             try:
-                return self.answer(200, transcribe(file.name))
+                return self.answer(200, transcribe(file.name, **limits))
             except Refused as problem:
                 return self.answer(problem.status, {"error": problem.code})
 

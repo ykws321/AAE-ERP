@@ -798,7 +798,8 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     url = f"{CHAT}/messages/{first.pk}/transcribe"
     calls = []
 
-    def fake(data):
+    def fake(data, patient=False):
+        assert patient is False  # запрос экрана: обычные границы времени
         calls.append(data)
         return "Здравствуйте, нужна глазурь", 7.5
 
@@ -832,13 +833,13 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     )
     for kind, status, code in kinds:
 
-        def broken(data, kind=kind):
+        def broken(data, patient=False, kind=kind):
             raise service.transcribe.TranscribeError(kind)
 
         monkeypatch.setattr(service.transcribe, "to_text", broken)
         answer = post_json(client, url)
         assert (answer.status_code, answer.json()) == (status, {"error": code})
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data: ("", 3.0))
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 3.0))
     assert post_json(client, url).json() == {"error": "voice_empty"}
     assert Message.objects.get(pk=first.pk).transcript == ""
 
@@ -886,7 +887,8 @@ def test_incoming_voice_goes_to_the_transcription_queue(client, staff, gw, setti
 
     calls = []
 
-    def fake(data):
+    def fake(data, patient=False):
+        assert patient is True  # запрос службы заданий: широкие границы времени
         calls.append(data)
         return "Здравствуйте, нужна глазурь", 7.5
 
@@ -911,7 +913,7 @@ def test_transcription_job_handles_each_refusal(client, staff, gw, settings, mon
     settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
 
     def refuse(kind):
-        def broken(data):
+        def broken(data, patient=False):
             raise service.transcribe.TranscribeError(kind)
 
         monkeypatch.setattr(service.transcribe, "to_text", broken)
@@ -939,14 +941,16 @@ def test_transcription_job_handles_each_refusal(client, staff, gw, settings, mon
         refuse(kind)
         _, job, _ = run(f"IN-bad-{index}")  # повтор не поможет: задание закрыто с кодом
         assert (job.state, job.attempts, job.error) == (Job.State.FAILED, 1, code), kind
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data: ("", 2.0))
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 2.0))
     message, job, _ = run("IN-empty")
     assert (job.state, job.error) == (Job.State.FAILED, "voice_empty")
     assert Message.objects.get(pk=message.pk).transcript == ""
     assert not AuditLog.objects.filter(action="chat.voice_transcribed").exists()
 
     calls = []
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data: calls.append(1) or ("т", 1.0))
+    monkeypatch.setattr(
+        service.transcribe, "to_text", lambda data, patient=False: calls.append(1) or ("т", 1.0)
+    )
     gw.media = (b"other-voice", "audio/ogg", "")
     message = voice_in(client, channel, "IN-gone")
     (Path(settings.MEDIA_ROOT) / message.media_path).unlink()
@@ -1008,7 +1012,11 @@ def test_transcriber_request(monkeypatch, settings):
         (URLError(), "down"),
         (["x"], "down"),
     )
-    assert http.timeout == transcribe.TIMEOUT
+    assert http.timeout == transcribe.TIMEOUT and "X-patient" not in headers
+    http.answers["/transcribe"] = {"text": "Привет", "seconds": 2.5}
+    transcribe.to_text(b"audio", patient=True)  # запрос службы заданий
+    assert http.timeout == transcribe.PATIENT_TIMEOUT
+    assert http.requests[-1][3]["X-patient"] == "1"
     for answer, kind in cases:
         http.answers["/transcribe"] = answer
         with pytest.raises(transcribe.TranscribeError) as problem:
@@ -1026,6 +1034,11 @@ def test_voice_time_limits_fit_each_other():
     wait = re.search(r"^MAX_WAIT = (\d+)", source, re.M)
     work = re.search(r"^MAX_WORK = (\d+)", source, re.M)
     assert int(wait[1]) + int(work[1]) < transcribe.TIMEOUT < int(gunicorn[1])
+    # Запрос службы заданий: его граница короче срока, после которого задание «зависло».
+    wait = re.search(r"^PATIENT_WAIT = (\d+)", source, re.M)
+    work = re.search(r"^PATIENT_WORK = (\d+)", source, re.M)
+    stale = jobs.STALE.total_seconds()
+    assert int(wait[1]) + int(work[1]) < transcribe.PATIENT_TIMEOUT < stale
 
 
 def test_feed_pages_search_and_read_mark(client, staff, gw):

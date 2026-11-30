@@ -24,3 +24,17 @@ def make_user(db):
         return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
     return _make
+
+
+@pytest.fixture
+def at_noon(monkeypatch):
+    """Часы теста идут от 12:00 по времени сервера.
+
+    Тест списков дня не зависит от близости полуночи: задача «через 15 минут» остаётся сегодня.
+    """
+    from django.utils import timezone
+
+    real = timezone.now
+    local = timezone.localtime(real())
+    shift = local.replace(hour=12, minute=0, second=0, microsecond=0) - local
+    monkeypatch.setattr(timezone, "now", lambda: real() + shift)

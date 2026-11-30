@@ -1,4 +1,4 @@
-"""Проверка при сборке образа: модель лежит в образе и читает звук без сети.
+"""Проверка при сборке образа: модели набора лежат в образе и читают звук без сети.
 
 Несовместимая версия библиотеки или пустая папка модели роняет сборку здесь,
 а не первую расшифровку в работе.
@@ -18,7 +18,7 @@ with wave.open(PATH, "wb") as sound:
     sound.writeframes(
         b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(16000))
     )
-assert server.warm(), "модель не загружена"
+assert server.warm(), "модели не загружены"
 answer = server.transcribe(PATH)
 assert answer["seconds"] == 1.0, answer
-print("selfcheck ok:", server.MODEL, answer["seconds"])
+print("selfcheck ok:", server.MODEL, sorted(server.STATE["models"]), answer["seconds"])
