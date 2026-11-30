@@ -65,6 +65,14 @@ ACTIONS: dict[str, set[str]] = {
     "deals.all": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # «РОП утвердил условия»: переход к первому заказу.
     "deals.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
+    "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Диалоги всех номеров.
+    "chat.all": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Номера: подключение по QR-коду и сотрудник номера. QR-код сканирует РОП.
+    "chat.numbers": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Режим номера: «зеркало» или отправка. Отправку включает владелец платформы.
+    "chat.mode": {Role.PLATFORM_OWNER},
     # На вопрос о похожих клиентах отвечает отдел продаж.
     "clients.pairs": {
         Role.MANAGER,

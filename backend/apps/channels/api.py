@@ -1,0 +1,335 @@
+"""Маршруты раздела «Общение»: номера, диалоги, сообщения и вебхук шлюза."""
+
+import json
+from datetime import datetime
+
+from django.http import FileResponse, HttpResponse
+from ninja import Field, Query, Router, Schema
+from ninja.security import HttpBearer
+
+from apps.accounts.permissions import has_action, require_action, require_section
+from config.errors import ApiProblem
+
+from . import gateway, service
+from .models import Channel
+
+router = Router(tags=["chat"])
+# Эти типы браузер показывает на странице. Остальные файлы он только скачивает.
+INLINE = {"image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm",
+          "audio/mp4", "audio/mpeg", "audio/ogg", "audio/aac", "audio/wav"}  # fmt: skip
+
+
+class HookAuth(HttpBearer):
+    """Вход шлюза по ключу вебхука, а не по сессии человека."""
+
+    def authenticate(self, request, token):
+        return gateway.hook_key_is_good(token)
+
+
+class PersonOut(Schema):
+    id: int
+    name: str
+    role: str
+
+
+class ChannelOut(Schema):
+    id: int
+    kind: str
+    title: str
+    phone: str
+    state: str
+    mode: str
+    lead_rule: str
+    owner_id: int | None
+    members: list[PersonOut]
+    dialogs: int
+
+
+class ChannelsOut(Schema):
+    items: list[ChannelOut]
+    people: list[PersonOut]
+    rules: list[str]
+
+
+class ChannelIn(Schema):
+    title: str = Field(max_length=200)
+    owner_id: int | None = None
+    member_ids: list[int] = []
+    lead_rule: str | None = None
+
+
+class ChannelPatch(Schema):
+    title: str | None = Field(None, max_length=200)
+    owner_id: int | None = None
+    member_ids: list[int] | None = None
+    lead_rule: str | None = None
+    mode: str | None = None
+
+
+class DialogOut(Schema):
+    id: int
+    channel_id: int
+    channel: str
+    title: str
+    phone: str
+    client_id: int | None
+    client: str
+    is_personal: bool
+    unread: int
+    last_at: datetime | None
+    last_text: str
+
+
+class DialogsOut(Schema):
+    items: list[DialogOut]
+    total: int
+
+
+class MediaOut(Schema):
+    url: str
+    mime: str
+    name: str
+    size: int
+
+
+class MessageOut(Schema):
+    id: int
+    direction: str
+    origin: str
+    kind: str
+    text: str
+    status: str
+    author: str
+    sent_at: datetime
+    media: MediaOut | None
+    media_error: bool
+    transcript: str
+
+
+class FeedOut(Schema):
+    dialog: DialogOut
+    can_send: bool
+    items: list[MessageOut]
+
+
+class DialogFilter(Schema):
+    channel_id: int | None = None
+    q: str = Field("", max_length=100)
+    offset: int = Field(0, ge=0)
+
+
+class TextIn(Schema):
+    text: str = Field(max_length=20000)
+
+
+class PersonalIn(Schema):
+    personal: bool
+
+
+class HookOut(Schema):
+    done: list[str]
+
+
+def _name(user) -> str:
+    if user is None:
+        return ""
+    return " ".join(part for part in (user.first_name, user.last_name) if part) or user.email
+
+
+def _person(user) -> dict:
+    return {"id": user.pk, "name": _name(user), "role": user.role}
+
+
+def _channel(channel: Channel) -> dict:
+    return {
+        "id": channel.pk,
+        "kind": channel.kind,
+        "title": channel.title,
+        "phone": channel.phone,
+        "state": channel.state,
+        "mode": channel.mode,
+        "lead_rule": channel.lead_rule,
+        "owner_id": channel.owner_id,
+        "members": [_person(row.user) for row in channel.members.all()],
+        "dialogs": channel.dialogs.count(),
+    }
+
+
+def _dialog(dialog) -> dict:
+    return {
+        "id": dialog.pk,
+        "channel_id": dialog.channel_id,
+        "channel": dialog.channel.title,
+        "title": dialog.title,
+        "phone": dialog.phone,
+        "client_id": dialog.client_id,
+        "client": dialog.client.name if dialog.client else "",
+        "is_personal": dialog.is_personal,
+        "unread": dialog.unread,
+        "last_at": dialog.last_at,
+        "last_text": dialog.last_text,
+    }
+
+
+def _message(message) -> dict:
+    media = None
+    if message.media_path:
+        media = {
+            "url": f"/api/v1/chat/media/{message.pk}",
+            "mime": message.media_mime,
+            "name": message.media_name,
+            "size": message.media_size,
+        }
+    return {
+        "id": message.pk,
+        "direction": message.direction,
+        "origin": message.origin,
+        "kind": message.kind,
+        "text": message.text,
+        "status": message.status,
+        "author": _name(message.author),
+        "sent_at": message.sent_at,
+        "media": media,
+        "media_error": message.media_error,
+        "transcript": message.transcript,
+    }
+
+
+@router.get("/channels", response=ChannelsOut)
+@require_section("chat")
+@require_action("chat.work")
+def channels(request):
+    """Номера, которые видит человек. Список сотрудников нужен только тому, кто ведёт номера."""
+    people = service.staff() if has_action(request.user, "chat.numbers") else []
+    return {
+        "items": [_channel(row) for row in service.visible_channels(request.user)],
+        "people": [_person(user) for user in people],
+        "rules": Channel.LeadRule.values,
+    }
+
+
+@router.post("/channels", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def create_channel(request, body: ChannelIn):
+    channel = service.create_channel(body.dict(), actor=request.user, request=request)
+    return _channel(service.get_channel(request.user, channel.pk))
+
+
+@router.post("/channels/{channel_id}", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def update_channel(request, channel_id: int, body: ChannelPatch):
+    """Правка номера. В запросе только те поля, которые человек меняет."""
+    service.get_channel(request.user, channel_id)
+    changes = body.dict(exclude_unset=True)
+    service.update_channel(channel_id, changes, actor=request.user, request=request)
+    return _channel(service.get_channel(request.user, channel_id))
+
+
+@router.post("/channels/{channel_id}/connect", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def connect(request, channel_id: int):
+    channel = service.get_channel(request.user, channel_id)
+    return _channel(service.connect(channel, actor=request.user, request=request))
+
+
+@router.post("/channels/{channel_id}/refresh", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def refresh(request, channel_id: int):
+    return _channel(service.refresh(service.get_channel(request.user, channel_id)))
+
+
+@router.get("/channels/{channel_id}/qr")
+@require_section("chat")
+@require_action("chat.numbers")
+def qr(request, channel_id: int):
+    """Картинка QR-кода. Экран просит её заново, пока номер ждёт вход."""
+    picture = service.qr(service.get_channel(request.user, channel_id))
+    response = HttpResponse(picture, content_type="image/png")
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/channels/{channel_id}/logout", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def logout(request, channel_id: int):
+    channel = service.get_channel(request.user, channel_id)
+    return _channel(service.disconnect(channel, actor=request.user, request=request))
+
+
+@router.get("/dialogs", response=DialogsOut)
+@require_section("chat")
+@require_action("chat.work")
+def dialogs(request, filters: Query[DialogFilter]):
+    rows, total = service.dialogs(
+        request.user, channel_id=filters.channel_id, query=filters.q, offset=filters.offset
+    )
+    return {"items": [_dialog(row) for row in rows], "total": total}
+
+
+@router.get("/dialogs/{dialog_id}/messages", response=FeedOut)
+@require_section("chat")
+@require_action("chat.work")
+def feed(request, dialog_id: int, before: int | None = None):
+    dialog, rows = service.messages(request.user, dialog_id, before=before)
+    return {
+        "dialog": _dialog(dialog),
+        "can_send": service.can_send(dialog),
+        "items": [_message(row) for row in rows],
+    }
+
+
+@router.post("/dialogs/{dialog_id}/read", response=DialogOut)
+@require_section("chat")
+@require_action("chat.work")
+def read(request, dialog_id: int):
+    return _dialog(service.mark_read(request.user, dialog_id))
+
+
+@router.post("/dialogs/{dialog_id}/personal", response=DialogOut)
+@require_section("chat")
+@require_action("chat.work")
+def personal(request, dialog_id: int, body: PersonalIn):
+    return _dialog(service.set_personal(request.user, dialog_id, body.personal, request=request))
+
+
+@router.post("/dialogs/{dialog_id}/send", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def send(request, dialog_id: int, body: TextIn):
+    return _message(service.send(request.user, dialog_id, body.text, request=request))
+
+
+@router.get("/media/{message_id}")
+@require_section("chat")
+@require_action("chat.work")
+def media(request, message_id: int):
+    """Файл вложения. Чужой тип файла браузер не открывает, а скачивает."""
+    path, message = service.media_file(request.user, message_id)
+    inline = message.media_mime in INLINE
+    response = FileResponse(
+        path.open("rb"),
+        content_type=message.media_mime if inline else "application/octet-stream",
+        as_attachment=not inline,
+        filename=message.media_name or path.name,
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response["Cache-Control"] = "private, max-age=3600"
+    return response
+
+
+@router.post("/hook", auth=HookAuth(), response=HookOut)
+def hook(request):
+    """События шлюза. Тело запроса несёт текст сообщений: в журнал оно не идёт."""
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        raise ApiProblem(422, "bad_request") from None
+    if not isinstance(body, dict):
+        raise ApiProblem(422, "bad_request")
+    return {"done": service.handle(body)}

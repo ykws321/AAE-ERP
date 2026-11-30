@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "apps.catalog",
     "apps.onec",
     "apps.deals",
+    "apps.channels",
 ]
 
 MIDDLEWARE = [
@@ -137,6 +138,14 @@ AUTH_PASSWORD_VALIDATORS = [
 # Защита входа: число неверных попыток для пары «почта и адрес» и окно в минутах.
 # Код первого запуска. В среде prod экран первого запуска закрыт без этого кода.
 SETUP_CODE = env("SETUP_CODE")
+
+# Свой шлюз WhatsApp (Evolution API) живёт в соседнем контейнере. Ключи лежат в файле .env.
+GATEWAY_URL = env("GATEWAY_URL")
+GATEWAY_KEY = env("GATEWAY_KEY")
+GATEWAY_HOOK_KEY = env("GATEWAY_HOOK_KEY")
+GATEWAY_HOOK_URL = env("GATEWAY_HOOK_URL", "http://backend:8000/api/v1/chat/hook")
+# Вложения сообщений. Папка лежит вне репозитория.
+MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", "media")
 
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15

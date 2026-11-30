@@ -1,0 +1,184 @@
+from django.conf import settings
+from django.db import models
+
+from apps.clients.models import Client
+
+
+class Channel(models.Model):
+    """Номер или аккаунт компании в канале общения. Код номера равен имени сессии шлюза.
+
+    Номер бывает личным (1 сотрудник) и общим (несколько сотрудников): см. Member.
+    """
+
+    class Kind(models.TextChoices):
+        WHATSAPP = "whatsapp", "WhatsApp"
+        INSTAGRAM = "instagram", "Instagram"
+        EMAIL = "email", "почта"
+
+    class State(models.TextChoices):
+        NEW = "new", "не запущен"
+        STARTING = "starting", "запускается"
+        QR = "qr", "ждёт QR-код"
+        WORKING = "working", "подключён"
+        FAILED = "failed", "разрыв"
+        STOPPED = "stopped", "остановлен"
+
+    class Mode(models.TextChoices):
+        # «Зеркало»: система только читает. Отправку включает владелец платформы.
+        MIRROR = "mirror", "зеркало"
+        SEND = "send", "чтение и отправка"
+
+    class LeadRule(models.TextChoices):
+        # Кто получает новый лид этого номера.
+        OWNER = "owner", "ответственный за номер"
+        TURN = "turn", "сотрудники номера по очереди"
+        MANUAL = "manual", "назначает руководитель"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.WHATSAPP)
+    code = models.SlugField("код номера", max_length=40, unique=True)
+    title = models.CharField("название", max_length=80)
+    phone = models.CharField("номер", max_length=20, blank=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="ответственный за номер",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    lead_rule = models.CharField(
+        "кто получает новый лид", max_length=10, choices=LeadRule.choices, default=LeadRule.MANUAL
+    )
+    state = models.CharField(max_length=10, choices=State.choices, default=State.NEW)
+    mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.MIRROR)
+    state_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "номер канала"
+        verbose_name_plural = "номера каналов"
+        ordering = ["title", "id"]
+
+    def __str__(self):
+        return self.title
+
+
+class Member(models.Model):
+    """Сотрудник номера: видит диалоги номера и отвечает в них.
+
+    У номера может быть много сотрудников (общий номер). Сотрудник может работать
+    с несколькими номерами.
+    """
+
+    channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="members")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="channel_members"
+    )
+    # Когда сотрудник получил последний лид этого номера. Нужно правилу «по очереди».
+    lead_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "сотрудник номера"
+        verbose_name_plural = "сотрудники номеров"
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "user"], name="channels_member_uniq")
+        ]
+
+    def __str__(self):
+        return f"{self.channel_id}:{self.user_id}"
+
+
+class Dialog(models.Model):
+    """Переписка 1 номера компании с 1 собеседником."""
+
+    channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="dialogs")
+    chat_id = models.CharField("собеседник в канале", max_length=80)
+    title = models.CharField("имя собеседника", max_length=120, blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+    client = models.ForeignKey(
+        Client, null=True, blank=True, on_delete=models.SET_NULL, related_name="dialogs"
+    )
+    # Личный диалог сотрудника: система не хранит его текст.
+    is_personal = models.BooleanField(default=False)
+    unread = models.PositiveIntegerField(default=0)
+    last_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_text = models.CharField(max_length=160, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "диалог"
+        verbose_name_plural = "диалоги"
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "chat_id"], name="channels_dialog_uniq")
+        ]
+
+    def __str__(self):
+        return self.title or self.chat_id
+
+
+class Message(models.Model):
+    class Direction(models.TextChoices):
+        IN = "in", "входящее"
+        OUT = "out", "исходящее"
+
+    class Origin(models.TextChoices):
+        CLIENT = "client", "собеседник"
+        PHONE = "phone", "сотрудник с телефона"
+        SYSTEM = "system", "сотрудник из системы"
+        AGENT = "agent", "агент"
+
+    class Kind(models.TextChoices):
+        TEXT = "text", "текст"
+        IMAGE = "image", "фото"
+        VIDEO = "video", "видео"
+        VOICE = "voice", "голосовое"
+        AUDIO = "audio", "аудио"
+        FILE = "file", "файл"
+        OTHER = "other", "другое"
+
+    class Status(models.TextChoices):
+        RECEIVED = "received", "получено"
+        PENDING = "pending", "отправляется"
+        SENT = "sent", "отправлено"
+        DELIVERED = "delivered", "доставлено"
+        READ = "read", "прочитано"
+        FAILED = "failed", "ошибка"
+
+    dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="messages")
+    remote_id = models.CharField("номер сообщения в канале", max_length=160)
+    direction = models.CharField(max_length=3, choices=Direction.choices)
+    origin = models.CharField(max_length=10, choices=Origin.choices)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.TEXT)
+    text = models.TextField(blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    sent_at = models.DateTimeField(db_index=True)
+    # Вложение лежит в папке MEDIA_ROOT. Путь внутри папки, тип, имя файла и размер.
+    media_path = models.CharField(max_length=255, blank=True)
+    media_mime = models.CharField(max_length=120, blank=True)
+    media_name = models.CharField(max_length=255, blank=True)
+    media_size = models.PositiveIntegerField(default=0)
+    media_error = models.BooleanField(default=False)
+    transcript = models.TextField("расшифровка голосового", blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "сообщение"
+        verbose_name_plural = "сообщения"
+        ordering = ["sent_at", "id"]
+        constraints = [
+            # Повтор вебхука не создаёт копию сообщения.
+            models.UniqueConstraint(fields=["dialog", "remote_id"], name="channels_message_uniq")
+        ]
+
+    def __str__(self):
+        return self.remote_id

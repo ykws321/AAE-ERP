@@ -1,0 +1,310 @@
+"""Свой шлюз WhatsApp: программа Evolution API в соседнем контейнере. Шлюз закрыт от интернета.
+
+Модуль знает только HTTP шлюза и переводит его события в события системы. Правила лежат
+в service.py. Источник имён и полей: документация Evolution API v2 (doc.evolution-api.com)
+и исходный код шлюза версии 2.3.8 (whatsapp.baileys.service.ts, instance.controller.ts,
+webhook.controller.ts, createJid.ts).
+
+Событие системы — словарь с ключом type:
+- state: состояние номера (state, phone);
+- ack: статус доставки (remote_id, status);
+- message: сообщение (remote_id, chat_id, phone, from_me, sent_at, name, text, kind, media).
+"""
+
+import base64
+import binascii
+import hmac
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from django.conf import settings
+
+HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE"]
+TIMEOUT = 30
+MAX_MEDIA_BYTES = 25 * 1024 * 1024
+# Состояние соединения в шлюзе -> состояние номера в системе.
+# «refused»: шлюз показал QR-код 30 раз и остановил вход.
+STATES = {"open": "working", "connecting": "qr", "close": "stopped", "refused": "stopped"}
+# Статус доставки в шлюзе -> статус сообщения в системе.
+ACKS = {
+    "ERROR": "failed",
+    "PENDING": "pending",
+    "SERVER_ACK": "sent",
+    "DELIVERY_ACK": "delivered",
+    "READ": "read",
+    "PLAYED": "read",
+}
+# Собеседник-человек. Группы, статусы и каналы-рассылки система не читает.
+PERSON = re.compile(r"^[\w.:-]+@(s\.whatsapp\.net|c\.us|lid)$")
+PHONE_JID = re.compile(r"^(\d{10,15})(:\d+)?@(s\.whatsapp\.net|c\.us)$")
+# Обёртки сообщения: настоящее сообщение лежит внутри.
+WRAPPERS = ("ephemeralMessage", "documentWithCaptionMessage", "editedMessage")
+# Сообщение «посмотреть 1 раз»: система не хранит его вложение.
+ONCE = ("viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension")
+# Служебные сообщения: реакции, правки, ключи. В ленту не идут.
+SERVICE = {
+    "reactionMessage",
+    "protocolMessage",
+    "senderKeyDistributionMessage",
+    "pollUpdateMessage",
+    "keepInChatMessage",
+}
+MEDIA = {
+    "imageMessage": "image",
+    "stickerMessage": "image",
+    "videoMessage": "video",
+    "ptvMessage": "video",
+    "audioMessage": "audio",
+    "documentMessage": "file",
+}
+
+
+class GatewayError(Exception):
+    """Шлюз не ответил или ответил ошибкой. status — код ответа HTTP, 0 — нет ответа."""
+
+    def __init__(self, text: str, status: int = 0):
+        super().__init__(text)
+        self.status = status
+
+
+def _call(method: str, path: str, body: dict | None = None, limit: int = 2 * 1024 * 1024) -> dict:
+    if not settings.GATEWAY_URL or not settings.GATEWAY_KEY:
+        raise GatewayError("gateway is not configured")
+    request = urllib.request.Request(
+        settings.GATEWAY_URL.rstrip("/") + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"apikey": settings.GATEWAY_KEY, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
+            raw = response.read(limit + 1)
+    except urllib.error.HTTPError as problem:
+        raise GatewayError(f"gateway answered {problem.code}", problem.code) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise GatewayError("gateway is not reachable") from None
+    if len(raw) > limit:
+        raise GatewayError("gateway answer is too big")
+    try:
+        data = json.loads(raw or b"{}")
+    except ValueError:
+        raise GatewayError("gateway answered with bad JSON") from None
+    return data if isinstance(data, dict) else {"items": data}
+
+
+def _path(template: str, code: str) -> str:
+    return template.format(code=urllib.parse.quote(code, safe=""))
+
+
+def hook_config() -> dict:
+    """Куда шлюз шлёт события. Ключ вебхука идёт в заголовке Authorization."""
+    return {
+        "webhook": {
+            "enabled": True,
+            "url": settings.GATEWAY_HOOK_URL,
+            "headers": {
+                "Authorization": f"Bearer {settings.GATEWAY_HOOK_KEY}",
+                "Content-Type": "application/json",
+            },
+            "byEvents": False,
+            "base64": False,  # файл система забирает отдельным запросом: тело события малое
+            "events": HOOK_EVENTS,
+        }
+    }
+
+
+def start(code: str) -> str:
+    """Создаёт номер в шлюзе, задаёт вебхук и начинает подключение. Отдаёт состояние."""
+    try:
+        _call(
+            "POST",
+            "/instance/create",
+            {
+                "instanceName": code,
+                "integration": "WHATSAPP-BAILEYS",
+                "qrcode": False,
+                "groupsIgnore": True,
+                "rejectCall": False,
+                "alwaysOnline": False,
+                "readMessages": False,
+                "readStatus": False,
+                "syncFullHistory": False,
+            },
+        )
+    except GatewayError as problem:
+        if problem.status not in (403, 409):  # номер с этим кодом уже есть в шлюзе
+            raise
+    _call("POST", _path("/webhook/set/{code}", code), hook_config())
+    # Этот запрос начинает вход номера. Шлюз отвечает на него QR-кодом или состоянием.
+    _call("GET", _path("/instance/connect/{code}", code))
+    return state(code)
+
+
+def state(code: str) -> str:
+    """Состояние номера. Шлюз не знает номер — «new»."""
+    try:
+        answer = _call("GET", _path("/instance/connectionState/{code}", code))
+    except GatewayError as problem:
+        if problem.status == 404:
+            return "new"
+        raise
+    return STATES.get(str((answer.get("instance") or {}).get("state")), "failed")
+
+
+def qr_text(code: str) -> str:
+    """Текст QR-кода для входа. Шлюз меняет его каждые 20–60 секунд."""
+    answer = _call("GET", _path("/instance/connect/{code}", code))
+    text = str(answer.get("code") or "")
+    if not text:
+        raise GatewayError("gateway gave no QR code", 409)
+    return text
+
+
+def me(code: str) -> str:
+    """Телефон подключённого номера в виде +7… Нет телефона — пустая строка."""
+    query = urllib.parse.urlencode({"instanceName": code})
+    answer = _call("GET", f"/instance/fetchInstances?{query}")
+    rows = answer.get("items") or [answer]
+    first = rows[0] if rows and isinstance(rows[0], dict) else {}
+    return _phone(str(first.get("ownerJid") or first.get("owner") or ""))
+
+
+def logout(code: str) -> None:
+    _call("DELETE", _path("/instance/logout/{code}", code))
+
+
+def send_text(code: str, chat_id: str, text: str) -> str:
+    """Отправляет текст. Отдаёт номер сообщения в канале."""
+    answer = _call(
+        "POST", _path("/message/sendText/{code}", code), {"number": chat_id, "text": text}
+    )
+    found = (answer.get("key") or {}).get("id")
+    if not found:
+        raise GatewayError("gateway gave no message id")
+    return str(found)
+
+
+def download(code: str, raw: dict, *, voice: bool = False) -> tuple[bytes, str, str]:
+    """Файл вложения: данные, тип и имя. Голосовое шлюз переводит в mp4 для любого браузера."""
+    answer = _call(
+        "POST",
+        _path("/chat/getBase64FromMediaMessage/{code}", code),
+        {"message": raw, "convertToMp4": voice},
+        limit=MAX_MEDIA_BYTES * 4 // 3 + 4096,
+    )
+    try:
+        data = base64.b64decode(str(answer.get("base64") or ""), validate=True)
+    except (binascii.Error, ValueError):
+        raise GatewayError("gateway gave bad media") from None
+    if not data:
+        raise GatewayError("gateway gave no media")
+    if len(data) > MAX_MEDIA_BYTES:
+        raise GatewayError("media is too big")
+    return data, str(answer.get("mimetype") or ""), str(answer.get("fileName") or "")
+
+
+def hook_key_is_good(given: str) -> bool:
+    """Ключ вебхука из заголовка Authorization. Пустой ключ в настройках закрывает вебхук."""
+    wanted = settings.GATEWAY_HOOK_KEY
+    if not wanted or not given:
+        return False
+    return hmac.compare_digest(wanted.encode(), given.encode())
+
+
+# --- Перевод событий шлюза -------------------------------------------------------
+
+
+def _phone(jid: str) -> str:
+    match = PHONE_JID.match(jid)
+    return f"+{match.group(1)}" if match else ""
+
+
+def _size(value) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _content(message: dict) -> tuple[str, dict, bool]:
+    """Вид и тело сообщения без обёрток. Третье значение: сообщение «посмотреть 1 раз»."""
+    once = False
+    for _ in range(4):
+        wrapper = next((name for name in (*WRAPPERS, *ONCE) if name in message), None)
+        inner = (message.get(wrapper) or {}).get("message") if wrapper else None
+        if not isinstance(inner, dict):
+            break
+        once = once or wrapper in ONCE
+        message = inner
+    for name, body in message.items():
+        if name in ("messageContextInfo", "base64", "mediaUrl"):
+            continue
+        return name, body if isinstance(body, dict) else {"text": body}, once
+    return "", {}, once
+
+
+def _message(data: dict) -> dict | None:
+    key = data.get("key") or {}
+    chat_id, remote_id = str(key.get("remoteJid") or ""), str(key.get("id") or "")
+    if not remote_id or not PERSON.match(chat_id):
+        return None
+    kind, body, once = _content(data.get("message") or {})
+    if not kind or kind in SERVICE:
+        return None
+    event = {
+        "type": "message",
+        "remote_id": remote_id,
+        "chat_id": chat_id,
+        # Адрес вида …@lid скрывает телефон. Шлюз кладёт телефон в соседнее поле.
+        "phone": _phone(chat_id)
+        or _phone(str(key.get("remoteJidAlt") or key.get("senderPn") or "")),
+        "from_me": bool(key.get("fromMe")),
+        "sent_at": _size(data.get("messageTimestamp")),
+        "name": "" if key.get("fromMe") else str(data.get("pushName") or ""),
+        "text": "",
+        "kind": "other",
+        "media": None,
+    }
+    if kind in ("conversation", "extendedTextMessage"):
+        event["kind"], event["text"] = "text", str(body.get("text") or "")
+    elif kind in MEDIA:
+        event["kind"] = "voice" if kind == "audioMessage" and body.get("ptt") else MEDIA[kind]
+        event["text"] = str(body.get("caption") or "")
+        if not once:
+            event["media"] = {
+                "mime": str(body.get("mimetype") or "").split(";")[0].strip().lower(),
+                "name": str(body.get("fileName") or ""),
+                "size": _size(body.get("fileLength")),
+                "raw": {"key": key, "message": data.get("message")},
+            }
+    return event
+
+
+def parse(body: dict) -> tuple[str, list[dict]]:
+    """Код номера и события системы из 1 запроса шлюза. Чужое событие — пустой список."""
+    code, kind = str(body.get("instance") or ""), str(body.get("event") or "")
+    kind = kind.lower().replace("_", ".")
+    data = body.get("data")
+    rows = data if isinstance(data, list) else [data]
+    events = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if kind == "connection.update":
+            state_name = STATES.get(str(row.get("state")))
+            if state_name:
+                phone = _phone(str(row.get("wuid") or ""))
+                events.append({"type": "state", "state": state_name, "phone": phone})
+        elif kind == "messages.update":
+            status = ACKS.get(str(row.get("status")))
+            remote_id = str(row.get("keyId") or (row.get("key") or {}).get("id") or "")
+            if status and remote_id:
+                events.append({"type": "ack", "remote_id": remote_id, "status": status})
+        elif kind in ("messages.upsert", "send.message"):
+            event = _message(row)
+            if event:
+                events.append(event)
+    return code, events

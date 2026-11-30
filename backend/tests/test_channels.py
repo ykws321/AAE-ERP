@@ -1,0 +1,854 @@
+"""Каналы: номера и их сотрудники, вход по QR-коду, события шлюза, лид из сообщения, права."""
+
+import base64
+import io
+import json
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from apps.accounts.models import Role
+from apps.audit.models import AuditLog
+from apps.channels import gateway, service
+from apps.channels.models import Channel, Dialog, Member, Message
+from apps.clients.models import Client, Contact
+from apps.deals import service as deals
+from apps.deals.models import Deal, Task
+
+from .conftest import do_login, post_json
+
+CHAT = "/api/v1/chat"
+KEY = "hook-key-for-tests"
+JID = "77011112233@s.whatsapp.net"
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+@pytest.fixture(autouse=True)
+def gateway_settings(settings, tmp_path):
+    settings.GATEWAY_URL = "http://gateway.test"
+    settings.GATEWAY_KEY = "api-key-for-tests"
+    settings.GATEWAY_HOOK_KEY = KEY
+    settings.MEDIA_ROOT = tmp_path / "media"
+
+
+@pytest.fixture
+def staff(make_user):
+    return {
+        "m1": make_user(email="m1@example.kz", role=Role.MANAGER, first_name="Тимур"),
+        "m2": make_user(email="m2@example.kz", role=Role.MANAGER, first_name="Алия"),
+        "lead": make_user(email="lead@example.kz", role=Role.TEAM_LEAD),
+        "head": make_user(email="head@example.kz", role=Role.SALES_HEAD),
+        "boss": make_user(email="boss@example.kz", role=Role.PLATFORM_OWNER),
+        "director": make_user(email="dir@example.kz", role=Role.DIRECTOR),
+        "tech": make_user(email="tech@example.kz", role=Role.TECHNOLOGIST),
+    }
+
+
+class FakeGateway:
+    """Шлюз для тестов: помнит вызовы и отдаёт заданные ответы."""
+
+    def __init__(self):
+        self.state_now = "qr"
+        self.sent = []
+        self.downloads = []
+        self.fail = set()
+        self.media = (b"file-bytes", "image/jpeg", "")
+        self.next_id = "OUT-1"
+
+    def _check(self, name, status=0):
+        if name in self.fail:
+            raise gateway.GatewayError(name, status)
+
+    def start(self, code):
+        self._check("start")
+        return self.state_now
+
+    def state(self, code):
+        self._check("state")
+        return self.state_now
+
+    def qr_text(self, code):
+        self._check("qr", 409)
+        self._check("qr_down")
+        return "2@qr-text-of-the-gateway"
+
+    def me(self, code):
+        return "+77010000001"
+
+    def logout(self, code):
+        self._check("logout")
+
+    def send_text(self, code, chat_id, text):
+        self._check("send")
+        self.sent.append((code, chat_id, text))
+        return self.next_id
+
+    def download(self, code, raw, *, voice=False):
+        self.downloads.append((code, raw, voice))
+        self._check("download")
+        return self.media
+
+
+@pytest.fixture
+def gw(monkeypatch):
+    fake = FakeGateway()
+    for name in ("start", "state", "qr_text", "me", "logout", "send_text", "download"):
+        monkeypatch.setattr(service.gateway, name, getattr(fake, name))
+    return fake
+
+
+def login(client, user):
+    client.logout()
+    do_login(client, email=user.email)
+
+
+def make_channel(staff, *, owner="m1", members=(), rule=None, title="Номер Тимура"):
+    data = {
+        "title": title,
+        "owner_id": staff[owner].pk if owner else None,
+        "member_ids": [staff[name].pk for name in members],
+        "lead_rule": rule,
+    }
+    return service.create_channel(data, actor=staff["head"])
+
+
+def hook(client, body, key=KEY):
+    extra = {"HTTP_AUTHORIZATION": f"Bearer {key}"} if key is not None else {}
+    return post_json(client, f"{CHAT}/hook", body, **extra)
+
+
+def upsert(
+    code, remote_id, jid=JID, *, from_me=False, name="Айгуль", message=None, stamp=1764500000
+):
+    return {
+        "event": "messages.upsert",
+        "instance": code,
+        "data": {
+            "key": {"remoteJid": jid, "fromMe": from_me, "id": remote_id},
+            "pushName": name,
+            "message": message if message is not None else {"conversation": "Здравствуйте"},
+            "messageType": "conversation",
+            "messageTimestamp": stamp,
+        },
+        "apikey": "token-of-the-instance",
+    }
+
+
+# --- Номера и сотрудники -----------------------------------------------------------
+
+
+def test_head_creates_a_number_with_members(client, staff, gw):
+    body = {"title": " Общий  номер ", "owner_id": staff["m1"].pk, "member_ids": [staff["m2"].pk]}
+    login(client, staff["m1"])
+    assert post_json(client, f"{CHAT}/channels", body).status_code == 403
+    login(client, staff["tech"])
+    assert client.get(f"{CHAT}/channels").status_code == 403
+
+    login(client, staff["head"])
+    response = post_json(client, f"{CHAT}/channels", body)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["title"] == "Общий номер"
+    assert data["state"] == "new" and data["mode"] == "mirror"
+    assert data["lead_rule"] == "owner" and data["owner_id"] == staff["m1"].pk
+    assert sorted(person["id"] for person in data["members"]) == sorted(
+        [staff["m1"].pk, staff["m2"].pk]
+    )
+    channel = Channel.objects.get()
+    assert channel.code == f"wa{channel.pk}" and channel.created_by == staff["head"]
+    log = AuditLog.objects.get(action="chat.channel_created")
+    assert log.data["members"] == [staff["m2"].pk, staff["m1"].pk]
+
+    # Номер без ответственного ждёт руководителя.
+    free = post_json(client, f"{CHAT}/channels", {"title": "Офис"}).json()
+    assert free["lead_rule"] == "manual" and free["owner_id"] is None and free["members"] == []
+    assert Channel.objects.get(pk=free["id"]).code != channel.code
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"title": "  "}, "channel_title_required"),
+        ({"title": "х" * 81}, "too_long"),
+        ({"title": "Номер", "lead_rule": "owner"}, "owner_required"),
+        ({"title": "Номер", "lead_rule": "turn"}, "members_required"),
+        ({"title": "Номер", "lead_rule": "turn", "member_ids": ["boss"]}, "members_required"),
+        ({"title": "Номер", "lead_rule": "owner", "owner_id": "boss"}, "owner_required"),
+        ({"title": "Номер", "lead_rule": "any"}, "bad_rule"),
+        ({"title": "Номер", "owner_id": "director"}, "bad_owner"),
+        ({"title": "Номер", "member_ids": ["tech"]}, "bad_owner"),
+    ],
+)
+def test_a_number_needs_good_fields(client, staff, body, code):
+    body = dict(body)
+    if "owner_id" in body:
+        body["owner_id"] = staff[body["owner_id"]].pk
+    if "member_ids" in body:
+        body["member_ids"] = [staff[name].pk for name in body["member_ids"]]
+    login(client, staff["head"])
+    response = post_json(client, f"{CHAT}/channels", body)
+    assert response.status_code == 422
+    assert response.json() == {"error": code}
+    assert not Channel.objects.exists()
+
+
+def test_employee_sees_only_his_numbers(client, staff, gw):
+    own = make_channel(staff, owner="m1", title="Номер Тимура")
+    other = make_channel(staff, owner="m2", title="Номер Алии")
+    shared = make_channel(staff, owner=None, members=("m1", "m2"), title="Общий")
+    for channel in (own, other, shared):
+        assert hook(client, upsert(channel.code, f"IN-{channel.pk}")).status_code == 200
+
+    def titles(user):
+        login(client, user)
+        data = client.get(f"{CHAT}/channels").json()
+        return sorted(item["title"] for item in data["items"]), data["people"]
+
+    assert titles(staff["m1"]) == (["Номер Тимура", "Общий"], [])
+    assert titles(staff["m2"]) == (["Номер Алии", "Общий"], [])
+    seen, people = titles(staff["lead"])
+    assert seen == ["Номер Алии", "Номер Тимура", "Общий"] and people == []
+    seen, people = titles(staff["head"])
+    assert len(seen) == 3
+    assert {person["id"] for person in people} == {
+        staff[name].pk for name in ("m1", "m2", "lead", "head", "boss")
+    }
+
+    login(client, staff["m1"])
+    rows = client.get(f"{CHAT}/dialogs").json()
+    assert sorted(row["channel"] for row in rows["items"]) == ["Номер Тимура", "Общий"]
+    assert rows["total"] == 2
+    hidden = Dialog.objects.get(channel=other)
+    assert client.get(f"{CHAT}/dialogs/{hidden.pk}/messages").status_code == 404
+    assert post_json(client, f"{CHAT}/dialogs/{hidden.pk}/read").status_code == 404
+    only = client.get(f"{CHAT}/dialogs", {"channel_id": shared.pk}).json()
+    assert [row["channel"] for row in only["items"]] == ["Общий"]
+
+
+def test_head_changes_members_rule_and_owner(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    url = f"{CHAT}/channels/{channel.pk}"
+    login(client, staff["m1"])
+    assert post_json(client, url, {"title": "Моё"}).status_code == 403
+
+    login(client, staff["head"])
+    data = post_json(client, url, {"member_ids": [staff["m2"].pk], "lead_rule": "turn"}).json()
+    # Ответственный остаётся сотрудником номера, даже если его нет в списке.
+    assert sorted(p["id"] for p in data["members"]) == sorted([staff["m1"].pk, staff["m2"].pk])
+    assert data["lead_rule"] == "turn" and data["title"] == "Номер Тимура"
+    log = AuditLog.objects.filter(action="chat.channel_changed").latest("id")
+    assert set(log.data) == {"members", "lead_rule"}
+
+    # Номер переходит к другому сотруднику: прежний больше не видит его диалоги.
+    data = post_json(
+        client, url, {"owner_id": staff["m2"].pk, "member_ids": [], "lead_rule": "owner"}
+    ).json()
+    assert [p["id"] for p in data["members"]] == [staff["m2"].pk]
+    login(client, staff["m1"])
+    assert client.get(f"{CHAT}/dialogs").json()["total"] == 0
+    login(client, staff["m2"])
+    assert client.get(f"{CHAT}/dialogs").json()["total"] == 1
+
+    login(client, staff["head"])
+    bad = post_json(client, url, {"owner_id": None})
+    assert bad.status_code == 422 and bad.json() == {"error": "owner_required"}
+    assert Channel.objects.get().owner == staff["m2"]
+    assert post_json(client, url, {"lead_rule": "x"}).json() == {"error": "bad_rule"}
+    before = AuditLog.objects.filter(action="chat.channel_changed").count()
+    assert post_json(client, url, {"title": "Номер Тимура"}).status_code == 200
+    assert AuditLog.objects.filter(action="chat.channel_changed").count() == before
+    assert post_json(client, f"{CHAT}/channels/999999", {"title": "Нет"}).status_code == 404
+
+
+def test_only_platform_owner_switches_sending_on(client, staff, gw):
+    channel = make_channel(staff)
+    url = f"{CHAT}/channels/{channel.pk}"
+    login(client, staff["head"])
+    assert post_json(client, url, {"mode": "send"}).status_code == 403
+    assert Channel.objects.get().mode == "mirror"
+    login(client, staff["boss"])
+    assert post_json(client, url, {"mode": "wrong"}).json() == {"error": "bad_mode"}
+    assert post_json(client, url, {"mode": "send"}).json()["mode"] == "send"
+    assert AuditLog.objects.filter(action="chat.channel_changed").latest("id").data == {
+        "mode": "send"
+    }
+
+
+def test_head_connects_a_number_by_qr(client, staff, gw):
+    channel = make_channel(staff)
+    url = f"{CHAT}/channels/{channel.pk}"
+    login(client, staff["m1"])
+    for path in ("/connect", "/refresh", "/logout"):
+        assert post_json(client, url + path).status_code == 403
+    assert client.get(url + "/qr").status_code == 403
+
+    login(client, staff["head"])
+    assert post_json(client, url + "/connect").json()["state"] == "qr"
+    assert AuditLog.objects.get(action="chat.channel_started").data == {"state": "qr"}
+    picture = client.get(url + "/qr")
+    assert picture.status_code == 200 and picture["Content-Type"] == "image/png"
+    assert picture.content.startswith(PNG) and picture["Cache-Control"] == "no-store"
+
+    gw.fail = {"qr"}
+    wait = client.get(url + "/qr")
+    assert wait.status_code == 409 and wait.json() == {"error": "qr_not_ready"}
+    gw.fail = {"qr_down"}
+    down = client.get(url + "/qr")
+    assert down.status_code == 502 and down.json() == {"error": "gateway_down"}
+
+    gw.fail, gw.state_now = set(), "working"
+    data = post_json(client, url + "/refresh").json()
+    assert data["state"] == "working" and data["phone"] == "+77010000001"
+    assert post_json(client, url + "/logout").json()["state"] == "stopped"
+    assert AuditLog.objects.filter(action="chat.channel_stopped").count() == 1
+
+    gw.fail = {"start", "state", "logout"}
+    for path in ("/connect", "/refresh", "/logout"):
+        answer = post_json(client, url + path)
+        assert answer.status_code == 502 and answer.json() == {"error": "gateway_down"}
+    assert Channel.objects.get().state == "stopped"
+
+
+# --- События шлюза -----------------------------------------------------------------
+
+
+def test_hook_needs_the_key(client, staff, gw, settings):
+    channel = make_channel(staff)
+    body = upsert(channel.code, "IN-1")
+    assert hook(client, body, key=None).status_code == 401
+    assert hook(client, body, key="wrong").status_code == 401
+    assert post_json(client, f"{CHAT}/hook", body, HTTP_AUTHORIZATION=KEY).status_code == 401
+    settings.GATEWAY_HOOK_KEY = ""
+    assert hook(client, body, key="").status_code == 401
+    assert not Message.objects.exists()
+    settings.GATEWAY_HOOK_KEY = KEY
+    login(client, staff["head"])  # сессия человека не заменяет ключ шлюза
+    assert post_json(client, f"{CHAT}/hook", body).status_code == 401
+    answer = hook(client, body)
+    assert answer.status_code == 200 and answer.json() == {"done": ["stored"]}
+    assert hook(client, upsert("nobody", "IN-2")).json() == {"done": ["unknown_channel"]}
+    assert Message.objects.count() == 1
+    for raw in ("[1]", "not json"):
+        bad = client.post(f"{CHAT}/hook", data=raw, content_type="application/json",
+                          HTTP_AUTHORIZATION=f"Bearer {KEY}")  # fmt: skip
+        assert bad.status_code == 422 and bad.json() == {"error": "bad_request"}
+
+
+def test_first_message_makes_dialog_card_lead_and_task(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    assert hook(client, upsert(channel.code, "IN-1")).json() == {"done": ["stored"]}
+
+    dialog = Dialog.objects.get()
+    assert (dialog.chat_id, dialog.phone, dialog.title) == (JID, "+77011112233", "Айгуль")
+    assert dialog.unread == 1 and dialog.last_text == "Здравствуйте"
+    message = Message.objects.get()
+    assert (message.direction, message.origin, message.kind) == ("in", "client", "text")
+    assert message.status == "received" and message.text == "Здравствуйте"
+    assert message.sent_at.timestamp() == 1764500000
+
+    card = Client.objects.get()
+    assert card.name == "Айгуль" and dialog.client == card
+    assert Contact.objects.get(client=card).phone == "+77011112233"
+    deal = Deal.objects.get()
+    assert (deal.client, deal.funnel, deal.stage) == (card, "new_client", "new")
+    assert deal.owner == staff["m1"] and deal.source == "whatsapp"
+    task = Task.objects.get()
+    assert task.assignee == staff["m1"] and task.kind == "new" and task.state == "open"
+
+    # Повтор события шлюза не создаёт копию.
+    assert hook(client, upsert(channel.code, "IN-1")).json() == {"done": ["duplicate"]}
+    assert hook(client, upsert(channel.code, "IN-2", stamp=1764500060)).json() == {
+        "done": ["stored"]
+    }
+    dialog.refresh_from_db()
+    assert Message.objects.count() == 2 and dialog.unread == 2
+    assert Client.objects.count() == 1 and Deal.objects.count() == 1
+
+
+def test_known_client_and_strange_names(client, staff, gw):
+    channel = make_channel(staff)
+    known = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    Contact.objects.create(client=known, phone="+77011112233", kind="mobile", is_primary=True)
+    hook(client, upsert(channel.code, "IN-1"))
+    assert Dialog.objects.get().client == known
+    assert Client.objects.count() == 1 and not Deal.objects.exists()
+
+    # Имя без букв: карточка получает телефон вместо имени.
+    hook(client, upsert(channel.code, "IN-2", "77015556677@s.whatsapp.net", name="🌸🌸"))
+    fresh = Client.objects.exclude(pk=known.pk).get()
+    assert fresh.name == "+77015556677" and Deal.objects.get().client == fresh
+    # Адрес без телефона: диалог есть, карточки нет.
+    hook(client, upsert(channel.code, "IN-3", "123456789012345@lid", name="Гость"))
+    hidden = Dialog.objects.get(chat_id="123456789012345@lid")
+    assert hidden.client is None and hidden.phone == "" and Client.objects.count() == 2
+
+
+def test_turn_rule_gives_leads_in_turn(client, staff, gw):
+    channel = make_channel(staff, owner=None, members=("boss", "m2", "m1"), rule="turn")
+    owners = []
+    for index in range(4):
+        hook(client, upsert(channel.code, f"IN-{index}", f"7701000000{index}@s.whatsapp.net"))
+        owners.append(Deal.objects.latest("id").owner)
+    # Владелец платформы не ведёт сделки: очередь идёт между менеджерами.
+    assert owners == [staff["m2"], staff["m1"], staff["m2"], staff["m1"]]
+    assert Member.objects.get(channel=channel, user=staff["boss"]).lead_at is None
+
+
+def test_manual_rule_leaves_the_lead_to_the_head(client, staff, gw):
+    channel = make_channel(staff, owner=None, members=("m1",))
+    hook(client, upsert(channel.code, "IN-1"))
+    deal = Deal.objects.get()
+    assert deal.owner is None and Task.objects.get().assignee is None
+    login(client, staff["m1"])
+    assert client.get(f"{CHAT}/dialogs").json()["total"] == 1
+
+
+def test_lead_from_a_channel_does_not_repeat_an_open_deal(staff):
+    card = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    first = deals.open_lead(card, owner=staff["m1"], source="whatsapp")
+    again = deals.open_lead(card, owner=staff["m2"], source="whatsapp")
+    assert again == first and Deal.objects.count() == 1 and first.owner == staff["m1"]
+    assert Task.objects.filter(deal=first, state="open").count() == 1
+    assert AuditLog.objects.filter(action="deals.created").count() == 1
+    odd = deals.open_lead(Client.objects.create(name="Лютик", name_key="лютик"), source="fax")
+    assert odd.source == "" and odd.owner is None
+
+
+def test_phone_reply_and_delivery_statuses(client, staff, gw):
+    channel = make_channel(staff)
+    hook(client, upsert(channel.code, "IN-1"))
+    hook(client, upsert(channel.code, "OUT-9", from_me=True, name="Тимур", stamp=1764500100))
+    reply = Message.objects.get(remote_id="OUT-9")
+    assert (reply.direction, reply.origin, reply.status) == ("out", "phone", "sent")
+    dialog = Dialog.objects.get()
+    assert dialog.unread == 0 and dialog.title == "Айгуль"
+
+    def ack(remote_id, status):
+        body = {
+            "event": "messages.update",
+            "instance": channel.code,
+            "data": {"keyId": remote_id, "remoteJid": JID, "fromMe": True, "status": status},
+        }
+        return hook(client, body).json()
+
+    assert ack("OUT-9", "DELIVERY_ACK") == {"done": ["ack"]}
+    reply.refresh_from_db()
+    assert reply.status == "delivered"
+    ack("OUT-9", "READ")
+    reply.refresh_from_db()
+    assert reply.status == "read"
+    assert ack("OUT-9", "SOMETHING") == {"done": []}
+    ack("IN-1", "READ")  # статус относится только к исходящим
+    assert Message.objects.get(remote_id="IN-1").status == "received"
+
+    # Старое сообщение не меняет строку «последнее сообщение».
+    hook(client, upsert(channel.code, "IN-0", stamp=1764400000, message={"conversation": "Старое"}))
+    dialog.refresh_from_db()
+    assert dialog.last_text == "Здравствуйте" and dialog.unread == 1
+
+
+@pytest.mark.parametrize(
+    ("jid", "message"),
+    [
+        ("120363000000000000@g.us", None),
+        ("status@broadcast", None),
+        ("120363000000000000@newsletter", None),
+        (JID, {"reactionMessage": {"text": "👍"}}),
+        (JID, {"protocolMessage": {"type": 0}}),
+        (JID, {}),
+    ],
+)
+def test_groups_and_service_messages_stay_out(client, staff, gw, jid, message):
+    channel = make_channel(staff)
+    assert hook(client, upsert(channel.code, "IN-1", jid, message=message)).json() == {"done": []}
+    assert not Dialog.objects.exists() and not Client.objects.exists()
+
+
+def test_channel_state_comes_from_the_gateway(client, staff, gw):
+    channel = make_channel(staff)
+
+    def state(value, **extra):
+        body = {"event": "connection.update", "instance": channel.code,
+                "data": {"instance": channel.code, "state": value, **extra}}  # fmt: skip
+        return hook(client, body).json()
+
+    assert state("open", wuid="77010000009@s.whatsapp.net") == {"done": ["state"]}
+    channel.refresh_from_db()
+    assert channel.state == "working" and channel.phone == "+77010000009"
+    assert channel.state_at is not None
+    state("open")
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == 1
+    state("close")
+    channel.refresh_from_db()
+    assert channel.state == "stopped" and channel.phone == "+77010000009"
+    assert state("unknown") == {"done": []}
+    state("open")
+    assert state("refused") == {"done": ["state"]}  # шлюз остановил вход: QR-код не сканировали
+    channel.refresh_from_db()
+    assert channel.state == "stopped"
+
+
+# --- Вложения ----------------------------------------------------------------------
+
+
+def media_message(kind="imageMessage", **fields):
+    body = {"mimetype": "image/jpeg", "fileLength": "2048", "caption": "Образец", **fields}
+    return {kind: body}
+
+
+def test_attachment_is_saved_and_served_to_members_only(client, staff, gw, settings):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1", message=media_message()))
+    message = Message.objects.get()
+    assert (message.kind, message.text, message.media_error) == ("image", "Образец", False)
+    assert message.media_mime == "image/jpeg" and message.media_size == len(b"file-bytes")
+    saved = Path(settings.MEDIA_ROOT) / message.media_path
+    assert saved.read_bytes() == b"file-bytes" and saved.suffix == ".jpg"
+    code, raw, voice = gw.downloads[0]
+    assert code == channel.code and voice is False
+    # Повтор события: система не забирает файл второй раз.
+    assert hook(client, upsert(channel.code, "IN-1", message=media_message())).json() == {
+        "done": ["duplicate"]
+    }
+    assert len(gw.downloads) == 1 and saved.exists()
+    assert raw["key"]["id"] == "IN-1" and "imageMessage" in raw["message"]
+
+    login(client, staff["m1"])
+    feed = client.get(f"{CHAT}/dialogs/{message.dialog_id}/messages").json()
+    assert feed["items"][0]["media"]["url"] == f"{CHAT}/media/{message.pk}"
+    answer = client.get(f"{CHAT}/media/{message.pk}")
+    assert answer.status_code == 200 and b"".join(answer.streaming_content) == b"file-bytes"
+    assert answer["Content-Type"] == "image/jpeg" and "inline" in answer["Content-Disposition"]
+    assert answer["X-Content-Type-Options"] == "nosniff"
+    login(client, staff["m2"])
+    assert client.get(f"{CHAT}/media/{message.pk}").status_code == 404
+    login(client, staff["tech"])
+    assert client.get(f"{CHAT}/media/{message.pk}").status_code == 403
+
+    # Файла нет на диске или путь ведёт за папку вложений: ответ 404, а не чужой файл.
+    login(client, staff["m1"])
+    outside = Path(settings.MEDIA_ROOT).parent / "secret.txt"
+    outside.write_text("secret")
+    Message.objects.filter(pk=message.pk).update(media_path="../secret.txt")
+    assert client.get(f"{CHAT}/media/{message.pk}").status_code == 404
+    Message.objects.filter(pk=message.pk).update(media_path="channels/none/aa/none.jpg")
+    assert client.get(f"{CHAT}/media/{message.pk}").status_code == 404
+
+
+def test_voice_document_and_broken_attachments(client, staff, gw, settings):
+    channel = make_channel(staff, owner="m1")
+    gw.media = (b"voice", "audio/mp4", "")
+    voice = media_message("audioMessage", mimetype="audio/ogg; codecs=opus", ptt=True, caption="")
+    hook(client, upsert(channel.code, "IN-1", message=voice))
+    first = Message.objects.get(remote_id="IN-1")
+    assert first.kind == "voice" and first.media_mime == "audio/mp4" and gw.downloads[0][2] is True
+    hook(client, upsert(channel.code, "IN-2", message=media_message("audioMessage", caption="")))
+    assert Message.objects.get(remote_id="IN-2").kind == "audio" and gw.downloads[1][2] is False
+
+    # Файл с опасным типом браузер только скачивает.
+    gw.media = (b"<script>alert(1)</script>", "text/html", "")
+    page = media_message("documentMessage", mimetype="text/html", fileName="Прайс.html")
+    hook(client, upsert(channel.code, "IN-3", message=page))
+    third = Message.objects.get(remote_id="IN-3")
+    assert third.kind == "file" and third.media_name == "Прайс.html"
+    login(client, staff["m1"])
+    answer = client.get(f"{CHAT}/media/{third.pk}")
+    assert answer["Content-Type"] == "application/octet-stream"
+    assert "attachment" in answer["Content-Disposition"]
+
+    # Файл больше лимита система не забирает. Сообщение остаётся в ленте.
+    before = len(gw.downloads)
+    big = media_message(
+        "videoMessage", mimetype="video/mp4", fileLength=gateway.MAX_MEDIA_BYTES + 1
+    )
+    hook(client, upsert(channel.code, "IN-4", message=big))
+    fourth = Message.objects.get(remote_id="IN-4")
+    assert (fourth.kind, fourth.media_error, fourth.media_path) == ("video", True, "")
+    assert len(gw.downloads) == before
+    gw.fail = {"download"}
+    hook(client, upsert(channel.code, "IN-5", message=media_message()))
+    fifth = Message.objects.get(remote_id="IN-5")
+    assert fifth.media_error and fifth.media_path == "" and fifth.text == "Образец"
+    assert client.get(f"{CHAT}/media/{fifth.pk}").status_code == 404
+
+    # Сообщение «посмотреть 1 раз»: система не хранит его вложение.
+    gw.fail = set()
+    once = {"viewOnceMessageV2": {"message": media_message()}}
+    hook(client, upsert(channel.code, "IN-6", message=once))
+    sixth = Message.objects.get(remote_id="IN-6")
+    assert sixth.kind == "image" and sixth.media_path == "" and not sixth.media_error
+    assert len(gw.downloads) == before + 1
+
+
+# --- Личный диалог и ответ из системы ---------------------------------------------------
+
+
+def test_personal_dialog_keeps_no_text(client, staff, gw, settings):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1", message=media_message()))
+    dialog = Dialog.objects.get()
+    saved = Path(settings.MEDIA_ROOT) / Message.objects.get().media_path
+    url = f"{CHAT}/dialogs/{dialog.pk}/personal"
+    login(client, staff["m2"])
+    assert post_json(client, url, {"personal": True}).status_code == 404
+
+    login(client, staff["m1"])
+    data = post_json(client, url, {"personal": True}).json()
+    assert data["is_personal"] and data["last_text"] == "" and data["client_id"] is None
+    assert not Message.objects.exists() and not saved.exists()
+    assert AuditLog.objects.get(action="chat.dialog_personal").data == {"personal": True}
+    assert AuditLog.objects.get(action="chat.dialog_personal").actor == staff["m1"]
+
+    before = len(gw.downloads)
+    again = upsert(channel.code, "IN-2", message=media_message())
+    assert hook(client, again).json() == {"done": ["personal"]}
+    assert not Message.objects.exists() and len(gw.downloads) == before
+    assert post_json(client, url, {"personal": True}).status_code == 200
+    assert AuditLog.objects.filter(action="chat.dialog_personal").count() == 1
+
+    assert not post_json(client, url, {"personal": False}).json()["is_personal"]
+    assert hook(client, upsert(channel.code, "IN-3")).json() == {"done": ["stored"]}
+    assert Message.objects.count() == 1 and Dialog.objects.get().client is not None
+
+
+def test_dialog_turns_personal_while_the_file_loads(client, staff, gw, settings, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+
+    def slow_download(code, raw, *, voice=False):
+        Dialog.objects.update(is_personal=True)  # сотрудник поставил отметку в эту секунду
+        return b"late-file", "image/jpeg", ""
+
+    monkeypatch.setattr(service.gateway, "download", slow_download)
+    late = upsert(channel.code, "IN-2", message=media_message())
+    assert hook(client, late).json() == {"done": ["personal"]}
+    assert Message.objects.count() == 1
+    assert not list(Path(settings.MEDIA_ROOT).rglob("*.jpg"))
+
+
+def test_file_shared_by_two_dialogs_survives(client, staff, gw, settings):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1", message=media_message()))
+    hook(
+        client, upsert(channel.code, "IN-2", "77015556677@s.whatsapp.net", message=media_message())
+    )
+    first, second = Message.objects.order_by("id")
+    assert first.media_path == second.media_path
+    login(client, staff["m1"])
+    post_json(client, f"{CHAT}/dialogs/{first.dialog_id}/personal", {"personal": True})
+    assert (Path(settings.MEDIA_ROOT) / second.media_path).exists()
+
+
+def test_reply_from_the_system_needs_send_mode(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    dialog = Dialog.objects.get()
+    url = f"{CHAT}/dialogs/{dialog.pk}/send"
+    login(client, staff["m1"])
+
+    def refused(code, status=409, text="Добрый день"):
+        answer = post_json(client, url, {"text": text})
+        assert (answer.status_code, answer.json()) == (status, {"error": code})
+
+    def can_send():
+        return client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()["can_send"]
+
+    Channel.objects.update(state="working")
+    refused("mirror_mode")
+    assert can_send() is False  # номер подключён, но режим «только чтение»
+    Channel.objects.update(mode="send", state="stopped")
+    refused("channel_offline")
+    assert can_send() is False
+    Channel.objects.update(state="working")
+    refused("text_required", 422, "   ")
+    refused("too_long", 422, "х" * 4001)
+    gw.fail = {"send"}
+    refused("gateway_down", 502)
+    assert gw.sent == [] and Message.objects.count() == 1
+
+    gw.fail = set()
+    assert can_send() is True
+    data = post_json(client, url, {"text": "  Добрый день  "}).json()
+    assert gw.sent == [(channel.code, JID, "Добрый день")]
+    assert (data["direction"], data["origin"], data["status"]) == ("out", "system", "sent")
+    assert data["author"] == "Тимур" and data["text"] == "Добрый день"
+    dialog.refresh_from_db()
+    assert dialog.last_text == "Добрый день" and dialog.unread == 0
+    log = AuditLog.objects.get(action="chat.message_sent")
+    assert log.data == {"message": data["id"]} and log.actor == staff["m1"]
+
+    # Шлюз присылает событие об этом же сообщении: копии нет.
+    echo = upsert(channel.code, "OUT-1", from_me=True)
+    echo["event"] = "send.message"
+    assert hook(client, echo).json() == {"done": ["duplicate"]}
+    # Событие шлюза пришло раньше ответа шлюза: сообщение остаётся сообщением из системы.
+    gw.next_id = "OUT-2"
+    hook(client, upsert(channel.code, "OUT-2", from_me=True))
+    post_json(client, url, {"text": "Прайс отправлю"})
+    second = Message.objects.get(remote_id="OUT-2")
+    assert second.origin == "system" and second.author == staff["m1"]
+    assert Message.objects.filter(direction="out").count() == 2
+
+    login(client, staff["m2"])
+    assert post_json(client, url, {"text": "Чужой"}).status_code == 404
+    login(client, staff["m1"])
+    post_json(client, f"{CHAT}/dialogs/{dialog.pk}/personal", {"personal": True})
+    refused("personal_dialog")
+
+
+def test_feed_pages_search_and_read_mark(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    for index in range(service.PAGE + 2):
+        hook(client, upsert(channel.code, f"IN-{index}", stamp=1764500000 + index,
+                            message={"conversation": f"Сообщение {index}"}))  # fmt: skip
+    late = upsert(channel.code, "IN-x", "77015556677@s.whatsapp.net", name="Серик")
+    late["data"]["messageTimestamp"] = 1764509999
+    hook(client, late)
+    dialog = Dialog.objects.get(chat_id=JID)
+    login(client, staff["m1"])
+    page = client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()
+    texts = [item["text"] for item in page["items"]]
+    assert len(texts) == service.PAGE and texts[0] == "Сообщение 2" and texts[-1] == "Сообщение 51"
+    older = client.get(
+        f"{CHAT}/dialogs/{dialog.pk}/messages", {"before": page["items"][0]["id"]}
+    ).json()
+    assert [item["text"] for item in older["items"]] == ["Сообщение 0", "Сообщение 1"]
+
+    def found(query):
+        rows = client.get(f"{CHAT}/dialogs", {"q": query}).json()["items"]
+        return [row["title"] for row in rows]
+
+    assert found("сери") == ["Серик"] and found("555 66") == ["Серик"] and found("нет") == []
+    assert found("") == ["Серик", "Айгуль"]  # новые диалоги сверху
+    assert post_json(client, f"{CHAT}/dialogs/{dialog.pk}/read").json()["unread"] == 0
+    assert Dialog.objects.get(pk=dialog.pk).unread == 0
+
+
+# --- Перевод событий шлюза и запросы к шлюзу -------------------------------------------
+
+
+def test_parse_reads_the_gateway_shapes():
+    wrapped = {"ephemeralMessage": {"message": {"extendedTextMessage": {"text": "Цена?"}}}}
+    body = upsert("wa1", "A1", "55555@lid", message=wrapped)
+    body["data"]["key"]["remoteJidAlt"] = "77011112233:12@s.whatsapp.net"
+    body["data"]["message"]["messageContextInfo"] = {"x": 1}
+    code, events = gateway.parse(body)
+    assert code == "wa1" and len(events) == 1
+    event = events[0]
+    assert (event["kind"], event["text"], event["phone"]) == ("text", "Цена?", "+77011112233")
+    assert event["chat_id"] == "55555@lid" and event["name"] == "Айгуль" and not event["from_me"]
+
+    rows = [{"key": {"id": "A1"}, "status": "PLAYED"}, {"status": "READ"}, "x"]
+    many = {"event": "MESSAGES_UPDATE", "instance": "wa1", "data": rows}
+    assert gateway.parse(many)[1] == [{"type": "ack", "remote_id": "A1", "status": "read"}]
+    contact = upsert("wa1", "A2", message={"contactMessage": {"displayName": "Иван"}})
+    assert gateway.parse(contact)[1][0]["kind"] == "other"
+    mine = gateway.parse(upsert("wa1", "A3", from_me=True, name="Тимур"))[1][0]
+    assert mine["from_me"] and mine["name"] == ""
+    assert gateway.parse({"event": "qrcode.updated", "instance": "wa1", "data": {}}) == ("wa1", [])
+    assert gateway.parse({}) == ("", [])
+    assert gateway.parse(upsert("wa1", "", message=None))[1] == []
+    assert not gateway.hook_key_is_good("") and gateway.hook_key_is_good(KEY)
+
+
+class FakeHttp:
+    """Подмена urlopen: помнит запросы и отдаёт ответы по пути."""
+
+    def __init__(self, answers):
+        self.answers, self.requests = answers, []
+
+    def __call__(self, request, timeout=None):
+        path = request.full_url.replace("http://gateway.test", "")
+        body = json.loads(request.data) if request.data else None
+        self.requests.append((request.get_method(), path, body, dict(request.header_items())))
+        answer = self.answers.get(path, {})
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, io.BytesIO(b""))
+        if isinstance(answer, Exception):
+            raise answer
+        raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+        return io.BytesIO(raw)
+
+
+def test_gateway_requests(monkeypatch, settings):
+    http = FakeHttp(
+        {
+            "/instance/create": 403,
+            "/instance/connectionState/wa1": {
+                "instance": {"instanceName": "wa1", "state": "connecting"}
+            },
+            "/instance/connectionState/wa2": 404,
+            "/instance/connectionState/wa3": {"instance": {"state": "odd"}},
+            "/instance/connect/wa1": {"pairingCode": None, "code": "2@abc", "count": 1},
+            "/instance/connect/wa2": {"instance": {"state": "open"}},
+            "/instance/fetchInstances?instanceName=wa1": [
+                {"ownerJid": "77010000001@s.whatsapp.net"}
+            ],
+            "/instance/fetchInstances?instanceName=wa2": [],
+            "/message/sendText/wa1": {"key": {"remoteJid": JID, "fromMe": True, "id": "OUT-7"}},
+            "/message/sendText/wa2": {"status": "PENDING"},
+            "/chat/getBase64FromMediaMessage/wa1": {
+                "mimetype": "image/jpeg",
+                "fileName": "a.jpg",
+                "base64": base64.b64encode(b"picture").decode(),
+            },
+            "/chat/getBase64FromMediaMessage/wa2": {"base64": "not base64!"},
+            "/chat/getBase64FromMediaMessage/wa3": {"base64": ""},
+            "/instance/logout/wa1": URLError(),
+            "/webhook/set/wa3": b"<html>",
+        }
+    )
+    monkeypatch.setattr(gateway.urllib.request, "urlopen", http)
+
+    assert gateway.start("wa1") == "qr"  # номер уже есть в шлюзе: ответ 403 не ошибка
+    create, hook_set, begin, _state = http.requests
+    assert begin[:2] == ("GET", "/instance/connect/wa1")
+    assert create[:2] == ("POST", "/instance/create")
+    assert create[2]["instanceName"] == "wa1" and create[2]["groupsIgnore"] is True
+    assert create[3]["Apikey"] == "api-key-for-tests"
+    assert hook_set[:2] == ("POST", "/webhook/set/wa1")
+    config = hook_set[2]["webhook"]
+    assert config["url"] == settings.GATEWAY_HOOK_URL and config["base64"] is False
+    assert config["headers"]["Authorization"] == f"Bearer {KEY}"
+    assert config["events"] == gateway.HOOK_EVENTS and config["enabled"] is True
+
+    assert gateway.state("wa2") == "new" and gateway.state("wa3") == "failed"
+    assert gateway.qr_text("wa1") == "2@abc"
+    with pytest.raises(gateway.GatewayError) as problem:
+        gateway.qr_text("wa2")
+    assert problem.value.status == 409
+    assert gateway.me("wa1") == "+77010000001" and gateway.me("wa2") == ""
+    assert gateway.send_text("wa1", JID, "Привет") == "OUT-7"
+    assert http.requests[-1][2] == {"number": JID, "text": "Привет"}
+    assert gateway.download("wa1", {"key": {"id": "A"}}, voice=True) == (
+        b"picture", "image/jpeg", "a.jpg",
+    )  # fmt: skip
+    assert http.requests[-1][2] == {"message": {"key": {"id": "A"}}, "convertToMp4": True}
+    for call in (
+        lambda: gateway.send_text("wa2", JID, "x"),
+        lambda: gateway.download("wa2", {}),
+        lambda: gateway.download("wa3", {}),
+        lambda: gateway.logout("wa1"),
+        lambda: gateway.start("wa3"),
+    ):
+        with pytest.raises(gateway.GatewayError):
+            call()
+
+    http.answers["/instance/create"] = 500
+    with pytest.raises(gateway.GatewayError) as problem:
+        gateway.start("wa1")
+    assert problem.value.status == 500
+    monkeypatch.setattr(gateway, "MAX_MEDIA_BYTES", 3)
+    with pytest.raises(gateway.GatewayError):
+        gateway.download("wa1", {})
+    settings.GATEWAY_KEY = ""
+    before = len(http.requests)
+    with pytest.raises(gateway.GatewayError):
+        gateway.state("wa1")
+    assert len(http.requests) == before
+
+
+def URLError():
+    return urllib.error.URLError("no route")
