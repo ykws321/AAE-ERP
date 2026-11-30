@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "apps.deals",
     "apps.channels",
     "apps.vault",
+    "apps.agent",
 ]
 
 MIDDLEWARE = [
@@ -145,6 +146,8 @@ GATEWAY_URL = env("GATEWAY_URL")
 GATEWAY_KEY = env("GATEWAY_KEY")
 GATEWAY_HOOK_KEY = env("GATEWAY_HOOK_KEY")
 GATEWAY_HOOK_URL = env("GATEWAY_HOOK_URL", "http://backend:8000/api/v1/chat/hook")
+# Адрес службы модели ИИ: Claude API, метод Messages. Ключ лежит в хранилище ключей.
+AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
 # Вложения сообщений. Папка лежит вне репозитория.
 MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", "media")
 

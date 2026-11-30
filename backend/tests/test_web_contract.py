@@ -5,6 +5,7 @@ from pathlib import Path
 
 from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
+from apps.agent import rules as agent_rules
 from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
@@ -94,3 +95,8 @@ def test_channel_codes_have_labels():
 def test_every_key_of_the_console_has_a_label_and_a_hint():
     assert keys_of("secretNames") == set(vault.NAMES)
     assert keys_of("secretHints") == set(vault.NAMES)
+
+
+def test_every_reason_of_a_handoff_has_a_text():
+    reasons = {reason for reason, _ in agent_rules.HANDOFF} | {"no_text", "model", "unsafe"}
+    assert keys_of("draftReasons") == reasons

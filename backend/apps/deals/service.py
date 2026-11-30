@@ -372,6 +372,18 @@ def client_deals(user, client_id: int) -> list[Deal]:
     return list(visible(user).filter(client_id=client_id).order_by("-id")[:LIST_LIMIT])
 
 
+def lead_facts(client_id: int | None) -> dict:
+    """Этап и поля квалификации открытой сделки клиента в воронке «Новый клиент». Для агента."""
+    deal = (
+        Deal.objects.filter(
+            client_id=client_id, funnel="new_client", result=Deal.Result.OPEN
+        ).first()
+        if client_id
+        else None
+    )
+    return {"stage": deal.stage, **deal.facts} if deal else {}
+
+
 def timeline(deal: Deal) -> list:
     return history(deal)
 

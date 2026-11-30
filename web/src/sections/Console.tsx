@@ -4,8 +4,8 @@ import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { ChatChannels, SecretRow } from "../types";
-import { ErrorLine, Modal, PasswordField } from "../ui";
+import type { AgentPolicy, ChatChannels, SecretRow } from "../types";
+import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
 
 const API = "/api/v1/console/secrets";
 type Rows = { items: SecretRow[] };
@@ -53,11 +53,100 @@ function KeyForm(props: { name: string; onClose: (rows: SecretRow[] | null) => v
   );
 }
 
+// Настройка агента: черновики, представление, модель и дневной лимит.
+function AgentBlock({ turn }: { turn: number }) {
+  const [policy, setPolicy] = useState<AgentPolicy | null>(null);
+  const [on, setOn] = useState(false);
+  const [intro, setIntro] = useState("");
+  const [model, setModel] = useState("");
+  const [limit, setLimit] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function fill(data: AgentPolicy) {
+    setPolicy(data);
+    setOn(data.drafts_on);
+    setIntro(data.intro);
+    setModel(data.model);
+    setLimit(String(data.daily_limit));
+  }
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentPolicy>("/api/v1/agent/policy")
+      .then((data) => active && fill(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setNote("");
+    try {
+      const body = { drafts_on: on, intro, model, daily_limit: Number(limit) || 0 };
+      fill(await postJson<AgentPolicy>("/api/v1/agent/policy", body));
+      setError("");
+      setNote(t.agent.saved);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="console-block">
+      <h2>{t.agent.block}</h2>
+      <p className="muted">{t.agent.blockHint}</p>
+      {!policy && !error && <p className="muted">{t.loading}</p>}
+      {policy && (
+        <form className="form agent-form" onSubmit={save}>
+          {!policy.key_set && <p className="form-hint">{t.agent.noKey}</p>}
+          <label className="toggle">
+            <input type="checkbox" checked={on} onChange={(event) => setOn(event.target.checked)} />
+            {t.agent.drafts}: {on ? t.agent.on : t.agent.off}
+          </label>
+          <TextField label={t.agent.intro} value={intro} onChange={setIntro} />
+          <p className="form-hint">{t.agent.introHint}</p>
+          <div className="pair">
+            <TextField label={t.agent.model} value={model} onChange={setModel} />
+            <label className="field">
+              {t.agent.limit}
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={limit}
+                onChange={(event) => setLimit(event.target.value)}
+              />
+            </label>
+          </div>
+          <p className="muted num">{t.agent.today(policy.drafts_today, policy.daily_limit)}</p>
+          {error && <ErrorLine text={error} />}
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {busy ? t.saving : t.agent.save}
+            </button>
+            {note && <span className="muted">{note}</span>}
+          </div>
+        </form>
+      )}
+      {!policy && error && <ErrorLine text={error} />}
+    </section>
+  );
+}
+
 // «Консоль платформы»: владелец платформы вводит ключи внешних служб и видит состояние каналов.
 export default function Console() {
   const [rows, setRows] = useState<SecretRow[] | null>(null);
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  // Ключ задан или удалён: блок агента читает настройку заново.
+  const [keysTurn, setKeysTurn] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -79,6 +168,7 @@ export default function Console() {
     setBusy(true);
     try {
       setRows((await postJson<Rows>(`${API}/${name}/clear`)).items);
+      setKeysTurn((value) => value + 1);
       setError("");
     } catch (problem) {
       setError(problemText(problem));
@@ -138,6 +228,7 @@ export default function Console() {
           ))}
         </ul>
       </section>
+      <AgentBlock turn={keysTurn} />
       <section className="console-block">
         <h2>{t.console.channels}</h2>
         <p className="muted">{t.console.channelsHint}</p>
@@ -165,7 +256,10 @@ export default function Console() {
           name={editing}
           onClose={(saved) => {
             setEditing(null);
-            if (saved) setRows(saved);
+            if (saved) {
+              setRows(saved);
+              setKeysTurn((value) => value + 1);
+            }
           }}
         />
       )}

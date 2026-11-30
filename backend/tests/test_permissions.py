@@ -84,6 +84,14 @@ def test_every_route_names_its_section():
                     assert kinds == [MACHINE_ROUTES[full]], f"{full} has no key check"
                     continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
+                # Агент: черновики видит отдел продаж, настройку меняет владелец платформы.
+                if full.startswith("/agent"):
+                    action = getattr(operation.view_func, "action", None)
+                    change = full == "/agent/policy" and "POST" in operation.methods
+                    wanted = "console.agent" if change else "chat.work"
+                    assert action == wanted, f"{full} must require {wanted}"
+                    wanted = "console" if change else "chat"
+                    assert operation.view_func.section == wanted, f"{full} is not in {wanted}"
                 # Ключи и токены видит и меняет только владелец платформы.
                 if full.startswith("/console/secrets"):
                     action = getattr(operation.view_func, "action", None)
