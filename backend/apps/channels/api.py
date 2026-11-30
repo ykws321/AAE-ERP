@@ -44,6 +44,10 @@ class ChannelOut(Schema):
     owner_id: int | None
     members: list[PersonOut]
     dialogs: int
+    gap_seconds: int
+    typing_on: bool
+    typing_cps: int
+    typing_max: int
 
 
 class ChannelsOut(Schema):
@@ -65,6 +69,10 @@ class ChannelPatch(Schema):
     member_ids: list[int] | None = None
     lead_rule: str | None = None
     mode: str | None = None
+    gap_seconds: int | None = None
+    typing_on: bool | None = None
+    typing_cps: int | None = None
+    typing_max: int | None = None
 
 
 class DialogOut(Schema):
@@ -106,6 +114,9 @@ class MessageOut(Schema):
     media_error: bool
     transcript: str
     transcribing: bool
+    # Сообщение из системы: причина ошибки и время, не раньше которого оно уйдёт из очереди.
+    fail: str
+    due_at: datetime | None
 
 
 class FeedOut(Schema):
@@ -113,6 +124,10 @@ class FeedOut(Schema):
     can_send: bool
     can_transcribe: bool
     items: list[MessageOut]
+
+
+class DoneOut(Schema):
+    done: bool
 
 
 class DialogFilter(Schema):
@@ -155,6 +170,10 @@ def _channel(channel: Channel) -> dict:
         "owner_id": channel.owner_id,
         "members": [_person(row.user) for row in channel.members.all()],
         "dialogs": channel.dialogs.count(),
+        "gap_seconds": channel.gap_seconds,
+        "typing_on": channel.typing_on,
+        "typing_cps": channel.typing_cps,
+        "typing_max": channel.typing_max,
     }
 
 
@@ -174,7 +193,7 @@ def _dialog(dialog) -> dict:
     }
 
 
-def _message(message, busy=()) -> dict:
+def _message(message, busy=(), due=None) -> dict:
     media = None
     if message.media_path:
         media = {
@@ -196,7 +215,13 @@ def _message(message, busy=()) -> dict:
         "media_error": message.media_error,
         "transcript": message.transcript,
         "transcribing": message.pk in busy,
+        "fail": message.fail_code,
+        "due_at": (due or {}).get(message.pk),
     }
+
+
+def _queued(message) -> dict:
+    return _message(message, due=service.due_times([message]))
 
 
 @router.get("/channels", response=ChannelsOut)
@@ -280,12 +305,12 @@ def dialogs(request, filters: Query[DialogFilter]):
 @require_action("chat.work")
 def feed(request, dialog_id: int, before: int | None = None):
     dialog, rows = service.messages(request.user, dialog_id, before=before)
-    busy = service.transcribing(rows)
+    busy, due = service.transcribing(rows), service.due_times(rows)
     return {
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
         "can_transcribe": service.transcribe.is_on(),
-        "items": [_message(row, busy) for row in rows],
+        "items": [_message(row, busy, due) for row in rows],
     }
 
 
@@ -307,7 +332,8 @@ def personal(request, dialog_id: int, body: PersonalIn):
 @require_section("chat")
 @require_action("chat.work")
 def send(request, dialog_id: int, body: TextIn):
-    return _message(service.send(request.user, dialog_id, body.text, request=request))
+    """Сообщение идёт в очередь номера. Ответ: сообщение в состоянии «в очереди»."""
+    return _queued(service.send(request.user, dialog_id, body.text, request=request))
 
 
 @router.post("/dialogs/{dialog_id}/send-file", response=MessageOut)
@@ -318,7 +344,24 @@ def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[s
     data = file.read(service.MAX_UPLOAD + 1)
     sent = service.send_file(request.user, dialog_id, name=file.name or "", data=data,
                              caption=caption, request=request)  # fmt: skip
-    return _message(sent)
+    return _queued(sent)
+
+
+@router.post("/messages/{message_id}/cancel", response=DoneOut)
+@require_section("chat")
+@require_action("chat.work")
+def cancel_message(request, message_id: int):
+    """Убирает сообщение, которое не ушло: из очереди, с ошибкой или без подтверждения."""
+    service.cancel_message(request.user, message_id, request=request)
+    return {"done": True}
+
+
+@router.post("/messages/{message_id}/retry", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def retry_message(request, message_id: int):
+    """Ставит в очередь снова сообщение с ошибкой или без подтверждения."""
+    return _queued(service.retry_message(request.user, message_id, request=request))
 
 
 @router.post("/messages/{message_id}/transcribe", response=MessageOut)

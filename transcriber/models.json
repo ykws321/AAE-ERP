@@ -1,0 +1,54 @@
+{
+  "files": [
+    "config.json",
+    "model.bin",
+    "tokenizer.json",
+    "vocabulary.*",
+    "preprocessor_config.json"
+  ],
+  "sources": {
+    "base": {
+      "repo": "Systran/faster-whisper-base",
+      "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+      "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+    },
+    "small": {
+      "repo": "Systran/faster-whisper-small",
+      "revision": "536b0662742c02347bc0e980a01041f333bce120",
+      "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+    },
+    "medium": {
+      "repo": "Systran/faster-whisper-medium",
+      "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+      "sha256": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae"
+    },
+    "turbo": {
+      "repo": "dropbox-dash/faster-whisper-large-v3-turbo",
+      "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+    },
+    "kk-turbo": {
+      "repo": "d1nagul00/kazakh-whisper-turbo-ct2",
+      "revision": "a9c9cf93b8eed200a9b3f8eb5ab8cca3af2aaa8f",
+      "sha256": "e25e148034d904fe85befdf753e682744e5eb95cefc545388d706d2c3315e51b"
+    }
+  },
+  "presets": {
+    "duo": {
+      "main": "turbo",
+      "kk": "kk-turbo"
+    },
+    "turbo": {
+      "main": "turbo"
+    },
+    "medium": {
+      "main": "medium"
+    },
+    "small": {
+      "main": "small"
+    },
+    "base": {
+      "main": "base"
+    }
+  }
+}

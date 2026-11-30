@@ -1333,13 +1333,15 @@ video.msg-media {
   padding: 0;
   font-weight: 600;
 }
-.checks label {
+/* Правило называет вид поля: в группе бывают и числовые поля. */
+.checks label:not(.field) {
   display: flex;
   gap: 10px;
   align-items: center;
   min-height: 36px;
 }
-.checks input {
+.checks input[type="checkbox"],
+.checks input[type="radio"] {
   width: 18px;
   height: 18px;
   accent-color: var(--accent);
@@ -1662,4 +1664,16 @@ video.msg-media {
   .actions .primary {
     flex: 1;
   }
+}
+
+/* Сообщение из системы, которое не ушло: причина и действия. */
+.msg.stuck {
+  border-color: var(--danger);
+}
+.chat-msgs .msg .msg-problem {
+  color: var(--danger);
+}
+.msg-actions {
+  display: flex;
+  gap: 16px;
 }

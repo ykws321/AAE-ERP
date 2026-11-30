@@ -5,7 +5,7 @@ import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { t } from "../strings";
+import { errorText, t } from "../strings";
 import type { AgentPolicy, ChatChannels, ChatDialog, ChatFeed, ChatMessage } from "../types";
 import { ErrorLine } from "../ui";
 import DraftPanel from "./DraftPanel";
@@ -89,13 +89,55 @@ function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () =
   );
 }
 
+// Сообщение из системы, которое не ушло: причина и действия сотрудника.
+function Waiting(props: { message: ChatMessage; onChange: () => void }) {
+  const { message } = props;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const stuck = message.status === "failed" || message.status === "unsure";
+  if (message.origin !== "system" || (message.status !== "queued" && !stuck)) return null;
+
+  async function act(what: "cancel" | "retry") {
+    setBusy(true);
+    try {
+      await postJson(`${API}/messages/${message.id}/${what}`);
+      setError("");
+      props.onChange();
+    } catch (problem) {
+      setError(problemText(problem));
+      props.onChange(); // состояние сообщения могло измениться: лента читает его заново
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const reason = message.status === "unsure" ? t.errors.send_unsure : errorText(message.fail);
+  return (
+    <>
+      {stuck && <p className="msg-note msg-problem">{reason}</p>}
+      <div className="msg-actions">
+        {stuck && (
+          <button className="link" type="button" disabled={busy} onClick={() => void act("retry")}>
+            {t.chat.retrySend}
+          </button>
+        )}
+        <button className="link" type="button" disabled={busy} onClick={() => void act("cancel")}>
+          {stuck ? t.chat.dropMessage : t.chat.cancelSend}
+        </button>
+      </div>
+      {error && <p className="msg-note">{error}</p>}
+    </>
+  );
+}
+
 function Bubble(props: { message: ChatMessage; canTranscribe: boolean; onChange: () => void }) {
   const { message } = props;
   const out = message.direction === "out";
   const from = message.origin === "system" ? message.author : t.chatOrigins[message.origin];
   const empty = !message.text && !message.media && !message.media_error;
+  const stuck = message.status === "failed" || message.status === "unsure";
   return (
-    <li className={out ? "msg out" : "msg in"}>
+    <li className={`msg ${out ? "out" : "in"}${stuck ? " stuck" : ""}`}>
       <Attachment message={message} />
       <Transcript message={message} canAsk={props.canTranscribe} onDone={props.onChange} />
       {message.text && <p>{message.text}</p>}
@@ -105,6 +147,7 @@ function Bubble(props: { message: ChatMessage; canTranscribe: boolean; onChange:
         {out && from ? ` · ${from}` : ""}
         {out ? ` · ${t.chatStatus[message.status] ?? message.status}` : ""}
       </small>
+      <Waiting message={message} onChange={props.onChange} />
     </li>
   );
 }

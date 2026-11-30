@@ -70,6 +70,7 @@ def ready(world, model):
 
 def say(world, text, *, direction="in", minutes=0, **fields):
     world["n"] = world.get("n", 0) + 1
+    fields.setdefault("status", "sent" if direction == "out" else "received")
     return Message.objects.create(
         dialog=world["dialog"], remote_id=f"M-{world['n']}", direction=direction,
         origin="client" if direction == "in" else "phone", text=text,
@@ -332,7 +333,13 @@ def test_draft_closes_when_the_employee_answers(client, ready, model):
     say(ready, "И фундук тоже", minutes=-4.5)
     assert client.get(url(ready)).json()["draft"]["id"] == first["id"]
     assert Draft.objects.get(pk=first["id"]).status == "ready"
-    say(ready, "Здравствуйте! Какой объём нужен?", direction="out", minutes=-4)
+    # Ответ стоит в очереди номера или не ушёл: клиент его не получил, черновик остаётся.
+    waiting = say(ready, "Здравствуйте! Какой объём нужен?", direction="out", minutes=-4,
+                  status="queued")  # fmt: skip
+    for status in ("queued", "pending", "failed", "unsure"):
+        Message.objects.filter(pk=waiting.pk).update(status=status)
+        assert client.get(url(ready)).json()["draft"]["id"] == first["id"], status
+    Message.objects.filter(pk=waiting.pk).update(status="delivered")
     assert client.get(url(ready)).json() == {"draft": None}
     used = Draft.objects.get(pk=first["id"])
     assert (used.status, used.final_text, used.edited) == (

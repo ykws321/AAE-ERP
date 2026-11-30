@@ -259,6 +259,11 @@ class CatalogTest(unittest.TestCase):
         self.assertIn(server.MODEL, catalog.PRESETS)  # набор по умолчанию существует
         with self.assertRaises(SystemExit):
             catalog.preset("no-such-set")
+        # Шаг сборки читает те же данные: модели набора duo и отказ на неизвестный набор.
+        self.assertEqual(fetch_models.names("duo"), ["kk-turbo", "turbo"])
+        self.assertEqual(fetch_models.names("small"), ["small"])
+        with self.assertRaises(SystemExit):
+            fetch_models.names("no-such-set")
 
     def test_model_file_must_match_its_hash(self):
         with tempfile.TemporaryDirectory() as folder:

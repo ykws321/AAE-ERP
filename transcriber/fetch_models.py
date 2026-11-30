@@ -2,14 +2,16 @@
 
 Запуск: python fetch_models.py. Набор задаёт WHISPER_MODEL, папку — MODELS_DIR.
 В работе служба в интернет не ходит: модели лежат в образе.
+Шаг читает только models.json: правка другого файла не скачивает модели заново.
 """
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
 
-import catalog
+DATA = json.loads((Path(__file__).parent / "models.json").read_text(encoding="utf-8"))
 
 
 def digest(path: Path) -> str:
@@ -30,15 +32,23 @@ def check(folder: Path, wanted: str) -> None:
 def fetch(name: str, root: Path) -> Path:
     from huggingface_hub import snapshot_download
 
-    repo, revision, wanted = catalog.SOURCES[name]
+    source = DATA["sources"][name]
     folder = root / name
-    snapshot_download(repo, revision=revision, local_dir=folder, allow_patterns=catalog.FILES)
-    check(folder, wanted)
+    snapshot_download(
+        source["repo"], revision=source["revision"], local_dir=folder, allow_patterns=DATA["files"]
+    )
+    check(folder, source["sha256"])
     return folder
+
+
+def names(preset: str) -> list[str]:
+    """Модели набора. Неизвестный набор роняет сборку."""
+    if preset not in DATA["presets"]:
+        raise SystemExit(f"Нет набора моделей {preset!r}. Наборы: {', '.join(DATA['presets'])}")
+    return sorted(set(DATA["presets"][preset].values()))
 
 
 if __name__ == "__main__":
     root = Path(os.environ.get("MODELS_DIR", "/models"))
-    names = sorted(set(catalog.preset(os.environ.get("WHISPER_MODEL", "duo")).values()))
-    for name in names:
+    for name in names(os.environ.get("WHISPER_MODEL", "duo")):
         print(f"модель {name}: {fetch(name, root)}", file=sys.stderr, flush=True)

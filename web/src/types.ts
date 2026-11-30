@@ -196,6 +196,10 @@ export type ChatChannel = {
   owner_id: number | null;
   members: ChatPerson[];
   dialogs: number;
+  gap_seconds: number;
+  typing_on: boolean;
+  typing_cps: number;
+  typing_max: number;
 };
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };
@@ -227,6 +231,8 @@ export type ChatMessage = {
   media_error: boolean;
   transcript: string;
   transcribing: boolean;
+  fail: string;
+  due_at: string | null;
 };
 
 export type ChatFeed = {
