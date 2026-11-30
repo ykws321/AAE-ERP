@@ -146,6 +146,9 @@ GATEWAY_URL = env("GATEWAY_URL")
 GATEWAY_KEY = env("GATEWAY_KEY")
 GATEWAY_HOOK_KEY = env("GATEWAY_HOOK_KEY")
 GATEWAY_HOOK_URL = env("GATEWAY_HOOK_URL", "http://backend:8000/api/v1/chat/hook")
+# Служба расшифровки голосовых: контейнер transcriber. Пустой адрес или ключ: служба выключена.
+TRANSCRIBER_URL = env("TRANSCRIBER_URL")
+TRANSCRIBER_KEY = env("TRANSCRIBER_KEY")
 # Адрес службы модели ИИ: Claude API, метод Messages. Ключ лежит в хранилище ключей.
 AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
 # Вложения сообщений. Папка лежит вне репозитория.

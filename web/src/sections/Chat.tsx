@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ArrowLeft, Lock, LockOpen, Paperclip, Search, Send } from "lucide-react";
-import { getJson, postJson } from "../api";
+import { ArrowLeft, Lock, LockOpen, Paperclip, Search, Send, X } from "lucide-react";
+import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
@@ -48,13 +48,54 @@ function Attachment({ message }: { message: ChatMessage }) {
   );
 }
 
-function Bubble({ message }: { message: ChatMessage }) {
+// Текст голосового: готовая расшифровка или кнопка «Расшифровать».
+function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () => void }) {
+  const { message } = props;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (message.kind !== "voice" && message.kind !== "audio") return null;
+  if (message.transcript) {
+    return (
+      <p className="msg-transcript">
+        <small>{t.chat.transcript}</small>
+        {message.transcript}
+      </p>
+    );
+  }
+  if (!props.canAsk || !message.media) return null;
+
+  async function ask() {
+    setBusy(true);
+    try {
+      await postJson(`${API}/messages/${message.id}/transcribe`);
+      setError("");
+      props.onDone();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button className="link" type="button" disabled={busy} onClick={() => void ask()}>
+        {busy ? t.chat.transcribing : t.chat.transcribe}
+      </button>
+      {error && <p className="msg-note">{error}</p>}
+    </>
+  );
+}
+
+function Bubble(props: { message: ChatMessage; canTranscribe: boolean; onChange: () => void }) {
+  const { message } = props;
   const out = message.direction === "out";
   const from = message.origin === "system" ? message.author : t.chatOrigins[message.origin];
   const empty = !message.text && !message.media && !message.media_error;
   return (
     <li className={out ? "msg out" : "msg in"}>
       <Attachment message={message} />
+      <Transcript message={message} canAsk={props.canTranscribe} onDone={props.onChange} />
       {message.text && <p>{message.text}</p>}
       {empty && <p className="msg-note">{t.chat.other}</p>}
       <small className="num">
@@ -78,6 +119,8 @@ function Feed(props: {
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [more, setMore] = useState(true);
   const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLLIElement>(null);
@@ -154,9 +197,14 @@ function Feed(props: {
 
   function send(event?: FormEvent) {
     event?.preventDefault();
-    if (!text.trim() || busy) return;
+    if ((!text.trim() && !file) || busy) return;
     void act(async () => {
-      await postJson(`${API}/dialogs/${dialogId}/send`, { text });
+      if (file) {
+        await upload(`${API}/dialogs/${dialogId}/send-file`, file, { caption: text });
+        setFile(null);
+      } else {
+        await postJson(`${API}/dialogs/${dialogId}/send`, { text });
+      }
       setText("");
     });
   }
@@ -234,7 +282,12 @@ function Feed(props: {
             </li>
           )}
           {items.map((message) => (
-            <Bubble key={message.id} message={message} />
+            <Bubble
+              key={message.id}
+              message={message}
+              canTranscribe={feed.can_transcribe}
+              onChange={reload}
+            />
           ))}
           <li ref={end} aria-hidden="true" />
         </ol>
@@ -249,16 +302,55 @@ function Feed(props: {
       )}
       {feed && dialog && feed.can_send && (
         <form className="chat-send" onSubmit={send}>
+          {file && (
+            <p className="chat-file">
+              <Paperclip aria-hidden="true" />
+              <span>{file.name}</span>
+              <small className="num">{t.chat.size(file.size)}</small>
+              <button
+                className="icon-button"
+                type="button"
+                aria-label={t.chat.removeFile}
+                title={t.chat.removeFile}
+                onClick={() => setFile(null)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </p>
+          )}
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.mp4,.mp3,.ogg,.m4a"
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null);
+              event.target.value = "";
+            }}
+          />
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={t.chat.attach}
+            title={t.chat.attach}
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip aria-hidden="true" />
+          </button>
           <textarea
             rows={2}
             value={text}
             maxLength={4000}
-            aria-label={t.chat.message}
-            placeholder={t.chat.message}
+            aria-label={file ? t.chat.caption : t.chat.message}
+            placeholder={file ? t.chat.caption : t.chat.message}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKey}
           />
-          <button className="primary compact" type="submit" disabled={busy || !text.trim()}>
+          <button
+            className="primary compact"
+            type="submit"
+            disabled={busy || (!text.trim() && !file)}
+          >
             <Send aria-hidden="true" />
             {t.chat.send}
           </button>

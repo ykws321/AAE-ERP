@@ -86,9 +86,14 @@ export async function postJson<T>(path: string, body: object = {}): Promise<T> {
 }
 
 // Отправка файла. Браузер сам ставит заголовок Content-Type с границей частей.
-export async function upload<T>(path: string, file: File): Promise<T> {
+export async function upload<T>(
+  path: string,
+  file: File,
+  fields: Record<string, string> = {},
+): Promise<T> {
   const form = new FormData();
   form.append("file", file);
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
   return (await (await send(path, { method: "POST", body: form })).json()) as T;
 }
 

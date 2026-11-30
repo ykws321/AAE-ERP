@@ -1160,6 +1160,22 @@ video.msg-media {
   max-height: 320px;
   border-radius: var(--r-s);
 }
+.chat-msgs .msg .msg-transcript {
+  display: grid;
+  gap: 2px;
+}
+.msg-transcript small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.msg .link:disabled {
+  color: var(--ink-2);
+  text-decoration: none;
+  cursor: progress;
+}
+.msg .link {
+  justify-self: start;
+}
 .msg audio {
   width: 280px;
   max-width: 100%;
@@ -1185,13 +1201,38 @@ video.msg-media {
 }
 .chat-send {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: flex-end;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
 }
+.chat-feed .chat-file {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 8px;
+  align-items: center;
+  max-width: none;
+  margin: 0;
+  color: var(--ink);
+}
+.chat-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-file svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.chat-file small {
+  flex: none;
+  color: var(--ink-2);
+}
 .chat-send textarea {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   padding: 10px 14px;
   font: inherit;
@@ -1456,6 +1497,17 @@ video.msg-media {
   }
   .chat-back {
     display: inline-flex;
+  }
+  /* Телефон: поле ответа занимает всю строку, кнопки стоят под ним. */
+  .chat-send textarea {
+    flex: 1 0 100%;
+    order: -1;
+  }
+  .chat-send .chat-file {
+    order: -2;
+  }
+  .chat-send button[type="submit"] {
+    margin-left: auto;
   }
   .msg {
     max-width: 88%;

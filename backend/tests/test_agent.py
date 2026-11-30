@@ -244,6 +244,25 @@ def test_message_without_text_and_model_decisions(client, ready, model):
     assert Draft.objects.filter(status__in=["ready", "handoff"]).count() == 1  # старые убраны
 
 
+def test_agent_asks_for_a_transcript_of_a_voice_message(
+    client, ready, model, monkeypatch, settings, tmp_path
+):
+    settings.MEDIA_ROOT = tmp_path
+    (tmp_path / "voice.m4a").write_bytes(b"voice")
+    voice = say(ready, "", kind="voice", media_path="voice.m4a", media_mime="audio/mp4")
+    login(client, ready["m1"])
+    # Службы расшифровки нет: диалог идёт человеку.
+    draft = post_json(client, url(ready)).json()["draft"]
+    assert (draft["status"], draft["reason"]) == ("handoff", "no_text") and model.calls == []
+    heard = ("Нужен фундук 50 кг", 4.0)
+    monkeypatch.setattr(service.channels.transcribe, "to_text", lambda data: heard)
+    draft = post_json(client, url(ready)).json()["draft"]
+    assert draft["status"] == "ready"
+    assert "Клиент: [голосовое] Нужен фундук 50 кг" in model.calls[0]["user"]
+    voice.refresh_from_db()
+    assert voice.transcript == "Нужен фундук 50 кг"
+
+
 def test_manager_asks_the_agent_to_redo_the_draft(client, ready, model):
     say(ready, "Здравствуйте, нужна глазурь")
     login(client, ready["m1"])

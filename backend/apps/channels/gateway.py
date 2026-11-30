@@ -187,6 +187,24 @@ def send_text(code: str, chat_id: str, text: str) -> str:
     return str(found)
 
 
+def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data: bytes,
+               caption: str = "") -> str:  # fmt: skip
+    """Отправляет файл: фото, видео, аудио или документ. Отдаёт номер сообщения в канале."""
+    body = {
+        "number": chat_id,
+        "mediatype": kind if kind in ("image", "video", "audio") else "document",
+        "mimetype": mime,
+        "media": base64.b64encode(data).decode(),
+        "fileName": name,
+        "caption": caption,
+    }
+    answer = _call("POST", _path("/message/sendMedia/{code}", code), body)
+    found = (answer.get("key") or {}).get("id")
+    if not found:
+        raise GatewayError("gateway gave no message id")
+    return str(found)
+
+
 def download(code: str, raw: dict, *, voice: bool = False) -> tuple[bytes, str, str]:
     """Файл вложения: данные, тип и имя. Голосовое шлюз переводит в mp4 для любого браузера."""
     answer = _call(

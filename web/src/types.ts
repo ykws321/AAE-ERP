@@ -228,7 +228,12 @@ export type ChatMessage = {
   transcript: string;
 };
 
-export type ChatFeed = { dialog: ChatDialog; can_send: boolean; items: ChatMessage[] };
+export type ChatFeed = {
+  dialog: ChatDialog;
+  can_send: boolean;
+  can_transcribe: boolean;
+  items: ChatMessage[];
+};
 
 export type SecretRow = {
   name: string;

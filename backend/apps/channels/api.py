@@ -4,7 +4,8 @@ import json
 from datetime import datetime
 
 from django.http import FileResponse, HttpResponse
-from ninja import Field, Query, Router, Schema
+from ninja import Field, File, Form, Query, Router, Schema
+from ninja.files import UploadedFile
 from ninja.security import HttpBearer
 
 from apps.accounts.permissions import has_action, require_action, require_section
@@ -109,6 +110,7 @@ class MessageOut(Schema):
 class FeedOut(Schema):
     dialog: DialogOut
     can_send: bool
+    can_transcribe: bool
     items: list[MessageOut]
 
 
@@ -279,6 +281,7 @@ def feed(request, dialog_id: int, before: int | None = None):
     return {
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
+        "can_transcribe": service.transcribe.is_on(),
         "items": [_message(row) for row in rows],
     }
 
@@ -302,6 +305,25 @@ def personal(request, dialog_id: int, body: PersonalIn):
 @require_action("chat.work")
 def send(request, dialog_id: int, body: TextIn):
     return _message(service.send(request.user, dialog_id, body.text, request=request))
+
+
+@router.post("/dialogs/{dialog_id}/send-file", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[str] = ""):
+    """Файл из системы. Сервер читает не больше предела: большой файл получает отказ."""
+    data = file.read(service.MAX_UPLOAD + 1)
+    sent = service.send_file(request.user, dialog_id, name=file.name or "", data=data,
+                             caption=caption, request=request)  # fmt: skip
+    return _message(sent)
+
+
+@router.post("/messages/{message_id}/transcribe", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def transcribe_message(request, message_id: int):
+    """Расшифровка голосового сообщения. Работает служба в сети компании."""
+    return _message(service.transcribe_message(request.user, message_id, request=request))
 
 
 @router.get("/media/{message_id}")
