@@ -259,7 +259,7 @@ function Feed(props: {
   );
 }
 
-// «Общение»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
+// «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
 export default function Chat({ me }: { me: Me }) {
   const [view, setView] = useState<"dialogs" | "numbers">("dialogs");
   const [channels, setChannels] = useState<ChatChannels | null>(null);

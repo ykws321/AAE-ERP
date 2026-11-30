@@ -20,7 +20,7 @@ MACHINE_ROUTES = {
     "/onec/finish": ConnectorAuth,
     "/chat/hook": HookAuth,
 }
-# Право на действие для маршрутов раздела «Общение». Первое совпадение по концу пути.
+# Право на действие для маршрутов раздела «Сообщения». Первое совпадение по концу пути.
 CHAT_ACTIONS = (
     ("/connect", "chat.numbers"),
     ("/refresh", "chat.numbers"),
@@ -84,7 +84,7 @@ def test_every_route_names_its_section():
                     assert kinds == [MACHINE_ROUTES[full]], f"{full} has no key check"
                     continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
-                # Раздел «Общение»: диалоги ведёт отдел продаж, номера ведёт РОП.
+                # Раздел «Сообщения»: диалоги ведёт отдел продаж, номера ведёт РОП.
                 if full.startswith("/chat"):
                     action = getattr(operation.view_func, "action", None)
                     wanted = next((a for end, a in CHAT_ACTIONS if full.endswith(end)), "chat.work")

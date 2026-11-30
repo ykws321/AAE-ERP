@@ -97,7 +97,7 @@ export const t = {
     my_day: "Мой день",
     clients: "Клиенты",
     orders: "Заказы",
-    chat: "Общение",
+    chat: "Сообщения",
     products: "Товары",
     campaigns: "Кампании",
     reports: "Отчёты",
