@@ -87,6 +87,10 @@ function NumberForm(props: {
   );
   const [rule, setRule] = useState(channel?.lead_rule ?? "");
   const [mode, setMode] = useState(channel?.mode ?? "mirror");
+  const [gap, setGap] = useState(String(channel?.gap_seconds ?? 15));
+  const [typing, setTyping] = useState(channel?.typing_on ?? true);
+  const [speed, setSpeed] = useState(String(channel?.typing_cps ?? 5));
+  const [typingMax, setTypingMax] = useState(String(channel?.typing_max ?? 25));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -100,6 +104,12 @@ function NumberForm(props: {
     };
     if (rule) body.lead_rule = rule;
     if (channel && props.canMode && mode !== channel.mode) body.mode = mode;
+    if (channel) {
+      body.gap_seconds = Number(gap) || 0;
+      body.typing_on = typing;
+      body.typing_cps = Number(speed) || 0;
+      body.typing_max = Number(typingMax) || 0;
+    }
     try {
       await postJson(channel ? `${API}/${channel.id}` : API, body);
       props.onClose(true);
@@ -174,6 +184,54 @@ function NumberForm(props: {
             </select>
             <small className="form-hint">{t.chat.modeHint}</small>
           </label>
+        )}
+        {channel && (
+          <fieldset className="checks">
+            <legend>{t.chat.tempo}</legend>
+            <p className="form-hint">{t.chat.tempoHint}</p>
+            <label className="field">
+              {t.chat.gap}
+              <input
+                type="number"
+                min={5}
+                max={600}
+                value={gap}
+                onChange={(event) => setGap(event.target.value)}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={typing}
+                onChange={(event) => setTyping(event.target.checked)}
+              />
+              {t.chat.typing}
+            </label>
+            {typing && (
+              <div className="pair">
+                <label className="field">
+                  {t.chat.typingSpeed}
+                  <input
+                    type="number"
+                    min={2}
+                    max={20}
+                    value={speed}
+                    onChange={(event) => setSpeed(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  {t.chat.typingMax}
+                  <input
+                    type="number"
+                    min={0}
+                    max={25}
+                    value={typingMax}
+                    onChange={(event) => setTypingMax(event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+          </fieldset>
         )}
         {error && <ErrorLine text={error} />}
         <div className="actions">

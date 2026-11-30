@@ -16,6 +16,7 @@ import binascii
 import hmac
 import json
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -62,15 +63,30 @@ MEDIA = {
 }
 
 
-class GatewayError(Exception):
-    """Шлюз не ответил или ответил ошибкой. status — код ответа HTTP, 0 — нет ответа."""
+# Ответы шлюза, после которых сообщение точно не ушло: ошибка в запросе, ключе или номере.
+REFUSED = (400, 401, 403, 404, 422)
 
-    def __init__(self, text: str, status: int = 0):
+
+class GatewayError(Exception):
+    """Шлюз не ответил или ответил ошибкой. status — код ответа HTTP, 0 — нет ответа.
+
+    unsure — запрос мог дойти до шлюза: действие могло пройти. Повтор запроса на отправку
+    дал бы клиенту 2 одинаковых сообщения.
+    """
+
+    def __init__(self, text: str, status: int = 0, *, unsure: bool = False):
         super().__init__(text)
         self.status = status
+        self.unsure = unsure
 
 
-def _call(method: str, path: str, body: dict | None = None, limit: int = 2 * 1024 * 1024) -> dict:
+def _call(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    limit: int = 2 * 1024 * 1024,
+    timeout: float = TIMEOUT,
+) -> dict:
     if not settings.GATEWAY_URL or not settings.GATEWAY_KEY:
         raise GatewayError("gateway is not configured")
     request = urllib.request.Request(
@@ -80,12 +96,19 @@ def _call(method: str, path: str, body: dict | None = None, limit: int = 2 * 102
         headers={"apikey": settings.GATEWAY_KEY, "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as problem:
-        raise GatewayError(f"gateway answered {problem.code}", problem.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise GatewayError("gateway is not reachable") from None
+        unsure = problem.code not in REFUSED
+        raise GatewayError(
+            f"gateway answered {problem.code}", problem.code, unsure=unsure
+        ) from None
+    except urllib.error.URLError as problem:
+        # Шлюз не принял соединение или его имя не найдено: запрос до него не дошёл.
+        closed = isinstance(problem.reason, ConnectionRefusedError | socket.gaierror)
+        raise GatewayError("gateway is not reachable", unsure=not closed) from None
+    except (TimeoutError, OSError):
+        raise GatewayError("gateway is not reachable", unsure=True) from None
     if len(raw) > limit:
         raise GatewayError("gateway answer is too big")
     try:
@@ -176,19 +199,29 @@ def logout(code: str) -> None:
     _call("DELETE", _path("/instance/logout/{code}", code))
 
 
-def send_text(code: str, chat_id: str, text: str) -> str:
-    """Отправляет текст. Отдаёт номер сообщения в канале."""
-    answer = _call(
-        "POST", _path("/message/sendText/{code}", code), {"number": chat_id, "text": text}
-    )
+def _sent_id(answer: dict) -> str:
     found = (answer.get("key") or {}).get("id")
     if not found:
-        raise GatewayError("gateway gave no message id")
+        # Шлюз принял запрос, но не назвал сообщение: оно могло уйти.
+        raise GatewayError("gateway gave no message id", unsure=True)
     return str(found)
 
 
+def _typing(body: dict, typing_ms: int) -> tuple[dict, float]:
+    """Запрос с «печатает…»: шлюз показывает набор typing_ms миллисекунд и шлёт сообщение."""
+    if typing_ms > 0:
+        body = {**body, "delay": typing_ms}
+    return body, TIMEOUT + max(typing_ms, 0) / 1000
+
+
+def send_text(code: str, chat_id: str, text: str, *, typing_ms: int = 0) -> str:
+    """Отправляет текст. Отдаёт номер сообщения в канале."""
+    body, timeout = _typing({"number": chat_id, "text": text}, typing_ms)
+    return _sent_id(_call("POST", _path("/message/sendText/{code}", code), body, timeout=timeout))
+
+
 def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data: bytes,
-               caption: str = "") -> str:  # fmt: skip
+               caption: str = "", typing_ms: int = 0) -> str:  # fmt: skip
     """Отправляет файл: фото, видео, аудио или документ. Отдаёт номер сообщения в канале."""
     body = {
         "number": chat_id,
@@ -198,11 +231,8 @@ def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data
         "fileName": name,
         "caption": caption,
     }
-    answer = _call("POST", _path("/message/sendMedia/{code}", code), body)
-    found = (answer.get("key") or {}).get("id")
-    if not found:
-        raise GatewayError("gateway gave no message id")
-    return str(found)
+    body, timeout = _typing(body, typing_ms)
+    return _sent_id(_call("POST", _path("/message/sendMedia/{code}", code), body, timeout=timeout))
 
 
 def download(code: str, raw: dict, *, voice: bool = False) -> tuple[bytes, str, str]:

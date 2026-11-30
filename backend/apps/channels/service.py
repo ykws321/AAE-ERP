@@ -32,6 +32,17 @@ MAX_TEXT = 4000
 # Фоновое задание: расшифровка голосового сразу после его прихода.
 TRANSCRIBE = "channels.transcribe"
 BUSY_PAUSE = 20  # секунд до повтора, когда служба расшифровки занята другим сообщением
+# Фоновое задание: отправка сообщения из системы. Полоса заданий — код номера.
+SEND = "channels.send"
+OFFLINE_PAUSE = 30  # секунд до повтора, когда номер не подключён
+# Сообщение ждёт подключения номера не дольше этого времени. Потом — «ошибка».
+OFFLINE_PATIENCE = timedelta(minutes=10)
+# Границы темпа номера: от и до.
+TEMPO = {
+    "gap_seconds": (5, 600),
+    "typing_cps": (2, 20),
+    "typing_max": (0, 25),
+}
 MAX_UPLOAD = 16 * 1024 * 1024
 # Файлы, которые сотрудник отправляет из системы: расширение -> тип. Другие виды система не шлёт.
 UPLOADS = {
@@ -146,7 +157,7 @@ def create_channel(data: dict, *, actor, request=None) -> Channel:
 
 
 def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Channel:
-    """Название, сотрудники, ответственный, правило лидов. Режим меняет владелец платформы."""
+    """Название, сотрудники, ответственный, правило лидов, темп. Режим меняет владелец платформы."""
     with transaction.atomic():
         channel = Channel.objects.select_for_update().filter(pk=channel_id).first()
         if channel is None:
@@ -175,6 +186,15 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
             if not has_action(actor, "chat.mode"):
                 raise ApiProblem(403, "forbidden")
             channel.mode = done["mode"] = changes["mode"]
+        for name, (low, high) in TEMPO.items():
+            if changes.get(name) is not None and changes[name] != getattr(channel, name):
+                if not low <= changes[name] <= high:
+                    raise ApiProblem(422, "bad_tempo")
+                setattr(channel, name, changes[name])
+                done[name] = changes[name]
+        typing = changes.get("typing_on")
+        if typing is not None and bool(typing) != channel.typing_on:
+            channel.typing_on = done["typing_on"] = bool(typing)
         if done:
             _check_rule(channel, members)
             channel.save()
@@ -578,11 +598,15 @@ def awaiting(dialog: Dialog) -> Message | None:
     return last if last is not None and last.direction == Message.Direction.IN else None
 
 
+# Сообщение ушло собеседнику: шлюз подтвердил отправку.
+GONE = (Message.Status.SENT, Message.Status.DELIVERED, Message.Status.READ)
+
+
 def reply_after(message: Message) -> Message | None:
     """Первый ответ компании после этого сообщения клиента."""
     return (
         message.dialog.messages.filter(
-            direction=Message.Direction.OUT, sent_at__gte=message.sent_at
+            direction=Message.Direction.OUT, sent_at__gte=message.sent_at, status__in=GONE
         )
         .order_by("sent_at", "id")
         .first()
@@ -638,36 +662,59 @@ def _open_for_reply(user, dialog_id: int) -> Dialog:
     return dialog
 
 
+def typing_seconds(channel: Channel, text: str) -> float:
+    """Сколько секунд собеседник видит «печатает…» перед сообщением с таким текстом."""
+    if not channel.typing_on or not text:
+        return 0.0
+    return round(min(len(text) / channel.typing_cps, channel.typing_max), 1)
+
+
+def _queue(message: Message) -> Message:
+    """Ставит сообщение в очередь номера. Номер держит интервал между сообщениями."""
+    now = timezone.now()
+    with transaction.atomic():
+        channel = Channel.objects.select_for_update().get(pk=message.dialog.channel_id)
+        start = max(now, channel.next_send_at or now)
+        busy = typing_seconds(channel, message.text) + channel.gap_seconds
+        channel.next_send_at = start + timedelta(seconds=busy)
+        channel.save(update_fields=["next_send_at"])
+    jobs.enqueue(
+        SEND, {"message": message.pk}, lane=channel.code, key=_send_key(message.pk), run_at=start
+    )
+    return message
+
+
+def _send_key(message_id: int) -> str:
+    return f"send:{message_id}"
+
+
+def _outgoing(user, dialog: Dialog, text: str, **fields) -> Message:
+    """Новое сообщение из системы: оно стоит в очереди и видно в ленте."""
+    now = timezone.now()
+    message = Message.objects.create(
+        dialog=dialog,
+        remote_id=f"local-{uuid.uuid4().hex}",  # номер в канале сообщение получит после отправки
+        direction=Message.Direction.OUT,
+        origin=Message.Origin.SYSTEM,
+        text=text,
+        status=Message.Status.QUEUED,
+        author=user,
+        sent_at=now,
+        **fields,
+    )
+    Dialog.objects.filter(pk=dialog.pk).update(last_at=now, last_text=text[:160], unread=0)
+    return message
+
+
 def send(user, dialog_id: int, text: str, *, request=None) -> Message:
-    """Ответ из системы. Номер в режиме «зеркало» только читает."""
+    """Ответ из системы: сообщение идёт в очередь номера. Номер в режиме «зеркало» только читает."""
     text = str(text or "").strip()
     if not text:
         raise ApiProblem(422, "text_required")
     if len(text) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
     dialog = _open_for_reply(user, dialog_id)
-    try:
-        remote_id = gateway.send_text(dialog.channel.code, dialog.chat_id, text)
-    except gateway.GatewayError:
-        raise ApiProblem(502, "gateway_down") from None
-    now = timezone.now()
-    message, _ = Message.objects.get_or_create(
-        dialog=dialog,
-        remote_id=remote_id,
-        defaults={
-            "direction": Message.Direction.OUT,
-            "origin": Message.Origin.SYSTEM,
-            "text": text,
-            "status": Message.Status.SENT,
-            "author": user,
-            "sent_at": now,
-        },
-    )
-    # Вебхук мог прийти раньше ответа шлюза: тогда сообщение уже есть как «с телефона».
-    if message.origin != Message.Origin.SYSTEM:
-        message.origin, message.author = Message.Origin.SYSTEM, user
-        message.save(update_fields=["origin", "author"])
-    Dialog.objects.filter(pk=dialog.pk).update(last_at=now, last_text=text[:160], unread=0)
+    message = _queue(_outgoing(user, dialog, text))
     # Журнал хранит факт отправки без текста: текст лежит в ленте диалога.
     record("chat.message_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk})  # fmt: skip
@@ -690,32 +737,160 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
         raise ApiProblem(422, "file_too_big")
     dialog = _open_for_reply(user, dialog_id)
     kind = mime.split("/")[0] if mime.split("/")[0] in ("image", "video", "audio") else "file"
-    try:
-        remote_id = gateway.send_media(dialog.channel.code, dialog.chat_id, kind=kind, mime=mime,
-                                       name=name, data=data, caption=caption)  # fmt: skip
-    except gateway.GatewayError:
-        raise ApiProblem(502, "gateway_down") from None
-    now = timezone.now()
     stored = _store_file(dialog.channel, data, mime, name)
-    message, _ = Message.objects.update_or_create(
-        dialog=dialog,
-        remote_id=remote_id,
-        defaults={
-            "direction": Message.Direction.OUT,
-            "origin": Message.Origin.SYSTEM,
-            "kind": kind,
-            "text": caption,
-            "status": Message.Status.SENT,
-            "author": user,
-            "sent_at": now,
-            **stored,
-        },
-    )
-    Dialog.objects.filter(pk=dialog.pk).update(last_at=now, last_text=caption[:160], unread=0)
+    message = _queue(_outgoing(user, dialog, caption, kind=kind, **stored))
     # Журнал хранит вид и размер файла. Имя файла и подпись в журнал не идут.
     record("chat.file_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk, "kind": kind, "size": len(data)})  # fmt: skip
     return message
+
+
+def _own_message(user, message_id: int, states: tuple) -> Message:
+    """Сообщение из системы в диалоге, который человек видит, в одном из состояний."""
+    message = (
+        Message.objects.select_related("dialog__channel")
+        .filter(
+            pk=message_id,
+            dialog__channel__in=visible_channels(user),
+            origin=Message.Origin.SYSTEM,
+        )
+        .first()
+    )
+    if message is None:
+        raise ApiProblem(404, "not_found")
+    if message.status not in states:
+        raise ApiProblem(409, "message_not_waiting")
+    return message
+
+
+WAITING = (Message.Status.QUEUED, Message.Status.FAILED, Message.Status.UNSURE)
+
+
+def cancel_message(user, message_id: int, *, request=None) -> None:
+    """Убирает сообщение, которое не ушло: из очереди, с ошибкой или без подтверждения."""
+    message = _own_message(user, message_id, WAITING)
+    # Отправка могла начаться между чтением и отменой: тогда сообщение уже не ждёт.
+    gone, _ = Message.objects.filter(pk=message.pk, status__in=WAITING).delete()
+    if not gone:
+        raise ApiProblem(409, "message_not_waiting")
+    for job in jobs.alive_jobs([_send_key(message.pk)]):
+        jobs.cancel(job.pk)
+    _drop_file(message.media_path)
+    record("chat.message_cancelled", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk, "status": message.status})  # fmt: skip
+
+
+def retry_message(user, message_id: int, *, request=None) -> Message:
+    """Ставит в очередь снова сообщение с ошибкой или без подтверждения."""
+    message = _own_message(user, message_id, (Message.Status.FAILED, Message.Status.UNSURE))
+    _open_for_reply(user, message.dialog_id)
+    was = message.status
+    moved = Message.objects.filter(pk=message.pk, status=was).update(
+        status=Message.Status.QUEUED, fail_code="", sent_at=timezone.now()
+    )
+    if not moved:
+        raise ApiProblem(409, "message_not_waiting")
+    message.refresh_from_db()
+    _queue(message)
+    record("chat.message_retried", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk, "status": was})  # fmt: skip
+    return message
+
+
+def due_times(messages: list[Message]) -> dict[int, datetime]:
+    """Сообщение в очереди → время, не раньше которого оно уйдёт."""
+    keys = {_send_key(row.pk): row.pk for row in messages if row.status == Message.Status.QUEUED}
+    return {keys[job.key]: job.run_at for job in jobs.alive_jobs(list(keys))}
+
+
+def _fail_message(message_id, code: str, *, unsure: bool = False) -> None:
+    """Сообщение не ушло: «ошибка» с причиной. unsure: оно могло уйти — «не подтверждено»."""
+    status = Message.Status.UNSURE if unsure else Message.Status.FAILED
+    Message.objects.filter(
+        pk=message_id, status__in=(Message.Status.QUEUED, Message.Status.PENDING)
+    ).update(status=status, fail_code=code[:40])
+
+
+def _send_failed(payload: dict, code: str) -> None:
+    """Очередь закрыла задание с ошибкой. Зависшая отправка могла пройти: «не подтверждено»."""
+    pending = Message.objects.filter(
+        pk=payload.get("message"), status=Message.Status.PENDING
+    ).exists()
+    _fail_message(payload.get("message"), code, unsure=pending)
+
+
+@jobs.handler(SEND, attempts=3, failed=_send_failed)
+def _send_job(payload: dict) -> None:
+    """Отправка 1 сообщения из очереди номера: «печатает…», потом сообщение."""
+    message = (
+        Message.objects.select_related("dialog__channel").filter(pk=payload.get("message")).first()
+    )
+    if message is None:
+        return  # сообщение отменили
+    if message.status == Message.Status.PENDING:
+        # Прошлый запуск задания оборвался посреди отправки: сообщение могло уйти.
+        return _fail_message(message.pk, "send_unsure", unsure=True)
+    if message.status != Message.Status.QUEUED:
+        return  # сообщение уже ушло
+    dialog, channel = message.dialog, message.dialog.channel
+    now = timezone.now()
+    if channel.mode != Channel.Mode.SEND:
+        raise jobs.Failed("mirror_mode")
+    if channel.state != Channel.State.WORKING:
+        if now - message.sent_at > OFFLINE_PATIENCE:
+            raise jobs.Failed("channel_offline")
+        raise jobs.Later(now + timedelta(seconds=OFFLINE_PAUSE))
+    # Очередь стояла (служба не работала): интервал от прошлого сообщения держим всё равно.
+    if channel.last_sent_at is not None:
+        free_at = channel.last_sent_at + timedelta(seconds=channel.gap_seconds)
+        if now < free_at:
+            raise jobs.Later(free_at)
+    data = b""
+    if message.media_path:
+        try:
+            data = (Path(settings.MEDIA_ROOT) / message.media_path).read_bytes()
+        except OSError:
+            raise jobs.Failed("no_file") from None
+    claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
+        status=Message.Status.PENDING
+    )
+    if not claimed:
+        return  # сотрудник отменил сообщение в эту секунду
+    typing_ms = int(typing_seconds(channel, message.text) * 1000)
+    try:
+        if message.media_path:
+            remote_id = gateway.send_media(
+                channel.code, dialog.chat_id, kind=message.kind, mime=message.media_mime,
+                name=message.media_name, data=data, caption=message.text, typing_ms=typing_ms,
+            )  # fmt: skip
+        else:
+            remote_id = gateway.send_text(
+                channel.code, dialog.chat_id, message.text, typing_ms=typing_ms
+            )
+    except gateway.GatewayError as problem:
+        if problem.unsure:
+            # Запрос мог дойти: второй запрос дал бы клиенту 2 одинаковых сообщения.
+            return _fail_message(message.pk, "send_unsure", unsure=True)
+        Message.objects.filter(pk=message.pk).update(status=Message.Status.QUEUED)
+        if problem.status:
+            # Шлюз отклонил запрос: повтор не поможет.
+            raise jobs.Failed("gateway_refused") from None
+        # Шлюз не работает: повтор с паузой.
+        raise jobs.Retry("gateway_down") from None
+    sent_at = timezone.now()
+    with transaction.atomic():
+        # Событие шлюза об этом сообщении могло прийти раньше ответа шлюза: копию убираем.
+        echo = Message.objects.filter(dialog=dialog, remote_id=remote_id).exclude(pk=message.pk)
+        status = Message.Status.SENT
+        for copy in echo:
+            if copy.status in (Message.Status.DELIVERED, Message.Status.READ):
+                status = copy.status
+        echo.delete()
+        Message.objects.filter(pk=message.pk).update(
+            remote_id=remote_id, status=status, sent_at=sent_at, fail_code=""
+        )
+        Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
+        Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
 
 
 def media_file(user, message_id: int) -> tuple[Path, Message]:

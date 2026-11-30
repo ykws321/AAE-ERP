@@ -15,14 +15,15 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 # Модели лежат в образе: служба в работе не ходит в интернет.
-# Наборы моделей и их закреплённые версии: catalog.py.
+# Наборы моделей и их закреплённые версии: models.json. Слой с моделями (2,4 ГБ для duo)
+# Docker берёт из кэша, пока не изменились models.json и fetch_models.py.
 ARG WHISPER_MODEL=duo
 ENV WHISPER_MODEL=${WHISPER_MODEL}
-COPY catalog.py fetch_models.py ./
+COPY models.json fetch_models.py ./
 RUN python fetch_models.py && rm -rf /models/*/.cache /models/hf
 ENV HF_HUB_OFFLINE=1
 
-COPY server.py selfcheck.py ./
+COPY catalog.py server.py selfcheck.py ./
 RUN python selfcheck.py
 
 RUN useradd --system --no-create-home app && chmod -R a+rX /models

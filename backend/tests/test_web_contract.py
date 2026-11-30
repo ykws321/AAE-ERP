@@ -32,6 +32,10 @@ def error_codes_of_the_server() -> set[str]:
         codes |= set(re.findall(r'ApiProblem\(\d+, "(\w+)"\)', text))
         # Код ошибки файла идёт в ответ через ApiProblem(422, problem.code).
         codes |= set(re.findall(r'TableError\("(\w+)"\)', text))
+        # Код ошибки фонового задания виден в консоли и в ленте сообщений.
+        codes |= set(re.findall(r'jobs\.(?:Failed|Retry)\("(\w+)"\)', text))
+        codes |= set(re.findall(r'_fail_message\([\w.]+, "(\w+)"', text))
+        codes |= set(re.findall(r'_close\(job, State\.FAILED, "(\w+)"\)', text))
     return codes
 
 
@@ -46,6 +50,7 @@ def test_every_role_has_a_label():
 def test_every_error_code_has_a_text():
     codes = error_codes_of_the_server()
     assert {"invalid_credentials", "forbidden", "unauthorized", "xls_not_supported"} <= codes
+    assert {"no_file", "gateway_refused", "send_unsure", "stale", "unknown_kind"} <= codes
     assert codes <= keys_of("errors")
 
 

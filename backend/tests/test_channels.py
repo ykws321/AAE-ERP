@@ -5,6 +5,7 @@ import io
 import json
 import re
 import urllib.error
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,7 @@ class FakeGateway:
     def __init__(self):
         self.state_now = "qr"
         self.sent = []
+        self.typing = []  # «печатает…» перед каждым сообщением, миллисекунды
         self.downloads = []
         self.fail = set()
         self.media = (b"file-bytes", "image/jpeg", "")
@@ -65,6 +67,13 @@ class FakeGateway:
     def _check(self, name, status=0):
         if name in self.fail:
             raise gateway.GatewayError(name, status)
+
+    def _check_send(self):
+        """Отказы отправки: шлюз отклонил запрос, шлюз не работает, шлюз не ответил."""
+        self._check("send", 400)
+        self._check("send_down")
+        if "send_unsure" in self.fail:
+            raise gateway.GatewayError("timeout", unsure=True)
 
     def start(self, code):
         self._check("start")
@@ -85,14 +94,16 @@ class FakeGateway:
     def logout(self, code):
         self._check("logout")
 
-    def send_text(self, code, chat_id, text):
-        self._check("send")
+    def send_text(self, code, chat_id, text, *, typing_ms=0):
+        self._check_send()
         self.sent.append((code, chat_id, text))
+        self.typing.append(typing_ms)
         return self.next_id
 
-    def send_media(self, code, chat_id, *, kind, mime, name, data, caption=""):
-        self._check("send")
+    def send_media(self, code, chat_id, *, kind, mime, name, data, caption="", typing_ms=0):
+        self._check_send()
         self.sent.append((code, chat_id, kind, mime, name, data, caption))
+        self.typing.append(typing_ms)
         return self.next_id
 
     def download(self, code, raw, *, voice=False):
@@ -653,7 +664,15 @@ def test_file_shared_by_two_dialogs_survives(client, staff, gw, settings):
     assert (Path(settings.MEDIA_ROOT) / second.media_path).exists()
 
 
-def test_reply_from_the_system_needs_send_mode(client, staff, gw):
+def later(seconds=3600):
+    """Время, к которому очередь номера точно свободна. Номер «отдохнул» от прошлой отправки."""
+    Channel.objects.exclude(last_sent_at=None).update(
+        last_sent_at=timezone.now() - timedelta(hours=1)
+    )
+    return timezone.now() + timedelta(seconds=seconds)
+
+
+def test_reply_from_the_system_needs_send_mode(client, staff, gw, monkeypatch):
     channel = make_channel(staff, owner="m1")
     hook(client, upsert(channel.code, "IN-1"))
     dialog = Dialog.objects.get()
@@ -676,20 +695,30 @@ def test_reply_from_the_system_needs_send_mode(client, staff, gw):
     Channel.objects.update(state="working")
     refused("text_required", 422, "   ")
     refused("too_long", 422, "х" * 4001)
-    gw.fail = {"send"}
-    refused("gateway_down", 502)
-    assert gw.sent == [] and Message.objects.count() == 1
+    assert Message.objects.count() == 1 and Job.objects.count() == 0
 
-    gw.fail = set()
     assert can_send() is True
     data = post_json(client, url, {"text": "  Добрый день  "}).json()
-    assert gw.sent == [(channel.code, JID, "Добрый день")]
-    assert (data["direction"], data["origin"], data["status"]) == ("out", "system", "sent")
+    # Сообщение стоит в очереди номера: шлюз его ещё не получил.
+    assert gw.sent == [] and data["status"] == "queued" and data["due_at"] is not None
+    assert (data["direction"], data["origin"], data["fail"]) == ("out", "system", "")
     assert data["author"] == "Тимур" and data["text"] == "Добрый день"
     dialog.refresh_from_db()
     assert dialog.last_text == "Добрый день" and dialog.unread == 0
     log = AuditLog.objects.get(action="chat.message_sent")
     assert log.data == {"message": data["id"]} and log.actor == staff["m1"]
+    job = Job.objects.get()
+    assert (job.kind, job.lane, job.key) == ("channels.send", channel.code, f"send:{data['id']}")
+    assert job.payload == {"message": data["id"]}  # текст сообщения в задание не идёт
+
+    assert jobs.work_once() is True
+    assert gw.sent == [(channel.code, JID, "Добрый день")]
+    first = Message.objects.get(pk=data["id"])
+    assert (first.status, first.remote_id, first.fail_code) == ("sent", "OUT-1", "")
+    item = client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()["items"][-1]
+    assert (item["id"], item["status"], item["due_at"]) == (first.pk, "sent", None)
+    assert Channel.objects.get().last_sent_at == first.sent_at
+    assert gw.typing == [2200]  # «Добрый день»: 11 знаков, 5 знаков в секунду
 
     # Шлюз присылает событие об этом же сообщении: копии нет.
     echo = upsert(channel.code, "OUT-1", from_me=True)
@@ -697,10 +726,23 @@ def test_reply_from_the_system_needs_send_mode(client, staff, gw):
     assert hook(client, echo).json() == {"done": ["duplicate"]}
     # Событие шлюза пришло раньше ответа шлюза: сообщение остаётся сообщением из системы.
     gw.next_id = "OUT-2"
-    hook(client, upsert(channel.code, "OUT-2", from_me=True))
-    post_json(client, url, {"text": "Прайс отправлю"})
-    second = Message.objects.get(remote_id="OUT-2")
-    assert second.origin == "system" and second.author == staff["m1"]
+    second = post_json(client, url, {"text": "Прайс отправлю"}).json()
+
+    def early_echo(code, chat_id, text, *, typing_ms=0):
+        hook(client, upsert(channel.code, "OUT-2", from_me=True))
+        seen = {"keyId": "OUT-2", "remoteJid": JID, "fromMe": True, "status": "READ"}
+        hook(client, {"event": "messages.update", "instance": channel.code, "data": seen})
+        return "OUT-2"
+
+    monkeypatch.setattr(gateway, "send_text", early_echo)
+    assert jobs.work_once(later()) is True
+    row = Message.objects.get(remote_id="OUT-2")
+    assert (row.pk, row.origin, row.author, row.status) == (
+        second["id"],
+        "system",
+        staff["m1"],
+        "read",
+    )
     assert Message.objects.filter(direction="out").count() == 2
 
     login(client, staff["m2"])
@@ -708,6 +750,290 @@ def test_reply_from_the_system_needs_send_mode(client, staff, gw):
     login(client, staff["m1"])
     post_json(client, f"{CHAT}/dialogs/{dialog.pk}/personal", {"personal": True})
     refused("personal_dialog")
+
+
+def open_dialog(client, staff, **tempo):
+    """Номер в режиме отправки и диалог с собеседником."""
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    Channel.objects.update(mode="send", state="working", **tempo)
+    dialog = Dialog.objects.get()
+    login(client, staff["m1"])
+    return channel, dialog, f"{CHAT}/dialogs/{dialog.pk}/send"
+
+
+def test_queue_keeps_the_gap_and_shows_typing(client, staff, gw):
+    channel, dialog, url = open_dialog(client, staff)
+    before = timezone.now()
+    first = post_json(client, url, {"text": "Добрый день"}).json()  # 11 знаков: набор 2,2 с
+    second = post_json(client, url, {"text": "х" * 200}).json()  # набор не дольше 25 с
+    third = post_json(client, url, {"text": "Спасибо"}).json()  # 7 знаков: набор 1,4 с
+    due = [Job.objects.get(key=f"send:{row['id']}").run_at for row in (first, second, third)]
+    assert before <= due[0] <= timezone.now()  # очередь пуста: сообщение идёт сразу
+    # Следующее сообщение ждёт набор прошлого и интервал очереди: 15 секунд.
+    assert due[1] - due[0] == timedelta(seconds=2.2 + 15)
+    assert due[2] - due[1] == timedelta(seconds=25 + 15)
+    assert Channel.objects.get().next_send_at == due[2] + timedelta(seconds=1.4 + 15)
+    items = client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()["items"]
+    assert [(row["status"], row["due_at"] is not None) for row in items[1:]] == [
+        ("queued", True)
+    ] * 3
+
+    # Сообщение уже отправляется: времени «не раньше» у него нет.
+    Message.objects.filter(pk=first["id"]).update(status="pending")
+    assert set(service.due_times(list(Message.objects.all()))) == {second["id"], third["id"]}
+    Message.objects.filter(pk=first["id"]).update(status="queued")
+    assert jobs.work_once() is True and gw.sent == [(channel.code, JID, "Добрый день")]
+    assert jobs.work_once() is False  # время 2-го сообщения не пришло
+    # Служба заданий стояла: все задания готовы сразу. Интервал от прошлой отправки держим.
+    assert jobs.work_once(later()) is True
+    Channel.objects.update(last_sent_at=timezone.now())
+    assert jobs.work_once(timezone.now() + timedelta(hours=1)) is True
+    job = Job.objects.get(key=f"send:{third['id']}")
+    wait = (job.run_at - timezone.now()).total_seconds()
+    assert (job.state, job.attempts, job.waits) == ("queued", 0, 1) and 13 < wait <= 15
+    assert len(gw.sent) == 2 and Message.objects.get(pk=third["id"]).status == "queued"
+    assert jobs.work_once(later()) is True
+    assert [row[2] for row in gw.sent] == ["Добрый день", "х" * 200, "Спасибо"]  # порядок строгий
+    assert gw.typing == [2200, 25000, 1400]
+
+    # Настройки номера: «печатает…» выключено; своя скорость набора; файл без подписи.
+    Channel.objects.update(typing_on=False, next_send_at=None)
+    post_json(client, url, {"text": "Без набора"})
+    jobs.work_once(later())
+    Channel.objects.update(typing_on=True, typing_cps=10, typing_max=3, next_send_at=None)
+    post_json(client, url, {"text": "х" * 20})  # 20 знаков по 10 в секунду
+    jobs.work_once(later())
+    post_json(client, url, {"text": "х" * 100})  # граница 3 секунды
+    jobs.work_once(later())
+    upload = SimpleUploadedFile("Прайс.pdf", b"%PDF", content_type="application/pdf")
+    client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload})
+    jobs.work_once(later())
+    assert gw.typing[3:] == [0, 2000, 3000, 0]
+
+
+def test_send_job_outcomes(client, staff, gw, settings):
+    channel, dialog, url = open_dialog(client, staff)
+
+    def queued(text="Добрый день"):
+        later()
+        Channel.objects.update(next_send_at=None)
+        return post_json(client, url, {"text": text}).json()["id"]
+
+    def state(pk):
+        row = Message.objects.get(pk=pk)
+        job = Job.objects.filter(key=f"send:{pk}").order_by("-pk").first()
+        return row.status, row.fail_code, job.state, job.attempts
+
+    # Шлюз отклонил запрос (нет WhatsApp у номера): повтор не поможет.
+    gw.fail = {"send"}
+    pk = queued()
+    jobs.work_once()
+    assert state(pk) == ("failed", "gateway_refused", "failed", 1)
+
+    # Шлюз не работает: сообщение ждёт в очереди, задание повторяется с паузой, потом ошибка.
+    gw.fail = {"send_down"}
+    pk = queued()
+    jobs.work_once()
+    assert state(pk) == ("queued", "", "queued", 1)
+    for _ in range(2):
+        jobs.work_once(timezone.now() + timedelta(hours=1))
+    assert state(pk) == ("failed", "gateway_down", "failed", 3)
+
+    # Шлюз не ответил: сообщение могло уйти. Система не шлёт его второй раз.
+    gw.fail = {"send_unsure"}
+    pk = queued()
+    jobs.work_once()
+    assert state(pk) == ("unsure", "send_unsure", "done", 1)
+    assert jobs.work_once(timezone.now() + timedelta(hours=1)) is False
+    gw.fail = set()
+
+    # Номер отключился: сообщение ждёт. Через 10 минут — ошибка.
+    pk = queued()
+    Channel.objects.update(state="stopped")
+    before = timezone.now()
+    jobs.work_once()
+    job = Job.objects.get(key=f"send:{pk}")
+    pause = (job.run_at - before).total_seconds()
+    assert state(pk) == ("queued", "", "queued", 0) and 30 <= pause <= 32
+    Message.objects.filter(pk=pk).update(sent_at=timezone.now() - timedelta(minutes=9, seconds=57))
+    jobs.work_once(timezone.now() + timedelta(hours=1))
+    assert state(pk) == ("queued", "", "queued", 0)  # 10 минут ещё не прошли
+    Message.objects.filter(pk=pk).update(sent_at=timezone.now() - timedelta(minutes=10, seconds=1))
+    jobs.work_once(timezone.now() + timedelta(hours=1))
+    assert state(pk) == ("failed", "channel_offline", "failed", 1)
+    items = client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()["items"]
+    shown = {row["id"]: (row["status"], row["fail"]) for row in items}
+    assert shown[pk] == ("failed", "channel_offline")  # лента называет причину
+    Channel.objects.update(state="working")
+
+    # Номер перевели в режим «только чтение», пока сообщение стояло в очереди.
+    pk = queued()
+    Channel.objects.update(mode="mirror")
+    jobs.work_once()
+    assert state(pk) == ("failed", "mirror_mode", "failed", 1)
+    Channel.objects.update(mode="send")
+
+    # Файл сообщения пропал с диска.
+    upload = SimpleUploadedFile("Прайс.pdf", b"%PDF", content_type="application/pdf")
+    later()
+    Channel.objects.update(next_send_at=None)
+    pk = client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload}).json()["id"]
+    (Path(settings.MEDIA_ROOT) / Message.objects.get(pk=pk).media_path).unlink()
+    jobs.work_once()
+    assert state(pk) == ("failed", "no_file", "failed", 1)
+
+    # Служба заданий упала посреди отправки: сообщение могло уйти.
+    sent = len(gw.sent)
+    pk = queued()
+    Message.objects.filter(pk=pk).update(status="pending")
+    jobs.work_once()
+    assert state(pk) == ("unsure", "send_unsure", "done", 1) and len(gw.sent) == sent
+    pk = queued()
+    job = Job.objects.get(key=f"send:{pk}")
+    Message.objects.filter(pk=pk).update(status="pending")
+    Job.objects.filter(pk=job.pk).update(
+        state="running", attempts=3, started_at=timezone.now() - timedelta(minutes=11)
+    )
+    assert jobs.recover() == 1
+    assert state(pk) == ("unsure", "stale", "failed", 3)
+    # Задание закрыто с ошибкой до отправки: сообщение точно не ушло.
+    pk = queued()
+    job = Job.objects.get(key=f"send:{pk}")
+    Job.objects.filter(pk=job.pk).update(
+        state="running", attempts=3, started_at=timezone.now() - timedelta(minutes=11)
+    )
+    jobs.recover()
+    assert state(pk) == ("failed", "stale", "failed", 3) and len(gw.sent) == sent
+
+    # Отправка прошла, служба упала до отметки задания: сообщение остаётся отправленным.
+    pk = queued()
+    job = Job.objects.get(key=f"send:{pk}")
+    Message.objects.filter(pk=pk).update(status="sent")
+    Job.objects.filter(pk=job.pk).update(
+        state="running", attempts=3, started_at=timezone.now() - timedelta(minutes=11)
+    )
+    jobs.recover()
+    assert state(pk) == ("sent", "", "failed", 3)
+
+    # Задание пришло к сообщению, которое уже ушло: работы нет, ошибки в очереди нет.
+    pk = queued()
+    Message.objects.filter(pk=pk).update(status="sent")
+    Channel.objects.update(mode="mirror")
+    jobs.work_once()
+    assert state(pk) == ("sent", "", "done", 1) and len(gw.sent) == sent
+    Channel.objects.update(mode="send")
+
+    # Отмена пришла до запуска задания: шлюз ничего не получил.
+    pk = queued()
+    Message.objects.filter(pk=pk).delete()
+    assert jobs.work_once() is True and len(gw.sent) == sent
+    # Отмена пришла в ту секунду, когда задание читало файл: шлюз ничего не получил.
+    upload = SimpleUploadedFile("Фото.jpg", b"jpeg", content_type="image/jpeg")
+    later()
+    Channel.objects.update(next_send_at=None)
+    pk = client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload}).json()["id"]
+    real = Path.read_bytes
+
+    def cancelled_meanwhile(path):
+        Message.objects.filter(pk=pk).update(status="failed")  # сотрудник убрал сообщение
+        return real(path)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "read_bytes", cancelled_meanwhile)
+        assert jobs.work_once() is True
+    assert len(gw.sent) == sent and Message.objects.get(pk=pk).status == "failed"
+
+
+def test_employee_cancels_and_repeats_a_message(client, staff, gw, settings):
+    channel, dialog, url = open_dialog(client, staff)
+
+    def act(pk, what):
+        return post_json(client, f"{CHAT}/messages/{pk}/{what}")
+
+    first = post_json(client, url, {"text": "Добрый день"}).json()["id"]
+    upload = SimpleUploadedFile("Прайс.pdf", b"%PDF-1", content_type="application/pdf")
+    second = client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload}).json()["id"]
+    path = Path(settings.MEDIA_ROOT) / Message.objects.get(pk=second).media_path
+    login(client, staff["m2"])
+    assert act(first, "cancel").status_code == 404  # чужой номер
+    login(client, staff["m1"])
+    incoming = Message.objects.get(remote_id="IN-1")
+    assert act(incoming.pk, "cancel").status_code == 404  # сообщение собеседника
+    assert act(first, "retry").json() == {"error": "message_not_waiting"}  # оно в очереди
+
+    assert act(second, "cancel").json() == {"done": True}
+    assert not Message.objects.filter(pk=second).exists() and not path.exists()
+    assert Job.objects.get(key=f"send:{second}").state == "cancelled"
+    log = AuditLog.objects.get(action="chat.message_cancelled")
+    assert log.data == {"message": second, "status": "queued"} and log.actor == staff["m1"]
+    assert act(second, "cancel").status_code == 404
+
+    jobs.work_once()
+    assert gw.sent == [(channel.code, JID, "Добрый день")]
+    answer = act(first, "cancel")  # сообщение ушло: убрать его нельзя
+    assert (answer.status_code, answer.json()) == (409, {"error": "message_not_waiting"})
+    assert act(first, "retry").status_code == 409
+    assert jobs.work_once(later()) is False  # отменённое сообщение шлюз не получил
+
+    # Сообщение с ошибкой: повтор ставит его в очередь снова.
+    gw.fail = {"send"}
+    failed = post_json(client, url, {"text": "Прайс"}).json()["id"]
+    jobs.work_once(later())
+    assert Message.objects.get(pk=failed).status == "failed"
+    Channel.objects.update(mode="mirror")
+    assert act(failed, "retry").json() == {"error": "mirror_mode"}
+    Channel.objects.update(mode="send", next_send_at=None)
+    gw.fail = set()
+    gw.next_id = "OUT-9"
+    again = act(failed, "retry")
+    assert again.status_code == 200 and again.json()["status"] == "queued"
+    assert (again.json()["fail"], again.json()["due_at"] is not None) == ("", True)
+    log = AuditLog.objects.get(action="chat.message_retried")
+    assert log.data == {"message": failed, "status": "failed"}
+    jobs.work_once(later())
+    row = Message.objects.get(pk=failed)
+    assert (row.status, row.remote_id, gw.sent[-1][2]) == ("sent", "OUT-9", "Прайс")
+
+    # Сообщение без подтверждения: сотрудник убирает его или повторяет.
+    gw.fail = {"send_unsure"}
+    unsure = post_json(client, url, {"text": "Жду ответ"}).json()["id"]
+    jobs.work_once(later())
+    assert Message.objects.get(pk=unsure).status == "unsure"
+    assert act(unsure, "cancel").json() == {"done": True}
+    assert AuditLog.objects.filter(action="chat.message_cancelled").first().data == {
+        "message": unsure, "status": "unsure",
+    }  # fmt: skip
+
+
+def test_head_sets_the_tempo_of_a_number(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    url = f"{CHAT}/channels/{channel.pk}"
+    login(client, staff["head"])
+    row = client.get(f"{CHAT}/channels").json()["items"][0]
+    tempo = {name: row[name] for name in ("gap_seconds", "typing_on", "typing_cps", "typing_max")}
+    assert tempo == {"gap_seconds": 15, "typing_on": True, "typing_cps": 5, "typing_max": 25}
+    wanted = {"gap_seconds": 30, "typing_on": False, "typing_cps": 8, "typing_max": 10}
+    answer = post_json(client, url, wanted)
+    assert answer.status_code == 200 and {name: answer.json()[name] for name in wanted} == wanted
+    assert AuditLog.objects.get(action="chat.channel_changed").data == wanted
+    post_json(client, url, wanted)  # повтор ничего не меняет
+    assert AuditLog.objects.filter(action="chat.channel_changed").count() == 1
+    bounds = (
+        ("gap_seconds", 4), ("gap_seconds", 601), ("typing_cps", 1), ("typing_cps", 21),
+        ("typing_max", -1), ("typing_max", 26),
+    )  # fmt: skip
+    for name, value in bounds:
+        answer = post_json(client, url, {name: value})
+        assert (answer.status_code, answer.json()) == (422, {"error": "bad_tempo"}), (name, value)
+    for name, value in (("gap_seconds", 5), ("gap_seconds", 600), ("typing_max", 0)):
+        assert post_json(client, url, {name: value}).status_code == 200, (name, value)
+    assert (
+        post_json(client, url, {"gap_seconds": None}).status_code == 200
+    )  # пустое поле: без правки
+    assert Channel.objects.get().gap_seconds == 600
+    login(client, staff["m1"])
+    assert post_json(client, url, {"gap_seconds": 20}).status_code == 403
 
 
 def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monkeypatch):
@@ -727,18 +1053,21 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     Channel.objects.update(mode="send")
     assert post("Прайс.pdf").json() == {"error": "channel_offline"}
     Channel.objects.update(state="working")
-    assert gw.sent == []
+    assert gw.sent == [] and Job.objects.count() == 0
 
     answer = post("Прайс 2026.pdf", caption="  Прайс на декабрь ")
     assert answer.status_code == 200
     data = answer.json()
     assert (data["kind"], data["text"], data["origin"]) == ("file", "Прайс на декабрь", "system")
     assert data["author"] == "Тимур" and data["media"]["name"] == "Прайс 2026.pdf"
+    assert data["status"] == "queued" and gw.sent == []
+    file = client.get(data["media"]["url"])  # файл виден в ленте до отправки
+    assert b"".join(file.streaming_content) == body and "attachment" in file["Content-Disposition"]
+    assert jobs.work_once() is True
     assert gw.sent == [
         (channel.code, JID, "file", "application/pdf", "Прайс 2026.pdf", body, "Прайс на декабрь")
     ]
-    file = client.get(data["media"]["url"])
-    assert b"".join(file.streaming_content) == body and "attachment" in file["Content-Disposition"]
+    assert Message.objects.get(pk=data["id"]).status == "sent"
     dialog.refresh_from_db()
     assert dialog.last_text == "Прайс на декабрь" and dialog.unread == 0
     log = AuditLog.objects.get(action="chat.file_sent")
@@ -748,6 +1077,7 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     gw.next_id = "OUT-2"
     photo = post("Фото.JPG", b"jpeg-bytes", kind="text/html").json()
     assert photo["kind"] == "image" and photo["media"]["mime"] == "image/jpeg"
+    jobs.work_once(later())
     assert gw.sent[-1][2:4] == ("image", "image/jpeg")
     gw.next_id = "OUT-3"
     assert post("Запись.m4a", b"audio", kind="audio/mp4").json()["kind"] == "audio"
@@ -764,23 +1094,15 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     monkeypatch.setattr(service, "MAX_UPLOAD", 10)
     refused(post("Большой.pdf", b"x" * 11), "file_too_big")
     monkeypatch.setattr(service, "MAX_UPLOAD", limit)
-    sent = len(gw.sent)
-    gw.fail = {"send"}
-    refused(post("Прайс.pdf"), "gateway_down", 502)
-    assert Message.objects.count() == count and len(gw.sent) == sent
-    gw.fail = set()
-    gw.next_id = "OUT-4"
-    assert post("Прайс.pdf").status_code == 200  # поддельный шлюз на месте: отказ выше был его
+    assert Message.objects.count() == count
     # Имя файла с папками: система берёт только имя.
-    gw.next_id = "OUT-5"
     odd = service.send_file(staff["m1"], dialog.pk, name="../../etc/Прайс.pdf", data=body)
-    assert odd.media_name == "Прайс.pdf" and gw.sent[-1][4] == "Прайс.pdf"
+    assert odd.media_name == "Прайс.pdf"
     monkeypatch.setattr(service, "MAX_UPLOAD", 10)
     with pytest.raises(ApiProblem) as problem:
         service.send_file(staff["m1"], dialog.pk, name="Большой.pdf", data=b"x" * 11)
     assert problem.value.code == "file_too_big"
     monkeypatch.setattr(service, "MAX_UPLOAD", limit)
-    gw.fail = set()
     Dialog.objects.update(is_personal=True)
     refused(post("Прайс.pdf"), "personal_dialog", 409)
     login(client, staff["m2"])
@@ -1395,6 +1717,51 @@ def test_gateway_requests(monkeypatch, settings):
     with pytest.raises(gateway.GatewayError):
         gateway.state("wa1")
     assert len(http.requests) == before
+
+
+def test_gateway_says_if_a_message_could_go(monkeypatch, settings):
+    """Шлюз не подтвердил отправку. unsure: запрос мог дойти — повтор дал бы 2 сообщения."""
+    import socket
+
+    settings.GATEWAY_URL, settings.GATEWAY_KEY = "http://gateway.test", "api-key-for-tests"
+    http = FakeHttp({})
+    monkeypatch.setattr(gateway.urllib.request, "urlopen", http)
+    path = "/message/sendText/wa1"
+    cases = (
+        (400, False),  # шлюз отклонил запрос: у номера нет WhatsApp
+        (401, False),
+        (403, False),
+        (404, False),
+        (422, False),
+        (500, True),  # шлюз упал после приёма запроса
+        (502, True),
+        (urllib.error.URLError(ConnectionRefusedError()), False),  # шлюз не работает
+        (urllib.error.URLError(socket.gaierror()), False),  # контейнера шлюза нет
+        (urllib.error.URLError(TimeoutError()), True),
+        (urllib.error.URLError("no route"), True),
+        (TimeoutError(), True),  # шлюз принял запрос и не ответил
+        (ConnectionResetError(), True),
+        ({"key": {}}, True),  # ответ без номера сообщения
+        ({}, True),
+    )
+    for answer, unsure in cases:
+        http.answers[path] = answer
+        with pytest.raises(gateway.GatewayError) as problem:
+            gateway.send_text("wa1", JID, "Привет")
+        assert problem.value.unsure is unsure, answer
+
+    # «печатает…»: шлюз держит запрос всё время набора. Граница ожидания растёт на это время.
+    http.answers[path] = {"key": {"id": "OUT-1"}}
+    assert gateway.send_text("wa1", JID, "Привет", typing_ms=2200) == "OUT-1"
+    assert http.requests[-1][2] == {"number": JID, "text": "Привет", "delay": 2200}
+    assert http.timeout == gateway.TIMEOUT + 2.2
+    gateway.send_text("wa1", JID, "Привет")
+    assert http.requests[-1][2] == {"number": JID, "text": "Привет"}  # без набора поля delay нет
+    assert http.timeout == gateway.TIMEOUT
+    http.answers["/message/sendMedia/wa1"] = {"key": {"id": "OUT-2"}}
+    gateway.send_media("wa1", JID, kind="image", mime="image/png", name="a.png", data=b"x",
+                       caption="Фото", typing_ms=800)  # fmt: skip
+    assert http.requests[-1][2]["delay"] == 800 and http.timeout == gateway.TIMEOUT + 0.8
 
 
 def URLError():

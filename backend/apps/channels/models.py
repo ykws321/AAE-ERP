@@ -52,6 +52,16 @@ class Channel(models.Model):
     state = models.CharField(max_length=10, choices=State.choices, default=State.NEW)
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.MIRROR)
     state_at = models.DateTimeField(null=True, blank=True)
+    # Темп номера (вкладка «Подключение WhatsApp», таблица «Темп номера»).
+    # Интервал между 2 сообщениями из системы. Интервал короче 5 секунд — признак автоматики.
+    gap_seconds = models.PositiveSmallIntegerField("интервал очереди, секунд", default=15)
+    # Перед отправкой собеседник видит «печатает…». Время зависит от длины текста.
+    typing_on = models.BooleanField("показывать «печатает…»", default=True)
+    typing_cps = models.PositiveSmallIntegerField("скорость набора, знаков в секунду", default=5)
+    typing_max = models.PositiveSmallIntegerField("набор не дольше, секунд", default=25)
+    # Очередь номера: когда уйдёт следующее сообщение и когда ушло последнее.
+    next_send_at = models.DateTimeField(null=True, blank=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -145,11 +155,15 @@ class Message(models.Model):
 
     class Status(models.TextChoices):
         RECEIVED = "received", "получено"
+        # Сообщение из системы ждёт своей очереди: номер держит паузу между сообщениями.
+        QUEUED = "queued", "в очереди"
         PENDING = "pending", "отправляется"
         SENT = "sent", "отправлено"
         DELIVERED = "delivered", "доставлено"
         READ = "read", "прочитано"
         FAILED = "failed", "ошибка"
+        # Шлюз не ответил: сообщение могло уйти. Система не шлёт его второй раз сама.
+        UNSURE = "unsure", "не подтверждено"
 
     dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="messages")
     remote_id = models.CharField("номер сообщения в канале", max_length=160)
@@ -158,6 +172,8 @@ class Message(models.Model):
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.TEXT)
     text = models.TextField(blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
+    # Причина состояния «ошибка»: код для экрана.
+    fail_code = models.CharField(max_length=40, blank=True)
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

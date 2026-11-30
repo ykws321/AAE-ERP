@@ -128,6 +128,13 @@ def alive_keys(keys: list[str]) -> set[str]:
     return set(Job.objects.filter(key__in=keys, state__in=LIVE).values_list("key", flat=True))
 
 
+def alive_jobs(keys: list[str]) -> list[Job]:
+    """Живые задания с ключами из списка."""
+    if not keys:
+        return []
+    return list(Job.objects.filter(key__in=keys, state__in=LIVE))
+
+
 def take(now: datetime | None = None) -> Job | None:
     """Берёт готовое задание и отмечает его «идёт». Полоса отдаёт самое старое, по 1 за раз."""
     now = now or timezone.now()
