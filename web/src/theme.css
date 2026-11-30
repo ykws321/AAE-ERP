@@ -24,6 +24,8 @@
   --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 95%), rgb(255 255 255 / 30%) 42%, rgb(255 255 255 / 60%));
   --glass-blur: blur(26px) saturate(170%);
   --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 24px 60px -30px rgb(26 29 33 / 38%);
+  --surface: #ffffff;
+  --surface-shadow: 0 1px 2px rgb(26 29 33 / 6%), 0 12px 32px -20px rgb(26 29 33 / 25%);
   --field-bg: rgb(255 255 255 / 70%);
   --pill-shadow: 0 1px 0 rgb(255 255 255 / 60%) inset, 0 8px 20px -12px rgb(26 29 33 / 45%);
 
@@ -64,6 +66,8 @@
     --glass-bg-strong: rgb(32 36 40 / 80%);
     --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 28%), rgb(255 255 255 / 5%) 42%, rgb(255 255 255 / 14%));
     --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 24px 60px -30px rgb(0 0 0 / 70%);
+    --surface: #17191c;
+    --surface-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -20px rgb(0 0 0 / 80%);
     --field-bg: rgb(255 255 255 / 7%);
     --pill-shadow: 0 1px 0 rgb(255 255 255 / 10%) inset, 0 8px 20px -12px rgb(0 0 0 / 80%);
   }
@@ -92,6 +96,12 @@ body,
 #root {
   min-height: 100%;
   margin: 0;
+}
+
+/* Страница не прокручивается вбок. */
+html,
+body {
+  overflow-x: clip;
 }
 
 body {
@@ -123,7 +133,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* Стеклянная панель: общий материал для всех плавающих окон. */
+/* Стекло: только плавающие элементы — навигация, окно поверх экрана, уведомление, вход. */
 .glass {
   background:
     linear-gradient(var(--glass-bg), var(--glass-bg)) padding-box,
@@ -133,6 +143,14 @@ button {
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
+}
+
+/* Плотная поверхность: рабочая область с данными. Здесь стекла нет. */
+.surface {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  box-shadow: var(--surface-shadow);
 }
 
 /* Фон: 3 мягких световых пятна медленно плывут за стеклом. */

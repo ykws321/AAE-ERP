@@ -19,6 +19,12 @@
 | Скилл | Для чего | Статус на 2026-11-30 |
 |---|---|---|
 | `getsentry/skills@django-access-review` | проверка прав доступа к объектам (IDOR) | прочитан; метод записан в `governance/standards/security.md`; брать перед срезами 4, 5 и 9 |
+| `nutlope/hallmark@hallmark` | качество экрана: «пол», проверка `sloplint` | прочитан; правила перенесены в `governance/standards/design.md`; скрипт не запускался |
+| `leonxlnx/taste-skill@design-taste-frontend` | вкус в дизайне сайтов | прочитан; для сайтов; взяты правила движения и запреты |
+| `podo/design-agent-skills@awesome-design-skills` | каталог стилей (стекло, бенто и другие) | описание прочитано; не установлен |
+| `microsoft/playwright-cli@playwright-cli` | проверка экрана в браузере | описание прочитано; в проекте проверка идёт через Playwright |
+| `usestrix/strix@penetration-testing-with-strix` | проверка защиты атакой | описание прочитано; нужен Docker и ключ модели; не запускался: задача T13 |
+| `panniantong/agent-reach@agent-reach` | чтение соцсетей и сайтов | описание прочитано; для CRM не нужен; не установлен |
 | `getsentry/skills@django-perf-review` | скорость запросов Django | кандидат; текст не прочитан |
 | `supabase/agent-skills@supabase-postgres-best-practices` | правила PostgreSQL | кандидат; текст не прочитан |
 | `affaan-m/ecc@django-security` | защита Django | кандидат; автор неизвестен; текст не прочитан |

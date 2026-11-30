@@ -49,6 +49,7 @@ TEXT_SUFFIXES = {
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 RAW_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+BAD_TRANSITION = re.compile(r"transition[^;]*\b(all|width|height|top|left)\b")
 
 
 def walk(root: Path):
@@ -168,6 +169,8 @@ def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
         if in_web and path.suffix == ".css" and path.name != "theme.css":
             if RAW_COLOR.search(BLOCK_COMMENT.sub("", text)):
                 problems.append(f"{relative}: цвет задан числом; место цвета — токен в theme.css")
+        if in_web and path.suffix == ".css" and BAD_TRANSITION.search(BLOCK_COMMENT.sub("", text)):
+            problems.append(f"{relative}: переход меняет all, width, height, top или left; используй transform и opacity")
 
 
 def check(root: Path) -> tuple[list[str], int]:

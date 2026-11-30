@@ -219,7 +219,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {exit}
         </div>
       </aside>
-      <main className="page glass" key={section}>
+      <main className="page surface" key={section}>
         {error && (
           <p className="error" role="alert">
             {error}

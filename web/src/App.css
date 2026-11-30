@@ -76,11 +76,9 @@
   background: var(--field-bg);
   border: 1px solid var(--line);
   border-radius: var(--r-m);
-  transition:
-    border-color var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
 }
 
+/* Фокус появляется сразу, без перехода. */
 .login input:focus-visible {
   border-color: var(--accent);
   outline: none;
@@ -120,8 +118,10 @@
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   gap: var(--gap);
+  max-width: 1760px;
   min-height: 100dvh;
   padding: var(--gap);
+  margin-inline: auto;
 }
 
 .rail {
@@ -193,10 +193,7 @@
   border-radius: var(--r-m);
   box-shadow: var(--pill-shadow);
   transform: translate(var(--pill-x, 0), var(--pill-y, 0));
-  transition:
-    transform var(--slow) var(--ease),
-    width var(--slow) var(--ease),
-    height var(--slow) var(--ease);
+  transition: transform var(--slow) var(--ease);
 }
 
 .who {
@@ -274,6 +271,7 @@
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;
+  overflow-wrap: break-word;
 }
 
 .page p {

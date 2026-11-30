@@ -204,6 +204,16 @@ class CheckOrderTest(unittest.TestCase):
                 self.write("web/src/App.css", f".a {{ color: {value}; }}\n")
                 self.assert_problem("web/src/App.css: цвет задан числом")
 
+    def test_bad_transition(self):
+        for value in ("all 200ms", "width 200ms ease", "opacity 1s,\n    height 1s"):
+            with self.subTest(value=value):
+                self.write("web/src/App.css", f".a {{ transition: {value}; }}\n")
+                self.assert_problem("web/src/App.css: переход меняет")
+
+    def test_good_transition_is_allowed(self):
+        self.write("web/src/App.css", ".a { width: 10px; transition: transform 1s, opacity 1s; }\n.b { height: 2px; }\n")
+        self.assertEqual(self.problems(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
