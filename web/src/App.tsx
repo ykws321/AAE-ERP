@@ -19,8 +19,11 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, login, logout } from "./api";
 import type { Me } from "./api";
+import Clients from "./sections/Clients";
+import Products from "./sections/Products";
 import { errorText, t } from "./strings";
 import "./App.css";
+import "./sections.css";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -225,14 +228,15 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {error}
           </p>
         )}
-        {section ? (
+        {section === "clients" && <Clients me={me} />}
+        {section === "products" && <Products />}
+        {section && section !== "clients" && section !== "products" && (
           <>
             <h1>{t.menu[section] ?? section}</h1>
             <p>{t.sectionInWork}</p>
           </>
-        ) : (
-          <p>{t.noSections}</p>
         )}
+        {!section && <p>{t.noSections}</p>}
       </main>
     </div>
   );

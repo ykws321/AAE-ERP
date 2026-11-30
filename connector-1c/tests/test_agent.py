@@ -1,0 +1,201 @@
+"""Коннектор 1С → CRM: адреса OData, страницы, правила нагрузки, режимы dump и replay."""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import agent  # noqa: E402
+
+
+class FakeOneC:
+    """1С в памяти: отдаёт страницы по $top и $skip и помнит адреса запросов."""
+
+    def __init__(self, tables, seconds=0.1):
+        self.tables, self.seconds, self.paths = tables, seconds, []
+
+    def get_json(self, path):
+        self.paths.append(path)
+        name, _, query = path.partition("?")
+        pairs = dict(pair.split("=", 1) for pair in query.split("&"))
+        rows = self.tables.get(agent.urllib.parse.unquote(name), [])
+        skip, top = int(pairs.get("$skip", 0)), int(pairs["$top"])
+        return {"value": rows[skip : skip + top]}, self.seconds
+
+    def close(self):
+        pass
+
+
+def goods(count):
+    return [
+        {"Ref_Key": f"r{n:04d}", "Description": f"Товар {n}", "x@navigationLinkUrl": "y"}
+        for n in range(count)
+    ]
+
+
+class AddressTest(unittest.TestCase):
+    def test_address_is_ascii_and_ordered_by_key(self):
+        path = agent.page_path("Catalog_Номенклатура", ["Ref_Key", "Артикул"], ["Ref_Key"], 500)
+        self.assertTrue(path.isascii())
+        self.assertIn("$top=500&$skip=500&$orderby=Ref_Key", path)
+        self.assertIn("$select=Ref_Key,%D0%90", path)
+        self.assertTrue(path.startswith("Catalog_%D0%9D"))
+
+    def test_slice_path_keeps_brackets(self):
+        path = agent.page_path("Регистр_RecordType/SliceLast()", [], ["А", "Б"], 0)
+        self.assertIn("_RecordType/SliceLast()?", path)
+        self.assertNotIn("$select", path)
+
+    def test_every_entity_path_is_ascii(self):
+        onec = FakeOneC({})
+        agent.run_read(onec, lambda entity, records: None, sleep=lambda s: None, log=lambda t: None)
+        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES))
+        self.assertTrue(all(path.isascii() for path in onec.paths))
+
+
+class ReadTest(unittest.TestCase):
+    def read(self, onec, **extra):
+        pages, pauses = [], []
+        for page in agent.read_entity(
+            onec.get_json, "Catalog_Номенклатура", ["Ref_Key"], [], sleep=pauses.append,
+            log=lambda text: None, **extra,
+        ):  # fmt: skip
+            pages.append(page)
+        return pages, pauses
+
+    def test_pages_of_500_with_a_pause_between_pages(self):
+        pages, pauses = self.read(FakeOneC({"Catalog_Номенклатура": goods(1200)}))
+        self.assertEqual([len(page) for page in pages], [500, 500, 200])
+        self.assertEqual(pauses, [agent.PAUSE_SECONDS] * 2)
+        self.assertEqual(
+            pages[0][0], {"key": "r0000", "data": {"Ref_Key": "r0000", "Description": "Товар 0"}}
+        )
+
+    def test_exact_page_needs_1_more_request(self):
+        onec = FakeOneC({"Catalog_Номенклатура": goods(500)})
+        pages, _ = self.read(onec)
+        self.assertEqual(([len(page) for page in pages], len(onec.paths)), ([500], 2))
+
+    def test_empty_table_gives_no_pages(self):
+        self.assertEqual(self.read(FakeOneC({}))[0], [])
+
+    def test_slow_answer_stops_the_read(self):
+        with self.assertRaises(agent.Stop) as caught:
+            self.read(FakeOneC({"Catalog_Номенклатура": goods(3)}, seconds=5.1))
+        self.assertIn("остановлено", str(caught.exception))
+        self.read(FakeOneC({"Catalog_Номенклатура": goods(3)}, seconds=5.0))  # предел не превышен
+
+    def test_first_request_may_be_slow(self):
+        onec = FakeOneC({})
+        answers = iter([9.0] + [0.1] * 10)
+        real = onec.get_json
+        onec.get_json = lambda path: (real(path)[0], next(answers))
+        done = agent.run_read(onec, lambda e, r: None, sleep=lambda s: None, log=lambda t: None)
+        self.assertEqual(done, [entity for entity, *_ in agent.ENTITIES])
+
+    def test_register_key_joins_its_fields(self):
+        item = {"Организация_Key": "o", "Номенклатура_Key": "n", "ТипЦен_Key": "t", "Цена": 1}
+        self.assertEqual(agent.record_key(item, agent.ENTITIES[-1][2]), "o|n|t")
+
+
+class WorkHoursTest(unittest.TestCase):
+    def test_office_hours(self):
+        cases = [
+            ("2026-11-30 08:29", False), ("2026-11-30 08:30", True), ("2026-11-30 17:29", True),
+            ("2026-11-30 17:30", False), ("2026-12-05 09:00", True), ("2026-12-05 13:00", False),
+            ("2026-12-06 11:00", False),
+        ]  # fmt: skip
+        for text, expected in cases:
+            self.assertEqual(agent.in_work_hours(datetime.fromisoformat(text)), expected, text)
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.state = str(Path(self.folder.name) / "state.json")
+        self.dump = str(Path(self.folder.name) / "dump")
+        self.onec = FakeOneC(
+            {"Catalog_Номенклатура": goods(3), "Catalog_Валюты": [{"Ref_Key": "kzt"}]}
+        )
+        self.env = {"ONEC_ODATA_URL": "http://localhost/base/odata/standard.odata", "ONEC_USER": "u",
+                    "ONEC_PASSWORD": "secret-password"}  # fmt: skip
+
+    def run_main(self, argv, env=None, now="2026-11-30 19:00"):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(agent.os.environ, self.env if env is None else env, clear=True), \
+                mock.patch.object(agent, "OneC", lambda url, user, password: self.onec), \
+                mock.patch.object(agent.time, "sleep", lambda seconds: None), \
+                redirect_stdout(out), redirect_stderr(err):  # fmt: skip
+            code = agent.main([*argv, "--state", self.state], now=datetime.fromisoformat(now))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dump_writes_pages_and_never_the_password(self):
+        code, out, _ = self.run_main(["--dump", self.dump])
+        self.assertEqual(code, 0)
+        files = sorted(Path(self.dump).glob("*.json"))
+        pages = [json.loads(file.read_text(encoding="utf-8")) for file in files]
+        self.assertEqual(
+            [page["entity"] for page in pages], ["Catalog_Валюты", "Catalog_Номенклатура"]
+        )
+        self.assertEqual(len(pages[1]["records"]), 3)
+        everything = out + "".join(file.read_text(encoding="utf-8") for file in files)
+        everything += Path(self.state).read_text(encoding="utf-8")
+        self.assertNotIn("secret-password", everything)
+        self.assertTrue(json.loads(Path(self.state).read_text(encoding="utf-8"))["full_read_done"])
+
+    def test_first_full_read_waits_for_the_evening(self):
+        code, _, err = self.run_main(["--dump", self.dump], now="2026-11-30 11:00")
+        self.assertEqual(code, 1)
+        self.assertIn("вне рабочего времени", err)
+        self.assertEqual(self.onec.paths, [])  # 1С не получила ни 1 запроса
+        self.assertEqual(
+            self.run_main(["--dump", self.dump, "--allow-work-hours"], now="2026-11-30 11:00")[0], 0
+        )
+        # Первое чтение сделано: следующее чтение идёт и в рабочее время.
+        self.assertEqual(self.run_main(["--dump", self.dump], now="2026-12-01 11:00")[0], 0)
+
+    def test_missing_settings_stop_the_run(self):
+        code, _, err = self.run_main(["--dump", self.dump], env={})
+        self.assertEqual((code, "ONEC_ODATA_URL" in err), (1, True))
+        code, _, err = self.run_main([], env=self.env)
+        self.assertEqual((code, "CRM_TOKEN" in err), (1, True))
+
+    def test_replay_sends_pages_then_finish(self):
+        self.run_main(["--dump", self.dump])
+        calls = []
+
+        class FakeCrm:
+            def __init__(self, url, token):
+                calls.append(("init", url, token))
+
+            def post(self, path, body):
+                calls.append((path, body))
+                return {"ok": True}
+
+        env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        with mock.patch.object(agent, "Crm", FakeCrm):
+            code, out, _ = self.run_main(["--replay", self.dump], env=env)
+        self.assertEqual(code, 0)
+        self.assertEqual([call[0] for call in calls], ["init", "ingest", "ingest", "finish"])
+        run = calls[1][1]["run"]
+        self.assertRegex(run, r"^\d{8}-\d{6}-[0-9a-f]{8}$")
+        self.assertEqual(
+            calls[3][1], {"run": run, "complete": ["Catalog_Валюты", "Catalog_Номенклатура"]}
+        )
+        self.assertNotIn("crm-key", out)
+
+    def test_replay_of_an_empty_folder_stops(self):
+        env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        code, _, err = self.run_main(["--replay", self.folder.name], env=env)
+        self.assertEqual((code, "нет страниц" in err), (1, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

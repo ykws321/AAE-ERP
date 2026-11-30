@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchMe, login, logout } from "./api";
+import { ApiError, fetchMe, getJson, login, logout, postJson, upload } from "./api";
 import { errorText, t } from "./strings";
 
-const me = { email: "a@b.kz", first_name: "", last_name: "", role: "manager", menu: ["my_day"] };
+const me = { email: "a@b.kz", first_name: "", last_name: "", role: "manager", menu: ["my_day"], actions: [] };
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -117,5 +117,61 @@ describe("errorText", () => {
 
   it("uses the server_error text for an unknown code", () => {
     expect(errorText("something_new")).toBe(t.errors.server_error);
+  });
+});
+
+describe("getJson", () => {
+  it("puts filled parameters into the address and skips empty ones", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { total: 0 }));
+    expect(await getJson("/api/v1/clients", { q: "ТОО Ромашка", city: "", offset: 0, flag: undefined })).toEqual({
+      total: 0,
+    });
+    const [address, init] = fetchMock.mock.calls[0];
+    expect(address).toBe("/api/v1/clients?q=%D0%A2%D0%9E%D0%9E+%D0%A0%D0%BE%D0%BC%D0%B0%D1%88%D0%BA%D0%B0&offset=0");
+    expect(init?.method).toBe("GET");
+    expect(tokenOf(init)).toBeNull();
+  });
+
+  it("throws the error code of the server", async () => {
+    fetchMock.mockResolvedValueOnce(json(403, { error: "forbidden" }));
+    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
+  it("turns a network failure into server_error", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({ status: 0, code: "server_error" });
+  });
+});
+
+describe("postJson and upload", () => {
+  beforeEach(() => {
+    document.cookie = "csrftoken=abc";
+  });
+
+  it("posts a body with the CSRF token", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { id: 7 }));
+    expect(await postJson("/api/v1/clients/imports/7/commit")).toEqual({ id: 7 });
+    const init = fetchMock.mock.calls[0][1];
+    expect(tokenOf(init)).toBe("abc");
+    expect(init?.body).toBe("{}");
+  });
+
+  it("sends a file as form data and lets the browser set the content type", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { id: 1 }));
+    const file = new File(["a;b"], "clients.csv", { type: "text/csv" });
+    await upload("/api/v1/clients/imports", file);
+    const init = fetchMock.mock.calls[0][1];
+    expect(tokenOf(init)).toBe("abc");
+    expect(new Headers(init?.headers).get("Content-Type")).toBeNull();
+    const body = init?.body;
+    expect(body).toBeInstanceOf(FormData);
+    expect((body as FormData).get("file")).toBeInstanceOf(File);
+  });
+
+  it("gives the code of a refused file", async () => {
+    fetchMock.mockResolvedValueOnce(json(422, { error: "xls_not_supported" }));
+    const file = new File(["x"], "clients.xls");
+    await expect(upload("/api/v1/clients/imports", file)).rejects.toBeInstanceOf(ApiError);
+    expect(errorText("xls_not_supported")).toBe(t.errors.xls_not_supported);
   });
 });

@@ -1,0 +1,93 @@
+// Формы ответов сервера. Источник правды: схемы в backend/apps/*/api.py.
+
+export type Contact = {
+  id: number;
+  name: string;
+  phone: string;
+  kind: "mobile" | "landline";
+  is_primary: boolean;
+};
+
+export type Client = {
+  id: number;
+  name: string;
+  city: string;
+  activity: string;
+  status: string;
+  status_text: string;
+  contact_person: string;
+  bin: string;
+  address: string;
+  email: string;
+  site: string;
+  note: string;
+  manager_name: string;
+  last_contact_on: string | null;
+  next_contact_on: string | null;
+  next_step: string;
+  task_status: string;
+  contacts: Contact[];
+};
+
+export type ClientPage = { total: number; cities: string[]; items: Client[] };
+
+export type ImportRow = {
+  position: number;
+  sheet: string;
+  number: number;
+  action: "new" | "merge_existing" | "merge_file" | "skip";
+  matched_by: string;
+  problems: string[];
+  parsed: {
+    name: string;
+    city: string;
+    contact: string;
+    phones: { number: string; kind: string; label: string }[];
+    target_text: string;
+  };
+};
+
+export type ImportStats = {
+  rows: number;
+  new: number;
+  merge_existing: number;
+  merge_file: number;
+  skip: number;
+  phones: number;
+  problems: Record<string, number>;
+  result?: { created: number; updated: number; unchanged: number; skipped: number };
+};
+
+export type ImportData = {
+  id: number;
+  file_name: string;
+  status: "preview" | "committed";
+  sheets: { name: string; rows: number; header: boolean }[];
+  options: { city_from_sheet?: boolean };
+  fields: string[];
+  columns: { index: number; title: string; samples: string[] }[];
+  mapping: Record<string, number | null>;
+  stats: ImportStats;
+  rows: ImportRow[];
+};
+
+export type Price = { type: string; value: string; currency: string; period: string };
+
+export type Product = {
+  id: number;
+  code: string;
+  name: string;
+  article: string;
+  unit: string;
+  group_name: string;
+  pack_size: string | null;
+  pack_unit: string;
+  prices: Price[];
+};
+
+export type ProductPage = {
+  total: number;
+  synced_at: string | null;
+  price_types: string[];
+  items: Product[];
+};

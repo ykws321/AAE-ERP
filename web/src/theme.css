@@ -17,6 +17,8 @@
   --accent-ink: #ffffff;
   --accent-soft: rgb(31 111 67 / 12%);
   --danger: #b93a24;
+  --danger-soft: rgb(185 58 36 / 11%);
+  --veil: rgb(238 240 242 / 62%);
 
   /* Стекло */
   --glass-bg: rgb(255 255 255 / 58%);
@@ -62,6 +64,8 @@
     --accent-ink: #0c1a13;
     --accent-soft: rgb(88 185 135 / 16%);
     --danger: #ff8a73;
+    --danger-soft: rgb(255 138 115 / 15%);
+    --veil: rgb(15 17 19 / 66%);
     --glass-bg: rgb(32 36 40 / 55%);
     --glass-bg-strong: rgb(32 36 40 / 80%);
     --glass-rim: linear-gradient(140deg, rgb(255 255 255 / 28%), rgb(255 255 255 / 5%) 42%, rgb(255 255 255 / 14%));

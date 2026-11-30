@@ -63,6 +63,9 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "apps.accounts",
     "apps.audit",
+    "apps.clients",
+    "apps.catalog",
+    "apps.onec",
 ]
 
 MIDDLEWARE = [

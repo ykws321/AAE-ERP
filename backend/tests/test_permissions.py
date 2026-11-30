@@ -1,8 +1,9 @@
 import pytest
 
 from apps.accounts.models import Role
-from apps.accounts.permissions import require_section
+from apps.accounts.permissions import require_action, require_section
 from apps.audit.service import record
+from apps.onec.api import ConnectorAuth
 from config.api import api
 
 from .conftest import do_login
@@ -10,6 +11,8 @@ from .conftest import do_login
 URL = "/api/v1/audit"
 # Маршруты без раздела. Каждый новый пункт списка — решение в governance/decisions.csv.
 OPEN_ROUTES = {"/health", "/me"}
+# Маршруты коннектора 1С: вход по ключу коннектора, а не по сессии человека (D-025).
+MACHINE_ROUTES = {"/onec/ingest", "/onec/finish"}
 
 
 def test_anonymous_gets_401(client, db):
@@ -62,5 +65,23 @@ def test_every_route_names_its_section():
                 checked += 1
                 if full in OPEN_ROUTES:
                     continue
+                if full in MACHINE_ROUTES:
+                    kinds = [type(callback) for callback in operation.auth_callbacks]
+                    assert kinds == [ConnectorAuth], f"{full} has no connector key check"
+                    continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
-    assert checked >= 3
+                # Каждый маршрут загрузки клиентов требует право на загрузку.
+                if full.startswith("/clients/imports"):
+                    action = getattr(operation.view_func, "action", None)
+                    assert action == "clients.import", f"{full} has no action"
+    assert checked >= 12
+    assert OPEN_ROUTES | MACHINE_ROUTES <= {
+        f"{prefix}{path}".rstrip("/") or "/"
+        for prefix, router in api._routers
+        for path in router.path_operations
+    }
+
+
+def test_unknown_action_is_refused_when_the_code_loads():
+    with pytest.raises(ValueError):
+        require_action("no.such.action")

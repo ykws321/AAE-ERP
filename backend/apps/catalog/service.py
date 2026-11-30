@@ -1,0 +1,179 @@
+"""Товары и цены: сборка из сырого слоя 1С и поиск. Другие модули зовут только этот файл."""
+
+import re
+from collections.abc import Callable, Iterable
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+from django.db.models import Max, Q
+from django.utils import timezone
+
+from .models import Price, PriceType, Product
+
+EMPTY_REF = "00000000-0000-0000-0000-000000000000"
+UNITS = "Catalog_КлассификаторЕдиницИзмерения"
+CURRENCIES = "Catalog_Валюты"
+PRICE_TYPES = "Catalog_ТипыЦенНоменклатуры"
+PRODUCTS = "Catalog_Номенклатура"
+PRICES = "InformationRegister_ЦеныНоменклатуры"
+PRODUCT_FIELDS = [
+    "code", "name", "name_key", "article", "unit", "group_name", "is_service", "pack_size",
+    "pack_unit", "is_active",
+]  # fmt: skip
+PACK = re.compile(r"\(\s*(\d+(?:[.,]\d+)?)\s*(кг|гр|г|л|мл|шт)\.?\s*\)\s*$", re.I)
+
+
+def name_key(name: str) -> str:
+    lowered = name.lower().replace("ё", "е")
+    return " ".join(re.sub(r"[^0-9a-zа-яәғқңөұүһі]+", " ", lowered).split())
+
+
+def parse_pack(name: str) -> tuple[Decimal | None, str]:
+    """Фасовка из конца названия: «Глазурь (25кг)» даёт 25 и «кг»."""
+    match = PACK.search(name)
+    if not match:
+        return None, ""
+    try:
+        size = Decimal(match.group(1).replace(",", "."))
+    except InvalidOperation:
+        return None, ""
+    unit = match.group(2).lower()
+    return size, "г" if unit == "гр" else unit
+
+
+@transaction.atomic
+def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
+    """Строит товары, типы цен и цены из сырого слоя. Повтор даёт тот же результат.
+
+    payloads(имя сущности) отдаёт записи 1С. Товар, которого нет в записях, становится
+    неактивным. Система не удаляет товар: на него ссылаются заказы.
+    """
+    now = timezone.now()
+    units = {item["Ref_Key"]: item.get("Description", "") for item in payloads(UNITS)}
+    currencies = {item["Ref_Key"]: item.get("Description", "") for item in payloads(CURRENCIES)}
+
+    types = {row.onec_ref: row for row in PriceType.objects.all()}
+    live_types = set()
+    for item in payloads(PRICE_TYPES):
+        row = types.get(item["Ref_Key"]) or PriceType(onec_ref=item["Ref_Key"])
+        row.name = item.get("Description", "")[:120]
+        row.currency = currencies.get(item.get("ВалютаЦены_Key", ""), "")[:10]
+        row.is_active = not item.get("DeletionMark", False)
+        row.save()
+        types[row.onec_ref] = row
+        live_types.add(row.onec_ref)
+    PriceType.objects.exclude(onec_ref__in=live_types).update(is_active=False)
+
+    items = list(payloads(PRODUCTS))
+    groups = {
+        item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
+    }
+    products = {row.onec_ref: row for row in Product.objects.all()}
+    fresh, changed, live = [], [], set()
+    for item in items:
+        if item.get("IsFolder"):
+            continue
+        name = " ".join(item.get("Description", "").split())
+        size, pack_unit = parse_pack(name)
+        values = {
+            "code": item.get("Code", "").strip()[:20],
+            "name": name[:255],
+            "name_key": name_key(name)[:255],
+            "article": item.get("Артикул", "").strip()[:80],
+            "unit": units.get(item.get("БазоваяЕдиницаИзмерения_Key", ""), "")[:20],
+            "group_name": groups.get(item.get("Parent_Key", ""), "")[:255],
+            "is_service": bool(item.get("Услуга", False)),
+            "pack_size": size,
+            "pack_unit": pack_unit,
+            "is_active": not item.get("DeletionMark", False),
+        }
+        live.add(item["Ref_Key"])
+        row = products.get(item["Ref_Key"])
+        if row is None:
+            row = Product(onec_ref=item["Ref_Key"], synced_at=now, **values)
+            products[row.onec_ref] = row
+            fresh.append(row)
+        elif any(getattr(row, name) != value for name, value in values.items()):
+            for field_name, value in values.items():
+                setattr(row, field_name, value)
+            row.synced_at = now
+            changed.append(row)
+    Product.objects.bulk_create(fresh, batch_size=500)
+    if changed:
+        Product.objects.bulk_update(changed, ["synced_at", *PRODUCT_FIELDS], batch_size=500)
+    hidden = (
+        Product.objects.exclude(onec_ref__in=live)
+        .filter(is_active=True)
+        .update(is_active=False, synced_at=now)
+    )
+
+    # Срез последних цен: 1 цена на товар и тип цен. При споре берём позднюю дату.
+    latest: dict[tuple[int, int], tuple[date, Decimal, str]] = {}
+    for item in payloads(PRICES):
+        product = products.get(item.get("Номенклатура_Key", ""))
+        price_type = types.get(item.get("ТипЦен_Key", ""))
+        if product is None or price_type is None or item.get("Active") is False:
+            continue
+        period = date.fromisoformat(str(item.get("Period", ""))[:10])
+        key = (product.id, price_type.id)
+        if key not in latest or period > latest[key][0]:
+            currency = currencies.get(item.get("Валюта_Key", ""), "") or price_type.currency
+            latest[key] = (period, Decimal(str(item.get("Цена", 0))), currency[:10])
+    known = {(row.product_id, row.price_type_id): row for row in Price.objects.all()}
+    new_prices, moved = [], []
+    for key, (period, value, currency) in latest.items():
+        row = known.pop(key, None)
+        if row is None:
+            new_prices.append(
+                Price(
+                    product_id=key[0],
+                    price_type_id=key[1],
+                    value=value,
+                    currency=currency,
+                    period=period,
+                )
+            )
+        elif (row.value, row.currency, row.period) != (value, currency, period):
+            row.value, row.currency, row.period = value, currency, period
+            moved.append(row)
+    Price.objects.bulk_create(new_prices, batch_size=500)
+    Price.objects.bulk_update(moved, ["value", "currency", "period"], batch_size=500)
+    Price.objects.filter(id__in=[row.id for row in known.values()]).delete()
+    return {
+        "products": len(live),
+        "products_new": len(fresh),
+        "products_changed": len(changed),
+        "products_hidden": hidden,
+        "price_types": len(live_types),
+        "prices": len(latest),
+    }
+
+
+def search_products(
+    query: str = "", *, limit: int = 50, offset: int = 0
+) -> tuple[list[Product], int]:
+    """Активные товары по названию, коду или артикулу."""
+    rows = Product.objects.filter(is_active=True, is_service=False)
+    text = " ".join(query.split())
+    if text:
+        condition = Q(code__icontains=text) | Q(article__icontains=text)
+        words = name_key(text).split()
+        if words:
+            by_name = Q()
+            for word in words:
+                by_name &= Q(name_key__contains=word)
+            condition |= by_name
+        rows = rows.filter(condition)
+    total = rows.count()
+    page = list(rows.prefetch_related("prices__price_type")[offset : offset + limit])
+    return page, total
+
+
+def price_types() -> list[PriceType]:
+    return list(PriceType.objects.filter(is_active=True))
+
+
+def synced_at():
+    """Время последнего изменения товаров из 1С. Нет товаров — None."""
+    return Product.objects.aggregate(last=Max("synced_at"))["last"]
