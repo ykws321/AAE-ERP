@@ -1,13 +1,17 @@
 """Товары и цены: сборка из сырого слоя 1С и поиск. Другие модули зовут только этот файл."""
 
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Count, Max, Q
 from django.utils import timezone
+
+from apps.audit.service import record
+from config.errors import ApiProblem
 
 from .models import Price, PriceType, Product
 
@@ -140,7 +144,9 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
     Price.objects.bulk_create(new_prices, batch_size=500)
     Price.objects.bulk_update(moved, ["value", "currency", "period"], batch_size=500)
     Price.objects.filter(id__in=[row.id for row in known.values()]).delete()
+    groups = group_duplicates()
     return {
+        **groups,
         "products": len(live),
         "products_new": len(fresh),
         "products_changed": len(changed),
@@ -150,23 +156,95 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
     }
 
 
+def group_duplicates() -> dict:
+    """Одинаковое название и единица — 1 товар. 1 запись главная, другие записи — её копии.
+
+    Главная запись: выбор человека; иначе запись с ценой; иначе запись с меньшим кодом.
+    Система ничего не удаляет и не пишет в 1С. Лишний код убирают в 1С.
+    """
+    rows = list(Product.objects.filter(is_active=True, is_service=False).order_by("code", "id"))
+    priced = set(Price.objects.values_list("product_id", flat=True))
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row.name_key, row.unit)].append(row)
+    changed, with_copies, copies = [], 0, 0
+    for items in groups.values():
+        main = (
+            next((item for item in items if item.main_fixed), None)
+            or next((item for item in items if item.id in priced), None)
+            or items[0]
+        )
+        with_copies += len(items) > 1
+        copies += len(items) - 1
+        for item in items:
+            target = None if item is main else main.id
+            fixed = item.main_fixed and item is main
+            if (item.duplicate_of_id, item.main_fixed) != (target, fixed):
+                item.duplicate_of_id, item.main_fixed = target, fixed
+                changed.append(item)
+    Product.objects.bulk_update(changed, ["duplicate_of", "main_fixed"], batch_size=500)
+    # Неактивный товар и услуга в группы не входят.
+    Product.objects.filter(Q(is_active=False) | Q(is_service=True)).exclude(
+        duplicate_of=None, main_fixed=False
+    ).update(duplicate_of=None, main_fixed=False)
+    return {"duplicate_groups": with_copies, "duplicate_copies": copies}
+
+
+def list_groups(*, limit: int = 50, offset: int = 0) -> tuple[list[Product], int, int]:
+    """Главные записи, у которых есть копии. Отдаёт страницу, число групп и число копий."""
+    mains = (
+        Product.objects.filter(is_active=True, duplicate_of=None)
+        .annotate(copy_count=Count("copies"))
+        .filter(copy_count__gt=0)
+        .order_by("name_key", "id")
+    )
+    total = mains.count()
+    copies = Product.objects.filter(is_active=True).exclude(duplicate_of=None).count()
+    page = list(mains.prefetch_related("copies__prices", "prices")[offset : offset + limit])
+    return page, total, copies
+
+
+@transaction.atomic
+def set_main(product_id: int, *, actor=None, request=None) -> Product:
+    """Человек выбирает главную запись группы. Выбор остаётся после обмена с 1С."""
+    product = Product.objects.select_for_update().filter(pk=product_id, is_active=True).first()
+    if product is None:
+        raise ApiProblem(404, "not_found")
+    group = Product.objects.select_for_update().filter(
+        is_active=True, is_service=False, name_key=product.name_key, unit=product.unit
+    )
+    group.exclude(pk=product.pk).update(main_fixed=False)
+    product.main_fixed = True
+    product.save(update_fields=["main_fixed"])
+    group_duplicates()
+    record("catalog.main_set", actor=actor, request=request, obj=product,
+           data={"code": product.code, "name": product.name})  # fmt: skip
+    product.refresh_from_db()
+    return product
+
+
 def search_products(
     query: str = "", *, limit: int = 50, offset: int = 0
 ) -> tuple[list[Product], int]:
-    """Активные товары по названию, коду или артикулу."""
-    rows = Product.objects.filter(is_active=True, is_service=False)
+    """Активные товары по названию, коду или артикулу. Копии в список не входят.
+
+    Поиск по коду копии находит главную запись её группы.
+    """
+    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
     text = " ".join(query.split())
     if text:
-        condition = Q(code__icontains=text) | Q(article__icontains=text)
+        condition = (
+            Q(code__icontains=text) | Q(article__icontains=text) | Q(copies__code__icontains=text)
+        )
         words = name_key(text).split()
         if words:
             by_name = Q()
             for word in words:
                 by_name &= Q(name_key__contains=word)
             condition |= by_name
-        rows = rows.filter(condition)
+        rows = rows.filter(condition).distinct()
     total = rows.count()
-    page = list(rows.prefetch_related("prices__price_type")[offset : offset + limit])
+    page = list(rows.prefetch_related("prices__price_type", "copies")[offset : offset + limit])
     return page, total
 
 

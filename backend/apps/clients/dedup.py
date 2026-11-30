@@ -1,0 +1,293 @@
+"""Наведение порядка в клиентах: поиск похожих клиентов и слияние.
+
+Способ: правила и оценка сходства. Каждое решение можно объяснить человеку.
+- Сильный признак (общий телефон, БИН или почта) — система сливает сама.
+- Слабый признак (название и город) — система спрашивает человека и помнит ответ.
+Модуль не шлёт данные клиентов наружу.
+"""
+
+import itertools
+from collections import Counter, defaultdict
+
+from django.db import connection, transaction
+from django.forms.models import model_to_dict
+from django.utils import timezone
+
+from apps.audit.service import record
+from config.errors import ApiProblem
+
+from . import importer
+from .models import Client, ClientAlias, ClientPair, Contact, MergeRecord
+
+# Название-род: «Пекарня», «ЧЛ». 2 таких клиента в 1 городе чаще разные.
+GENERIC = {
+    "пекарня", "кондитерская", "кондитерка", "кондитер", "столовая", "кафе", "кофейня",
+    "магазин", "ресторан", "цех", "чл", "ип", "тоо", "рынок", "базар", "выпечка", "торты",
+}  # fmt: skip
+GENERIC_COUNT = 3  # столько клиентов с 1 названием делают название родовым
+SIMILAR = 0.6  # доля общих слов, с которой названия считаются похожими
+BIG_BLOCK = 40  # слово встречается чаще — по нему пары не ищем
+SCAN_LOCK = 7302  # номер замка базы на время поиска похожих клиентов
+FILL = (
+    "city", "activity", "status", "status_text", "contact_person", "bin", "address", "email",
+    "site", "manager_name", "next_step", "task_status", "channel_number", "onec_ref",
+)  # fmt: skip
+LABELS = {"activity": "деятельность", "status_text": "статус", "contact_person": "контакт",
+          "address": "адрес", "email": "почта", "site": "сайт", "manager_name": "исполнитель",
+          "next_step": "задача", "bin": "БИН", "city": "город"}  # fmt: skip
+
+
+def _words(key: str) -> frozenset[str]:
+    return frozenset(word for word in key.split() if len(word) > 2)
+
+
+def is_generic(key: str, counts: Counter) -> bool:
+    words = key.split()
+    return counts[key] >= GENERIC_COUNT or (bool(words) and all(w in GENERIC for w in words))
+
+
+def score_pair(a: dict, b: dict, counts: Counter) -> tuple[float, list[str]] | None:
+    """Оценка пары от 0 до 1 и причины. None — клиенты не похожи.
+
+    a и b — словари: name_key, city, contact, phones, bin, email.
+    """
+    reasons = []
+    if a["phones"] & b["phones"]:
+        reasons.append("same_phone")
+    if a["bin"] and a["bin"] == b["bin"]:
+        reasons.append("same_bin")
+    if a["email"] and a["email"] == b["email"]:
+        reasons.append("same_email")
+    if reasons:
+        return 1.0, reasons
+    if a["city"] != b["city"]:
+        return None
+    if a["name_key"] == b["name_key"]:
+        score, reasons = 0.6, ["same_name"]
+    else:
+        left, right = _words(a["name_key"]), _words(b["name_key"])
+        share = len(left & right) / len(left | right) if left and right else 0
+        if share < SIMILAR:
+            return None
+        score, reasons = 0.3 + 0.2 * share, ["similar_name"]
+    if a["contact"] and a["contact"] == b["contact"]:
+        score += 0.2
+        reasons.append("same_contact")
+    if not a["phones"] or not b["phones"]:
+        score += 0.1
+        reasons.append("no_phone")
+    if is_generic(a["name_key"], counts) or is_generic(b["name_key"], counts):
+        score -= 0.3
+        reasons.append("generic_name")
+    return round(max(score, 0.05), 2), reasons
+
+
+def _facts() -> list[dict]:
+    phones = defaultdict(set)
+    for client_id, phone in Contact.objects.values_list("client_id", "phone"):
+        phones[client_id].add(phone)
+    rows = Client.objects.values("id", "name_key", "city", "contact_person", "bin", "email")
+    return [
+        {
+            "id": row["id"],
+            "name_key": row["name_key"],
+            "city": row["city"],
+            "contact": importer.clean(row["contact_person"]),
+            "bin": row["bin"],
+            "email": row["email"].lower(),
+            "phones": phones[row["id"]],
+        }
+        for row in rows
+    ]
+
+
+def candidates(facts: list[dict]) -> dict[tuple[int, int], tuple[float, list[str]]]:
+    """Похожие пары. Ищем только внутри блоков: общий признак или общее слово в 1 городе."""
+    counts = Counter(item["name_key"] for item in facts)
+    blocks = defaultdict(list)
+    for item in facts:
+        for phone in item["phones"]:
+            blocks[("phone", phone)].append(item)
+        if item["bin"]:
+            blocks[("bin", item["bin"])].append(item)
+        if item["email"]:
+            blocks[("email", item["email"])].append(item)
+        blocks[("name", item["city"], item["name_key"])].append(item)
+        for word in _words(item["name_key"]):
+            blocks[("word", item["city"], word)].append(item)
+    found = {}
+    for key, items in blocks.items():
+        if len(items) < 2 or (key[0] == "word" and len(items) > BIG_BLOCK):
+            continue
+        for a, b in itertools.combinations(items, 2):
+            pair = (min(a["id"], b["id"]), max(a["id"], b["id"]))
+            if pair in found or pair[0] == pair[1]:
+                continue
+            result = score_pair(a, b, counts)
+            if result:
+                found[pair] = result
+    return found
+
+
+def scan(*, actor=None, request=None) -> dict:
+    """Ищет похожих клиентов. Сильные пары сливает, остальные ставит в вопросы.
+
+    Ответ человека «разные» остаётся в силе: такую пару система больше не спрашивает.
+    """
+    merged = 0
+    with transaction.atomic():
+        # Замок: 2 поиска в 1 время не создают 2 одинаковых вопроса.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [SCAN_LOCK])
+        # Слияние меняет телефоны клиента. Поэтому после слияния ищем заново.
+        for _ in range(50):
+            strong = [pair for pair, (score, _) in candidates(_facts()).items() if score >= 1]
+            decided = set(
+                ClientPair.objects.filter(status=ClientPair.Status.DIFFERENT).values_list(
+                    "low_id", "high_id"
+                )
+            )
+            strong = [pair for pair in strong if pair not in decided]
+            if not strong:
+                break
+            low, high = strong[0]
+            reasons = candidates(_facts())[(low, high)][1]
+            merge(
+                Client.objects.get(id=low), Client.objects.get(id=high), reasons=reasons, auto=True
+            )
+            merged += 1
+        found = candidates(_facts())
+        known = {(pair.low_id, pair.high_id): pair for pair in ClientPair.objects.all()}
+        fresh = []
+        for (low, high), (score, reasons) in found.items():
+            pair = known.get((low, high))
+            if pair is None:
+                fresh.append(ClientPair(low_id=low, high_id=high, score=score, reasons=reasons))
+            elif pair.status == ClientPair.Status.OPEN and (pair.score, pair.reasons) != (
+                score,
+                reasons,
+            ):
+                pair.score, pair.reasons = score, reasons
+                pair.save(update_fields=["score", "reasons"])
+        ClientPair.objects.bulk_create(fresh)
+        # Открытый вопрос, которого больше нет среди похожих пар, снимаем.
+        stale = [
+            pair.id
+            for key, pair in known.items()
+            if pair.status == ClientPair.Status.OPEN and key not in found
+        ]
+        ClientPair.objects.filter(id__in=stale).delete()
+        result = {
+            "merged": merged,
+            "new_questions": len(fresh),
+            "open": ClientPair.objects.filter(status=ClientPair.Status.OPEN).count(),
+        }
+    if merged or fresh:
+        record("clients.dedup_scan", actor=actor, request=request, data=result)
+    return result
+
+
+def _snapshot(client: Client) -> dict:
+    data = model_to_dict(client)
+    data["created_at"] = client.created_at.isoformat()
+    for name in ("last_contact_on", "next_contact_on"):
+        data[name] = data[name].isoformat() if data[name] else None
+    data["contacts"] = list(client.contacts.values("phone", "kind", "name", "is_primary"))
+    data["aliases"] = list(client.aliases.values_list("source_key", flat=True))
+    return data
+
+
+def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None, request=None):
+    """Сливает клиента absorbed в клиента kept. Текст и телефоны не теряются.
+
+    Заполненное поле kept не меняется. Значение absorbed, которое не вошло в поле,
+    идёт в заметку. Снимок absorbed остаётся в MergeRecord.
+    """
+    if kept.pk == absorbed.pk:
+        raise ApiProblem(422, "bad_request")
+    with transaction.atomic():
+        kept = Client.objects.select_for_update().get(pk=kept.pk)
+        absorbed = Client.objects.select_for_update().get(pk=absorbed.pk)
+        snapshot = _snapshot(absorbed)
+        extra = []
+        if absorbed.name_key != kept.name_key:
+            extra.append(f"название «{absorbed.name}»")
+        for name in FILL:
+            value, current = getattr(absorbed, name), getattr(kept, name)
+            if not value or value == current:
+                continue
+            if not current:
+                setattr(kept, name, value)
+            elif name in LABELS and importer.clean(value) not in importer.clean(current):
+                extra.append(f"{LABELS[name]} «{value}»")
+        if absorbed.last_contact_on and (
+            kept.last_contact_on is None or absorbed.last_contact_on > kept.last_contact_on
+        ):
+            kept.last_contact_on = absorbed.last_contact_on
+        kept.next_contact_on = kept.next_contact_on or absorbed.next_contact_on
+        lines = [absorbed.note] if absorbed.note else []
+        if extra:
+            lines.append("Из слитой карточки: " + "; ".join(extra))
+        for line in lines:
+            if line not in kept.note:
+                kept.note = (kept.note + "\n" + line).strip()
+        kept.save()
+        have = set(kept.contacts.values_list("phone", flat=True))
+        for contact in absorbed.contacts.all():
+            if contact.phone in have:
+                continue
+            contact.client, contact.is_primary = kept, contact.is_primary and not have
+            contact.save(update_fields=["client", "is_primary"])
+            have.add(contact.phone)
+        keys = set(absorbed.aliases.values_list("source_key", flat=True))
+        keys |= {absorbed.source_key} - {""}
+        known = set(kept.aliases.values_list("source_key", flat=True)) | {kept.source_key}
+        ClientAlias.objects.bulk_create(
+            [ClientAlias(client=kept, source_key=key) for key in keys - known]
+        )
+        MergeRecord.objects.create(
+            kept=kept,
+            absorbed_id=absorbed.pk,
+            snapshot=snapshot,
+            reasons=list(reasons),
+            auto=auto,
+            merged_by=actor if getattr(actor, "is_authenticated", False) else None,
+        )
+        absorbed_id = absorbed.pk
+        absorbed.delete()  # пары и строки загрузок с этим клиентом база снимает сама
+    record(
+        "clients.merged",
+        actor=actor,
+        request=request,
+        obj=kept,
+        data={"absorbed": absorbed_id, "auto": auto, "reasons": list(reasons)},
+    )
+    return kept
+
+
+def list_pairs(*, limit: int = 20, offset: int = 0) -> tuple[list[ClientPair], int]:
+    rows = ClientPair.objects.filter(status=ClientPair.Status.OPEN)
+    page = rows.select_related("low", "high").prefetch_related("low__contacts", "high__contacts")
+    return list(page[offset : offset + limit]), rows.count()
+
+
+def decide(pair_id: int, *, verdict: str, keep: int | None = None, actor=None, request=None):
+    """Ответ человека: «same» сливает клиентов, «different» закрывает вопрос навсегда."""
+    with transaction.atomic():
+        pair = ClientPair.objects.select_for_update().filter(pk=pair_id).first()
+        if pair is None:
+            raise ApiProblem(404, "not_found")
+        if pair.status != ClientPair.Status.OPEN:
+            raise ApiProblem(409, "pair_closed")
+        if verdict == "different":
+            pair.status = ClientPair.Status.DIFFERENT
+            pair.decided_by, pair.decided_at = actor, timezone.now()
+            pair.save()
+            record("clients.pair_different", actor=actor, request=request, obj=pair,
+                   data={"low": pair.low_id, "high": pair.high_id})  # fmt: skip
+            return None
+        if verdict != "same" or keep not in (pair.low_id, pair.high_id):
+            raise ApiProblem(422, "bad_request")
+        kept = pair.low if keep == pair.low_id else pair.high
+        absorbed = pair.high if keep == pair.low_id else pair.low
+        return merge(kept, absorbed, reasons=pair.reasons, actor=actor, request=request)

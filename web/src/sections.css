@@ -66,6 +66,132 @@ p.muted {
   max-width: none;
   margin: 0 0 12px;
 }
+/* Длинная подсказка: строка не длиннее 80 знаков. */
+p.muted.hint {
+  max-width: 80ch;
+}
+
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.ghost.with-icon {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.ghost.with-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Вопросы о похожих клиентах */
+.pairs-bar {
+  display: flex;
+  gap: var(--gap);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.pairs {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0 0 var(--gap);
+  list-style: none;
+}
+.pairs li {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+p.pair-why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: none;
+  margin: 0;
+}
+.pair-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 12px;
+  background: var(--field-bg);
+  border-radius: var(--r-s);
+}
+.side-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.side-text b,
+.side-text span,
+.side-text small {
+  overflow-wrap: anywhere;
+}
+.side-text small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.side-text .side-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+/* Очередь справочника */
+.groups {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.groups li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 8px var(--gap);
+  align-items: start;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.group-name small {
+  display: block;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.codes {
+  display: grid;
+  gap: 6px;
+}
+.code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 32px;
+}
+.code small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.code.main .num {
+  font-weight: 700;
+}
 
 /* Поля форм: первый запуск, профиль, «Доступы» */
 .field {
@@ -632,6 +758,10 @@ p.note {
     text-align: right;
   }
   .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pair-sides,
+  .groups li {
     grid-template-columns: minmax(0, 1fr);
   }
   .rows.products .row {

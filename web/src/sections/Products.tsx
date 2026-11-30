@@ -61,7 +61,14 @@ export default function Products() {
             <div className="row" role="row" key={product.id}>
               <span className="cell-name" role="cell">
                 <b>{product.name}</b>
-                <small>{[product.article, product.group_name].filter(Boolean).join(" · ")}</small>
+                <small>
+                  {[
+                    product.article,
+                    product.other_codes.length > 0 ? t.products.otherCodes(product.other_codes) : product.group_name,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
               </span>
               <span className="cell-code num" role="cell">
                 {product.code}

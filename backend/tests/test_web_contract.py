@@ -56,3 +56,11 @@ def test_every_row_problem_of_the_code_is_in_the_list():
     used = set(re.findall(r'problems(?:\.append\(| = \[)"(\w+)"', text))
     used |= set(re.findall(r'notes\.append\("(\w+)"\)', text))
     assert used == set(importer.PROBLEMS)
+
+
+def test_every_reason_of_a_client_pair_has_a_label():
+    text = (BACKEND / "apps/clients/dedup.py").read_text(encoding="utf-8")
+    used = set(re.findall(r'reasons\.append\("(\w+)"\)', text))
+    used |= set(re.findall(r'reasons = [\d.]+(?: \+ [\d.]+ \* \w+)?, \["(\w+)"\]', text))
+    assert {"same_phone", "same_name", "similar_name", "generic_name"} <= used
+    assert keys_of("pairReasons") == used

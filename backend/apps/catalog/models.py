@@ -17,6 +17,12 @@ class Product(models.Model):
     pack_unit = models.CharField(max_length=10, blank=True)
     # Товар помечен на удаление в 1С или пропал из 1С.
     is_active = models.BooleanField(default=True, db_index=True)
+    # 1С хранит 1 товар под 2–3 кодами. Главная запись — 1, другие записи — её копии.
+    duplicate_of = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="copies"
+    )
+    # Человек выбрал эту запись главной. Система этот выбор не меняет.
+    main_fixed = models.BooleanField(default=False)
     synced_at = models.DateTimeField()
 
     class Meta:

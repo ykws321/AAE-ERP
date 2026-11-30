@@ -21,6 +21,7 @@ import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
 import Access from "./sections/Access";
+import CatalogQueue from "./sections/CatalogQueue";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
 import Profile from "./sections/Profile";
@@ -255,7 +256,8 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         {section === "clients" && <Clients me={me} />}
         {section === "products" && <Products />}
         {section === "access" && <Access />}
-        {section && !["clients", "products", "access"].includes(section) && (
+        {section === "catalog_queue" && <CatalogQueue />}
+        {section && !["clients", "products", "access", "catalog_queue"].includes(section) && (
           <>
             <h1>{t.menu[section] ?? section}</h1>
             <p>{t.sectionInWork}</p>
