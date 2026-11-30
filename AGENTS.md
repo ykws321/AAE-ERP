@@ -9,6 +9,7 @@
 ## Карта
 - `backend/` — сервер: Django, API. Модуль = папка в `backend/apps/`.
 - `web/` — веб-приложение: React, PWA.
+- `connector-1c/` — связь с 1С.
 - `ops/` — запуск, Caddy, проверки.
 - `governance/` — решения (`decisions.csv`, `adr/`) и стандарты (`standards/`).
 - `registry/` — очередь задач и риски.

@@ -12,6 +12,7 @@
 |---|---|
 | `backend/` | сервер: Python, Django, API |
 | `web/` | веб-приложение: React, PWA |
+| `connector-1c/` | связь с 1С: проба COM |
 | `ops/` | запуск, Caddy, проверки |
 | `governance/` | решения и стандарты |
 | `registry/` | очередь задач и риски |
