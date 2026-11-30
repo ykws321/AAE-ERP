@@ -38,13 +38,13 @@ services:
       DB_HOST: db
       DB_PORT: "5432"
       # Вложения сообщений лежат в томе media_data.
-      MEDIA_DIR: /media
+      MEDIA_DIR: /srv/media
       # Свой шлюз WhatsApp. Пустой ключ: шлюз выключен, экран «Номера» покажет ошибку шлюза.
       GATEWAY_URL: http://gateway:8080
       GATEWAY_KEY: ${GATEWAY_KEY:-}
       GATEWAY_HOOK_KEY: ${GATEWAY_HOOK_KEY:-}
     volumes:
-      - media_data:/media
+      - media_data:/srv/media
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
