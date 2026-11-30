@@ -75,6 +75,8 @@ ACTIONS: dict[str, set[str]] = {
     "chat.mode": {Role.PLATFORM_OWNER},
     # Ключи и токены внешних служб вводит и меняет владелец платформы.
     "console.secrets": {Role.PLATFORM_OWNER},
+    # Настройку агента общения меняет владелец платформы.
+    "console.agent": {Role.PLATFORM_OWNER},
     # На вопрос о похожих клиентах отвечает отдел продаж.
     "clients.pairs": {
         Role.MANAGER,

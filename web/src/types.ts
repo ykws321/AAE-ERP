@@ -237,3 +237,23 @@ export type SecretRow = {
   updated_at: string | null;
   updated_by: string;
 };
+
+export type AgentPolicy = {
+  drafts_on: boolean;
+  intro: string;
+  model: string;
+  daily_limit: number;
+  key_set: boolean;
+  drafts_today: number;
+};
+
+export type AgentDraft = {
+  id: number;
+  status: "ready" | "handoff";
+  reason: string;
+  text: string;
+  note: string;
+  instruction: string;
+  message_id: number;
+  created_at: string;
+};

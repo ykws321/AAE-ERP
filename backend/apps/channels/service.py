@@ -419,6 +419,28 @@ def messages(user, dialog_id: int, *, before: int | None = None) -> tuple[Dialog
     return dialog, page[::-1]
 
 
+def history(dialog: Dialog, limit: int = 20) -> list[Message]:
+    """Последние сообщения диалога для агента: старые сверху."""
+    return list(dialog.messages.order_by("-sent_at", "-id")[:limit])[::-1]
+
+
+def awaiting(dialog: Dialog) -> Message | None:
+    """Сообщение клиента, которое ждёт ответа: последнее в диалоге и входящее. Иначе None."""
+    last = dialog.messages.order_by("-sent_at", "-id").first()
+    return last if last is not None and last.direction == Message.Direction.IN else None
+
+
+def reply_after(message: Message) -> Message | None:
+    """Первый ответ компании после этого сообщения клиента."""
+    return (
+        message.dialog.messages.filter(
+            direction=Message.Direction.OUT, sent_at__gte=message.sent_at
+        )
+        .order_by("sent_at", "id")
+        .first()
+    )
+
+
 def mark_read(user, dialog_id: int) -> Dialog:
     dialog = get_dialog(user, dialog_id)
     if dialog.unread:

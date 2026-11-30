@@ -6,8 +6,9 @@ import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { t } from "../strings";
-import type { ChatChannels, ChatDialog, ChatFeed, ChatMessage } from "../types";
+import type { AgentPolicy, ChatChannels, ChatDialog, ChatFeed, ChatMessage } from "../types";
 import { ErrorLine } from "../ui";
+import DraftPanel from "./DraftPanel";
 import Numbers from "./Numbers";
 
 const API = "/api/v1/chat";
@@ -67,6 +68,7 @@ function Bubble({ message }: { message: ChatMessage }) {
 
 function Feed(props: {
   dialogId: number;
+  draftsOn: boolean;
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
@@ -237,6 +239,14 @@ function Feed(props: {
           <li ref={end} aria-hidden="true" />
         </ol>
       )}
+      {props.draftsOn && feed && dialog && !dialog.is_personal && (
+        <DraftPanel
+          dialogId={dialogId}
+          waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
+          canSend={feed.can_send}
+          onUse={setText}
+        />
+      )}
       {feed && dialog && feed.can_send && (
         <form className="chat-send" onSubmit={send}>
           <textarea
@@ -300,6 +310,18 @@ export default function Chat({ me }: { me: Me }) {
       window.clearInterval(timer);
     };
   }, [channel, query, turn]);
+
+  // Черновики агента включает владелец платформы в консоли.
+  const [draftsOn, setDraftsOn] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getJson<AgentPolicy>("/api/v1/agent/policy")
+      .then((policy) => active && setDraftsOn(policy.drafts_on))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Почему из системы нельзя ответить: личный диалог, режим чтения или номер не подключён.
   const reason = useCallback(
@@ -396,6 +418,7 @@ export default function Chat({ me }: { me: Me }) {
             <Feed
               key={open}
               dialogId={open}
+              draftsOn={draftsOn}
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}

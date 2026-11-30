@@ -1334,6 +1334,74 @@ video.msg-media {
   justify-self: end;
 }
 
+/* Черновик агента под лентой диалога. */
+.draft {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.draft header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.draft header svg {
+  width: 16px;
+  height: 16px;
+}
+.chat-feed .draft p {
+  max-width: none;
+  margin: 0;
+}
+.chat-feed .draft .draft-text {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  white-space: pre-wrap;
+  background: var(--accent-soft);
+  border-radius: var(--r-s);
+}
+.draft-note {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.draft .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.draft .actions button {
+  white-space: nowrap;
+}
+.draft-redo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.draft-redo .field {
+  flex: 1 1 220px;
+}
+.agent-form {
+  max-width: 640px;
+}
+.toggle {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
 /* Консоль платформы: список ключей и каналов. */
 .console-block {
   display: grid;
