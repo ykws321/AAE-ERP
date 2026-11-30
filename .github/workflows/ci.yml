@@ -128,7 +128,7 @@ jobs:
               file.setframerate(16000)
               file.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(16000)))
           answer = transcribe.to_text(sound.getvalue())
-          assert answer == ("", 1.0), answer
+          assert answer == ("", 1.0, "own"), answer
           print("расшифровка отвечает:", answer)
           PY
       - name: У службы расшифровки нет выхода в интернет
