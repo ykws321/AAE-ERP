@@ -46,6 +46,8 @@
    docker compose up -d --build --wait
    ```
 4. Откройте `http://localhost`.
+
+Компьютер с 1С: порт 80 держит Apache от 1С. Добавьте в `.env` строки `HTTP_PORT=8080` и `HTTPS_PORT=8443`. Адрес системы: `http://localhost:8080`. Коннектору задайте `CRM_URL=http://localhost:8080`.
 5. Остановка: `docker compose down`. Данные базы остаются в томе `db_data`.
 
 ## Часть 3. Сервер с доменом
