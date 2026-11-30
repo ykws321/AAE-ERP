@@ -52,9 +52,11 @@ services:
         condition: service_healthy
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    # Порт 80 на компьютере может быть занят, например сервером Apache от 1С.
+    # Тогда задайте HTTP_PORT и HTTPS_PORT в файле .env.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
