@@ -97,6 +97,12 @@ def test_every_route_names_its_section():
                     action = getattr(operation.view_func, "action", None)
                     assert action == "console.secrets", f"{full} has no action"
                     assert operation.view_func.section == "console", f"{full} is not in console"
+                # Способ расшифровки голосовых: решает, куда идёт звук клиента.
+                if full == "/console/voice":
+                    assert operation.view_func.section == "console", f"{full} is not in console"
+                    if "POST" in operation.methods:
+                        action = getattr(operation.view_func, "action", None)
+                        assert action == "console.voice", f"{full} has no action"
                 # Очередь фоновых заданий видит только раздел «Консоль платформы».
                 if full == "/console/jobs":
                     assert operation.view_func.section == "console", f"{full} is not in console"

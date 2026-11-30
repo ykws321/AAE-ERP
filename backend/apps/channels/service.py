@@ -20,10 +20,11 @@ from apps.audit.service import record
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.vault import service as vault
 from config.errors import ApiProblem
 
 from . import gateway, transcribe
-from .models import Channel, Dialog, Member, Message
+from .models import Channel, Dialog, Member, Message, VoicePolicy
 
 User = get_user_model()
 PAGE = 50
@@ -456,21 +457,58 @@ VOICE_PROBLEMS = {
     "empty": (422, "voice_empty"),
     "busy": (503, "transcriber_busy"),
     "down": (502, "transcriber_down"),
+    "auth": (502, "voice_key_rejected"),
 }
 
 
 def _write_transcript(message: Message, path: Path, *, actor=None, request=None) -> Message:
     """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError."""
     # Служба заданий (actor нет) не держит экран: служба расшифровки даёт ей больше времени.
-    text, seconds = transcribe.to_text(path.read_bytes(), patient=actor is None)
+    text, seconds, provider = transcribe.to_text(path.read_bytes(), patient=actor is None)
     if not text:
         raise transcribe.TranscribeError("empty")
     message.transcript = text[:MAX_TEXT]
     message.save(update_fields=["transcript"])
-    # Журнал хранит длину звука. Текст расшифровки в журнал не идёт.
-    record("chat.voice_transcribed", actor=actor, request=request, obj=message.dialog,
-           data={"message": message.pk, "seconds": seconds, "auto": actor is None})  # fmt: skip
+    # Журнал хранит длину звука и способ. Текст расшифровки в журнал не идёт.
+    data = {"message": message.pk, "seconds": seconds, "auto": actor is None, "provider": provider}
+    record("chat.voice_transcribed", actor=actor, request=request, obj=message.dialog, data=data)
     return message
+
+
+def voice_view() -> dict:
+    """Настройка расшифровки для консоли: выбранный способ и что готово к работе."""
+    policy = transcribe.policy()
+    return {
+        "provider": policy.provider,
+        "auto": policy.auto,
+        "own_on": transcribe.own_is_on(),
+        "key_set": bool(vault.get("elevenlabs_key")),
+        "active": transcribe.provider(),
+    }
+
+
+def set_voice(changes: dict, *, actor, request=None) -> dict:
+    """Правка настройки расшифровки. В запросе только те поля, которые человек меняет."""
+    with transaction.atomic():
+        transcribe.policy()
+        policy = VoicePolicy.objects.select_for_update().get(pk=1)
+        done = {}
+        wanted = changes.get("provider")
+        if wanted is not None and wanted != policy.provider:
+            if wanted not in VoicePolicy.Provider.values:
+                raise ApiProblem(422, "bad_provider")
+            # Способ ElevenLabs без ключа не работает: сначала ключ в «Ключи и токены».
+            if wanted == VoicePolicy.Provider.ELEVENLABS and not vault.get("elevenlabs_key"):
+                raise ApiProblem(409, "voice_key_missing")
+            policy.provider = done["provider"] = wanted
+        if changes.get("auto") is not None and bool(changes["auto"]) != policy.auto:
+            policy.auto = done["auto"] = bool(changes["auto"])
+        if done:
+            policy.updated_by = actor
+            policy.save()
+    if done:
+        record("chat.voice_policy_changed", actor=actor, request=request, data=done)
+    return voice_view()
 
 
 def transcribe_message(user, message_id: int, *, request=None) -> Message:
@@ -491,8 +529,9 @@ def _transcript_key(message_id: int) -> str:
 
 
 def _ask_transcript(message: Message) -> None:
-    """Ставит голосовое в очередь расшифровки. Служба выключена — заданий нет."""
-    if message.kind in VOICE_KINDS and message.media_path and transcribe.is_on():
+    """Ставит голосовое в очередь расшифровки. Расшифровка выключена — заданий нет."""
+    ready = transcribe.is_on() and transcribe.policy().auto
+    if message.kind in VOICE_KINDS and message.media_path and ready:
         jobs.enqueue(TRANSCRIBE, {"message": message.pk}, key=_transcript_key(message.pk))
 
 

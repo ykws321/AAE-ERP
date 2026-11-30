@@ -18,7 +18,13 @@ from config.errors import ApiProblem
 from .models import Secret
 
 # Имена ключей. Подпись и подсказка каждого имени лежат в web/src/strings.ts.
-NAMES = ("ai_key", "meta_app_secret", "meta_page_token", "cloudflare_tunnel_token")
+NAMES = (
+    "ai_key",
+    "elevenlabs_key",
+    "meta_app_secret",
+    "meta_page_token",
+    "cloudflare_tunnel_token",
+)
 MAX_LENGTH = 4000
 
 

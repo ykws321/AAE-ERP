@@ -358,3 +358,35 @@ def hook(request):
     if not isinstance(body, dict):
         raise ApiProblem(422, "bad_request")
     return {"done": service.handle(body)}
+
+
+# --- Консоль платформы: способ расшифровки голосовых ----------------------------------
+
+console = Router(tags=["console"])
+
+
+class VoiceOut(Schema):
+    provider: str
+    auto: bool
+    own_on: bool
+    key_set: bool
+    active: str
+
+
+class VoiceIn(Schema):
+    provider: str | None = Field(None, max_length=20)
+    auto: bool | None = None
+
+
+@console.get("/voice", response=VoiceOut)
+@require_section("console")
+def voice(request):
+    """Способ расшифровки: что выбрано и что готово к работе."""
+    return service.voice_view()
+
+
+@console.post("/voice", response=VoiceOut)
+@require_section("console")
+@require_action("console.voice")
+def set_voice(request, body: VoiceIn):
+    return service.set_voice(body.dict(exclude_none=True), actor=request.user, request=request)

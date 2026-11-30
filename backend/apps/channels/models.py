@@ -182,3 +182,29 @@ class Message(models.Model):
 
     def __str__(self):
         return self.remote_id
+
+
+class VoicePolicy(models.Model):
+    """Настройка расшифровки голосовых. В таблице 1 строка: её меняет владелец платформы."""
+
+    class Provider(models.TextChoices):
+        OWN = "own", "своя служба"
+        ELEVENLABS = "elevenlabs", "ElevenLabs"
+
+    # Своя служба: звук не уходит с сервера. ElevenLabs: звук уходит на серверы ElevenLabs.
+    provider = models.CharField(
+        "способ", max_length=20, choices=Provider.choices, default=Provider.OWN
+    )
+    # Система расшифровывает голосовое сразу после прихода. Иначе — только по кнопке.
+    auto = models.BooleanField("расшифровка сразу", default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        verbose_name = "настройка расшифровки"
+        verbose_name_plural = "настройка расшифровки"
+
+    def __str__(self):
+        return "настройка расшифровки"

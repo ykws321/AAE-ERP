@@ -801,7 +801,7 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     def fake(data, patient=False):
         assert patient is False  # запрос экрана: обычные границы времени
         calls.append(data)
-        return "Здравствуйте, нужна глазурь", 7.5
+        return "Здравствуйте, нужна глазурь", 7.5, "own"
 
     login(client, staff["m1"])
     feed = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()
@@ -819,7 +819,7 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     assert done.status_code == 200 and calls == [b"voice-bytes"]
     assert done.json()["transcript"] == "Здравствуйте, нужна глазурь"
     log = AuditLog.objects.get(action="chat.voice_transcribed")
-    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": False}
+    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": False, "provider": "own"}
     assert log.actor_id == staff["m1"].pk
     post_json(client, url)  # текст уже есть: второго запроса к службе нет
     assert calls == [b"voice-bytes"]
@@ -839,7 +839,7 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
         monkeypatch.setattr(service.transcribe, "to_text", broken)
         answer = post_json(client, url)
         assert (answer.status_code, answer.json()) == (status, {"error": code})
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 3.0))
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 3.0, "own"))
     assert post_json(client, url).json() == {"error": "voice_empty"}
     assert Message.objects.get(pk=first.pk).transcript == ""
 
@@ -890,13 +890,14 @@ def test_incoming_voice_goes_to_the_transcription_queue(client, staff, gw, setti
     def fake(data, patient=False):
         assert patient is True  # запрос службы заданий: широкие границы времени
         calls.append(data)
-        return "Здравствуйте, нужна глазурь", 7.5
+        return "Здравствуйте, нужна глазурь", 7.5, "own"
 
     monkeypatch.setattr(service.transcribe, "to_text", fake)
     assert jobs.work_once() is True
     assert Message.objects.get(pk=first.pk).transcript == "Здравствуйте, нужна глазурь"
     log = AuditLog.objects.get(action="chat.voice_transcribed")
-    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": True} and log.actor is None
+    assert log.data == {"message": first.pk, "seconds": 7.5, "auto": True, "provider": "own"}
+    assert log.actor is None
     assert Job.objects.get(pk=jobs_[0].pk).state == Job.State.DONE
     items = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
     assert {row["id"] for row in items if row["transcribing"]} == {mine.pk}
@@ -941,7 +942,7 @@ def test_transcription_job_handles_each_refusal(client, staff, gw, settings, mon
         refuse(kind)
         _, job, _ = run(f"IN-bad-{index}")  # повтор не поможет: задание закрыто с кодом
         assert (job.state, job.attempts, job.error) == (Job.State.FAILED, 1, code), kind
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 2.0))
+    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 2.0, "own"))
     message, job, _ = run("IN-empty")
     assert (job.state, job.error) == (Job.State.FAILED, "voice_empty")
     assert Message.objects.get(pk=message.pk).transcript == ""
@@ -949,7 +950,9 @@ def test_transcription_job_handles_each_refusal(client, staff, gw, settings, mon
 
     calls = []
     monkeypatch.setattr(
-        service.transcribe, "to_text", lambda data, patient=False: calls.append(1) or ("т", 1.0)
+        service.transcribe,
+        "to_text",
+        lambda data, patient=False: calls.append(1) or ("т", 1.0, "own"),
     )
     gw.media = (b"other-voice", "audio/ogg", "")
     message = voice_in(client, channel, "IN-gone")
@@ -980,7 +983,7 @@ def test_worker_process_knows_the_handlers():
     assert "'channels.transcribe'" in run.stdout and "'jobs.prune'" in run.stdout
 
 
-def test_transcriber_request(monkeypatch, settings):
+def test_transcriber_request(monkeypatch, settings, db):
     from apps.channels import transcribe
 
     with pytest.raises(transcribe.TranscribeError) as problem:
@@ -993,7 +996,7 @@ def test_transcriber_request(monkeypatch, settings):
     settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://gateway.test/", "voice-key"
     http = FakeHttp({"/transcribe": {"text": " Привет ", "language": "ru", "seconds": 2.5}})
     monkeypatch.setattr(transcribe.urllib.request, "urlopen", http)
-    assert transcribe.is_on() and transcribe.to_text(b"audio") == ("Привет", 2.5)
+    assert transcribe.is_on() and transcribe.to_text(b"audio") == ("Привет", 2.5, "own")
     method, path, _body, headers = http.requests[0]
     assert (method, path) == ("POST", "/transcribe")
     assert headers["Authorization"] == "Bearer voice-key"
@@ -1022,6 +1025,184 @@ def test_transcriber_request(monkeypatch, settings):
         with pytest.raises(transcribe.TranscribeError) as problem:
             transcribe.to_text(b"audio")
         assert problem.value.kind == kind, answer
+
+
+ELEVEN = "http://gateway.test/eleven"
+
+
+def eleven_on(settings, client, staff):
+    """Ключ ElevenLabs задан, способ ElevenLabs выбран владельцем платформы."""
+    from apps.vault import service as vault
+
+    settings.ELEVENLABS_URL = ELEVEN
+    vault.set_value("elevenlabs_key", "xi-test-key-123", actor=staff["boss"])
+    login(client, staff["boss"])
+    answer = post_json(client, "/api/v1/console/voice", {"provider": "elevenlabs"})
+    assert answer.status_code == 200, answer.content
+    return answer.json()
+
+
+def test_elevenlabs_request_and_answers(monkeypatch, settings):
+    from apps.channels import elevenlabs
+
+    settings.ELEVENLABS_URL = ELEVEN
+    words = [
+        {"text": "Сәлем", "end": 0.6},
+        {"text": " ", "end": None},
+        {"text": "әлем", "end": 1.9},
+    ]
+    http = FakeHttp({"/eleven": {"text": " Сәлем әлем ", "language_code": "kaz", "words": words}})
+    monkeypatch.setattr(elevenlabs.urllib.request, "urlopen", http)
+    assert elevenlabs.to_text(b"OGG-BYTES", "xi-key", timeout=33) == ("Сәлем әлем", 1.9)
+    method, path, body, headers = http.requests[0]
+    assert (method, path, http.timeout) == ("POST", "/eleven", 33)
+    assert headers["Xi-api-key"] == "xi-key"
+    # Тело запроса: форма с моделью, без меток звуков, и файл звука без правки.
+    boundary = headers["Content-type"].split("boundary=")[1]
+    parts = body.split(b"--" + boundary.encode())
+    assert headers["Content-type"].startswith("multipart/form-data; boundary=")
+    assert parts[1] == b'\r\nContent-Disposition: form-data; name="model_id"\r\n\r\nscribe_v2\r\n'
+    assert (
+        parts[2] == b'\r\nContent-Disposition: form-data; name="tag_audio_events"\r\n\r\nfalse\r\n'
+    )
+    assert parts[3].startswith(b'\r\nContent-Disposition: form-data; name="file"; filename="voice"')
+    assert parts[3].endswith(b"\r\n\r\nOGG-BYTES\r\n") and parts[4] == b"--\r\n"
+
+    http.answers["/eleven"] = {"text": "Привет", "audio_duration_secs": 4.25, "words": words}
+    assert elevenlabs.to_text(b"x", "k", timeout=5) == ("Привет", 4.25)  # длина из поля ответа
+    for odd in (5, "нет", [None, "x", {"end": "1.5"}, {"end": None}]):
+        http.answers["/eleven"] = {"text": None, "words": odd}  # чужой вид поля не роняет запрос
+        assert elevenlabs.to_text(b"x", "k", timeout=5) == ("", 0.0)
+    cases = (
+        (401, "auth"),
+        (402, "auth"),
+        (403, "auth"),
+        (429, "busy"),
+        (422, "bad"),
+        (400, "bad"),
+        (500, "down"),
+        (503, "down"),
+        (URLError(), "down"),
+        (["x"], "down"),
+        (b"not json", "down"),
+    )
+    for answer, kind in cases:
+        http.answers["/eleven"] = answer
+        with pytest.raises(elevenlabs.Refused) as problem:
+            elevenlabs.to_text(b"x", "k", timeout=5)
+        assert problem.value.kind == kind, answer
+
+
+def test_owner_picks_the_voice_provider(client, staff, settings):
+    url = "/api/v1/console/voice"
+    login(client, staff["m1"])
+    assert client.get(url).status_code == 403
+    login(client, staff["head"])
+    assert post_json(client, url, {"provider": "own"}).status_code == 403
+    login(client, staff["boss"])
+    start = {"provider": "own", "auto": True, "own_on": False, "key_set": False, "active": ""}
+    assert client.get(url).json() == start
+    answer = post_json(client, url, {"provider": "elevenlabs"})  # ключа нет: способ не включить
+    assert (answer.status_code, answer.json()) == (409, {"error": "voice_key_missing"})
+    assert post_json(client, url, {"provider": "google"}).json() == {"error": "bad_provider"}
+    assert not AuditLog.objects.filter(action="chat.voice_policy_changed").exists()
+
+    view = eleven_on(settings, client, staff)
+    assert view == {**start, "provider": "elevenlabs", "key_set": True, "active": "elevenlabs"}
+    log = AuditLog.objects.get(action="chat.voice_policy_changed")
+    assert log.data == {"provider": "elevenlabs"} and log.actor_id == staff["boss"].pk
+    post_json(client, url, {"provider": "elevenlabs"})  # повтор ничего не меняет
+    assert AuditLog.objects.filter(action="chat.voice_policy_changed").count() == 1
+    assert post_json(client, url, {"auto": False}).json()["auto"] is False
+    post_json(client, url, {"auto": False})  # повтор ничего не меняет
+    assert AuditLog.objects.filter(action="chat.voice_policy_changed").count() == 2
+    assert AuditLog.objects.filter(action="chat.voice_policy_changed").first().data == {
+        "auto": False
+    }
+    # Ключ удалён: способ остаётся выбранным, но не работает. Своя служба выключена.
+    post_json(client, "/api/v1/console/secrets/elevenlabs_key/clear")
+    assert client.get(url).json()["active"] == ""
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://gateway.test/", "voice-key"
+    view = client.get(url).json()
+    assert (view["provider"], view["own_on"], view["active"]) == ("elevenlabs", True, "own")
+    assert post_json(client, url, {"provider": "own"}).json()["provider"] == "own"
+
+
+def test_voice_goes_to_elevenlabs_with_a_fallback(client, staff, settings, monkeypatch):
+    from apps.channels import transcribe
+
+    eleven_on(settings, client, staff)
+    http = FakeHttp({"/eleven": {"text": "Сәлем", "audio_duration_secs": 3.0}})
+    monkeypatch.setattr(transcribe.urllib.request, "urlopen", http)
+    assert transcribe.is_on() and transcribe.provider() == "elevenlabs"
+    assert transcribe.to_text(b"audio") == ("Сәлем", 3.0, "elevenlabs")
+    assert http.requests[-1][3]["Xi-api-key"] == "xi-test-key-123"
+    assert http.timeout == transcribe.TIMEOUT
+    transcribe.to_text(b"audio", patient=True)
+    assert http.timeout == transcribe.PATIENT_TIMEOUT
+
+    # Своя служба выключена: отказ ElevenLabs идёт наверх как есть.
+    for answer, kind in ((401, "auth"), (500, "down"), (429, "busy"), (422, "bad")):
+        http.answers["/eleven"] = answer
+        with pytest.raises(transcribe.TranscribeError) as problem:
+            transcribe.to_text(b"audio")
+        assert problem.value.kind == kind
+
+    # Своя служба включена: она берёт звук, когда ElevenLabs не отвечает или ключ отклонён.
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://gateway.test/", "voice-key"
+    http.answers["/transcribe"] = {"text": "Привет", "seconds": 2.5}
+    for answer in (401, 500, 429):
+        http.answers["/eleven"] = answer
+        http.requests.clear()
+        assert transcribe.to_text(b"audio") == ("Привет", 2.5, "own")
+        assert [row[1] for row in http.requests] == ["/eleven", "/transcribe"]
+    http.answers["/eleven"] = 422  # звук не разобран: своя служба его тоже не разберёт
+    with pytest.raises(transcribe.TranscribeError) as problem:
+        transcribe.to_text(b"audio")
+    assert problem.value.kind == "bad"
+
+    # Способ «своя служба»: звук не уходит в ElevenLabs, хотя ключ задан.
+    login(client, staff["boss"])
+    post_json(client, "/api/v1/console/voice", {"provider": "own"})
+    http.requests.clear()
+    assert transcribe.to_text(b"audio") == ("Привет", 2.5, "own")
+    assert [row[1] for row in http.requests] == ["/transcribe"]
+
+
+def test_elevenlabs_transcript_reaches_the_dialog(client, staff, gw, settings, monkeypatch):
+    from apps.channels import transcribe
+
+    channel = make_channel(staff, owner="m1")
+    gw.media = (b"voice-bytes", "audio/ogg", "")
+    eleven_on(settings, client, staff)
+    http = FakeHttp({"/eleven": {"text": "Сәлеметсіз бе", "audio_duration_secs": 5.5}})
+    monkeypatch.setattr(transcribe.urllib.request, "urlopen", http)
+    first = voice_in(client, channel, "IN-1")
+    assert jobs.work_once() is True  # голосовое ушло в очередь и расшифровано само
+    assert Message.objects.get(pk=first.pk).transcript == "Сәлеметсіз бе"
+    log = AuditLog.objects.get(action="chat.voice_transcribed")
+    assert log.data == {"message": first.pk, "seconds": 5.5, "auto": True, "provider": "elevenlabs"}
+
+    # «Расшифровка сразу» выключена: голосовое ждёт кнопку.
+    login(client, staff["boss"])
+    post_json(client, "/api/v1/console/voice", {"auto": False})
+    second = voice_in(client, channel, "IN-2")
+    assert not Job.objects.filter(key=f"transcribe:{second.pk}").exists()
+    login(client, staff["m1"])
+    done = post_json(client, f"{CHAT}/messages/{second.pk}/transcribe")
+    assert done.status_code == 200 and done.json()["transcript"] == "Сәлеметсіз бе"
+
+    # Ключ отклонён, своей службы нет: экран получает понятный код.
+    Message.objects.filter(pk=second.pk).update(transcript="")
+    http.answers["/eleven"] = 401
+    answer = post_json(client, f"{CHAT}/messages/{second.pk}/transcribe")
+    assert (answer.status_code, answer.json()) == (502, {"error": "voice_key_rejected"})
+    login(client, staff["boss"])
+    post_json(client, "/api/v1/console/voice", {"auto": True})
+    third = voice_in(client, channel, "IN-3")
+    jobs.work_once()
+    job = Job.objects.get(key=f"transcribe:{third.pk}")
+    assert (job.state, job.error) == (Job.State.FAILED, "voice_key_rejected")
 
 
 def test_voice_time_limits_fit_each_other():
