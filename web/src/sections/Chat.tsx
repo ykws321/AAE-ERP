@@ -63,6 +63,8 @@ function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () =
     );
   }
   if (!props.canAsk || !message.media) return null;
+  // Голосовое стоит в очереди расшифровки: текст появится сам.
+  if (message.transcribing) return <p className="msg-note">{t.chat.transcribing}</p>;
 
   async function ask() {
     setBusy(true);

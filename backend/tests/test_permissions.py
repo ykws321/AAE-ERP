@@ -97,6 +97,9 @@ def test_every_route_names_its_section():
                     action = getattr(operation.view_func, "action", None)
                     assert action == "console.secrets", f"{full} has no action"
                     assert operation.view_func.section == "console", f"{full} is not in console"
+                # Очередь фоновых заданий видит только раздел «Консоль платформы».
+                if full == "/console/jobs":
+                    assert operation.view_func.section == "console", f"{full} is not in console"
                 # Раздел «Сообщения»: диалоги ведёт отдел продаж, номера ведёт РОП.
                 if full.startswith("/chat"):
                     action = getattr(operation.view_func, "action", None)

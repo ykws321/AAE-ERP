@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { AgentPolicy, ChatChannels, SecretRow } from "../types";
+import type { AgentPolicy, ChatChannels, JobsState, SecretRow } from "../types";
 import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
 
 const API = "/api/v1/console/secrets";
@@ -141,6 +141,72 @@ function AgentBlock({ turn }: { turn: number }) {
 }
 
 // «Консоль платформы»: владелец платформы вводит ключи внешних служб и видит состояние каналов.
+function JobsBlock() {
+  const [state, setState] = useState<JobsState | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      getJson<JobsState>("/api/v1/console/jobs")
+        .then((data) => {
+          if (!active) return;
+          setState(data);
+          setError("");
+        })
+        .catch((problem) => active && setError(problemText(problem)));
+    void load();
+    const timer = window.setInterval(() => void load(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <section className="console-block">
+      <h2>{t.console.jobs}</h2>
+      <p className="muted">{t.console.jobsHint}</p>
+      {error && <ErrorLine text={error} />}
+      {state && (
+        <>
+          <ul className="keys">
+            <li>
+              <div>
+                <b>{t.console.worker}</b>
+                <small>
+                  {`${t.console.jobsQueued}: ${state.queued} · ${t.console.jobsRunning}: ${state.running} · ${t.console.jobsFailed}: ${state.failed_day}`}
+                </small>
+              </div>
+              <span className={`badge ${state.worker_alive ? "state-working" : "state-failed"}`}>
+                {state.worker_alive
+                  ? t.console.workerOn
+                  : t.console.workerOff(formatMoment(state.worker_seen_at))}
+              </span>
+            </li>
+          </ul>
+          {state.last_failed.length > 0 && (
+            <>
+              <p className="muted">{t.console.jobsLastFailed}</p>
+              <ul className="keys">
+                {state.last_failed.map((row, index) => (
+                  <li key={`${row.finished_at}-${index}`}>
+                    <div>
+                      <b>{t.jobKinds[row.kind] ?? row.kind}</b>
+                      <small>{t.errors[row.error] ?? row.error}</small>
+                    </div>
+                    <span className="muted">{formatMoment(row.finished_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Console() {
   const [rows, setRows] = useState<SecretRow[] | null>(null);
   const [channels, setChannels] = useState<ChatChannels | null>(null);
@@ -229,6 +295,7 @@ export default function Console() {
         </ul>
       </section>
       <AgentBlock turn={keysTurn} />
+      <JobsBlock />
       <section className="console-block">
         <h2>{t.console.channels}</h2>
         <p className="muted">{t.console.channelsHint}</p>

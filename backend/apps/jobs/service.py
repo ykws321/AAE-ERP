@@ -1,0 +1,278 @@
+"""Фоновые задания: постановка в очередь и исполнение.
+
+Модуль ставит задание вызовом enqueue. Служба worker (команда runjobs) берёт задание и зовёт
+обработчик. Обработчик объявляет декоратор handler в файле service.py своего модуля.
+
+Данные задания — только номера записей. Текст клиентов и ключи в задание не идут.
+"""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Exists, F, OuterRef, Q
+from django.utils import timezone
+
+from .models import Beat, Job
+
+log = logging.getLogger(__name__)
+
+State = Job.State
+LIVE = (State.QUEUED, State.RUNNING)
+# Задание «идёт» дольше этого времени: служба упала посреди работы.
+STALE = timedelta(minutes=10)
+# Пауза до повтора после ошибки обработчика: 1-й повтор, 2-й повтор, все следующие.
+BACKOFF = (30, 120, 600)
+# Обработчик переносит задание (Later) не больше этого числа раз.
+MAX_WAITS = 200
+# Служба отмечается раз в несколько секунд. Отметка старше — служба не работает.
+BEAT_LIMIT = timedelta(seconds=60)
+KEEP_DONE = timedelta(days=7)
+KEEP_FAILED = timedelta(days=30)
+
+
+class Later(Exception):
+    """Обработчик просит запустить задание позже. Попытка не считается."""
+
+    def __init__(self, at: datetime):
+        super().__init__("later")
+        self.at = at
+
+
+class Retry(Exception):
+    """Обработчик просит повтор с паузой. Код ошибки идёт в задание вместо вида исключения."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class Failed(Exception):
+    """Обработчик закрывает задание с кодом ошибки. Повтора нет."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Handler:
+    run: Callable[[dict], None]
+    attempts: int
+    every: int | None
+    failed: Callable[[dict, str], None] | None
+
+
+HANDLERS: dict[str, Handler] = {}
+
+
+def handler(kind: str, *, attempts: int = 3, every: int | None = None, failed=None):
+    """Объявляет обработчик вида заданий.
+
+    attempts — сколько раз система запускает задание при ошибке обработчика.
+    every — период в секундах: система сама ставит такое задание снова и снова.
+    failed — функция (данные, код): система зовёт её, когда закрывает задание с ошибкой.
+    """
+
+    def register(function):
+        if kind in HANDLERS:
+            raise ValueError(f"Вид заданий {kind} уже имеет обработчик")
+        HANDLERS[kind] = Handler(function, attempts, every, failed)
+        return function
+
+    return register
+
+
+def enqueue(
+    kind: str,
+    payload: dict | None = None,
+    *,
+    lane: str = "",
+    key: str = "",
+    run_at: datetime | None = None,
+) -> Job:
+    """Новое задание. Живое задание с тем же ключом система возвращает без копии."""
+    for _ in range(3):
+        if key:
+            alive = Job.objects.filter(key=key, state__in=LIVE).first()
+            if alive is not None:
+                return alive
+        try:
+            with transaction.atomic():
+                return Job.objects.create(
+                    kind=kind,
+                    payload=payload or {},
+                    lane=lane,
+                    key=key,
+                    run_at=run_at or timezone.now(),
+                )
+        except IntegrityError:
+            continue  # другой запрос поставил задание с этим ключом между проверкой и записью
+    raise RuntimeError("Задание не поставлено: ключ занят и свободен попеременно")
+
+
+def cancel(job_id: int) -> bool:
+    """Отмена задания в очереди. Начатое задание система не отменяет."""
+    done = Job.objects.filter(pk=job_id, state=State.QUEUED).update(
+        state=State.CANCELLED, finished_at=timezone.now()
+    )
+    return done == 1
+
+
+def alive_keys(keys: list[str]) -> set[str]:
+    """Ключи из списка, по которым есть живое задание."""
+    if not keys:
+        return set()
+    return set(Job.objects.filter(key__in=keys, state__in=LIVE).values_list("key", flat=True))
+
+
+def take(now: datetime | None = None) -> Job | None:
+    """Берёт готовое задание и отмечает его «идёт». Полоса отдаёт самое старое, по 1 за раз."""
+    now = now or timezone.now()
+    running = Job.objects.filter(lane=OuterRef("lane"), state=State.RUNNING)
+    older = Job.objects.filter(lane=OuterRef("lane"), state=State.QUEUED, pk__lt=OuterRef("pk"))
+    free = Q(lane="") | (Q(~Exists(running)) & Q(~Exists(older)))
+    with transaction.atomic():
+        job = (
+            Job.objects.select_for_update(skip_locked=True)
+            .filter(free, state=State.QUEUED, run_at__lte=now)
+            .order_by("run_at", "pk")
+            .first()
+        )
+        if job is None:
+            return None
+        job.state, job.started_at, job.attempts = State.RUNNING, now, job.attempts + 1
+        job.save(update_fields=["state", "started_at", "attempts"])
+    return job
+
+
+def _close(job: Job, state: str, error: str = "") -> None:
+    Job.objects.filter(pk=job.pk).update(state=state, error=error, finished_at=timezone.now())
+    spec = HANDLERS.get(job.kind)
+    if state == State.FAILED and spec is not None and spec.failed is not None:
+        try:
+            spec.failed(job.payload, error)
+        except Exception as problem:  # ошибка уборки не роняет службу
+            log.error("jobs: уборка %s упала: %s", job.kind, type(problem).__name__)
+
+
+def _requeue(job: Job, at: datetime, **changes) -> None:
+    Job.objects.filter(pk=job.pk).update(state=State.QUEUED, run_at=at, started_at=None, **changes)
+
+
+def run(job: Job) -> None:
+    """Исполняет взятое задание и записывает итог."""
+    spec = HANDLERS.get(job.kind)
+    if spec is None:
+        return _close(job, State.FAILED, "unknown_kind")
+    try:
+        spec.run(job.payload)
+    except Later as wait:
+        if job.waits >= MAX_WAITS:
+            return _close(job, State.FAILED, "waited_too_long")
+        return _requeue(job, wait.at, attempts=F("attempts") - 1, waits=F("waits") + 1)
+    except Failed as stop:
+        return _close(job, State.FAILED, stop.code[:60])
+    except Exception as problem:
+        # В журнал идёт вид ошибки. Текст ошибки может нести данные клиента.
+        name = (problem.code if isinstance(problem, Retry) else type(problem).__name__)[:60]
+        log.error("jobs: %s #%s упало: %s", job.kind, job.pk, name)
+        if job.attempts >= spec.attempts:
+            return _close(job, State.FAILED, name)
+        pause = BACKOFF[min(job.attempts, len(BACKOFF)) - 1]
+        return _requeue(job, timezone.now() + timedelta(seconds=pause), error=name)
+    return _close(job, State.DONE)
+
+
+def work_once(now: datetime | None = None) -> bool:
+    """Берёт и исполняет 1 задание. False: готовых заданий нет."""
+    job = take(now)
+    if job is None:
+        return False
+    run(job)
+    return True
+
+
+def recover(now: datetime | None = None) -> int:
+    """Задание «идёт» дольше STALE: служба упала. Оно идёт в очередь или закрывается с ошибкой."""
+    now = now or timezone.now()
+    count = 0
+    for job in Job.objects.filter(state=State.RUNNING, started_at__lt=now - STALE):
+        spec = HANDLERS.get(job.kind)
+        if spec is None or job.attempts >= spec.attempts:
+            _close(job, State.FAILED, "stale")
+        else:
+            _requeue(job, now, error="stale")
+        count += 1
+    return count
+
+
+def _period_key(kind: str) -> str:
+    return f"every:{kind}"
+
+
+def plan(now: datetime | None = None) -> list[Job]:
+    """Ставит задания с периодом: 1 живое задание на вид. Срок: конец прошлого запуска + период."""
+    now = now or timezone.now()
+    made = []
+    for kind, spec in HANDLERS.items():
+        if spec.every is None:
+            continue
+        key = _period_key(kind)
+        if Job.objects.filter(key=key, state__in=LIVE).exists():
+            continue
+        last = (
+            Job.objects.filter(key=key, finished_at__isnull=False).order_by("-finished_at").first()
+        )
+        due = last.finished_at + timedelta(seconds=spec.every) if last else now
+        made.append(enqueue(kind, key=key, run_at=max(due, now)))
+    return made
+
+
+def beat(now: datetime | None = None) -> None:
+    Beat.objects.update_or_create(pk=1, defaults={"seen_at": now or timezone.now()})
+
+
+def alive(now: datetime | None = None) -> bool:
+    """Служба worker отмечалась не позже BEAT_LIMIT назад."""
+    row = Beat.objects.filter(pk=1).first()
+    return row is not None and (now or timezone.now()) - row.seen_at <= BEAT_LIMIT
+
+
+def tick(now: datetime | None = None) -> None:
+    """Шаг службы: отметка, возврат зависших заданий, задания с периодом."""
+    beat(now)
+    recover(now)
+    plan(now)
+
+
+def overview(now: datetime | None = None) -> dict:
+    """Состояние очереди для консоли платформы. Данные заданий консоль не показывает."""
+    now = now or timezone.now()
+    row = Beat.objects.filter(pk=1).first()
+    counts = dict(Job.objects.filter(state__in=LIVE).values_list("state").annotate(n=Count("pk")))
+    day = now - timedelta(days=1)
+    failed = Job.objects.filter(state=State.FAILED, finished_at__gte=day)
+    return {
+        "worker_alive": alive(now),
+        "worker_seen_at": row.seen_at if row else None,
+        "queued": counts.get(State.QUEUED, 0),
+        "running": counts.get(State.RUNNING, 0),
+        "failed_day": failed.count(),
+        "last_failed": [
+            {"kind": job.kind, "error": job.error, "finished_at": job.finished_at}
+            for job in failed.order_by("-finished_at")[:10]
+        ],
+    }
+
+
+@handler("jobs.prune", every=3600)
+def prune(payload: dict) -> None:
+    """Очередь не растёт без границы: закрытые задания живут 7 дней, ошибки — 30 дней."""
+    now = timezone.now()
+    Job.objects.filter(
+        state__in=(State.DONE, State.CANCELLED), finished_at__lt=now - KEEP_DONE
+    ).delete()
+    Job.objects.filter(state=State.FAILED, finished_at__lt=now - KEEP_FAILED).delete()

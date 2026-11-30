@@ -1,0 +1,392 @@
+"""Фоновые задания: очередь, полосы, ключи, повторы, зависшие задания, задания с периодом."""
+
+import threading
+from datetime import timedelta
+
+import pytest
+from django.core.management import call_command
+from django.db import close_old_connections
+from django.utils import timezone
+
+from apps.jobs import service
+from apps.jobs.models import Beat, Job
+
+State = Job.State
+
+
+@pytest.fixture
+def kinds(monkeypatch):
+    """Обработчики теста: вид → функция. Настоящие обработчики тест не трогает."""
+    calls = []
+
+    def add(kind, function=None, **options):
+        def run(payload):
+            calls.append((kind, payload))
+            if function is not None:
+                function(payload)
+
+        spec = service.Handler(
+            run, options.get("attempts", 3), options.get("every"), options.get("failed")
+        )
+        monkeypatch.setitem(service.HANDLERS, kind, spec)
+
+    add.calls = calls
+    return add
+
+
+def state(job):
+    return Job.objects.get(pk=job.pk)
+
+
+@pytest.mark.django_db
+def test_job_runs_once_and_closes(kinds):
+    kinds("t.ok")
+    job = service.enqueue("t.ok", {"message": 7})
+    assert (job.state, job.attempts, job.lane, job.key) == (State.QUEUED, 0, "", "")
+    assert service.work_once() is True
+    done = state(job)
+    assert (done.state, done.attempts, done.error) == (State.DONE, 1, "")
+    assert done.started_at is not None and done.finished_at is not None
+    assert kinds.calls == [("t.ok", {"message": 7})]
+    assert service.work_once() is False and len(kinds.calls) == 1
+
+
+@pytest.mark.django_db
+def test_jobs_without_a_lane_run_side_by_side(kinds):
+    kinds("t.ok")
+    first, second = service.enqueue("t.ok"), service.enqueue("t.ok")
+    assert service.take().pk == first.pk
+    assert service.take().pk == second.pk  # 1-е задание ещё идёт: пустая полоса не очередь
+
+
+@pytest.mark.django_db
+def test_job_waits_for_its_time(kinds):
+    kinds("t.ok")
+    now = timezone.now()
+    job = service.enqueue("t.ok", run_at=now + timedelta(seconds=30))
+    assert service.take(now + timedelta(seconds=29)) is None
+    taken = service.take(now + timedelta(seconds=30))
+    assert taken.pk == job.pk and taken.state == State.RUNNING and taken.attempts == 1
+
+
+@pytest.mark.django_db
+def test_one_live_job_per_key(kinds):
+    kinds("t.ok")
+    first = service.enqueue("t.ok", key="transcribe:5")
+    assert service.enqueue("t.ok", key="transcribe:5").pk == first.pk  # в очереди
+    service.take()
+    assert service.enqueue("t.ok", key="transcribe:5").pk == first.pk  # идёт
+    assert service.alive_keys(["transcribe:5", "transcribe:6"]) == {"transcribe:5"}
+    service.run(first)
+    assert service.alive_keys(["transcribe:5"]) == set() and service.alive_keys([]) == set()
+    second = service.enqueue("t.ok", key="transcribe:5")  # прошлое закрыто: новое задание
+    assert second.pk != first.pk
+    assert service.enqueue("t.ok").pk != service.enqueue("t.ok").pk  # без ключа копии разрешены
+
+
+@pytest.mark.django_db
+def test_lane_gives_the_oldest_job_one_at_a_time(kinds):
+    kinds("t.ok")
+    now = timezone.now()
+    first = service.enqueue("t.ok", lane="wa1", run_at=now + timedelta(seconds=60))
+    second = service.enqueue("t.ok", lane="wa1", run_at=now)
+    other = service.enqueue("t.ok", lane="wa2", run_at=now)
+    free = service.enqueue("t.ok", run_at=now)
+    # 2-е задание полосы ждёт 1-е, хотя его время пришло. Другая полоса и задание без полосы идут.
+    assert [service.take(now).pk, service.take(now).pk] == [other.pk, free.pk]
+    assert service.take(now) is None
+    later = now + timedelta(seconds=60)
+    assert service.take(later).pk == first.pk
+    assert service.take(later) is None  # 1-е задание идёт: полоса занята
+    service.run(state(first))
+    assert service.take(later).pk == second.pk
+
+
+@pytest.mark.django_db
+def test_closed_jobs_do_not_block_the_lane(kinds):
+    kinds("t.ok")
+    old = service.enqueue("t.ok", lane="wa1")
+    assert service.cancel(old.pk) is True and state(old).state == State.CANCELLED
+    assert service.cancel(old.pk) is False  # отмена только из очереди
+    new = service.enqueue("t.ok", lane="wa1")
+    taken = service.take()
+    assert taken.pk == new.pk
+    assert service.cancel(new.pk) is False and state(new).state == State.RUNNING
+
+
+@pytest.mark.django_db
+def test_later_moves_the_job_without_an_attempt(kinds, monkeypatch):
+    at = timezone.now() + timedelta(minutes=5)
+
+    def busy(payload):
+        raise service.Later(at)
+
+    kinds("t.later", busy)
+    job = service.enqueue("t.later")
+    service.work_once()
+    moved = state(job)
+    assert (moved.state, moved.run_at, moved.attempts, moved.waits) == (State.QUEUED, at, 0, 1)
+    assert moved.started_at is None and service.take() is None
+    monkeypatch.setattr(service, "MAX_WAITS", 1)
+    service.work_once(at)  # перенос сверх границы закрывает задание
+    assert (state(job).state, state(job).error) == (State.FAILED, "waited_too_long")
+
+
+@pytest.mark.django_db
+def test_failed_closes_the_job_and_calls_cleanup(kinds):
+    seen = []
+
+    def stop(payload):
+        raise service.Failed("voice_empty")
+
+    kinds("t.fail", stop, failed=lambda payload, code: seen.append((payload, code)))
+    job = service.enqueue("t.fail", {"message": 3})
+    service.work_once()
+    closed = state(job)
+    assert (closed.state, closed.error, closed.attempts) == (State.FAILED, "voice_empty", 1)
+    assert seen == [({"message": 3}, "voice_empty")] and service.take() is None
+    kinds("t.fine", failed=lambda payload, code: seen.append("лишний вызов"))
+    service.enqueue("t.fine")
+    service.work_once()
+    assert len(seen) == 1  # уборка идёт только после ошибки
+
+
+@pytest.mark.django_db
+def test_error_repeats_with_a_pause_then_fails(kinds):
+    seen = []
+
+    def broken(payload):
+        raise ConnectionError("секретный текст клиента")
+
+    kinds("t.err", broken, attempts=2, failed=lambda payload, code: seen.append(code))
+    job = service.enqueue("t.err")
+    before = timezone.now()
+    service.work_once()
+    first = state(job)
+    assert (first.state, first.attempts, first.error) == (State.QUEUED, 1, "ConnectionError")
+    pause = (first.run_at - before).total_seconds()
+    assert service.BACKOFF[0] <= pause <= service.BACKOFF[0] + 5 and seen == []
+    assert service.take() is None  # пауза ещё идёт
+    service.work_once(first.run_at)
+    last = state(job)
+    assert (last.state, last.attempts, last.error) == (State.FAILED, 2, "ConnectionError")
+    assert seen == ["ConnectionError"]  # текст ошибки в задание не попал
+
+
+@pytest.mark.django_db
+def test_retry_keeps_the_code_of_the_handler(kinds):
+    def down(payload):
+        raise service.Retry("transcriber_down")
+
+    kinds("t.retry", down, attempts=2)
+    job = service.enqueue("t.retry")
+    service.work_once()
+    assert (state(job).state, state(job).error) == (State.QUEUED, "transcriber_down")
+    service.work_once(state(job).run_at)
+    assert (state(job).state, state(job).error) == (State.FAILED, "transcriber_down")
+
+
+@pytest.mark.django_db
+def test_backoff_grows_and_stops_at_the_last_step(kinds):
+    def broken(payload):
+        raise ValueError
+
+    kinds("t.err", broken, attempts=5)
+    job = service.enqueue("t.err")
+    pauses = []
+    for _ in range(4):
+        before = timezone.now()
+        service.work_once(timezone.now() + timedelta(days=1))
+        pauses.append(round((state(job).run_at - before).total_seconds()))
+    assert pauses == [30, 120, 600, 600]
+
+
+@pytest.mark.django_db
+def test_unknown_kind_and_broken_cleanup(kinds):
+    job = service.enqueue("t.nobody")
+    service.work_once()
+    assert (state(job).state, state(job).error) == (State.FAILED, "unknown_kind")
+
+    def stop(payload):
+        raise service.Failed("x" * 80)
+
+    def cleanup(payload, code):
+        raise RuntimeError("уборка упала")
+
+    kinds("t.fail", stop, failed=cleanup)
+    job = service.enqueue("t.fail")
+    assert service.work_once() is True  # ошибка уборки не роняет службу
+    assert state(job).state == State.FAILED and len(state(job).error) == 60
+
+
+@pytest.mark.django_db
+def test_stale_job_returns_or_fails(kinds):
+    seen = []
+    kinds("t.safe", attempts=3)
+    kinds("t.once", attempts=1, failed=lambda payload, code: seen.append(code))
+    now = timezone.now()
+    safe, once, fresh = (
+        service.enqueue("t.safe"),
+        service.enqueue("t.once"),
+        service.enqueue("t.safe"),
+    )
+    old = now - service.STALE - timedelta(seconds=1)
+    Job.objects.filter(pk__in=(safe.pk, once.pk)).update(
+        state=State.RUNNING, started_at=old, attempts=1
+    )
+    Job.objects.filter(pk=fresh.pk).update(
+        state=State.RUNNING, started_at=now - service.STALE + timedelta(seconds=5), attempts=1
+    )
+    assert service.recover(now) == 2
+    back = state(safe)
+    assert (back.state, back.error, back.run_at, back.started_at) == (
+        State.QUEUED,
+        "stale",
+        now,
+        None,
+    )
+    assert (state(once).state, state(once).error) == (State.FAILED, "stale")  # повтор опасен
+    assert seen == ["stale"] and state(fresh).state == State.RUNNING
+    assert service.recover(now) == 0
+
+
+@pytest.mark.django_db
+def test_periodic_job_has_one_live_copy(kinds, monkeypatch):
+    for kind in list(service.HANDLERS):
+        monkeypatch.delitem(service.HANDLERS, kind)
+    kinds("t.tick", every=300)
+    kinds("t.ok")
+    now = timezone.now()
+    made = service.plan(now)
+    assert [(job.kind, job.key, job.run_at) for job in made] == [("t.tick", "every:t.tick", now)]
+    assert service.plan(now) == []  # живое задание есть
+    service.work_once(now)
+    done = Job.objects.get(kind="t.tick")
+    again = service.plan(now)
+    assert len(again) == 1 and again[0].pk != done.pk
+    assert again[0].run_at == done.finished_at + timedelta(seconds=300)
+    late = done.finished_at + timedelta(hours=2)
+    Job.objects.filter(pk=again[0].pk).delete()
+    assert service.plan(late)[0].run_at == late  # срок давно прошёл: задание идёт сейчас
+
+
+@pytest.mark.django_db
+def test_prune_keeps_fresh_and_live_jobs(kinds):
+    kinds("t.ok")
+    now = timezone.now()
+
+    def make(state_, age):
+        job = service.enqueue("t.ok")
+        Job.objects.filter(pk=job.pk).update(state=state_, finished_at=now - age)
+        return job.pk
+
+    day = timedelta(days=1)
+    gone = {
+        make(State.DONE, service.KEEP_DONE + day),
+        make(State.CANCELLED, service.KEEP_DONE + day),
+        make(State.FAILED, service.KEEP_FAILED + day),
+    }
+    kept = {
+        make(State.DONE, service.KEEP_DONE - day),
+        make(State.FAILED, service.KEEP_DONE + day),
+        make(State.FAILED, service.KEEP_FAILED - day),
+        make(State.QUEUED, service.KEEP_FAILED + day),
+        make(State.RUNNING, service.KEEP_FAILED + day),
+    }
+    service.prune({})
+    left = set(Job.objects.values_list("pk", flat=True))
+    assert left == kept and not left & gone
+    assert service.HANDLERS["jobs.prune"].every == 3600
+
+
+@pytest.mark.django_db
+def test_beat_overview_and_check(kinds):
+    kinds("t.ok")
+    now = timezone.now()
+    assert service.alive(now) is False and service.overview(now)["worker_seen_at"] is None
+    service.beat(now)
+    service.beat(now)
+    assert Beat.objects.count() == 1
+    assert service.alive(now + service.BEAT_LIMIT) is True
+    assert service.alive(now + service.BEAT_LIMIT + timedelta(seconds=1)) is False
+    queued, running = service.enqueue("t.ok"), service.enqueue("t.ok")
+    Job.objects.filter(pk=running.pk).update(state=State.RUNNING)
+    bad = [service.enqueue("t.ok", {"message": 1}) for _ in range(2)]
+    Job.objects.filter(pk=bad[0].pk).update(
+        state=State.FAILED, error="gateway_down", finished_at=now - timedelta(hours=1)
+    )
+    Job.objects.filter(pk=bad[1].pk).update(
+        state=State.FAILED, error="old", finished_at=now - timedelta(days=2)
+    )
+    view = service.overview(now)
+    assert (view["worker_alive"], view["worker_seen_at"]) == (True, now)
+    assert (view["queued"], view["running"], view["failed_day"]) == (1, 1, 1)
+    assert view["last_failed"] == [
+        {"kind": "t.ok", "error": "gateway_down", "finished_at": now - timedelta(hours=1)}
+    ]
+    assert queued.pk  # данные задания консоль не получает: ключа payload в ответе нет
+
+    with pytest.raises(SystemExit) as exit_:
+        call_command("runjobs", check=True)
+    assert exit_.value.code == 0
+    Beat.objects.update(seen_at=now - service.BEAT_LIMIT - timedelta(seconds=5))
+    with pytest.raises(SystemExit) as exit_:
+        call_command("runjobs", check=True)
+    assert exit_.value.code == 1
+
+
+@pytest.mark.django_db
+def test_command_once_runs_due_jobs(kinds):
+    kinds("t.ok")
+    now = timezone.now()
+    due = [service.enqueue("t.ok", {"n": n}) for n in range(3)]
+    wait = service.enqueue("t.ok", run_at=now + timedelta(hours=1))
+    call_command("runjobs", once=True)
+    assert [state(job).state for job in due] == [State.DONE] * 3
+    assert state(wait).state == State.QUEUED and service.alive() is True
+
+
+def test_handler_kind_has_one_function():
+    with pytest.raises(ValueError, match="jobs.prune"):
+        service.handler("jobs.prune")(lambda payload: None)
+    assert service.HANDLERS["jobs.prune"].run is service.prune
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_workers_never_take_one_lane_together(kinds):
+    """Настоящая гонка: 4 потока берут задания 1 полосы. В работе всегда не больше 1 задания."""
+    active, peak, order = [], [], []
+    guard = threading.Lock()
+
+    def slow(payload):
+        with guard:
+            active.append(payload["n"])
+            peak.append(len(active))
+            order.append(payload["n"])
+        threading.Event().wait(0.02)
+        with guard:
+            active.remove(payload["n"])
+
+    kinds("t.lane", slow)
+    for n in range(8):
+        service.enqueue("t.lane", {"n": n}, lane="wa1")
+
+    def worker():
+        try:
+            for _ in range(60):
+                if (
+                    not service.work_once()
+                    and not Job.objects.filter(state__in=service.LIVE).exists()
+                ):
+                    return
+                threading.Event().wait(0.005)
+        finally:
+            close_old_connections()
+
+    pool = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join(timeout=30)
+    assert order == list(range(8)) and max(peak) == 1
+    assert Job.objects.filter(state=State.DONE).count() == 8
