@@ -106,3 +106,14 @@ export type PairPage = { total: number; items: Pair[] };
 export type GroupItem = { id: number; code: string; is_main: boolean; prices: number };
 export type Group = { id: number; name: string; unit: string; chosen: boolean; items: GroupItem[] };
 export type GroupPage = { total: number; copies: number; items: Group[] };
+
+export type Merge = {
+  id: number;
+  name: string;
+  city: string;
+  created_at: string;
+  auto: boolean;
+  by: string;
+  reasons: string[];
+  undone: boolean;
+};

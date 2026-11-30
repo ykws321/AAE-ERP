@@ -209,6 +209,7 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         kept = Client.objects.select_for_update().get(pk=kept.pk)
         absorbed = Client.objects.select_for_update().get(pk=absorbed.pk)
         snapshot = _snapshot(absorbed)
+        before = _snapshot(kept)
         extra = []
         if absorbed.name_key != kept.name_key:
             extra.append(f"название «{absorbed.name}»")
@@ -228,9 +229,11 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         lines = [absorbed.note] if absorbed.note else []
         if extra:
             lines.append("Из слитой карточки: " + "; ".join(extra))
+        added = []
         for line in lines:
             if line not in kept.note:
                 kept.note = (kept.note + "\n" + line).strip()
+                added.append(line)
         kept.save()
         have = set(kept.contacts.values_list("phone", flat=True))
         for contact in absorbed.contacts.all():
@@ -252,6 +255,7 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
             reasons=list(reasons),
             auto=auto,
             merged_by=actor if getattr(actor, "is_authenticated", False) else None,
+            kept_before={**before, "added_lines": added},
         )
         absorbed_id = absorbed.pk
         absorbed.delete()  # пары и строки загрузок с этим клиентом база снимает сама
@@ -263,6 +267,101 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         data={"absorbed": absorbed_id, "auto": auto, "reasons": list(reasons)},
     )
     return kept
+
+
+def list_merges(client_id: int) -> list[MergeRecord]:
+    return list(MergeRecord.objects.filter(kept_id=client_id).select_related("merged_by"))
+
+
+def undo(record_id: int, *, actor=None, request=None) -> Client:
+    """Отменяет слияние: возвращает убранную карточку, её телефоны и отпечатки.
+
+    Поле, которое слияние заполнило и человек потом не менял, снова пустое.
+    Поле, которое человек изменил после слияния, функция не трогает.
+    Пара получает ответ «разные»: система не сольёт эти карточки снова.
+    """
+    with transaction.atomic():
+        entry = MergeRecord.objects.select_for_update().filter(pk=record_id).first()
+        if entry is None:
+            raise ApiProblem(404, "not_found")
+        if entry.undone_at is not None:
+            raise ApiProblem(409, "merge_undone")
+        kept = Client.objects.select_for_update().get(pk=entry.kept_id)
+        snapshot = dict(entry.snapshot)
+        before = entry.kept_before
+        names = {field.name for field in Client._meta.concrete_fields} - {"id", "created_at"}
+        free = not Client.objects.filter(pk=entry.absorbed_id).exists()
+        restored = Client(
+            id=entry.absorbed_id if free else None,
+            **{name: value for name, value in snapshot.items() if name in names},
+        )
+        restored.save(force_insert=True)
+        Client.objects.filter(pk=restored.pk).update(created_at=snapshot["created_at"])
+
+        # Телефоны. Номер, который до слияния был у обеих карточек, остаётся у обеих.
+        had = {item["phone"] for item in before["contacts"]} if before else set()
+        for item in snapshot.get("contacts", []):
+            moved = 0
+            if item["phone"] not in had:
+                moved = kept.contacts.filter(phone=item["phone"]).update(
+                    client=restored, is_primary=item["is_primary"]
+                )
+            if not moved:
+                Contact.objects.create(client=restored, **item)
+        if not kept.contacts.filter(is_primary=True).exists():
+            first = kept.contacts.order_by("id").first()
+            if first is not None:
+                first.is_primary = True
+                first.save(update_fields=["is_primary"])
+
+        # Отпечатки строк файла возвращаются к своей карточке.
+        keys = set(snapshot.get("aliases", [])) | ({snapshot.get("source_key", "")} - {""})
+        own = (set(before["aliases"]) | {before["source_key"]}) if before else set()
+        kept.aliases.filter(source_key__in=keys - own).delete()
+        ClientAlias.objects.bulk_create(
+            [ClientAlias(client=restored, source_key=key) for key in snapshot.get("aliases", [])]
+        )
+
+        if before:
+            changed = []
+            for name in (*FILL, "last_contact_on", "next_contact_on"):
+                now = getattr(kept, name)
+                now = now.isoformat() if hasattr(now, "isoformat") else now
+                if now != before[name] and now == snapshot.get(name):
+                    setattr(kept, name, before[name])
+                    changed.append(name)
+            for line in before.get("added_lines", []):
+                if kept.note == line:
+                    kept.note = ""
+                elif ("\n" + line) in kept.note:
+                    kept.note = kept.note.replace("\n" + line, "", 1)
+                changed.append("note")
+            if changed:
+                kept.save(update_fields=[*set(changed), "updated_at"])
+
+        low, high = sorted([kept.pk, restored.pk])
+        ClientPair.objects.update_or_create(
+            low_id=low,
+            high_id=high,
+            defaults={
+                "score": 1.0,
+                "reasons": entry.reasons,
+                "status": ClientPair.Status.DIFFERENT,
+                "decided_by": actor if getattr(actor, "is_authenticated", False) else None,
+                "decided_at": timezone.now(),
+            },
+        )
+        entry.undone_at = timezone.now()
+        entry.undone_by = actor if getattr(actor, "is_authenticated", False) else None
+        entry.save(update_fields=["undone_at", "undone_by"])
+    record(
+        "clients.merge_undone",
+        actor=actor,
+        request=request,
+        obj=kept,
+        data={"restored": restored.pk, "merge": entry.pk},
+    )
+    return Client.objects.prefetch_related("contacts").get(pk=restored.pk)
 
 
 def list_pairs(*, limit: int = 20, offset: int = 0) -> tuple[list[ClientPair], int]:

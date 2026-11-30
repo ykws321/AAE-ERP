@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { CopyCheck, Search, Upload } from "lucide-react";
-import { getJson } from "../api";
+import { CopyCheck, Pencil, Plus, Search, Upload } from "lucide-react";
+import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatPhone } from "../format";
 import { t } from "../strings";
-import type { Client, ClientPage, PairPage } from "../types";
-import { useDebounced, useList } from "../hooks";
+import type { Client, ClientPage, Merge, PairPage } from "../types";
+import { problemText, useDebounced, useList } from "../hooks";
 import { Empty, ErrorLine, Modal } from "../ui";
+import ClientForm from "./ClientForm";
 import ImportWizard from "./ImportWizard";
 import Pairs from "./Pairs";
 
@@ -29,6 +30,8 @@ export default function Clients({ me }: { me: Me }) {
     `${query}|${city}|${status}`,
   );
   const canImport = me.actions.includes("clients.import");
+  const canEdit = me.actions.includes("clients.edit");
+  const [creating, setCreating] = useState(false);
   const canAnswer = me.actions.includes("clients.pairs");
   const canMerge = me.actions.includes("clients.merge");
   const [pairs, setPairs] = useState(false);
@@ -67,6 +70,12 @@ export default function Clients({ me }: { me: Me }) {
             <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
               <CopyCheck aria-hidden="true" />
               {t.pairs.button(questions)}
+            </button>
+          )}
+          {canEdit && (
+            <button className="ghost with-icon" type="button" onClick={() => setCreating(true)}>
+              <Plus aria-hidden="true" />
+              {t.clients.newButton}
             </button>
           )}
           {importButton}
@@ -150,7 +159,32 @@ export default function Clients({ me }: { me: Me }) {
         </button>
       )}
       {!list.data && !list.error && <p className="muted">{t.loading}</p>}
-      {open && <ClientCard client={open} onClose={() => setOpen(null)} />}
+      {open && (
+        <ClientCard
+          client={open}
+          canEdit={canEdit}
+          canUndo={canMerge}
+          onChange={(client) => {
+            setOpen(client);
+            list.reload();
+            setRound((value) => value + 1);
+          }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {creating && (
+        <ClientForm
+          client={null}
+          onClose={(saved) => {
+            setCreating(false);
+            if (saved) {
+              setOpen(saved);
+              list.reload();
+              setRound((value) => value + 1);
+            }
+          }}
+        />
+      )}
       {importing && (
         <ImportWizard
           onClose={(changed) => {
@@ -176,7 +210,45 @@ export default function Clients({ me }: { me: Me }) {
   );
 }
 
-function ClientCard({ client, onClose }: { client: Client; onClose: () => void }) {
+function ClientCard(props: {
+  client: Client;
+  canEdit: boolean;
+  canUndo: boolean;
+  onChange: (client: Client) => void;
+  onClose: () => void;
+}) {
+  const { client, onClose } = props;
+  const [editing, setEditing] = useState(false);
+  const [merges, setMerges] = useState<Merge[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // Карточки, которые слиты в эту карточку. Ошибка здесь не мешает карточке.
+  useEffect(() => {
+    let active = true;
+    getJson<Merge[]>(`/api/v1/clients/${client.id}/merges`)
+      .then((rows) => {
+        if (active) setMerges(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  async function undo(merge: Merge) {
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(`/api/v1/clients/merges/${merge.id}/undo`);
+      props.onChange(await getJson<Client>(`/api/v1/clients/${client.id}`));
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const card = t.clients.card;
   const facts: [string, string][] = [
     [card.contactPerson, client.contact_person],
@@ -192,11 +264,28 @@ function ClientCard({ client, onClose }: { client: Client; onClose: () => void }
     [card.taskStatus, client.task_status],
     [card.statusText, client.status_text],
   ];
+  if (editing) {
+    return (
+      <ClientForm
+        client={client}
+        onClose={(saved) => {
+          setEditing(false);
+          if (saved) props.onChange(saved);
+        }}
+      />
+    );
+  }
   return (
     <Modal title={client.name} onClose={onClose}>
       <p className="card-line">
         <Status code={client.status} />
         <span>{client.city}</span>
+        {props.canEdit && (
+          <button className="link with-icon card-edit" type="button" onClick={() => setEditing(true)}>
+            <Pencil aria-hidden="true" />
+            {t.clients.edit}
+          </button>
+        )}
       </p>
       {client.contacts.length > 0 && (
         <section className="card-part">
@@ -231,6 +320,36 @@ function ClientCard({ client, onClose }: { client: Client; onClose: () => void }
         <section className="card-part">
           <h3>{card.note}</h3>
           <p className="note">{client.note}</p>
+        </section>
+      )}
+      {merges.length > 0 && (
+        <section className="card-part">
+          <h3>{t.clients.merges.title}</h3>
+          <ul className="merges">
+            {merges.map((merge) => (
+              <li key={merge.id}>
+                <span>
+                  <b>{merge.name}</b>
+                  <small>
+                    {[
+                      merge.city,
+                      formatDate(merge.created_at.slice(0, 10)),
+                      merge.auto ? t.clients.merges.auto : merge.by ? t.clients.merges.by(merge.by) : "",
+                      merge.undone ? t.clients.merges.undone : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                {props.canUndo && !merge.undone && (
+                  <button className="link" type="button" disabled={busy} title={t.clients.merges.hint} onClick={() => void undo(merge)}>
+                    {t.clients.merges.undo}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {error && <ErrorLine text={error} />}
         </section>
       )}
     </Modal>

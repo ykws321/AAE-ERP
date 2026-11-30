@@ -80,6 +80,14 @@ def test_every_route_names_its_section():
                     action = getattr(operation.view_func, "action", None)
                     wanted = "clients.merge" if full.endswith("/scan") else "clients.pairs"
                     assert action == wanted, f"{full} has action {action}"
+                # Карточка: правка — право отдела продаж, отмена слияния — право руководителя.
+                if full in ("/clients", "/clients/{client_id}") and "POST" in operation.methods:
+                    assert getattr(operation.view_func, "action", None) == "clients.edit", full
+                if full.startswith("/clients/merges"):
+                    assert getattr(operation.view_func, "action", None) == "clients.merge", full
+                # Каждый маршрут раздела «Клиенты», который меняет данные, называет действие.
+                if full.startswith("/clients") and "POST" in operation.methods:
+                    assert getattr(operation.view_func, "action", None), f"{full} has no action"
     assert checked >= 12
     assert OPEN_ROUTES | MACHINE_ROUTES <= {
         f"{prefix}{path}".rstrip("/") or "/"

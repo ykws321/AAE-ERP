@@ -235,6 +235,87 @@ def decide_pair(request, pair_id: int, body: VerdictIn):
     return {"ok": True}
 
 
+class ContactIn(Schema):
+    phone: str
+    name: str = ""
+
+
+class ClientIn(Schema):
+    """Поля карточки. Правка шлёт только те поля, которые человек меняет."""
+
+    name: str | None = None
+    city: str | None = None
+    activity: str | None = None
+    status: str | None = None
+    contact_person: str | None = None
+    bin: str | None = None
+    address: str | None = None
+    email: str | None = None
+    site: str | None = None
+    note: str | None = None
+    manager_name: str | None = None
+    next_contact_on: str | None = None
+    next_step: str | None = None
+    contacts: list[ContactIn] | None = None
+
+
+class MergeOut(Schema):
+    id: int
+    name: str
+    city: str
+    created_at: datetime
+    auto: bool
+    by: str
+    reasons: list[str]
+    undone: bool
+
+
+@router.post("", response=ClientOut)
+@require_section("clients")
+@require_action("clients.edit")
+def create_client(request, body: ClientIn):
+    """Новая карточка клиента. Название обязательно."""
+    data = body.dict(exclude_unset=True)
+    return _client(service.create_client(data, actor=request.user, request=request))
+
+
+@router.post("/merges/{record_id}/undo", response=ClientOut)
+@require_section("clients")
+@require_action("clients.merge")
+def undo_merge(request, record_id: int):
+    """Отмена слияния. Ответ — карточка, которая вернулась."""
+    return _client(dedup.undo(record_id, actor=request.user, request=request))
+
+
+@router.get("/{client_id}/merges", response=list[MergeOut])
+@require_section("clients")
+def list_merges(request, client_id: int):
+    """Карточки, которые слиты в эту карточку."""
+    service.get_client(client_id)
+    return [
+        {
+            "id": entry.id,
+            "name": entry.snapshot.get("name", ""),
+            "city": entry.snapshot.get("city", ""),
+            "created_at": entry.created_at,
+            "auto": entry.auto,
+            "by": entry.merged_by.email if entry.merged_by else "",
+            "reasons": entry.reasons,
+            "undone": entry.undone_at is not None,
+        }
+        for entry in dedup.list_merges(client_id)
+    ]
+
+
+@router.post("/{client_id}", response=ClientOut)
+@require_section("clients")
+@require_action("clients.edit")
+def update_client(request, client_id: int, body: ClientIn):
+    """Правка карточки клиента."""
+    data = body.dict(exclude_unset=True)
+    return _client(service.update_client(client_id, data, actor=request.user, request=request))
+
+
 @router.get("/{client_id}", response=ClientOut)
 @require_section("clients")
 def read_client(request, client_id: int):

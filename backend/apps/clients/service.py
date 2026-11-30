@@ -2,6 +2,8 @@
 
 from datetime import date
 
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Case, Q, When
 from django.utils import timezone
@@ -10,7 +12,7 @@ from apps.audit.service import record
 from config.errors import ApiProblem
 
 from . import dedup, importer
-from .models import Client, ClientAlias, Contact, ImportBatch, ImportRow
+from .models import Client, ClientAlias, Contact, ImportBatch, ImportRow, MergeRecord
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 SAMPLE_ROWS = 50
@@ -88,6 +90,163 @@ def get_client(client_id: int) -> Client:
     if client is None:
         raise ApiProblem(404, "not_found")
     return client
+
+
+# --- Карточка: создание и правка ------------------------------------------------
+
+# Поля, которые человек правит руками. Статус задачи и статус из файла приходят из Excel.
+EDITABLE = (
+    "name", "city", "activity", "status", "contact_person", "bin", "address", "email", "site",
+    "note", "manager_name", "next_contact_on", "next_step",
+)  # fmt: skip
+# Правка этих полей меняет список похожих клиентов.
+KEY_FIELDS = {"name", "city", "contact_person", "bin", "email"}
+
+
+def _clean_card(data: dict) -> dict:
+    """Проверяет поля карточки и приводит их к виду базы. Чужие ключи отбрасывает."""
+    clean = {}
+    for name in EDITABLE:
+        if name not in data:
+            continue
+        value = data[name]
+        if name == "next_contact_on":
+            try:
+                clean[name] = date.fromisoformat(value) if value else None
+            except (TypeError, ValueError):
+                raise ApiProblem(422, "bad_date") from None
+            continue
+        text = str(value or "")
+        text = text.strip() if name == "note" else " ".join(text.split())
+        limit = Client._meta.get_field(name).max_length
+        if limit and len(text) > limit:
+            raise ApiProblem(422, "too_long")
+        clean[name] = text
+    if "name" in clean and not importer.name_key(clean["name"]):
+        raise ApiProblem(422, "name_required")
+    if clean.get("status") and clean["status"] not in Client.Status.values:
+        raise ApiProblem(422, "bad_status")
+    if clean.get("bin") and not (clean["bin"].isdigit() and len(clean["bin"]) == 12):
+        raise ApiProblem(422, "bad_bin")
+    if clean.get("email"):
+        clean["email"] = clean["email"].lower()
+        try:
+            validate_email(clean["email"])
+        except ValidationError:
+            raise ApiProblem(422, "bad_email") from None
+    if "city" in clean:
+        clean["city"] = importer.normalize_city(clean["city"])
+    return clean
+
+
+def _clean_phones(items: list[dict], city: str) -> list[dict]:
+    """Телефоны формы: номер в виде +7…, вид и подпись. Плохой номер — ошибка."""
+    phones, seen = [], set()
+    for item in items:
+        text = " ".join(str(item.get("phone") or "").split())
+        if not text:
+            continue
+        found = importer.extract(text, city)
+        if len(found.phones) != 1 or found.loose:
+            raise ApiProblem(422, "bad_phone")
+        number = found.phones[0]["number"]
+        if number in seen:
+            continue
+        seen.add(number)
+        label = " ".join(str(item.get("name") or "").split())[:120]
+        phones.append({"phone": number, "kind": found.phones[0]["kind"], "name": label})
+    return phones
+
+
+def _check_free(clean: dict, phones: list[dict] | None, own_id: int | None):
+    """Телефон и БИН принадлежат 1 клиенту. Второй клиент с ними — ошибка, а не дубль."""
+    others = Client.objects.exclude(pk=own_id) if own_id else Client.objects.all()
+    if clean.get("bin") and others.filter(bin=clean["bin"]).exists():
+        raise ApiProblem(409, "bin_taken")
+    numbers = [item["phone"] for item in phones or []]
+    taken = Contact.objects.filter(phone__in=numbers)
+    if own_id:
+        taken = taken.exclude(client_id=own_id)
+    if taken.exists():
+        raise ApiProblem(409, "phone_taken")
+
+
+def _after_change(client_id: int, *, actor, request) -> Client:
+    """Новый поиск похожих клиентов. Поиск мог слить карточку: тогда отдаём ту, что осталась."""
+    dedup.scan(actor=actor, request=request)
+    if not Client.objects.filter(pk=client_id).exists():
+        merged = MergeRecord.objects.filter(absorbed_id=client_id, undone_at=None).first()
+        if merged is not None:
+            client_id = merged.kept_id
+    return get_client(client_id)
+
+
+def create_client(data: dict, *, actor, request=None) -> Client:
+    clean = _clean_card(data)
+    if "name" not in clean:
+        raise ApiProblem(422, "name_required")
+    phones = _clean_phones(data.get("contacts") or [], clean.get("city", ""))
+    with transaction.atomic():
+        _check_free(clean, phones, None)
+        client = Client.objects.create(**clean, name_key=importer.name_key(clean["name"]))
+        for index, item in enumerate(phones):
+            Contact.objects.create(client=client, is_primary=index == 0, **item)
+    record(
+        "clients.created",
+        actor=actor,
+        request=request,
+        obj=client,
+        data={"name": client.name, "city": client.city, "phones": len(phones)},
+    )
+    return _after_change(client.pk, actor=actor, request=request)
+
+
+def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
+    """Правка карточки. В запросе только те поля, которые человек меняет."""
+    clean = _clean_card(data)
+    with transaction.atomic():
+        client = Client.objects.select_for_update().filter(pk=client_id).first()
+        if client is None:
+            raise ApiProblem(404, "not_found")
+        phones = None
+        if data.get("contacts") is not None:
+            phones = _clean_phones(data["contacts"], clean.get("city", client.city))
+        _check_free(clean, phones, client.pk)
+        changed = [name for name, value in clean.items() if getattr(client, name) != value]
+        for name in changed:
+            setattr(client, name, clean[name])
+        if "name" in changed:
+            client.name_key = importer.name_key(client.name)
+        if changed:
+            client.save()
+        added = removed = relabeled = 0
+        if phones is not None:
+            have = {contact.phone: contact for contact in client.contacts.all()}
+            wanted = [item["phone"] for item in phones]
+            removed = len(have.keys() - set(wanted))
+            client.contacts.exclude(phone__in=wanted).delete()
+            for index, item in enumerate(phones):
+                contact = have.get(item["phone"])
+                if contact is None:
+                    Contact.objects.create(client=client, is_primary=index == 0, **item)
+                    added += 1
+                elif (contact.name, contact.is_primary) != (item["name"], index == 0):
+                    contact.name, contact.is_primary = item["name"], index == 0
+                    contact.save(update_fields=["name", "is_primary"])
+                    relabeled += 1
+    if not (changed or added or removed or relabeled):
+        return get_client(client_id)
+    # Журнал хранит имена полей, а не значения: в полях стоят имена и телефоны людей.
+    record(
+        "clients.updated",
+        actor=actor,
+        request=request,
+        obj=client,
+        data={"fields": changed, "phones_added": added, "phones_removed": removed},
+    )
+    if KEY_FIELDS & set(changed) or added or removed:
+        return _after_change(client_id, actor=actor, request=request)
+    return get_client(client_id)
 
 
 # --- Загрузка из файла ---------------------------------------------------------

@@ -45,6 +45,14 @@ def menu_for(role: str) -> list[str]:
 ACTIONS: dict[str, set[str]] = {
     # Загрузка клиентов из файла меняет базу для всего отдела.
     "clients.import": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Карточку клиента создаёт и правит отдел продаж.
+    "clients.edit": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
     # На вопрос о похожих клиентах отвечает отдел продаж.
     "clients.pairs": {
         Role.MANAGER,
