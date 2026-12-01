@@ -109,6 +109,21 @@ jobs:
         run: curl --fail --silent http://localhost/api/v1/health
       - name: Веб-приложение открывается
         run: curl --fail --silent http://localhost/ | grep -q '<div id="root">'
+      # Проба в настоящем браузере через Caddy (T04): каждая роль входит, видит своё меню,
+      # открывает каждый раздел и вид, выходит. Директор и владелец входят с кодом (T12).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Пользователи пробы в браузере
+        run: docker compose exec -T backend python manage.py shell < ops/e2e_users.py
+      - name: Проба в браузере на телефоне и компьютере
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
       - name: Консоль получает статические файлы
         run: curl --fail --silent --output /dev/null http://localhost/admin/login/
       - name: Вебхук шлюза доходит до сервера по имени контейнера

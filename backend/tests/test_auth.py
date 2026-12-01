@@ -6,7 +6,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.models import Role, User
-from apps.accounts.roles import ALL_SECTIONS, MENU
+from apps.accounts.roles import ACTIONS, ALL_SECTIONS, MENU
 from apps.audit.models import AuditLog
 
 from .conftest import EMAIL, LOGIN_URL, LOGOUT_URL, PASSWORD, do_login, post_json
@@ -203,6 +203,18 @@ def test_every_role_has_a_menu_from_known_sections():
         assert set(sections) <= set(ALL_SECTIONS)
     assert MENU[Role.AGENT] == []
     assert MENU[Role.PLATFORM_OWNER] == ALL_SECTIONS
+
+
+# Главный экран раздела требует право: роль с разделом в меню имеет это право.
+# Иначе раздел открывается с ошибкой 403 (технолог в «Сообщениях», нашла проба T04).
+SECTION_ACTION = {"chat": "chat.work", "stock": "orders.ship"}
+
+
+def test_every_menu_section_opens_for_its_role():
+    for role, sections in MENU.items():
+        for section, action in SECTION_ACTION.items():
+            if section in sections:
+                assert role in ACTIONS[action], (role, section)
 
 
 def guess(client, address, password="wrong-password", email=EMAIL):
