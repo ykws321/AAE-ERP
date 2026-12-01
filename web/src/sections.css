@@ -474,6 +474,7 @@ p.muted.pair-note {
 /* Поля форм: первый запуск, профиль, «Доступы» */
 .field {
   display: grid;
+  align-content: start;
   gap: 6px;
   font-size: var(--t-s);
   color: var(--ink-2);
@@ -526,6 +527,15 @@ p.muted.pair-note {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+/* Поля пары стоят на одной линии при подписи в 1 и в 2 строки: подпись, поле и пояснение
+   делят строки сетки пары. */
+.pair > .field {
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+}
+.pair:has(.form-hint) > .field {
+  grid-row: span 3;
 }
 p.form-hint {
   max-width: none;

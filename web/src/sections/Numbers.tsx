@@ -92,9 +92,10 @@ function NumberForm(props: {
   const [typing, setTyping] = useState(channel?.typing_on ?? true);
   const [speed, setSpeed] = useState(String(channel?.typing_cps ?? 5));
   const [typingMax, setTypingMax] = useState(String(channel?.typing_max ?? 25));
-  const [limit, setLimit] = useState(String(channel?.opener_limit ?? 20));
-  const [pauseFrom, setPauseFrom] = useState(String(channel?.opener_pause_from ?? 2));
-  const [pauseTo, setPauseTo] = useState(String(channel?.opener_pause_to ?? 5));
+  const [limit, setLimit] = useState(String(channel?.mailing_new_limit ?? 20));
+  const [known, setKnown] = useState(String(channel?.mailing_known_limit ?? 50));
+  const [pauseFrom, setPauseFrom] = useState(String(channel?.mailing_pause_from ?? 2));
+  const [pauseTo, setPauseTo] = useState(String(channel?.mailing_pause_to ?? 5));
   const [hoursFrom, setHoursFrom] = useState(channel?.hours_from ?? "10:00");
   const [hoursTo, setHoursTo] = useState(channel?.hours_to ?? "18:00");
   const [days, setDays] = useState(channel?.send_days ?? "12345");
@@ -116,9 +117,10 @@ function NumberForm(props: {
       body.typing_on = typing;
       body.typing_cps = Number(speed) || 0;
       body.typing_max = Number(typingMax) || 0;
-      body.opener_limit = Number(limit) || 0;
-      body.opener_pause_from = Number(pauseFrom) || 0;
-      body.opener_pause_to = Number(pauseTo) || 0;
+      body.mailing_new_limit = Number(limit) || 0;
+      body.mailing_known_limit = Number(known) || 0;
+      body.mailing_pause_from = Number(pauseFrom) || 0;
+      body.mailing_pause_to = Number(pauseTo) || 0;
       body.hours_from = hoursFrom;
       body.hours_to = hoursTo;
       body.send_days = days;
@@ -140,8 +142,9 @@ function NumberForm(props: {
     setDays((value) => (value.includes(day) ? value.replace(day, "") : value + day));
   }
 
-  // Лимит выше 20 ставит владелец платформы. Лимит номера уже выше 20 — поле его показывает.
-  const limitTop = props.canLimit ? 30 : Math.max(20, channel?.opener_limit ?? 20);
+  // Лимит рассылки на новые номера выше 20 ставит владелец платформы. Лимит номера уже выше 20 —
+  // поле его показывает.
+  const limitTop = props.canLimit ? 30 : Math.max(20, channel?.mailing_new_limit ?? 20);
 
   return (
     <Modal
@@ -255,19 +258,32 @@ function NumberForm(props: {
         )}
         {channel && (
           <fieldset className="checks">
-            <legend>{t.chat.openers}</legend>
-            <p className="form-hint">{t.chat.openersHint}</p>
-            <label className="field">
-              {t.chat.openerLimit}
-              <input
-                type="number"
-                min={1}
-                max={limitTop}
-                value={limit}
-                onChange={(event) => setLimit(event.target.value)}
-              />
-              <small className="form-hint">{t.chat.openerLimitHint(limitTop)}</small>
-            </label>
+            <legend>{t.chat.mailing}</legend>
+            <p className="form-hint">{t.chat.mailingHint}</p>
+            <div className="pair">
+              <label className="field">
+                {t.chat.mailingNew}
+                <input
+                  type="number"
+                  min={1}
+                  max={limitTop}
+                  value={limit}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+                <small className="form-hint">{t.chat.mailingNewHint(limitTop)}</small>
+              </label>
+              <label className="field">
+                {t.chat.mailingKnown}
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={known}
+                  onChange={(event) => setKnown(event.target.value)}
+                />
+                <small className="form-hint">{t.chat.mailingKnownHint}</small>
+              </label>
+            </div>
             <div className="pair">
               <label className="field">
                 {t.chat.pauseFrom}
@@ -499,13 +515,8 @@ export default function Numbers(props: {
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
               <p className="muted num">
-                {channel.warm_until
-                  ? t.chat.warmUntil(formatMoment(channel.warm_until))
-                  : t.chat.openersToday(channel.openers_today, channel.opener_limit)}
+                {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
               </p>
-              {channel.reply_share !== null && (
-                <p className="muted num">{t.chat.replyShare(channel.reply_share)}</p>
-              )}
               <History channel={channel} />
               {canManage && (
                 <div className="actions">

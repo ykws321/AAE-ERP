@@ -31,11 +31,10 @@ class Channel(models.Model):
         SEND = "send", "чтение и отправка"
 
     class Pause(models.TextChoices):
-        # Сигнал риска: номер на паузе не пишет первым. Ответы клиентам идут.
+        # Сигнал риска от WhatsApp: номер на паузе не пишет первым. Ответы клиентам идут.
         REACHOUT = "reachout_limit", "WhatsApp ограничил новые чаты (ошибка 463)"
         DEVICE = "device_removed", "устройство отключено от номера"
         BLOCKED = "blocked", "WhatsApp закрыл доступ номеру"
-        LOW_REPLIES = "low_replies", "мало ответов на сообщения первым"
         COMPLAINT = "complaint", "жалоба клиента"
         MANUAL = "manual", "пауза вручную"
 
@@ -73,20 +72,25 @@ class Channel(models.Model):
     # Очередь номера: когда уйдёт следующее сообщение и когда ушло последнее.
     next_send_at = models.DateTimeField(null=True, blank=True)
     last_sent_at = models.DateTimeField(null=True, blank=True)
-    # Сообщение первым: компания пишет клиенту, который сейчас не ждёт ответа и давно не писал.
-    # В проекте продукта это «личное сообщение». Границы — таблица «Темп номера».
-    opener_limit = models.PositiveSmallIntegerField("сообщений первым в день", default=20)
-    opener_pause_from = models.PositiveSmallIntegerField("пауза от, минут", default=2)
-    opener_pause_to = models.PositiveSmallIntegerField("пауза до, минут", default=5)
-    hours_from = models.TimeField("часы отправки: с", default=time(10, 0))
-    hours_to = models.TimeField("часы отправки: до", default=time(18, 0))
-    # Дни отправки: цифры дней недели, 1 — понедельник.
-    send_days = models.CharField("дни отправки", max_length=7, default="12345")
+    # Рассылки номера (D-062). В переписке лимитов нет: эти границы применяет раздел «Кампании».
+    # Новые номера: компания им ещё не писала. Известные: с ними уже есть переписка.
+    mailing_new_limit = models.PositiveSmallIntegerField(
+        "рассылка: новых номеров в день", default=20
+    )
+    mailing_known_limit = models.PositiveSmallIntegerField(
+        "рассылка: номеров с перепиской в день", default=50
+    )
+    mailing_pause_from = models.PositiveSmallIntegerField("пауза рассылки от, минут", default=2)
+    mailing_pause_to = models.PositiveSmallIntegerField("пауза рассылки до, минут", default=5)
+    hours_from = models.TimeField("часы рассылки: с", default=time(10, 0))
+    hours_to = models.TimeField("часы рассылки: до", default=time(18, 0))
+    # Дни рассылки: цифры дней недели, 1 — понедельник.
+    send_days = models.CharField("дни рассылки", max_length=7, default="12345")
     # История чатов при входе по QR-коду: ход в процентах, число новых сообщений, конец загрузки.
     history_progress = models.PositiveSmallIntegerField(null=True, blank=True)
     history_count = models.PositiveIntegerField(default=0)
     history_done_at = models.DateTimeField(null=True, blank=True)
-    # Первое подключение номера к шлюзу. От него идёт прогрев: 10 дней только ответы.
+    # Первое подключение номера к шлюзу.
     linked_at = models.DateTimeField(null=True, blank=True)
     # Пауза номера по сигналу риска. Ставит система или руководитель, снимает владелец платформы.
     paused_at = models.DateTimeField(null=True, blank=True)
@@ -94,7 +98,7 @@ class Channel(models.Model):
     paused_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
-    # Доля ответов после паузы идёт от этого времени.
+    # Когда сняли последнюю паузу номера.
     resumed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -228,7 +232,7 @@ class Message(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
     # Причина состояния «ошибка»: код для экрана.
     fail_code = models.CharField(max_length=40, blank=True)
-    # Компания написала первой: сообщение входит в дневной лимит номера.
+    # Компания написала первой. Такое сообщение не уходит клиенту со «стоп» и с номера на паузе.
     opener = models.BooleanField("сообщение первым", default=False)
     # Сообщение из истории чатов: пришло при входе номера, а не в момент отправки.
     history = models.BooleanField(default=False)
@@ -257,12 +261,6 @@ class Message(models.Model):
         constraints = [
             # Повтор вебхука не создаёт копию сообщения.
             models.UniqueConstraint(fields=["dialog", "remote_id"], name="channels_message_uniq")
-        ]
-        indexes = [
-            # Счёт сообщений первым за день и поиск отложенных сообщений.
-            models.Index(
-                fields=["due_at"], condition=models.Q(opener=True), name="channels_opener_due"
-            )
         ]
 
     def __str__(self):

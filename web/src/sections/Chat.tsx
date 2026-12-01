@@ -458,18 +458,9 @@ function Feed(props: {
           onUse={setText}
         />
       )}
-      {feed && dialog && feed.can_send && feed.compose.opener && (
-        <p className={`chat-opener${feed.compose.blocked ? " blocked" : ""}`}>
-          {feed.compose.blocked
-            ? errorText(feed.compose.blocked)
-            : [
-                t.chat.openerHint,
-                t.chat.openerLeft(feed.compose.left, feed.compose.limit),
-                feed.compose.at ? t.chat.openerAt(formatMoment(feed.compose.at)) : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-        </p>
+      {/* Лимитов переписки нет (D-062): строка видна, только если первым писать нельзя. */}
+      {feed && dialog && feed.can_send && feed.compose.blocked && (
+        <p className="chat-opener blocked">{errorText(feed.compose.blocked)}</p>
       )}
       {feed && dialog && feed.can_send && (
         <form className="chat-send" onSubmit={send}>
@@ -592,7 +583,7 @@ function Feed(props: {
             }
           >
             <Send aria-hidden="true" />
-            {feed.compose.opener ? t.chat.sendFirst : t.chat.send}
+            {t.chat.send}
           </button>
         </form>
       )}

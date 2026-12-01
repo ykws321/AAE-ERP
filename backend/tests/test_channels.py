@@ -1,6 +1,7 @@
 """Каналы: номера и их сотрудники, вход по QR-коду, события шлюза, лид из сообщения, права."""
 
 import base64
+import importlib
 import io
 import json
 import re
@@ -578,7 +579,7 @@ def test_history_fills_dialogs_without_leads_and_without_the_agent(client, staff
     assert (incoming.status, incoming.history, incoming.opener) == ("read", True, False)
     reply = Message.objects.get(remote_id="H-2")
     assert (reply.status, reply.origin, reply.opener) == ("sent", "phone", False)
-    # Компания написала первой в истории: дневной лимит сегодня это не трогает.
+    # Компания написала первой в истории: метку «первым» история не ставит.
     assert Message.objects.get(remote_id="H-6").opener is False
     # Файл истории система не забирает. Слово «стоп» из истории — запрет писать первым.
     picture = Message.objects.get(remote_id="H-4")
@@ -2008,9 +2009,9 @@ TEXT_C = "Руслан, добрый день! Пришли дрожжи, кот
 
 
 def sending_number(client, staff, clock, **rules):
-    """Номер после прогрева в режиме отправки. Пауза между сообщениями первым: ровно 2 минуты."""
+    """Номер в режиме отправки."""
     channel = make_channel(staff, owner="m1")
-    fields = {"linked_at": clock.now - timedelta(days=30), "opener_pause_to": 2, **rules}
+    fields = {"linked_at": clock.now - timedelta(days=30), **rules}
     Channel.objects.filter(pk=channel.pk).update(mode="send", state="working", **fields)
     login(client, staff["m1"])
     return channel
@@ -2074,429 +2075,59 @@ def test_company_answers_or_writes_first(client, staff, gw, clock):
     )
     row = Message.objects.get(remote_id="PH-1")
     assert (row.opener, row.due_at) == (True, row.sent_at)
-    # Сообщение с телефона входит в дневной счёт номера. Ответ с телефона — нет.
+    # Ответ с телефона первым не считается. Второе сообщение без ответа клиента не запрещено.
     hook(client, upsert(channel.code, "PH-2", from_me=True, stamp=stamp))
     assert Message.objects.get(remote_id="PH-2").opener is False
-    assert client.get(f"{CHAT}/channels").json()["items"][0]["openers_today"] == 1
-    assert compose(client, row.dialog)["blocked"] == "no_answer_yet"
+    assert compose(client, row.dialog) == {"opener": True, "blocked": ""}
 
 
-def test_opener_passes_the_rules_of_the_number(client, staff, gw, clock):
-    channel = sending_number(client, staff, clock, opener_limit=2, linked_at=None)
-    a, b, c, d = (old_dialog(client, clock, channel, number) for number in (1, 2, 3, 4))
-
-    def number():
-        return client.get(f"{CHAT}/channels").json()["items"][0]
-
-    # Номер не подключали: прогрев не начат.
-    refused(client, a, "number_warming")
-    assert (number()["warm_until"], compose(client, a)["blocked"]) == (None, "number_warming")
-    assert Message.objects.filter(origin="system").count() == 0 and Job.objects.count() == 0
-    # Прогрев: 10 дней от первого подключения номер только отвечает.
-    linked = clock.now - timedelta(days=10) + timedelta(minutes=1)
-    Channel.objects.update(linked_at=linked)
-    refused(client, a, "number_warming")
-    assert parse_datetime(number()["warm_until"]) == linked + timedelta(days=10)
-    clock.step(minutes=1)
-    assert (number()["warm_until"], compose(client, a)["blocked"]) == (None, "")
-    assert compose(client, a) == {"opener": True, "blocked": "", "at": None, "left": 2, "limit": 2}
-
-    first = write(client, a, TEXT_A)
-    assert first.status_code == 200
-    row = Message.objects.get(pk=first.json()["id"])
-    assert (row.opener, row.due_at, row.status) == (True, clock.now, "queued")
-    assert number()["openers_today"] == 1
-    # Второе сообщение первым идёт только после ответа клиента.
-    assert compose(client, a)["blocked"] == "no_answer_yet"
-    refused(client, a, "no_answer_yet", "Ещё вопрос по доставке")
-    # 1 текст не идёт 2 клиентам. Регистр и пробелы текст не меняют.
-    refused(client, b, "same_text", f"  {TEXT_A.upper()} ")
-    assert compose(client, b)["blocked"] == ""  # подсказка не знает текст
-    assert Message.objects.filter(origin="system").count() == 1
-    second = write(client, b, TEXT_B).json()
-    # Лимит дня: 2 сообщения первым.
-    assert compose(client, c) == {
-        "opener": True,
-        "blocked": "day_limit",
-        "at": compose(client, c)["at"],
-        "left": 0,
-        "limit": 2,
-    }
-    refused(client, c, "day_limit", TEXT_C)
-    # Отмена сообщения освобождает лимит. Сообщение с ошибкой лимит не занимает.
-    assert post_json(client, f"{CHAT}/messages/{second['id']}/cancel").json() == {"done": True}
-    assert compose(client, c)["left"] == 1
-    Message.objects.filter(pk=row.pk).update(status="failed")
-    assert (compose(client, c)["left"], number()["openers_today"]) == (2, 0)
-    assert compose(client, a)["blocked"] == ""  # ошибка отправки не закрывает диалог на 30 дней
-    Message.objects.filter(pk=row.pk).update(status="sent")
-    assert write(client, c, TEXT_C).status_code == 200
-    refused(client, d, "day_limit", "Марат, добрый день! Нужна ли вам соль в декабре?")
-    # Лимит стал ниже счёта за день: остаток равен 0, а не ниже.
-    Channel.objects.update(opener_limit=1)
-    assert compose(client, d)["left"] == 0
-    Channel.objects.update(opener_limit=2)
-    # Клиент ответил на сообщение первым: срок 30 дней для него не действует.
-    clock.step(hours=1)
-    hook(client, upsert(channel.code, "IN-C", c.chat_id, stamp=int(clock.now.timestamp())))
-    assert compose(client, c)["opener"] is False
-    clock.step(minutes=1)
-    assert write(client, c, "Отложил 5 коробок").status_code == 200
-    clock.step(days=2)  # пятница
+def test_correspondence_has_no_limits(client, staff, gw, clock):
+    """В переписке лимитов нет (D-062): ни лимита в день, ни прогрева, ни «30 дней», ни часов."""
+    # Номер подключили сегодня, сейчас вечер субботы: правила прошлой версии запретили бы всё.
+    channel = sending_number(client, staff, clock, linked_at=clock.now, mailing_new_limit=1)
+    clock.step(days=4, hours=12)  # суббота, 21:00
     login(client, staff["m1"])
-    assert compose(client, c) == {"opener": True, "blocked": "", "at": None, "left": 2, "limit": 2}
-    assert compose(client, a)["blocked"] == "no_answer_yet"  # этот клиент не ответил
-
-    # Клиент не ответил: следующее сообщение первым — через 30 дней.
-    clock.set(2, 12)
-    clock.step(days=30)  # 1 января, пятница, 12:00: до срока 1 минута
-    login(client, staff["m1"])
-    assert compose(client, a)["blocked"] == "no_answer_yet"
-    clock.step(minutes=1)
-    assert compose(client, a)["blocked"] == ""
-    # Через 30 дней тот же текст снова можно отправить другому клиенту.
-    assert write(client, d, TEXT_A).status_code == 200
-
-
-def test_one_text_does_not_go_to_two_clients(client, staff, gw, clock, settings):
-    channel = sending_number(client, staff, clock)
-    a, b, c, d = (old_dialog(client, clock, channel, number) for number in (1, 2, 3, 4))
-    other = make_channel(staff, owner="m1", title="Второй номер")
-    Channel.objects.filter(pk=other.pk).update(
-        mode="send", state="working", linked_at=clock.now - timedelta(days=30)
-    )
-    e, f = old_dialog(client, clock, other, 5), old_dialog(client, clock, other, 6)
-    # Текст ответа клиенту не мешает сообщению первым с тем же текстом.
-    hook(client, upsert(channel.code, "IN-9", stamp=int(clock.now.timestamp())))
-    assert write(client, Dialog.objects.get(chat_id=JID), "Здравствуйте").status_code == 200
-    assert write(client, c, "Здравствуйте").status_code == 200
-
-    first = write(client, a, TEXT_A).json()["id"]
-    # Регистр и лишние пробелы текст не меняют. Правило общее для всех номеров.
-    refused(client, b, "same_text", TEXT_A.upper().replace(" ", "  "))
-    refused(client, e, "same_text")
-    assert compose(client, b)["blocked"] == ""  # подсказка не знает текст
-    # Счёт сообщений первым у каждого номера свой.
-    counts = {
-        row["id"]: row["openers_today"] for row in client.get(f"{CHAT}/channels").json()["items"]
-    }
-    assert counts == {channel.pk: 2, other.pk: 0}
-    # Сообщение с ошибкой клиент не получил: текст свободен.
-    Message.objects.filter(pk=first).update(status="failed")
-    assert write(client, b, TEXT_A).status_code == 200
-
-    # Файл без подписи текста не имеет: правило его не сравнивает.
-    def post_file(dialog, data):
-        upload = SimpleUploadedFile("Прайс.pdf", data, content_type="application/pdf")
-        return client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload})
-
-    assert post_file(d, b"%PDF-1").status_code == 200
-    assert post_file(f, b"%PDF-2").status_code == 200
-
-
-def test_number_rests_after_3_days_in_a_row(client, staff, gw, clock):
-    clock.set(7, 12)  # понедельник
-    channel = sending_number(client, staff, clock)
-    dialogs = [old_dialog(client, clock, channel, number) for number in range(1, 7)]
-    texts = [
-        f"Клиент {number}, добрый день! Нужна ли вам мука на этой неделе?" for number in range(6)
-    ]
-    sent = []
-    for day in range(3):  # понедельник, вторник, среда
-        answer = write(client, dialogs[day], texts[day])
-        assert answer.status_code == 200
-        sent.append(answer.json()["id"])
-        clock.step(days=1)
-        login(client, staff["m1"])
-    # Четверг: 3 дня подряд номер писал первым. 1 день он только отвечает.
-    assert compose(client, dialogs[3])["blocked"] == "rest_day"
-    refused(client, dialogs[3], "rest_day", texts[3])
-    # Ответ клиенту в день отдыха идёт как обычно.
-    hook(client, upsert(channel.code, "IN-R", stamp=int(clock.now.timestamp())))
-    assert write(client, Dialog.objects.get(chat_id=JID), "Здравствуйте").status_code == 200
-    # Сообщение с ошибкой в счёт дней не входит: во вторник номер первым не писал.
-    Message.objects.filter(pk=sent[1]).update(status="failed")
-    assert compose(client, dialogs[3])["blocked"] == ""
-    Message.objects.filter(pk=sent[1]).update(status="sent")
-    # Вечер четверга: сообщение уйдёт в пятницу. Четверг был днём отдыха: пятница свободна.
-    clock.set(10, 19)
-    login(client, staff["m1"])
-    friday = write(client, dialogs[4], texts[4]).json()
-    assert parse_datetime(friday["due_at"]) == moment(11, 10)
-    clock.set(11, 12)
-    login(client, staff["m1"])
-    assert compose(client, dialogs[5])["blocked"] == ""
-
-
-def test_opener_waits_for_its_time_outside_the_queue(client, staff, gw, clock):
-    channel = sending_number(client, staff, clock)
-    a, b = old_dialog(client, clock, channel, 1), old_dialog(client, clock, channel, 2)
-    hook(client, upsert(channel.code, "IN-9", stamp=int(clock.now.timestamp())))
-    waiting = Dialog.objects.get(chat_id=JID)  # этот клиент ждёт ответа
-    start = clock.now
-    typing = timedelta(seconds=service.typing_seconds(Channel.objects.get(), TEXT_A))
-
-    first = write(client, a, TEXT_A).json()
-    # Первое сообщение идёт сразу: очередь пуста, пауза не начата.
-    assert (parse_datetime(first["due_at"]), first["held"]) == (start, False)
-    assert Job.objects.get(key=f"send:{first['id']}").lane == channel.code
-    # Второе сообщение первым ждёт паузу 2 минуты от прошлого вне очереди номера.
-    second = write(client, b, TEXT_B).json()
-    due = start + timedelta(minutes=2)
-    assert (parse_datetime(second["due_at"]), second["held"]) == (due, True)
-    hold = Job.objects.get(key=f"hold:{second['id']}")
-    assert (hold.kind, hold.lane, hold.run_at) == ("channels.hold", "", due)
-    assert hold.payload == {"message": second["id"]}
-    assert not Job.objects.filter(key=f"send:{second['id']}").exists()
-    # Ответ клиенту идёт мимо отложенного сообщения: он ждёт только интервал очереди.
-    reply = write(client, waiting, "Здравствуйте").json()
-    assert parse_datetime(reply["due_at"]) == start + typing + timedelta(seconds=15)
-    assert reply["held"] is False and Message.objects.get(pk=reply["id"]).opener is False
-
-    assert jobs.work_once() is True and jobs.work_once() is False
-    clock.step(seconds=60)
-    assert jobs.work_once() is True and jobs.work_once() is False
-    assert [row[2] for row in gw.sent] == [TEXT_A, "Здравствуйте"]
-    # Время отложенного сообщения пришло: оно встаёт в очередь номера и уходит.
-    # Служба заданий взяла его на 20 минут позже: срок сообщения идёт от этого времени.
-    clock.now = due + timedelta(minutes=20)
-    assert jobs.work_once() is True and gw.sent[-1][2] == "Здравствуйте"
-    job = Job.objects.get(key=f"send:{second['id']}")
-    assert (job.lane, job.run_at, job.state) == (channel.code, clock.now, "queued")
-    assert Message.objects.get(pk=second["id"]).due_at == clock.now
-    assert jobs.work_once() is True and gw.sent[-1][2] == TEXT_B
-    assert Message.objects.get(pk=second["id"]).status == "sent"
-    # Отложенное сообщение уже не ждёт (ошибка): в очередь номера оно не встаёт.
-    last = clock.now
-    third = write(client, old_dialog(client, clock, channel, 9), TEXT_C).json()
-    assert parse_datetime(third["due_at"]) == last + timedelta(minutes=2)
-    Message.objects.filter(pk=third["id"]).update(status="failed")
-    clock.step(minutes=2)
-    assert jobs.work_once() is True
-    assert not Job.objects.filter(key=f"send:{third['id']}").exists()
-
-    # Пауза между сообщениями первым случайная: от и до из настроек номера.
-    Channel.objects.update(opener_pause_from=3, opener_pause_to=4)
-    dues = [last]
-    for number in range(3, 9):
-        answer = write(client, old_dialog(client, clock, channel, number), f"Вопрос {number}?")
-        assert answer.status_code == 200
-        dues.append(Message.objects.get(pk=answer.json()["id"]).due_at)
-    spans = {
-        (after - before).total_seconds() for before, after in zip(dues, dues[1:], strict=False)
-    }
-    assert len(spans) == 6 and all(180 <= span <= 240 for span in spans)
-    # Система ищет место по времени сообщений, а не по порядку записи.
-    clock.set(2, 14)
-    login(client, staff["m1"])
-    for number, minute in enumerate((10, 1, 63)):  # первая запись уйдёт позже второй
-        Message.objects.create(
-            dialog=a, remote_id=f"PH-{number}", direction="out", origin="phone", status="sent",
-            sent_at=moment(2, 14), opener=True, due_at=moment(2, 14, 0) + timedelta(minutes=minute),
-        )  # fmt: skip
-    quiet = old_dialog(client, clock, channel, 12)
-    place = compose(client, quiet)["at"]
-    assert parse_datetime(place) == moment(2, 14, 4)  # 3 минуты после 14:01, до 14:10 — 6 минут
-    # До соседнего сообщения ровно 3 минуты: пауза помещается, место свободно.
-    clock.set(2, 15)
-    login(client, staff["m1"])
-    assert compose(client, quiet)["at"] is None
-    # Сообщение на завтра не держит сегодняшнее: место до него свободно.
-    Message.objects.filter(pk=answer.json()["id"]).update(due_at=moment(3, 10))
-    clock.set(2, 16)
-    login(client, staff["m1"])
-    assert compose(client, old_dialog(client, clock, channel, 10))["at"] is None
-    # Отмена сообщения освобождает его время: следующее идёт сразу, а не после паузы.
-    clock.set(3, 10)
-    login(client, staff["m1"])
-    free = old_dialog(client, clock, channel, 11)
-    assert parse_datetime(compose(client, free)["at"]) == moment(3, 10, 3)
-    assert post_json(client, f"{CHAT}/messages/{answer.json()['id']}/cancel").json() == {
-        "done": True
-    }
-    assert compose(client, free)["at"] is None
-
-
-def test_opener_goes_only_in_the_send_hours(client, staff, gw, clock):
-    channel = sending_number(client, staff, clock, opener_limit=1)
-    a, b = old_dialog(client, clock, channel, 1), old_dialog(client, clock, channel, 2)
-
-    def planned(day, hour, minute=0):
-        clock.set(day, hour, minute)
-        login(client, staff["m1"])
-        at = compose(client, a)["at"]
-        return at and parse_datetime(at)
-
-    assert planned(2, 9, 59) == moment(2, 10)  # до начала часов: сегодня в 10:00
-    assert planned(2, 10) is None and planned(2, 17, 59) is None  # в часах — сразу
-    assert planned(2, 18) == moment(3, 10)  # часы кончились: завтра
-    assert planned(4, 18, 30) == moment(7, 10)  # вечер пятницы: понедельник
-    assert planned(5, 12) == moment(7, 10)  # суббота — не день отправки
-    Channel.objects.update(send_days="6", hours_from="08:30", hours_to="09:00")
-    assert planned(5, 8) == moment(5, 8, 30) and planned(5, 9) == moment(12, 8, 30)
-    Channel.objects.update(send_days="12345", hours_from="10:00", hours_to="18:00")
-    # Пауза выводит сообщение за конец часов: оно ждёт следующие часы.
-    Message.objects.create(
-        dialog=old_dialog(client, clock, channel, 3), remote_id="PH-EVE", direction="out",
-        origin="phone", status="sent", sent_at=moment(1, 17, 59), opener=True,
-        due_at=moment(1, 17, 59),
-    )  # fmt: skip
-    Channel.objects.update(opener_limit=2)
-    assert planned(1, 17, 59) == moment(2, 10)
-    Channel.objects.update(opener_limit=1)
-
-    # Среда, 19:00: сообщение уйдёт в четверг и входит в лимит четверга.
-    clock.set(2, 19)
-    login(client, staff["m1"])
-    sent = write(client, a, TEXT_A).json()
-    assert (parse_datetime(sent["due_at"]), sent["held"]) == (moment(3, 10), True)
-    assert client.get(f"{CHAT}/channels").json()["items"][0]["openers_today"] == 0
-    item = client.get(f"{CHAT}/dialogs/{a.pk}/messages").json()["items"][-1]
-    assert (item["status"], item["held"]) == ("queued", True)
-    blocked = compose(client, b)
-    assert (blocked["blocked"], blocked["left"]) == ("day_limit", 0)
-    assert parse_datetime(blocked["at"]) > moment(3, 10)  # после паузы от прошлого сообщения
-    refused(client, b, "day_limit", TEXT_B)
-    # Отмена отложенного сообщения снимает задание и освобождает лимит.
-    assert post_json(client, f"{CHAT}/messages/{sent['id']}/cancel").json() == {"done": True}
-    assert Job.objects.get(key=f"hold:{sent['id']}").state == "cancelled"
-    assert jobs.work_once(moment(3, 11)) is False and gw.sent == []
-
-    # Служба заданий стояла до вечера четверга: сообщение ждёт часы пятницы.
-    held = write(client, b, TEXT_B).json()["id"]
-    assert Message.objects.get(pk=held).due_at == moment(3, 10)  # отмена освободила время
-    clock.set(3, 18, 30)
-    assert jobs.work_once() is True
-    row, hold = Message.objects.get(pk=held), Job.objects.get(key=f"hold:{held}")
-    assert (row.status, row.due_at) == ("queued", moment(4, 10))
-    assert (hold.state, hold.run_at) == ("queued", moment(4, 10))
-    assert gw.sent == [] and not Job.objects.filter(key=f"send:{held}").exists()
-    # Служба стояла и в пятницу. В понедельник лимит занят: сообщение получает отказ.
-    Message.objects.create(
-        dialog=a, remote_id="PH-MON", direction="out", origin="phone", status="sent",
-        sent_at=moment(7, 11), opener=True, due_at=moment(7, 11),
-    )  # fmt: skip
-    clock.set(4, 18)
-    assert jobs.work_once() is True
-    row.refresh_from_db()
-    hold.refresh_from_db()
-    assert (row.status, row.fail_code, hold.state) == ("failed", "day_limit", "done")
-    assert gw.sent == [] and not Job.objects.filter(key=f"send:{held}").exists()
-
-    # День лимита идёт по времени сервера. Ночью день UTC ещё вчерашний.
-    Channel.objects.update(hours_from="01:00", hours_to="04:00")
-    Message.objects.create(
-        dialog=a, remote_id="PH-TUE", direction="out", origin="phone", status="sent",
-        sent_at=moment(8, 15), opener=True, due_at=moment(8, 15),
-    )  # fmt: skip
-    clock.set(9, 2)  # среда, 02:00 по времени сервера: во вторник лимит занят, в среду — нет
-    login(client, staff["m1"])
-    assert compose(client, b) == {"opener": True, "blocked": "", "at": None, "left": 1, "limit": 1}
-
-
-def test_repeat_of_an_opener_passes_the_rules_again(client, staff, gw, clock, settings):
-    channel = sending_number(client, staff, clock, opener_limit=1)
-    a, b = old_dialog(client, clock, channel, 1), old_dialog(client, clock, channel, 2)
-
-    def act(pk, what):
-        return post_json(client, f"{CHAT}/messages/{pk}/{what}")
-
-    gw.fail = {"send"}
-    first = write(client, a, TEXT_A).json()["id"]
-    jobs.work_once()
-    assert Message.objects.get(pk=first).status == "failed"
-    # Ошибка отправки лимит не занимает: другое сообщение первым проходит.
-    clock.step(minutes=5)
-    second = write(client, b, TEXT_B).json()
-    assert (second["status"], second["held"]) == ("queued", False)
-    # Лимит дня занят: повтор получает отказ, сообщение остаётся как было.
-    answer = act(first, "retry")
-    assert (answer.status_code, answer.json()) == (409, {"error": "day_limit"})
-    row = Message.objects.get(pk=first)
-    assert (row.status, row.fail_code) == ("failed", "gateway_refused")
-    assert not AuditLog.objects.filter(action="chat.message_retried").exists()
-    assert not Job.objects.filter(key=f"hold:{first}", state="queued").exists()
-    # Лимит свободен: повтор проходит. Сообщение не считает само себя.
-    assert act(second["id"], "cancel").json() == {"done": True}
-    gw.fail = {"send_unsure"}
-    clock.step(minutes=5)
-    assert act(first, "retry").status_code == 200
-    jobs.work_once()
-    assert Message.objects.get(pk=first).status == "unsure"
-    assert compose(client, b)["blocked"] == "day_limit"  # «не подтверждено» занимает лимит
-    gw.fail = set()
-    clock.step(minutes=1)  # пауза 2 минуты не прошла: сообщение не ждёт само себя
-    again = act(first, "retry")
+    dialogs = [old_dialog(client, clock, channel, number) for number in range(1, 26)]
+    for dialog in dialogs:
+        answer = write(client, dialog, TEXT_A)  # 1 текст 25 клиентам, лимит рассылки 1
+        assert answer.status_code == 200, answer.json()
+        assert compose(client, dialog) == {"opener": True, "blocked": ""}  # первым, но без запрета
+    # Второе сообщение без ответа клиента — сразу, без «30 дней».
+    again = write(client, dialogs[0], "Добрый вечер! Напомню про муку.")
     assert again.status_code == 200
-    assert (again.json()["status"], again.json()["held"]) == ("queued", False)
-    jobs.work_once()
-    assert Message.objects.get(pk=first).status == "sent" and gw.sent[-1][2] == TEXT_A
-
-    # Правила не пустили файл: файла на диске нет. Файл другого сообщения остаётся.
-    def post_file(dialog, data):
-        upload = SimpleUploadedFile("Прайс.pdf", data, content_type="application/pdf")
-        return client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload})
-
-    def files():
-        return sorted(path.name for path in Path(settings.MEDIA_ROOT).rglob("*.pdf"))
-
-    assert post_file(b, b"%PDF-new").json() == {"error": "day_limit"}
-    assert files() == [] and Message.objects.filter(kind="file").count() == 0
-    hook(client, upsert(channel.code, "IN-F", stamp=int(clock.now.timestamp())))
-    assert post_file(Dialog.objects.get(chat_id=JID), b"%PDF-used").status_code == 200
-    assert post_file(b, b"%PDF-used").json() == {"error": "day_limit"}
-    assert len(files()) == 1
-
-
-def test_first_link_starts_the_warm_up(client, staff, gw, clock):
-    channel = make_channel(staff, owner="m1")
-    login(client, staff["head"])
-    # Номер ждёт QR-код: он ещё не подключён, прогрев не начат.
-    assert post_json(client, f"{CHAT}/channels/{channel.pk}/connect").status_code == 200
-    channel.refresh_from_db()
-    assert (channel.state, channel.linked_at) == ("qr", None)
-    clock.step(minutes=2)
-    gw.state_now = "working"
-    assert post_json(client, f"{CHAT}/channels/{channel.pk}/refresh").status_code == 200
-    channel.refresh_from_db()
-    assert (channel.state, channel.linked_at) == ("working", clock.now)
+    sent = Message.objects.filter(origin="system")
+    assert sent.count() == 26 and sent.filter(opener=True).count() == 26
+    # Сообщение встаёт в очередь номера сразу: отдельного ожидания нет, только темп очереди.
+    assert set(Job.objects.values_list("kind", flat=True)) == {"channels.send"}
+    assert Job.objects.count() == 26 and "channels.hold" not in jobs.HANDLERS
+    assert "channels.reply_share" not in jobs.HANDLERS
+    work = 0
+    while jobs.work_once(clock.now):
+        work += 1
+        clock.step(seconds=channel.gap_seconds + 30)
+    assert len(gw.sent) == 26
+    # Карточка номера без счётчиков «первым» и прогрева: только настройки рассылки.
     item = client.get(f"{CHAT}/channels").json()["items"][0]
-    assert parse_datetime(item["warm_until"]) == clock.now + timedelta(days=10)
-    # Повторное подключение прогрев не начинает заново.
-    linked = clock.now
-    clock.step(days=3)
-    login(client, staff["head"])
-    state = {"event": "connection.update", "instance": channel.code, "data": {"state": "close"}}
-    hook(client, state)
-    state["data"] = {"state": "open"}
-    hook(client, state)
-    channel.refresh_from_db()
-    assert (channel.state, channel.linked_at) == ("working", linked)
-    # Номер, который подключили до этой версии: первое же событие шлюза начинает прогрев.
-    # Состояние номера не изменилось: записи о смене состояния в журнале нет.
-    Channel.objects.update(linked_at=None)
-    changes = AuditLog.objects.filter(action="chat.channel_state").count()
-    hook(client, state)
-    channel.refresh_from_db()
-    assert channel.linked_at == clock.now
-    assert AuditLog.objects.filter(action="chat.channel_state").count() == changes
+    assert {"openers_today", "warm_until", "reply_share", "opener_limit"}.isdisjoint(item)
 
 
-def test_head_sets_the_rules_of_openers(client, staff, gw):
+def test_head_sets_the_mailing_limits(client, staff, gw):
     channel = make_channel(staff, owner="m1")
     url = f"{CHAT}/channels/{channel.pk}"
     login(client, staff["head"])
     item = client.get(f"{CHAT}/channels").json()["items"][0]
-    rules = ("opener_limit", "opener_pause_from", "opener_pause_to", "hours_from", "hours_to",
-             "send_days", "openers_today", "warm_until")  # fmt: skip
-    assert [item[name] for name in rules] == [20, 2, 5, "10:00", "18:00", "12345", 0, None]
+    rules = ("mailing_new_limit", "mailing_known_limit", "mailing_pause_from", "mailing_pause_to",
+             "hours_from", "hours_to", "send_days")  # fmt: skip
+    assert [item[name] for name in rules] == [20, 50, 2, 5, "10:00", "18:00", "12345"]
 
-    body = {"opener_limit": 12, "opener_pause_from": 3, "opener_pause_to": 8,
-            "hours_from": "09:30", "hours_to": "17:30", "send_days": "6131"}  # fmt: skip
+    body = {"mailing_new_limit": 12, "mailing_known_limit": 120, "mailing_pause_from": 3,
+            "mailing_pause_to": 8, "hours_from": "09:30", "hours_to": "17:30",
+            "send_days": "6131"}  # fmt: skip
     saved = post_json(client, url, body).json()
-    assert [saved[name] for name in rules[:6]] == [12, 3, 8, "09:30", "17:30", "136"]
+    assert [saved[name] for name in rules] == [12, 120, 3, 8, "09:30", "17:30", "136"]
     log = AuditLog.objects.get(action="chat.channel_changed")
-    assert log.data == {"opener_limit": 12, "opener_pause": [3, 8], "hours": ["09:30", "17:30"],
+    assert log.data == {"mailing_new_limit": 12, "mailing_known_limit": 120,
+                        "mailing_pause": [3, 8], "hours": ["09:30", "17:30"],
                         "send_days": "136"}  # fmt: skip
     assert post_json(client, url, body).status_code == 200  # правок нет: записи в журнале нет
     assert AuditLog.objects.filter(action="chat.channel_changed").count() == 1
@@ -2505,15 +2136,18 @@ def test_head_sets_the_rules_of_openers(client, staff, gw):
         answer = post_json(client, url, change)
         assert (answer.status_code, answer.json()) == (status, {"error": code}), change
 
-    bad({"opener_limit": 0}, "bad_opener_limit")
-    bad({"opener_limit": 31}, "bad_opener_limit")
-    bad({"opener_limit": 21}, "forbidden", 403)  # выше 20 ставит владелец платформы
-    assert post_json(client, url, {"opener_limit": 20}).json()["opener_limit"] == 20
-    bad({"opener_pause_from": 0}, "bad_tempo")
-    bad({"opener_pause_from": 9}, "bad_tempo")  # «от» больше «до»
-    bad({"opener_pause_to": 61}, "bad_tempo")
+    bad({"mailing_new_limit": 0}, "bad_mailing_limit")
+    bad({"mailing_new_limit": 31}, "bad_mailing_limit")
+    bad({"mailing_new_limit": 21}, "forbidden", 403)  # выше 20 ставит владелец платформы
+    assert post_json(client, url, {"mailing_new_limit": 20}).json()["mailing_new_limit"] == 20
+    bad({"mailing_known_limit": 0}, "bad_known_limit")
+    bad({"mailing_known_limit": 501}, "bad_known_limit")
+    assert post_json(client, url, {"mailing_known_limit": 500}).json()["mailing_known_limit"] == 500
+    bad({"mailing_pause_from": 0}, "bad_tempo")
+    bad({"mailing_pause_from": 9}, "bad_tempo")  # «от» больше «до»
+    bad({"mailing_pause_to": 61}, "bad_tempo")
     assert (
-        post_json(client, url, {"opener_pause_from": 1, "opener_pause_to": 60}).status_code == 200
+        post_json(client, url, {"mailing_pause_from": 1, "mailing_pause_to": 60}).status_code == 200
     )
     bad({"hours_from": "17:30"}, "bad_hours")  # начало равно концу
     bad({"hours_from": "18:00", "hours_to": "10:00"}, "bad_hours")
@@ -2526,14 +2160,15 @@ def test_head_sets_the_rules_of_openers(client, staff, gw):
     bad({"send_days": "128"}, "bad_days")
     bad({"send_days": "пн"}, "bad_days")
     channel.refresh_from_db()
-    assert (channel.opener_limit, channel.send_days, channel.hours_from.hour) == (20, "136", 9)
+    assert (channel.mailing_new_limit, channel.send_days, channel.hours_from.hour) == (20, "136", 9)
 
     login(client, staff["boss"])
-    assert post_json(client, url, {"opener_limit": 30}).json()["opener_limit"] == 30
+    assert post_json(client, url, {"mailing_new_limit": 30}).json()["mailing_new_limit"] == 30
     login(client, staff["head"])
     # Руководитель не трогает лимит выше 20, пока шлёт его без правки.
-    assert post_json(client, url, {"opener_limit": 30, "title": "Номер склада"}).status_code == 200
-    bad({"opener_limit": 25}, "forbidden", 403)
+    body = {"mailing_new_limit": 30, "title": "Номер склада"}
+    assert post_json(client, url, body).status_code == 200
+    bad({"mailing_new_limit": 25}, "forbidden", 403)
 
 
 def test_client_says_stop(client, staff, gw, clock):
@@ -2568,7 +2203,8 @@ def test_client_says_stop(client, staff, gw, clock):
 
     # Клиент написал сам: ответ ему идёт как обычно.
     feed = client.get(f"{CHAT}/dialogs/{a.pk}/messages").json()
-    assert (feed["stopped"], feed["compose"]["opener"]) == (True, False)
+    # Клиент ждёт ответа: запрета в поле ввода нет, отметка «стоп» видна.
+    assert (feed["stopped"], feed["compose"]) == (True, {"opener": False, "blocked": ""})
     clock.step(minutes=1)
     assert write(client, a, "Хорошо, больше не пишем.").status_code == 200
     assert jobs.work_once() is True
@@ -2581,15 +2217,14 @@ def test_client_says_stop(client, staff, gw, clock):
     assert compose(client, same_person)["blocked"] == "client_stopped"
     refused(client, same_person, "client_stopped")
 
-    # Клиент написал «стоп», пока сообщение первым ждало своё время: оно не уходит.
+    # Клиент написал «стоп», пока сообщение первым ждало в очереди номера: оно не уходит.
     login(client, staff["m1"])
-    assert write(client, b, TEXT_B).status_code == 200  # занимает время: следующее ждёт паузу
-    held = write(client, c, TEXT_C).json()
-    assert held["held"] is True
+    assert write(client, b, TEXT_B).status_code == 200
+    held = write(client, c, TEXT_C).json()  # ждёт интервал очереди после сообщения для b
     assert said(c, "IN-C1", "Стоп") is True
     assert jobs.work_once() is True and jobs.work_once() is False  # сообщение для b ушло
     clock.step(minutes=2)
-    assert jobs.work_once() is True and jobs.work_once() is True  # отложенное: в очередь и отказ
+    assert jobs.work_once() is True  # очередь дошла до c: отказ
     row = Message.objects.get(pk=held["id"])
     assert (row.status, row.fail_code) == ("failed", "client_stopped")
     assert [sent[2] for sent in gw.sent] == ["Хорошо, больше не пишем.", TEXT_B]
@@ -2689,7 +2324,7 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
 
     # WhatsApp ответил ошибкой 463: сообщение не ушло, номер встал на паузу.
     first = write(client, a, TEXT_A).json()["id"]
-    held = write(client, b, TEXT_B).json()["id"]  # ждёт паузу 2 минуты
+    held = write(client, b, TEXT_B).json()["id"]  # ждёт в очереди номера после первого
     gw.fail = {"send_463"}
     assert jobs.work_once() is True
     row = Message.objects.get(pk=first)
@@ -2701,6 +2336,11 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
     log = AuditLog.objects.get(action="chat.channel_paused")
     assert (log.data, log.actor) == ({"reason": "reachout_limit"}, None)
     assert number() == (True, "reachout_limit") and gw.starts == 0  # сессию система не трогает
+    # Сообщение первым ждало в очереди, когда номер встал на паузу: оно не уходит.
+    clock.step(seconds=60)
+    assert jobs.work_once() is True
+    row = Message.objects.get(pk=held)
+    assert (row.status, row.fail_code) == ("failed", "number_paused")
     # Номер на паузе не пишет первым. Новая ошибка 463 второй записи в журнал не даёт.
     assert compose(client, c)["blocked"] == "number_paused"
     refused(client, c, "number_paused", TEXT_C)
@@ -2716,11 +2356,7 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
     assert retried.status_code == 200
     clock.step(seconds=30)
     assert jobs.work_once() is True and gw.sent[-1][2] == "Здравствуйте"
-    # Сообщение первым ждало своё время, когда номер встал на паузу: оно не уходит.
-    clock.step(minutes=2)
-    assert jobs.work_once() is True and jobs.work_once() is True
-    row = Message.objects.get(pk=held)
-    assert (row.status, row.fail_code) == ("failed", "number_paused") and len(gw.sent) == 1
+    assert len(gw.sent) == 1
 
     # Руководитель и владелец платформы видят строку о паузе. Менеджер — нет.
     assert client.get(f"{CHAT}/alerts").status_code == 403
@@ -2776,6 +2412,24 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
     assert (channel.paused_at, channel.pause_reason, channel.paused_by) == (None, "", None)
 
 
+def test_migration_lifts_the_old_low_replies_pause(staff):
+    """Пауза «мало ответов» больше не правило (D-062). Пауза по сигналу WhatsApp остаётся."""
+    from django.apps import apps
+
+    module = importlib.import_module("apps.channels.migrations.0010_mailing_limits")
+    quiet = make_channel(staff, title="Номер 1")
+    blocked = make_channel(staff, title="Номер 2")
+    Channel.objects.filter(pk=quiet.pk).update(paused_at=timezone.now(), pause_reason="low_replies")
+    Channel.objects.filter(pk=blocked.pk).update(
+        paused_at=timezone.now(), pause_reason="reachout_limit"
+    )
+    module.lift_low_replies(apps, None)
+    quiet.refresh_from_db()
+    blocked.refresh_from_db()
+    assert (quiet.paused_at, quiet.pause_reason) == (None, "")
+    assert blocked.pause_reason == "reachout_limit" and blocked.paused_at is not None
+
+
 def test_gateway_close_event_pauses_a_working_number(client, staff, gw, clock):
     channel = make_channel(staff, owner="m1")
     Channel.objects.filter(pk=channel.pk).update(mode="send", state="qr")
@@ -2827,85 +2481,6 @@ def test_gateway_close_event_pauses_a_working_number(client, staff, gw, clock):
     assert channel.state == "working"
 
 
-def test_low_reply_share_pauses_the_number(client, staff, gw, clock):
-    channel = sending_number(client, staff, clock)
-    other = make_channel(staff, owner="m1", title="Второй номер")
-    Channel.objects.filter(pk=other.pk).update(mode="send", state="working")
-    count = [0]
-
-    def opener(number_channel, sent_at, *, answered=False, status="sent"):
-        """Сообщение первым в своём диалоге. answered: клиент ответил через час."""
-        count[0] += 1
-        dialog = old_dialog(client, clock, number_channel, count[0])
-        Message.objects.create(
-            dialog=dialog, remote_id=f"OP-{count[0]}", direction="out", origin="phone",
-            status=status, sent_at=sent_at, opener=True, due_at=sent_at,
-        )  # fmt: skip
-        if answered:
-            stamp = int((sent_at + timedelta(hours=1)).timestamp())
-            hook(client, upsert(number_channel.code, f"AN-{count[0]}", dialog.chat_id, stamp=stamp))
-
-    def check():
-        jobs.HANDLERS["channels.reply_share"].run({})
-        return {row.pk: row.pause_reason for row in Channel.objects.all()}
-
-    def share(number_channel=channel):
-        rows = client.get(f"{CHAT}/channels").json()["items"]
-        return next(row["reply_share"] for row in rows if row["id"] == number_channel.pk)
-
-    ago = clock.now - timedelta(days=2)
-    # 9 сообщений без ответа: данных мало, паузы нет.
-    for _ in range(9):
-        opener(channel, ago)
-    assert check() == {channel.pk: "", other.pk: ""} and share() is None
-    # 10 сообщений, 3 ответа: доля 30%. Пауза идёт ниже 30%.
-    for _ in range(3):
-        opener(channel, ago, answered=True)
-    Message.objects.filter(remote_id__in=("OP-1", "OP-2")).delete()
-    assert check() == {channel.pk: "", other.pk: ""} and share() == 30
-    # Вне счёта: ошибка отправки, сообщение в очереди, сообщение старше 7 дней и младше 24 часов.
-    opener(channel, ago, status="failed")
-    opener(channel, ago, status="queued")
-    opener(channel, clock.now - timedelta(days=7, minutes=1))
-    opener(channel, clock.now - timedelta(hours=23, minutes=59))
-    opener(other, ago)  # сообщение другого номера
-    # Ответ сотрудника клиенту — не сообщение первым и не ответ клиента.
-    silent = Message.objects.get(remote_id="OP-3").dialog
-    for remote_id, is_opener in (("RE-1", False), ("RE-2", False)):
-        Message.objects.create(
-            dialog=silent, remote_id=remote_id, direction="out", origin="system", status="sent",
-            sent_at=ago + timedelta(hours=1), opener=is_opener, due_at=ago + timedelta(hours=1),
-        )  # fmt: skip
-    assert check() == {channel.pk: "", other.pk: ""} and share() == 30
-    # Клиент ещё не успел ответить за 24 часа. Через минуту сообщение входит в счёт: 3 из 11.
-    clock.step(minutes=1)
-    login(client, staff["m1"])
-    assert share() == 27
-    assert check() == {channel.pk: "low_replies", other.pk: ""}
-    channel.refresh_from_db()
-    assert (channel.paused_at, channel.paused_by) == (clock.now, None)
-    log = AuditLog.objects.get(action="chat.channel_paused")
-    assert (log.data, log.actor) == ({"reason": "low_replies"}, None)
-    assert check()[channel.pk] == "low_replies"  # повтор проверки: записи в журнале нет
-    assert AuditLog.objects.filter(action="chat.channel_paused").count() == 1
-
-    # Владелец платформы снял паузу: счёт идёт заново, старые сообщения номер не останавливают.
-    login(client, staff["boss"])
-    clock.step(hours=1)
-    assert (
-        post_json(client, f"{CHAT}/channels/{channel.pk}/pause", {"paused": False}).status_code
-        == 200
-    )
-    assert check() == {channel.pk: "", other.pk: ""} and share() is None
-    # Номер в режиме «только чтение» система на паузу не ставит.
-    Channel.objects.filter(pk=other.pk).update(mode="mirror")
-    for _ in range(9):  # с прошлым сообщением — ровно 10: этого хватает для вывода
-        opener(other, ago)
-    assert check() == {channel.pk: "", other.pk: ""} and share(other) == 0
-    Channel.objects.filter(pk=other.pk).update(mode="send")
-    assert check() == {channel.pk: "", other.pk: "low_replies"}
-
-
 # --- Сообщение клиенту из карточки -------------------------------------------------
 
 
@@ -2943,13 +2518,10 @@ def test_employee_writes_to_a_client_from_the_card(client, staff, gw, clock):
     assert reach(client_id=card.pk, contact_id=main.pk)[1]["dialog_id"] == dialog.pk
     assert AuditLog.objects.filter(action="chat.dialog_started").count() == 1
 
-    # Первое сообщение новому контакту — сообщение первым: оно входит в дневной лимит номера.
-    assert compose(client, dialog) == {
-        "opener": True, "blocked": "", "at": None, "left": 20, "limit": 20,
-    }  # fmt: skip
+    # Первое сообщение новому контакту — сообщение первым, без лимита переписки (D-062).
+    assert compose(client, dialog) == {"opener": True, "blocked": ""}
     sent = write(client, dialog, TEXT_A)
     assert sent.status_code == 200 and Message.objects.get(pk=sent.json()["id"]).opener is True
-    assert client.get(f"{CHAT}/channels").json()["items"][0]["openers_today"] == 1
     assert jobs.work_once() is True
     assert gw.sent == [(channel.code, "77013334455@s.whatsapp.net", TEXT_A)]
     # Ответ клиента приходит в этот же диалог.
@@ -3549,17 +3121,17 @@ def test_employee_sends_a_voice_message(client, staff, gw, settings, monkeypatch
     assert (failed.status, failed.fail_code) == ("failed", "gateway_refused")
     gw.fail = set()
 
-    # Голосовое проходит правила сообщений первым, как текст.
+    # Голосовое первым проходит запрет «стоп», как текст.
     other = Dialog.objects.create(channel=channel, chat_id="77015550001@s.whatsapp.net",
                                   phone="+77015550001")  # fmt: skip
-    Channel.objects.update(linked_at=timezone.now())  # номер на прогреве: только ответы
+    Stop.objects.create(contact="+77015550001", dialog=other)  # клиент просил не писать
     before = Message.objects.count()
     lone = WEBM[:-4] + b"warm"  # своя запись той же длины: файл ни с чем не общий
     answer = client.post(
         f"{CHAT}/dialogs/{other.pk}/send-voice",
         {"file": SimpleUploadedFile("v", lone, content_type="audio/webm")},
     )
-    assert (answer.status_code, answer.json()) == (409, {"error": "number_warming"})
+    assert (answer.status_code, answer.json()) == (409, {"error": "client_stopped"})
     assert Message.objects.count() == before
     kept = {row.media_path for row in Message.objects.exclude(media_path="")}
     assert {path.relative_to(settings.MEDIA_ROOT).as_posix()
