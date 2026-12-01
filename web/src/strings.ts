@@ -1142,6 +1142,7 @@ export const t = {
     "pricelists.hints": "Подбор рубрик прайса с ИИ",
     "campaigns.send": "Рассылка кампаний по правилам номера",
     "campaigns.auto": "Автосообщения по событиям заказов",
+    "clients.prune_import_rows": "Удаление строк загрузок клиентов старше 30 дней",
   } as Record<string, string>,
   // Ритм заказов и воронка «Возврат клиента» (S24, D-073).
   rhythmStatus: {
@@ -1896,6 +1897,7 @@ export const t = {
     "clients.created": "Клиент создан",
     "clients.dedup_scan": "Поиск похожих клиентов",
     "clients.import_committed": "Загрузка клиентов из файла записана",
+    "clients.import_rows_pruned": "Строки старых загрузок клиентов удалены",
     "clients.import_started": "Начата загрузка клиентов из файла",
     "clients.merge_undone": "Слияние клиентов отменено",
     "clients.merged": "Клиенты слиты",

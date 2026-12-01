@@ -1,6 +1,6 @@
 """Клиенты: поиск, карточка и загрузка из файла. Другие модули зовут только этот файл."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -9,6 +9,7 @@ from django.db.models import Case, Q, When
 from django.utils import timezone
 
 from apps.audit.service import record
+from apps.jobs import service as jobs
 from config.errors import ApiProblem
 from config.text import ascii_digits, number_text
 
@@ -465,11 +466,40 @@ def _date(text: str) -> date | None:
 
 
 def _lock_open(batch: ImportBatch) -> ImportBatch:
-    """Берёт загрузку под замок. Закрытую загрузку менять нельзя."""
+    """Берёт загрузку под замок. Закрытую загрузку и загрузку без строк менять нельзя."""
     batch = ImportBatch.objects.select_for_update().get(id=batch.id)
-    if batch.status != ImportBatch.Status.PREVIEW:
+    if batch.status != ImportBatch.Status.PREVIEW or batch.rows_pruned_at is not None:
         raise ApiProblem(409, "import_closed")
     return batch
+
+
+IMPORT_ROWS_DAYS = 30
+
+
+@jobs.handler("clients.prune_import_rows", every=24 * 3600)
+def prune_import_rows(payload: dict | None = None) -> dict:
+    """Строки загрузок старше 30 дней удаляются: в них копия файла с именами и телефонами.
+
+    Загрузка остаётся: имя файла, листы, колонки и итоги. Клиенты и их отпечатки не меняются.
+    Незавершённую загрузку после удаления строк закончить нельзя: файл загружают заново.
+    """
+    now = timezone.now()
+    old = ImportBatch.objects.filter(
+        created_at__lt=now - timedelta(days=IMPORT_ROWS_DAYS), rows_pruned_at=None
+    )
+    batches, rows = 0, 0
+    for batch_id in old.values_list("id", flat=True):
+        with transaction.atomic():
+            batch = ImportBatch.objects.select_for_update().get(id=batch_id)
+            if batch.rows_pruned_at is not None:
+                continue  # другой процесс успел раньше
+            rows += ImportRow.objects.filter(batch=batch).delete()[0]
+            batch.rows_pruned_at = now
+            batch.save(update_fields=["rows_pruned_at"])
+            batches += 1
+    if batches:
+        record("clients.import_rows_pruned", data={"batches": batches, "rows": rows})
+    return {"batches": batches, "rows": rows}
 
 
 def _replan(batch: ImportBatch) -> list[ImportRow]:
