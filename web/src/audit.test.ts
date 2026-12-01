@@ -12,4 +12,16 @@ describe("журнал действий", () => {
   it("у каждой группы есть подпись представления", () => {
     expect(Object.keys(AUDIT_GROUPS).sort()).toEqual(Object.keys(t.audit.views).sort());
   });
+
+  it("каждое действие журнала входит в 1 группу представлений", () => {
+    const owner = new Map<string, string>();
+    for (const [group, modules] of Object.entries(AUDIT_GROUPS)) {
+      for (const name of modules.split(",").filter(Boolean)) {
+        expect(owner.has(name), `${name} в 2 группах`).toBe(false);
+        owner.set(name, group);
+      }
+    }
+    const lost = Object.keys(t.auditActions).filter((action) => !owner.has(action.split(".")[0]));
+    expect(lost).toEqual([]);
+  });
 });

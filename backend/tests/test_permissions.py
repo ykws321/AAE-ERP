@@ -172,11 +172,16 @@ def test_every_route_names_its_section():
                     if wanted is None and method == "POST":
                         wanted = "orders.work"
                     assert action == wanted, f"{full} must require {wanted}"
-                # Раздел «Склад»: очереди сборки видит тот, кто отгружает (кладовщик).
+                # Раздел «Склад»: очереди сборки видит тот, кто отгружает (кладовщик),
+                # образцы — тот, кто выдаёт образцы (S44).
                 if full.startswith("/stock"):
                     assert operation.view_func.section == "stock", f"{full} is not in stock"
                     action = getattr(operation.view_func, "action", None)
-                    assert action == "orders.ship", f"{full} must require orders.ship"
+                    wanted = "samples.issue" if full.startswith("/stock/samples") else "orders.ship"
+                    assert action == wanted, f"{full} must require {wanted}"
+                # Раздел «Образцы»: каждый маршрут в своём разделе, право проверяет модуль.
+                if full.startswith("/samples"):
+                    assert operation.view_func.section == "samples", f"{full} is not in samples"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":
                     assert operation.view_func.section == "console", f"{full} is not in console"

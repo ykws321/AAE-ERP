@@ -4,6 +4,7 @@ from ninja import Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 from apps.orders.api import RowOut
+from apps.samples.api import SampleOut, SamplePage, page_out
 
 from . import service
 
@@ -21,3 +22,18 @@ class QueueOut(Schema):
 def orders(request, view: str = "pick", q: str = ""):
     """Очередь склада: pick — собрать, packed — собрано, ship — отгрузить, done — отгружено."""
     return service.queue(request.user, view=view, q=q)
+
+
+@router.get("/samples", response=SamplePage)
+@require_section("stock")
+@require_action("samples.issue")
+def samples(request, view: str = "requested", offset: int = 0):
+    """Образцы для склада: requested — выдать, issued — выдано. Цен в заявке нет."""
+    return page_out(service.samples(request.user, view=view, offset=offset))
+
+
+@router.post("/samples/{request_id}/issue", response=SampleOut)
+@require_section("stock")
+@require_action("samples.issue")
+def issue_sample(request, request_id: int):
+    return service.issue_sample(request.user, request_id, request=request)

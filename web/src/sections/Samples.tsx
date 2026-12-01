@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Plus, Search, X } from "lucide-react";
+import { getJson, postJson } from "../api";
+import type { Me } from "../api";
+import { formatMoment, formatPack } from "../format";
+import { problemText, useDebounced } from "../hooks";
+import { useViews } from "../nav";
+import { t } from "../strings";
+import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
+import { Empty, ErrorLine, Modal, NoteLine, TextField } from "../ui";
+import type { Note } from "../ui";
+
+const API = "/api/v1/samples";
+const s = t.samples;
+const VIEWS = ["requested", "issued", "done", "cancelled"] as const;
+type View = (typeof VIEWS)[number];
+// Виды, где заявка ждёт человека: число цветное.
+const WAITING = ["requested", "issued"];
+
+// Карточка заявки в списке: клиент, номер, состояние, товары. Цен нет.
+// В окне сделки клиент один и тот же: карточка называет только заявку.
+export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDeal?: boolean }) {
+  const { row } = props;
+  return (
+    <button className="deal-card order-card" type="button" onClick={props.onOpen}>
+      <span className="order-card-top">
+        {props.inDeal ? <b className="num">{s.title(row.id)}</b> : <b>{row.client.name}</b>}
+        {!props.inDeal && <span className="num">{s.title(row.id)}</span>}
+      </span>
+      <span className="badge">{s.status[row.status]}</span>
+      <small>
+        {row.lines.map((line) => `${line.name} ${formatPack(line.quantity, line.unit)}`).join(", ")}
+      </small>
+      <small>
+        {[row.owner, formatMoment(row.issued_at ?? row.created_at)].filter(Boolean).join(" · ")}
+      </small>
+    </button>
+  );
+}
+
+// Окно заявки: товары, заметки, отзыв клиента. Кнопки — по правам сотрудника.
+export function SampleWindow(props: {
+  me: Me;
+  sampleId: number;
+  // Склад не видит раздел «Образцы»: окно склада получает заявку из своей очереди
+  // и выдаёт образцы по своему адресу /api/v1/stock/samples/{id}/issue.
+  sample?: SampleRequest;
+  issuePath?: string;
+  onClose: (changed: boolean) => void;
+}) {
+  const can = (action: string) => props.me.actions.includes(action);
+  const [item, setItem] = useState<SampleRequest | null>(props.sample ?? null);
+  const [tech, setTech] = useState(props.sample?.tech_note ?? "");
+  const [result, setResult] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState<Note>(null);
+  const [changed, setChanged] = useState(false);
+
+  useEffect(() => {
+    if (props.sample) return;
+    let active = true;
+    getJson<SampleRequest>(`${API}/${props.sampleId}`)
+      .then((data) => {
+        if (!active) return;
+        setItem(data);
+        setTech(data.tech_note);
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.sampleId, props.sample]);
+
+  async function run(path: string, body: object, done: string) {
+    setBusy(true);
+    setError("");
+    setNote(null);
+    try {
+      const next = await postJson<SampleRequest>(path, body);
+      setItem(next);
+      setTech(next.tech_note);
+      setChanged(true);
+      setNote({ ok: true, text: done });
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveResult(event: FormEvent) {
+    event.preventDefault();
+    if (!result) {
+      setError(t.errors.bad_result);
+      return;
+    }
+    void run(`${API}/${props.sampleId}/answer`, { result, note: answer }, t.saved);
+  }
+
+  return (
+    <Modal title={item ? s.title(item.id) : s.newTitle} onClose={() => props.onClose(changed)} wide>
+      {error && <ErrorLine text={error} />}
+      {!item && !error && <p className="muted">{t.loading}</p>}
+      {item && (
+        <>
+          <section className="card-part">
+            <p>
+              <b>{item.client.name}</b> · <span className="badge">{s.status[item.status]}</span>
+            </p>
+            <ul className="sample-lines">
+              {item.lines.map((line) => (
+                <li key={line.product_id}>
+                  <span>{line.name}</span>
+                  <b className="num">{formatPack(line.quantity, line.unit)}</b>
+                </li>
+              ))}
+            </ul>
+            {item.note && <p className="form-hint">{item.note}</p>}
+            <p className="muted num">
+              {[
+                `${s.owner}: ${item.owner}`,
+                `${s.created}: ${formatMoment(item.created_at)}`,
+                item.issued_at ? `${s.issuedAt}: ${formatMoment(item.issued_at)}` : "",
+                item.done_at ? `${s.doneAt}: ${formatMoment(item.done_at)}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </section>
+          {props.issuePath && item.status === "requested" && (
+            <div className="actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => void run(props.issuePath ?? "", {}, s.status.issued)}
+              >
+                {s.issue}
+              </button>
+            </div>
+          )}
+          {item.status === "done" && (
+            <section className="card-part">
+              <h3>{s.result}</h3>
+              <p>
+                <b>{s.results[item.result]}</b>
+              </p>
+              {item.result_note && <p>{item.result_note}</p>}
+            </section>
+          )}
+          {!props.issuePath && (item.tech_note || can("samples.tech")) && (
+            <section className="card-part">
+              <h3>{s.techNote}</h3>
+              {can("samples.tech") && item.status !== "cancelled" ? (
+                <form
+                  className="form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run(`${API}/${item.id}/tech-note`, { note: tech }, t.saved);
+                  }}
+                >
+                  <label className="field">
+                    {s.techHint}
+                    <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
+                  </label>
+                  <div className="actions">
+                    <button className="ghost" type="submit" disabled={busy}>
+                      {s.saveTech}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p>{item.tech_note}</p>
+              )}
+            </section>
+          )}
+          {!props.issuePath && item.status === "issued" && can("samples.result") && (
+            <section className="card-part">
+              <form className="form" onSubmit={saveResult}>
+                <fieldset className="checks">
+                  <legend>{s.result}</legend>
+                  {Object.entries(s.results).map(([key, label]) => (
+                    <label key={key}>
+                      <input
+                        type="radio"
+                        name="sample-result"
+                        value={key}
+                        checked={result === key}
+                        onChange={() => setResult(key)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </fieldset>
+                <TextField label={s.resultNote} value={answer} onChange={setAnswer} />
+                <div className="actions">
+                  <button className="primary" type="submit" disabled={busy}>
+                    {s.saveResult}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+          {!props.issuePath && item.status === "requested" && can("samples.request") && (
+            <div className="actions">
+              <button
+                className="ghost danger"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm(s.cancelAsk)) {
+                    void run(`${API}/${item.id}/cancel`, {}, s.status.cancelled);
+                  }
+                }}
+              >
+                {s.cancel}
+              </button>
+            </div>
+          )}
+          <NoteLine note={note} />
+        </>
+      )}
+    </Modal>
+  );
+}
+
+type Line = { product: Product; quantity: string };
+
+// Новая заявка на образцы из сделки: товары, количество, заметка для склада.
+export function SampleForm(props: { dealId: number; onClose: (changed: boolean) => void }) {
+  const [lines, setLines] = useState<Line[]>([]);
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [found, setFound] = useState<Product[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!query) return;
+    let active = true;
+    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
+      .then((page) => active && setFound(page.items))
+      .catch(() => active && setFound([]));
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(API, {
+        deal_id: props.dealId,
+        note,
+        lines: lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity })),
+      });
+      props.onClose(true);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const picked = new Set(lines.map((line) => line.product.id));
+  return (
+    <Modal title={s.newTitle} onClose={() => props.onClose(false)} wide sticky>
+      <form className="form" onSubmit={send}>
+        <b>{s.goods}</b>
+        {lines.length > 0 && (
+          <ul className="sample-lines">
+            {lines.map((line, index) => (
+              <li key={line.product.id}>
+                <span>{line.product.name}</span>
+                <input
+                  className="num sample-qty"
+                  inputMode="decimal"
+                  aria-label={`${s.quantity}: ${line.product.name}`}
+                  value={line.quantity}
+                  onChange={(event) =>
+                    setLines(
+                      lines.map((row, at) =>
+                        at === index ? { ...row, quantity: event.target.value } : row,
+                      ),
+                    )
+                  }
+                />
+                <span className="muted">{line.product.unit}</span>
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label={`${s.remove}: ${line.product.name}`}
+                  title={s.remove}
+                  onClick={() => setLines(lines.filter((_, at) => at !== index))}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <label className="search">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            value={text}
+            placeholder={s.findProduct}
+            aria-label={s.findProduct}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        {query && (
+          <div className="product-picks">
+            {found
+              .filter((row) => !picked.has(row.id))
+              .map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  className="ghost with-icon"
+                  onClick={() => {
+                    setLines([...lines, { product: row, quantity: "1" }]);
+                    setText("");
+                  }}
+                >
+                  <Plus aria-hidden="true" />
+                  {row.name}
+                </button>
+              ))}
+          </div>
+        )}
+        <TextField label={s.note} value={note} onChange={setNote} />
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary" type="submit" disabled={busy || lines.length === 0}>
+            {s.send}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Раздел «Образцы»: заявки по состоянию. Технолог видит все заявки, менеджер — свои.
+export default function Samples({ me }: { me: Me }) {
+  const [view, setView] = useState<View>("requested");
+  const [data, setData] = useState<SamplePage | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [turn, setTurn] = useState(0);
+  const ask = useRef(0);
+
+  useViews(
+    VIEWS.map((key) => ({
+      key,
+      label: s.views[key],
+      count: data ? data.counts[key] : null,
+      alarm: WAITING.includes(key),
+    })),
+    view,
+    (key) => setView(key as View),
+  );
+
+  const load = useCallback(() => getJson<SamplePage>(API, { view }), [view]);
+
+  // Ответ старого запроса не перекрывает новый: номер запроса растёт.
+  useEffect(() => {
+    const mine = ++ask.current;
+    load()
+      .then((page) => {
+        if (mine !== ask.current) return;
+        setData(page);
+        setError("");
+      })
+      .catch((problem) => mine === ask.current && setError(problemText(problem)));
+  }, [load, turn]);
+
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.samples}</h1>
+      </div>
+      <p className="muted hint-line">{s.hints[view]}</p>
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && data.items.length === 0 && <Empty title={s.empty[view]} />}
+      {data && data.items.length > 0 && (
+        <div className="order-attention">
+          {data.items.map((row) => (
+            <SampleCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
+          ))}
+        </div>
+      )}
+      {open !== null && (
+        <SampleWindow
+          key={open}
+          me={me}
+          sampleId={open}
+          onClose={(changed) => {
+            setOpen(null);
+            if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// Часть окна сделки: заявки на образцы этой сделки и кнопка «Заказать образцы».
+export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
+  const [rows, setRows] = useState<SampleRequest[] | null>(null);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(false);
+  const [view, setView] = useState<number | null>(null);
+  const [turn, setTurn] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getJson<SamplePage>(API, { deal_id: props.dealId })
+      .then((page) => active && setRows(page.items))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.dealId, turn]);
+
+  return (
+    <section className="card-part">
+      <h3>{s.inDeal}</h3>
+      {error && <ErrorLine text={error} />}
+      {rows && rows.length === 0 && <p className="muted">{s.noRequests}</p>}
+      {rows && rows.length > 0 && (
+        <div className="order-attention">
+          {rows.map((row) => (
+            <SampleCard key={row.id} row={row} inDeal onOpen={() => setView(row.id)} />
+          ))}
+        </div>
+      )}
+      {props.open && props.me.actions.includes("samples.request") && (
+        <div className="actions">
+          <button className="ghost with-icon" type="button" onClick={() => setForm(true)}>
+            <Plus aria-hidden="true" />
+            {s.ask}
+          </button>
+        </div>
+      )}
+      {form && (
+        <SampleForm
+          dealId={props.dealId}
+          onClose={(changed) => {
+            setForm(false);
+            if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+      {view !== null && (
+        <SampleWindow
+          key={view}
+          me={props.me}
+          sampleId={view}
+          onClose={(changed) => {
+            setView(null);
+            if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </section>
+  );
+}

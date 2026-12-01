@@ -1042,3 +1042,28 @@ export type LoginAlert = {
 };
 
 export type LoginAlerts = { items: LoginAlert[]; limit: number; window: number; hours: number };
+
+// Заявка на образцы (S44). Цен нет: заявку видит склад.
+export type SampleLine = { product_id: number; name: string; quantity: string; unit: string };
+
+export type SampleRequest = {
+  id: number;
+  status: "requested" | "issued" | "done" | "cancelled";
+  client: { id: number; name: string };
+  deal_id: number | null;
+  owner: string;
+  note: string;
+  tech_note: string;
+  result: string;
+  result_note: string;
+  created_at: string;
+  issued_at: string | null;
+  done_at: string | null;
+  lines: SampleLine[];
+};
+
+export type SamplePage = {
+  items: SampleRequest[];
+  counts: Record<string, number>;
+  total: number;
+};
