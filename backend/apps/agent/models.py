@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models
 
 from apps.channels.models import Channel, Dialog, Message
+from apps.clients.models import Client
 
 
 class Policy(models.Model):
@@ -349,3 +350,78 @@ class LearnCall(models.Model):
 
     def __str__(self):
         return f"{self.kind}:{self.tokens_out}"
+
+
+class Profile(models.Model):
+    """ИИ-профиль клиента: факты из переписки с источником (D-064).
+
+    Модель собирает факты, менеджер их подтверждает, правит и убирает. Подтверждённый и
+    убранный факт модель не трогает.
+    """
+
+    class State(models.TextChoices):
+        WAIT = "wait", "ИИ собирает профиль"
+        READY = "ready", "профиль готов"
+        NO_DATA = "no_data", "нет переписки"
+        NO_KEY = "no_key", "ключ модели ИИ не задан"
+        FAILED = "failed", "модель не ответила"
+
+    client = models.OneToOneField(Client, on_delete=models.CASCADE, related_name="+")
+    state = models.CharField(max_length=10, choices=State.choices, default=State.WAIT)
+    # Есть новые сообщения: профиль надо собрать заново.
+    stale = models.BooleanField(default=True, db_index=True)
+    # Последнее сообщение клиента, которое видела модель, и число сообщений в сборке.
+    seen = models.PositiveBigIntegerField(default=0)
+    messages = models.PositiveIntegerField(default=0)
+    built_at = models.DateTimeField(null=True, blank=True)
+    asked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "профиль клиента"
+        verbose_name_plural = "профили клиентов"
+
+    def __str__(self):
+        return f"{self.client_id}:{self.state}"
+
+
+class Fact(models.Model):
+    """1 факт профиля: поле, значение и сообщения-источники."""
+
+    class Field(models.TextChoices):
+        NEEDS = "needs", "что берёт"
+        VOLUME = "volume", "объём и частота"
+        STYLE = "style", "стиль общения"
+        FORMAT = "format", "как отправлять"
+        DOCUMENTS = "documents", "документы"
+        HOURS = "hours", "когда отвечает"
+        CONTACTS = "contacts", "с кем говорить"
+        DELIVERY = "delivery", "доставка"
+        LANGUAGE = "language", "язык"
+
+    class State(models.TextChoices):
+        NEW = "new", "предложил ИИ"
+        CONFIRMED = "confirmed", "подтвердил менеджер"
+        REMOVED = "removed", "убран"
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="facts")
+    field = models.CharField(max_length=10, choices=Field.choices)
+    value = models.CharField(max_length=300)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.NEW)
+    # Источники: номер сообщения, время и номер компании. Пусто — факт написал менеджер.
+    sources = models.JSONField(default=list, blank=True)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    changed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "факт профиля"
+        verbose_name_plural = "факты профиля"
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.field}: {self.value[:40]}"

@@ -89,6 +89,10 @@ AGENT_ROUTES = {
     ("/agent/learning/{channel_id}/digest", "POST"): ("agent", "agent.lessons"),
     ("/agent/lessons", "GET"): ("agent", "agent.review"),
     ("/agent/lessons/{lesson_id}", "POST"): ("agent", "agent.lessons"),
+    ("/agent/clients/{client_id}/profile", "GET"): ("clients", None),
+    ("/agent/clients/{client_id}/profile", "POST"): ("clients", "clients.edit"),
+    ("/agent/clients/{client_id}/profile/facts", "POST"): ("clients", "clients.edit"),
+    ("/agent/facts/{fact_id}", "POST"): ("clients", "clients.edit"),
 }
 
 

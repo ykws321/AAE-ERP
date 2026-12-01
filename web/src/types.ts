@@ -404,6 +404,28 @@ export type AgentLearning = {
   can_edit: boolean;
 };
 
+// Источник факта профиля: сообщение переписки.
+export type FactSource = { message: number; at: string; channel: string };
+
+export type ProfileFact = {
+  id: number;
+  field: string;
+  value: string;
+  state: "new" | "confirmed" | "removed";
+  // Пусто: факт написал менеджер.
+  sources: FactSource[];
+  by: string;
+  changed_at: string | null;
+};
+
+// ИИ-профиль клиента (D-064). Пустое состояние: профиля нет.
+export type ClientProfile = {
+  state: "" | "wait" | "ready" | "no_data" | "no_key" | "failed";
+  built_at: string | null;
+  messages: number;
+  facts: ProfileFact[];
+};
+
 export type AgentLesson = {
   id: number;
   source: "review" | "history";

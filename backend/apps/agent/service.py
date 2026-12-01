@@ -14,7 +14,7 @@ from apps.deals import service as deals
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import catalog, learning, llm, prompt, rules, runner
+from . import catalog, learning, llm, profiles, prompt, rules, runner
 from .models import Draft, Launch, LearnCall, Policy, Run
 
 # Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
@@ -131,6 +131,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
                     instruction=instruction,
                     previous=old.text if old is not None and instruction else "",
                     examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
+                    profile=profiles.prompt_lines(dialog.client_id),
                 ),
                 model=policy.model,
                 key=key,

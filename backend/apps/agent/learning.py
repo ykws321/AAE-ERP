@@ -22,7 +22,7 @@ from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import catalog, llm, prompt, runner
+from . import catalog, llm, profiles, prompt, runner
 from .models import Draft, Example, LearnCall, Lesson, Run, Study
 
 LESSON = "agent.lesson"
@@ -194,6 +194,7 @@ def learn_dialog(dialog_id: int) -> int:
     with transaction.atomic():
         Example.objects.filter(dialog_id=dialog.pk).delete()
         Example.objects.bulk_create(made)
+    profiles.mark(dialog, messages)
     return len(made)
 
 

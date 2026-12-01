@@ -15,6 +15,7 @@ import Funnel from "./Funnel";
 import LeadForm from "./LeadForm";
 import ImportWizard from "./ImportWizard";
 import Pairs from "./Pairs";
+import ProfilePart from "./ProfilePart";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
 
@@ -458,6 +459,7 @@ function ClientCard(props: {
             </div>
           ))}
       </dl>
+      <ProfilePart clientId={client.id} canEdit={props.canEdit} />
       {client.note && (
         <section className="card-part">
           <h3>{card.note}</h3>

@@ -20,7 +20,7 @@ from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import catalog, learning, llm, prompt, rules
+from . import catalog, learning, llm, profiles, prompt, rules
 from .models import Draft, Launch, LearnCall, Policy, Run
 
 ANSWER = "agent.answer"
@@ -137,6 +137,7 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             previous="",
             products=found,
             examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
+            profile=profiles.prompt_lines(dialog.client_id),
         ),  # fmt: skip
         model=policy.model,
         key=vault.get("ai_key"),
