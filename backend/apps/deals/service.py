@@ -242,6 +242,25 @@ def close_won(user, deal_id: int, *, request=None) -> Deal:
     return deal
 
 
+def first_order_closed(client_id: int) -> Deal | None:
+    """Заказ клиента отгружен и оплачен (воронка 2). Сделка «Новый клиент» на этапе
+    «Первый заказ» получает успех: условие перехода из документа проекта выполнено.
+    """
+    last = funnels.stages("new_client")[-1]
+    with transaction.atomic():
+        deal = (
+            Deal.objects.select_for_update()
+            .filter(client_id=client_id, funnel="new_client", result=Deal.Result.OPEN, stage=last)
+            .first()
+        )
+        if deal is None:
+            return None
+        _close(deal, Deal.Result.WON)
+        deal.save()
+    record("deals.won", obj=deal, data={"funnel": deal.funnel, "by": "order"})
+    return deal
+
+
 def reassign(user, deal_id: int, owner_id: int, *, request=None) -> Deal:
     """Передача сделки другому сотруднику. Открытые задачи уходят вместе со сделкой."""
     owner = User.objects.filter(pk=owner_id, is_active=True, role__in=OWNER_ROLES).first()

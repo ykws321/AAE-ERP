@@ -163,3 +163,29 @@ def test_profile_codes_have_labels():
     assert keys_of("profileFields") == set(Fact.Field.values)
     assert keys_of("factStates") == set(Fact.State.values)
     assert keys_of("profileStates") == set(Profile.State.values)
+
+
+def test_orders_texts_match_the_server():
+    """Раздел «Заказы» (S09): этапы, проверки, поводы, причины, файлы и журнал имеют подписи."""
+    from apps.orders import service as orders
+    from apps.orders.models import File, Order, Terms
+
+    assert keys_of("orderStages") == set(Order.Stage.values)
+    assert keys_of("orderStageHints") == set(Order.Stage.values)
+    assert keys_of("orderChecks") == set(orders.CHECKS)
+    assert keys_of("orderLevels") == set(orders.CHECKS.values())
+    assert keys_of("orderAttention") == set(orders.ATTENTION)
+    assert keys_of("orderDocs") == set(Order.Docs.values)
+    assert keys_of("termsDocs") == set(Terms.Docs.values)
+    assert keys_of("orderCancel") == set(orders.CANCEL_REASONS)
+    assert keys_of("orderFileKinds") == set(File.Kind.values)
+    text = (BACKEND / "apps/orders/service.py").read_text(encoding="utf-8")
+    events = set(re.findall(r'"(orders\.\w+)"', text)) - {
+        "orders.work", "orders.all", "orders.approve", "orders.terms", "orders.documents",
+        "orders.pay", "orders.ship", "orders.reserve",
+    }  # fmt: skip
+    events |= {"orders.approved", "orders.rejected"}  # действие решения собирается в коде
+    assert keys_of("orderEvents") == events
+    actions = re.search(r"^    actions: \{\n(.*?)^    \}", STRINGS, re.S | re.M).group(1)
+    labels = set(re.findall(r"^      (\w+):", actions, re.M))
+    assert set(orders.ACTIONS) - {"edit"} <= labels | {"approve"}

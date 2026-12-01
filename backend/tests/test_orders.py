@@ -1,0 +1,673 @@
+"""Заказы (S09, D-072): форма заказа, проверка, согласование РОП, документы, оплата, отгрузка."""
+
+import io
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
+
+from apps.accounts.models import Role
+from apps.audit.models import AuditLog
+from apps.catalog.models import Price, PriceType, Product
+from apps.channels.models import Channel, Dialog, Member, Message
+from apps.clients.models import Client, Contact
+from apps.deals.models import Deal
+from apps.jobs import service as jobs
+from apps.orders import render, service
+from apps.orders.models import File, Line, Order, Terms
+from apps.printing import service as printing
+
+from . import test_channels as chat
+from .conftest import post_json
+
+API = "/api/v1/orders"
+gw = chat.gw
+gateway_settings = chat.gateway_settings  # ключ вебхука и папка файлов для тестов
+
+
+@pytest.fixture
+def people(make_user):
+    return {
+        "manager": make_user(email="mgr@example.kz", role=Role.MANAGER, first_name="Тимур"),
+        "other": make_user(email="mgr2@example.kz", role=Role.MANAGER),
+        "lead": make_user(email="lead@example.kz", role=Role.TEAM_LEAD),
+        "head": make_user(email="head@example.kz", role=Role.SALES_HEAD),
+        "director": make_user(email="dir@example.kz", role=Role.DIRECTOR),
+        "accountant": make_user(email="acc@example.kz", role=Role.ACCOUNTANT),
+        "storekeeper": make_user(email="store@example.kz", role=Role.STOREKEEPER),
+        "marketer": make_user(email="mark@example.kz", role=Role.MARKETER),
+    }
+
+
+@pytest.fixture
+def kinds(db):
+    return {
+        "opt": PriceType.objects.create(onec_ref="pt-1", name="Опт", currency="KZT"),
+        "retail": PriceType.objects.create(onec_ref="pt-2", name="Розница", currency="KZT"),
+        "old": PriceType.objects.create(onec_ref="pt-3", name="Старая", is_active=False),
+    }
+
+
+def item(name, code, prices=None, **extra):
+    row = Product.objects.create(
+        onec_ref=f"ref-{code}", code=code, name=name, name_key=name.lower(), unit="кг",
+        group_name="Проба", synced_at=timezone.now(), **extra,
+    )  # fmt: skip
+    for kind, value in (prices or {}).items():
+        Price.objects.create(product=row, price_type=kind, value=Decimal(value), currency="KZT",
+                             period=date(2026, 11, 28))  # fmt: skip
+    return row
+
+
+@pytest.fixture
+def shop(kinds):
+    opt, retail = kinds["opt"], kinds["retail"]
+    return {
+        "glaze": item("Проба глазурь (13кг)", "P-1", {opt: "1000", retail: "1200"},
+                      pack_size=Decimal("13"), pack_unit="кг"),
+        "salt": item("Проба соль", "P-2", {opt: "100.50"}),
+        "free": item("Проба начинка без цены", "P-3"),
+        "spice": item("Проба специя (500г)", "P-4", {opt: "4000"}, pack_size=Decimal("500"),
+                      pack_unit="г"),
+        "gone": item("Проба снята", "P-5", {opt: "1"}, is_active=False),
+        "micro": item("Проба ароматизатор (1г)", "P-6", {opt: "1"}, pack_size=Decimal("1"),
+                      pack_unit="г"),
+    }  # fmt: skip
+
+
+@pytest.fixture
+def cafe(db):
+    row = Client.objects.create(name="Проба кондитерская", name_key="проба кондитерская",
+                                city="Алматы")  # fmt: skip
+    Contact.objects.create(client=row, phone="+77011112233", kind="mobile", is_primary=True)
+    return row
+
+
+def terms(client_row, kind, **values):
+    return Terms.objects.create(client=client_row, price_type=kind, **values)
+
+
+def new_order(client, cafe, **extra):
+    answer = post_json(client, API, {"client_id": cafe.pk, **extra})
+    assert answer.status_code == 200, answer.json()
+    return answer.json()
+
+
+def change(client, order_id, body):
+    return post_json(client, f"{API}/{order_id}", body)
+
+
+def codes(order):
+    return [item["code"] for item in order["checks"]]
+
+
+def upload(client, order_id, name="Счёт 1.pdf", kind="invoice", data=b"%PDF-1.4 proba"):
+    return client.post(f"{API}/{order_id}/files",
+                       {"file": SimpleUploadedFile(name, data), "kind": kind})  # fmt: skip
+
+
+# --- Упаковка и единицы ----------------------------------------------------------------------
+
+
+def test_pack_turns_into_base_units_only_when_the_units_agree(shop):
+    assert service.pack_base(shop["glaze"]) == Decimal("13")
+    assert service.pack_base(shop["spice"]) == Decimal("0.500")  # 500 г при единице кг
+    assert service.pack_base(shop["salt"]) is None  # нет упаковки
+    odd = Product(unit="шт", pack_size=Decimal("25"), pack_unit="кг")
+    assert service.pack_base(odd) is None  # кг в штуки система не переводит
+    litre = Product(unit="л.", pack_size=Decimal("750"), pack_unit="мл")
+    assert service.pack_base(litre) == Decimal("0.750")
+    crumb = Product(unit="кг", pack_size=Decimal("0.4"), pack_unit="г")
+    assert service.pack_base(crumb) is None  # меньше 1 г: упаковки нет
+    assert printing.number(Decimal("52.000")) == "52"
+    assert printing.number(Decimal("1250.500")) == f"1{printing.NBSP}250,5"
+
+
+# --- Заказ в пределах условий ----------------------------------------------------------------
+
+
+def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, people, kinds,
+                                                                     shop, cafe):  # fmt: skip
+    terms(cafe, kinds["opt"], deferral_days=0)
+    chat.login(client, people["manager"])
+    found = client.get(f"{API}/products?q=глазурь&price_type_id={kinds['opt'].pk}").json()
+    assert found[0]["pack_base"] == "13.000" and Decimal(found[0]["price"]) == 1000
+    assert found[0]["pack_label"] == "13 кг"
+    assert client.get(f"{API}/clients?q=конд").json()[0]["id"] == cafe.pk
+
+    order = new_order(client, cafe)
+    assert (order["stage"], order["price_type_id"], order["docs"]) == (
+        "draft", kinds["opt"].pk, "with"
+    )  # fmt: skip
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"], row["returned"]) for row in rows] == [
+        (order["id"], "draft", False)
+    ]  # черновик без возврата от РОП — только «черновик»
+    single = client.get(f"{API}/products?id={shop['glaze'].pk}&price_type_id={kinds['opt'].pk}")
+    assert [(row["id"], row["price"]) for row in single.json()] == [(shop["glaze"].pk, "1000.00")]
+    assert client.get(f"{API}/products?id={shop['gone'].pk}").json() == []
+    assert order["actions"] == ["edit", "submit", "cancel", "send"]
+    answer = change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "packs": "4"},
+        {"product_id": shop["salt"].pk, "quantity": "2,5"},
+        {"product_id": shop["spice"].pk, "packs": "3"},
+    ], "note": "  Привезти  утром "})  # fmt: skip
+    assert answer.status_code == 200, answer.json()
+    order = answer.json()
+    lines = order["lines_items"]
+    assert [line["quantity"] for line in lines] == ["52.000", "2.500", "1.500"]
+    assert [line["amount"] for line in lines] == ["52000.00", "251.25", "6000.00"]
+    assert order["total"] == "58251.25" and order["note"] == "Привезти утром"
+    assert codes(order) == ["stock_unknown"]  # только факт: остаток 1С не читается
+
+    sent = post_json(client, f"{API}/{order['id']}/submit").json()
+    assert sent["stage"] == "reserve"
+    held = timezone.datetime.fromisoformat(sent["reserved_until"]) - timezone.now()
+    assert timedelta(days=2, hours=23) < held <= timedelta(days=3)
+    assert "edit" not in sent["actions"] and "draft" in sent["actions"]
+    page = client.get(f"{API}/list").json()
+    assert page["total"] == 1 and page["counts"]["reserve"] == {"count": 1, "sum": "58251.25"}
+    assert page["items"][0]["lines"] == 3
+    log = AuditLog.objects.get(action="orders.submitted")
+    assert log.data["stage"] == "reserve" and log.data["checks"] == ["stock_unknown"]
+    # Заказ ушёл из черновика: правка и повторная отправка не проходят.
+    assert change(client, order["id"], {"note": "x"}).json() == {"error": "bad_stage"}
+    assert post_json(client, f"{API}/{order['id']}/submit").json() == {"error": "bad_stage"}
+
+
+def test_price_type_change_reprices_lines_but_keeps_a_manual_price(client, people, kinds, shop,
+                                                                   cafe):  # fmt: skip
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "quantity": "1"},
+        {"product_id": shop["salt"].pk, "quantity": "1", "price": "90"},
+    ]})  # fmt: skip
+    order = change(client, order["id"], {"price_type_id": kinds["retail"].pk}).json()
+    glaze, salt = order["lines_items"]
+    assert (glaze["price"], glaze["manual"]) == ("1200.00", False)
+    assert (salt["list_price"], salt["price"], salt["manual"]) == (None, "90.00", True)
+    assert set(codes(order)) == {"price_type", "manual_price", "stock_unknown"}
+    half = change(client, order["id"], {"lines": [
+        {"product_id": shop["free"].pk, "quantity": "0.125", "price": "1"},
+    ]}).json()  # fmt: skip
+    assert half["lines_items"][0]["amount"] == "0.13"  # 0,125 → 0,13: половина вверх
+    change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "quantity": "1"},
+        {"product_id": shop["salt"].pk, "quantity": "1", "price": "90"},
+    ]})  # fmt: skip
+    order = change(client, order["id"], {"price_type_id": kinds["opt"].pk}).json()
+    salt = order["lines_items"][1]
+    assert (salt["list_price"], salt["price"], salt["manual"]) == ("100.50", "90.00", True)
+    # Цена человека, равная цене прайса, — не ручная цена.
+    order = change(client, order["id"], {"lines": [
+        {"product_id": shop["salt"].pk, "quantity": "1", "price": "100.50"},
+    ]}).json()  # fmt: skip
+    assert order["lines_items"][0]["manual"] is False and "manual_price" not in codes(order)
+
+
+# --- Проверка и согласование -----------------------------------------------------------------
+
+
+def test_order_outside_terms_waits_for_the_sales_head(client, people, kinds, shop, cafe):
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    assert order["price_type_id"] is None and order["deferral_days"] == 0
+    order = change(client, order["id"], {"price_type_id": kinds["opt"].pk, "deferral_days": 10,
+                                         "docs": "without", "lines": [
+        {"product_id": shop["glaze"].pk, "packs": "1", "price": "950"},
+    ]}).json()  # fmt: skip
+    assert codes(order) == ["no_terms", "manual_price", "credit_limit", "stock_unknown"]
+    levels = {item["code"]: item["level"] for item in order["checks"]}
+    assert levels["no_terms"] == "approval" and levels["stock_unknown"] == "info"
+    order = post_json(client, f"{API}/{order['id']}/submit").json()
+    assert order["stage"] == "check" and order["actions"] == ["draft", "cancel", "send", "repeat"]
+    # Менеджер не решает сам: право РОП.
+    assert post_json(client, f"{API}/{order['id']}/decide", {"approve": True}).status_code == 403
+
+    chat.login(client, people["head"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"]) for row in rows] == [(order["id"], "approve")]
+    refused = post_json(client, f"{API}/{order['id']}/decide", {"approve": False})
+    assert refused.json() == {"error": "note_required"}
+    back = post_json(client, f"{API}/{order['id']}/decide",
+                     {"approve": False, "note": "Цена ниже опта"}).json()  # fmt: skip
+    assert back["stage"] == "draft" and back["approval_note"] == "Цена ниже опта"
+
+    chat.login(client, people["manager"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["reason"], row["returned"]) for row in rows] == [("returned", True)]
+    change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk, "packs": "1"}]})
+    again = post_json(client, f"{API}/{order['id']}/submit").json()
+    assert again["stage"] == "check" and again["approval_note"] == ""
+
+    chat.login(client, people["director"])  # директор тоже согласует
+    done = post_json(client, f"{API}/{order['id']}/decide", {"approve": True, "note": "Ок"})
+    data = done.json()
+    assert (data["stage"], data["approved_by"], data["approval_note"]) == (
+        "reserve", "dir@example.kz", "Ок"
+    )  # fmt: skip
+    assert post_json(client, f"{API}/{order['id']}/decide", {"approve": True}).json() == {
+        "error": "bad_stage"
+    }
+    assert AuditLog.objects.filter(action="orders.approved").count() == 1
+    assert AuditLog.objects.filter(action="orders.rejected").count() == 1
+
+
+def test_terms_decide_which_order_needs_approval(client, people, kinds, shop, cafe):
+    chat.login(client, people["manager"])
+    body = {"price_type_id": kinds["opt"].pk, "deferral_days": 14, "credit_limit": "100000",
+            "docs": "always"}  # fmt: skip
+    assert post_json(client, f"{API}/clients/{cafe.pk}/terms", body).status_code == 403
+    chat.login(client, people["head"])
+    for bad, code in (
+        ({"price_type_id": kinds["old"].pk}, "bad_price_type"),
+        ({"deferral_days": 181}, "bad_deferral"),
+        ({"credit_limit": "-1"}, "bad_credit_limit"),
+        ({"credit_limit": "1.005"}, "bad_credit_limit"),
+        ({"credit_limit": "много"}, "bad_credit_limit"),
+        ({"docs": "maybe"}, "bad_docs"),
+    ):
+        assert post_json(client, f"{API}/clients/{cafe.pk}/terms", {**body, **bad}).json() == {
+            "error": code
+        }
+    summary = post_json(client, f"{API}/clients/{cafe.pk}/terms", body).json()
+    assert summary["terms"]["deferral_days"] == 14 and summary["terms"]["price_type"] == "Опт"
+    assert summary["terms"]["credit_limit"] == "100000.00"
+    log = AuditLog.objects.get(action="orders.terms_changed")
+    assert log.data["before"] is None and log.data["after"]["docs"] == "always"
+
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    assert (order["deferral_days"], order["price_type_id"]) == (14, kinds["opt"].pk)
+    order = change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                    "packs": "7"}]}).json()  # fmt: skip
+    assert order["total"] == "91000.00" and codes(order) == ["stock_unknown"]
+    order = change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                    "packs": "8"}]}).json()  # fmt: skip
+    limit = next(item for item in order["checks"] if item["code"] == "credit_limit")
+    assert (limit["debt"], limit["limit"]) == ("0", "100000.00")  # 104 000 больше лимита
+    order = change(client, order["id"], {"deferral_days": 15, "docs": "without", "lines": [
+        {"product_id": shop["salt"].pk, "quantity": "1"},
+    ]}).json()  # fmt: skip
+    assert codes(order) == ["deferral", "docs_always", "stock_unknown"]
+    deferral = order["checks"][0]
+    assert (deferral["days"], deferral["allowed"]) == (15, 14)
+
+
+def test_blocking_checks_keep_the_order_in_draft(client, people, kinds, shop, cafe):
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    assert codes(order) == ["empty"]
+    assert post_json(client, f"{API}/{order['id']}/submit").json() == {"error": "order_blocked"}
+    order = change(client, order["id"], {"lines": [{"product_id": shop["free"].pk,
+                                                    "quantity": "1"}]}).json()  # fmt: skip
+    assert order["checks"][0] == {"code": "no_price", "lines": 1, "level": "block"}
+    assert post_json(client, f"{API}/{order['id']}/submit").json() == {"error": "order_blocked"}
+    assert Order.objects.get().stage == "draft" and Order.objects.get().checks == []
+    manual = {"product_id": shop["free"].pk, "quantity": "1", "price": "500"}
+    order = change(client, order["id"], {"lines": [manual]}).json()
+    assert codes(order) == ["manual_price", "stock_unknown"]
+    assert post_json(client, f"{API}/{order['id']}/submit").json()["stage"] == "check"
+
+
+def test_lines_are_checked_before_the_order_changes(client, people, kinds, shop, cafe):
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    url = f"{API}/{order['id']}"
+    good = {"product_id": shop["glaze"].pk, "packs": "1"}
+    change(client, order["id"], {"lines": [good]})
+    for lines, code in (
+        ([{"product_id": shop["gone"].pk, "quantity": "1"}], "bad_product"),
+        ([{"product_id": 999999, "quantity": "1"}], "bad_product"),
+        ([good, good], "duplicate_line"),
+        ([{"product_id": shop["salt"].pk, "packs": "1"}], "bad_quantity"),  # нет упаковки
+        ([{"product_id": shop["salt"].pk}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "0"}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "-1"}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "1.0005"}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "NaN"}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "1000001"}], "bad_quantity"),
+        ([{"product_id": shop["glaze"].pk, "packs": "100000"}], "bad_quantity"),
+        ([{"product_id": shop["salt"].pk, "quantity": "1", "price": "0"}], "bad_price"),
+        ([{"product_id": shop["salt"].pk, "quantity": "1", "price": "1.001"}], "bad_price"),
+        ([{"product_id": shop["salt"].pk, "quantity": str(n)} for n in range(1, 202)],
+         "too_many_lines"),
+    ):  # fmt: skip
+        assert post_json(client, url, {"lines": lines}).json() == {"error": code}, lines
+    for body, code in (
+        ({"price_type_id": kinds["old"].pk}, "bad_price_type"),
+        ({"price_type_id": 999999}, "bad_price_type"),
+        ({"deferral_days": -1}, "bad_deferral"),
+        ({"deferral_days": 181}, "bad_deferral"),
+        ({"docs": "half"}, "bad_docs"),
+        ({"note": "з" * 501}, "too_long"),
+    ):
+        assert post_json(client, url, body).json() == {"error": code}, body
+    saved = Order.objects.get()
+    assert saved.lines.count() == 1 and saved.total == Decimal("13000")  # отказ ничего не менял
+    # 0,001 упаковки по 0,5 кг = 0,0005 кг → 0,001 кг: половина вверх, строка не пустая.
+    tiny = post_json(client, url, {"lines": [{"product_id": shop["spice"].pk, "packs": "0.001"}]})
+    assert tiny.json()["lines_items"][0]["quantity"] == "0.001"
+    # 0,001 упаковки по 1 г = 0,000001 кг: строка без количества не проходит.
+    dust = post_json(client, url, {"lines": [{"product_id": shop["micro"].pk, "packs": "0.001"}]})
+    assert dust.json() == {"error": "bad_quantity"}
+
+
+# --- Документы, оплата, отгрузка -------------------------------------------------------------
+
+
+def make_line(manager):
+    line = Channel.objects.create(code="wa7", title="Проба", state="working", mode="send",
+                                  owner=manager)  # fmt: skip
+    Member.objects.create(channel=line, user=manager)
+    return line
+
+
+def confirmed(client, people, kinds, shop, cafe, **term):
+    terms(cafe, kinds["opt"], **term)
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk, "packs": "2"}]})
+    order = post_json(client, f"{API}/{order['id']}/submit").json()
+    assert order["stage"] == "reserve"
+    return order
+
+
+def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people, kinds, shop,
+                                                                  cafe, gw, settings):  # fmt: skip
+    make_line(people["manager"])
+    chat.hook(client, chat.upsert("wa7", "IN-1"))
+    deal = Deal.objects.create(client=cafe, funnel="new_client", stage="first_order",
+                               owner=people["manager"], stage_at=timezone.now())  # fmt: skip
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    # Копия заказа клиенту для подтверждения: этап не меняется.
+    copy = post_json(client, f"{API}/{number}/send", {"caption": "Ваш заказ"}).json()
+    assert copy["stage"] == "reserve" and copy["files"][0]["kind"] == "order"
+    message = Message.objects.get(kind="file")
+    assert message.media_name == f"Заказ {number}.pdf" and message.text == "Ваш заказ"
+    assert message.dialog_id == Dialog.objects.get().pk
+    assert jobs.work_once(chat.later()) is True
+    assert gw.sent[-1][2:5] == ("file", "application/pdf", f"Заказ {number}.pdf")
+
+    assert upload(client, number).status_code == 403  # документ кладёт бухгалтерия
+    chat.login(client, people["accountant"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"]) for row in rows] == [(number, "make_documents")]
+    for name, kind, data, code in (
+        ("Счёт.exe", "invoice", b"MZ", "attachment_type"),
+        ("Счёт.pdf", "receipt", b"%PDF", "bad_file_kind"),
+        ("Счёт.pdf", "invoice", b"", "file_required"),
+    ):
+        assert upload(client, number, name, kind, data).json() == {"error": code}
+    big = upload(client, number, data=b"0" * (16 * 1024 * 1024 + 1))
+    assert big.json() == {"error": "file_too_big"}
+    stored = Path(settings.MEDIA_ROOT) / "orders"
+    assert len(list(stored.rglob("*.*"))) == 1  # только копия заказа: отказ не оставил файл
+    order = upload(client, number).json()
+    assert order["stage"] == "documents" and order["actions"] == ["upload", "pay", "picking"]
+    assert len(list(stored.rglob("*.*"))) == 2
+    invoice = next(item for item in order["files"] if item["kind"] == "invoice")
+    log = AuditLog.objects.get(action="orders.document_added")
+    assert set(log.data) == {"file", "kind", "size"}  # имя файла в журнал не идёт
+
+    chat.login(client, people["manager"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"]) for row in rows] == [(number, "send_documents")]
+    again = post_json(client, f"{API}/{number}/send", {}).json()
+    assert again["stage"] == "documents"  # копия заказа — не документ 1С: этап тот же
+    order = post_json(client, f"{API}/{number}/send", {"file_id": invoice["id"]}).json()
+    assert order["stage"] == "payment"  # предоплата: документы у клиента, ждём оплату
+    sent = next(item for item in order["files"] if item["id"] == invoice["id"])
+    assert sent["sent_by"] == "Тимур" and sent["state"] == "queued"
+    assert post_json(client, f"{API}/{number}/paid").status_code == 403
+
+    chat.login(client, people["storekeeper"])
+    assert client.get(f"{API}/attention").json() == []  # ещё не оплачен
+    chat.login(client, people["accountant"])
+    order = post_json(client, f"{API}/{number}/paid").json()
+    assert order["stage"] == "shipment" and order["paid_by"] == "acc@example.kz"
+    assert post_json(client, f"{API}/{number}/paid").json() == {"error": "bad_stage"}
+
+    chat.login(client, people["storekeeper"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"], row["total"]) for row in rows] == [(number, "ship", None)]
+    seen = client.get(f"{API}/{number}").json()
+    assert seen["total"] is None and seen["lines_items"][0]["price"] is None  # склад без цен
+    assert seen["actions"] == ["ship", "picking"]
+    sheet = client.get(f"{API}/{number}/picking")
+    assert sheet.status_code == 200 and sheet.content[:4] == b"%PDF"
+    assert "attachment" in sheet["Content-Disposition"]
+    order = post_json(client, f"{API}/{number}/shipped", {"note": "Забрал водитель"}).json()
+    assert (order["stage"], order["shipped_by"], order["ship_note"]) == (
+        "closed", "store@example.kz", "Забрал водитель"
+    )  # fmt: skip
+    deal.refresh_from_db()
+    assert deal.result == "won"  # условие воронки 1: заказ отгружен и оплачен
+    assert AuditLog.objects.filter(action="orders.closed").count() == 1
+    assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "bad_stage"}
+
+
+def test_deferred_order_ships_first_then_waits_for_payment_and_goes_overdue(client, people, kinds,
+                                                                           shop, cafe):  # fmt: skip
+    order = confirmed(client, people, kinds, shop, cafe, deferral_days=7,
+                      credit_limit=Decimal("100000"))  # fmt: skip
+    number = order["id"]
+    assert post_json(client, f"{API}/{number}/handed").json() == {"error": "bad_stage"}
+    chat.login(client, people["accountant"])
+    upload(client, number, "Накладная.pdf", "waybill")
+    chat.login(client, people["manager"])
+    order = post_json(client, f"{API}/{number}/handed").json()  # бумага с водителем
+    assert order["stage"] == "shipment"  # отсрочка: отгрузка до оплаты
+    chat.login(client, people["storekeeper"])
+    order = post_json(client, f"{API}/{number}/shipped").json()
+    assert order["stage"] == "payment"
+    assert order["due_on"] == str(timezone.localdate() + timedelta(days=7))
+    assert order["reserved_until"] is None
+
+    chat.login(client, people["manager"])
+    summary = client.get(f"{API}/clients/{cafe.pk}").json()
+    assert (summary["debt"], summary["overdue"], summary["overdue_orders"]) == ("26000.00", "0", 0)
+    Order.objects.filter(pk=number).update(due_on=timezone.localdate())
+    assert client.get(f"{API}/attention").json() == []  # срок сегодня — ещё не просрочка
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["overdue_orders"] == 0
+    assert post_json(client, f"{API}/{number}/reserve").json() == {"error": "bad_stage"}
+    Order.objects.filter(pk=number).update(due_on=timezone.localdate() - timedelta(days=1))
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"]) for row in rows] == [(number, "overdue")]
+    late = new_order(client, cafe)
+    late = change(client, late["id"], {"lines": [{"product_id": shop["salt"].pk,
+                                                  "quantity": "1"}]}).json()  # fmt: skip
+    # Черновик не отгружен: долг клиента он не меняет.
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["debt"] == "26000.00"
+    overdue = next(item for item in late["checks"] if item["code"] == "overdue")
+    assert (overdue["orders"], overdue["sum"], overdue["level"]) == (1, "26000.00", "approval")
+    # Долг 26 000 + новый заказ 100,50 в лимите 100 000: проверка лимита молчит.
+    assert "credit_limit" not in codes(late)
+
+    chat.login(client, people["accountant"])
+    order = post_json(client, f"{API}/{number}/paid").json()
+    assert order["stage"] == "closed"
+    chat.login(client, people["manager"])
+    late = client.get(f"{API}/{late['id']}").json()
+    assert "overdue" not in codes(late)
+
+
+def test_reserve_expires_and_the_manager_extends_it(client, people, kinds, shop, cafe):
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    Order.objects.filter(pk=number).update(reserved_until=timezone.now() - timedelta(minutes=1))
+    other = Order.objects.create(client=cafe, owner=people["manager"], stage="payment",
+                                 stage_at=timezone.now(), paid_at=timezone.now(),
+                                 reserved_until=timezone.now() - timedelta(minutes=1))  # fmt: skip
+    service._reserve_job({})
+    row = Order.objects.get(pk=number)
+    assert row.reserved_until is None and row.reserve_released_at is not None
+    other.refresh_from_db()
+    assert other.reserve_released_at is None  # оплаченный заказ резерв не теряет
+    assert AuditLog.objects.filter(action="orders.reserve_released").count() == 1
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reason"]) for row in rows] == [(number, "reserve_released")]
+    order = post_json(client, f"{API}/{number}/reserve").json()
+    assert order["reserved_until"] and order["reserve_released"] is False
+    assert client.get(f"{API}/attention").json() == []
+    Order.objects.filter(pk=number).update(reserved_until=None, reserve_released_at=timezone.now())
+    post_json(client, f"{API}/{number}/draft")
+    again = post_json(client, f"{API}/{number}/submit").json()
+    assert again["stage"] == "reserve" and again["reserve_released"] is False
+
+
+def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop, cafe):
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    back = post_json(client, f"{API}/{number}/draft").json()
+    assert back["stage"] == "draft" and back["reserved_until"] is None
+    assert post_json(client, f"{API}/{number}/cancel", {"reason": "why"}).json() == {
+        "error": "bad_reason"
+    }
+    done = post_json(client, f"{API}/{number}/cancel",
+                     {"reason": "client_refused", "note": "Передумал"}).json()  # fmt: skip
+    assert (done["stage"], done["cancel_reason"], done["actions"]) == (
+        "cancelled", "client_refused", ["repeat"]
+    )  # fmt: skip
+    assert post_json(client, f"{API}/{number}/cancel", {"reason": "other"}).json() == {
+        "error": "bad_stage"
+    }
+    assert post_json(client, f"{API}/{number}/send", {}).json() == {"error": "bad_stage"}
+
+    second = confirmed(client, people, kinds, shop, Client.objects.create(name="Б", name_key="б"))
+    chat.login(client, people["accountant"])
+    post_json(client, f"{API}/{second['id']}/paid")
+    chat.login(client, people["manager"])
+    paid = client.get(f"{API}/{second['id']}").json()
+    assert paid["stage"] == "reserve" and paid["actions"] == ["extend", "send", "repeat"]
+    assert post_json(client, f"{API}/{second['id']}/cancel", {"reason": "other"}).json() == {
+        "error": "bad_stage"
+    }  # оплаченный заказ: возврат денег — решение людей, не кнопка отмены
+    assert post_json(client, f"{API}/{second['id']}/draft").json() == {"error": "bad_stage"}
+
+
+def test_prepaid_order_paid_early_goes_straight_to_shipment(client, people, kinds, shop, cafe,
+                                                            settings):  # fmt: skip
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    chat.login(client, people["accountant"])
+    early = post_json(client, f"{API}/{number}/paid").json()
+    assert (early["stage"], early["actions"]) == ("reserve", ["upload", "picking"])
+    upload(client, number)
+    chat.login(client, people["manager"])
+    order = post_json(client, f"{API}/{number}/handed").json()
+    assert order["stage"] == "shipment"  # оплата пришла раньше: этап оплаты не нужен
+
+    # Документ в черновик: отказ, файл на диске не остаётся.
+    draft = new_order(client, cafe)
+    chat.login(client, people["accountant"])
+    assert upload(client, draft["id"]).json() == {"error": "bad_stage"}
+    stored = [path.name for path in (Path(settings.MEDIA_ROOT) / "orders").rglob("*.*")]
+    assert len(stored) == 1  # только счёт заказа выше
+
+
+# --- Повтор и частые товары ------------------------------------------------------------------
+
+
+def test_repeat_order_takes_current_prices_and_skips_gone_products(client, people, kinds, shop,
+                                                                   cafe):  # fmt: skip
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    first = new_order(client, cafe)
+    change(client, first["id"], {"docs": "without", "lines": [
+        {"product_id": shop["glaze"].pk, "packs": "2"},
+        {"product_id": shop["salt"].pk, "quantity": "3"},
+        {"product_id": shop["spice"].pk, "packs": "4"},
+    ]})  # fmt: skip
+    post_json(client, f"{API}/{first['id']}/submit")
+    Price.objects.filter(product=shop["glaze"], price_type=kinds["opt"]).update(value=1100)
+    Product.objects.filter(pk=shop["salt"].pk).update(is_active=False)
+    Product.objects.filter(pk=shop["spice"].pk).update(pack_size=None, pack_unit="")
+    again = new_order(client, cafe, repeat_of=first["id"])
+    assert (again["skipped"], again["repeat_of"], again["docs"]) == (1, first["id"], "without")
+    glaze, spice = again["lines_items"]
+    assert (glaze["packs"], glaze["quantity"], glaze["price"]) == ("2.000", "26.000", "1100.00")
+    # Упаковки больше нет: прежнее количество в кг остаётся.
+    assert (spice["packs"], spice["quantity"]) == (None, "2.000")
+    assert again["total"] == "36600.00"
+    other = Client.objects.create(name="Другой", name_key="другой")
+    assert post_json(client, API, {"client_id": other.pk, "repeat_of": first["id"]}).json() == {
+        "error": "bad_order"
+    }
+    summary = client.get(f"{API}/clients/{cafe.pk}").json()
+    assert [row["product_id"] for row in summary["frequent"]] == [shop["glaze"].pk,
+                                                                 shop["spice"].pk]  # fmt: skip
+    assert summary["frequent"][0]["packs"] == "2.000"
+    assert summary["frequent"][0]["orders"] == 1  # черновик повтора не считается
+    assert [row["id"] for row in summary["orders"]] == [again["id"], first["id"]]
+
+
+# --- Права и видимость -----------------------------------------------------------------------
+
+
+def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe):
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    draft = new_order(client, cafe)
+    chat.login(client, people["other"])
+    assert client.get(f"{API}/{number}").json() == {"error": "not_found"}
+    assert client.get(f"{API}/list").json()["total"] == 0
+    chat.login(client, people["lead"])
+    rows = client.get(f"{API}/list").json()["items"]  # руководитель группы видит все
+    assert [row["id"] for row in rows] == [draft["id"], number]  # новые первыми
+    lead_view = client.get(f"{API}/{draft['id']}").json()
+    assert lead_view["actions"] == ["edit", "submit", "cancel", "send"]
+    chat.login(client, people["accountant"])
+    seen = client.get(f"{API}/{draft['id']}").json()
+    assert seen["total"] == "0.00" and seen["actions"] == []
+    assert change(client, draft["id"], {"note": "x"}).status_code == 403
+    assert post_json(client, API, {"client_id": cafe.pk}).status_code == 403
+    chat.login(client, people["storekeeper"])
+    assert client.get(f"{API}/{draft['id']}").json() == {"error": "not_found"}  # черновик скрыт
+    assert client.get(f"{API}/list").json()["total"] == 1
+    assert client.get(f"{API}/list").json()["counts"]["reserve"]["sum"] is None
+    assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "bad_stage"}
+    chat.login(client, people["marketer"])
+    assert client.get(f"{API}/list").status_code == 403  # нет раздела «Заказы»
+    chat.login(client, people["director"])
+    assert client.get(f"{API}/list").json()["total"] == 2
+    assert post_json(client, API, {"client_id": cafe.pk}).status_code == 403  # директор не собирает
+    assert client.get(f"{API}/list?stage=nope").json() == {"error": "bad_stage"}
+    assert client.get(f"{API}/list?q=№ {number}").json()["total"] == 1
+    assert client.get(f"{API}/list?q=кондит&stage=draft").json()["total"] == 1
+
+
+# --- Файлы ------------------------------------------------------------------------------------
+
+
+def test_order_copy_and_picking_list_have_the_right_content(client, people, kinds, shop, cafe):
+    import pypdf
+
+    order = confirmed(client, people, kinds, shop, cafe)
+    copy = client.get(f"{API}/{order['id']}/copy")
+    text = "".join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(copy.content)).pages)
+    assert f"Заказ № {order['id']}" in text and "Проба кондитерская" in text
+    assert "2 × 13 кг = 26 кг" in text and "26 000" in text and "предоплата" in text
+    assert client.get(f"{API}/{order['id']}/picking").status_code == 403  # лист сборки — склад
+    chat.login(client, people["storekeeper"])
+    sheet = client.get(f"{API}/{order['id']}/picking")
+    text = "".join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(sheet.content)).pages)
+    assert "Склад с документами" in text and "P-1" in text and "26 000" not in text
+
+
+def test_render_text_helpers():
+    line = {"quantity": Decimal("52.000"), "unit": "кг", "packs": Decimal("4"),
+            "pack_label": "13 кг"}  # fmt: skip
+    assert render._quantity(line) == "4 × 13 кг = 52 кг"
+    assert render._quantity({**line, "packs": None}) == "52 кг"
+    assert render._terms({"deferral_days": 0}) == "Оплата: предоплата"
+    assert render._terms({"deferral_days": 7}) == "Оплата: отсрочка 7 дн. от отгрузки"
+    assert File.Kind.ORDER == "order" and Line.__name__ == "Line"

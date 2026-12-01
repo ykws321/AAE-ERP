@@ -1,0 +1,193 @@
+// Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
+// Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
+import { getJson } from "./api";
+import { formatMoney } from "./format";
+import type { Order, OrderLine, OrderProduct, OrdersSetup } from "./types";
+
+let setupCache: Promise<OrdersSetup> | null = null;
+
+// Настройки раздела: типы цен и права. Запрос идёт 1 раз за сеанс страницы.
+export function loadOrdersSetup(): Promise<OrdersSetup> {
+  if (!setupCache) {
+    setupCache = getJson<OrdersSetup>("/api/v1/orders/setup").catch((problem: unknown) => {
+      setupCache = null;
+      throw problem;
+    });
+  }
+  return setupCache;
+}
+
+// Сумма в тенге. Складу цены не приходят: прочерк.
+export function money(value: string | null): string {
+  return value === null ? "—" : `${formatMoney(value)}\u00a0₸`;
+}
+
+// Этапы воронки 2 по порядку. Порядок оплаты и отгрузки зависит от условий оплаты.
+export const OPEN_STAGES = ["draft", "check", "reserve", "documents", "payment", "shipment"];
+
+export type DraftLine = {
+  product_id: number;
+  code: string;
+  name: string;
+  unit: string;
+  pack_base: string | null;
+  pack_label: string;
+  // Ввод количества: в упаковках или в базовой единице.
+  mode: "packs" | "quantity";
+  amount: string;
+  // Ввод цены. Пусто — цена прайса.
+  price: string;
+  list_price: string | null;
+};
+
+// «1 250,5» → «1250.5». Пробелы и запятая из ввода человека.
+export function cleanNumber(text: string): string {
+  return text.replace(/[\s\u00a0]/g, "").replace(",", ".");
+}
+
+// Десятичная строка как целое число с places знаками после точки. Плохой ввод — null.
+function scaled(text: string, places: number): bigint | null {
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(cleanNumber(text));
+  if (!match) return null;
+  const part = match[2] ?? "";
+  if (part.length > places) return null;
+  return BigInt(match[1] + part.padEnd(places, "0"));
+}
+
+function unscaled(value: bigint, places: number): string {
+  const text = value.toString().padStart(places + 1, "0");
+  return `${text.slice(0, -places)}.${text.slice(-places)}`;
+}
+
+// Округление до половины вверх при делении на 10^digits.
+function rounded(value: bigint, digits: number): bigint {
+  const unit = 10n ** BigInt(digits);
+  return (value + unit / 2n) / unit;
+}
+
+// Количество строки в базовой единице: упаковки × размер упаковки.
+export function baseQuantity(line: DraftLine): string | null {
+  const amount = scaled(line.amount, 3);
+  if (amount === null || amount === 0n) return null;
+  if (line.mode === "quantity") return unscaled(amount, 3);
+  const pack = line.pack_base ? scaled(line.pack_base, 3) : null;
+  if (pack === null) return null;
+  return unscaled(rounded(amount * pack, 3), 3);
+}
+
+// Цена строки: ввод человека или цена прайса.
+export function linePrice(line: DraftLine): string | null {
+  if (line.price.trim()) return scaled(line.price, 2) === null ? null : cleanNumber(line.price);
+  return line.list_price;
+}
+
+// Сумма строки: количество × цена, до копеек, половина вверх. Нет числа — null.
+export function lineAmount(line: DraftLine): string | null {
+  const quantity = baseQuantity(line);
+  const price = linePrice(line);
+  if (quantity === null || price === null) return null;
+  const value = (scaled(quantity, 3) ?? 0n) * (scaled(price, 2) ?? 0n);
+  return unscaled(rounded(value, 3), 2);
+}
+
+export function orderSum(lines: DraftLine[]): string {
+  let total = 0n;
+  for (const line of lines) total += scaled(lineAmount(line) ?? "0", 2) ?? 0n;
+  return unscaled(total, 2);
+}
+
+// Ручная цена: человек ввёл цену, и она не равна цене прайса.
+export function isManual(line: DraftLine): boolean {
+  const price = linePrice(line);
+  if (!line.price.trim() || price === null) return false;
+  if (line.list_price === null) return true;
+  return scaled(price, 2) !== scaled(line.list_price, 2);
+}
+
+// Строка для сервера. Пустое количество тоже уходит: сервер отвечает, что не так.
+export function lineBody(line: DraftLine) {
+  const body: { product_id: number; packs?: string; quantity?: string; price?: string } = {
+    product_id: line.product_id,
+  };
+  const amount = cleanNumber(line.amount) || "0";
+  if (line.mode === "packs") body.packs = amount;
+  else body.quantity = amount;
+  if (line.price.trim()) body.price = cleanNumber(line.price);
+  return body;
+}
+
+// Число без лишних нулей: «52.000» → «52», «1250.500» → «1 250,5».
+// group: false — для поля ввода, без пробелов между разрядами.
+export function plainNumber(value: string, group = true): string {
+  const text = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+  const [whole, part] = text.split(".");
+  const grouped = group ? whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0") : whole;
+  return part ? `${grouped},${part}` : grouped;
+}
+
+// Строки заказа с сервера → строки для правки. Цена в поле — только ручная цена.
+export function draftFrom(order: Order): DraftLine[] {
+  return order.lines_items.map((line: OrderLine) => ({
+    product_id: line.product_id,
+    code: line.code,
+    name: line.name,
+    unit: line.unit,
+    pack_base: line.pack_base,
+    pack_label: line.pack_label,
+    mode: line.packs !== null ? "packs" : "quantity",
+    amount: plainNumber(line.packs ?? line.quantity, false),
+    price: line.manual && line.price !== null ? plainNumber(line.price, false) : "",
+    list_price: line.list_price,
+  }));
+}
+
+// Новый товар в заказе: 1 упаковка, если упаковка есть. Иначе 1 базовая единица.
+export function lineFrom(product: OrderProduct): DraftLine {
+  return {
+    product_id: product.id,
+    code: product.code,
+    name: product.name,
+    unit: product.unit,
+    pack_base: product.pack_base,
+    pack_label: product.pack_label,
+    mode: product.pack_base ? "packs" : "quantity",
+    amount: "1",
+    price: "",
+    list_price: product.price,
+  };
+}
+
+// Товар уже в заказе: количество растёт на 1, вторая строка не появляется.
+export function addLine(lines: DraftLine[], product: OrderProduct): DraftLine[] {
+  const known = lines.find((line) => line.product_id === product.id);
+  if (!known) return [...lines, lineFrom(product)];
+  return lines.map((line) => {
+    if (line !== known) return line;
+    const amount = scaled(line.amount, 3);
+    return amount === null
+      ? line
+      : { ...line, amount: plainNumber(unscaled(amount + 1000n, 3), false) };
+  });
+}
+
+// Шаги воронки для этого заказа: предоплата — оплата до отгрузки, отсрочка — после.
+export function stepsOf(order: Pick<Order, "deferral_days">): string[] {
+  const tail = order.deferral_days > 0 ? ["shipment", "payment"] : ["payment", "shipment"];
+  return ["draft", "check", "reserve", "documents", ...tail, "closed"];
+}
+
+// Шаг пройден, идёт или впереди.
+export function stepState(steps: string[], current: string, step: string): "done" | "now" | "next" {
+  if (current === "closed") return "done";
+  const at = steps.indexOf(current);
+  const index = steps.indexOf(step);
+  if (index < at) return "done";
+  return index === at ? "now" : "next";
+}
+
+// Итог проверки: block сильнее approval, approval сильнее info.
+export function checkLevel(checks: { level: string }[]): "block" | "approval" | "ok" {
+  if (checks.some((item) => item.level === "block")) return "block";
+  if (checks.some((item) => item.level === "approval")) return "approval";
+  return "ok";
+}

@@ -32,6 +32,7 @@ import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
 import Documents from "./sections/Documents";
+import Orders from "./sections/Orders";
 import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
 import SetupForm from "./sections/Setup";
@@ -299,6 +300,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           {section === "agent" && <Agent me={me} />}
           {section === "documents" && <Documents me={me} />}
           {section === "prices" && <Prices me={me} />}
+          {section === "orders" && <Orders me={me} />}
           {section &&
             ![
               "clients",
@@ -311,6 +313,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               "agent",
               "documents",
               "prices",
+              "orders",
             ].includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>

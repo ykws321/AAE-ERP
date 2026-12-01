@@ -1,21 +1,20 @@
 """Файл прайса: PDF для телефона клиента и Excel для работы с ценами.
 
-Шрифт DejaVu Sans лежит рядом с кодом (лицензия: fonts/LICENSE.txt): казахские буквы
-и знак ₸ выглядят одинаково на любом сервере.
+Шрифт, деньги, даты и страница PDF — общие для всех файлов: модуль printing.
 """
 
 import io
-from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
-FONTS = Path(__file__).resolve().parent / "fonts"
+from apps.printing import service as printing
+from apps.printing.service import CURRENCY, NBSP, day, esc, pack_text
+
+__all__ = ["NBSP", "day", "money", "pack_text"]
+
 MIME = {
-    "pdf": "application/pdf",
+    "pdf": printing.PDF,
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-NBSP = " "
-CURRENCY = {"KZT": "₸", "RUB": "₽", "USD": "$", "EUR": "€", "": ""}
 # Подписи колонок файла. Файл получает клиент: подписи на русском.
 HEADS = {
     "code": "Код",
@@ -29,34 +28,9 @@ NO_PRICE = "по запросу"
 NOTICE = "Цены зависят от курса и прихода товара. Уточняйте цену перед заказом."
 
 
-def pack_text(size: Decimal | None, unit: str) -> str:
-    """«25.000» и «кг» → «25 кг». «0.500» → «0,5 кг»."""
-    if size is None:
-        return ""
-    text = f"{size.normalize():f}".replace(".", ",")
-    return f"{text} {unit}".strip()
-
-
 def money(value: Decimal | None, currency: str = "") -> str:
-    """12500.00 → «12 500», 99.5 → «99,50». Разряды разделяет неразрывный пробел."""
-    if value is None:
-        return NO_PRICE
-    whole, _, cents = f"{value:.2f}".partition(".")
-    sign = "-" if whole.startswith("-") else ""
-    digits = whole.lstrip("-")
-    groups = []
-    while digits:
-        groups.insert(0, digits[-3:])
-        digits = digits[:-3]
-    text = sign + NBSP.join(groups or ["0"])
-    if cents != "00":
-        text += f",{cents}"
-    mark = CURRENCY.get(currency, currency)
-    return f"{text}{NBSP}{mark}" if mark else text
-
-
-def day(value: date | None) -> str:
-    return f"{value:%d.%m.%Y}" if value else ""
+    """Цена прайса. Товар без цены получает слова «по запросу»."""
+    return NO_PRICE if value is None else printing.money(value, currency)
 
 
 def _sections(doc: dict) -> list[tuple[str, list[dict]]]:
@@ -111,32 +85,16 @@ def _lines(doc: dict) -> list[str]:
 
 
 def pdf(doc: dict) -> bytes:
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+    from reportlab.platypus import LongTable, Paragraph, Spacer, TableStyle
 
-    for name, file in (("Sans", "DejaVuSans.ttf"), ("Sans-Bold", "DejaVuSans-Bold.ttf")):
-        if name not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont(name, str(FONTS / file)))
-    ink = colors.HexColor("#1d2329")
-    soft = colors.HexColor("#5a626c")
-    line = colors.HexColor("#d5d9de")
-    band = colors.HexColor("#eef1f4")
-    text = ParagraphStyle("text", fontName="Sans", fontSize=8.5, leading=10.5, textColor=ink)
-    head = ParagraphStyle("head", parent=text, fontName="Sans-Bold")
-    title = ParagraphStyle("title", parent=text, fontName="Sans-Bold", fontSize=16, leading=20)
-    small = ParagraphStyle("small", parent=text, fontSize=8, leading=10, textColor=soft)
-
-    def esc(value) -> str:
-        return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    look = printing.styles()
+    ink, line, band = look["ink"], look["line"], look["band"]
+    text, head, title, small = look["text"], look["head"], look["title"], look["small"]
 
     heads = _heads(doc)
     name_at = heads.index(HEADS["name"])
-    width = A4[0] - 24 * mm
+    width = printing.width()
     fixed = {HEADS["code"]: 18, HEADS["article"]: 22, HEADS["pack"]: 20, HEADS["unit"]: 12,
              HEADS["period"]: 20}  # fmt: skip
     widths = [fixed.get(cell, 26) * mm for cell in heads]
@@ -164,32 +122,12 @@ def pdf(doc: dict) -> bytes:
     table = LongTable(rows, colWidths=widths, repeatRows=1)
     table.setStyle(TableStyle(style))
 
-    def footer(canvas, page):
-        canvas.saveState()
-        canvas.setFont("Sans", 7.5)
-        canvas.setFillColor(soft)
-        canvas.drawString(12 * mm, 8 * mm, NOTICE)
-        canvas.drawRightString(A4[0] - 12 * mm, 8 * mm, f"{doc['title']} · стр. {page.page}")
-        canvas.restoreState()
-
-    out = io.BytesIO()
-    paper = SimpleDocTemplate(
-        out,
-        pagesize=A4,
-        leftMargin=12 * mm,
-        rightMargin=12 * mm,
-        topMargin=12 * mm,
-        bottomMargin=14 * mm,
-        title=doc["title"],
-        author="AlmatyAgroExport",
-    )
-    story = [Paragraph("AlmatyAgroExport", small), Paragraph(esc(doc["title"]), title)]
+    story = [Paragraph(printing.COMPANY, small), Paragraph(esc(doc["title"]), title)]
     story += [Paragraph(esc(row), small) for row in _lines(doc)]
     if doc["manager"]:
         story.append(Paragraph(esc(f"Менеджер: {doc['manager']}"), small))
     story += [Spacer(1, 4 * mm), table]
-    paper.build(story, onFirstPage=footer, onLaterPages=footer)
-    return out.getvalue()
+    return printing.document(doc["title"], story, footer=NOTICE)
 
 
 def xlsx(doc: dict) -> bytes:
@@ -202,7 +140,7 @@ def xlsx(doc: dict) -> bytes:
     sheet.title = "Прайс"
     heads = _heads(doc)
     bold = Font(bold=True)
-    sheet.append(["AlmatyAgroExport"])
+    sheet.append([printing.COMPANY])
     sheet.append([doc["title"]])
     sheet["A2"].font = Font(bold=True, size=14)
     for row in _lines(doc):

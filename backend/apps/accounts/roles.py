@@ -99,6 +99,25 @@ ACTIONS: dict[str, set[str]] = {
     },
     # Скидка в прайсе — деньги: её задаёт РОП или директор (limits.md, пункт 6).
     "prices.discount": {Role.SALES_HEAD, Role.DIRECTOR},
+    # Заказы (S09, D-072). Заказ собирает и ведёт отдел продаж. Менеджер видит свои заказы.
+    "orders.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Все заказы: руководители, директор и бухгалтерия. Оба режима документов видны всем им.
+    "orders.all": {
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.ACCOUNTANT,
+        Role.PLATFORM_OWNER,
+    },
+    # Заказ вне условий клиента: цена вне прайса, отсрочка, лимит — решает РОП (limits.md, п. 6).
+    "orders.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Условия клиента: тип цены, отсрочка, кредитный лимит, отметка о документах.
+    "orders.terms": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Документ 1С в заказе и отметка оплаты — бухгалтерия.
+    "orders.documents": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
+    "orders.pay": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
+    # Лист сборки и отметка отгрузки — склад.
+    "orders.ship": {Role.STOREKEEPER, Role.PLATFORM_OWNER},
     # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
     "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Диалоги всех номеров.

@@ -1,0 +1,1163 @@
+"""Заказы (S09, D-072): форма заказа, проверка, согласование РОП, документы, оплата, отгрузка.
+
+Воронка 2 «Заказ» из документа проекта:
+1. Черновик: менеджер собирает заказ — повтор прошлого заказа, частые товары или поиск.
+2. Проверка: система проверяет цену, условия, отсрочку, лимит и просрочку.
+   Нарушение правила отправляет заказ на согласование РОП (limits.md, пункт 6).
+3. Резерв: система держит товар 3 дня без оплаты или отгрузки.
+4. Документы: бухгалтерия создаёт документ в 1С и кладёт файл в заказ (до среза S10).
+5–6. Оплата и отгрузка: порядок зависит от условий. Предоплата: оплата, потом отгрузка.
+   Отсрочка: отгрузка, потом оплата в срок.
+7. Закрыт: заказ отгружен и оплачен.
+
+Все заказы видны бухгалтерии и директору в обоих режимах документов (limits.md, пункт 1).
+Остаток склада и долг из 1С система пока не читает: проверка говорит об этом прямо.
+Другие модули зовут только этот файл.
+"""
+
+import hashlib
+import re
+import uuid
+from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Count, Max, Q, Sum
+from django.utils import timezone
+
+from apps.accounts.permissions import has_action
+from apps.audit.service import history, record
+from apps.catalog import service as catalog
+from apps.channels import service as channels
+from apps.clients import service as clients
+from apps.deals import service as deals
+from apps.jobs import service as jobs
+from config.errors import ApiProblem
+
+from . import render
+from .models import File, Line, Order, Terms
+
+Stage = Order.Stage
+# Открытые этапы: заказ ещё в работе.
+OPEN = (Stage.DRAFT, Stage.CHECK, Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT, Stage.SHIPMENT)
+# Этапы с резервом товара: заказ подтверждён и не отгружен.
+HELD = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT, Stage.SHIPMENT)
+# Склад видит подтверждённые заказы: черновик и проверка ему не нужны.
+SHIP_VIEW = (*HELD, Stage.CLOSED)
+RESERVE_DAYS = 3
+RESERVE_JOB = "orders.reserve"
+MAX_LINES = 200
+MAX_NOTE = 500
+MAX_CANCEL_NOTE = 255
+MAX_DEFERRAL = 180
+MAX_QUANTITY = Decimal("1000000")
+MAX_PRICE = Decimal("1000000000")
+MAX_LIMIT = Decimal("1000000000000")
+CENT = Decimal("0.01")
+GRAM = Decimal("0.001")
+LIST_LIMIT = 50
+FREQUENT = 12
+# Упаковка в другой единице: 500 г при базовой единице кг дают 0,5 кг.
+UNIT_FACTORS = {("г", "кг"): Decimal("0.001"), ("мл", "л"): Decimal("0.001")}
+# Проверки заказа. block — заказ не уходит. approval — заказ ждёт решения РОП.
+# info — сотрудник видит факт, заказ идёт дальше.
+CHECKS = {
+    "empty": "block",
+    "no_price": "block",
+    "no_terms": "approval",
+    "price_type": "approval",
+    "manual_price": "approval",
+    "deferral": "approval",
+    "credit_limit": "approval",
+    "overdue": "approval",
+    "docs_always": "approval",
+    "stock_unknown": "info",
+}
+CANCEL_REASONS = ("client_refused", "no_product", "price", "duplicate", "mistake", "other")
+DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
+# Повод заказа в списке «Ждут вас».
+ATTENTION = (
+    "returned",
+    "draft",
+    "approve",
+    "make_documents",
+    "send_documents",
+    "reserve_released",
+    "mark_paid",
+    "overdue",
+    "ship",
+)
+ACTIONS = (
+    "edit",
+    "submit",
+    "approve",
+    "draft",
+    "cancel",
+    "extend",
+    "upload",
+    "send",
+    "handed",
+    "pay",
+    "ship",
+    "picking",
+    "repeat",
+)
+
+
+# ---------- Доступ ----------
+
+
+def visible(user):
+    """Заказы, которые видит сотрудник. Менеджер видит свои заказы, склад — подтверждённые."""
+    rows = Order.objects.all()
+    if has_action(user, "orders.all"):
+        return rows
+    if has_action(user, "orders.ship"):
+        return rows.filter(stage__in=SHIP_VIEW)
+    return rows.filter(owner=user)
+
+
+def get_order(user, order_id: int, *, lock=False) -> Order:
+    rows = visible(user).select_related("client", "owner", "price_type")
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    order = rows.filter(pk=order_id).first()
+    if order is None:
+        raise ApiProblem(404, "not_found")
+    return order
+
+
+def _may_work(user, order: Order) -> bool:
+    """Заказ ведёт его менеджер или руководитель, который видит все заказы."""
+    if not has_action(user, "orders.work"):
+        return False
+    return order.owner_id == user.pk or has_action(user, "orders.all")
+
+
+def _need_work(user, order: Order):
+    if not _may_work(user, order):
+        raise ApiProblem(403, "forbidden")
+
+
+def _stage(order: Order, *stages):
+    if order.stage not in stages:
+        raise ApiProblem(409, "bad_stage")
+
+
+def _enter(order: Order, stage: str):
+    order.stage, order.stage_at = stage, timezone.now()
+
+
+def _text(value, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) > limit:
+        raise ApiProblem(422, "too_long")
+    return text
+
+
+# ---------- Условия клиента ----------
+
+
+def terms_of(client_id: int) -> Terms | None:
+    rows = Terms.objects.select_related("price_type", "updated_by")
+    return rows.filter(client_id=client_id).first()
+
+
+def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) -> Decimal:
+    try:
+        number = Decimal(str(value).replace(" ", "").replace(",", "."))
+    except (InvalidOperation, ValueError):
+        raise ApiProblem(422, code) from None
+    if not number.is_finite() or number < low or number > high:
+        raise ApiProblem(422, code)
+    if number != number.quantize(places):
+        raise ApiProblem(422, code)
+    return number.quantize(places)
+
+
+def _deferral(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_DEFERRAL:
+        raise ApiProblem(422, "bad_deferral")
+    return value
+
+
+def _price_type(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiProblem(422, "bad_price_type")
+    kind = catalog.get_price_type(value)
+    if kind is None:
+        raise ApiProblem(422, "bad_price_type")
+    return kind
+
+
+def set_terms(user, client_id: int, data: dict, *, request=None) -> Terms:
+    """Условия клиента для заказа. Их задаёт РОП или директор: это деньги (limits.md, пункт 6)."""
+    client = clients.get_client(client_id)
+    kind = _price_type(data.get("price_type_id"))
+    deferral = _deferral(data.get("deferral_days", 0))
+    limit = _decimal(data.get("credit_limit", "0"), places=CENT, low=Decimal(0), high=MAX_LIMIT,
+                     code="bad_credit_limit")  # fmt: skip
+    docs = data.get("docs", Terms.Docs.ON_REQUEST)
+    if docs not in Terms.Docs.values:
+        raise ApiProblem(422, "bad_docs")
+    with transaction.atomic():
+        terms, _ = Terms.objects.select_for_update().get_or_create(client=client)
+        before = _terms_out(terms) if terms.updated_by_id else None
+        terms.price_type, terms.deferral_days = kind, deferral
+        terms.credit_limit, terms.docs, terms.updated_by = limit, docs, user
+        terms.save()
+    record("orders.terms_changed", actor=user, request=request, obj=terms,
+           data={"client": client.pk, "before": before, "after": _terms_out(terms)})  # fmt: skip
+    return terms_of(client.pk)
+
+
+def _terms_out(terms: Terms) -> dict:
+    return {
+        "price_type_id": terms.price_type_id,
+        "deferral_days": terms.deferral_days,
+        "credit_limit": str(terms.credit_limit),
+        "docs": terms.docs,
+    }
+
+
+# ---------- Долг по заказам системы ----------
+
+
+def _unpaid(client_id: int, *, exclude: int | None = None):
+    """Отгружено и не оплачено: долг клиента по заказам системы."""
+    rows = Order.objects.filter(client_id=client_id, shipped_at__isnull=False, paid_at=None)
+    rows = rows.exclude(stage=Stage.CANCELLED)
+    return rows.exclude(pk=exclude) if exclude else rows
+
+
+def debt(client_id: int, *, exclude: int | None = None) -> dict:
+    """Долг и просрочка клиента по заказам системы. Долг из 1С система пока не читает."""
+    rows = _unpaid(client_id, exclude=exclude)
+    late = rows.filter(due_on__lt=timezone.localdate())
+    total = rows.aggregate(sum=Sum("total"))["sum"] or Decimal(0)
+    late_sum = late.aggregate(sum=Sum("total"))["sum"] or Decimal(0)
+    return {"debt": total, "overdue": late_sum, "overdue_orders": late.count()}
+
+
+# ---------- Строки и цены ----------
+
+
+def pack_base(product) -> Decimal | None:
+    """Упаковка товара в базовых единицах: «Глазурь (25кг)» при единице кг даёт 25.
+
+    Упаковка в другой единице, которую система не переводит, не даёт упаковки:
+    менеджер вводит количество в базовой единице.
+    """
+    if not product.pack_size:
+        return None
+    unit = (product.unit or "").strip().lower().rstrip(".")
+    if product.pack_unit == unit:
+        return product.pack_size
+    factor = UNIT_FACTORS.get((product.pack_unit, unit))
+    if factor is None:
+        return None
+    base = (product.pack_size * factor).quantize(GRAM, rounding=ROUND_HALF_UP)
+    return base if base >= GRAM else None  # упаковка меньше 1 г не считается
+
+
+def _amount(quantity: Decimal, price: Decimal | None) -> Decimal:
+    if price is None:
+        return Decimal(0)
+    return (quantity * price).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _quantity(item: dict, base: Decimal | None) -> tuple[Decimal | None, Decimal]:
+    """Количество строки: в упаковках или в базовой единице. Экран показывает оба числа."""
+    if item.get("packs") is not None:
+        if base is None:
+            raise ApiProblem(422, "bad_quantity")
+        packs = _decimal(item["packs"], places=GRAM, low=GRAM, high=MAX_QUANTITY,
+                         code="bad_quantity")  # fmt: skip
+        quantity = (packs * base).quantize(GRAM, rounding=ROUND_HALF_UP)
+        if quantity < GRAM or quantity > MAX_QUANTITY:
+            raise ApiProblem(422, "bad_quantity")
+        return packs, quantity
+    if item.get("quantity") is None:
+        raise ApiProblem(422, "bad_quantity")
+    quantity = _decimal(item["quantity"], places=GRAM, low=GRAM, high=MAX_QUANTITY,
+                        code="bad_quantity")  # fmt: skip
+    return None, quantity
+
+
+def _set_lines(order: Order, items, *, skip_missing=False) -> int:
+    """Строки заказа заново. Цена строки — цена прайса для типа цен заказа или цена человека.
+
+    skip_missing: товар пропал из каталога — строку пропустить (повтор заказа).
+    Отдаёт число пропущенных строк.
+    """
+    if not isinstance(items, list) or len(items) > MAX_LINES:
+        raise ApiProblem(422, "too_many_lines")
+    ids = []
+    for item in items:
+        if not isinstance(item, dict) or isinstance(item.get("product_id"), bool):
+            raise ApiProblem(422, "bad_product")
+        if not isinstance(item.get("product_id"), int):
+            raise ApiProblem(422, "bad_product")
+        ids.append(item["product_id"])
+    if len(set(ids)) != len(ids):
+        raise ApiProblem(422, "duplicate_line")
+    products = catalog.order_products(ids)
+    rows, skipped = [], 0
+    for item in items:
+        product = products.get(item["product_id"])
+        if product is None:
+            if skip_missing:
+                skipped += 1
+                continue
+            raise ApiProblem(422, "bad_product")
+        base = pack_base(product)
+        packs, quantity = _quantity(item, base)
+        list_price, _ = catalog.price_of(product, order.price_type_id)
+        price, manual = list_price, False
+        if item.get("price") is not None:
+            price = _decimal(item["price"], places=CENT, low=CENT, high=MAX_PRICE,
+                             code="bad_price")  # fmt: skip
+            manual = price != list_price
+        rows.append(
+            Line(
+                order=order,
+                position=len(rows) + 1,
+                product=product,
+                code=product.code,
+                name=product.name,
+                unit=product.unit,
+                pack_base=base,
+                pack_label=render.pack_label(product.pack_size, product.pack_unit) if base else "",
+                packs=packs,
+                quantity=quantity,
+                list_price=list_price,
+                price=price,
+                manual=manual,
+                amount=_amount(quantity, price),
+            )
+        )
+    order.lines.all().delete()
+    Line.objects.bulk_create(rows)
+    return skipped
+
+
+def _reprice(order: Order):
+    """Новый тип цен заказа: строки без ручной цены берут цену прайса этого типа."""
+    lines = list(order.lines.all())
+    products = catalog.order_products([line.product_id for line in lines])
+    for line in lines:
+        product = products.get(line.product_id)
+        list_price = catalog.price_of(product, order.price_type_id)[0] if product else None
+        line.list_price = list_price
+        if not line.manual:
+            line.price = list_price
+        line.manual = line.price is not None and line.price != list_price
+        line.amount = _amount(line.quantity, line.price)
+    Line.objects.bulk_update(lines, ["list_price", "price", "manual", "amount"])
+
+
+def _total(order: Order):
+    order.total = order.lines.aggregate(sum=Sum("amount"))["sum"] or Decimal(0)
+
+
+# ---------- Проверка ----------
+
+
+def run_checks(order: Order) -> list[dict]:
+    """Проверка заказа перед отправкой: что блокирует заказ и что ждёт решения РОП."""
+    lines = list(order.lines.all())
+    terms = terms_of(order.client_id)
+    found: list[dict] = []
+    if not lines:
+        found.append({"code": "empty"})
+    no_price = sum(1 for line in lines if line.price is None)
+    if no_price:
+        found.append({"code": "no_price", "lines": no_price})
+    if terms is None:
+        found.append({"code": "no_terms"})
+    else:
+        if order.price_type_id != terms.price_type_id:
+            found.append({"code": "price_type"})
+        if order.deferral_days > terms.deferral_days:
+            found.append({"code": "deferral", "days": order.deferral_days,
+                          "allowed": terms.deferral_days})  # fmt: skip
+        if order.docs == Order.Docs.WITHOUT and terms.docs == Terms.Docs.ALWAYS:
+            found.append({"code": "docs_always"})
+    manual = sum(1 for line in lines if line.manual and line.price is not None)
+    if manual:
+        found.append({"code": "manual_price", "lines": manual})
+    owed = debt(order.client_id, exclude=order.pk)
+    if order.deferral_days > 0:
+        limit = terms.credit_limit if terms else Decimal(0)
+        if owed["debt"] + order.total > limit:
+            found.append({"code": "credit_limit", "debt": str(owed["debt"]),
+                          "limit": str(limit)})  # fmt: skip
+    if owed["overdue_orders"]:
+        found.append({"code": "overdue", "orders": owed["overdue_orders"],
+                      "sum": str(owed["overdue"])})  # fmt: skip
+    if lines:
+        # Остатки склада система прочитает в срезе S03. До него склад подтверждает сборку.
+        found.append({"code": "stock_unknown"})
+    for item in found:
+        item["level"] = CHECKS[item["code"]]
+    return found
+
+
+def _levels(found: list[dict]) -> set[str]:
+    return {item["level"] for item in found}
+
+
+# ---------- Черновик ----------
+
+
+def create(user, client_id: int, *, repeat_of: int | None = None,
+           request=None) -> tuple[Order, int]:  # fmt: skip
+    """Новый черновик заказа. Тип цен и отсрочку черновик берёт из условий клиента.
+
+    repeat_of: повтор заказа клиента — те же товары и количество по текущим ценам.
+    Отдаёт заказ и число строк, которые повтор пропустил: товара больше нет в каталоге.
+    """
+    client = clients.get_client(client_id)
+    source = get_order(user, repeat_of) if repeat_of is not None else None
+    if source is not None and source.client_id != client.pk:
+        raise ApiProblem(422, "bad_order")
+    terms = terms_of(client.pk)
+    with transaction.atomic():
+        order = Order.objects.create(
+            client=client,
+            owner=user,
+            stage=Stage.DRAFT,
+            stage_at=timezone.now(),
+            docs=source.docs if source else Order.Docs.WITH,
+            price_type=terms.price_type if terms else None,
+            deferral_days=terms.deferral_days if terms else 0,
+            repeat_of=source,
+            created_by=user,
+        )
+        skipped = 0
+        if source is not None:
+            skipped = _set_lines(order, _repeatable(list(source.lines.all())), skip_missing=True)
+            _total(order)
+            order.save(update_fields=["total"])
+    record("orders.created", actor=user, request=request, obj=order,
+           data={"client": client.pk, "repeat_of": repeat_of, "skipped": skipped})  # fmt: skip
+    return order, skipped
+
+
+def _repeatable(lines: list[Line]) -> list[dict]:
+    """Строки повтора: те же упаковки. Упаковки у товара больше нет — то же количество."""
+    products = catalog.order_products([line.product_id for line in lines])
+    result = []
+    for line in lines:
+        product = products.get(line.product_id)
+        if line.packs is not None and product is not None and pack_base(product) is not None:
+            result.append({"product_id": line.product_id, "packs": line.packs})
+        else:
+            result.append({"product_id": line.product_id, "quantity": line.quantity})
+    return result
+
+
+def update(user, order_id: int, data: dict, *, request=None) -> Order:
+    """Правка черновика: режим документов, тип цен, отсрочка, заметка, строки."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, Stage.DRAFT)
+        reprice = False
+        if "docs" in data:
+            if data["docs"] not in Order.Docs.values:
+                raise ApiProblem(422, "bad_docs")
+            order.docs = data["docs"]
+        if "price_type_id" in data:
+            kind = _price_type(data["price_type_id"])
+            reprice = (kind.pk if kind else None) != order.price_type_id
+            order.price_type = kind
+        if "deferral_days" in data:
+            order.deferral_days = _deferral(data["deferral_days"])
+        if "note" in data:
+            order.note = _text(data["note"], MAX_NOTE)
+        if "lines" in data:
+            _set_lines(order, data["lines"])
+        elif reprice:
+            _reprice(order)
+        _total(order)
+        order.save()
+    record("orders.changed", actor=user, request=request, obj=order,
+           data={"lines": order.lines.count(), "total": str(order.total)})  # fmt: skip
+    return order
+
+
+def _confirm(order: Order):
+    """Заказ подтверждён: система резервирует товар на 3 дня."""
+    _enter(order, Stage.RESERVE)
+    order.reserved_until = timezone.now() + timedelta(days=RESERVE_DAYS)
+    order.reserve_released_at = None
+
+
+def submit(user, order_id: int, *, request=None) -> Order:
+    """Отправить заказ: проверка решает, идёт заказ в резерв или ждёт решения РОП."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, Stage.DRAFT)
+        found = run_checks(order)
+        levels = _levels(found)
+        if "block" in levels:
+            raise ApiProblem(422, "order_blocked")
+        order.checks = found
+        order.submitted_at = timezone.now()
+        order.approval_note = ""
+        order.approved_by, order.approved_at = None, None
+        if "approval" in levels:
+            _enter(order, Stage.CHECK)
+        else:
+            _confirm(order)
+        order.save()
+    record("orders.submitted", actor=user, request=request, obj=order,
+           data={"stage": order.stage, "checks": [item["code"] for item in found],
+                 "total": str(order.total)})  # fmt: skip
+    return order
+
+
+def decide(user, order_id: int, *, approve: bool, note: str = "", request=None) -> Order:
+    """Решение РОП по заказу на проверке. Возврат в черновик требует причину."""
+    note = _text(note, MAX_NOTE)
+    if not approve and not note:
+        raise ApiProblem(422, "note_required")
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, Stage.CHECK)
+        order.approval_note = note
+        if approve:
+            order.approved_by, order.approved_at = user, timezone.now()
+            _confirm(order)
+        else:
+            _enter(order, Stage.DRAFT)
+        order.save()
+    action = "orders.approved" if approve else "orders.rejected"
+    record(action, actor=user, request=request, obj=order,
+           data={"checks": [item["code"] for item in order.checks]})  # fmt: skip
+    return order
+
+
+def to_draft(user, order_id: int, *, request=None) -> Order:
+    """Менеджер возвращает заказ в черновик до документов 1С. Резерв снимается."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, Stage.CHECK, Stage.RESERVE)
+        if order.paid_at:
+            raise ApiProblem(409, "bad_stage")
+        before = order.stage
+        _enter(order, Stage.DRAFT)
+        order.reserved_until = None
+        order.approved_by, order.approved_at = None, None
+        order.save()
+    record("orders.returned", actor=user, request=request, obj=order, data={"from": before})
+    return order
+
+
+def cancel(user, order_id: int, reason: str, note: str = "", *, request=None) -> Order:
+    """Отмена до оплаты и отгрузки. Возврат после отгрузки идёт через рекламацию."""
+    if reason not in CANCEL_REASONS:
+        raise ApiProblem(422, "bad_reason")
+    note = _text(note, MAX_CANCEL_NOTE)
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, *OPEN)
+        if order.paid_at or order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        before = order.stage
+        _enter(order, Stage.CANCELLED)
+        order.cancel_reason, order.cancel_note = reason, note
+        order.reserved_until = None
+        order.save()
+    record("orders.cancelled", actor=user, request=request, obj=order,
+           data={"from": before, "reason": reason})  # fmt: skip
+    return order
+
+
+def extend_reserve(user, order_id: int, *, request=None) -> Order:
+    """Резерв ещё на 3 дня: клиент подтвердил заказ, оплата идёт."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, *HELD)
+        if order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        order.reserved_until = timezone.now() + timedelta(days=RESERVE_DAYS)
+        order.reserve_released_at = None
+        order.save(update_fields=["reserved_until", "reserve_released_at", "updated_at"])
+    record("orders.reserve_extended", actor=user, request=request, obj=order)
+    return order
+
+
+@jobs.handler(RESERVE_JOB, every=3600)
+def _reserve_job(payload: dict) -> None:
+    """Резерв истёк: система снимает резерв и показывает это менеджеру в списке «Ждут вас»."""
+    now = timezone.now()
+    due = Order.objects.filter(
+        stage__in=HELD, reserved_until__lt=now, paid_at=None, shipped_at=None
+    ).values_list("pk", flat=True)
+    for order_id in list(due):
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(pk=order_id).first()
+            # Заказ могли оплатить, отгрузить или продлить между выборкой и замком.
+            if order is None or order.stage not in HELD or order.paid_at or order.shipped_at:
+                continue
+            if order.reserved_until is None or order.reserved_until >= now:
+                continue
+            order.reserved_until, order.reserve_released_at = None, now
+            order.save(update_fields=["reserved_until", "reserve_released_at", "updated_at"])
+        record("orders.reserve_released", obj=order)
+
+
+# ---------- Документы, оплата, отгрузка ----------
+
+
+def _after_documents(order: Order):
+    """Документы у клиента. Предоплата: заказ ждёт оплату. Отсрочка или оплачено: отгрузка."""
+    order.docs_handed_at = timezone.now()
+    if order.deferral_days == 0 and order.paid_at is None:
+        _enter(order, Stage.PAYMENT)
+    else:
+        _enter(order, Stage.SHIPMENT)
+
+
+def _close(order: Order):
+    _enter(order, Stage.CLOSED)
+    order.closed_at = timezone.now()
+    order.reserved_until = None
+
+
+def _closed(order: Order, user, request):
+    """После закрытия заказа: сделка «Новый клиент» на этапе «Первый заказ» получает успех."""
+    record("orders.closed", actor=user, request=request, obj=order,
+           data={"total": str(order.total)})  # fmt: skip
+    deals.first_order_closed(order.client_id)
+
+
+def _store(data: bytes, name: str) -> str:
+    extension = Path(name).suffix.lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,8}", extension):
+        extension = ".bin"
+    now = timezone.now()
+    relative = Path("orders") / f"{now:%Y}" / f"{now:%m}" / f"{uuid.uuid4().hex}{extension}"
+    target = Path(settings.MEDIA_ROOT) / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return relative.as_posix()
+
+
+def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, request=None) -> File:
+    """Документ 1С в заказе: счёт, накладная. Первый документ переводит заказ к документам."""
+    if kind not in DOC_KINDS:
+        raise ApiProblem(422, "bad_file_kind")
+    name = Path(str(name or "")).name[:255]
+    mime = channels.UPLOADS.get(Path(name).suffix.lower())
+    if mime is None:
+        raise ApiProblem(422, "attachment_type")
+    if not data:
+        raise ApiProblem(422, "file_required")
+    if len(data) > channels.MAX_UPLOAD:
+        raise ApiProblem(422, "file_too_big")
+    path = _store(data, name)
+    try:
+        with transaction.atomic():
+            order = get_order(user, order_id, lock=True)
+            _stage(order, *HELD, Stage.CLOSED)
+            item = File.objects.create(order=order, kind=kind, name=name, path=path,
+                                       size=len(data), mime=mime,
+                                       digest=hashlib.sha256(data).hexdigest(),
+                                       added_by=user)  # fmt: skip
+            if order.stage == Stage.RESERVE:
+                _enter(order, Stage.DOCUMENTS)
+                order.docs_ready_at = timezone.now()
+                order.save()
+    except Exception:
+        (Path(settings.MEDIA_ROOT) / path).unlink(missing_ok=True)
+        raise
+    # Имя файла в журнал не идёт: в нём бывает имя клиента.
+    record("orders.document_added", actor=user, request=request, obj=order,
+           data={"file": item.pk, "kind": kind, "size": len(data)})  # fmt: skip
+    return item
+
+
+def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
+         request=None) -> File:  # fmt: skip
+    """Файл заказа клиенту в его диалог: копия заказа или документ 1С.
+
+    Документ 1С на этапе «Документы» переводит заказ дальше: документы у клиента.
+    """
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        if order.stage == Stage.CANCELLED:
+            raise ApiProblem(409, "bad_stage")
+        if file_id is None:
+            data = render.order_pdf(_paper(order))
+            name = f"Заказ {order.pk}.pdf"
+            item = File(order=order, kind=File.Kind.ORDER, name=name, path=_store(data, name),
+                        size=len(data), mime=render.MIME, digest=hashlib.sha256(data).hexdigest(),
+                        added_by=user)  # fmt: skip
+        else:
+            item = order.files.filter(pk=file_id).first()
+            if item is None:
+                raise ApiProblem(404, "not_found")
+            data = _read(item)
+        try:
+            dialog, _ = channels.reach(user, order.client_id, request=request)
+            message = channels.send_file(user, dialog.pk, name=item.name, data=data,
+                                         caption=caption, request=request)  # fmt: skip
+        except Exception:
+            if item.pk is None:
+                (Path(settings.MEDIA_ROOT) / item.path).unlink(missing_ok=True)
+            raise
+        item.message_id, item.sent_by, item.sent_at = message.pk, user, timezone.now()
+        item.save()
+        if item.kind != File.Kind.ORDER and order.stage == Stage.DOCUMENTS:
+            _after_documents(order)
+            order.save()
+    record("orders.sent", actor=user, request=request, obj=order,
+           data={"file": item.pk, "kind": item.kind, "dialog": dialog.pk,
+                 "digest": item.digest[:16]})  # fmt: skip
+    return item
+
+
+def handed(user, order_id: int, *, request=None) -> Order:
+    """Документы клиент получил без системы: на бумаге с водителем или по почте."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, Stage.DOCUMENTS)
+        _after_documents(order)
+        order.save()
+    record("orders.docs_handed", actor=user, request=request, obj=order)
+    return order
+
+
+def mark_paid(user, order_id: int, *, request=None) -> Order:
+    """Бухгалтерия отмечает оплату. Оплату из 1С система прочитает в срезе S10."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, *HELD)
+        if order.paid_at:
+            raise ApiProblem(409, "bad_stage")
+        order.paid_at, order.paid_by = timezone.now(), user
+        order.reserved_until = None if order.shipped_at else order.reserved_until
+        if order.shipped_at:
+            _close(order)
+        elif order.stage == Stage.PAYMENT:
+            _enter(order, Stage.SHIPMENT)
+        order.save()
+    record("orders.paid", actor=user, request=request, obj=order,
+           data={"total": str(order.total), "stage": order.stage})  # fmt: skip
+    if order.stage == Stage.CLOSED:
+        _closed(order, user, request)
+    return order
+
+
+def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
+    """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки."""
+    note = _text(note, MAX_NOTE)
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, Stage.SHIPMENT)
+        order.shipped_at, order.shipped_by, order.ship_note = timezone.now(), user, note
+        order.reserved_until = None
+        if order.paid_at:
+            _close(order)
+        else:
+            order.due_on = timezone.localdate() + timedelta(days=order.deferral_days)
+            _enter(order, Stage.PAYMENT)
+        order.save()
+    record("orders.shipped", actor=user, request=request, obj=order,
+           data={"stage": order.stage, "due_on": str(order.due_on or "")})  # fmt: skip
+    if order.stage == Stage.CLOSED:
+        _closed(order, user, request)
+    return order
+
+
+def picking(user, order_id: int) -> tuple[bytes, str]:
+    """Лист сборки для склада: товар, упаковки, количество, режим документов. Без цен."""
+    order = get_order(user, order_id)
+    if not (has_action(user, "orders.ship") or has_action(user, "orders.all")):
+        raise ApiProblem(403, "forbidden")
+    _stage(order, *SHIP_VIEW)
+    return render.picking_pdf(_paper(order)), f"Сборка {order.pk}.pdf"
+
+
+def copy(user, order_id: int) -> tuple[bytes, str]:
+    """Копия заказа для клиента: та же, что уходит в диалог."""
+    order = get_order(user, order_id)
+    return render.order_pdf(_paper(order)), f"Заказ {order.pk}.pdf"
+
+
+def _read(item: File) -> bytes:
+    path = Path(settings.MEDIA_ROOT) / item.path
+    if not path.is_file():
+        raise ApiProblem(404, "no_file")
+    return path.read_bytes()
+
+
+def file_of(user, order_id: int, file_id: int) -> tuple[Path, str, str]:
+    order = get_order(user, order_id)
+    item = order.files.filter(pk=file_id).first()
+    if item is None:
+        raise ApiProblem(404, "not_found")
+    path = Path(settings.MEDIA_ROOT) / item.path
+    if not path.is_file():
+        raise ApiProblem(404, "no_file")
+    return path, item.name, item.mime
+
+
+# ---------- Списки ----------
+
+
+def _person(user) -> str:
+    return (user.get_full_name() or user.email) if user else ""
+
+
+def sees_prices(user) -> bool:
+    """Цены и суммы видит отдел продаж и бухгалтерия. Складу цены не нужны."""
+    return has_action(user, "orders.work") or has_action(user, "orders.all")
+
+
+def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
+           mine: bool = False, limit: int = LIST_LIMIT, offset: int = 0) -> dict:  # fmt: skip
+    """Заказы по этапу, клиенту и номеру. Счётчики и суммы по этапам для воронки."""
+    rows = visible(user)
+    if mine:
+        rows = rows.filter(owner=user)
+    if client_id is not None:
+        rows = rows.filter(client_id=client_id)
+    text = " ".join(str(q or "").split())
+    if text:
+        condition = Q(client__name__icontains=text)
+        if text.lstrip("№ ").isdigit():
+            condition |= Q(pk=int(text.lstrip("№ ")))
+        rows = rows.filter(condition)
+    counts = {
+        row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}
+        for row in rows.values("stage").annotate(count=Count("id"), sum=Sum("total"))
+    }
+    if stage:
+        if stage not in Stage.values:
+            raise ApiProblem(422, "bad_stage")
+        rows = rows.filter(stage=stage)
+    total = rows.count()
+    page = list(
+        rows.select_related("client", "owner")
+        .annotate(lines_count=Count("lines"))
+        .order_by("-id")[offset : offset + limit]
+    )
+    prices = sees_prices(user)
+    if not prices:
+        counts = {key: {**value, "sum": None} for key, value in counts.items()}
+    items = [row_out(row, prices=prices) for row in page]
+    return {"total": total, "counts": counts, "items": items}
+
+
+def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
+    return {
+        "id": order.pk,
+        "client_id": order.client_id,
+        "client_name": order.client.name,
+        "owner": _person(order.owner),
+        "stage": order.stage,
+        "stage_at": order.stage_at,
+        "docs": order.docs,
+        "total": order.total if prices else None,
+        "lines": getattr(order, "lines_count", None),
+        "created_at": order.created_at,
+        "due_on": order.due_on,
+        "reserved_until": order.reserved_until,
+        "reserve_released": bool(order.reserve_released_at),
+        "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
+        "reason": reason,
+    }
+
+
+def attention(user) -> list[dict]:
+    """Заказы, которые ждут действия этого сотрудника. Порядок — как в ATTENTION."""
+    rows = visible(user).select_related("client", "owner").order_by("stage_at", "id")
+    found: list[tuple[str, Order]] = []
+
+    def add(reason: str, query):
+        found.extend((reason, order) for order in query[:LIST_LIMIT])
+
+    if has_action(user, "orders.work"):
+        mine = rows.filter(owner=user)
+        add("returned", mine.filter(stage=Stage.DRAFT).exclude(approval_note=""))
+        add("draft", mine.filter(stage=Stage.DRAFT, approval_note=""))
+    if has_action(user, "orders.approve"):
+        add("approve", rows.filter(stage=Stage.CHECK))
+    if has_action(user, "orders.documents"):
+        add("make_documents", rows.filter(stage=Stage.RESERVE))
+    if has_action(user, "orders.work"):
+        mine = rows.filter(owner=user)
+        add("send_documents", mine.filter(stage=Stage.DOCUMENTS))
+        add("reserve_released", mine.filter(stage__in=HELD, reserve_released_at__isnull=False,
+                                            reserved_until=None, shipped_at=None))  # fmt: skip
+    if has_action(user, "orders.pay"):
+        add("mark_paid", rows.filter(stage=Stage.PAYMENT))
+    if has_action(user, "orders.work"):
+        add("overdue", rows.filter(owner=user, stage=Stage.PAYMENT,
+                                   due_on__lt=timezone.localdate()))  # fmt: skip
+    if has_action(user, "orders.ship"):
+        add("ship", rows.filter(stage=Stage.SHIPMENT))
+    prices = sees_prices(user)
+    return [row_out(order, reason, prices=prices) for reason, order in found]
+
+
+def client_summary(user, client_id: int) -> dict:
+    """Заказы в карточке клиента: условия, долг, последние заказы, частые товары."""
+    client = clients.get_client(client_id)
+    terms = terms_of(client.pk)
+    last = list(
+        visible(user).filter(client=client).select_related("client", "owner")
+        .annotate(lines_count=Count("lines"))
+        .order_by("-id")[:5]
+    )  # fmt: skip
+    return {
+        "client_id": client.pk,
+        "client_name": client.name,
+        "terms": terms_view(terms),
+        **debt(client.pk),
+        "orders": [row_out(row) for row in last],
+        "frequent": frequent(client.pk),
+        "can_terms": has_action(user, "orders.terms"),
+        "can_order": has_action(user, "orders.work"),
+    }
+
+
+def terms_view(terms: Terms | None) -> dict | None:
+    if terms is None:
+        return None
+    return {
+        "price_type_id": terms.price_type_id,
+        "price_type": terms.price_type.name if terms.price_type else "",
+        "deferral_days": terms.deferral_days,
+        "credit_limit": terms.credit_limit,
+        "docs": terms.docs,
+        "updated_by": _person(terms.updated_by),
+        "updated_at": terms.updated_at,
+    }
+
+
+def frequent(client_id: int) -> list[dict]:
+    """Частые товары клиента по заказам системы: чаще берёт — выше. История 1С придёт в S06."""
+    rows = (
+        Line.objects.filter(order__client_id=client_id)
+        .exclude(order__stage__in=(Stage.CANCELLED, Stage.DRAFT))
+        .values("product_id")
+        .annotate(orders=Count("order", distinct=True), last=Max("order_id"))
+        .order_by("-orders", "-last", "product_id")[:FREQUENT]
+    )
+    stats = list(rows)
+    products = catalog.order_products([row["product_id"] for row in stats])
+    result = []
+    for row in stats:
+        product = products.get(row["product_id"])
+        if product is None:
+            continue
+        line = Line.objects.filter(order_id=row["last"], product_id=product.pk).first()
+        result.append(
+            {
+                "product_id": product.pk,
+                "name": product.name,
+                "orders": row["orders"],
+                "packs": line.packs if line else None,
+                "quantity": line.quantity if line else None,
+            }
+        )
+    return result
+
+
+# ---------- Поиск товара и клиента для формы ----------
+
+
+def find_products(query: str, price_type_id: int | None, *, product_id: int | None = None):
+    """Товары для строки заказа с ценой типа цен заказа и упаковкой.
+
+    product_id: 1 товар по номеру — кнопка «Часто берёт».
+    """
+    if product_id is not None:
+        found = catalog.order_products([product_id]).get(product_id)
+        return [product_out(found, price_type_id)] if found else []
+    rows, _ = catalog.search_products(query, limit=20)
+    return [product_out(product, price_type_id) for product in rows]
+
+
+def product_out(product, price_type_id: int | None) -> dict:
+    price, period = catalog.price_of(product, price_type_id)
+    base = pack_base(product)
+    return {
+        "id": product.pk,
+        "code": product.code,
+        "name": product.name,
+        "unit": product.unit,
+        "group": product.group_name,
+        "pack_base": base,
+        "pack_label": render.pack_label(product.pack_size, product.pack_unit) if base else "",
+        "price": price,
+        "price_date": period,
+    }
+
+
+def find_clients(query: str) -> list[dict]:
+    rows, _ = clients.search_clients(query, limit=8)
+    return [{"id": row.pk, "name": row.name, "city": row.city} for row in rows]
+
+
+# ---------- Карточка заказа ----------
+
+
+def allowed(user, order: Order) -> list[str]:
+    """Действия, которые этот сотрудник может сделать с заказом сейчас."""
+    work = _may_work(user, order)
+    stage = order.stage
+    can = set()
+    if work and stage == Stage.DRAFT:
+        can |= {"edit", "submit"}
+    if has_action(user, "orders.approve") and stage == Stage.CHECK:
+        can.add("approve")
+    if work and stage in (Stage.CHECK, Stage.RESERVE) and not order.paid_at:
+        can.add("draft")
+    if work and stage in OPEN and not order.paid_at and not order.shipped_at:
+        can.add("cancel")
+    if work and stage in HELD and not order.shipped_at:
+        can.add("extend")
+    if has_action(user, "orders.documents") and stage in (*HELD, Stage.CLOSED):
+        can.add("upload")
+    if work and stage != Stage.CANCELLED:
+        can.add("send")
+    if work and stage == Stage.DOCUMENTS:
+        can.add("handed")
+    if has_action(user, "orders.pay") and stage in HELD and not order.paid_at:
+        can.add("pay")
+    if has_action(user, "orders.ship") and stage == Stage.SHIPMENT:
+        can.add("ship")
+    if (has_action(user, "orders.ship") or has_action(user, "orders.all")) and stage in SHIP_VIEW:
+        can.add("picking")
+    if has_action(user, "orders.work") and stage != Stage.DRAFT:
+        can.add("repeat")
+    return [action for action in ACTIONS if action in can]
+
+
+def _line_out(line: Line, *, prices: bool = True) -> dict:
+    return {
+        "id": line.pk,
+        "position": line.position,
+        "product_id": line.product_id,
+        "code": line.code,
+        "name": line.name,
+        "unit": line.unit,
+        "pack_base": line.pack_base,
+        "pack_label": line.pack_label,
+        "packs": line.packs,
+        "quantity": line.quantity,
+        "list_price": line.list_price if prices else None,
+        "price": line.price if prices else None,
+        "manual": line.manual,
+        "amount": line.amount if prices else None,
+    }
+
+
+def view(user, order: Order) -> dict:
+    files = list(order.files.select_related("added_by", "sent_by"))
+    states = channels.message_states([item.message_id for item in files])
+    found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
+    prices = sees_prices(user)
+    return {
+        **row_out(order, prices=prices),
+        "client_city": order.client.city,
+        "owner_id": order.owner_id,
+        "price_type_id": order.price_type_id,
+        "price_type": order.price_type.name if order.price_type else "",
+        "currency": order.price_type.currency if order.price_type else "",
+        "deferral_days": order.deferral_days,
+        "note": order.note,
+        "checks": found,
+        "approval_note": order.approval_note,
+        "approved_by": _person(order.approved_by),
+        "approved_at": order.approved_at,
+        "submitted_at": order.submitted_at,
+        "docs_ready_at": order.docs_ready_at,
+        "docs_handed_at": order.docs_handed_at,
+        "paid_at": order.paid_at,
+        "paid_by": _person(order.paid_by),
+        "shipped_at": order.shipped_at,
+        "shipped_by": _person(order.shipped_by),
+        "ship_note": order.ship_note,
+        "closed_at": order.closed_at,
+        "cancel_reason": order.cancel_reason,
+        "cancel_note": order.cancel_note,
+        "repeat_of": order.repeat_of_id,
+        "lines_items": [_line_out(line, prices=prices) for line in order.lines.all()],
+        "files": [
+            {
+                "id": item.pk,
+                "kind": item.kind,
+                "name": item.name,
+                "size": item.size,
+                "added_by": _person(item.added_by),
+                "added_at": item.added_at,
+                "sent_by": _person(item.sent_by),
+                "sent_at": item.sent_at,
+                "state": states.get(item.message_id, "gone") if item.message_id else "",
+            }
+            for item in files
+        ],
+        "history": [
+            {
+                "action": row.action,
+                "actor": _person(row.actor) or row.actor_email,
+                "at": row.created_at,
+            }
+            for row in history(order, limit=30)
+        ],  # fmt: skip
+        "terms": terms_view(terms_of(order.client_id)) if prices else None,
+        "actions": allowed(user, order),
+    }
+
+
+def _paper(order: Order) -> dict:
+    """Данные для файла заказа и листа сборки."""
+    return {
+        "number": order.pk,
+        "client": order.client.name,
+        "city": order.client.city,
+        "made_on": timezone.localdate(),
+        "created_on": timezone.localtime(order.created_at).date(),
+        "manager": _person(order.owner),
+        "docs": order.docs,
+        "deferral_days": order.deferral_days,
+        "currency": order.price_type.currency if order.price_type else "",
+        "note": order.note,
+        "total": order.total,
+        "lines": [_line_out(line) for line in order.lines.all()],
+    }
+
+
+def setup(user) -> dict:
+    return {
+        "price_types": [
+            {"id": kind.pk, "name": kind.name, "currency": kind.currency}
+            for kind in catalog.price_types()
+        ],
+        "synced_at": catalog.synced_at(),
+        "can_work": has_action(user, "orders.work"),
+        "can_all": has_action(user, "orders.all"),
+        "can_approve": has_action(user, "orders.approve"),
+        "can_terms": has_action(user, "orders.terms"),
+        "can_documents": has_action(user, "orders.documents"),
+        "can_pay": has_action(user, "orders.pay"),
+        "can_ship": has_action(user, "orders.ship"),
+        "reserve_days": RESERVE_DAYS,
+    }

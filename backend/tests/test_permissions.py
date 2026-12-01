@@ -96,6 +96,19 @@ AGENT_ROUTES = {
 }
 
 
+# Заказы: маршрут -> право. POST без строки в списке требует orders.work.
+# GET без строки — только раздел: видимость заказа проверяет service.visible.
+ORDER_ACTIONS = {
+    ("/orders/products", "GET"): "orders.work",
+    ("/orders/clients", "GET"): "orders.work",
+    ("/orders/clients/{client_id}/terms", "POST"): "orders.terms",
+    ("/orders/{order_id}/decide", "POST"): "orders.approve",
+    ("/orders/{order_id}/files", "POST"): "orders.documents",
+    ("/orders/{order_id}/paid", "POST"): "orders.pay",
+    ("/orders/{order_id}/shipped", "POST"): "orders.ship",
+}
+
+
 def test_every_route_names_its_section():
     """Новый маршрут без require_section роняет этот тест."""
     checked = 0
@@ -145,6 +158,15 @@ def test_every_route_names_its_section():
                         wanted = "prices.history"
                     elif full.startswith(("/prices/industries", "/prices/hints")):
                         wanted = "prices.edit"
+                    assert action == wanted, f"{full} must require {wanted}"
+                # Раздел «Заказы» (S09): каждое изменение называет действие роли.
+                if full.startswith("/orders"):
+                    action = getattr(operation.view_func, "action", None)
+                    assert operation.view_func.section == "orders", f"{full} is not in orders"
+                    method = "POST" if "POST" in operation.methods else "GET"
+                    wanted = ORDER_ACTIONS.get((full, method))
+                    if wanted is None and method == "POST":
+                        wanted = "orders.work"
                     assert action == wanted, f"{full} must require {wanted}"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":

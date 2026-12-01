@@ -15,6 +15,8 @@ import Funnel from "./Funnel";
 import LeadForm from "./LeadForm";
 import ImportWizard from "./ImportWizard";
 import Pairs from "./Pairs";
+import OrdersPart from "./OrdersPart";
+import OrderWindow from "./OrderWindow";
 import ProfilePart from "./ProfilePart";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
@@ -324,6 +326,9 @@ function ClientCard(props: {
   }, [client]);
 
   const canDeal = props.me.actions.includes("deals.work");
+  // Заказы клиента видит тот, у кого есть раздел «Заказы».
+  const seesOrders = props.me.menu.includes("orders");
+  const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [dealOpen, setDealOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -371,6 +376,17 @@ function ClientCard(props: {
     [card.taskStatus, client.task_status],
     [card.statusText, client.status_text],
   ];
+  if (orderOpen !== null) {
+    return (
+      <OrderWindow
+        key={orderOpen}
+        me={props.me}
+        orderId={orderOpen}
+        onOpen={setOrderOpen}
+        onClose={() => setOrderOpen(null)}
+      />
+    );
+  }
   if (dealOpen !== null) {
     return (
       <DealWindow
@@ -499,6 +515,7 @@ function ClientCard(props: {
           </button>
         </section>
       )}
+      {seesOrders && <OrdersPart clientId={client.id} onOpen={setOrderOpen} />}
       {merges.length > 0 && (
         <section className="card-part">
           <h3>{t.clients.merges.title}</h3>

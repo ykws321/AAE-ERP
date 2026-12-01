@@ -195,6 +195,7 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
         "clients.edit",
         "clients.pairs",
         "deals.work",
+        "orders.work",
         "prices.history",
         "prices.send",
     ]
@@ -279,6 +280,10 @@ def test_head_answers_same_and_different(client, head):
         "deals.all",
         "deals.approve",
         "deals.work",
+        "orders.all",
+        "orders.approve",
+        "orders.terms",
+        "orders.work",
         "prices.discount",
         "prices.edit",
         "prices.history",

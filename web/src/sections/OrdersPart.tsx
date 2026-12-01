@@ -1,0 +1,236 @@
+import { useEffect, useState } from "react";
+import { Copy, Pencil, Plus } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { formatMoment } from "../format";
+import { problemText } from "../hooks";
+import { loadOrdersSetup, money } from "../orders";
+import { t } from "../strings";
+import type { ClientOrders, Order, OrdersSetup } from "../types";
+import { ErrorLine } from "../ui";
+
+const API = "/api/v1/orders";
+const o = t.orders;
+
+// Заказы в карточке клиента: условия, долг, последние заказы, новый заказ и повтор.
+export default function OrdersPart(props: { clientId: number; onOpen: (orderId: number) => void }) {
+  const [data, setData] = useState<ClientOrders | null>(null);
+  const [setup, setSetup] = useState<OrdersSetup | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getJson<ClientOrders>(`${API}/clients/${props.clientId}`), loadOrdersSetup()])
+      .then(([summary, options]) => {
+        if (!active) return;
+        setData(summary);
+        setSetup(options);
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.clientId]);
+
+  async function create(repeatOf?: number) {
+    setBusy(true);
+    setError("");
+    try {
+      const order = await postJson<Order>(API, { client_id: props.clientId, repeat_of: repeatOf });
+      props.onOpen(order.id);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!data) return error ? <ErrorLine text={error} /> : null;
+  const terms = data.terms;
+  const last = data.orders.find((row) => row.stage !== "cancelled");
+  return (
+    <section className="card-part orders-part">
+      <h3>{o.inCard}</h3>
+      {editing && setup ? (
+        <TermsForm
+          clientId={props.clientId}
+          setup={setup}
+          data={data}
+          onDone={(next) => {
+            setEditing(false);
+            if (next) setData(next);
+          }}
+        />
+      ) : (
+        <div className="order-terms">
+          <span>
+            <b>{o.terms}</b>
+            <small>
+              {terms
+                ? `${o.termsLine(terms.price_type, terms.deferral_days, money(terms.credit_limit))} · ${o.termsDocs}: ${t.termsDocs[terms.docs]}`
+                : o.noTerms}
+            </small>
+            {terms?.updated_by && (
+              <small>{o.termsBy(terms.updated_by, formatMoment(terms.updated_at))}</small>
+            )}
+          </span>
+          {data.can_terms && (
+            <button className="link with-icon" type="button" onClick={() => setEditing(true)}>
+              <Pencil aria-hidden="true" />
+              {o.termsEdit}
+            </button>
+          )}
+        </div>
+      )}
+      <p className="order-debt">
+        <span title={o.debtHint}>
+          {o.debt}: <b className="num">{money(data.debt)}</b>
+        </span>
+        {data.overdue_orders > 0 && (
+          <span className="badge status-refused">
+            {o.overdue(data.overdue_orders, money(data.overdue))}
+          </span>
+        )}
+      </p>
+      {data.orders.length > 0 && (
+        <ul className="merges">
+          {data.orders.map((row) => (
+            <li key={row.id}>
+              <span>
+                <b>
+                  {o.title(row.id)} · {t.orderStages[row.stage]}
+                </b>
+                <small>
+                  {[money(row.total), row.owner, formatMoment(row.created_at)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
+                {t.open}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.can_order && (
+        <div className="deal-ends">
+          <button
+            className="link with-icon"
+            type="button"
+            disabled={busy}
+            onClick={() => void create()}
+          >
+            <Plus aria-hidden="true" />
+            {o.newOrder}
+          </button>
+          {last && (
+            <button
+              className="link with-icon"
+              type="button"
+              disabled={busy}
+              onClick={() => void create(last.id)}
+            >
+              <Copy aria-hidden="true" />
+              {o.repeatLast}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+    </section>
+  );
+}
+
+// Условия клиента: тип цены, отсрочка, кредитный лимит, документы. Меняет РОП или директор.
+function TermsForm(props: {
+  clientId: number;
+  setup: OrdersSetup;
+  data: ClientOrders;
+  onDone: (data: ClientOrders | null) => void;
+}) {
+  const terms = props.data.terms;
+  const [priceType, setPriceType] = useState(terms?.price_type_id ?? null);
+  const [days, setDays] = useState(String(terms?.deferral_days ?? 0));
+  const [limit, setLimit] = useState(terms ? terms.credit_limit.replace(/\.00$/, "") : "0");
+  const [docs, setDocs] = useState(terms?.docs ?? "on_request");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await postJson<ClientOrders>(`${API}/clients/${props.clientId}/terms`, {
+        price_type_id: priceType,
+        deferral_days: Number.parseInt(days || "0", 10),
+        credit_limit: limit.replace(/\s/g, "").replace(",", ".") || "0",
+        docs,
+      });
+      props.onDone(next);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="form order-terms-form">
+      <p className="muted">{o.termsHint}</p>
+      <label className="field">
+        <span>{o.priceType}</span>
+        <select
+          value={priceType ?? ""}
+          onChange={(event) => setPriceType(event.target.value ? Number(event.target.value) : null)}
+        >
+          <option value="">{o.noPriceType}</option>
+          {props.setup.price_types.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>{o.deferral}</span>
+        <input
+          className="num"
+          inputMode="numeric"
+          value={days}
+          onChange={(event) => setDays(event.target.value.replace(/\D/g, ""))}
+        />
+        <small>{o.deferralHint}</small>
+      </label>
+      <label className="field">
+        <span>{o.creditLimit}</span>
+        <input
+          className="num"
+          inputMode="decimal"
+          value={limit}
+          onChange={(event) => setLimit(event.target.value)}
+        />
+        <small>{o.creditLimitHint}</small>
+      </label>
+      <label className="field">
+        <span>{o.termsDocs}</span>
+        <select value={docs} onChange={(event) => setDocs(event.target.value)}>
+          {Object.entries(t.termsDocs).map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <ErrorLine text={error} />}
+      <div className="actions">
+        <button className="primary compact" type="button" disabled={busy} onClick={save}>
+          {t.save}
+        </button>
+        <button className="ghost" type="button" disabled={busy} onClick={() => props.onDone(null)}>
+          {t.back}
+        </button>
+      </div>
+    </div>
+  );
+}
