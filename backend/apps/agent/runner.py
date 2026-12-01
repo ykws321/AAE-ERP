@@ -20,6 +20,7 @@ from apps.jobs import service as jobs
 from apps.library import service as library
 from apps.vault import service as vault
 from config.errors import ApiProblem
+from config.text import number_text
 
 from . import catalog, learning, llm, profiles, prompt, rules
 from .models import Draft, Launch, LearnCall, Policy, Run
@@ -187,7 +188,8 @@ def chosen_files(text: str, offered: list) -> list[dict]:
     out: list[dict] = []
     for value in picked:
         # Номер — число или строка из цифр. true в JSON даёт строку «True»: такой номер не берётся.
-        number = int(value) if isinstance(value, (int, str)) and str(value).isdigit() else None
+        digits = number_text(str(value)) if isinstance(value, (int, str)) else None
+        number = int(digits) if digits else None
         if number in allowed and all(item["id"] != number for item in out):
             out.append({"id": number, "title": allowed[number]})
         if len(out) == MAX_FILES:

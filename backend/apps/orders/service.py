@@ -36,6 +36,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
+from config.text import number_text
 
 from . import render
 from .models import File, Line, Order, Terms
@@ -914,8 +915,9 @@ def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
     text = " ".join(str(q or "").split())
     if text:
         condition = Q(client__name__icontains=text)
-        if text.lstrip("№ ").isdigit():
-            condition |= Q(pk=int(text.lstrip("№ ")))
+        number = number_text(text.lstrip("№ "))
+        if number:
+            condition |= Q(pk=int(number))
         rows = rows.filter(condition)
     waiting = rows.filter(stage__in=HELD, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
@@ -948,8 +950,9 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     text = " ".join(str(q or "").split())
     if text:
         condition = Q(client__name__icontains=text)
-        if text.lstrip("№ ").isdigit():
-            condition |= Q(pk=int(text.lstrip("№ ")))
+        number = number_text(text.lstrip("№ "))
+        if number:
+            condition |= Q(pk=int(number))
         rows = rows.filter(condition)
     counts = {
         row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}

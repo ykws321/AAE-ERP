@@ -21,7 +21,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
+import { ApiError, fetchMe, fetchSetup, login, loginCode, logout } from "./api";
 import type { Me } from "./api";
 import { OpenDialog, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
@@ -41,6 +41,7 @@ import Documents from "./sections/Documents";
 import Orders from "./sections/Orders";
 import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
+import SecondFactorGate, { CodeField } from "./sections/SecondFactor";
 import SetupForm from "./sections/Setup";
 import { errorText, t } from "./strings";
 import "./App.css";
@@ -109,7 +110,17 @@ export default function App() {
           onDone={(me) => setState({ kind: "user", me })}
         />
       )}
-      {state.kind === "user" && (
+      {state.kind === "user" && state.me.second_factor_setup && (
+        <SecondFactorGate
+          me={state.me}
+          brand={<BrandLine />}
+          onDone={(me) => setState({ kind: "user", me })}
+          onLogout={() => {
+            void logout().finally(() => setState({ kind: "anonymous" }));
+          }}
+        />
+      )}
+      {state.kind === "user" && !state.me.second_factor_setup && (
         <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
       )}
     </>
@@ -138,6 +149,9 @@ function BrandLine() {
 function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Пароль верен, вход ждёт код приложения (второй фактор).
+  const [asking, setAsking] = useState(false);
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -146,11 +160,67 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
     setBusy(true);
     setError("");
     try {
-      onLogin(await login(email, password));
+      const step = await login(email, password);
+      if ("email" in step && step.email) {
+        onLogin(step);
+        return;
+      }
+      setAsking(true);
+      setCode("");
+      setBusy(false);
     } catch (problem) {
       setError(errorText(problem instanceof ApiError ? problem.code : "server_error"));
       setBusy(false);
     }
+  }
+
+  async function submitCode(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      onLogin(await loginCode(code));
+    } catch (problem) {
+      const known = problem instanceof ApiError ? problem.code : "server_error";
+      setError(errorText(known));
+      if (known === "code_expired") {
+        setAsking(false);
+        setPassword("");
+      }
+      setBusy(false);
+    }
+  }
+
+  if (asking) {
+    return (
+      <main className="login">
+        <form className="surface" onSubmit={submitCode}>
+          <BrandLine />
+          <h2>{t.login.codeTitle}</h2>
+          <p className="muted">{t.login.codeHint}</p>
+          <CodeField value={code} onChange={setCode} />
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="primary" type="submit" disabled={busy}>
+            {busy ? t.login.wait : t.login.codeSubmit}
+          </button>
+          <button
+            className="link"
+            type="button"
+            onClick={() => {
+              setAsking(false);
+              setPassword("");
+              setError("");
+            }}
+          >
+            {t.login.again}
+          </button>
+        </form>
+      </main>
+    );
   }
 
   return (
@@ -422,6 +492,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           me={me}
           onClose={() => setProfile(false)}
           onEmail={(email) => setMe({ ...me, email })}
+          onMe={setMe}
         />
       )}
     </div>

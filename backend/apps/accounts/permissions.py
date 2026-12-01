@@ -2,9 +2,21 @@
 
 from functools import wraps
 
+from django.conf import settings
+
 from config.errors import ApiProblem
 
 from .roles import ACTIONS, ALL_SECTIONS, menu_for
+
+
+def totp_required(user) -> bool:
+    """Роль обязана входить с кодом: директор и владелец платформы (SECOND_FACTOR_ROLES, T12)."""
+    return user.role in settings.SECOND_FACTOR_ROLES
+
+
+def totp_setup_needed(user) -> bool:
+    """Код обязателен, а второй фактор не настроен: экран настройки до работы."""
+    return totp_required(user) and user.totp_on is None
 
 
 def require_section(section: str):
@@ -17,6 +29,9 @@ def require_section(section: str):
         def wrapper(request, *args, **kwargs):
             if section not in menu_for(request.user.role):
                 raise ApiProblem(403, "forbidden")
+            # Директор и владелец платформы работают только с настроенным вторым фактором.
+            if totp_setup_needed(request.user):
+                raise ApiProblem(403, "second_factor_setup")
             return view(request, *args, **kwargs)
 
         wrapper.section = section

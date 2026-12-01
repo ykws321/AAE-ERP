@@ -169,6 +169,9 @@ BACKUP_DIR = env("BACKUP_DIR")
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15
 # Общий лимит на почту со всех адресов (T08): подбор пароля с разных адресов.
+# Второй фактор (T12): роли, которым код при входе обязателен. Код живёт 30 секунд.
+SECOND_FACTOR_ROLES = tuple(env_list("SECOND_FACTOR_ROLES", "director,platform_owner"))
+SECOND_FACTOR_MINUTES = 5  # время на ввод кода после пароля
 LOGIN_EMAIL_FAILURE_LIMIT = 20
 LOGIN_EMAIL_WINDOW_MINUTES = 60
 

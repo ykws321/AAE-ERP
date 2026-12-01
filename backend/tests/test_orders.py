@@ -646,6 +646,9 @@ def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe
     assert client.get(f"{API}/list?stage=nope").json() == {"error": "bad_stage"}
     assert client.get(f"{API}/list?q=№ {number}").json()["total"] == 1
     assert client.get(f"{API}/list?q=кондит&stage=draft").json()["total"] == 1
+    # «²» — не цифра для int(), 20 цифр — больше bigint: поиск отвечает, а не падает.
+    assert client.get(f"{API}/list", {"q": "²"}).json()["total"] == 0
+    assert client.get(f"{API}/list", {"q": "№ " + "9" * 20}).json()["total"] == 0
 
 
 # --- Файлы ------------------------------------------------------------------------------------

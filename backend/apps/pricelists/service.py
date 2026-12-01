@@ -27,6 +27,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
+from config.text import number_text
 
 from . import render
 from .models import HintRun, Industry, PriceList, RubricHint, Sending
@@ -701,7 +702,8 @@ def _hint_number(value) -> int | None:
         return value
     if isinstance(value, str):
         digits = value.strip().upper().removeprefix("R")
-        return int(digits) if digits.isdigit() else None
+        number = number_text(digits)
+        return int(number) if number else None
     return None
 
 

@@ -226,7 +226,7 @@ def test_20_failures_from_many_addresses_lock_the_email(client, make_user):
     assert AuditLog.objects.filter(action="auth.email_locked").count() == 1  # 1 запись на блок
     assert AuditLog.objects.get(action="auth.email_locked").data == {"email": EMAIL, "failures": 20}
     # Владелец платформы видит почту в консоли и снимает блок.
-    assert guess(client, "10.0.5.1", PASSWORD, "owner@example.kz").status_code == 200
+    assert do_login(client, "owner@example.kz").status_code == 200
     shown = client.get("/api/v1/console/logins").json()
     assert (shown["limit"], shown["window"]) == (20, 60)
     row = shown["items"][0]

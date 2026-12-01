@@ -26,6 +26,8 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 
+from config.text import ascii_digits
+
 # MESSAGES_SET: история чатов, которую WhatsApp отдаёт номеру при входе по QR-коду (D-061).
 # MESSAGES_EDITED и MESSAGES_DELETE: правка и удаление сообщения у всех (S29).
 HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE", "CALL",
@@ -305,7 +307,7 @@ def send_voice(code: str, chat_id: str, data: bytes, *, recording_ms: int = 0,
 
 def send_contact(code: str, chat_id: str, name: str, phone: str, company: str = "") -> str:
     """Карточка контакта. Шлюз собирает vCard сам; «печатает…» и цитату он здесь не берёт."""
-    digits = re.sub(r"\D", "", phone)
+    digits = ascii_digits(phone)
     card = {"fullName": name, "wuid": digits, "phoneNumber": f"+{digits}"}
     if company:
         card["organization"] = company
@@ -451,7 +453,7 @@ def _card(row: dict) -> dict | None:
         elif (head.startswith("TEL") or ".TEL" in head) and not phone:
             waid = re.search(r"waid=(\d{10,15})", line, re.IGNORECASE)
             value = _vcard_value(line)
-            digits = waid.group(1) if waid else re.sub(r"\D", "", value)
+            digits = ascii_digits(waid.group(1) if waid else value)
             if not waid and not value.startswith("+") and len(digits) == 11 and digits[0] == "8":
                 digits = "7" + digits[1:]  # «8 701 …»: номер Казахстана без кода страны
             phone = f"+{digits}" if 10 <= len(digits) <= 15 else ""

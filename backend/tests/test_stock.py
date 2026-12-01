@@ -82,3 +82,9 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     row = client.get(f"{STOCK}/orders", {"view": "done"}).json()["items"][0]
     assert (row["packed"], row["shipped"]) == (True, True)
     assert client.get(f"{STOCK}/orders", {"view": "x"}).json() == {"error": "bad_view"}
+    # Поиск по номеру: цифры полной ширины находят заказ; «²» и 20 цифр не дают ошибку 500.
+    wide = "".join(chr(0xFF10 + int(sign)) for sign in str(number))
+    done = client.get(f"{STOCK}/orders", {"view": "done", "q": wide}).json()
+    assert [row["id"] for row in done["items"]] == [number]
+    for text in ("²", "9" * 20):
+        assert client.get(f"{STOCK}/orders", {"view": "done", "q": text}).status_code == 200

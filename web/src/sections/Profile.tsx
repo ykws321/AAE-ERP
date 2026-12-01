@@ -4,24 +4,75 @@ import { postJson } from "../api";
 import type { Me } from "../api";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import { Modal, PasswordField, TextField } from "../ui";
+import { Modal, NoteLine, PasswordField, TextField } from "../ui";
+import type { Note } from "../ui";
+import { CodeSetup } from "./SecondFactor";
 
-type Note = { ok: boolean; text: string } | null;
+// Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
+// Второй фактор в профиле: включить код, выключить его (если роль позволяет).
+function SecondFactorPart(props: { me: Me; onMe: (me: Me) => void }) {
+  const f = t.secondFactor;
+  const [password, setPassword] = useState("");
+  const [note, setNote] = useState<Note>(null);
+  const [busy, setBusy] = useState(false);
+  const required = props.me.second_factor_required;
 
-function NoteLine({ note }: { note: Note }) {
-  if (!note) return null;
+  async function turnOff(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setNote(null);
+    try {
+      props.onMe(await postJson<Me>("/api/v1/account/totp/off", { password }));
+      setPassword("");
+    } catch (problem) {
+      setNote({ ok: false, text: problemText(problem) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <p className={note.ok ? "ok-line" : "error"} role={note.ok ? "status" : "alert"}>
-      {note.text}
-    </p>
+    <section className="form">
+      <h3>{f.title}</h3>
+      {!props.me.second_factor && (
+        <>
+          <p className="form-hint">{f.off}</p>
+          <CodeSetup onDone={props.onMe} />
+        </>
+      )}
+      {props.me.second_factor && (
+        <>
+          <p className="ok-line">{f.on}</p>
+          {required ? (
+            <p className="form-hint">{f.required}</p>
+          ) : (
+            <form className="form" onSubmit={turnOff}>
+              <PasswordField
+                label={f.password}
+                autoComplete="current-password"
+                value={password}
+                onChange={setPassword}
+              />
+              <button className="ghost compact" type="submit" disabled={busy}>
+                {f.disable}
+              </button>
+            </form>
+          )}
+          <p className="form-hint">
+            {props.me.role === "platform_owner" ? f.lostPhoneOwner : f.lostPhone}
+          </p>
+        </>
+      )}
+      <NoteLine note={note} />
+    </section>
   );
 }
 
-// Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
 export default function Profile(props: {
   me: Me;
   onClose: () => void;
   onEmail: (email: string) => void;
+  onMe: (me: Me) => void;
 }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -123,6 +174,7 @@ export default function Profile(props: {
           {t.profile.changeEmail}
         </button>
       </form>
+      <SecondFactorPart me={props.me} onMe={props.onMe} />
     </Modal>
   );
 }

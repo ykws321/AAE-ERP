@@ -528,6 +528,7 @@ def test_model_suggests_industries_for_rubrics_and_people_decide(client, people,
         {"n": 1, "industries": [numbers[trade["sweet"].pk]], "why": "Глазурь для тортов"},
         {"n": "R2", "industries": [numbers[trade["bake"].pk], 99, "1"], "why": "Начинки"},
         {"n": 7, "industries": [1]},
+        {"n": "R²", "industries": [1]},  # «²» проходит isdigit(), int() на нём падал
         "мусор",
     ]})  # fmt: skip
     assert jobs.work_once() is True

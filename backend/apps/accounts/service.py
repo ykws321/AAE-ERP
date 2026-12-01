@@ -3,9 +3,12 @@
 Правило: пароль не попадает в журнал действий и в ответ сервера.
 """
 
+import base64
 import hmac
+import io
 from datetime import timedelta
 
+import segno
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -14,9 +17,12 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.audit.service import events, record
+from apps.vault import service as vault
 from config.errors import ApiProblem
 
+from . import totp
 from .models import Role, User, normalize_email
+from .permissions import totp_required
 
 SETUP_LOCK = 7301  # номер замка базы на время первого запуска
 OWNER = Role.PLATFORM_OWNER
@@ -274,3 +280,80 @@ def unlock_email(actor: User, email: str, *, request=None) -> dict:
         raise ApiProblem(422, "bad_email")
     record("auth.email_unlocked", actor=actor, request=request, data={"email": email})
     return login_alerts()
+
+
+# ---------- Второй фактор (T12) ----------
+
+TOTP_ISSUER = "AAE CRM"
+
+
+def active_user(user_id) -> User | None:
+    return User.objects.filter(pk=user_id, is_active=True).first()
+
+
+def totp_start(user: User) -> dict:
+    """Новый ключ для приложения кодов. Ключ работает после первого верного кода."""
+    secret = totp.new_secret()
+    user.totp_pending = vault.seal(secret)
+    user.save(update_fields=["totp_pending"])
+    link = totp.uri(secret, user.email, TOTP_ISSUER)
+    picture = io.BytesIO()
+    segno.make(link, error="m").save(picture, kind="png", scale=6, border=2)
+    return {
+        "secret": secret,
+        "uri": link,
+        "qr": "data:image/png;base64," + base64.b64encode(picture.getvalue()).decode(),
+    }
+
+
+def check_code(user: User, code: str, *, pending: bool = False) -> bool:
+    """Код приложения верен и ещё не шёл. Шаг кода пишется: тот же код второй раз не войдёт."""
+    with transaction.atomic():
+        fresh = User.objects.select_for_update().get(pk=user.pk)
+        token = fresh.totp_pending if pending else fresh.totp_token
+        secret = vault.unseal(token) if token else None
+        if not secret:
+            return False
+        step = totp.match(secret, str(code or ""), timezone.now(), fresh.totp_step)
+        if step is None:
+            return False
+        fresh.totp_step = step
+        fresh.save(update_fields=["totp_step"])
+    user.totp_step = step
+    return True
+
+
+def totp_confirm(user: User, code: str, *, request=None) -> None:
+    """Первый верный код включает второй фактор."""
+    if not check_code(user, code, pending=True):
+        raise ApiProblem(422, "bad_code")
+    with transaction.atomic():
+        fresh = User.objects.select_for_update().get(pk=user.pk)
+        fresh.totp_token, fresh.totp_pending, fresh.totp_on = fresh.totp_pending, "", timezone.now()
+        fresh.save(update_fields=["totp_token", "totp_pending", "totp_on"])
+    user.totp_token, user.totp_pending, user.totp_on = fresh.totp_token, "", fresh.totp_on
+    record("account.totp_on", actor=user, request=request)
+
+
+def totp_off(user: User, password: str, *, request=None) -> None:
+    """Сотрудник выключает второй фактор паролем. Роли с обязательным кодом выключить не могут."""
+    if totp_required(user):
+        raise ApiProblem(409, "totp_required")
+    if not user.check_password(password or ""):
+        raise ApiProblem(403, "wrong_password")
+    drop_totp(user)
+    record("account.totp_off", actor=user, request=request)
+
+
+def drop_totp(user: User) -> None:
+    user.totp_token, user.totp_pending, user.totp_on = "", "", None
+    user.save(update_fields=["totp_token", "totp_pending", "totp_on"])
+
+
+def totp_reset(actor: User, user_id: int, *, request=None) -> User:
+    """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе."""
+    with transaction.atomic():
+        user = _target(actor, user_id)
+        drop_totp(user)
+    record("access.totp_reset", actor=actor, request=request, obj=user)
+    return user

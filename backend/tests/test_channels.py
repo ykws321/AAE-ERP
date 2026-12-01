@@ -1749,6 +1749,7 @@ def test_feed_pages_search_and_read_mark(client, staff, gw):
         return [row["title"] for row in rows]
 
     assert found("сери") == ["Серик"] and found("555 66") == ["Серик"] and found("нет") == []
+    assert found("５５５ ６６") == ["Серик"]  # цифры полной ширины ищут как 0–9
     assert found("") == ["Серик", "Айгуль"]  # новые диалоги сверху
     assert post_json(client, f"{CHAT}/dialogs/{dialog.pk}/read").json()["unread"] == 0
     assert Dialog.objects.get(pk=dialog.pk).unread == 0

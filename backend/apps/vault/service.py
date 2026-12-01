@@ -35,11 +35,21 @@ def _cipher() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def _open(secret: Secret) -> str | None:
+def seal(text: str) -> str:
+    """Шифрует значение для хранения в базе другим модулем: ключ второго фактора."""
+    return _cipher().encrypt(text.encode()).decode()
+
+
+def unseal(token: str) -> str | None:
+    """Открывает значение seal(). SECRET_KEY сменили или строку испортили — None."""
     try:
-        return _cipher().decrypt(secret.token.encode()).decode()
+        return _cipher().decrypt(token.encode()).decode()
     except (InvalidToken, ValueError):
-        return None  # SECRET_KEY сменили или строку в базе испортили
+        return None
+
+
+def _open(secret: Secret) -> str | None:
+    return unseal(secret.token)
 
 
 def _known(name: str) -> str:

@@ -34,6 +34,8 @@ services:
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       SETUP_CODE: ${SETUP_CODE:-}
+      # Роли, которые входят только с кодом из приложения (D-081, docs/runbook.md, часть 28).
+      SECOND_FACTOR_ROLES: ${SECOND_FACTOR_ROLES:-director,platform_owner}
       DB_NAME: ${DB_NAME:-aae_crm}
       DB_USER: ${DB_USER:-aae}
       DB_PASSWORD: ${DB_PASSWORD}

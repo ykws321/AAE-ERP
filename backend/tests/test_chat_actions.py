@@ -503,6 +503,9 @@ def test_parse_reads_contact_cards():
         {"name": "Алия", "phone": "+77012223344", "company": ""},
         {"name": "Без телефона", "phone": "", "company": ""},
     ]}  # fmt: skip
+    wide = "BEGIN:VCARD\nFN:Ли\nTEL:+７ ７０１ ２２２ ３３ ４４\nEND:VCARD"
+    row = upsert("wa1", "C4", message={"contactMessage": {"vcard": wide}})
+    assert gateway.parse(row)[1][0]["card"]["contacts"][0]["phone"] == "+77012223344"
     short = "BEGIN:VCARD\nFN:Короткий\nTEL:12345\nEND:VCARD"
     row = upsert("wa1", "C3", message={"contactMessage": {"vcard": short}})
     event = gateway.parse(row)[1][0]

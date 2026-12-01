@@ -12,6 +12,8 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
+from config.text import ascii_digits, number_text
+
 MAX_ROWS = 20_000
 MAX_SCAN = 200_000  # столько строк книги читаем, вместе с пустыми
 FIELDS = (
@@ -174,7 +176,7 @@ def read_book(data: bytes, file_name: str) -> list[Sheet]:
             while row and not row[-1]:
                 row.pop()
             # Строка только с порядковым номером — пустая строка шаблона.
-            if not any(cell for cell in row if not (cell.isdigit() and len(cell) <= 6)):
+            if not any(cell for cell in row if number_text(cell, 6) is None):
                 continue
             rows.append((number, row))
             kept += 1
@@ -256,7 +258,7 @@ def find_header(rows: list[tuple[int, list[str]]]) -> int | None:
 
 
 def _has_number(cells: list[str]) -> bool:
-    return any(len(re.sub(r"\D", "", cell)) >= 5 for cell in cells)
+    return any(len(ascii_digits(cell)) >= 5 for cell in cells)
 
 
 def guess_by_content(rows: list[list[str]], width: int) -> dict[str, int | None]:
@@ -403,7 +405,7 @@ def extract(text: str, city: str = "") -> Extract:
         cursor = 0
         for match in NUMBER.finditer(segment):
             raw = match.group()
-            digits = re.sub(r"\D", "", raw)
+            digits = ascii_digits(raw)
             if len(digits) < 5:
                 continue
             plus = raw.startswith("+")
@@ -454,7 +456,7 @@ def extract(text: str, city: str = "") -> Extract:
                 continue
             if re.search(r"[^\W\d_]{2,}", piece):
                 rest.append(piece)
-            elif re.search(r"\d{4}", re.sub(r"\D", "", piece)):
+            elif len(ascii_digits(piece)) >= 4:
                 found.loose.append(piece)  # «952266»: номер без кода города
             else:
                 rest.append(piece)
@@ -598,7 +600,7 @@ def parse_row(cells: list[str], mapping: dict, sheet_city: str = "") -> Parsed:
         notes.append("Последний контакт: " + left)
     row.next_contact, row.next_step = parse_date(value("next_contact"))
     row.next_step = row.next_step[:255]
-    digits = re.sub(r"\D", "", value("bin"))
+    digits = ascii_digits(value("bin"))
     if len(digits) == 12:
         row.bin = digits
     elif digits:

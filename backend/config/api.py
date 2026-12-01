@@ -7,6 +7,7 @@ from ninja import NinjaAPI, Schema, Status
 from ninja.errors import AuthenticationError, ValidationError
 from ninja.security import django_auth
 
+from apps.accounts.permissions import totp_required, totp_setup_needed
 from apps.accounts.roles import actions_for, menu_for
 from config.errors import ApiProblem
 
@@ -45,6 +46,9 @@ class MeOut(Schema):
     role: str
     menu: list[str]
     actions: list[str]
+    second_factor: bool
+    second_factor_required: bool
+    second_factor_setup: bool
 
 
 @api.get("/health", auth=None, response={200: HealthOut, 503: HealthOut})
@@ -72,6 +76,10 @@ def me_payload(user) -> dict:
         "role": user.role,
         "menu": menu_for(user.role),
         "actions": actions_for(user.role),
+        "second_factor": user.totp_on is not None,
+        "second_factor_required": totp_required(user),
+        # Роль обязана входить с кодом, а код не настроен: экран настройки до работы.
+        "second_factor_setup": totp_setup_needed(user),
     }
 
 
