@@ -115,6 +115,8 @@ function Waiting(props: { message: ChatMessage; onChange: () => void }) {
   return (
     <>
       {stuck && <p className="msg-note msg-problem">{reason}</p>}
+      {/* Отложенное сообщение первым ждёт минуты или часы: лента называет время. */}
+      {message.held && <p className="msg-note num">{t.chat.dueAt(formatMoment(message.due_at))}</p>}
       <div className="msg-actions">
         {stuck && (
           <button className="link" type="button" disabled={busy} onClick={() => void act("retry")}>
@@ -242,7 +244,8 @@ function Feed(props: {
 
   function send(event?: FormEvent) {
     event?.preventDefault();
-    if ((!text.trim() && !file) || busy) return;
+    // Правила не пускают сообщение первым: причина стоит над полем ввода.
+    if ((!text.trim() && !file) || busy || feed?.compose.blocked) return;
     void act(async () => {
       if (file) {
         await upload(`${API}/dialogs/${dialogId}/send-file`, file, { caption: text });
@@ -345,6 +348,19 @@ function Feed(props: {
           onUse={setText}
         />
       )}
+      {feed && dialog && feed.can_send && feed.compose.opener && (
+        <p className={`chat-opener${feed.compose.blocked ? " blocked" : ""}`}>
+          {feed.compose.blocked
+            ? errorText(feed.compose.blocked)
+            : [
+                t.chat.openerHint,
+                t.chat.openerLeft(feed.compose.left, feed.compose.limit),
+                feed.compose.at ? t.chat.openerAt(formatMoment(feed.compose.at)) : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+        </p>
+      )}
       {feed && dialog && feed.can_send && (
         <form className="chat-send" onSubmit={send}>
           {file && (
@@ -394,10 +410,10 @@ function Feed(props: {
           <button
             className="primary compact"
             type="submit"
-            disabled={busy || (!text.trim() && !file)}
+            disabled={busy || (!text.trim() && !file) || Boolean(feed.compose.blocked)}
           >
             <Send aria-hidden="true" />
-            {t.chat.send}
+            {feed.compose.opener ? t.chat.sendFirst : t.chat.send}
           </button>
         </form>
       )}

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import mimetypes
+import random
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import gateway, transcribe
+from . import gateway, openers, transcribe
 from .models import Channel, Dialog, Member, Message, VoicePolicy
 
 User = get_user_model()
@@ -37,6 +38,8 @@ SEND = "channels.send"
 OFFLINE_PAUSE = 30  # секунд до повтора, когда номер не подключён
 # Сообщение ждёт подключения номера не дольше этого времени. Потом — «ошибка».
 OFFLINE_PATIENCE = timedelta(minutes=10)
+# Фоновое задание: отложенное сообщение первым ждёт своё время вне очереди номера.
+HOLD = "channels.hold"
 # Границы темпа номера: от и до.
 TEMPO = {
     "gap_seconds": (5, 600),
@@ -123,11 +126,17 @@ def _set_members(channel: Channel, members: list):
 
 
 def _set_state(channel: Channel, state: str) -> bool:
-    if channel.state == state:
-        return False
-    channel.state, channel.state_at = state, timezone.now()
-    channel.save(update_fields=["state", "state_at"])
-    return True
+    """Новое состояние номера. Первое подключение запускает прогрев номера."""
+    now, fields = timezone.now(), []
+    if state == Channel.State.WORKING and channel.linked_at is None:
+        channel.linked_at = now
+        fields.append("linked_at")
+    if channel.state != state:
+        channel.state, channel.state_at = state, now
+        fields += ["state", "state_at"]
+    if fields:
+        channel.save(update_fields=fields)
+    return "state" in fields
 
 
 def create_channel(data: dict, *, actor, request=None) -> Channel:
@@ -154,6 +163,36 @@ def create_channel(data: dict, *, actor, request=None) -> Channel:
            data={"code": channel.code, "owner": owner.pk if owner else None,
                  "members": [user.pk for user in members], "lead_rule": rule})  # fmt: skip
     return channel
+
+
+def _set_opener_rules(channel: Channel, changes: dict, actor) -> dict:
+    """Границы сообщений первым: лимит в день, пауза, часы и дни отправки. Отдаёт правки."""
+    done = {}
+    limit = changes.get("opener_limit")
+    if limit is not None and limit != channel.opener_limit:
+        if not 1 <= limit <= openers.LIMIT_TOP:
+            raise ApiProblem(422, "bad_opener_limit")
+        # Лимит выше 20 ставит владелец платформы.
+        if limit > openers.LIMIT_HEAD and not has_action(actor, "chat.limit"):
+            raise ApiProblem(403, "forbidden")
+        channel.opener_limit = done["opener_limit"] = limit
+    low, high = openers.PAUSE_MINUTES
+    pause = [getattr(channel, name) if changes.get(name) is None else changes[name]
+             for name in ("opener_pause_from", "opener_pause_to")]  # fmt: skip
+    if pause != [channel.opener_pause_from, channel.opener_pause_to]:
+        if not low <= pause[0] <= pause[1] <= high:
+            raise ApiProblem(422, "bad_tempo")
+        channel.opener_pause_from, channel.opener_pause_to = pause
+        done["opener_pause"] = pause
+    hours = openers.parse_hours(channel, changes.get("hours_from"), changes.get("hours_to"))
+    if hours != (channel.hours_from, channel.hours_to):
+        channel.hours_from, channel.hours_to = hours
+        done["hours"] = [value.strftime("%H:%M") for value in hours]
+    if changes.get("send_days") is not None:
+        days = openers.parse_days(changes["send_days"])
+        if days != channel.send_days:
+            channel.send_days = done["send_days"] = days
+    return done
 
 
 def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Channel:
@@ -195,6 +234,7 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
         typing = changes.get("typing_on")
         if typing is not None and bool(typing) != channel.typing_on:
             channel.typing_on = done["typing_on"] = bool(typing)
+        done.update(_set_opener_rules(channel, changes, actor))
         if done:
             _check_rule(channel, members)
             channel.save()
@@ -402,6 +442,8 @@ def _store(channel: Channel, event: dict) -> str:
                 _link_client(dialog, channel, name)
             if name and not dialog.title:
                 dialog.title = name
+            # Сотрудник написал первым с телефона: сообщение входит в дневной лимит номера.
+            opener = from_me and openers.is_opener(dialog, sent_at)
             message = Message.objects.create(
                 dialog=dialog,
                 remote_id=remote_id,
@@ -411,6 +453,8 @@ def _store(channel: Channel, event: dict) -> str:
                 text=text,
                 status=Message.Status.SENT if from_me else Message.Status.RECEIVED,
                 sent_at=sent_at,
+                opener=opener,
+                due_at=sent_at if opener else None,
                 **media,
             )
             if dialog.last_at is None or sent_at >= dialog.last_at:
@@ -669,23 +713,48 @@ def typing_seconds(channel: Channel, text: str) -> float:
     return round(min(len(text) / channel.typing_cps, channel.typing_max), 1)
 
 
-def _queue(message: Message) -> Message:
-    """Ставит сообщение в очередь номера. Номер держит интервал между сообщениями."""
-    now = timezone.now()
-    with transaction.atomic():
-        channel = Channel.objects.select_for_update().get(pk=message.dialog.channel_id)
-        start = max(now, channel.next_send_at or now)
-        busy = typing_seconds(channel, message.text) + channel.gap_seconds
-        channel.next_send_at = start + timedelta(seconds=busy)
-        channel.save(update_fields=["next_send_at"])
+def _enter(channel: Channel, message: Message, now: datetime) -> datetime:
+    """Сообщение встаёт в очередь номера. Номер под блокировкой держит интервал."""
+    start = max(now, channel.next_send_at or now)
+    busy = typing_seconds(channel, message.text) + channel.gap_seconds
+    channel.next_send_at = start + timedelta(seconds=busy)
+    channel.save(update_fields=["next_send_at"])
     jobs.enqueue(
         SEND, {"message": message.pk}, lane=channel.code, key=_send_key(message.pk), run_at=start
     )
+    return start
+
+
+def _queue(message: Message) -> Message:
+    """Ставит сообщение в очередь номера. Сообщение первым проходит правила и ждёт своё время.
+
+    Отложенное сообщение ждёт вне очереди номера: ответы клиентам идут мимо него.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        channel = Channel.objects.select_for_update().get(pk=message.dialog.channel_id)
+        message.dialog.channel = channel
+        start = now
+        if message.opener:
+            # Пауза от соседних сообщений первым: случайная, в границах номера.
+            minutes = random.uniform(channel.opener_pause_from, channel.opener_pause_to)
+            pause = timedelta(minutes=minutes)
+            start = openers.check(message.dialog, message.text, now, pause, skip=message.pk)
+        if start > now:
+            jobs.enqueue(HOLD, {"message": message.pk}, key=_hold_key(message.pk), run_at=start)
+        else:
+            start = _enter(channel, message, now)
+        message.due_at = start
+        Message.objects.filter(pk=message.pk).update(due_at=start)
     return message
 
 
 def _send_key(message_id: int) -> str:
     return f"send:{message_id}"
+
+
+def _hold_key(message_id: int) -> str:
+    return f"hold:{message_id}"
 
 
 def _outgoing(user, dialog: Dialog, text: str, **fields) -> Message:
@@ -706,6 +775,13 @@ def _outgoing(user, dialog: Dialog, text: str, **fields) -> Message:
     return message
 
 
+def _post(user, dialog: Dialog, text: str, **fields) -> Message:
+    """Сообщение из системы встаёт в очередь. Отказ правил не оставляет сообщение в ленте."""
+    with transaction.atomic():
+        opener = openers.is_opener(dialog, timezone.now())
+        return _queue(_outgoing(user, dialog, text, opener=opener, **fields))
+
+
 def send(user, dialog_id: int, text: str, *, request=None) -> Message:
     """Ответ из системы: сообщение идёт в очередь номера. Номер в режиме «зеркало» только читает."""
     text = str(text or "").strip()
@@ -714,7 +790,7 @@ def send(user, dialog_id: int, text: str, *, request=None) -> Message:
     if len(text) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
     dialog = _open_for_reply(user, dialog_id)
-    message = _queue(_outgoing(user, dialog, text))
+    message = _post(user, dialog, text)
     # Журнал хранит факт отправки без текста: текст лежит в ленте диалога.
     record("chat.message_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk})  # fmt: skip
@@ -738,7 +814,11 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
     dialog = _open_for_reply(user, dialog_id)
     kind = mime.split("/")[0] if mime.split("/")[0] in ("image", "video", "audio") else "file"
     stored = _store_file(dialog.channel, data, mime, name)
-    message = _queue(_outgoing(user, dialog, caption, kind=kind, **stored))
+    try:
+        message = _post(user, dialog, caption, kind=kind, **stored)
+    except ApiProblem:
+        _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
+        raise
     # Журнал хранит вид и размер файла. Имя файла и подпись в журнал не идут.
     record("chat.file_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk, "kind": kind, "size": len(data)})  # fmt: skip
@@ -773,7 +853,7 @@ def cancel_message(user, message_id: int, *, request=None) -> None:
     gone, _ = Message.objects.filter(pk=message.pk, status__in=WAITING).delete()
     if not gone:
         raise ApiProblem(409, "message_not_waiting")
-    for job in jobs.alive_jobs([_send_key(message.pk)]):
+    for job in jobs.alive_jobs([_send_key(message.pk), _hold_key(message.pk)]):
         jobs.cancel(job.pk)
     _drop_file(message.media_path)
     record("chat.message_cancelled", actor=user, request=request, obj=message.dialog,
@@ -785,22 +865,18 @@ def retry_message(user, message_id: int, *, request=None) -> Message:
     message = _own_message(user, message_id, (Message.Status.FAILED, Message.Status.UNSURE))
     _open_for_reply(user, message.dialog_id)
     was = message.status
-    moved = Message.objects.filter(pk=message.pk, status=was).update(
-        status=Message.Status.QUEUED, fail_code="", sent_at=timezone.now()
-    )
-    if not moved:
-        raise ApiProblem(409, "message_not_waiting")
-    message.refresh_from_db()
-    _queue(message)
+    # Правила могут не пустить сообщение первым во второй раз: тогда оно остаётся как было.
+    with transaction.atomic():
+        moved = Message.objects.filter(pk=message.pk, status=was).update(
+            status=Message.Status.QUEUED, fail_code="", sent_at=timezone.now()
+        )
+        if not moved:
+            raise ApiProblem(409, "message_not_waiting")
+        message.refresh_from_db()
+        _queue(message)
     record("chat.message_retried", actor=user, request=request, obj=message.dialog,
            data={"message": message.pk, "status": was})  # fmt: skip
     return message
-
-
-def due_times(messages: list[Message]) -> dict[int, datetime]:
-    """Сообщение в очереди → время, не раньше которого оно уйдёт."""
-    keys = {_send_key(row.pk): row.pk for row in messages if row.status == Message.Status.QUEUED}
-    return {keys[job.key]: job.run_at for job in jobs.alive_jobs(list(keys))}
 
 
 def _fail_message(message_id, code: str, *, unsure: bool = False) -> None:
@@ -817,6 +893,33 @@ def _send_failed(payload: dict, code: str) -> None:
         pk=payload.get("message"), status=Message.Status.PENDING
     ).exists()
     _fail_message(payload.get("message"), code, unsure=pending)
+
+
+@jobs.handler(HOLD, attempts=3)
+def _hold_job(payload: dict) -> None:
+    """Время отложенного сообщения пришло: оно встаёт в очередь номера."""
+    message = (
+        Message.objects.select_related("dialog__channel")
+        .filter(pk=payload.get("message"), status=Message.Status.QUEUED)
+        .first()
+    )
+    if message is None:
+        return  # сообщение отменили
+    now = timezone.now()
+    with transaction.atomic():
+        channel = Channel.objects.select_for_update().get(pk=message.dialog.channel_id)
+        start = openers.into_hours(channel, now)
+        if start == now:
+            start = _enter(channel, message, now)
+            Message.objects.filter(pk=message.pk).update(due_at=start)
+            return
+        # Служба заданий стояла, часы отправки прошли: сообщение ждёт следующие часы.
+        code = openers.number_block(channel, start)
+        if not code:
+            Message.objects.filter(pk=message.pk).update(due_at=start)
+    if code:
+        return _fail_message(message.pk, code)
+    raise jobs.Later(start)
 
 
 @jobs.handler(SEND, attempts=3, failed=_send_failed)
@@ -837,7 +940,7 @@ def _send_job(payload: dict) -> None:
     if channel.mode != Channel.Mode.SEND:
         raise jobs.Failed("mirror_mode")
     if channel.state != Channel.State.WORKING:
-        if now - message.sent_at > OFFLINE_PATIENCE:
+        if now - (message.due_at or message.sent_at) > OFFLINE_PATIENCE:
             raise jobs.Failed("channel_offline")
         raise jobs.Later(now + timedelta(seconds=OFFLINE_PAUSE))
     # Очередь стояла (служба не работала): интервал от прошлого сообщения держим всё равно.

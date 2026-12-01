@@ -1,9 +1,10 @@
 """Маршруты раздела «Сообщения»: номера, диалоги, сообщения и вебхук шлюза."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.http import FileResponse, HttpResponse
+from django.utils import timezone
 from ninja import Field, File, Form, Query, Router, Schema
 from ninja.files import UploadedFile
 from ninja.security import HttpBearer
@@ -11,10 +12,11 @@ from ninja.security import HttpBearer
 from apps.accounts.permissions import has_action, require_action, require_section
 from config.errors import ApiProblem
 
-from . import gateway, service
+from . import gateway, openers, service
 from .models import Channel
 
 router = Router(tags=["chat"])
+HELD = timedelta(minutes=1)
 # Эти типы браузер показывает на странице. Остальные файлы он только скачивает.
 INLINE = {"image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm",
           "audio/mp4", "audio/mpeg", "audio/ogg", "audio/aac", "audio/wav"}  # fmt: skip
@@ -48,6 +50,15 @@ class ChannelOut(Schema):
     typing_on: bool
     typing_cps: int
     typing_max: int
+    # Сообщения первым: границы номера, счёт за сегодня и конец прогрева.
+    opener_limit: int
+    opener_pause_from: int
+    opener_pause_to: int
+    hours_from: str
+    hours_to: str
+    send_days: str
+    openers_today: int
+    warm_until: datetime | None
 
 
 class ChannelsOut(Schema):
@@ -73,6 +84,12 @@ class ChannelPatch(Schema):
     typing_on: bool | None = None
     typing_cps: int | None = None
     typing_max: int | None = None
+    opener_limit: int | None = None
+    opener_pause_from: int | None = None
+    opener_pause_to: int | None = None
+    hours_from: str | None = Field(None, max_length=8)
+    hours_to: str | None = Field(None, max_length=8)
+    send_days: str | None = Field(None, max_length=7)
 
 
 class DialogOut(Schema):
@@ -117,12 +134,25 @@ class MessageOut(Schema):
     # Сообщение из системы: причина ошибки и время, не раньше которого оно уйдёт из очереди.
     fail: str
     due_at: datetime | None
+    # Отложенное сообщение первым ждёт дольше минуты: лента называет время.
+    held: bool
+
+
+class ComposeOut(Schema):
+    """Подсказка для поля ввода: человек пишет первым? Тогда причина отказа, время и остаток."""
+
+    opener: bool
+    blocked: str
+    at: datetime | None
+    left: int
+    limit: int
 
 
 class FeedOut(Schema):
     dialog: DialogOut
     can_send: bool
     can_transcribe: bool
+    compose: ComposeOut
     items: list[MessageOut]
 
 
@@ -174,6 +204,14 @@ def _channel(channel: Channel) -> dict:
         "typing_on": channel.typing_on,
         "typing_cps": channel.typing_cps,
         "typing_max": channel.typing_max,
+        "opener_limit": channel.opener_limit,
+        "opener_pause_from": channel.opener_pause_from,
+        "opener_pause_to": channel.opener_pause_to,
+        "hours_from": channel.hours_from.strftime("%H:%M"),
+        "hours_to": channel.hours_to.strftime("%H:%M"),
+        "send_days": channel.send_days,
+        "openers_today": openers.count_on(channel, timezone.localdate()),
+        "warm_until": openers.warm_until(channel, timezone.now()),
     }
 
 
@@ -193,7 +231,8 @@ def _dialog(dialog) -> dict:
     }
 
 
-def _message(message, busy=(), due=None) -> dict:
+def _message(message, busy=()) -> dict:
+    due = message.due_at if message.status == "queued" else None
     media = None
     if message.media_path:
         media = {
@@ -216,12 +255,9 @@ def _message(message, busy=(), due=None) -> dict:
         "transcript": message.transcript,
         "transcribing": message.pk in busy,
         "fail": message.fail_code,
-        "due_at": (due or {}).get(message.pk),
+        "due_at": due,
+        "held": due is not None and due > timezone.now() + HELD,
     }
-
-
-def _queued(message) -> dict:
-    return _message(message, due=service.due_times([message]))
 
 
 @router.get("/channels", response=ChannelsOut)
@@ -305,12 +341,13 @@ def dialogs(request, filters: Query[DialogFilter]):
 @require_action("chat.work")
 def feed(request, dialog_id: int, before: int | None = None):
     dialog, rows = service.messages(request.user, dialog_id, before=before)
-    busy, due = service.transcribing(rows), service.due_times(rows)
+    busy = service.transcribing(rows)
     return {
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
         "can_transcribe": service.transcribe.is_on(),
-        "items": [_message(row, busy, due) for row in rows],
+        "compose": openers.state(dialog, timezone.now()),
+        "items": [_message(row, busy) for row in rows],
     }
 
 
@@ -333,7 +370,7 @@ def personal(request, dialog_id: int, body: PersonalIn):
 @require_action("chat.work")
 def send(request, dialog_id: int, body: TextIn):
     """Сообщение идёт в очередь номера. Ответ: сообщение в состоянии «в очереди»."""
-    return _queued(service.send(request.user, dialog_id, body.text, request=request))
+    return _message(service.send(request.user, dialog_id, body.text, request=request))
 
 
 @router.post("/dialogs/{dialog_id}/send-file", response=MessageOut)
@@ -344,7 +381,7 @@ def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[s
     data = file.read(service.MAX_UPLOAD + 1)
     sent = service.send_file(request.user, dialog_id, name=file.name or "", data=data,
                              caption=caption, request=request)  # fmt: skip
-    return _queued(sent)
+    return _message(sent)
 
 
 @router.post("/messages/{message_id}/cancel", response=DoneOut)
@@ -361,7 +398,7 @@ def cancel_message(request, message_id: int):
 @require_action("chat.work")
 def retry_message(request, message_id: int):
     """Ставит в очередь снова сообщение с ошибкой или без подтверждения."""
-    return _queued(service.retry_message(request.user, message_id, request=request))
+    return _message(service.retry_message(request.user, message_id, request=request))
 
 
 @router.post("/messages/{message_id}/transcribe", response=MessageOut)

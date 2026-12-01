@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Pencil, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
-import { formatPhone } from "../format";
+import { clockOptions, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
@@ -77,6 +77,7 @@ function NumberForm(props: {
   channel: ChatChannel | null;
   data: ChatChannels;
   canMode: boolean;
+  canLimit: boolean;
   onClose: (saved: boolean) => void;
 }) {
   const { channel, data } = props;
@@ -91,6 +92,12 @@ function NumberForm(props: {
   const [typing, setTyping] = useState(channel?.typing_on ?? true);
   const [speed, setSpeed] = useState(String(channel?.typing_cps ?? 5));
   const [typingMax, setTypingMax] = useState(String(channel?.typing_max ?? 25));
+  const [limit, setLimit] = useState(String(channel?.opener_limit ?? 20));
+  const [pauseFrom, setPauseFrom] = useState(String(channel?.opener_pause_from ?? 2));
+  const [pauseTo, setPauseTo] = useState(String(channel?.opener_pause_to ?? 5));
+  const [hoursFrom, setHoursFrom] = useState(channel?.hours_from ?? "10:00");
+  const [hoursTo, setHoursTo] = useState(channel?.hours_to ?? "18:00");
+  const [days, setDays] = useState(channel?.send_days ?? "12345");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -109,6 +116,12 @@ function NumberForm(props: {
       body.typing_on = typing;
       body.typing_cps = Number(speed) || 0;
       body.typing_max = Number(typingMax) || 0;
+      body.opener_limit = Number(limit) || 0;
+      body.opener_pause_from = Number(pauseFrom) || 0;
+      body.opener_pause_to = Number(pauseTo) || 0;
+      body.hours_from = hoursFrom;
+      body.hours_to = hoursTo;
+      body.send_days = days;
     }
     try {
       await postJson(channel ? `${API}/${channel.id}` : API, body);
@@ -122,6 +135,13 @@ function NumberForm(props: {
   function toggle(id: number) {
     setMembers((rows) => (rows.includes(id) ? rows.filter((item) => item !== id) : [...rows, id]));
   }
+
+  function toggleDay(day: string) {
+    setDays((value) => (value.includes(day) ? value.replace(day, "") : value + day));
+  }
+
+  // Лимит выше 20 ставит владелец платформы. Лимит номера уже выше 20 — поле его показывает.
+  const limitTop = props.canLimit ? 30 : Math.max(20, channel?.opener_limit ?? 20);
 
   return (
     <Modal
@@ -233,6 +253,78 @@ function NumberForm(props: {
             )}
           </fieldset>
         )}
+        {channel && (
+          <fieldset className="checks">
+            <legend>{t.chat.openers}</legend>
+            <p className="form-hint">{t.chat.openersHint}</p>
+            <label className="field">
+              {t.chat.openerLimit}
+              <input
+                type="number"
+                min={1}
+                max={limitTop}
+                value={limit}
+                onChange={(event) => setLimit(event.target.value)}
+              />
+              <small className="form-hint">{t.chat.openerLimitHint(limitTop)}</small>
+            </label>
+            <div className="pair">
+              <label className="field">
+                {t.chat.pauseFrom}
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={pauseFrom}
+                  onChange={(event) => setPauseFrom(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                {t.chat.pauseTo}
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={pauseTo}
+                  onChange={(event) => setPauseTo(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="pair">
+              <label className="field">
+                {t.chat.hoursFrom}
+                <select value={hoursFrom} onChange={(event) => setHoursFrom(event.target.value)}>
+                  {clockOptions(hoursFrom).map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                {t.chat.hoursTo}
+                <select value={hoursTo} onChange={(event) => setHoursTo(event.target.value)}>
+                  {clockOptions(hoursTo).map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <fieldset className="checks">
+              <legend>{t.chat.sendDays}</legend>
+              <div className="week">
+                {t.chat.weekDays.map((name, index) => (
+                  <label key={name}>
+                    <input
+                      type="checkbox"
+                      checked={days.includes(String(index + 1))}
+                      onChange={() => toggleDay(String(index + 1))}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </fieldset>
+        )}
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>
@@ -323,6 +415,11 @@ export default function Numbers(props: {
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
+              <p className="muted num">
+                {channel.warm_until
+                  ? t.chat.warmUntil(formatMoment(channel.warm_until))
+                  : t.chat.openersToday(channel.openers_today, channel.opener_limit)}
+              </p>
               {canManage && (
                 <div className="actions">
                   {channel.state !== "working" && (
@@ -376,6 +473,7 @@ export default function Numbers(props: {
           channel={editing === "new" ? null : editing}
           data={data}
           canMode={props.me.actions.includes("chat.mode")}
+          canLimit={props.me.actions.includes("chat.limit")}
           onClose={(saved) => {
             setEditing(null);
             if (saved) onChange();
