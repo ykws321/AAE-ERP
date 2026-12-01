@@ -105,6 +105,7 @@ from apps.pricelists.api import router as prices_router  # noqa: E402
 from apps.reports.api import router as reports_router  # noqa: E402
 from apps.samples.api import router as samples_router  # noqa: E402
 from apps.stock.api import router as stock_router  # noqa: E402
+from apps.today.api import router as today_router  # noqa: E402
 from apps.vault.api import router as console_router  # noqa: E402
 
 api.add_router("/account", account_router)
@@ -113,6 +114,7 @@ api.add_router("/audit", audit_router)
 api.add_router("/stock", stock_router)
 api.add_router("/samples", samples_router)
 api.add_router("/claims", claims_router)
+api.add_router("/today", today_router)
 api.add_router("/reports", reports_router)
 api.add_router("/campaigns", campaigns_router)
 api.add_router("/clients", clients_router)

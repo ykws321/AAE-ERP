@@ -372,3 +372,15 @@ def test_merge_stops_when_both_cards_have_an_open_deal(client, staff):
     assert (answer.status_code, answer.json()) == (409, {"error": "merge_conflict"})
     assert Client.objects.count() == 2 and not MergeRecord.objects.exists()
     assert sorted(Deal.objects.values_list("client_id", flat=True)) == [first.id, second.id]
+
+
+def test_day_task_names_its_funnel(client, staff, at_noon):
+    # Подпись задачи этапа зависит от воронки: «Ждём заказ» есть только у воронки возврата.
+    shop = Client.objects.create(name="Магазин Арай", name_key="магазин арай")
+    deal = Deal.objects.create(client=shop, funnel="return", stage="waiting",
+                               owner=staff["manager"], stage_at=timezone.now())  # fmt: skip
+    Task.objects.create(deal=deal, assignee=staff["manager"], kind="waiting",
+                        due_at=timezone.now() + timedelta(hours=1))  # fmt: skip
+    login(client, staff["manager"])
+    day = client.get(f"{DEALS}/my-day").json()
+    assert [(row["funnel"], row["kind"]) for row in day["today"]] == [("return", "waiting")]

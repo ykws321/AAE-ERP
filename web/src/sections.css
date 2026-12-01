@@ -4488,3 +4488,55 @@ p.stock-note {
 .login .code-gate > .link {
   justify-self: center;
 }
+
+/* Экран дня по роли (S46): плитка открывает раздел, где сотрудник делает работу.
+   Просрочка и ожидание дольше нормы — цвет ошибки. */
+.stat-tiles.day-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+/* Подпись сверху, число и пометка снизу: числа плиток 1 ряда стоят на 1 линии. */
+button.day-tile {
+  grid-template-rows: 1fr auto auto;
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+button.day-tile:hover {
+  border-color: var(--accent);
+}
+.day-tile span {
+  align-self: start;
+}
+.day-tile small {
+  min-height: 1.4em;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+/* Нагрузка на телефоне: имя переносится, 3 числа видны без прокрутки. */
+.day-load th,
+.day-load td {
+  padding: 8px 6px;
+}
+.day-load td:first-child {
+  white-space: normal;
+}
+.day-tile small.late,
+.late-line,
+.report-table td.late {
+  color: var(--danger);
+}
+.late-line,
+.day-line {
+  margin: 0;
+  font-size: var(--t-s);
+}
+.day-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+}

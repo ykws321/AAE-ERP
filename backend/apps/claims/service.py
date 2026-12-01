@@ -243,6 +243,14 @@ def due_at(start: datetime) -> datetime:
     return moment
 
 
+def waiting_decision() -> dict:
+    """Претензии, которые ждут решения РОП, и сколько из них вышли за срок 3 рабочих дня."""
+    rows = Claim.objects.filter(deal__result="open", deal__stage="decision")
+    now = timezone.now()
+    created = list(rows.values_list("created_at", flat=True))
+    return {"count": len(created), "late": sum(1 for moment in created if due_at(moment) < now)}
+
+
 def _view(rows, view: str):
     if view == "closed":
         return rows.exclude(deal__result="open")

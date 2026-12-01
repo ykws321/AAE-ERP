@@ -525,6 +525,11 @@ def _actions(user, campaign: Campaign) -> list[str]:
     return can
 
 
+def waiting_approval() -> int:
+    """Кампании, которые ждут утверждения РОП: для экрана дня."""
+    return Campaign.objects.filter(status=Campaign.Status.APPROVAL).count()
+
+
 def listing(user, status: str = "") -> dict:
     rows = _rows()
     counts = {name: 0 for name in Campaign.Status.values}

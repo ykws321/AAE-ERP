@@ -43,6 +43,8 @@ class TaskOut(Schema):
     id: int
     deal_id: int
     client: str
+    # Воронка сделки: подпись задачи этапа зависит от воронки (S46).
+    funnel: str
     kind: str
     title: str
     due_at: datetime
@@ -206,6 +208,7 @@ def _task(task: Task) -> dict:
         "id": task.id,
         "deal_id": task.deal_id,
         "client": task.deal.client.name,
+        "funnel": task.deal.funnel,
         "kind": task.kind,
         "title": task.title,
         "due_at": task.due_at,

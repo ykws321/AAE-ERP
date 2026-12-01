@@ -19,6 +19,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.library import service as library
 from apps.vault import service as vault
+from config import clock
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -341,7 +342,7 @@ def answer_job(payload: dict) -> None:
     )
     if later:  # рабочее время: агент даёт менеджеру ответить первым
         launches = [launch for launch in launches if launch.function != Launch.Function.AUTO]
-    day_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start = clock.day_start(now)
     ready = []
     writer = None  # клиенту пишет 1 запуск: старший из черновиков и «сам»
     for launch in launches:

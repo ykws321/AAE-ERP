@@ -1,0 +1,223 @@
+"""Экран дня по роли (S46): блоки менеджера, руководителя группы и РОП, права."""
+
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from django.utils import timezone
+
+from apps.accounts.models import Role
+from apps.agent.models import Draft, Run
+from apps.campaigns.models import Campaign
+from apps.catalog.models import Product
+from apps.channels.models import Dialog, Message
+from apps.claims import service as claims
+from apps.claims.models import Claim
+from apps.clients.models import Client
+from apps.deals.models import Deal, Task
+from apps.orders import service as orders
+from apps.orders.models import Line
+
+from .conftest import do_login
+from .test_channels import make_channel
+
+TODAY = "/api/v1/today"
+
+
+@pytest.fixture(autouse=True)
+def media(settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path / "media"
+
+
+@pytest.fixture
+def staff(make_user):
+    return {
+        "m1": make_user(email="m1@example.kz", role=Role.MANAGER, first_name="Тимур"),
+        "m2": make_user(email="m2@example.kz", role=Role.MANAGER, first_name="Алия"),
+        "lead": make_user(email="lead@example.kz", role=Role.TEAM_LEAD, first_name="Ерлан"),
+        "head": make_user(email="head@example.kz", role=Role.SALES_HEAD),
+        "boss": make_user(email="boss@example.kz", role=Role.PLATFORM_OWNER),
+        "director": make_user(email="dir@example.kz", role=Role.DIRECTOR),
+        "acc": make_user(email="acc@example.kz", role=Role.ACCOUNTANT),
+        "store": make_user(email="store@example.kz", role=Role.STOREKEEPER),
+    }
+
+
+def login(client, user):
+    client.logout()
+    do_login(client, email=user.email)
+
+
+def dialog(channel, chat, *, name="", personal=False):
+    client = Client.objects.create(name=name, name_key=name.lower()) if name else None
+    return Dialog.objects.create(channel=channel, chat_id=chat, phone=chat, client=client,
+                                 is_personal=personal)  # fmt: skip
+
+
+def say(item, direction, minutes_ago, *, kind=Message.Kind.TEXT, **extra):
+    origin = Message.Origin.CLIENT if direction == Message.Direction.IN else Message.Origin.PHONE
+    return Message.objects.create(
+        dialog=item, remote_id=f"{item.pk}-{direction}-{minutes_ago}-{kind}", direction=direction,
+        origin=origin, kind=kind, text="Здравствуйте",
+        sent_at=timezone.now() - timedelta(minutes=minutes_ago), **extra,
+    )  # fmt: skip
+
+
+IN, OUT = Message.Direction.IN, Message.Direction.OUT
+
+
+def test_manager_sees_dialogs_that_wait_for_answer_and_drafts(client, staff):
+    channel = make_channel(staff, owner="m1")
+    late = dialog(channel, "77010000001", name="Пекарня Колос")
+    say(late, OUT, 300)
+    say(late, IN, 180)
+    fresh = dialog(channel, "77010000002", name="Кафе Лютик")
+    say(fresh, IN, 10)
+    # Ответ, который не ушёл, не закрывает ожидание.
+    say(fresh, OUT, 5, status=Message.Status.FAILED)
+    answered = dialog(channel, "77010000003", name="Магазин Арай")
+    say(answered, IN, 400)
+    say(answered, OUT, 390)
+    # Звонок клиента после ответа не открывает ожидание: у звонка свой итог.
+    say(answered, IN, 380, kind=Message.Kind.CALL, call_state="missed")
+    personal = dialog(channel, "77010000004", personal=True)
+    say(personal, IN, 500)
+    # История чатов до входа номера: клиент писал давно, это не ожидание ответа.
+    say(dialog(channel, "77010000005", name="Кафе Нан"), IN, 90000, history=True)
+    Draft.objects.create(dialog=fresh, message=fresh.messages.first(), status="ready", text="Да")
+    Draft.objects.create(dialog=late, message=late.messages.last(), status="used", text="Да")
+
+    login(client, staff["m1"])
+    answer = client.get(TODAY)
+    assert answer.status_code == 200, answer.content
+    day = answer.json()
+    assert (day["dialogs"]["count"], day["dialogs"]["late"], day["drafts"]) == (2, 1, 1)
+    assert day["dialogs"]["norm_minutes"] == 120
+    rows = [(row["dialog_id"], row["name"], row["late"]) for row in day["dialogs"]["items"]]
+    assert rows == [(late.pk, "Пекарня Колос", True), (fresh.pk, "Кафе Лютик", False)]
+    # Блоки руководителя менеджер не получает.
+    assert (day["load"], day["approvals"], day["agent"], day["missing"]) == (None,) * 4
+
+    # Чужой номер менеджер не видит: его диалоги и черновики не в счёт.
+    login(client, staff["m2"])
+    other = client.get(TODAY).json()
+    assert (other["dialogs"]["count"], other["dialogs"]["items"], other["drafts"]) == (0, [], 0)
+
+
+def test_list_of_dialogs_is_cut_to_five_oldest(client, staff):
+    channel = make_channel(staff, owner="m1")
+    for number in range(7):
+        say(dialog(channel, f"7701000010{number}", name=f"Клиент {number}"), IN, 20 + number)
+    login(client, staff["m1"])
+    day = client.get(TODAY).json()["dialogs"]
+    assert (day["count"], day["late"]) == (7, 0)
+    assert [row["name"] for row in day["items"]] == [f"Клиент {n}" for n in (6, 5, 4, 3, 2)]
+
+
+def deal_with_tasks(owner, name, *dues):
+    item = Client.objects.create(name=name, name_key=name.lower())
+    deal = Deal.objects.create(client=item, funnel="new_client", stage="new", owner=owner,
+                               stage_at=timezone.now())  # fmt: skip
+    for due in dues:
+        Task.objects.create(deal=deal, assignee=owner, title="Позвонить", due_at=due)
+    return deal
+
+
+def test_team_lead_sees_load_of_managers(client, staff, at_noon):
+    now = timezone.now()
+    deal_with_tasks(
+        staff["m1"], "Пекарня Колос", now - timedelta(hours=2), now + timedelta(hours=1)
+    )
+    deal_with_tasks(staff["m1"], "Кафе Лютик", now + timedelta(days=2))
+    done = deal_with_tasks(staff["m2"], "Магазин Арай", now - timedelta(hours=1))
+    done.tasks.update(state=Task.State.DONE)
+    closed = deal_with_tasks(staff["m2"], "Пекарня Нан", now - timedelta(hours=1))
+    Deal.objects.filter(pk=closed.pk).update(result=Deal.Result.LOST)
+
+    login(client, staff["lead"])
+    day = client.get(TODAY).json()
+    load = {row["name"]: (row["open"], row["overdue"], row["today"]) for row in day["load"]}
+    # Закрытая сделка и сделанная задача не в счёт. Руководитель группы — тоже в списке.
+    assert load == {"Тимур": (2, 1, 1), "Алия": (1, 0, 0), "Ерлан": (0, 0, 0)}
+    # Согласования, агент и закуп — блоки РОП. У руководителя группы их нет.
+    assert (day["approvals"], day["agent"], day["missing"]) == (None, None, None)
+
+
+@pytest.fixture
+def goods(staff):
+    cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    shop = Client.objects.create(name="Магазин Лютик", name_key="магазин лютик")
+    made = {}
+    for code, name in (("Г-1", "Глазурь белая"), ("Д-1", "Дрожжи"), ("М-1", "Мука")):
+        made[code] = Product.objects.create(
+            onec_ref=f"ref-{code}", code=code, name=name, name_key=name.lower(),
+            synced_at=timezone.now(),
+        )  # fmt: skip
+    return {"cafe": cafe, "shop": shop, **made}
+
+
+def missing(order, product, days_ago, position):
+    Line.objects.create(order=order, position=position, product=product, name=product.name,
+                        quantity=Decimal(1), missing=True,
+                        missing_at=timezone.now() - timedelta(days=days_ago))  # fmt: skip
+
+
+def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods):
+    channel = make_channel(staff, owner="m1")
+    for status in ("approval", "approval", "draft"):
+        Campaign.objects.create(name="Глазурь", segment="all", channel=channel, text="Текст",
+                                status=status)  # fmt: skip
+    # Претензии на решении РОП: 1 в сроке, 2 вышли за 3 рабочих дня. Проверка — не в счёт.
+    for name, days, stage in (
+        ("Кафе Арай", 0, "decision"),
+        ("Кафе Нан", 10, "decision"),
+        ("Кафе Береке", 12, "decision"),
+        ("Кафе Самал", 12, "check"),
+    ):
+        buyer = Client.objects.create(name=name, name_key=name.lower())
+        claim = claims.create(staff["m1"], {"client_id": buyer.pk, "problem": "Комки",
+                                            "product_id": goods["Г-1"].pk})  # fmt: skip
+        Deal.objects.filter(pk=claim.deal_id).update(stage=stage)
+        Claim.objects.filter(pk=claim.pk).update(created_at=timezone.now() - timedelta(days=days))
+    # Агент сегодня: 2 ответа, 1 передача, 1 остановка контролёра, 1 черновик.
+    # Вчерашний ответ и ответы запуска «обучение» не в счёт.
+    talk = dialog(channel, "77010000001", name="Пекарня Жарык")
+    asked = say(talk, IN, 30)
+    for function, status in (("auto", "sent"), ("auto", "sent"), ("auto", "handoff"),
+                             ("auto", "blocked"), ("draft", "draft"), ("learn", "shadow"),
+                             ("learn", "blocked")):  # fmt: skip
+        Run.objects.create(skill="first_reply", function=function, status=status, dialog=talk,
+                           message=asked)  # fmt: skip
+    old = Run.objects.create(skill="first_reply", function="auto", status="sent", dialog=talk,
+                             message=asked)  # fmt: skip
+    Run.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=1, hours=1))
+    # Закуп: глазурь не нашли у 2 клиентов, дрожжи — 3 раза у 1, мука — 40 дней назад.
+    # Число клиентов важнее числа строк: глазурь выше дрожжей.
+    first, _ = orders.create(staff["m1"], goods["cafe"].pk)
+    second, _ = orders.create(staff["m1"], goods["shop"].pk)
+    missing(first, goods["Г-1"], 1, 1)
+    missing(second, goods["Г-1"], 2, 1)
+    missing(first, goods["Д-1"], 3, 2)
+    missing(first, goods["Д-1"], 4, 3)
+    missing(first, goods["Д-1"], 5, 4)
+    missing(second, goods["М-1"], 40, 2)
+
+    login(client, staff["head"])
+    day = client.get(TODAY).json()
+    assert day["approvals"] == {"campaigns": 2, "claims": {"count": 3, "late": 2}}
+    assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1}
+    top = [(row["name"], row["clients"], row["lines"]) for row in day["missing"]]
+    assert top == [("Глазурь белая", 2, 2), ("Дрожжи", 1, 3)]
+    assert day["missing_days"] == 30
+    assert day["load"] is not None and day["dialogs"] is not None
+
+
+def test_day_needs_section_my_day(client, staff):
+    for name in ("acc", "store", "director"):
+        login(client, staff[name])
+        answer = client.get(TODAY)
+        assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"}), name
+    login(client, staff["boss"])
+    assert client.get(TODAY).status_code == 200
+    client.logout()
+    assert client.get(TODAY).status_code == 401

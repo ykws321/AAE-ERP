@@ -134,6 +134,7 @@ export type TaskItem = {
   id: number;
   deal_id: number;
   client: string;
+  funnel: string;
   kind: string;
   title: string;
   due_at: string;
@@ -208,6 +209,22 @@ export type Day = {
   open: number;
   due: RhythmRow[];
   risk: RhythmRow[];
+};
+
+// Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
+export type RoleDay = {
+  dialogs: {
+    count: number;
+    late: number;
+    norm_minutes: number;
+    items: { dialog_id: number; name: string; since: string; late: boolean }[];
+  } | null;
+  drafts: number | null;
+  load: { user_id: number; name: string; open: number; overdue: number; today: number }[] | null;
+  approvals: { campaigns: number | null; claims: { count: number; late: number } | null } | null;
+  agent: { sent: number; handoffs: number; drafts: number } | null;
+  missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
+  missing_days: number | null;
 };
 
 export type FunnelSettings = {

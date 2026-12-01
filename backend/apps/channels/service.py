@@ -13,7 +13,7 @@ import segno
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models import Exists, F, Max, OuterRef, Q
+from django.db.models import Exists, F, Max, OuterRef, Q, Subquery
 from django.dispatch import Signal
 from django.utils import timezone
 
@@ -839,6 +839,48 @@ def dialogs(user, *, channel_id: int | None = None, query: str = "", offset: int
     total = rows.count()
     page = rows.order_by(F("last_at").desc(nulls_last=True), "-id")[offset : offset + PAGE]
     return list(page), total
+
+
+# Клиент ждёт ответа 2 часа: напоминание менеджеру (вкладка «Процессы и воронки», «Автоматика»).
+ANSWER_NORM_MINUTES = 120
+
+
+def unanswered(user, *, limit: int = 5) -> dict:
+    """Диалоги, где последнее сообщение — от клиента: он ждёт ответа. Личные диалоги не в счёт.
+
+    Звонок, история чатов до входа номера и ответ, который не ушёл, не меняют ожидание.
+    late — сколько из них ждут дольше нормы. items — самые старые, для экрана дня.
+    """
+    last = (
+        Message.objects.filter(dialog=OuterRef("pk"), history=False)
+        .exclude(kind=Message.Kind.CALL)
+        .exclude(direction=Message.Direction.OUT, status=Message.Status.FAILED)
+        .order_by("-sent_at", "-id")
+    )
+    rows = (
+        Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False)
+        .annotate(
+            last_direction=Subquery(last.values("direction")[:1]),
+            last_sent=Subquery(last.values("sent_at")[:1]),
+        )
+        .filter(last_direction=Message.Direction.IN)
+        .select_related("client")
+    )
+    edge = timezone.now() - timedelta(minutes=ANSWER_NORM_MINUTES)
+    return {
+        "count": rows.count(),
+        "late": rows.filter(last_sent__lt=edge).count(),
+        "norm_minutes": ANSWER_NORM_MINUTES,
+        "items": [
+            {
+                "dialog_id": row.pk,
+                "name": row.client.name if row.client else row.title or row.phone,
+                "since": row.last_sent,
+                "late": row.last_sent < edge,
+            }  # fmt: skip
+            for row in rows.order_by("last_sent", "id")[:limit]
+        ],
+    }
 
 
 def waiting_dialogs(user) -> int:
