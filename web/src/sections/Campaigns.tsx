@@ -2,12 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Pencil, Plus, Send, Square } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { campaignMetric, METRICS, segmentText, STATUSES, VARIANT_METRICS } from "../campaigns";
+import {
+  campaignMetric,
+  fillText,
+  METRICS,
+  sampleValues,
+  segmentText,
+  STATUSES,
+  VARIANT_METRICS,
+} from "../campaigns";
 import { formatStamp } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type {
+  AutoMessage,
+  AutoMessageList,
   Campaign,
   CampaignList,
   CampaignPreview,
@@ -61,7 +71,7 @@ function MessagePreview({
       <figcaption>{label}</figcaption>
       <div className="msg out">
         <p>{text}</p>
-        <p className="campaign-stop">{stopLine}</p>
+        {stopLine && <p className="campaign-stop">{stopLine}</p>}
       </div>
     </figure>
   );
@@ -490,6 +500,162 @@ function CampaignWindow(props: {
   );
 }
 
+function AutoEditor(props: {
+  row: AutoMessage;
+  setup: CampaignSetup;
+  onClose: (list: AutoMessageList | null) => void;
+}) {
+  const { row } = props;
+  const [enabled, setEnabled] = useState(row.enabled);
+  const [text, setText] = useState(row.text);
+  const [channel, setChannel] = useState<number | null>(row.channel_id);
+  // Пример данных заказа считается 1 раз при открытии окна.
+  const [sample] = useState(() => sampleValues(new Date()));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const body = { enabled, text, channel_id: channel };
+      props.onClose(await postJson<AutoMessageList>(`${API}/auto/${row.kind}`, body));
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={c.autoKinds[row.kind] ?? row.kind}
+      wide
+      sticky
+      onClose={() => props.onClose(null)}
+    >
+      <form className="form campaign-form" onSubmit={save}>
+        <p className="muted">{c.autoWhen[row.kind]}</p>
+        <span className="switch" role="group" aria-label={c.autoKinds[row.kind]}>
+          <button type="button" aria-pressed={enabled} onClick={() => setEnabled(true)}>
+            {c.autoOn}
+          </button>
+          <button type="button" aria-pressed={!enabled} onClick={() => setEnabled(false)}>
+            {c.autoOff}
+          </button>
+        </span>
+        {enabled && !row.enabled && <p className="form-hint">{c.autoOnHint}</p>}
+        <label className="field">
+          {c.channel}
+          <select
+            value={channel ?? ""}
+            onChange={(event) => setChannel(event.target.value ? Number(event.target.value) : null)}
+          >
+            <option value="">{c.autoChannelAny}</option>
+            {props.setup.channels.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          {c.text}
+          <textarea
+            rows={4}
+            required
+            maxLength={1000}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <span className="form-hint">
+            {c.autoFields(row.fields.map((name) => `{${name}}`).join(", "))}
+          </span>
+        </label>
+        {text.trim() && (
+          <MessagePreview text={fillText(text.trim(), sample)} stopLine="" label={c.autoSample} />
+        )}
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : t.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Представление «Автосообщения»: 7 событий заказа, каждое включает маркетолог или РОП.
+function AutoMessages({ setup }: { setup: CampaignSetup }) {
+  const [data, setData] = useState<AutoMessageList | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<AutoMessage | null>(null);
+  const [turn, setTurn] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getJson<AutoMessageList>(`${API}/auto`)
+      .then((answer) => {
+        if (!active) return;
+        setData(answer);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  return (
+    <>
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && (
+        <div className="order-attention">
+          {data.items.map((row) => (
+            <button
+              key={row.kind}
+              className="deal-card campaign-card"
+              type="button"
+              disabled={!data.can_work}
+              onClick={() => setOpen(row)}
+            >
+              <span className="order-card-top">
+                <b>{c.autoKinds[row.kind] ?? row.kind}</b>
+                <span className={row.enabled ? "badge campaign-running" : "badge"}>
+                  {row.enabled ? c.autoOn : c.autoOff}
+                </span>
+              </span>
+              <small>{c.autoWhen[row.kind]}</small>
+              <span className="campaign-auto-text">{row.text}</span>
+              <small className="num">
+                {[
+                  c.autoStats(row.sent, row.skipped, data.days),
+                  row.ads ? c.autoAds : "",
+                  row.channel,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <AutoEditor
+          row={open}
+          setup={setup}
+          onClose={(list) => {
+            setOpen(null);
+            if (list) setData(list);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 // Раздел «Кампании»: этапы кампаний — представления, окно кампании, редактор черновика.
 export default function Campaigns() {
   const [setup, setSetup] = useState<CampaignSetup | null>(null);
@@ -517,20 +683,25 @@ export default function Campaigns() {
   }, []);
 
   useViews(
-    STATUSES.map((key) => ({
-      key,
-      label: c.views[key],
-      count: data ? (data.counts[key] ?? 0) : null,
-      alarm: key === "approval" && Boolean(setup?.can_approve),
-    })),
+    [
+      ...STATUSES.map((key) => ({
+        key,
+        label: c.views[key],
+        count: data ? (data.counts[key] ?? 0) : null,
+        alarm: key === "approval" && Boolean(setup?.can_approve),
+      })),
+      { key: "auto", label: c.autoView },
+    ],
     view,
     setView,
   );
+  const auto = view === "auto";
 
   const load = useCallback(() => getJson<CampaignList>(API, { status: view }), [view]);
 
   // Ответ старого запроса не перекрывает новый.
   useEffect(() => {
+    if (view === "auto") return;
     const mine = ++ask.current;
     load()
       .then((page) => {
@@ -539,14 +710,14 @@ export default function Campaigns() {
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [load, turn]);
+  }, [load, turn, view]);
 
   const noChannels = setup !== null && setup.channels.length === 0;
   return (
     <>
       <div className="section-head">
         <h1>{t.menu.campaigns}</h1>
-        {setup?.can_work && !noChannels && (
+        {setup?.can_work && !noChannels && !auto && (
           <button
             className="primary compact with-icon"
             type="button"
@@ -557,13 +728,14 @@ export default function Campaigns() {
           </button>
         )}
       </div>
-      <p className="muted hint-line">{c.hints[view]}</p>
+      <p className="muted hint-line">{auto ? c.autoHint : c.hints[view]}</p>
       {noChannels && setup?.can_work && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
-      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
-      {data && data.items.length === 0 && <Empty title={c.empty[view]} />}
-      {data && data.items.length > 0 && (
+      {auto && setup && <AutoMessages setup={setup} />}
+      {!auto && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!auto && !data && !error && <p className="muted">{t.loading}</p>}
+      {!auto && data && data.items.length === 0 && <Empty title={c.empty[view]} />}
+      {!auto && data && data.items.length > 0 && (
         <div className="order-attention">
           {data.items.map((row) => (
             <CampaignCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />

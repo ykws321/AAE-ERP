@@ -4235,6 +4235,22 @@ p.stock-note {
 .campaign-card .order-card-top .badge {
   flex: none;
 }
+/* Текст автосообщения в карточке: 2 строки, остальное — в окне правки. */
+.campaign-auto-text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--t-s);
+  color: var(--ink);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.campaign-form .switch {
+  justify-self: start;
+}
+.campaign-card:disabled {
+  cursor: default;
+}
 .campaign-progress {
   display: block;
   height: 4px;

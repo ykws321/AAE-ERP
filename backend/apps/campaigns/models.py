@@ -66,3 +66,50 @@ class Recipient(models.Model):
 
     def __str__(self):
         return f"{self.campaign_id}:{self.client_id}"
+
+
+class AutoMessage(models.Model):
+    """Автосообщение: событие заказа отправляет клиенту текст (виды кампаний 1–3 и 11)."""
+
+    kind = models.CharField("событие", max_length=20, unique=True)
+    enabled = models.BooleanField(default=False)
+    text = models.TextField("текст")
+    # Пусто: номер, где клиент писал последним.
+    channel = models.ForeignKey(
+        "channels.Channel", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Включение: заказы до этого момента сообщение не получают.
+    enabled_at = models.DateTimeField(null=True, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.kind
+
+
+class AutoSent(models.Model):
+    """1 автосообщение на 1 заказ и 1 событие: повторный обход не пишет клиенту второй раз."""
+
+    class State(models.TextChoices):
+        SENT = "sent", "отправлено"
+        SKIPPED = "skipped", "пропущено"
+
+    kind = models.CharField(max_length=20)
+    order = models.ForeignKey("orders.Order", on_delete=models.CASCADE, related_name="+")
+    client = models.ForeignKey("clients.Client", on_delete=models.CASCADE, related_name="+")
+    dialog_id = models.BigIntegerField(null=True, blank=True)
+    message_id = models.BigIntegerField(null=True, blank=True)
+    state = models.CharField(max_length=10, choices=State.choices)
+    reason = models.CharField(max_length=30, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "order"], name="campaigns_autosent_uniq")
+        ]
+        indexes = [models.Index(fields=["kind", "created_at"])]
+
+    def __str__(self):
+        return f"{self.kind}:{self.order_id}"

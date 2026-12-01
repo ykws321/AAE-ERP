@@ -1,6 +1,8 @@
 import json
+from datetime import datetime, time, timedelta
 
 import pytest
+from django.utils import timezone
 
 from apps.accounts.models import Role, User
 
@@ -32,9 +34,15 @@ def at_noon(monkeypatch):
 
     Тест списков дня не зависит от близости полуночи: задача «через 15 минут» остаётся сегодня.
     """
-    from django.utils import timezone
-
     real = timezone.now
     local = timezone.localtime(real())
     shift = local.replace(hour=12, minute=0, second=0, microsecond=0) - local
     monkeypatch.setattr(timezone, "now", lambda: real() + shift)
+
+
+@pytest.fixture
+def noon():
+    """Среда 12:00 через неделю и больше: часы теста не зависят от сегодняшней даты."""
+    day = timezone.localdate() + timedelta(days=7)
+    day += timedelta(days=(2 - day.weekday()) % 7)
+    return timezone.make_aware(datetime.combine(day, time(12, 0)))

@@ -13,11 +13,12 @@
 """
 
 import random
+import re
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
-from django.db import transaction
-from django.db.models import Count, Q
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -27,9 +28,10 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.orders import service as orders
+from apps.printing import service as printing
 from config.errors import ApiProblem
 
-from .models import Campaign, Recipient
+from .models import AutoMessage, AutoSent, Campaign, Recipient
 
 SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city")
 APPROVAL_FROM = 100  # больше 100 контактов — решение РОП
@@ -250,6 +252,17 @@ def stop(user, campaign_id: int, *, request=None) -> Campaign:
 # ---------- Отправка ----------
 
 
+def _had_ad(client_id: int, now: datetime) -> bool:
+    """Клиент получил рекламу за 7 дней: сообщение кампании или рекламное автосообщение."""
+    since = now - WEEK
+    if Recipient.objects.filter(client_id=client_id, state=Recipient.State.SENT,
+                                sent_at__gte=since).exists():  # fmt: skip
+        return True
+    ads = [kind for kind, spec in AUTO_KINDS.items() if spec["ads"]]
+    return AutoSent.objects.filter(client_id=client_id, kind__in=ads, state=AutoSent.State.SENT,
+                                   created_at__gte=since).exists()  # fmt: skip
+
+
 def _in_hours(rules: dict, now: datetime) -> bool:
     local = timezone.localtime(now)
     if str(local.isoweekday()) not in rules["days"]:
@@ -297,8 +310,7 @@ def send_next(campaign: Campaign, now: datetime) -> str:
     if not clients.consenting({row.client_id}):
         _skip(row, "no_consent")
         return "skipped"
-    if Recipient.objects.filter(client_id=row.client_id, state=Recipient.State.SENT,
-                                sent_at__gte=now - WEEK).exists():  # fmt: skip
+    if _had_ad(row.client_id, now):
         row.due_at = now + timedelta(days=1)  # 1 рекламное сообщение в неделю
         row.save(update_fields=["due_at"])
         return "week"
@@ -496,3 +508,198 @@ def setup(user) -> dict:
         "control_from": CONTROL_FROM,
         "stop_line": STOP_LINE.strip(),
     }
+
+
+# ---------- Автосообщения: событие заказа → текст клиенту ----------
+
+# Вид кампаний 1–3 и 11 вкладки «Кампании и рассылки». fact — событие заказа (orders.ORDER_FACTS).
+# ads: реклама — нужно согласие и 1 рекламное сообщение в 7 дней.
+# wait: клиент ждёт ответа менеджера — сообщение ждёт. Сервис о заказе идёт сразу.
+AUTO_KINDS = {
+    "order_reserved": {"fact": "reserved", "ads": False, "wait": False},
+    "order_documents": {"fact": "docs_ready", "ads": False, "wait": False},
+    "order_packed": {"fact": "packed", "ads": False, "wait": False},
+    "payment_before": {"fact": "due_tomorrow", "ads": False, "wait": False},
+    "payment_overdue": {"fact": "overdue", "ads": False, "wait": True},
+    "first_order": {"fact": "first_shipped", "ads": True, "wait": True},
+    "survey": {"fact": "third_shipped", "ads": False, "wait": True},
+}
+AUTO_TEXT = {
+    "order_reserved": (
+        "Заказ № {номер} подтверждён. Сумма: {сумма}. Сообщим, когда товар будет готов."
+    ),
+    "order_documents": "Документы по заказу № {номер} готовы.",
+    "order_packed": "Заказ № {номер} собран и готов к выдаче.",
+    "payment_before": "Напоминаем: срок оплаты заказа № {номер} на {сумма} — завтра, {срок}.",
+    "payment_overdue": (
+        "Срок оплаты заказа № {номер} на {сумма} прошёл {срок}. "
+        "Если оплата уже ушла, ответьте на это сообщение."
+    ),
+    "first_order": "Спасибо за первый заказ! Нужен прайс или образцы новинок — напишите нам.",
+    "survey": "Спасибо, что работаете с нами! Оцените наш сервис от 1 до 5 одним сообщением.",
+}
+# Поля текста. {срок} — только у напоминаний об оплате.
+AUTO_FIELDS = ("номер", "сумма", "срок")
+PAYMENT_KINDS = ("payment_before", "payment_overdue")
+PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+AUTO_JOB = "campaigns.auto"
+AUTO_DAYS = 30
+
+
+def _fields_of(kind: str) -> list[str]:
+    return list(AUTO_FIELDS) if kind in PAYMENT_KINDS else list(AUTO_FIELDS[:2])
+
+
+def _auto_rows() -> dict[str, AutoMessage]:
+    """Все виды автосообщений. Нового вида нет в базе — он создаётся выключенным."""
+    rows = {row.kind: row for row in AutoMessage.objects.select_related("channel", "updated_by")}
+    for kind in AUTO_KINDS:
+        if kind not in rows:
+            rows[kind], _ = AutoMessage.objects.get_or_create(
+                kind=kind, defaults={"text": AUTO_TEXT[kind]}
+            )
+    return rows
+
+
+def auto_list(user) -> dict:
+    rows = _auto_rows()
+    since = timezone.now() - timedelta(days=AUTO_DAYS)
+    stats = {}
+    for row in (
+        AutoSent.objects.filter(created_at__gte=since)
+        .values("kind", "state").annotate(total=Count("id")).order_by()
+    ):  # fmt: skip
+        stats[(row["kind"], row["state"])] = row["total"]
+    last = dict(
+        AutoSent.objects.filter(state=AutoSent.State.SENT)
+        .values("kind").annotate(last=Max("created_at")).values_list("kind", "last").order_by()
+    )  # fmt: skip
+    items = []
+    for kind, spec in AUTO_KINDS.items():
+        row = rows[kind]
+        items.append({
+            "kind": kind,
+            "enabled": row.enabled,
+            "text": row.text,
+            "channel_id": row.channel_id,
+            "channel": row.channel.title if row.channel else "",
+            "ads": spec["ads"],
+            "fields": _fields_of(kind),
+            "sent": stats.get((kind, AutoSent.State.SENT), 0),
+            "skipped": stats.get((kind, AutoSent.State.SKIPPED), 0),
+            "last_sent_at": last.get(kind),
+            "updated_by": _person(row.updated_by),
+            "updated_at": row.updated_at,
+        })  # fmt: skip
+    return {"items": items, "days": AUTO_DAYS, "can_work": has_action(user, "campaigns.work")}
+
+
+def auto_save(user, kind: str, data: dict, *, request=None) -> None:
+    """Включить, выключить или изменить автосообщение. Включение не пишет по старым заказам."""
+    _need(user, "campaigns.work")
+    if kind not in AUTO_KINDS:
+        raise ApiProblem(404, "not_found")
+    text = str(data.get("text") or "").strip()
+    if not text:
+        raise ApiProblem(422, "text_required")
+    if len(text) > MAX_TEXT:
+        raise ApiProblem(422, "too_long")
+    if any(name not in _fields_of(kind) for name in PLACEHOLDER.findall(text)):
+        raise ApiProblem(422, "bad_placeholder")
+    channel_id = data.get("channel_id")
+    if channel_id is not None:
+        _channel(channel_id)
+    enabled = bool(data.get("enabled"))
+    with transaction.atomic():
+        _auto_rows()
+        row = AutoMessage.objects.select_for_update().get(kind=kind)
+        if enabled and not row.enabled:
+            row.enabled_at = timezone.now()
+        row.enabled, row.text, row.channel_id, row.updated_by = enabled, text, channel_id, user
+        row.save()
+    record("campaigns.auto_changed", actor=user, request=request, obj=row,
+           data={"kind": kind, "enabled": enabled})  # fmt: skip
+
+
+def _render(kind: str, text: str, fact: dict) -> str:
+    values = {
+        "номер": str(fact["id"]),
+        "сумма": printing.money(fact["total"], "KZT"),
+        "срок": printing.day(fact["due_on"]),
+    }
+    return PLACEHOLDER.sub(lambda match: values.get(match.group(1), match.group(0)), text)
+
+
+def _auto_skip(kind: str, fact: dict, reason: str, dialog_id: int | None = None) -> str:
+    _auto_store(kind, fact, AutoSent.State.SKIPPED, reason=reason, dialog_id=dialog_id)
+    return "skipped"
+
+
+def _auto_store(kind: str, fact: dict, state: str, **fields) -> AutoSent | None:
+    """Запись «отправлено» или «пропущено». Заказ уже записан другим обходом — None."""
+    try:
+        with transaction.atomic():
+            return AutoSent.objects.create(kind=kind, order_id=fact["id"],
+                                           client_id=fact["client_id"], state=state,
+                                           **fields)  # fmt: skip
+    except IntegrityError:
+        return None
+
+
+def _auto_one(row: AutoMessage, fact: dict, now: datetime, rules: dict) -> str:
+    """1 автосообщение 1 заказу. Ответ — что произошло; «later» — попробовать в следующий обход."""
+    spec = AUTO_KINDS[row.kind]
+    dialog_id = channels.client_dialog(fact["client_id"], row.channel_id)
+    if dialog_id is None:
+        return _auto_skip(row.kind, fact, "no_dialog")
+    channel = channels.dialog_channel(dialog_id)
+    if channel not in rules or not _in_hours(rules[channel], now):
+        return "later"
+    if rules[channel]["paused"] or not rules[channel]["working"]:
+        return "later"
+    if spec["ads"]:
+        if not clients.consenting({fact["client_id"]}):
+            return _auto_skip(row.kind, fact, "no_consent", dialog_id)
+        if _had_ad(fact["client_id"], now):
+            return "later"
+    # Запись до отправки: 2 обхода одновременно не пишут клиенту 2 раза.
+    claim = _auto_store(row.kind, fact, AutoSent.State.SENT, dialog_id=dialog_id)
+    if claim is None:
+        return "taken"
+    try:
+        message_id = channels.send_mailing(dialog_id, _render(row.kind, row.text, fact),
+                                           wait_answer=spec["wait"])  # fmt: skip
+    except ApiProblem as problem:
+        if problem.code in ("client_waiting", "number_paused"):
+            claim.delete()  # попробовать в следующий обход
+            return "later"
+        claim.state, claim.reason = AutoSent.State.SKIPPED, problem.code
+        claim.save(update_fields=["state", "reason"])
+        return "skipped"
+    claim.message_id = message_id
+    claim.save(update_fields=["message_id"])
+    return "sent"
+
+
+@jobs.handler(AUTO_JOB, every=300)
+def _auto_job(payload: dict) -> None:
+    auto_round()
+
+
+def auto_round(now: datetime | None = None) -> list[str]:
+    """Раз в 5 минут: включённые автосообщения находят новые события заказов и пишут клиентам."""
+    now = now or timezone.now()
+    rules = {row["id"]: row for row in channels.mailing_channels()}
+    done = []
+    for row in AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False).order_by("id"):
+        if row.kind not in AUTO_KINDS:
+            continue
+        facts = orders.order_facts(AUTO_KINDS[row.kind]["fact"], row.enabled_at, now)
+        seen = set(
+            AutoSent.objects.filter(kind=row.kind, order_id__in=[fact["id"] for fact in facts])
+            .values_list("order_id", flat=True)
+        )  # fmt: skip
+        for fact in facts:
+            if fact["id"] not in seen:
+                done.append(_auto_one(row, fact, now, rules))
+    return done

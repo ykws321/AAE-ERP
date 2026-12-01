@@ -20,14 +20,6 @@ URL = "/api/v1/campaigns"
 
 
 @pytest.fixture
-def noon():
-    """Среда 12:00 через неделю и больше: часы теста не зависят от сегодняшней даты."""
-    day = timezone.localdate() + timedelta(days=7)
-    day += timedelta(days=(2 - day.weekday()) % 7)
-    return timezone.make_aware(datetime.combine(day, time(12, 0)))
-
-
-@pytest.fixture
 def run(monkeypatch):
     """Круг рассылки в заданную минуту: часы системы стоят на ней, пока круг идёт."""
     real = timezone.now

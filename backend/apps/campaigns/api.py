@@ -92,6 +92,33 @@ class CampaignOut(Schema):
     results: ResultsOut | None = None
 
 
+class AutoOut(Schema):
+    kind: str
+    enabled: bool
+    text: str
+    channel_id: int | None
+    channel: str
+    ads: bool
+    fields: list[str]
+    sent: int
+    skipped: int
+    last_sent_at: datetime | None
+    updated_by: str
+    updated_at: datetime
+
+
+class AutoListOut(Schema):
+    items: list[AutoOut]
+    days: int
+    can_work: bool
+
+
+class AutoIn(Schema):
+    enabled: bool = False
+    text: str = ""
+    channel_id: int | None = None
+
+
 class ListOut(Schema):
     items: list[CampaignOut]
     counts: dict[str, int]
@@ -122,6 +149,21 @@ def preview(request, body: CampaignIn):
 def create(request, body: CampaignIn):
     campaign = service.save(request.user, body.dict(), request=request)
     return service.out(campaign, request.user, full=True)
+
+
+@router.get("/auto", response=AutoListOut)
+@require_section("campaigns")
+def auto_list(request):
+    """Автосообщения: событие заказа отправляет клиенту текст."""
+    return service.auto_list(request.user)
+
+
+@router.post("/auto/{kind}", response=AutoListOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def auto_save(request, kind: str, body: AutoIn):
+    service.auto_save(request.user, kind, body.dict(), request=request)
+    return service.auto_list(request.user)
 
 
 @router.get("/{campaign_id}", response=CampaignOut)
