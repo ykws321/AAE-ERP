@@ -9,7 +9,8 @@ from pathlib import Path
 
 SKILLS = ("aae-voice", "aae-rules", "aae-salesman", "aae-first-reply", "aae-handoff")
 FOLDER = Path(__file__).parent / "skills"
-KINDS = {"image": "фото", "video": "видео", "voice": "голосовое", "audio": "аудио", "file": "файл"}
+KINDS = {"image": "фото", "video": "видео", "voice": "голосовое", "audio": "аудио", "file": "файл",
+         "call": "звонок"}  # fmt: skip
 
 
 @cache

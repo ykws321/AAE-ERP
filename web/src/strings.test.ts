@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { t } from "./strings";
+import { callText, lastLine, t } from "./strings";
 
 describe("размер файла в ленте диалога", () => {
   it("пишет малый файл в КБ и округляет вверх", () => {
@@ -11,5 +11,34 @@ describe("размер файла в ленте диалога", () => {
   it("пишет большой файл в МБ с запятой", () => {
     expect(t.chat.size(1048576)).toBe("1,0 МБ");
     expect(t.chat.size(5767168)).toBe("5,5 МБ");
+  });
+});
+
+describe("строка диалога в списке", () => {
+  it("показывает текст последнего сообщения", () => {
+    expect(lastLine("Здравствуйте", "text")).toBe("Здравствуйте");
+    expect(lastLine("Прайс во вложении", "file")).toBe("Прайс во вложении");
+  });
+
+  it("называет вид сообщения без текста", () => {
+    expect(lastLine("", "image")).toBe("Фото");
+    expect(lastLine("", "voice")).toBe("Голосовое сообщение");
+    expect(lastLine("", "call")).toBe("Звонок");
+    expect(lastLine("", "text")).toBe("");
+    expect(lastLine("", "новый вид")).toBe("");
+  });
+});
+
+describe("строка звонка в ленте", () => {
+  it("называет итог звонка и видеозвонка", () => {
+    expect(callText("missed", false)).toBe("Пропущенный звонок");
+    expect(callText("answered", true)).toBe("Принятый видеозвонок");
+    expect(callText("ended", false)).toBe("Звонок завершён");
+  });
+
+  it("не знает итог: пишет только вид звонка", () => {
+    expect(callText("ringing", false)).toBe("Звонок");
+    expect(callText("новый итог", true)).toBe("Видеозвонок");
+    expect(callText("", false)).toBe("Звонок");
   });
 });

@@ -1147,6 +1147,18 @@ p.note {
 .chat-msgs .msg .msg-note {
   color: var(--ink-2);
 }
+.chat-msgs .msg .msg-call {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.chat-msgs .msg .msg-call.missed {
+  color: var(--danger);
+}
+.msg-call svg {
+  flex: none;
+}
 .msg-media {
   display: block;
   max-width: 100%;

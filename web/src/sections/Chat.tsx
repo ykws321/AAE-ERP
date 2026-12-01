@@ -6,6 +6,10 @@ import {
   LockOpen,
   MessageSquareOff,
   Paperclip,
+  Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
   Search,
   Send,
   X,
@@ -14,7 +18,7 @@ import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { errorText, t } from "../strings";
+import { callText, errorText, lastLine, t } from "../strings";
 import type { AgentPolicy, ChatChannels, ChatDialog, ChatFeed, ChatMessage } from "../types";
 import { ErrorLine } from "../ui";
 import DraftPanel from "./DraftPanel";
@@ -98,6 +102,27 @@ function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () =
   );
 }
 
+const CALL_ICONS: Record<string, typeof Phone> = {
+  missed: PhoneMissed,
+  answered: PhoneIncoming,
+  declined: PhoneOff,
+};
+
+// Звонок собеседника: 1 строка с итогом. Система на звонок не отвечает.
+function Call({ message }: { message: ChatMessage }) {
+  if (message.kind !== "call") return null;
+  const Icon = CALL_ICONS[message.call_state] ?? Phone;
+  return (
+    <>
+      <p className={`msg-call${message.call_state === "missed" ? " missed" : ""}`}>
+        <Icon size={16} aria-hidden="true" />
+        {callText(message.call_state, message.call_video)}
+      </p>
+      {message.call_state === "ended" && <p className="msg-note">{t.chat.callEnded}</p>}
+    </>
+  );
+}
+
 // Сообщение из системы, которое не ушло: причина и действия сотрудника.
 function Waiting(props: { message: ChatMessage; onChange: () => void }) {
   const { message } = props;
@@ -145,10 +170,12 @@ function Bubble(props: { message: ChatMessage; canTranscribe: boolean; onChange:
   const { message } = props;
   const out = message.direction === "out";
   const from = message.origin === "system" ? message.author : t.chatOrigins[message.origin];
-  const empty = !message.text && !message.media && !message.media_error;
+  const call = message.kind === "call";
+  const empty = !call && !message.text && !message.media && !message.media_error;
   const stuck = message.status === "failed" || message.status === "unsure";
   return (
     <li className={`msg ${out ? "out" : "in"}${stuck ? " stuck" : ""}`}>
+      <Call message={message} />
       <Attachment message={message} />
       <Transcript message={message} canAsk={props.canTranscribe} onDone={props.onChange} />
       {message.text && <p>{message.text}</p>}
@@ -588,7 +615,11 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
                   >
                     <b>{dialog.title || formatPhone(dialog.phone) || dialog.channel}</b>
                     <small className="num">{formatMoment(dialog.last_at)}</small>
-                    <span>{dialog.is_personal ? t.chat.personal : dialog.last_text}</span>
+                    <span>
+                      {dialog.is_personal
+                        ? t.chat.personal
+                        : lastLine(dialog.last_text, dialog.last_kind)}
+                    </span>
                     {dialog.unread > 0 && (
                       <i className="num" aria-label={t.chat.unread(dialog.unread)}>
                         {dialog.unread}

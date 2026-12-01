@@ -294,6 +294,11 @@ def test_refusals_key_limit_model_errors_and_foreign_dialogs(client, ready, mode
     login(client, ready["m1"])
     nothing = post_json(client, url(ready))
     assert (nothing.status_code, nothing.json()) == (409, {"error": "nothing_to_answer"})
+    # Клиент позвонил: звонок — не сообщение, агент на него не отвечает.
+    say(ready, "", kind="call", call_state="missed", minutes=-1)
+    nothing = post_json(client, url(ready))
+    assert (nothing.status_code, nothing.json()) == (409, {"error": "nothing_to_answer"})
+    assert Draft.objects.count() == 0
     say(ready, "Здравствуйте, нужна глазурь")
     login(client, ready["m2"])  # чужой номер
     assert post_json(client, url(ready)).status_code == 404
@@ -413,10 +418,11 @@ def test_model_request_and_its_errors(monkeypatch, settings):
 
 def test_prompt_marks_attachments_and_empty_messages(world):
     rows = [say(world, "", kind="image"), say(world, "Прайс", kind="file", minutes=1),
-            say(world, "", minutes=2)]  # fmt: skip
+            say(world, "", minutes=2), say(world, "", kind="call", minutes=3)]  # fmt: skip
     text = prompt.user(dialog=world["dialog"], messages=rows, deal_facts={"stage": "new"},
                        instruction="", previous="")  # fmt: skip
     assert "Клиент: [фото]\n" in text and "Клиент: [файл] Прайс" in text
+    assert text.count("Клиент: [звонок]\n") == 1
     assert "Клиент: [сообщение без текста]" in text and '"stage": "new"' in text
     assert "# Правка менеджера" not in text and "# Прошлый черновик" not in text
     assert "Поле «Представление»: пусто" in prompt.system("")

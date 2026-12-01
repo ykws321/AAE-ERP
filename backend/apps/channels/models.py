@@ -150,6 +150,8 @@ class Dialog(models.Model):
     unread = models.PositiveIntegerField(default=0)
     last_at = models.DateTimeField(null=True, blank=True, db_index=True)
     last_text = models.CharField(max_length=160, blank=True)
+    # Вид последнего сообщения: строка списка называет его, когда текста нет.
+    last_kind = models.CharField(max_length=10, default="text")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -157,6 +159,10 @@ class Dialog(models.Model):
         verbose_name_plural = "диалоги"
         constraints = [
             models.UniqueConstraint(fields=["channel", "chat_id"], name="channels_dialog_uniq")
+        ]
+        indexes = [
+            # Поиск диалога по телефону: скрытый адрес WhatsApp и адрес с телефоном — 1 человек.
+            models.Index(fields=["channel", "phone"], name="channels_dialog_phone")
         ]
 
     def __str__(self):
@@ -181,7 +187,16 @@ class Message(models.Model):
         VOICE = "voice", "голосовое"
         AUDIO = "audio", "аудио"
         FILE = "file", "файл"
+        CALL = "call", "звонок"
         OTHER = "other", "другое"
+
+    class CallState(models.TextChoices):
+        RINGING = "ringing", "идёт"
+        # Звонок кончился без ответа и без отказа. С телефона могли ответить: система не знает.
+        ENDED = "ended", "завершён"
+        MISSED = "missed", "пропущен"
+        ANSWERED = "answered", "принят"
+        DECLINED = "declined", "отклонён"
 
     class Status(models.TextChoices):
         RECEIVED = "received", "получено"
@@ -222,6 +237,9 @@ class Message(models.Model):
     media_size = models.PositiveIntegerField(default=0)
     media_error = models.BooleanField(default=False)
     transcript = models.TextField("расшифровка голосового", blank=True)
+    # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
+    call_state = models.CharField(max_length=10, choices=CallState.choices, blank=True)
+    call_video = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

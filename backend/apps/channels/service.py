@@ -12,7 +12,7 @@ from pathlib import Path
 import segno
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -44,6 +44,19 @@ HOLD = "channels.hold"
 SEEN_BATCH = 50
 # Фоновое задание: раз в час номер с низкой долей ответов встаёт на паузу.
 SHARE = "channels.reply_share"
+# Фоновое задание: раз в 5 минут система читает состояние номеров из шлюза.
+STATE = "channels.state"
+# Номер есть в шлюзе: система держит его вебхук в порядке.
+IN_GATEWAY = (Channel.State.QR, Channel.State.WORKING)
+DIALOG_LOCK = 7304  # номер замка базы на время записи нового диалога номера
+# Итог звонка идёт только вверх: «идёт» → «завершён» → точный итог. Точный итог не меняется.
+CALL_RANK = {
+    Message.CallState.RINGING: 0,
+    Message.CallState.ENDED: 1,
+    Message.CallState.MISSED: 2,
+    Message.CallState.ANSWERED: 2,
+    Message.CallState.DECLINED: 2,
+}
 # Телефон из карточки клиента: «+77011234567». Из него система строит имя собеседника в WhatsApp.
 CARD_PHONE = re.compile(r"\+(\d{10,15})")
 # Паузу по этим причинам ставит человек. Остальные причины ставит система.
@@ -263,19 +276,51 @@ def connect(channel: Channel, *, actor, request=None) -> Channel:
     return channel
 
 
+def _read_state(channel: Channel) -> None:
+    """Состояние номера из шлюза. Подключённый номер получает свой телефон.
+
+    Сессию номера система здесь не запускает: она только читает.
+    """
+    state = gateway.state(channel.code)
+    if state == Channel.State.WORKING and not channel.phone:
+        phone = gateway.me(channel.code)
+        if phone:
+            channel.phone = phone
+            channel.save(update_fields=["phone"])
+    if _set_state(channel, state):
+        record("chat.channel_state", obj=channel, data={"state": state})
+
+
 def refresh(channel: Channel) -> Channel:
-    """Читает состояние номера из шлюза. Подключённый номер получает свой телефон."""
+    """Кнопка «Обновить»: состояние номера из шлюза."""
     try:
-        state = gateway.state(channel.code)
-        if state == Channel.State.WORKING and not channel.phone:
-            phone = gateway.me(channel.code)
-            if phone:
-                channel.phone = phone
-                channel.save(update_fields=["phone"])
+        _read_state(channel)
     except gateway.GatewayError:
         raise ApiProblem(502, "gateway_down") from None
-    _set_state(channel, state)
     return channel
+
+
+@jobs.handler(STATE, every=300)
+def _state_job(payload: dict) -> None:
+    """Раз в 5 минут: состояние запущенных номеров. Событие шлюза могло не дойти до системы.
+
+    Номеру в шлюзе система задаёт вебхук заново: адрес, ключ и список событий остаются верными.
+    Шлюз не ответил или ответил ошибкой — задание закрыто с ошибкой: её видит консоль платформы.
+    """
+    started = Channel.objects.filter(kind=Channel.Kind.WHATSAPP).exclude(state=Channel.State.NEW)
+    refused = False
+    for channel in started.order_by("id"):
+        try:
+            _read_state(channel)
+            if channel.state in IN_GATEWAY:
+                gateway.set_hook(channel.code)
+        except gateway.GatewayError as problem:
+            if not problem.status:
+                # Шлюз не отвечает: система не ждёт его по каждому номеру.
+                raise jobs.Failed("gateway_down") from None
+            refused = True
+    if refused:
+        raise jobs.Failed("gateway_error")  # консоль платформы покажет ошибку задания
 
 
 def qr(channel: Channel) -> bytes:
@@ -450,6 +495,42 @@ def _link_client(dialog: Dialog, channel: Channel, name: str):
     dialog.client = client
 
 
+def _find_dialog(channel: Channel, chat_id: str, phone: str, *, lock=False) -> Dialog | None:
+    """Диалог собеседника на номере.
+
+    WhatsApp даёт 1 человеку 2 адреса: с телефоном и скрытый (…@lid). Система ищет диалог
+    по адресу, потом по телефону: у 1 человека 1 диалог на номере.
+    """
+    rows = Dialog.objects.filter(channel=channel)
+    if lock:
+        rows = rows.select_for_update()
+    found = rows.filter(chat_id=chat_id).first()
+    if found is None and phone:
+        found = rows.filter(phone=phone).order_by("id").first()
+    return found
+
+
+def _open_dialog(channel: Channel, chat_id: str, phone: str, **fields) -> tuple[Dialog, bool]:
+    """Диалог собеседника под блокировкой. Нового собеседника система записывает.
+
+    Зовут внутри транзакции. Замок номера не даёт 2 событиям создать 2 диалога 1 человека.
+    """
+    dialog = _find_dialog(channel, chat_id, phone, lock=True)
+    created = False
+    if dialog is None:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [DIALOG_LOCK, channel.pk])
+        dialog = _find_dialog(channel, chat_id, phone, lock=True)
+        if dialog is None:
+            dialog = Dialog.objects.create(channel=channel, chat_id=chat_id, phone=phone, **fields)
+            created = True
+    if phone and not dialog.phone:
+        # Шлюз назвал телефон скрытого адреса позже: диалог получает телефон.
+        dialog.phone = phone
+        dialog.save(update_fields=["phone"])
+    return dialog, created
+
+
 def handle(body: dict) -> list[str]:
     """1 запрос шлюза. Повтор запроса ничего не меняет. Отдаёт итог по каждому событию."""
     code, events = gateway.parse(body)
@@ -475,14 +556,62 @@ def handle(body: dict) -> list[str]:
                 direction=Message.Direction.OUT,
             ).update(status=event["status"])
             done.append("ack")
+        elif event["type"] == "call":
+            done.append(_store_call(channel, event))
         else:
             done.append(_store(channel, event))
     return done
 
 
+def _store_call(channel: Channel, event: dict) -> str:
+    """Шаг звонка собеседника: 1 звонок — 1 запись в ленте. На звонок система не отвечает."""
+    if event["phone"] and event["phone"] == channel.phone:
+        return "own"  # звонок с телефона самого номера — не звонок клиента
+    state, sent_at = event["state"], _moment(event["sent_at"])
+    with transaction.atomic():
+        dialog, _ = _open_dialog(channel, event["chat_id"], event["phone"])
+        if dialog.is_personal:
+            return "personal"  # система не хранит события личного диалога
+        message = dialog.messages.filter(remote_id=event["remote_id"]).first()
+        if message is not None and message.kind != Message.Kind.CALL:
+            return "duplicate"  # номер звонка совпал с номером сообщения: звонок система не пишет
+        fresh = dialog.client_id is None
+        if fresh:
+            _link_client(dialog, channel, "")
+        if message is not None:
+            fields = []
+            if CALL_RANK[state] > CALL_RANK[message.call_state]:
+                message.call_state = state
+                fields.append("call_state")
+            if event["video"] and not message.call_video:
+                message.call_video = True
+                fields.append("call_video")
+            message.save(update_fields=fields)
+            if fresh and dialog.client_id is not None:
+                # Шлюз назвал телефон звонящего на этом шаге: диалог получает карточку.
+                dialog.save(update_fields=["client"])
+            return "updated" if fields else "duplicate"
+        Message.objects.create(
+            dialog=dialog,
+            remote_id=event["remote_id"],
+            direction=Message.Direction.IN,
+            origin=Message.Origin.CLIENT,
+            kind=Message.Kind.CALL,
+            status=Message.Status.RECEIVED,
+            sent_at=sent_at,
+            call_state=state,
+            call_video=event["video"],
+        )
+        if dialog.last_at is None or sent_at >= dialog.last_at:
+            dialog.last_at, dialog.last_text, dialog.last_kind = sent_at, "", Message.Kind.CALL
+        dialog.unread += 1
+        dialog.save()
+    return "stored"
+
+
 def _store(channel: Channel, event: dict) -> str:
     chat_id, remote_id, from_me = event["chat_id"], event["remote_id"], event["from_me"]
-    known = Dialog.objects.filter(channel=channel, chat_id=chat_id).first()
+    known = _find_dialog(channel, chat_id, event["phone"])
     if known is not None and known.is_personal:
         return "personal"  # система не хранит текст и вложения личного диалога
     if known is not None and known.messages.filter(remote_id=remote_id).exists():
@@ -494,11 +623,7 @@ def _store(channel: Channel, event: dict) -> str:
         media = _save_media(channel, event["media"], voice=event["kind"] == "voice")
     sent_at, text = _moment(event["sent_at"]), event["text"][:MAX_TEXT]
     with transaction.atomic():
-        dialog, _ = Dialog.objects.select_for_update().get_or_create(
-            channel=channel,
-            chat_id=chat_id,
-            defaults={"phone": event["phone"], "title": name},
-        )
+        dialog, _ = _open_dialog(channel, chat_id, event["phone"])
         verdict = ""
         if dialog.is_personal:
             verdict = "personal"
@@ -526,6 +651,7 @@ def _store(channel: Channel, event: dict) -> str:
             )
             if dialog.last_at is None or sent_at >= dialog.last_at:
                 dialog.last_at, dialog.last_text = sent_at, text[:160]
+                dialog.last_kind = event["kind"]
             # Ответ с телефона значит: сотрудник прочитал диалог.
             dialog.unread = 0 if from_me else dialog.unread + 1
             dialog.save()
@@ -730,8 +856,11 @@ def history(dialog: Dialog, limit: int = 20) -> list[Message]:
 
 
 def awaiting(dialog: Dialog) -> Message | None:
-    """Сообщение клиента, которое ждёт ответа: последнее в диалоге и входящее. Иначе None."""
-    last = dialog.messages.order_by("-sent_at", "-id").first()
+    """Сообщение клиента, которое ждёт ответа: последнее в диалоге и входящее. Иначе None.
+
+    Звонок — не сообщение: на звонок отвечает человек.
+    """
+    last = dialog.messages.exclude(kind=Message.Kind.CALL).order_by("-sent_at", "-id").first()
     return last if last is not None and last.direction == Message.Direction.IN else None
 
 
@@ -792,15 +921,14 @@ def reach(user, client_id: int, *, contact_id=None, channel_id=None, request=Non
     if known.exists():
         raise ApiProblem(409, "other_number")
     channel = _reach_channel(user, channel_id)
-    dialog, created = Dialog.objects.get_or_create(
-        channel=channel,
-        chat_id=chat_id,
-        defaults={
-            "phone": contact.phone,
-            "title": (contact.name or client.name)[:120],
-            "client": client,
-        },
-    )
+    with transaction.atomic():
+        dialog, created = _open_dialog(
+            channel,
+            chat_id,
+            contact.phone,
+            title=(contact.name or client.name)[:120],
+            client=client,
+        )
     if created:
         # Журнал называет, кто начал контакт: первое сообщение идёт клиенту из карточки.
         record("chat.dialog_started", actor=user, request=request, obj=dialog,
@@ -829,6 +957,7 @@ def set_personal(user, dialog_id: int, personal: bool, *, request=None) -> Dialo
             for path in paths:
                 _drop_file(path)
             dialog.last_text, dialog.unread, dialog.client = "", 0, None
+            dialog.last_kind = Message.Kind.TEXT
         dialog.save()
     record("chat.dialog_personal", actor=user, request=request, obj=dialog,
            data={"personal": dialog.is_personal})  # fmt: skip
@@ -922,7 +1051,9 @@ def _outgoing(user, dialog: Dialog, text: str, **fields) -> Message:
         sent_at=now,
         **fields,
     )
-    Dialog.objects.filter(pk=dialog.pk).update(last_at=now, last_text=text[:160], unread=0)
+    Dialog.objects.filter(pk=dialog.pk).update(
+        last_at=now, last_text=text[:160], last_kind=fields.get("kind", Message.Kind.TEXT), unread=0
+    )
     return message
 
 
@@ -1054,6 +1185,7 @@ def _mark_seen(dialog: Dialog) -> None:
     """
     rows = list(
         dialog.messages.filter(direction=Message.Direction.IN, status=Message.Status.RECEIVED)
+        .exclude(kind=Message.Kind.CALL)  # у звонка нет отметки «прочитано»
         .order_by("-sent_at", "-id")
         .values_list("pk", "remote_id")[:SEEN_BATCH]
     )

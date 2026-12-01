@@ -124,6 +124,8 @@ class DialogOut(Schema):
     unread: int
     last_at: datetime | None
     last_text: str
+    # Вид последнего сообщения: строка списка называет его, когда текста нет.
+    last_kind: str
 
 
 class DialogsOut(Schema):
@@ -156,6 +158,9 @@ class MessageOut(Schema):
     due_at: datetime | None
     # Отложенное сообщение первым ждёт дольше минуты: лента называет время.
     held: bool
+    # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
+    call_state: str
+    call_video: bool
 
 
 class ComposeOut(Schema):
@@ -270,6 +275,7 @@ def _dialog(dialog) -> dict:
         "unread": dialog.unread,
         "last_at": dialog.last_at,
         "last_text": dialog.last_text,
+        "last_kind": dialog.last_kind,
     }
 
 
@@ -299,6 +305,8 @@ def _message(message, busy=()) -> dict:
         "fail": message.fail_code,
         "due_at": due,
         "held": due is not None and due > timezone.now() + HELD,
+        "call_state": message.call_state,
+        "call_video": message.call_video,
     }
 
 
