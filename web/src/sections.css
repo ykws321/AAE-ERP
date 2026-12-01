@@ -1218,6 +1218,48 @@ video.msg-media {
   padding: 10px 12px;
   border-top: 1px solid var(--line);
 }
+/* Голосовое из системы: запись идёт или готова к отправке. Строка встаёт на место поля ввода. */
+.chat-voice {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.chat-voice audio {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+.chat-voice .num {
+  flex: 1;
+}
+.chat-voice .icon-button {
+  flex: none;
+}
+.rec-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  background: var(--danger);
+  border-radius: 50%;
+  animation: rec-pulse calc(var(--slow) * 4) var(--ease) infinite alternate;
+}
+@keyframes rec-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}
 .chat-feed .chat-file {
   display: flex;
   flex: 1 0 100%;
@@ -1547,7 +1589,8 @@ video.msg-media {
     display: inline-flex;
   }
   /* Телефон: поле ответа занимает всю строку, кнопки стоят под ним. */
-  .chat-send textarea {
+  .chat-send textarea,
+  .chat-send .chat-voice {
     flex: 1 0 100%;
     order: -1;
   }

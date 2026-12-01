@@ -53,6 +53,7 @@ services:
     networks:
       - default
       - voice
+      - wa
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
@@ -75,6 +76,7 @@ services:
     networks:
       - default
       - voice
+      - wa
     healthcheck:
       test: ["CMD", "python", "manage.py", "runjobs", "--check"]
       interval: 30s
@@ -142,6 +144,11 @@ services:
       CONFIG_SESSION_PHONE_NAME: Chrome
     volumes:
       - gateway_data:/evolution/instances
+    # Сеть wa: шлюз видит только сервер CRM и выходит в интернет к WhatsApp.
+    # Сеть wa-db: своя база шлюза. Базы CRM и веб-приложения шлюз не видит.
+    networks:
+      - wa
+      - wa-db
     # Шлюз печатает текст каждого сообщения и адрес своей базы в вывод контейнера.
     # Журнал контейнера выключен: текст клиентов не попадает в файлы Docker.
     logging:
@@ -174,6 +181,8 @@ services:
       POSTGRES_PASSWORD: ${GATEWAY_DB_PASSWORD:-}
     volumes:
       - gateway_db_data:/var/lib/postgresql/data
+    networks:
+      - wa-db
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
       interval: 5s
@@ -191,4 +200,9 @@ volumes:
 networks:
   # Закрытая сеть службы расшифровки: в ней только сервер CRM и служба. Выхода наружу нет.
   voice:
+    internal: true
+  # Сеть шлюза WhatsApp: шлюз, сервер CRM и служба заданий. Выход в интернет нужен WhatsApp.
+  wa: {}
+  # Закрытая сеть базы шлюза: в ней только шлюз и его база. Выхода наружу нет.
+  wa-db:
     internal: true

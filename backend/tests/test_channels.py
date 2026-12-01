@@ -112,6 +112,13 @@ class FakeGateway:
     def logout(self, code):
         self._check("logout")
 
+    def send_voice(self, code, chat_id, data, *, recording_ms=0):
+        self._check_send()
+        self.calls.append("voice")
+        self.sent.append((code, chat_id, "voice", data))
+        self.typing.append(recording_ms)
+        return self.next_id
+
     def mark_read(self, code, chat_id, remote_ids):
         self._check("read", 500)
         self.read.append((code, chat_id, remote_ids))
@@ -140,7 +147,7 @@ class FakeGateway:
 def gw(monkeypatch):
     fake = FakeGateway()
     names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download",
-             "mark_read", "set_hook")  # fmt: skip
+             "mark_read", "set_hook", "send_voice")  # fmt: skip
     for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
@@ -1678,6 +1685,7 @@ def test_gateway_requests(monkeypatch, settings):
             "/message/sendText/wa2": {"status": "PENDING"},
             "/message/sendMedia/wa1": {"key": {"remoteJid": JID, "fromMe": True, "id": "OUT-8"}},
             "/message/sendMedia/wa2": {},
+            "/message/sendWhatsAppAudio/wa1": {"key": {"id": "OUT-9"}, "status": "PENDING"},
             "/chat/getBase64FromMediaMessage/wa1": {
                 "mimetype": "image/jpeg",
                 "fileName": "a.jpg",
@@ -1729,6 +1737,14 @@ def test_gateway_requests(monkeypatch, settings):
     }
     gateway.send_media("wa1", JID, kind="image", mime="image/png", name="a.png", data=b"x")
     assert http.requests[-1][2]["mediatype"] == "image"
+    # Голосовое: шлюз переводит запись в ogg/opus и показывает «записывает аудио…».
+    assert gateway.send_voice("wa1", JID, b"rec", recording_ms=3000) == "OUT-9"
+    assert http.requests[-1][:3] == ("POST", "/message/sendWhatsAppAudio/wa1", {
+        "number": JID, "audio": base64.b64encode(b"rec").decode(), "encoding": True, "delay": 3000,
+    })  # fmt: skip
+    assert http.timeout == gateway.TIMEOUT + 3 + gateway.CONVERT_TIMEOUT
+    gateway.send_voice("wa1", JID, b"rec")
+    assert "delay" not in http.requests[-1][2] and http.timeout == 60
     with pytest.raises(gateway.GatewayError):
         gateway.send_media("wa2", JID, kind="file", mime="x", name="a", data=b"x")
     assert gateway.download("wa1", {"key": {"id": "A"}}, voice=True) == (
@@ -3304,3 +3320,144 @@ def test_system_reads_the_state_of_numbers_by_schedule(client, staff, gw):
     gw.fail = {"state"}
     answer = post_json(client, f"{CHAT}/channels/{waiting.pk}/refresh")
     assert (answer.status_code, answer.json()) == (502, {"error": "gateway_down"})
+
+
+# --- Голосовое из системы ------------------------------------------------------------
+
+WEBM = b"\x1a\x45\xdf\xa3" + b"\x00" * 7996  # запись Chrome: 8000 байт = 2 секунды
+OGG = b"OggS" + b"\x00" * 396
+M4A = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 388
+
+
+def test_employee_sends_a_voice_message(client, staff, gw, settings, monkeypatch):
+    channel, dialog, _ = open_dialog(client, staff, typing_max=25, gap_seconds=15)
+    url = f"{CHAT}/dialogs/{dialog.pk}/send-voice"
+    settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
+
+    def post(data, name="blob", kind="audio/webm"):
+        return client.post(url, {"file": SimpleUploadedFile(name, data, content_type=kind)})
+
+    def refused(data, code, status=422, **more):
+        answer = post(data, **more)
+        assert (answer.status_code, answer.json()) == (status, {"error": code})
+
+    # Вид записи система узнаёт по первым байтам, а не по имени и типу из браузера.
+    refused(b"", "file_required")
+    refused(b"%PDF-1.4 price", "voice_format", name="voice.webm")
+    refused(b"\x00\x00\x00\x20moov" + b"\x00" * 50, "voice_format", name="a.m4a")
+    # Метка вида стоит в начале файла: та же метка внутри файла — чужой файл.
+    refused(b"ID3" + OGG, "voice_format", kind="audio/ogg")
+    refused(b"\x00" + WEBM, "voice_format")
+    refused(b"\x00" * 8 + b"ftypM4A ", "voice_format", kind="audio/mp4")
+    # Сервер читает запись не дальше предела: большой файл не занимает память целиком.
+    seen, real_send = [], service.send_voice
+
+    def spy(user, dialog_id, *, data, request=None):
+        seen.append(len(data))
+        return real_send(user, dialog_id, data=data, request=request)
+
+    monkeypatch.setattr(service, "send_voice", spy)
+    monkeypatch.setattr(service, "MAX_VOICE", len(WEBM) - 1)
+    refused(WEBM + b"\x00" * 5000, "voice_too_big")
+    assert seen == [len(WEBM)]
+    monkeypatch.setattr(service, "send_voice", real_send)
+    monkeypatch.setattr(service, "MAX_VOICE", len(WEBM))
+    assert Message.objects.filter(direction="out").count() == 0 and gw.sent == []
+    assert not list(Path(settings.MEDIA_ROOT).rglob("*.*"))
+
+    answer = post(WEBM, name="запись клиента.webm")
+    assert answer.status_code == 200
+    data = answer.json()
+    assert (data["kind"], data["text"], data["origin"], data["status"]) == (
+        "voice", "", "system", "queued",
+    )  # fmt: skip
+    assert (data["media"]["mime"], data["media"]["name"]) == ("audio/webm", "voice.webm")
+    log = AuditLog.objects.get(action="chat.voice_sent")
+    assert log.data == {"message": data["id"], "size": len(WEBM)} and log.actor == staff["m1"]
+    dialog.refresh_from_db()
+    assert (dialog.last_kind, dialog.last_text, dialog.unread) == ("voice", "", 0)
+    # Своё голосовое система расшифровывает: текст будет виден в ленте.
+    transcript = Job.objects.filter(kind="channels.transcribe")
+    assert [row.payload for row in transcript] == [{"message": data["id"]}]
+    transcript.delete()
+    settings.TRANSCRIBER_KEY = ""  # дальше очередь держит только отправку
+    # Номер занят на длину записи и интервал: следующее сообщение ждёт.
+    channel.refresh_from_db()
+    message = Message.objects.get(pk=data["id"])
+    assert channel.next_send_at == message.due_at + timedelta(seconds=2 + 15)
+
+    assert jobs.work_once() is True
+    assert gw.sent == [(channel.code, JID, "voice", WEBM)] and gw.typing == [2000]
+    assert gw.calls == ["read", "voice"]  # сначала «прочитано», потом голосовое
+    assert Message.objects.get(pk=data["id"]).status == "sent"
+
+    # Шлюз прислал копию голосового раньше ответа на запрос: копия и её файл уходят.
+    real, ids = gw.send_voice, iter(range(2, 100))
+
+    def echo_first(code, chat_id, data, *, recording_ms=0):
+        gw.next_id = f"V-{next(ids)}"
+        audio = media_message("audioMessage", ptt=True, mimetype="audio/ogg; codecs=opus")
+        hook(client, upsert(code, gw.next_id, from_me=True, message=audio, stamp=1764600000))
+        return real(code, chat_id, data, recording_ms=recording_ms)
+
+    monkeypatch.setattr(service.gateway, "send_voice", echo_first)
+    gw.media = (b"converted-by-gateway", "audio/ogg", "")
+    # Запись Firefox и Safari. Длинная запись: «записывает аудио…» не дольше предела номера.
+    Channel.objects.update(typing_max=1)
+    assert post(OGG, kind="audio/ogg").json()["media"]["mime"] == "audio/ogg"
+    assert jobs.work_once(later()) is True and gw.typing[-1] == 100
+    assert len(gw.downloads) == 1 and Message.objects.filter(remote_id="V-2").count() == 1
+    assert post(WEBM).status_code == 200
+    assert jobs.work_once(later()) is True and gw.typing[-1] == 1000
+    Channel.objects.update(typing_on=False)
+    safari = post(M4A, kind="audio/mp4").json()
+    assert (safari["media"]["mime"], safari["media"]["name"]) == ("audio/mp4", "voice.m4a")
+    assert jobs.work_once(later()) is True and gw.typing[-1] == 0
+    voices = Message.objects.filter(kind="voice", direction="out").order_by("id")
+    assert [(row.origin, row.remote_id, row.status) for row in voices] == [
+        ("system", "OUT-1", "sent"), ("system", "V-2", "sent"), ("system", "V-3", "sent"),
+        ("system", "V-4", "sent"),
+    ]  # fmt: skip
+    disk = {path.relative_to(settings.MEDIA_ROOT).as_posix()
+            for path in Path(settings.MEDIA_ROOT).rglob("*.*")}  # fmt: skip
+    assert disk == {row.media_path for row in voices}  # файла копии на диске нет
+    monkeypatch.setattr(service.gateway, "send_voice", real)
+    assert [row[3] for row in gw.sent] == [WEBM, OGG, WEBM, M4A]
+    # Файл .ogg из кнопки «Прикрепить» — это аудио, а не голосовое: он идёт файлом.
+    gw.next_id = "V-6"
+    clip = client.post(
+        f"{CHAT}/dialogs/{dialog.pk}/send-file",
+        {"file": SimpleUploadedFile("песня.ogg", OGG, content_type="audio/ogg")},
+    )
+    assert clip.json()["kind"] == "audio"
+    assert jobs.work_once(later()) is True and gw.sent[-1][2] == "audio"
+
+    # Шлюз отклонил голосовое: ошибка с причиной, как у текста.
+    gw.fail, gw.next_id = {"send"}, "V-7"
+    failed = post(WEBM).json()
+    assert jobs.work_once(later()) is True
+    failed = Message.objects.get(pk=failed["id"])
+    assert (failed.status, failed.fail_code) == ("failed", "gateway_refused")
+    gw.fail = set()
+
+    # Голосовое проходит правила сообщений первым, как текст.
+    other = Dialog.objects.create(channel=channel, chat_id="77015550001@s.whatsapp.net",
+                                  phone="+77015550001")  # fmt: skip
+    Channel.objects.update(linked_at=timezone.now())  # номер на прогреве: только ответы
+    before = Message.objects.count()
+    lone = WEBM[:-4] + b"warm"  # своя запись той же длины: файл ни с чем не общий
+    answer = client.post(
+        f"{CHAT}/dialogs/{other.pk}/send-voice",
+        {"file": SimpleUploadedFile("v", lone, content_type="audio/webm")},
+    )
+    assert (answer.status_code, answer.json()) == (409, {"error": "number_warming"})
+    assert Message.objects.count() == before
+    kept = {row.media_path for row in Message.objects.exclude(media_path="")}
+    assert {path.relative_to(settings.MEDIA_ROOT).as_posix()
+            for path in Path(settings.MEDIA_ROOT).rglob("*.*")} == kept  # fmt: skip
+
+    # Личный диалог и номер в режиме «зеркало»: голосового нет.
+    Channel.objects.update(mode="mirror")
+    refused(WEBM, "mirror_mode", status=409)
+    login(client, staff["m2"])  # чужой номер
+    assert post(WEBM).status_code == 404
