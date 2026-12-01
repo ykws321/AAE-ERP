@@ -271,7 +271,31 @@ export type ChatMessage = {
   forwarded: boolean;
   // Сообщение вида «контакт»: карточки контактов.
   contacts: ContactCard[];
+  // Файл из базы файлов (S30): номер файла базы.
+  library_id: number | null;
 };
+
+// Файл базы (S30): раздел «Документы» и окно выбора в сообщениях.
+export type LibraryFile = {
+  id: number;
+  title: string;
+  kind: string;
+  note: string;
+  valid_until: string | null;
+  expired: boolean;
+  products: { id: number; name: string }[];
+  name: string;
+  mime: string;
+  size: number;
+  sent: number;
+  archived: boolean;
+  created_at: string;
+};
+
+export type LibraryPage = { total: number; items: LibraryFile[] };
+
+// Файл базы в ответе агента: номер и название.
+export type FileRef = { id: number; title: string };
 
 export type ContactCard = { name: string; phone: string; company: string };
 
@@ -410,6 +434,7 @@ export type AgentRun = {
   // Урок из комментария разбора. Урока нет — пустые строки.
   lesson_state: string;
   lesson_text: string;
+  files: FileRef[];
   created_at: string;
 };
 
@@ -490,6 +515,7 @@ export type AgentDraft = {
   note: string;
   instruction: string;
   message_id: number;
+  files: FileRef[];
   created_at: string;
 };
 

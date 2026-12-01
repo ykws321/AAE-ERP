@@ -5,6 +5,7 @@ import {
   Check,
   Contact,
   FileText,
+  Library,
   Image as ImageIcon,
   Mic,
   Music,
@@ -25,7 +26,9 @@ import { addFiles, EMOJI, fileGroup, insertAt, insertBlock, PICKS } from "../com
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
+import type { LibraryFile } from "../types";
 import ContactWindow from "./ContactWindow";
+import LibraryWindow from "./LibraryWindow";
 import PriceWindow from "./PriceWindow";
 
 const API = "/api/v1/chat";
@@ -54,7 +57,7 @@ export default function Composer(props: {
   const [files, setFiles] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
-  const [win, setWin] = useState<"" | "contact" | "price">("");
+  const [win, setWin] = useState<"" | "contact" | "price" | "library">("");
   const field = useRef<HTMLTextAreaElement>(null);
   const pickers = useRef<Record<Pick, HTMLInputElement | null>>({
     doc: null,
@@ -179,6 +182,24 @@ export default function Composer(props: {
     });
   }
 
+  // Файлы базы уходят по очереди. Подпись и цитата идут с первым файлом, как у своих файлов.
+  function sendLibrary(files: LibraryFile[]) {
+    setWin("");
+    const caption = text;
+    const quote = reply?.id ?? null;
+    act(async () => {
+      for (const [index, file] of files.entries()) {
+        await postJson(`${API}/dialogs/${dialogId}/send-library`, {
+          file_id: file.id,
+          caption: index === 0 ? caption : "",
+          reply_to: index === 0 ? quote : null,
+        });
+      }
+      setText("");
+      props.onCancelReply();
+    });
+  }
+
   // Строки прайса встают на место курсора отдельным абзацем.
   function addBlock(block: string) {
     const box = field.current;
@@ -226,6 +247,7 @@ export default function Composer(props: {
         />
       )}
       {win === "price" && <PriceWindow onInsert={addBlock} onClose={() => setWin("")} />}
+      {win === "library" && <LibraryWindow onSend={sendLibrary} onClose={() => setWin("")} />}
     </>
   );
   return (
@@ -311,6 +333,18 @@ export default function Composer(props: {
                 {title}
               </button>
             ))}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={props.blocked}
+              onClick={() => {
+                setMenu("");
+                setWin("library");
+              }}
+            >
+              <Library aria-hidden="true" />
+              {t.chat.pickLibrary}
+            </button>
             <button
               type="button"
               role="menuitem"

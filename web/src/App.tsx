@@ -30,6 +30,7 @@ import Console from "./sections/Console";
 import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
 import Products from "./sections/Products";
+import Documents from "./sections/Documents";
 import Profile from "./sections/Profile";
 import SetupForm from "./sections/Setup";
 import { errorText, t } from "./strings";
@@ -293,6 +294,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           {section === "chat" && <Chat me={me} startWith={chatStart} />}
           {section === "console" && <Console />}
           {section === "agent" && <Agent me={me} />}
+          {section === "documents" && <Documents me={me} />}
           {section &&
             ![
               "clients",
@@ -303,6 +305,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               "chat",
               "console",
               "agent",
+              "documents",
             ].includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>

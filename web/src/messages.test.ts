@@ -44,6 +44,7 @@ function message(fields: Partial<ChatMessage> = {}): ChatMessage {
     starred: false,
     forwarded: false,
     contacts: [],
+    library_id: null,
     ...fields,
   };
 }

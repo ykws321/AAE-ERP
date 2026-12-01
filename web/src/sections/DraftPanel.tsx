@@ -4,7 +4,7 @@ import { Bot, Mic, Square } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { AgentDraft } from "../types";
+import type { AgentDraft, FileRef } from "../types";
 import { MAX_SECONDS, canRecord, clockText, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
 
@@ -18,6 +18,8 @@ export default function DraftPanel(props: {
   waitingId: number;
   canSend: boolean;
   onUse: (text: string) => void;
+  // Файлы базы из черновика уходят клиенту только по кнопке сотрудника (S30).
+  onAttach: (files: FileRef[]) => void;
 }) {
   const { dialogId, waitingId } = props;
   // Итог для 1 сообщения клиента: черновик или ошибка. id — номер этого сообщения.
@@ -26,6 +28,8 @@ export default function DraftPanel(props: {
   const [redo, setRedo] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [copied, setCopied] = useState(false);
+  // Номер черновика, файлы которого сотрудник уже приложил.
+  const [attached, setAttached] = useState(0);
   // Правка голосом: текст, который система услышала в записи. id — сообщение клиента.
   const [heard, setHeard] = useState({ id: 0, text: "" });
   const [hearing, setHearing] = useState(false);
@@ -143,6 +147,11 @@ export default function DraftPanel(props: {
           )}
           <p className="draft-text">{live.text}</p>
           {live.note && <p className="draft-note">{live.note}</p>}
+          {live.files.length > 0 && (
+            <p className="draft-note">
+              {t.agent.files(live.files.map((file) => `«${file.title}»`).join(", "))}
+            </p>
+          )}
           <div className="actions">
             {props.canSend && (
               <button
@@ -151,6 +160,19 @@ export default function DraftPanel(props: {
                 onClick={() => props.onUse(live.text)}
               >
                 {t.agent.use}
+              </button>
+            )}
+            {props.canSend && live.files.length > 0 && (
+              <button
+                className="ghost compact"
+                type="button"
+                disabled={attached === live.id}
+                onClick={() => {
+                  setAttached(live.id);
+                  props.onAttach(live.files);
+                }}
+              >
+                {attached === live.id ? t.agent.attached : t.agent.attach}
               </button>
             )}
             <button className="ghost compact" type="button" onClick={() => void copy(live.text)}>

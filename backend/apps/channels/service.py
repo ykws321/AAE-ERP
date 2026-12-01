@@ -474,6 +474,12 @@ def _save_media(channel: Channel, media: dict, *, voice: bool) -> dict:
     return _store_file(channel, data, mime, (media["name"] or name)[:255])
 
 
+def file_kind(mime: str) -> str:
+    """Вид сообщения по типу файла: фото, видео, аудио или документ."""
+    group = mime.split("/")[0]
+    return group if group in ("image", "video", "audio") else "file"
+
+
 def _store_file(channel: Channel, data: bytes, mime: str, name: str) -> dict:
     """Кладёт файл в папку MEDIA_ROOT. Имя файла на диске — хеш его содержимого."""
     extension = mimetypes.guess_extension(mime) or Path(name).suffix or ".bin"
@@ -990,16 +996,31 @@ def send_agent(dialog_id: int, text: str) -> Message:
     if not text:
         raise ApiProblem(422, "text_required")
     dialog = Dialog.objects.select_related("channel").get(pk=dialog_id)
-    if dialog.is_personal:
-        raise ApiProblem(409, "personal_dialog")
-    if dialog.channel.mode != Channel.Mode.SEND:
-        raise ApiProblem(409, "mirror_mode")
-    if dialog.channel.state != Channel.State.WORKING:
-        raise ApiProblem(409, "channel_offline")
+    _check_open(dialog)
     with transaction.atomic():
         opener = openers.is_opener(dialog, timezone.now())
         message = _outgoing(None, dialog, text, origin=Message.Origin.AGENT, opener=opener)
         return _queue(message)
+
+
+def send_agent_file(dialog_id: int, *, name: str, data: bytes, library_id: int) -> Message:
+    """Файл из базы, который приложил агент в режиме «сам». Очередь и правила — как у текста."""
+    mime = UPLOADS.get(Path(name).suffix.lower())
+    if mime is None or not data or len(data) > MAX_UPLOAD:
+        raise ApiProblem(422, "attachment_type")
+    dialog = Dialog.objects.select_related("channel").get(pk=dialog_id)
+    _check_open(dialog)
+    kind = file_kind(mime)
+    stored = _store_file(dialog.channel, data, mime, name)
+    try:
+        with transaction.atomic():
+            opener = openers.is_opener(dialog, timezone.now())
+            message = _outgoing(None, dialog, "", origin=Message.Origin.AGENT, opener=opener,
+                                kind=kind, library_file_id=library_id, **stored)  # fmt: skip
+            return _queue(message)
+    except ApiProblem:
+        _drop_file(stored["media_path"])
+        raise
 
 
 def channels_by_ids(ids: list[int]) -> list[Channel]:
@@ -1393,7 +1414,8 @@ def send(user, dialog_id: int, text: str, *, reply_to: int | None = None,
 
 
 def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = "",
-              reply_to: int | None = None, request=None) -> Message:  # fmt: skip
+              reply_to: int | None = None, library_id: int | None = None,
+              request=None) -> Message:  # fmt: skip
     """Файл из системы: фото, документ, видео или аудио. Вид файла система берёт по расширению."""
     caption = str(caption or "").strip()
     if len(caption) > MAX_TEXT:
@@ -1408,16 +1430,18 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
         raise ApiProblem(422, "file_too_big")
     dialog = _open_for_reply(user, dialog_id)
     target = _reply_target(dialog, reply_to)
-    kind = mime.split("/")[0] if mime.split("/")[0] in ("image", "video", "audio") else "file"
+    kind = file_kind(mime)
     stored = _store_file(dialog.channel, data, mime, name)
     try:
-        message = _post(user, dialog, caption, kind=kind, reply_to=target, **stored)
+        message = _post(user, dialog, caption, kind=kind, reply_to=target,
+                        library_file_id=library_id, **stored)  # fmt: skip
     except ApiProblem:
         _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
         raise
     # Журнал хранит вид и размер файла. Имя файла и подпись в журнал не идут.
     record("chat.file_sent", actor=user, request=request, obj=dialog,
-           data={"message": message.pk, "kind": kind, "size": len(data)})  # fmt: skip
+           data={"message": message.pk, "kind": kind, "size": len(data),
+                 **({"library": library_id} if library_id else {})})  # fmt: skip
     return message
 
 
