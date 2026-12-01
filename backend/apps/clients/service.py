@@ -659,5 +659,3 @@ def consenting(client_ids) -> set[int]:
 def in_city(city: str) -> set[int]:
     """Клиенты города: сегмент «Регион». Регистр не важен."""
     return set(Client.objects.filter(city__iexact=city.strip()).values_list("pk", flat=True))
-
-
