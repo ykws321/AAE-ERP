@@ -1,3 +1,5 @@
+from datetime import time
+
 from django.conf import settings
 from django.db import models
 
@@ -62,6 +64,17 @@ class Channel(models.Model):
     # Очередь номера: когда уйдёт следующее сообщение и когда ушло последнее.
     next_send_at = models.DateTimeField(null=True, blank=True)
     last_sent_at = models.DateTimeField(null=True, blank=True)
+    # Сообщение первым: компания пишет клиенту, который сейчас не ждёт ответа и давно не писал.
+    # В проекте продукта это «личное сообщение». Границы — таблица «Темп номера».
+    opener_limit = models.PositiveSmallIntegerField("сообщений первым в день", default=20)
+    opener_pause_from = models.PositiveSmallIntegerField("пауза от, минут", default=2)
+    opener_pause_to = models.PositiveSmallIntegerField("пауза до, минут", default=5)
+    hours_from = models.TimeField("часы отправки: с", default=time(10, 0))
+    hours_to = models.TimeField("часы отправки: до", default=time(18, 0))
+    # Дни отправки: цифры дней недели, 1 — понедельник.
+    send_days = models.CharField("дни отправки", max_length=7, default="12345")
+    # Первое подключение номера к шлюзу. От него идёт прогрев: 10 дней только ответы.
+    linked_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -174,6 +187,10 @@ class Message(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
     # Причина состояния «ошибка»: код для экрана.
     fail_code = models.CharField(max_length=40, blank=True)
+    # Компания написала первой: сообщение входит в дневной лимит номера.
+    opener = models.BooleanField("сообщение первым", default=False)
+    # Сообщение из системы уйдёт не раньше этого времени.
+    due_at = models.DateTimeField(null=True, blank=True)
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -194,6 +211,12 @@ class Message(models.Model):
         constraints = [
             # Повтор вебхука не создаёт копию сообщения.
             models.UniqueConstraint(fields=["dialog", "remote_id"], name="channels_message_uniq")
+        ]
+        indexes = [
+            # Счёт сообщений первым за день и поиск отложенных сообщений.
+            models.Index(
+                fields=["due_at"], condition=models.Q(opener=True), name="channels_opener_due"
+            )
         ]
 
     def __str__(self):

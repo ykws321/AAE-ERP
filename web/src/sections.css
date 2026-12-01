@@ -612,10 +612,9 @@ p.ok-line {
 }
 .rows.clients .rows-head,
 .rows.clients .row {
-  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(
-      0,
-      1.2fr
-    ) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr)
+    minmax(0, 1fr);
 }
 .rows.products .rows-head,
 .rows.products .row {
@@ -1247,6 +1246,20 @@ video.msg-media {
   outline: none;
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
+/* Подсказка над полем ввода: человек пишет клиенту первым. */
+.chat-feed .chat-opener {
+  max-width: none;
+  padding: 8px 12px;
+  margin: 0;
+  font-size: var(--t-s);
+  color: var(--ink);
+  background: var(--accent-soft);
+  border-top: 1px solid var(--line);
+}
+.chat-feed .chat-opener.blocked {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
 .chat-feed .chat-closed {
   max-width: none;
   padding: 12px;
@@ -1349,6 +1362,12 @@ video.msg-media {
 .checks small {
   font-size: var(--t-s);
   color: var(--ink-2);
+}
+/* Дни недели: 7 коротких флажков в 1 ряд, на телефоне ряд переносится. */
+.week {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 .qr-box {
   display: grid;

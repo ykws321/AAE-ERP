@@ -57,3 +57,13 @@ export function fromMapping(mapping: Record<string, number | null>): Record<numb
   }
   return choice;
 }
+
+// Время для часов отправки: шаг 30 минут, 24 часа. Час номера вне шага остаётся в списке.
+export function clockOptions(current: string): string[] {
+  const two = (value: number) => String(value).padStart(2, "0");
+  const grid = Array.from(
+    { length: 48 },
+    (_, half) => `${two(half >> 1)}:${half % 2 ? "30" : "00"}`,
+  );
+  return grid.includes(current) ? grid : [...grid, current].sort();
+}

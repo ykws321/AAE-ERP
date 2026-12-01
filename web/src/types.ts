@@ -200,6 +200,15 @@ export type ChatChannel = {
   typing_on: boolean;
   typing_cps: number;
   typing_max: number;
+  // Сообщения первым: границы номера, счёт за сегодня и конец прогрева.
+  opener_limit: number;
+  opener_pause_from: number;
+  opener_pause_to: number;
+  hours_from: string;
+  hours_to: string;
+  send_days: string;
+  openers_today: number;
+  warm_until: string | null;
 };
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };
@@ -233,12 +242,23 @@ export type ChatMessage = {
   transcribing: boolean;
   fail: string;
   due_at: string | null;
+  held: boolean;
+};
+
+// Подсказка для поля ввода: человек пишет первым? Причина отказа, время отправки и остаток.
+export type ChatCompose = {
+  opener: boolean;
+  blocked: string;
+  at: string | null;
+  left: number;
+  limit: number;
 };
 
 export type ChatFeed = {
   dialog: ChatDialog;
   can_send: boolean;
   can_transcribe: boolean;
+  compose: ChatCompose;
   items: ChatMessage[];
 };
 

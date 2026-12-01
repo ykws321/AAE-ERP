@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clockOptions,
   formatDate,
   formatMoment,
   formatMoney,
@@ -88,3 +89,21 @@ describe("toLocalInput", () => {
   });
 });
 
+describe("clockOptions", () => {
+  it("lists 24 hours with a step of 30 minutes", () => {
+    const options = clockOptions("10:00");
+    expect(options).toHaveLength(48);
+    expect([options[0], options[1], options[20], options[47]]).toEqual([
+      "00:00",
+      "00:30",
+      "10:00",
+      "23:30",
+    ]);
+  });
+
+  it("keeps the hour of the number when it is off the step", () => {
+    const options = clockOptions("09:45");
+    expect(options).toHaveLength(49);
+    expect(options.slice(19, 22)).toEqual(["09:30", "09:45", "10:00"]);
+  });
+});

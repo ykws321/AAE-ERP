@@ -73,6 +73,8 @@ ACTIONS: dict[str, set[str]] = {
     "chat.numbers": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Режим номера: «зеркало» или отправка. Отправку включает владелец платформы.
     "chat.mode": {Role.PLATFORM_OWNER},
+    # Лимит сообщений первым выше 20 в день (до 30) ставит владелец платформы.
+    "chat.limit": {Role.PLATFORM_OWNER},
     # Ключи и токены внешних служб вводит и меняет владелец платформы.
     "console.secrets": {Role.PLATFORM_OWNER},
     # Настройку агента общения меняет владелец платформы.
