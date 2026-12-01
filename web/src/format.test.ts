@@ -5,6 +5,7 @@ import {
   formatDate,
   formatMoment,
   formatMoney,
+  formatStamp,
   formatPack,
   formatPhone,
   fromMapping,
@@ -90,6 +91,16 @@ describe("formatMoment", () => {
   it("gives an empty text for a bad moment", () => {
     expect(formatMoment(null)).toBe("");
     expect(formatMoment("завтра")).toBe("");
+  });
+});
+
+describe("formatStamp", () => {
+  it("shows the year: the journal keeps records for years", () => {
+    const moment = new Date(2026, 10, 30, 18, 5);
+    expect(formatStamp(moment.toISOString())).toBe("30.11.2026 18:05");
+  });
+  it("gives an empty text for a bad moment", () => {
+    expect(formatStamp("завтра")).toBe("");
   });
 });
 

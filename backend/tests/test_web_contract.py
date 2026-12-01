@@ -1,5 +1,6 @@
 """Сервер и веб-приложение называют разделы, роли и коды ошибок одинаково."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -44,6 +45,44 @@ def error_codes_of_the_server() -> set[str]:
     rules = (BACKEND / "apps/channels/openers.py").read_text(encoding="utf-8")
     codes |= set(re.findall(r'(?:return|code =) "(\w+)"', rules))
     return codes
+
+
+def audit_actions_of_the_server() -> set[str]:
+    """Коды журнала: первый аргумент record(). Переменная — значения из присваивания в функции."""
+    codes = set()
+    for path in [*BACKEND.glob("apps/**/*.py"), *BACKEND.glob("config/*.py")]:
+        if "migrations" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            names = {}
+            for node in ast.walk(function):
+                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                    names[node.targets[0].id] = node.value
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Call) or not node.args:
+                    continue
+                name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+                if name != "record":
+                    continue
+                first = node.args[0]
+                if isinstance(first, ast.Name):
+                    if first.id not in names:
+                        continue  # record() самого модуля журнала: action — параметр
+                    first = names[first.id]
+                for item in ast.walk(first):
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                        codes.add(item.value)
+    return codes
+
+
+def test_every_audit_action_has_a_label():
+    codes = audit_actions_of_the_server()
+    # Проверка видит условные коды: «да» и «нет» обеих веток.
+    assert {"orders.approved", "orders.rejected", "prices.hint_declined", "user.created"} <= codes
+    assert keys_of("auditActions") == codes
 
 
 def test_every_section_has_a_label():

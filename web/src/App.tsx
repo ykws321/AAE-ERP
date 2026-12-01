@@ -27,6 +27,7 @@ import { OpenDialog, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
+import Audit from "./sections/Audit";
 import CatalogQueue from "./sections/CatalogQueue";
 import Chat from "./sections/Chat";
 import Console from "./sections/Console";
@@ -357,6 +358,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             {section === "documents" && <Documents me={me} />}
             {section === "prices" && <Prices me={me} />}
             {section === "orders" && <Orders me={me} />}
+            {section === "audit" && <Audit />}
             {section && !BUILT.includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>
@@ -433,4 +435,5 @@ const BUILT = [
   "documents",
   "prices",
   "orders",
+  "audit",
 ];

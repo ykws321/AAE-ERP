@@ -825,6 +825,19 @@ export interface Order extends OrderRow {
   skipped: number;
 }
 
+// Запись журнала действий.
+export interface AuditRow {
+  id: number;
+  created_at: string;
+  actor_email: string;
+  actor_name: string;
+  action: string;
+  object_type: string;
+  object_id: string;
+  data: Record<string, unknown>;
+  ip: string | null;
+}
+
 // Числа представлений раздела «Заказы».
 export interface OrderCounts {
   attention: number;
