@@ -17,6 +17,8 @@ from . import metrics as m
 
 # Панель → роли (вкладка «Отчёты и прогнозы»). Владелец платформы видит все панели.
 PANELS = {
+    # «Мои показатели»: менеджер видит свои отгрузки, лиды и долги (вкладка «Роли и экраны»).
+    "mine": {Role.MANAGER, Role.TEAM_LEAD},
     "sales": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "debts": {Role.DIRECTOR, Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     "clients": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
@@ -272,6 +274,33 @@ def _marketing(start, end) -> dict:
     }
 
 
+def _mine(user, start, end) -> dict:
+    """Свои показатели: только заказы и сделки сотрудника."""
+    today = timezone.localdate()
+
+    def own(rows):
+        return [row for row in rows if row["owner_id"] == user.pk]
+
+    shipped = own(orders.shipped_between(start, end))
+    window = own(orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end))
+    found = own(deals.report_leads(start, end))
+    debts = own(orders.open_debts())
+    return {
+        "tiles": [
+            _tile("shipped_sum", m.shipped_sum(shipped)),
+            _tile("shipped_orders", len(shipped)),
+            _tile("avg_check", m.avg_check(shipped)),
+            _tile("active_base", m.active_base(window)),
+            _tile("leads", len(m.leads(found, start, end))),
+            _tile("conversion", m.conversion(found, start, end)),
+            _tile("debt", m.shipped_sum(debts)),
+            _tile("overdue", m.overdue(debts, today)),
+        ],
+        "tables": [],
+        "bars": [],
+    }
+
+
 def grade_clients(grade: str, days: int) -> set[int]:
     """Клиенты класса ABC по сумме отгрузок за N дней до сегодня: сегмент «Класс A» кампаний."""
     end = timezone.localdate()
@@ -288,7 +317,9 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         raise ApiProblem(422, "bad_docs")
     start, end = _period(start, end)
     docs = docs if name in DOCS_PANELS else ""
-    if name == "sales":
+    if name == "mine":
+        data = _mine(user, start, end)
+    elif name == "sales":
         data = _sales(start, end, docs)
     elif name == "debts":
         data = _debts(docs)

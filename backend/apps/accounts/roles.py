@@ -25,8 +25,29 @@ ALL_SECTIONS = [
 ]
 
 MENU: dict[str, list[str]] = {
-    Role.MANAGER: ["my_day", "clients", "orders", "chat", "products", "prices"],
-    Role.TEAM_LEAD: ["my_day", "clients", "orders", "chat", "products", "prices", "reports"],
+    # Меню по вкладке «Роли и экраны» (T06): документы, свои показатели, свой журнал.
+    Role.MANAGER: [
+        "my_day",
+        "clients",
+        "orders",
+        "chat",
+        "products",
+        "prices",
+        "documents",
+        "reports",
+        "audit",
+    ],
+    Role.TEAM_LEAD: [
+        "my_day",
+        "clients",
+        "orders",
+        "chat",
+        "products",
+        "prices",
+        "documents",
+        "reports",
+        "audit",
+    ],
     Role.SALES_HEAD: [
         "my_day",
         "clients",
@@ -37,8 +58,19 @@ MENU: dict[str, list[str]] = {
         "campaigns",
         "reports",
         "agent",
+        "documents",
+        "audit",
     ],  # fmt: skip
-    Role.DIRECTOR: ["reports", "clients", "orders", "prices", "agent", "access"],
+    Role.DIRECTOR: [
+        "reports",
+        "clients",
+        "orders",
+        "prices",
+        "agent",
+        "access",
+        "documents",
+        "audit",
+    ],
     Role.MARKETER: ["campaigns", "clients", "prices", "reports"],
     Role.TECHNOLOGIST: ["products", "prices", "documents", "chat"],
     Role.ACCOUNTANT: ["orders", "documents", "reports"],

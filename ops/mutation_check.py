@@ -166,6 +166,15 @@ MUTATIONS = [
     ("apps/campaigns/service.py", '        if target["group"] == target["group_without"]:', "        if False:"),
     ("apps/campaigns/service.py", '    if segment == "product" and target["product_id"] is None:', "    if False:"),
     ("apps/campaigns/service.py", '        if not catalog.known_ids({data["product_id"]}):', "        if False:"),
+    # Меню и области (T06): свой журнал, журнал отдела, свои показатели.
+    ("apps/audit/api.py", "        return rows.filter(actor=user)", "        return rows"),
+    ("apps/audit/api.py", "        return rows.filter(actor__role__in=SALES)", "        return rows"),
+    (
+        "apps/audit/api.py",
+        '    rows = _scope(AuditLog.objects.exclude(actor_email=""), request.user)',
+        '    rows = (AuditLog.objects.exclude(actor_email=""))',
+    ),
+    ("apps/reports/service.py", 'return [row for row in rows if row["owner_id"] == user.pk]', "return list(rows)"),
 ]
 
 

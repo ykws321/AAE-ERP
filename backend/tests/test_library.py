@@ -57,7 +57,9 @@ def put(client, name, data, **fields):
 
 def test_documents_section_uploads_edits_and_archives(client, people, settings, monkeypatch):
     chat.login(client, people["manager"])
-    assert client.get(LIB).status_code == 403  # у менеджера нет раздела «Документы»
+    # Менеджер видит раздел «Документы» (T06, вкладка «Роли и экраны»), но не правит базу.
+    assert client.get(LIB).status_code == 200
+    assert put(client, "проба.pdf", b"%PDF-1.4 proba").status_code == 403
     chat.login(client, people["accountant"])
     assert client.get(LIB).status_code == 200
     assert put(client, "Декларация.pdf", PDF).status_code == 403  # бухгалтер только смотрит

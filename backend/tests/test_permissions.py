@@ -37,7 +37,7 @@ def test_anonymous_gets_401(client, db):
 
 
 def test_role_without_the_section_gets_403(client, make_user):
-    make_user(role=Role.MANAGER)
+    make_user(role=Role.STOREKEEPER)
     do_login(client)
     response = client.get(URL)
     assert response.status_code == 403

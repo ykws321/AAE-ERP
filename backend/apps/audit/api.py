@@ -5,11 +5,24 @@ from datetime import date, datetime
 from django.db.models import Q
 from ninja import Query, Router, Schema
 
+from apps.accounts.models import Role
 from apps.accounts.permissions import require_section
 
 from .models import AuditLog
 
 router = Router(tags=["audit"])
+
+# Область журнала по вкладке «Роли и экраны»: менеджер — свои действия, руководитель группы
+# и РОП — действия отдела продаж, директор и владелец платформы — все.
+SALES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
+
+
+def _scope(rows, user):
+    if user.role == Role.MANAGER:
+        return rows.filter(actor=user)
+    if user.role in (Role.TEAM_LEAD, Role.SALES_HEAD):
+        return rows.filter(actor__role__in=SALES)
+    return rows
 
 
 class AuditOut(Schema):
@@ -55,7 +68,7 @@ def _out(row: AuditLog) -> dict:
 @require_section("audit")
 def list_audit(request, filters: Query[AuditFilter]):
     """Записи журнала от новых к старым. Параметр before листает назад по id."""
-    rows = AuditLog.objects.select_related("actor").order_by("-id")
+    rows = _scope(AuditLog.objects.select_related("actor"), request.user).order_by("-id")
     if filters.before is not None:
         rows = rows.filter(id__lt=filters.before)
     modules = [name.strip() for name in filters.groups.split(",") if name.strip()]
@@ -82,5 +95,7 @@ def list_audit(request, filters: Query[AuditFilter]):
 @require_section("audit")
 def actors(request):
     """Почты сотрудников, которые есть в журнале: список для фильтра."""
-    rows = AuditLog.objects.exclude(actor_email="").values_list("actor_email", flat=True)
+    rows = _scope(AuditLog.objects.exclude(actor_email=""), request.user).values_list(
+        "actor_email", flat=True
+    )
     return sorted(set(rows.distinct()))
