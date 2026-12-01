@@ -95,7 +95,11 @@ def test_drafts_are_off_until_the_platform_owner_turns_them_on(client, world, mo
     login(client, world["m1"])
     start = client.get(f"{AGENT}/policy").json()
     assert start == {"drafts_on": False, "intro": "", "model": "claude-sonnet-5-5",
-                     "daily_limit": 200, "key_set": False, "drafts_today": 0}  # fmt: skip
+                     "daily_limit": 200, "key_set": False, "calls_today": 0,
+                     "work_from": "09:00", "work_to": "18:00", "work_days": "12345",
+                     "wait_minutes": 3, "prices_on": False,
+                     "handoff_text": "Спасибо! Передаю ваш вопрос менеджеру. "
+                                     "Он ответит вам в рабочее время."}  # fmt: skip
     off = post_json(client, url(world))
     assert (off.status_code, off.json()) == (409, {"error": "drafts_off"})
     assert post_json(client, f"{AGENT}/policy", {"drafts_on": True}).status_code == 403
@@ -165,7 +169,7 @@ def test_agent_writes_a_draft_from_one_dialog_only(client, ready, model):
     log = AuditLog.objects.get(action="agent.draft_made")
     assert log.data == {"draft": saved.pk, "status": "ready", "reason": "", "redo": False}
     assert REPLY not in json.dumps(log.data, ensure_ascii=False)
-    assert client.get(f"{AGENT}/policy").json()["drafts_today"] == 1
+    assert client.get(f"{AGENT}/policy").json()["calls_today"] == 1
 
 
 @pytest.mark.parametrize(

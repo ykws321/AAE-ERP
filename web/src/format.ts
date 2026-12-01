@@ -33,6 +33,11 @@ export function formatMoney(value: string): string {
   return /^0*$/.test(cents) ? grouped : `${grouped},${cents.padEnd(2, "0").slice(0, 2)}`;
 }
 
+// Целое число с группами разрядов: 12500 → «12 500».
+export function formatCount(value: number): string {
+  return formatMoney(String(Math.round(value)));
+}
+
 // «25.000» и «кг» → «25 кг». «0.500» → «0,5».
 export function formatPack(size: string | null, unit: string): string {
   if (!size) return "";

@@ -285,6 +285,32 @@ def add_task(user, deal_id: int, title: str, due_at, *, request=None) -> Task:
     return task
 
 
+def agent_task(
+    client_id: int | None, title: str, *, minutes: int = 30, to_head=False, fallback=None
+) -> Task | None:
+    """Задача от агента общения: он передал диалог человеку.
+
+    Задача идёт сотруднику открытой сделки клиента, иначе fallback (сотрудник номера).
+    to_head: задача РОП (жалоба).
+    Клиента без карточки или без открытой сделки система не трогает: задачи нет.
+    """
+    deal = (
+        Deal.objects.filter(client_id=client_id, result=Deal.Result.OPEN).order_by("-id").first()
+        if client_id
+        else None
+    )
+    if deal is None:
+        return None
+    assignee = deal.owner or fallback
+    if to_head:
+        head = User.objects.filter(is_active=True, role=Role.SALES_HEAD).order_by("id").first()
+        assignee = head or assignee
+    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+                               due_at=timezone.now() + timedelta(minutes=minutes))  # fmt: skip
+    record("deals.task_added", obj=deal, data={"task": task.pk, "by": "agent"})
+    return task
+
+
 def finish_task(user, task_id: int, *, request=None) -> Task:
     with transaction.atomic():
         task = Task.objects.select_for_update().select_related("deal").filter(pk=task_id).first()

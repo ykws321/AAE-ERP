@@ -121,6 +121,8 @@ class DialogOut(Schema):
     client_id: int | None
     client: str
     is_personal: bool
+    # Диалог ведёт человек: агент не отвечает.
+    human_only: bool
     unread: int
     last_at: datetime | None
     last_text: str
@@ -272,6 +274,7 @@ def _dialog(dialog) -> dict:
         "client_id": dialog.client_id,
         "client": dialog.client.name if dialog.client else "",
         "is_personal": dialog.is_personal,
+        "human_only": dialog.human_only,
         "unread": dialog.unread,
         "last_at": dialog.last_at,
         "last_text": dialog.last_text,
@@ -457,6 +460,18 @@ def read(request, dialog_id: int):
 @require_action("chat.work")
 def personal(request, dialog_id: int, body: PersonalIn):
     return _dialog(service.set_personal(request.user, dialog_id, body.personal, request=request))
+
+
+class HumanIn(Schema):
+    human: bool
+
+
+@router.post("/dialogs/{dialog_id}/human", response=DialogOut)
+@require_section("chat")
+@require_action("chat.work")
+def human(request, dialog_id: int, body: HumanIn):
+    """Метка «ведёт человек»: агент не отвечает в диалоге."""
+    return _dialog(service.set_human(request.user, dialog_id, body.human, request=request))
 
 
 @router.post("/dialogs/{dialog_id}/stop", response=DoneOut)

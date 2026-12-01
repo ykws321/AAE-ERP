@@ -231,6 +231,8 @@ export type ChatDialog = {
   client_id: number | null;
   client: string;
   is_personal: boolean;
+  // «Ведёт человек»: агент не отвечает в диалоге.
+  human_only: boolean;
   unread: number;
   last_at: string | null;
   last_text: string;
@@ -292,7 +294,100 @@ export type AgentPolicy = {
   model: string;
   daily_limit: number;
   key_set: boolean;
-  drafts_today: number;
+  calls_today: number;
+  work_from: string;
+  work_to: string;
+  work_days: string;
+  wait_minutes: number;
+  handoff_text: string;
+  prices_on: boolean;
+};
+
+export type AgentState = {
+  stopped: boolean;
+  stopped_at: string | null;
+  stopped_by: string;
+  learn: number;
+  draft: number;
+  auto: number;
+  paused: number;
+  can_stop: boolean;
+  can_resume: boolean;
+  can_review: boolean;
+  can_edit: boolean;
+};
+
+export type AgentLaunch = {
+  id: number;
+  skill: string;
+  function: string;
+  circle: string;
+  channel_ids: number[];
+  channels: string[];
+  hours: string;
+  max_messages: number | null;
+  volume: number | null;
+  daily_dialogs: number;
+  intro: string;
+  stop_on_complaint: boolean;
+  state: "on" | "paused" | "off";
+  reason: string;
+  created_by: string;
+  started_at: string | null;
+  updated_at: string;
+  stats: {
+    dialogs: number;
+    dialogs_today: number;
+    answers: number;
+    handoffs: number;
+    drafts_used: number;
+    drafts_clean: number;
+  };
+};
+
+export type AgentReadiness = {
+  skill: string;
+  days: number;
+  shadow: number;
+  reviewed: number;
+  match: number;
+  critical_last50: number;
+  drafts: number;
+  drafts_clean: number;
+};
+
+export type AgentLaunches = {
+  items: AgentLaunch[];
+  readiness: AgentReadiness[];
+  channels: { id: number; title: string }[];
+  can_edit: boolean;
+};
+
+export type AgentRun = {
+  id: number;
+  skill: string;
+  function: string;
+  status: string;
+  reason: string;
+  dialog_id: number;
+  who: string;
+  client_text: string;
+  text: string;
+  note: string;
+  human_text: string;
+  review: string;
+  review_note: string;
+  reviewed_by: string;
+  delivery: string;
+  created_at: string;
+};
+
+export type AgentCost = {
+  day: string;
+  skill: string;
+  calls: number;
+  tokens_in: number;
+  tokens_out: number;
 };
 
 export type AgentDraft = {

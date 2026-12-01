@@ -70,6 +70,23 @@ def test_unknown_section_is_refused_when_the_code_loads():
         require_section("no_such_section")
 
 
+# Маршрут агента -> раздел и право. Другие маршруты агента: раздел «Сообщения» и chat.work.
+AGENT_ROUTES = {
+    ("/agent/policy", "POST"): ("console", "console.agent"),
+    ("/agent/hours", "POST"): ("console", "console.agent"),
+    ("/agent/state", "GET"): ("agent", None),
+    ("/agent/stop", "POST"): ("agent", "agent.stop"),
+    ("/agent/resume", "POST"): ("agent", "agent.resume"),
+    ("/agent/launches", "GET"): ("agent", None),
+    ("/agent/launches", "POST"): ("agent", "agent.launch"),
+    ("/agent/launches/{launch_id}", "POST"): ("agent", "agent.launch"),
+    ("/agent/launches/{launch_id}/state", "POST"): ("agent", "agent.stop"),
+    ("/agent/runs", "GET"): ("agent", "agent.review"),
+    ("/agent/runs/{run_id}/review", "POST"): ("agent", "agent.review"),
+    ("/agent/costs", "GET"): ("agent", "agent.launch"),
+}
+
+
 def test_every_route_names_its_section():
     """Новый маршрут без require_section роняет этот тест."""
     checked = 0
@@ -86,13 +103,13 @@ def test_every_route_names_its_section():
                     continue
                 assert getattr(operation.view_func, "section", None), f"{full} has no section"
                 # Агент: черновики видит отдел продаж, настройку меняет владелец платформы.
+                # Раздел «Агент»: запуски, «Стоп», журнал. Права — матрица вкладки «Роли и экраны».
                 if full.startswith("/agent"):
                     action = getattr(operation.view_func, "action", None)
-                    change = full == "/agent/policy" and "POST" in operation.methods
-                    wanted = "console.agent" if change else "chat.work"
+                    key = (full, "POST" if "POST" in operation.methods else "GET")
+                    section, wanted = AGENT_ROUTES.get(key, ("chat", "chat.work"))
                     assert action == wanted, f"{full} must require {wanted}"
-                    wanted = "console" if change else "chat"
-                    assert operation.view_func.section == wanted, f"{full} is not in {wanted}"
+                    assert operation.view_func.section == section, f"{full} is not in {section}"
                 # Ключи и токены видит и меняет только владелец платформы.
                 if full.startswith("/console/secrets"):
                     action = getattr(operation.view_func, "action", None)

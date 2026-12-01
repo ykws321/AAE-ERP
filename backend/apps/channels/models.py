@@ -147,6 +147,8 @@ class Dialog(models.Model):
     )
     # Личный диалог сотрудника: система не хранит его текст.
     is_personal = models.BooleanField(default=False)
+    # Диалог ведёт человек: агент не отвечает. Метку ставит агент при передаче или сотрудник.
+    human_only = models.BooleanField(default=False)
     unread = models.PositiveIntegerField(default=0)
     last_at = models.DateTimeField(null=True, blank=True, db_index=True)
     last_text = models.CharField(max_length=160, blank=True)
