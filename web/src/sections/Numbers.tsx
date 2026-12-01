@@ -8,6 +8,8 @@ import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
 import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import { useStudies } from "../study";
+import StudyLine from "./StudyLine";
 
 const API = "/api/v1/chat/channels";
 // QR-код живёт 20–60 секунд: окно просит новую картинку и состояние номера через эти паузы.
@@ -425,6 +427,7 @@ export default function Numbers(props: {
   const [qr, setQr] = useState<ChatChannel | null>(null);
   const [pausing, setPausing] = useState<ChatChannel | null>(null);
   const canResume = props.me.actions.includes("chat.resume");
+  const studies = useStudies(props.me, data);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const loading = Boolean(
@@ -518,6 +521,7 @@ export default function Numbers(props: {
                 {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
               </p>
               <History channel={channel} />
+              <StudyLine study={studies[channel.id]} />
               {canManage && (
                 <div className="actions">
                   {channel.state !== "working" && (

@@ -6,8 +6,9 @@ from ninja import Field, File, Query, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
+from apps.channels import service as channels
 
-from . import service
+from . import learning, service
 
 router = Router(tags=["agent"])
 
@@ -200,6 +201,9 @@ class RunOut(Schema):
     reviewed_by: str
     # Судьба ответа клиенту: состояние сообщения или cancelled — сотрудник убрал его из очереди.
     delivery: str
+    # Урок из комментария разбора: состояние и текст. Урока нет — пустые строки.
+    lesson_state: str
+    lesson_text: str
     created_at: datetime
 
 
@@ -247,6 +251,7 @@ def _launch(launch) -> dict:
 
 def _run(run) -> dict:
     dialog = run.dialog
+    lesson = getattr(run, "lesson", None)
     return {
         "id": run.pk,
         "skill": run.skill,
@@ -263,6 +268,8 @@ def _run(run) -> dict:
         "review_note": run.review_note,
         "reviewed_by": service._person(run.reviewed_by),
         "delivery": run.sent.status if run.sent_id else "cancelled" if run.status == "sent" else "",
+        "lesson_state": lesson.state if lesson else "",
+        "lesson_text": lesson.text if lesson else "",
         "created_at": run.created_at,
     }
 
@@ -362,3 +369,134 @@ def review(request, run_id: int, body: ReviewIn):
 @require_action("agent.launch")
 def costs(request):
     return service.costs()
+
+
+class FileOut(Schema):
+    kind: str
+    name: str
+    count: int
+
+
+class StudyOut(Schema):
+    channel_id: int
+    title: str
+    # Пусто: агент этот номер не изучал. run — изучает, done — изучил.
+    state: str
+    total: int
+    done: int
+    examples: int
+    digest: str
+    summary: str
+    files: list[FileOut]
+    finished_at: datetime | None
+
+
+class LearningOut(Schema):
+    studies: list[StudyOut]
+    examples: dict[str, int]
+    lessons: dict[str, int]
+    can_edit: bool
+
+
+class LessonOut(Schema):
+    id: int
+    source: str
+    skill: str
+    situation: str
+    answer: str
+    review: str
+    comment: str
+    text: str
+    state: str
+    topic: str
+    author: str
+    edited: bool
+    switched_by: str
+    switched_at: datetime | None
+    created_at: datetime
+
+
+class LessonsOut(Schema):
+    items: list[LessonOut]
+    total: int
+
+
+class LessonIn(Schema):
+    text: str | None = Field(None, max_length=2000)
+    state: str | None = Field(None, max_length=10)
+
+
+def _lesson(row) -> dict:
+    return {
+        "id": row.pk,
+        "source": row.source,
+        "skill": row.skill,
+        "situation": row.situation,
+        "answer": row.answer,
+        "review": row.review,
+        "comment": row.comment,
+        "text": row.text,
+        "state": row.state,
+        "topic": row.topic,
+        "author": service._person(row.author),
+        "edited": row.edited,
+        "switched_by": service._person(row.switched_by),
+        "switched_at": row.switched_at,
+        "created_at": row.created_at,
+    }
+
+
+@router.get("/learning", response=LearningOut)
+@require_section("agent")
+@require_action("agent.review")
+def learning_view(request):
+    """Обучение агента: изучение переписки по номерам, число примеров и уроков."""
+    return {
+        "studies": learning.studies(request.user),
+        **learning.counts(),
+        "can_edit": has_action(request.user, "agent.lessons"),
+    }
+
+
+@router.post("/learning/{channel_id}/study", response=StudyOut)
+@require_section("agent")
+@require_action("agent.lessons")
+def study(request, channel_id: int):
+    """Агент изучает все чаты номера заново."""
+    channels.get_channel(request.user, channel_id)
+    learning.start_study(channel_id, actor=request.user, request=request)
+    return next(row for row in learning.studies(request.user) if row["channel_id"] == channel_id)
+
+
+@router.post("/learning/{channel_id}/digest", response=StudyOut)
+@require_section("agent")
+@require_action("agent.lessons")
+def digest(request, channel_id: int):
+    """Выводы по истории номера заново: после ключа модели или ошибки модели."""
+    channels.get_channel(request.user, channel_id)
+    learning.ask_digest(channel_id, actor=request.user, request=request)
+    return next(row for row in learning.studies(request.user) if row["channel_id"] == channel_id)
+
+
+@router.get("/lessons", response=LessonsOut)
+@require_section("agent")
+@require_action("agent.review")
+def lessons(
+    request,
+    state: str = Query("", max_length=10),
+    skill: str = Query("", max_length=20),
+    source: str = Query("", max_length=10),
+    offset: int = Query(0, ge=0),
+):
+    rows, total = learning.lessons(state=state, skill=skill, source=source, offset=offset)
+    return {"items": [_lesson(row) for row in rows], "total": total}
+
+
+@router.post("/lessons/{lesson_id}", response=LessonOut)
+@require_section("agent")
+@require_action("agent.lessons")
+def set_lesson(request, lesson_id: int, body: LessonIn):
+    """Владелец платформы правит урок, включает или выключает его."""
+    changed = learning.set_lesson(lesson_id, text=body.text, state=body.state,
+                                  actor=request.user, request=request)  # fmt: skip
+    return _lesson(changed)

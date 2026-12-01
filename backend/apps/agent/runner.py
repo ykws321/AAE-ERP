@@ -20,8 +20,8 @@ from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import catalog, llm, prompt, rules
-from .models import Draft, Launch, Policy, Run
+from . import catalog, learning, llm, prompt, rules
+from .models import Draft, Launch, LearnCall, Policy, Run
 
 ANSWER = "agent.answer"
 CLOSE = "agent.close"
@@ -96,10 +96,11 @@ def _dialogs(launch: Launch, since=None) -> int:
 
 
 def calls_today() -> int:
-    """Запросы к модели за сегодня: черновики по кнопке и ответы по запускам."""
+    """Запросы к модели за сегодня: черновики по кнопке, ответы по запускам и обучение."""
     day = timezone.localdate()
     drafts = Draft.objects.filter(created_at__date=day, tokens_out__gt=0).count()
-    return drafts + Run.objects.filter(created_at__date=day, tokens_out__gt=0).count()
+    learn = LearnCall.objects.filter(created_at__date=day).count()
+    return drafts + learn + Run.objects.filter(created_at__date=day, tokens_out__gt=0).count()
 
 
 def pause(launch: Launch, reason: str, *, actor=None, request=None) -> bool:
@@ -119,13 +120,15 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
     """1 запрос к модели. Отдаёт ответ модели и цены каталога, которые агенту можно назвать."""
     found = None
     allowed = ()
+    said = message.text or message.transcript
     if skill in ("product", "price"):
         prices = policy.prices_on and skill == "price"
-        said = message.text or message.transcript
         found = products.match_products(said, prices=prices)
         allowed = tuple(value for card in found for value in card.get("цены", {}).values())
     answer = llm.complete(
-        prompt.system(intro, skill=skill, send=send, prices=bool(allowed)),
+        prompt.system(
+            intro, skill=skill, send=send, prices=bool(allowed), lessons=learning.lessons_for(skill)
+        ),
         prompt.user(
             dialog=dialog,
             messages=channels.history(dialog),
@@ -133,6 +136,7 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             instruction="",
             previous="",
             products=found,
+            examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
         ),  # fmt: skip
         model=policy.model,
         key=vault.get("ai_key"),

@@ -7,7 +7,7 @@ from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
 from apps.agent import catalog as agent_catalog
 from apps.agent import rules as agent_rules
-from apps.agent.models import Launch, Run
+from apps.agent.models import Launch, Lesson, Run, Study
 from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
@@ -135,3 +135,10 @@ def test_agent_codes_have_labels():
     assert keys_of("agentRuns") == set(Run.Status.values)
     assert keys_of("agentReviews") == set(Run.Review.values)
     assert keys_of("agentVerdicts") == set(agent_rules.VERDICTS)
+
+
+def test_learning_codes_have_labels():
+    assert keys_of("lessonStates") == set(Lesson.State.values)
+    assert keys_of("lessonTopics") == set(Lesson.Topic.values)
+    assert keys_of("lessonSources") == set(Lesson.Source.values)
+    assert keys_of("studyDigests") == {value or "none" for value in Study.Digest.values}
