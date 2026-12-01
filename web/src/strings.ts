@@ -1007,6 +1007,15 @@ export const t = {
     cloudflare_tunnel_token: "Нужен для доступа к CRM вне офиса.",
   } as Record<string, string>,
   console: {
+    logins: "Попытки входа",
+    loginsHint: (limit: number, window: number, hours: number) =>
+      `Почты с неверными паролями за ${hours} часа. ${limit} неверных паролей за ${window} минут с любых адресов закрывают вход на почту. 5 подряд с 1 адреса закрывают этот адрес на 15 минут.`,
+    loginsNone: "Неверных паролей нет.",
+    loginLine: (failures: number, addresses: number, when: string) =>
+      `Неверных паролей: ${failures} · адресов: ${addresses} · последний ${when}`,
+    loginLocked: "Вход закрыт",
+    loginOpen: "Вход открыт",
+    unlock: "Снять блок",
     keys: "Ключи и токены",
     keysHint: "Система хранит значение в зашифрованном виде и не показывает его.",
     notSet: "не задан",
@@ -1799,6 +1808,8 @@ export const t = {
     "agent.study_started": "Агент начал изучать чаты",
     "auth.login": "Вход",
     "auth.login_blocked": "Вход заблокирован",
+    "auth.email_locked": "Почта закрыта: много неверных паролей с разных адресов",
+    "auth.email_unlocked": "Блок почты снят",
     "auth.login_denied": "Вход запрещён",
     "auth.login_failed": "Неверный пароль",
     "auth.logout": "Выход",

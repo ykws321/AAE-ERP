@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
-import { clockOptions, formatMoment } from "../format";
+import { clockOptions, formatMoment, formatStamp } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type {
@@ -10,6 +10,7 @@ import type {
   BackupState,
   ChatChannels,
   JobsState,
+  LoginAlerts,
   SecretRow,
   VoiceState,
 } from "../types";
@@ -419,6 +420,73 @@ function BackupBlock() {
   );
 }
 
+// Попытки входа (T08): почты с неверными паролями и общий блок почты.
+function LoginsBlock() {
+  const [state, setState] = useState<LoginAlerts | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getJson<LoginAlerts>("/api/v1/console/logins")
+      .then((data) => active && setState(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function unlock(email: string) {
+    setBusy(true);
+    setError("");
+    try {
+      setState(await postJson<LoginAlerts>("/api/v1/console/logins/unlock", { email }));
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="console-block">
+      <h2>{t.console.logins}</h2>
+      {state && (
+        <p className="muted">{t.console.loginsHint(state.limit, state.window, state.hours)}</p>
+      )}
+      {error && <ErrorLine text={error} />}
+      {state && state.items.length === 0 && <p className="muted">{t.console.loginsNone}</p>}
+      {state && state.items.length > 0 && (
+        <ul className="keys">
+          {state.items.map((row) => (
+            <li key={row.email}>
+              <div>
+                <b>{row.email}</b>
+                <small>
+                  {t.console.loginLine(row.failures, row.addresses, formatStamp(row.last_at))}
+                </small>
+              </div>
+              <span className={row.locked ? "badge bad" : "badge"}>
+                {row.locked ? t.console.loginLocked : t.console.loginOpen}
+              </span>
+              {row.locked && (
+                <button
+                  className="ghost compact"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => unlock(row.email)}
+                >
+                  {t.console.unlock}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function JobsBlock() {
   const [state, setState] = useState<JobsState | null>(null);
   const [error, setError] = useState("");
@@ -574,6 +642,7 @@ export default function Console() {
       </section>
       <AgentBlock turn={keysTurn} />
       <VoiceBlock turn={keysTurn} />
+      <LoginsBlock />
       <JobsBlock />
       <BackupBlock />
       <section className="console-block">

@@ -203,3 +203,56 @@ def test_every_role_has_a_menu_from_known_sections():
         assert set(sections) <= set(ALL_SECTIONS)
     assert MENU[Role.AGENT] == []
     assert MENU[Role.PLATFORM_OWNER] == ALL_SECTIONS
+
+
+def guess(client, address, password="wrong-password", email=EMAIL):
+    body = {"email": email, "password": password}
+    return post_json(client, LOGIN_URL, body, REMOTE_ADDR=address)
+
+
+def test_20_failures_from_many_addresses_lock_the_email(client, make_user):
+    make_user()
+    make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    for number in range(19):
+        assert guess(client, f"10.0.1.{number}").status_code == 401
+    assert guess(client, "10.0.2.1", PASSWORD).status_code == 200  # 19 — ещё не блок
+    post_json(client, LOGOUT_URL)
+    for number in range(20):
+        guess(client, f"10.0.3.{number}")
+    # С нового адреса и с верным паролем: почта закрыта. Другая почта входит.
+    answer = guess(client, "10.0.4.1", PASSWORD)
+    assert (answer.status_code, answer.json()) == (429, {"error": "too_many_attempts"})
+    guess(client, "10.0.4.2", PASSWORD)
+    assert AuditLog.objects.filter(action="auth.email_locked").count() == 1  # 1 запись на блок
+    assert AuditLog.objects.get(action="auth.email_locked").data == {"email": EMAIL, "failures": 20}
+    # Владелец платформы видит почту в консоли и снимает блок.
+    assert guess(client, "10.0.5.1", PASSWORD, "owner@example.kz").status_code == 200
+    shown = client.get("/api/v1/console/logins").json()
+    assert (shown["limit"], shown["window"]) == (20, 60)
+    row = shown["items"][0]
+    assert (row["email"], row["failures"], row["addresses"], row["locked"]) == (
+        EMAIL,
+        39,
+        39,
+        True,
+    )
+    after = post_json(client, "/api/v1/console/logins/unlock", {"email": EMAIL.upper()}).json()
+    assert after["items"][0]["locked"] is False
+    post_json(client, LOGOUT_URL)
+    assert guess(client, "10.0.6.1", PASSWORD).status_code == 200
+
+
+def test_email_lock_ends_with_the_window(client, make_user, settings):
+    make_user()
+    for number in range(20):
+        guess(client, f"10.0.1.{number}")
+    age = timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES + 1)
+    AuditLog.objects.filter(action="auth.login_failed").update(created_at=timezone.now() - age)
+    assert guess(client, "10.0.2.1", PASSWORD).status_code == 200
+
+
+def test_only_the_owner_sees_login_alerts(client, make_user):
+    make_user(role=Role.SALES_HEAD)
+    do_login(client)
+    assert client.get("/api/v1/console/logins").status_code == 403
+    assert post_json(client, "/api/v1/console/logins/unlock", {"email": EMAIL}).status_code == 403

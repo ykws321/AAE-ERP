@@ -175,6 +175,12 @@ MUTATIONS = [
         '    rows = (AuditLog.objects.exclude(actor_email=""))',
     ),
     ("apps/reports/service.py", 'return [row for row in rows if row["owner_id"] == user.pk]', "return list(rows)"),
+    # Общий лимит входа на почту (T08): окно, сброс входом и снятием блока, 1 запись на блок.
+    ("apps/accounts/views.py", " or service.email_locked(", " and service.email_locked("),
+    ("apps/accounts/service.py", '        "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,', '        "locked": len(failures) > settings.LOGIN_EMAIL_FAILURE_LIMIT,'),
+    ("apps/accounts/service.py", '        if row["action"] == "auth.login" and row["actor_email"] == email:', '        if False:'),
+    ("apps/accounts/service.py", '        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == email:', '        elif False:'),
+    ("apps/accounts/service.py", '                and row["created_at"] > state["reset"] for row in rows)', '                for row in rows) and False'),
 ]
 
 

@@ -37,6 +37,12 @@ def record(action: str, *, actor=None, request=None, obj=None, data: dict | None
     )
 
 
+def events(actions, since) -> list[dict]:
+    """Записи журнала с нужными кодами после since: код, сотрудник, адрес, время, данные."""
+    rows = AuditLog.objects.filter(action__in=list(actions), created_at__gt=since).order_by("id")
+    return list(rows.values("action", "actor_email", "ip", "created_at", "data"))
+
+
 def history(obj, limit: int = 100) -> list[AuditLog]:
     """Записи журнала об 1 объекте: новые сверху."""
     rows = AuditLog.objects.filter(object_type=obj._meta.label_lower, object_id=str(obj.pk))
