@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import {
+  Check,
   FileText,
   Image as ImageIcon,
   Mic,
   Music,
   Paperclip,
   Pause,
+  Pencil,
   Play,
   Plus,
+  Reply,
   Send,
   Smile,
   Trash,
@@ -27,6 +30,7 @@ type Pick = keyof typeof PICKS;
 
 // Строка сообщения как в WhatsApp (S29): «+» с видами вложений, эмодзи, поле-пилюля,
 // микрофон или «Отправить». Запись: корзина, точка и время, живая волна, пауза, отправка.
+// Ответ на сообщение: полоса цитаты над строкой. Правка: полоса «Изменение» и «Сохранить».
 export default function Composer(props: {
   dialogId: number;
   text: string;
@@ -35,8 +39,12 @@ export default function Composer(props: {
   busy: boolean;
   act: (run: () => Promise<unknown>) => void;
   onError: (text: string) => void;
+  reply: { id: number; who: string; line: string } | null;
+  onCancelReply: () => void;
+  editing: { id: number; line: string } | null;
+  onCancelEdit: () => void;
 }) {
-  const { dialogId, text, setText, act } = props;
+  const { dialogId, text, setText, act, reply, editing } = props;
   const [files, setFiles] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
@@ -59,6 +67,15 @@ export default function Composer(props: {
   );
   const recording = recorder.seconds !== null;
 
+  // Ответ или правка: курсор встаёт в поле ввода.
+  const target = reply?.id ?? editing?.id ?? 0;
+  useEffect(() => {
+    if (target) field.current?.focus();
+  }, [target]);
+
+  // Ответ на первое сообщение отправки: поле формы для файла и голосового.
+  const replyField = (): Record<string, string> => (reply ? { reply_to: String(reply.id) } : {});
+
   // Меню закрывается клавишей Escape.
   useEffect(() => {
     if (!menu) return;
@@ -78,7 +95,8 @@ export default function Composer(props: {
         type: recorded.type,
       });
       try {
-        await upload(`${API}/dialogs/${dialogId}/send-voice`, record);
+        await upload(`${API}/dialogs/${dialogId}/send-voice`, record, replyField());
+        props.onCancelReply();
       } finally {
         URL.revokeObjectURL(recorded.url);
       }
@@ -87,7 +105,17 @@ export default function Composer(props: {
 
   function send(event?: FormEvent) {
     event?.preventDefault();
-    if (props.busy || props.blocked) return;
+    if (props.busy) return;
+    if (editing) {
+      const changed = text;
+      if (!changed.trim()) return;
+      act(async () => {
+        await postJson(`${API}/messages/${editing.id}/edit`, { text: changed });
+        props.onCancelEdit();
+      });
+      return;
+    }
+    if (props.blocked) return;
     if (recording) {
       sendOnStop.current = true;
       recorder.stop();
@@ -102,16 +130,24 @@ export default function Composer(props: {
     if (!text.trim() && files.length === 0) return;
     const queue = files;
     const caption = text;
+    const quote = replyField();
     act(async () => {
-      // Файлы уходят по очереди. Подпись идёт с первым файлом, как в WhatsApp.
+      // Файлы уходят по очереди. Подпись и цитата идут с первым файлом, как в WhatsApp.
       for (const [index, file] of queue.entries()) {
         await upload(`${API}/dialogs/${dialogId}/send-file`, file, {
           caption: index === 0 ? caption : "",
+          ...(index === 0 ? quote : {}),
         });
         setFiles((rows) => rows.filter((row) => row !== file));
       }
-      if (queue.length === 0) await postJson(`${API}/dialogs/${dialogId}/send`, { text: caption });
+      if (queue.length === 0) {
+        await postJson(`${API}/dialogs/${dialogId}/send`, {
+          text: caption,
+          reply_to: reply?.id ?? null,
+        });
+      }
       setText("");
+      props.onCancelReply();
     });
   }
 
@@ -140,6 +176,10 @@ export default function Composer(props: {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       send();
+    } else if (event.key === "Escape" && (reply || editing)) {
+      event.preventDefault();
+      if (editing) props.onCancelEdit();
+      else props.onCancelReply();
     }
   }
 
@@ -150,6 +190,24 @@ export default function Composer(props: {
   ];
   return (
     <form className="composer" onSubmit={send}>
+      {(reply || editing) && (
+        <div className="composer-quote">
+          {editing ? <Pencil aria-hidden="true" /> : <Reply aria-hidden="true" />}
+          <span>
+            <b>{editing ? t.chat.editing : t.chat.replyTo(reply?.who ?? "")}</b>
+            <small>{editing ? editing.line : reply?.line}</small>
+          </span>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label={editing ? t.chat.cancelEdit : t.chat.cancelReply}
+            title={editing ? t.chat.cancelEdit : t.chat.cancelReply}
+            onClick={editing ? props.onCancelEdit : props.onCancelReply}
+          >
+            <X aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {files.length > 0 && (
         <ul className="composer-files">
           {files.map((file) => {
@@ -293,6 +351,29 @@ export default function Composer(props: {
             disabled={props.busy || props.blocked}
           >
             <Send aria-hidden="true" />
+          </button>
+        </div>
+      ) : editing ? (
+        <div className="composer-row">
+          <div className="composer-pill">
+            <textarea
+              ref={field}
+              rows={1}
+              value={text}
+              maxLength={4000}
+              aria-label={t.chat.editing}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={onKey}
+            />
+          </div>
+          <button
+            className="composer-go"
+            type="submit"
+            aria-label={t.chat.saveEdit}
+            title={t.chat.saveEdit}
+            disabled={props.busy || !text.trim()}
+          >
+            <Check aria-hidden="true" />
           </button>
         </div>
       ) : (

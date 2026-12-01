@@ -27,8 +27,11 @@ from datetime import UTC, datetime
 from django.conf import settings
 
 # MESSAGES_SET: история чатов, которую WhatsApp отдаёт номеру при входе по QR-коду (D-061).
+# MESSAGES_EDITED и MESSAGES_DELETE: правка и удаление сообщения у всех (S29).
 HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE", "CALL",
-               "MESSAGES_SET"]  # fmt: skip
+               "MESSAGES_SET", "MESSAGES_EDITED", "MESSAGES_DELETE"]  # fmt: skip
+# Удаление у всех приходит протокольным сообщением этого вида.
+REVOKE = ("REVOKE", 0, "0")
 # Настройки номера в шлюзе. syncFullHistory: при входе WhatsApp отдаёт всю историю чатов.
 SETTINGS = {
     "groupsIgnore": True,
@@ -249,14 +252,29 @@ def _typing(body: dict, typing_ms: int) -> tuple[dict, float]:
     return body, TIMEOUT + max(typing_ms, 0) / 1000
 
 
-def send_text(code: str, chat_id: str, text: str, *, typing_ms: int = 0) -> str:
-    """Отправляет текст. Отдаёт номер сообщения в канале."""
-    body, timeout = _typing({"number": chat_id, "text": text}, typing_ms)
+def quote(chat_id: str, remote_id: str, from_me: bool, text: str) -> dict:
+    """Цитата ответа: сообщение, на которое отвечает компания."""
+    return {
+        "key": {"remoteJid": chat_id, "fromMe": from_me, "id": remote_id},
+        "message": {"conversation": text},
+    }
+
+
+def _with_quote(body: dict, quoted: dict | None) -> dict:
+    return {**body, "quoted": quoted} if quoted else body
+
+
+def send_text(code: str, chat_id: str, text: str, *, typing_ms: int = 0,
+              quoted: dict | None = None) -> str:  # fmt: skip
+    """Отправляет текст. Отдаёт номер сообщения в канале. quoted — ответ на сообщение."""
+    body = _with_quote({"number": chat_id, "text": text}, quoted)
+    body, timeout = _typing(body, typing_ms)
     return _sent_id(_call("POST", _path("/message/sendText/{code}", code), body, timeout=timeout))
 
 
 def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data: bytes,
-               caption: str = "", typing_ms: int = 0) -> str:  # fmt: skip
+               caption: str = "", typing_ms: int = 0,
+               quoted: dict | None = None) -> str:  # fmt: skip
     """Отправляет файл: фото, видео, аудио или документ. Отдаёт номер сообщения в канале."""
     body = {
         "number": chat_id,
@@ -266,20 +284,40 @@ def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data
         "fileName": name,
         "caption": caption,
     }
-    body, timeout = _typing(body, typing_ms)
+    body, timeout = _typing(_with_quote(body, quoted), typing_ms)
     return _sent_id(_call("POST", _path("/message/sendMedia/{code}", code), body, timeout=timeout))
 
 
-def send_voice(code: str, chat_id: str, data: bytes, *, recording_ms: int = 0) -> str:
+def send_voice(code: str, chat_id: str, data: bytes, *, recording_ms: int = 0,
+               quoted: dict | None = None) -> str:  # fmt: skip
     """Голосовое сообщение. Шлюз переводит запись в ogg/opus и шлёт её как голосовое.
 
     Пока идёт пауза recording_ms, собеседник видит «записывает аудио…». Перевод звука
     занимает время: запрос ждёт дольше обычного.
     """
     body = {"number": chat_id, "audio": base64.b64encode(data).decode(), "encoding": True}
-    body, timeout = _typing(body, recording_ms)
+    body, timeout = _typing(_with_quote(body, quoted), recording_ms)
     path = _path("/message/sendWhatsAppAudio/{code}", code)
     return _sent_id(_call("POST", path, body, timeout=timeout + CONVERT_TIMEOUT))
+
+
+def send_reaction(code: str, chat_id: str, remote_id: str, from_me: bool, emoji: str) -> None:
+    """Реакция компании на сообщение. Пустая реакция снимает прошлую."""
+    body = {"key": {"remoteJid": chat_id, "fromMe": from_me, "id": remote_id}, "reaction": emoji}
+    _call("POST", _path("/message/sendReaction/{code}", code), body)
+
+
+def edit_text(code: str, chat_id: str, remote_id: str, text: str) -> None:
+    """Правка своего текста у собеседника. WhatsApp даёт править 15 минут."""
+    body = {"number": chat_id, "text": text,
+            "key": {"remoteJid": chat_id, "fromMe": True, "id": remote_id}}  # fmt: skip
+    _call("POST", _path("/chat/updateMessage/{code}", code), body)
+
+
+def delete_for_all(code: str, chat_id: str, remote_id: str) -> None:
+    """Удаление своего сообщения у собеседника."""
+    body = {"id": remote_id, "remoteJid": chat_id, "fromMe": True}
+    _call("DELETE", _path("/chat/deleteMessageForEveryone/{code}", code), body)
 
 
 def mark_read(code: str, chat_id: str, remote_ids: list[str]) -> None:
@@ -383,14 +421,51 @@ def _content(message: dict) -> tuple[str, dict, bool]:
     return "", {}, once
 
 
+def _reaction(key: dict, body: dict) -> dict | None:
+    """Реакция собеседника или компании: сообщение-цель и эмодзи. Пустой эмодзи снимает реакцию."""
+    target = body.get("key") or {}
+    chat_id, remote_id = str(key.get("remoteJid") or ""), str(target.get("id") or "")
+    if not remote_id or not PERSON.match(chat_id):
+        return None
+    emoji = str(body.get("text") or "")[:16]
+    return {"type": "reaction", "chat_id": chat_id, "remote_id": remote_id,
+            "from_me": bool(key.get("fromMe")), "emoji": emoji}  # fmt: skip
+
+
+def _text_of(message: dict) -> str:
+    kind, body, _ = _content(message or {})
+    if kind in ("conversation", "extendedTextMessage"):
+        return str(body.get("text") or "")
+    return str(body.get("caption") or "") if kind in MEDIA else ""
+
+
+def _changed(row: dict) -> dict | None:
+    """Правка или удаление у всех: протокольное сообщение шлюза."""
+    key = row.get("key") or {}
+    chat_id, remote_id = str(key.get("remoteJid") or ""), str(key.get("id") or "")
+    if not remote_id or not PERSON.match(chat_id):
+        return None
+    event = {"chat_id": chat_id, "remote_id": remote_id, "from_me": bool(key.get("fromMe"))}
+    if row.get("type") in REVOKE:
+        return {"type": "deleted", **event}
+    # Шлюз шлёт этим событием и другие протокольные сообщения. Правка — только с новым текстом.
+    edited = row.get("editedMessage")
+    if not isinstance(edited, dict):
+        return None
+    return {"type": "edited", **event, "text": _text_of(edited)}
+
+
 def _message(data: dict) -> dict | None:
     key = data.get("key") or {}
     chat_id, remote_id = str(key.get("remoteJid") or ""), str(key.get("id") or "")
     if not remote_id or not PERSON.match(chat_id):
         return None
     kind, body, once = _content(data.get("message") or {})
+    if kind == "reactionMessage":
+        return _reaction(key, body)
     if not kind or kind in SERVICE:
         return None
+    context = data.get("contextInfo") or body.get("contextInfo") or {}
     event = {
         "type": "message",
         "remote_id": remote_id,
@@ -404,6 +479,9 @@ def _message(data: dict) -> dict | None:
         "text": "",
         "kind": "other",
         "media": None,
+        # Ответ собеседника на сообщение: номер сообщения-цитаты. Пересланное: метка WhatsApp.
+        "reply_to": str(context.get("stanzaId") or "") if isinstance(context, dict) else "",
+        "forwarded": bool(isinstance(context, dict) and context.get("isForwarded")),
     }
     if kind in ("conversation", "extendedTextMessage"):
         event["kind"], event["text"] = "text", str(body.get("text") or "")
@@ -462,6 +540,17 @@ def parse(body: dict) -> tuple[str, list[dict]]:
             event = _call_event(row)
             if event:
                 events.append(event)
+        elif kind == "messages.edited":
+            event = _changed(row)
+            if event:
+                events.append(event)
+        elif kind == "messages.delete":
+            # Удаление с телефона: поля ключа лежат в строке. Удаление через шлюз: в поле key.
+            target = row["key"] if isinstance(row.get("key"), dict) else row
+            remote_id, chat_id = str(target.get("id") or ""), str(target.get("remoteJid") or "")
+            if remote_id and PERSON.match(chat_id):
+                events.append({"type": "deleted", "chat_id": chat_id, "remote_id": remote_id,
+                               "from_me": bool(target.get("fromMe"))})  # fmt: skip
     if kind == "messages.set":
         # Шлюз шлёт историю частями. Ход загрузки — в процентах, последняя часть — isLatest.
         events.append({"type": "history", "progress": min(_size(body.get("progress")), 100),

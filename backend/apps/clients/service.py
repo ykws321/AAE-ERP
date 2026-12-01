@@ -278,6 +278,24 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     return get_client(client_id)
 
 
+def append_note(client_id: int, line: str, *, actor, request=None) -> Client:
+    """Добавляет строку в конец заметки клиента. Например, сообщение из переписки (S29)."""
+    line = str(line or "").strip()
+    if not line:
+        raise ApiProblem(422, "text_required")
+    with transaction.atomic():
+        client = Client.objects.select_for_update().filter(pk=client_id).first()
+        if client is None:
+            raise ApiProblem(404, "not_found")
+        note = client.note.rstrip()
+        client.note = f"{note}\n{line}" if note else line
+        client.save(update_fields=["note", "updated_at"])
+    # Журнал хранит имя поля, а не текст: в заметке имена и телефоны людей.
+    record("clients.updated", actor=actor, request=request, obj=client,
+           data={"fields": ["note"], "phones_added": 0, "phones_removed": 0})  # fmt: skip
+    return client
+
+
 # --- Загрузка из файла ---------------------------------------------------------
 
 

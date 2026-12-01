@@ -2309,3 +2309,428 @@ video.msg-media {
 .voice-player audio {
   display: none;
 }
+
+/* Действия с сообщением (S29). Меню плавает над лентой: поверхность и тень, как меню «+». */
+.msg {
+  position: relative;
+}
+/* Кнопка меню стоит рядом с пузырём, а не на тексте. */
+.msg-more {
+  position: absolute;
+  top: 2px;
+  right: -34px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.msg.out > .msg-more {
+  right: auto;
+  left: -34px;
+}
+.msg-more svg {
+  width: 16px;
+  height: 16px;
+}
+.msg:hover > .msg-more,
+.msg:focus-within > .msg-more,
+.msg-more[aria-expanded="true"] {
+  opacity: 1;
+}
+/* Сенсорный экран: наведения нет, кнопка меню видна всегда, но тише. */
+@media (hover: none) {
+  .msg-more {
+    opacity: 0.7;
+  }
+}
+.msg-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 6;
+  display: grid;
+  min-width: 248px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--surface-shadow);
+}
+.msg-menu.out {
+  right: 0;
+  left: auto;
+}
+.msg-menu.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.msg-menu > button,
+.msg-menu > a {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 12px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.msg-menu > button svg,
+.msg-menu > a svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-2);
+}
+.msg-menu > button.danger,
+.msg-menu > button.danger svg {
+  color: var(--danger);
+}
+.msg-menu button:hover,
+.msg-menu button:focus-visible,
+.msg-menu a:hover,
+.msg-menu a:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.msg-react {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.msg-react button,
+.msg-react-grid button {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 34px;
+  height: 38px;
+  padding: 0;
+  font-size: var(--t-xl);
+  line-height: 1;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-pill);
+}
+.msg-react button[aria-checked="true"],
+.msg-react-grid button[aria-checked="true"] {
+  background: var(--accent-soft);
+}
+.msg-react .msg-react-more {
+  flex: none;
+  width: 34px;
+  color: var(--ink-2);
+  background: var(--bg);
+}
+.msg-react-more svg {
+  width: 18px;
+  height: 18px;
+}
+.msg-react-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.chat-msgs .msg .msg-forwarded {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-right: 28px;
+  font-size: var(--t-s);
+  font-style: italic;
+  color: var(--ink-2);
+}
+.msg-forwarded svg {
+  width: 14px;
+  height: 14px;
+}
+.msg-quote {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 10px;
+  margin-right: 24px;
+  font: inherit;
+  font-size: var(--t-s);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: var(--line);
+  border: 0;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-s);
+}
+.msg-quote b {
+  color: var(--accent);
+}
+.msg-quote span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.msg-quote span.gone {
+  text-decoration: line-through;
+}
+/* Удалено у всех: собеседник текст не видит, сотрудник видит его приглушённым. */
+.chat-msgs .msg.gone > p:not(.msg-note) {
+  color: var(--ink-2);
+}
+.msg.picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.chat-msgs.selecting .msg {
+  padding-left: 40px;
+  cursor: pointer;
+}
+.msg-pick {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.msg.flash {
+  animation: msg-flash calc(var(--slow) * 5) var(--ease);
+}
+@keyframes msg-flash {
+  from {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+}
+.msg-meta svg {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.msg-meta .link {
+  font-size: inherit;
+}
+.msg-reactions {
+  display: flex;
+  gap: 4px;
+  justify-self: start;
+  margin-bottom: -2px;
+}
+.msg-reactions > * {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: var(--t-m);
+  line-height: 1;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+}
+.msg-reactions button {
+  cursor: pointer;
+  border-color: var(--accent);
+}
+/* Закреплённые: строка под шапкой диалога. Нажатие ведёт к сообщению и к следующему. */
+.chat-pinned {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+.chat-pinned svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.chat-pinned span {
+  display: grid;
+  min-width: 0;
+}
+.chat-pinned span,
+.chat-starred button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-pinned small,
+.chat-starred small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.chat-starred {
+  display: grid;
+  gap: 2px;
+  max-height: 40%;
+  padding: 8px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.chat-starred > b {
+  padding: 4px 8px;
+}
+.chat-starred > .muted {
+  padding: 4px 8px;
+  margin: 0;
+}
+.chat-starred button {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.chat-starred button:hover,
+.chat-starred button:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.chat-select-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.chat-select-bar > span {
+  flex: 1;
+  font-weight: 600;
+}
+.composer-quote {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 6px 6px 12px;
+  background: var(--surface);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-s);
+}
+.composer-quote > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.composer-quote span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.composer-quote b {
+  font-size: var(--t-s);
+  color: var(--accent);
+}
+.composer-quote small {
+  overflow: hidden;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forward-list {
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+}
+/* Кнопки диалога: на компьютере в шапке, на телефоне в меню «Ещё». */
+.chat-top {
+  position: relative;
+}
+.chat-tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.chat-tool-label,
+.chat-top .chat-tools-toggle {
+  display: none;
+}
+/* Телефон: меню сообщения — лист снизу экрана поверх нижнего меню. */
+@media (max-width: 860px) {
+  .msg-menu,
+  .msg-menu.out,
+  .msg-menu.up {
+    position: fixed;
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    z-index: 20;
+    max-height: 70dvh;
+    overflow-y: auto;
+  }
+  .chat-top .chat-tools-toggle {
+    display: grid;
+  }
+  .chat-tools {
+    position: absolute;
+    top: calc(100% - 4px);
+    right: 8px;
+    z-index: 7;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    align-items: stretch;
+    min-width: 220px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-m);
+    box-shadow: var(--surface-shadow);
+  }
+  .chat-tools.open {
+    display: flex;
+  }
+  .chat-tools .icon-button {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-start;
+    width: auto;
+    padding: 0 12px;
+    background: none;
+    border: 0;
+    border-radius: var(--r-s);
+    box-shadow: none;
+  }
+  .chat-tools .icon-button:hover,
+  .chat-tools .icon-button:focus-visible {
+    background: var(--accent-soft);
+  }
+  .chat-tool-label {
+    display: inline;
+    color: var(--ink);
+  }
+}
