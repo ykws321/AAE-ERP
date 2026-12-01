@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
-import { loadOrdersSetup, money, OPEN_STAGES } from "../orders";
+import { useViews } from "../nav";
+import type { ViewItem } from "../nav";
+import { loadOrdersSetup, money, OPEN_STAGES, stepsOf, stepState } from "../orders";
 import { t } from "../strings";
-import type { Order, OrderList, OrderRow, OrdersSetup } from "../types";
+import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { Empty, ErrorLine, Modal } from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
 const o = t.orders;
-type Tab = "attention" | "list" | "board";
+type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
 const ALARMS = ["overdue", "reserve_released", "returned"];
 
@@ -45,6 +47,23 @@ function today(): string {
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
 
+// Капсула этапа и тонкая полоса этапов под ней: сколько шагов заказ прошёл.
+export function StageMark({ stage, deferral }: { stage: string; deferral: number }) {
+  const steps = stepsOf({ deferral_days: deferral });
+  return (
+    <span className="stage-mark">
+      <span className={`badge stage-${stage}`}>{t.orderStages[stage] ?? stage}</span>
+      {stage !== "cancelled" && (
+        <span className="stage-strip" data-stage={stage} aria-hidden="true">
+          {steps.map((step) => (
+            <i key={step} data-state={stepState(steps, stage, step)} />
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 // Карточка заказа в воронке и в списке «Ждут вас».
 export function OrderCard({ row, onOpen }: { row: OrderRow; onOpen: () => void }) {
   return (
@@ -53,13 +72,9 @@ export function OrderCard({ row, onOpen }: { row: OrderRow; onOpen: () => void }
         <b>{row.client_name}</b>
         <span className="num">{o.title(row.id)}</span>
       </span>
+      <StageMark stage={row.stage} deferral={row.deferral_days} />
       <small>
-        {[
-          t.orderStages[row.stage],
-          row.total !== null ? money(row.total) : "",
-          row.owner,
-          formatMoment(row.stage_at),
-        ]
+        {[row.total !== null ? money(row.total) : "", row.owner, formatMoment(row.stage_at)]
           .filter(Boolean)
           .join(" · ")}
       </small>
@@ -77,7 +92,9 @@ function ClientPick(props: { onPick: (clientId: number) => void; onClose: () => 
   useEffect(() => {
     if (query.length < 2) return;
     let active = true;
-    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, { q: query })
+    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, {
+      q: query,
+    })
       .then((rows) => active && setFound(rows))
       .catch(() => active && setFound([]));
     return () => {
@@ -138,7 +155,7 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
             <OrderMarks row={row} />
           </span>
           <span>
-            <span className={`badge stage-${row.stage}`}>{t.orderStages[row.stage]}</span>
+            <StageMark stage={row.stage} deferral={row.deferral_days} />
           </span>
           <span className="num cell-price">{money(row.total)}</span>
           <span>{row.owner}</span>
@@ -149,11 +166,12 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
   );
 }
 
-function ListTab(props: { setup: OrdersSetup; turn: number; onOpen: (id: number) => void }) {
+// Список заказов. mine: представление «Мои заказы».
+function ListTab(props: { mine: boolean; turn: number; onOpen: (id: number) => void }) {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [stage, setStage] = useState("");
-  const [mine, setMine] = useState(false);
+  const mine = props.mine;
   const list = useList<OrderRow, OrderList>(
     (offset) => getJson<OrderList>(`${API}/list`, { q: query, stage, mine, offset }),
     `${query}|${stage}|${mine}|${props.turn}`,
@@ -185,12 +203,6 @@ function ListTab(props: { setup: OrdersSetup; turn: number; onOpen: (id: number)
             </option>
           ))}
         </select>
-        {props.setup.can_all && props.setup.can_work && (
-          <label className="toggle">
-            <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
-            {o.mine}
-          </label>
-        )}
         {list.data && <span className="count num">{list.data.total}</span>}
       </div>
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
@@ -287,7 +299,35 @@ export default function Orders({ me }: { me: Me }) {
   const [open, setOpen] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
   const [turn, setTurn] = useState(0);
+  const [counts, setCounts] = useState<OrderCounts | null>(null);
   const [error, setError] = useState("");
+  const pick = useCallback((key: string) => setTab(key as Tab), []);
+
+  // Числа представлений обновляются после каждого изменения заказа.
+  useEffect(() => {
+    let active = true;
+    getJson<OrderCounts>(`${API}/counts`)
+      .then((data) => active && setCounts(data))
+      .catch(() => active && setCounts(null));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  const views: ViewItem[] | null = setup && [
+    {
+      key: "attention",
+      label: o.tabs.attention,
+      count: counts?.attention ?? null,
+      alarm: true,
+    },
+    ...(setup.can_all && setup.can_work
+      ? [{ key: "mine", label: o.tabs.mine, count: counts?.mine ?? null }]
+      : []),
+    { key: "list", label: o.tabs.list, count: counts?.all ?? null },
+    { key: "board", label: o.tabs.board },
+  ];
+  useViews(views, tab, pick);
 
   useEffect(() => {
     let active = true;
@@ -325,21 +365,11 @@ export default function Orders({ me }: { me: Me }) {
       {error && <ErrorLine text={error} />}
       {setup && (
         <>
-          <span className="switch tabs" role="group">
-            {(["attention", "list", "board"] as Tab[]).map((code) => (
-              <button
-                key={code}
-                type="button"
-                aria-pressed={tab === code}
-                onClick={() => setTab(code)}
-              >
-                {o.tabs[code]}
-              </button>
-            ))}
-          </span>
           <div className="tab-body">
             {tab === "attention" && <AttentionTab turn={turn} onOpen={setOpen} />}
-            {tab === "list" && <ListTab setup={setup} turn={turn} onOpen={setOpen} />}
+            {(tab === "list" || tab === "mine") && (
+              <ListTab key={tab} mine={tab === "mine"} turn={turn} onOpen={setOpen} />
+            )}
             {tab === "board" && <BoardTab turn={turn} onOpen={setOpen} />}
           </div>
         </>

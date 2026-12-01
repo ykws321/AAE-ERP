@@ -3,11 +3,13 @@ import type { ReactNode } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
 import { t } from "./strings";
 
-// Окно поверх экрана. Материал — стекло: окно плавает над рабочей областью.
+// Окно поверх экрана. Материал — плотная поверхность с тенью. На телефоне окно выезжает снизу.
 export function Modal(props: {
   title: string;
   onClose: () => void;
   wide?: boolean;
+  // Окно-карточка: свойства слева, работа справа.
+  xl?: boolean;
   sticky?: boolean;
   children: ReactNode;
 }) {
@@ -22,7 +24,7 @@ export function Modal(props: {
   return (
     <dialog
       ref={box}
-      className={props.wide ? "modal glass wide" : "modal glass"}
+      className={["modal", props.wide && "wide", props.xl && "xl"].filter(Boolean).join(" ")}
       aria-labelledby={heading}
       onClose={props.onClose}
       onClick={(event) => {

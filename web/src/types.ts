@@ -724,6 +724,7 @@ export interface OrderRow {
   stage: string;
   stage_at: string;
   docs: string;
+  deferral_days: number;
   // Складу цены не приходят: null.
   total: string | null;
   lines: number | null;
@@ -822,6 +823,13 @@ export interface Order extends OrderRow {
   terms: OrderTerms | null;
   actions: string[];
   skipped: number;
+}
+
+// Числа представлений раздела «Заказы».
+export interface OrderCounts {
+  attention: number;
+  mine: number;
+  all: number;
 }
 
 export interface OrdersSetup {

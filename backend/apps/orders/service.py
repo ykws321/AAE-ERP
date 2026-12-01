@@ -877,6 +877,7 @@ def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
         "stage": order.stage,
         "stage_at": order.stage_at,
         "docs": order.docs,
+        "deferral_days": order.deferral_days,
         "total": order.total if prices else None,
         "lines": getattr(order, "lines_count", None),
         "created_at": order.created_at,
@@ -885,6 +886,16 @@ def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
         "reserve_released": bool(order.reserve_released_at),
         "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
         "reason": reason,
+    }
+
+
+def counts(user) -> dict:
+    """Числа для представлений раздела: ждут действия, мои заказы, все видимые заказы."""
+    rows = visible(user)
+    return {
+        "attention": len(attention(user)),
+        "mine": rows.filter(owner=user).count(),
+        "all": rows.count(),
     }
 
 

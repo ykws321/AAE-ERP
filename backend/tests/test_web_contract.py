@@ -48,6 +48,8 @@ def error_codes_of_the_server() -> set[str]:
 
 def test_every_section_has_a_label():
     assert keys_of("menu") == set(ALL_SECTIONS)
+    # Короткое имя для тёмной колонки и нижнего меню телефона.
+    assert keys_of("menuShort") == set(ALL_SECTIONS)
 
 
 def test_every_role_has_a_label():

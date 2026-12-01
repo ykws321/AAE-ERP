@@ -171,6 +171,8 @@ def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, peo
     page = client.get(f"{API}/list").json()
     assert page["total"] == 1 and page["counts"]["reserve"] == {"count": 1, "sum": "58251.25"}
     assert page["items"][0]["lines"] == 3
+    # Срок оплаты нужен списку: полоса этапов ставит оплату до или после отгрузки.
+    assert page["items"][0]["deferral_days"] == 0
     log = AuditLog.objects.get(action="orders.submitted")
     assert log.data["stage"] == "reserve" and log.data["checks"] == ["stock_unknown"]
     # Заказ ушёл из черновика: правка и повторная отправка не проходят.
@@ -671,3 +673,25 @@ def test_render_text_helpers():
     assert render._terms({"deferral_days": 0}) == "Оплата: предоплата"
     assert render._terms({"deferral_days": 7}) == "Оплата: отсрочка 7 дн. от отгрузки"
     assert File.Kind.ORDER == "order" and Line.__name__ == "Line"
+
+
+# --- Счётчики представлений раздела (D-074) ---------------------------------------------------
+
+
+def test_order_views_count_waiting_mine_and_all(client, people, kinds, shop, cafe):
+    terms(cafe, kinds["opt"], deferral_days=14)
+    chat.login(client, people["other"])
+    new_order(client, cafe)  # чужой черновик
+    chat.login(client, people["manager"])
+    new_order(client, cafe)
+    new_order(client, cafe)
+    # Менеджер видит только свои заказы: 2 черновика ждут его, всего 2.
+    assert client.get(f"{API}/counts").json() == {"attention": 2, "mine": 2, "all": 2}
+    # Строка списка несёт отсрочку: полоса этапов ставит отгрузку до оплаты.
+    rows = client.get(f"{API}/list").json()["items"]
+    assert [row["deferral_days"] for row in rows] == [14, 14]
+    chat.login(client, people["head"])
+    # РОП видит все 3 заказа. Своих нет. Черновики не ждут РОП.
+    assert client.get(f"{API}/counts").json() == {"attention": 0, "mine": 0, "all": 3}
+    chat.login(client, people["marketer"])
+    assert client.get(f"{API}/counts").status_code == 403

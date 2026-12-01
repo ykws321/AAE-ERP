@@ -326,6 +326,13 @@ p.muted.hint {
   background: none;
   border: 1px solid var(--line);
   border-radius: var(--r-s);
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+.icon-button:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
 }
 .icon-button svg,
 .link.with-icon svg {
@@ -708,17 +715,20 @@ p.ok-line {
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
-  background: var(--line);
-  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
 }
 .badge.status-active,
 .badge.action-new {
   color: var(--accent);
   background: var(--accent-soft);
+  border-color: transparent;
 }
 .badge.status-refused {
   color: var(--danger);
   background: var(--danger-soft);
+  border-color: transparent;
 }
 
 .empty {
@@ -735,15 +745,17 @@ p.ok-line {
   margin: 0 0 8px;
 }
 
-/* Окно поверх экрана */
+/* Окно поверх экрана: плотная поверхность с тенью (D-074). */
 .modal {
   width: min(560px, calc(100vw - 32px));
   max-height: min(86dvh, 860px);
   padding: 0;
   overflow: hidden;
   color: var(--ink);
+  background: var(--surface);
   border: 0;
   border-radius: var(--r-l);
+  box-shadow: var(--raise-shadow);
 }
 .modal.wide {
   width: min(920px, calc(100vw - 32px));
@@ -1535,8 +1547,9 @@ p.qr-done {
     flex-basis: 100%;
     max-width: none;
   }
+  /* Фильтры: 2 в строке, третий переходит ниже. Текст выбора не режется. */
   .toolbar select {
-    flex: 1 1 0;
+    flex: 1 1 140px;
     min-width: 0;
   }
   .rows-head {
@@ -1544,6 +1557,20 @@ p.qr-done {
   }
   .rows .row {
     padding: 12px 4px;
+  }
+  /* 3 и больше кнопок раздела: сетка 2 колонки, а не столбик во весь экран. */
+  .head-actions:has(> :nth-child(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .head-actions:has(> :nth-child(3)) > :is(.ghost, .primary) {
+    justify-content: center;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: var(--t-s);
+    line-height: 1.2;
+    text-align: center;
   }
   .rows.clients .row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1700,9 +1727,6 @@ p.qr-done {
 .agent-state {
   margin: 0 0 var(--gap);
 }
-.agent-tabs {
-  margin-bottom: var(--gap);
-}
 .agent-part {
   margin-top: calc(var(--gap) * 2);
 }
@@ -1827,17 +1851,6 @@ p.qr-done {
   .rows.figures .row {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
-  }
-  /* 5 вкладок не помещаются в узкий экран: вкладки идут лентой с прокруткой. */
-  .agent-tabs {
-    display: flex;
-    width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .agent-tabs button {
-    flex: 1 0 auto;
-    padding: 0 10px;
   }
   .agent-cards {
     grid-template-columns: minmax(0, 1fr);
@@ -2966,6 +2979,10 @@ fieldset.plain {
     justify-items: start;
     padding-left: 34px;
   }
+  /* Строка без значка: отступ под значок не нужен. */
+  .file-row:not(:has(> svg)) .file-side {
+    padding-left: 0;
+  }
 }
 
 /* Раздел «Прайс» (S34). Настройки слева, прайс справа. Телефон: 1 колонка. */
@@ -3221,11 +3238,6 @@ p.price-summary {
   .price-build {
     grid-template-columns: minmax(0, 1fr);
   }
-  .price-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
   .price-toggle {
     display: block;
     justify-self: start;
@@ -3266,17 +3278,43 @@ p.price-summary {
     grid-row: 1;
     grid-column: 2;
   }
+  /* Шаблон: имя на всю ширину, кнопки строкой под ним. */
   .price-list-row {
     flex-wrap: wrap;
+  }
+  .price-list-row .file-main {
+    flex-basis: 100%;
+  }
+  .price-list-actions {
+    width: 100%;
+  }
+  .price-list-actions .ghost {
+    flex: 1;
+  }
+  /* Отправка прайса: значок, клиент и кнопка «Скачать» в 1 строке; статус и время под ними. */
+  .file-row.price-sent {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
+  .price-sent .file-side {
+    display: flex;
+    flex-wrap: wrap;
+    grid-row: 2;
+    grid-column: 2 / -1;
+    gap: 8px;
+    align-items: center;
+    padding-left: 0;
+  }
+  .price-sent > a.icon-button {
+    grid-row: 1;
+    grid-column: 3;
   }
 }
 
 /* Раздел «Заказы» (S09): список, воронка, окно заказа, строки, проверка. */
 .hint-line {
   max-width: 80ch;
-}
-.tabs {
-  margin-bottom: var(--gap);
 }
 a.ghost.with-icon {
   justify-content: center;
@@ -3290,17 +3328,60 @@ a.ghost.with-icon {
 .rows.orders .row b + .deal-marks {
   margin-top: 4px;
 }
-.badge.stage-check,
-.badge.stage-payment {
-  color: var(--danger);
-  background: var(--danger-soft);
+/* Капсулы этапов заказа: черновик и отмена — нейтральные, проверка ждёт РОП,
+   работа идёт — акцент, закрыт — успех. */
+.badge.stage-check {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: transparent;
 }
 .badge.stage-reserve,
 .badge.stage-documents,
-.badge.stage-shipment,
-.badge.stage-closed {
+.badge.stage-payment,
+.badge.stage-shipment {
   color: var(--accent);
   background: var(--accent-soft);
+  border-color: transparent;
+}
+.badge.stage-closed {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: transparent;
+}
+.badge.stage-cancelled {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+/* Капсула этапа и тонкая полоса этапов под ней */
+/* Блок, а не строчный элемент: правило «.row span» режет строчный блок по базовой линии. */
+.stage-mark {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+}
+.stage-strip {
+  display: flex;
+  gap: 2px;
+  width: 84px;
+}
+.stage-strip i {
+  flex: 1;
+  height: 4px;
+  background: var(--line);
+  border-radius: var(--r-pill);
+}
+/* Этап и шаг — в data-атрибутах: имя этапа как класс совпадает с общими классами (.check, .draft). */
+.stage-strip i[data-state="done"],
+.stage-strip i[data-state="now"] {
+  background: var(--accent);
+}
+.stage-strip[data-stage="check"] i[data-state="now"] {
+  background: var(--warn);
+}
+.stage-strip[data-stage="closed"] i {
+  background: var(--ok);
 }
 .order-card-top {
   display: flex;
@@ -3342,20 +3423,21 @@ a.ghost.with-icon {
   margin: 12px 0 6px;
   list-style: none;
 }
+/* Шаги заказа — капсулы: пройдено, сейчас, впереди. */
 .order-step span {
   display: flex;
   gap: 4px;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 4px 6px;
+  min-height: 34px;
+  padding: 4px 8px;
   font-size: var(--t-s);
   font-weight: 600;
   color: var(--ink-2);
   text-align: center;
-  background: var(--field-bg);
+  background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: var(--r-s);
+  border-radius: var(--r-pill);
 }
 .order-step svg {
   flex: none;
@@ -3363,7 +3445,9 @@ a.ghost.with-icon {
   height: 14px;
 }
 .order-step.done span {
-  color: var(--ink);
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: transparent;
 }
 .order-step.now span {
   color: var(--accent-ink);
@@ -3581,10 +3665,12 @@ p.save-state {
 .order-checks {
   padding: 12px 14px;
   margin: 12px 0;
-  background: var(--accent-soft);
+  background: var(--ok-soft);
   border-radius: var(--r-m);
 }
-.order-checks.approval,
+.order-checks.approval {
+  background: var(--warn-soft);
+}
 .order-checks.block {
   background: var(--danger-soft);
 }
@@ -3648,6 +3734,61 @@ p.order-note {
 }
 .order-actions:empty {
   display: none;
+}
+/* Окно заказа (как карточка Zendesk): свойства слева, работа справа. */
+.modal.xl {
+  width: min(1180px, calc(100vw - 32px));
+}
+.order-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.order-props {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.order-props h3 {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.order-props .card-part {
+  margin: 0;
+}
+.order-props .order-facts {
+  margin: 0;
+}
+dl.props {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+dl.props div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+dl.props dt {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+dl.props dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.order-work {
+  min-width: 0;
+}
+.order-work .order-steps {
+  margin-top: 0;
 }
 .orders-part .order-terms {
   display: flex;
@@ -3736,6 +3877,23 @@ p.order-debt {
   .order-lines.read .order-line-amount {
     grid-row: 1;
     grid-column: 2;
+  }
+  /* Телефон: 1 колонка. Работа сверху, свойства под ней. */
+  .order-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .order-props {
+    order: 2;
+  }
+  /* 7 капсул шагов не помещаются в узкий экран: лента с прокруткой к текущему шагу. */
+  .order-steps {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .order-step {
+    flex: none;
   }
   .order-actions > * {
     flex: 1 1 calc(50% - 4px);

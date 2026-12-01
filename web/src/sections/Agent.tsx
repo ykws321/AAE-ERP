@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { OctagonX, Pause, Pencil, Play, Plus, Power, Search } from "lucide-react";
+import { useViews } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatCount, formatDate, formatMoment } from "../format";
@@ -67,6 +68,12 @@ export default function Agent({ me }: { me: Me }) {
   const tabs: Tab[] = ["launches"];
   if (state?.can_review) tabs.push("review", "journal", "learning");
   if (state?.can_edit) tabs.push("costs");
+  const pick = useCallback((key: string) => setTab(key as Tab), []);
+  useViews(
+    state && tabs.length > 1 ? tabs.map((key) => ({ key, label: p.tabs[key] })) : null,
+    tab,
+    pick,
+  );
 
   return (
     <>
@@ -100,15 +107,6 @@ export default function Agent({ me }: { me: Me }) {
       {state && <StateLine state={state} />}
       {error && <ErrorLine text={error} onRetry={refresh} />}
       {!state && !error && <p className="muted">{t.loading}</p>}
-      {state && tabs.length > 1 && (
-        <div className="switch agent-tabs" role="group" aria-label={p.tabsLabel}>
-          {tabs.map((key) => (
-            <button type="button" key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>
-              {p.tabs[key]}
-            </button>
-          ))}
-        </div>
-      )}
       {state && tab === "launches" && (
         <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
       )}

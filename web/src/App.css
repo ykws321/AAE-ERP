@@ -45,6 +45,12 @@
   letter-spacing: -0.01em;
 }
 
+.brand-line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
 .brand small {
   display: block;
   font-size: var(--t-s);
@@ -112,95 +118,328 @@
   opacity: 0.7;
 }
 
-/* ---------- Каркас: компьютер ---------- */
+/* ---------- Каркас: компьютер ----------
+ * Двухуровневая боковая панель (как в Zendesk): тёмная колонка разделов
+ * и колонка представлений раздела со счётчиками. Рабочая область — плотная поверхность.
+ */
 
 .shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: var(--gap);
-  max-width: 1760px;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
   min-height: 100dvh;
-  padding: var(--gap);
-  margin-inline: auto;
+}
+
+.shell.has-views {
+  grid-template-columns: var(--rail-w) var(--views-w) minmax(0, 1fr);
+}
+
+/* Знак компании */
+.mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  font-size: var(--t-s);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--r-m);
 }
 
 .rail {
   position: sticky;
-  top: var(--gap);
+  top: 0;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  height: calc(100dvh - 2 * var(--gap));
-  padding: 22px 12px 12px;
-}
-
-.rail .brand {
-  padding: 0 12px;
+  gap: 12px;
+  align-items: center;
+  height: 100dvh;
+  padding: 14px 6px 12px;
+  color: var(--rail-ink);
+  background: var(--rail);
 }
 
 .nav {
-  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
 }
 
-.nav button {
+.rail .nav button {
   position: relative;
-  z-index: 1;
   display: flex;
+  flex-direction: column;
   flex-shrink: 0;
-  gap: 12px;
+  gap: 3px;
   align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 2px;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--ink-2);
-  text-align: left;
+  line-height: 1.15;
+  color: var(--rail-ink);
+  text-align: center;
   background: none;
   border: 0;
   border-radius: var(--r-m);
-  transition: color var(--fast) var(--ease);
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
 }
 
-.nav button:hover,
-.nav button[aria-current="page"] {
-  color: var(--ink);
+.rail .nav button:hover {
+  color: var(--rail-ink-on);
+  background: var(--rail-hover);
 }
 
-.nav button[aria-current="page"] svg {
-  color: var(--accent);
+.rail .nav button[aria-current="page"] {
+  color: var(--rail-ink-on);
+  background: var(--rail-on);
 }
 
-.nav svg {
+/* Полоса акцента у активного раздела */
+.rail .nav button[aria-current="page"]::before {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: -6px;
+  width: 3px;
+  content: "";
+  background: var(--accent);
+  border-radius: 0 3px 3px 0;
+}
+
+.rail .nav svg {
   flex-shrink: 0;
   width: 20px;
   height: 20px;
 }
 
-/* Подсветка активного раздела. Она плавно переезжает к выбранной кнопке. */
-.pill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: var(--pill-w, 0);
-  height: var(--pill-h, 0);
-  background: var(--glass-bg-strong);
-  border-radius: var(--r-m);
-  box-shadow: var(--pill-shadow);
-  transform: translate(var(--pill-x, 0), var(--pill-y, 0));
-  transition: transform var(--slow) var(--ease);
+.rail .nav span {
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .who {
   display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--rail-line);
+}
+
+.avatar {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font-weight: 700;
+  color: var(--rail-ink-on);
+  background: var(--rail-on);
+  border: 0;
+  border-radius: var(--r-pill);
+  transition: box-shadow var(--fast) var(--ease);
+}
+
+.avatar:hover {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.rail .icon-button {
+  width: 34px;
+  height: 34px;
+  color: var(--rail-ink);
+}
+
+.rail .icon-button:hover {
+  color: var(--rail-ink-on);
+  background: var(--rail-hover);
+}
+
+/* Кнопка-значок каркаса: без рамки. Общая кнопка-значок — в sections.css. */
+.icon-button.plain {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--r-m);
+}
+
+.icon-button.plain svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Колонка представлений раздела */
+.views {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  padding: 18px 10px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.views-title {
+  margin: 4px 10px 12px;
+  font-size: var(--t-l);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.view-list {
+  display: grid;
+  gap: 2px;
+}
+
+.view-list button {
+  display: flex;
   gap: 8px;
   align-items: center;
-  padding: 10px 6px 4px 12px;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 0 10px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+  transition: background var(--fast) var(--ease);
+}
+
+.view-list button:hover {
+  background: var(--surface-2);
+}
+
+.view-list button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.view-count {
+  flex-shrink: 0;
+  min-width: 24px;
+  padding: 0 7px;
+  font-size: var(--t-s);
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--ink-2);
+  text-align: center;
+  border-radius: var(--r-pill);
+}
+
+/* Число, которое ждёт действия сотрудника */
+.view-count.alarm {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.views-bar {
+  display: none;
+}
+
+.page {
+  min-width: 0;
+  padding: 24px 28px 28px;
+  margin: 16px;
+  animation: page-in var(--slow) var(--ease) both;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.page h1 {
+  margin: 0 0 8px;
+  font-size: var(--t-2xl);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: break-word;
+}
+
+.page p {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+/* Правило .page p сильнее простого класса. Строка ошибки в разделе остаётся красной. */
+.page p.error {
+  color: var(--danger);
+}
+
+.topbar,
+.tabbar {
+  display: none;
+}
+
+.topbar-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* Окно «Все разделы» на телефоне */
+.more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.more-grid button {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 80px;
+  padding: 10px 4px;
+  font-size: var(--t-s);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
+  text-align: center;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+
+.more-grid button[aria-current="page"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.more-grid svg {
+  width: 22px;
+  height: 22px;
+}
+
+.more-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 14px;
+  margin-top: 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -218,112 +457,59 @@
   border-radius: var(--r-s);
   transition: background var(--fast) var(--ease);
 }
+
 .who-button:hover,
 .who-button:focus-visible {
   background: var(--accent-soft);
   outline: none;
 }
-.topbar-actions {
-  display: flex;
-  gap: 2px;
-  margin-left: auto;
-}
 
-.who b,
-.who span {
+.who-button b,
+.who-button span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.who b {
-  font-size: var(--t-s);
+.who-button b {
   font-weight: 600;
 }
 
-.who span {
+.who-button span {
   font-size: var(--t-s);
   color: var(--ink-2);
-}
-
-.icon-button {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  color: var(--ink-2);
-  background: none;
-  border: 0;
-  border-radius: var(--r-m);
-  transition:
-    color var(--fast) var(--ease),
-    background var(--fast) var(--ease);
-}
-
-.icon-button:hover {
-  color: var(--ink);
-  background: var(--accent-soft);
-}
-
-.icon-button svg {
-  width: 20px;
-  height: 20px;
-}
-
-.page {
-  min-width: 0;
-  padding: 28px 32px;
-  animation: page-in var(--slow) var(--ease) both;
-}
-
-@keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
-.page h1 {
-  margin: 0 0 8px;
-  font-size: var(--t-2xl);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  overflow-wrap: break-word;
-}
-
-.page p {
-  max-width: 62ch;
-  margin: 0;
-  color: var(--ink-2);
-}
-/* Правило .page p сильнее простого класса. Строка ошибки в разделе остаётся красной. */
-.page p.error {
-  color: var(--danger);
-}
-
-.topbar {
-  display: none;
 }
 
 /* ---------- Каркас: телефон ---------- */
 
 @media (max-width: 860px) {
-  .shell {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 12px 12px calc(92px + env(safe-area-inset-bottom));
+  .shell,
+  .shell.has-views {
+    display: block;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+
+  .rail,
+  .views {
+    display: none;
   }
 
   .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 9;
     display: flex;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
-    padding: 6px 6px 6px 18px;
-    border-radius: var(--r-l);
+    padding: 8px 6px 8px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .topbar .mark {
+    width: 34px;
+    height: 34px;
   }
 
   .topbar .brand {
@@ -332,45 +518,104 @@
     font-size: var(--t-m);
   }
 
-  /* На телефоне навигация — плавающая панель внизу, под большим пальцем. */
-  .rail {
-    position: fixed;
-    top: auto;
-    right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    left: 12px;
-    z-index: 10;
-    height: auto;
-    padding: 6px;
+  /* Представления раздела на телефоне — ряд капсул над рабочей областью. */
+  .views-bar {
+    display: block;
   }
 
-  .rail .brand,
-  .rail .who {
-    display: none;
+  .view-chips {
+    display: flex;
+    gap: 8px;
+    padding: 10px 10px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .nav {
-    flex-direction: row;
-    overflow: auto hidden;
-  }
-
-  .nav button {
-    flex-direction: column;
-    gap: 3px;
-    justify-content: center;
-    min-width: 72px;
-    min-height: 56px;
-    padding: 0 10px;
-    font-size: 11px;
+  .view-chips button {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 6px;
+    align-items: center;
+    min-height: 38px;
+    padding: 0 14px;
+    font-weight: 600;
+    color: var(--ink-2);
     white-space: nowrap;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-pill);
+  }
+
+  .view-chips button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: transparent;
+  }
+
+  .view-chips .view-count {
+    min-width: 0;
+    padding: 0 6px;
+    line-height: 20px;
   }
 
   .page {
-    flex: 1;
-    padding: 22px 20px;
+    padding: 18px 16px 20px;
+    margin: 10px;
   }
 
   .page h1 {
     font-size: var(--t-xl);
+  }
+
+  /* Нижнее меню телефона — единственное стекло в системе (D-074). */
+  .tabbar {
+    position: fixed;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: 10px;
+    z-index: 10;
+    display: flex;
+    gap: 2px;
+    padding: 6px;
+    border-radius: var(--r-xl);
+  }
+
+  .tabbar button {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 54px;
+    padding: 0 2px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-2);
+    background: none;
+    border: 0;
+    border-radius: var(--r-l);
+    transition:
+      color var(--fast) var(--ease),
+      background var(--fast) var(--ease);
+  }
+
+  .tabbar button[aria-current="page"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .tabbar svg {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+  }
+
+  .tabbar span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }

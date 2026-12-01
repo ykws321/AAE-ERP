@@ -7,6 +7,7 @@ import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrdersSetup } from "../types";
 import { ErrorLine } from "../ui";
+import { StageMark } from "./Orders";
 
 const API = "/api/v1/orders";
 const o = t.orders;
@@ -37,7 +38,10 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
     setBusy(true);
     setError("");
     try {
-      const order = await postJson<Order>(API, { client_id: props.clientId, repeat_of: repeatOf });
+      const order = await postJson<Order>(API, {
+        client_id: props.clientId,
+        repeat_of: repeatOf,
+      });
       props.onOpen(order.id);
     } catch (problem) {
       setError(problemText(problem));
@@ -111,9 +115,8 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           {data.orders.map((row) => (
             <li key={row.id}>
               <span>
-                <b>
-                  {o.title(row.id)} · {t.orderStages[row.stage]}
-                </b>
+                <b>{o.title(row.id)}</b>
+                <StageMark stage={row.stage} deferral={row.deferral_days} />
                 <small>
                   {[money(row.total), row.owner, formatMoment(row.created_at)]
                     .filter(Boolean)

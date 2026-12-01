@@ -37,7 +37,7 @@ export default function SetupForm(props: {
 
   return (
     <main className="login">
-      <form className="glass" onSubmit={submit}>
+      <form className="surface" onSubmit={submit}>
         {props.brand}
         <h2>{t.setup.title}</h2>
         <p className="form-hint">{t.setup.hint}</p>

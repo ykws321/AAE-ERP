@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkText,
   addLine,
   baseQuantity,
   checkLevel,
@@ -173,5 +174,25 @@ describe("этапы заказа", () => {
     expect(checkLevel([{ level: "info" }])).toBe("ok");
     expect(checkLevel([{ level: "info" }, { level: "approval" }])).toBe("approval");
     expect(checkLevel([{ level: "approval" }, { level: "block" }])).toBe("block");
+  });
+});
+
+describe("строка проверки заказа", () => {
+  it("пишет долг, лимит и сумму просрочки как деньги", () => {
+    const limit = {
+      code: "credit_limit",
+      level: "approval",
+      debt: "0",
+      limit: "500000.00",
+    } as const;
+    expect(checkText(limit)).toBe(
+      "Долг с заказом выше кредитного лимита. Долг 0\u00a0₸, лимит 500\u00a0000\u00a0₸.",
+    );
+    const late = { code: "overdue", level: "approval", orders: 2, sum: "1250.5" } as const;
+    expect(checkText(late)).toBe("У клиента просрочена оплата: заказов 2 на 1\u00a0250,50\u00a0₸.");
+  });
+
+  it("неизвестный код показывает сам код", () => {
+    expect(checkText({ code: "new_rule", level: "info" })).toBe("new_rule");
   });
 });

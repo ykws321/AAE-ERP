@@ -2,7 +2,8 @@
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
 import { formatMoney } from "./format";
-import type { Order, OrderLine, OrderProduct, OrdersSetup } from "./types";
+import { t } from "./strings";
+import type { Order, OrderCheck, OrderLine, OrderProduct, OrdersSetup } from "./types";
 
 let setupCache: Promise<OrdersSetup> | null = null;
 
@@ -183,6 +184,17 @@ export function stepState(steps: string[], current: string, step: string): "done
   const index = steps.indexOf(step);
   if (index < at) return "done";
   return index === at ? "now" : "next";
+}
+
+// Текст строки проверки. Долг, лимит и сумма просрочки идут как деньги: «500 000 ₸».
+export function checkText(item: OrderCheck): string {
+  const shown = {
+    ...item,
+    debt: item.debt === undefined ? undefined : money(item.debt),
+    limit: item.limit === undefined ? undefined : money(item.limit),
+    sum: item.sum === undefined ? undefined : money(item.sum),
+  };
+  return t.orderChecks[item.code]?.(shown) ?? item.code;
 }
 
 // Итог проверки: block сильнее approval, approval сильнее info.
