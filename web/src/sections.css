@@ -1333,7 +1333,7 @@ video.msg-media {
   font-size: var(--t-s);
   color: var(--danger);
 }
-.alert-line {
+p.alert-line {
   padding: 10px 14px;
   margin: 0 0 var(--gap);
   color: var(--danger);
@@ -1392,7 +1392,7 @@ video.msg-media {
   margin: 0;
   justify-self: stretch;
 }
-.qr-done {
+p.qr-done {
   margin: 24px 0;
   font-size: var(--t-l);
   font-weight: 600;

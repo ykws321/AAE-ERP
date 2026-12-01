@@ -1,4 +1,4 @@
-# Вся система в 4 контейнерах. Запуск: docker compose up -d --build
+# Вся система в 5 контейнерах. Запуск: docker compose up -d --build
 # Шлюз WhatsApp (2 контейнера) и расшифровку голосовых (1 контейнер) включает строка
 # COMPOSE_PROFILES в файле .env.
 # Значения берутся из файла .env (образец: .env.example).
@@ -48,8 +48,11 @@ services:
       # Расшифровка голосовых. Пустой ключ: кнопки «Расшифровать» на экране нет.
       TRANSCRIBER_URL: http://transcriber:8090
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
+      # Папка резервных копий: консоль показывает состояние последней копии (D-068).
+      BACKUP_DIR: /srv/backups
     volumes:
       - media_data:/srv/media
+      - ${BACKUP_PATH:-./data/backups}:/srv/backups:ro
     networks:
       - default
       - voice
@@ -102,6 +105,57 @@ services:
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+
+  # Резервные копии (T03, D-068): каждую ночь в BACKUP_AT база CRM, файлы сообщений
+  # и база шлюза WhatsApp, если шлюз включён. Копии лежат в папке BACKUP_PATH на компьютере.
+  # Образ базы той же версии: pg_dump совпадает с сервером базы. Скрипт: ops/backups.sh.
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["bash", "/ops/backups.sh"]
+    command: ["loop"]
+    environment: &backup-env
+      TZ: Asia/Almaty
+      PGHOST: db
+      PGUSER: ${DB_USER:-aae}
+      PGPASSWORD: ${DB_PASSWORD}
+      PGDATABASE: ${DB_NAME:-aae_crm}
+      BACKUP_DIR: /backups
+      MEDIA_DIR: /srv/media
+      BACKUP_AT: ${BACKUP_AT:-02:30}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      GATEWAY_DB_HOST: gateway-db
+      GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD:-}
+    volumes:
+      - ./ops/backups.sh:/ops/backups.sh:ro
+      - ${BACKUP_PATH:-./data/backups}:/backups
+      - media_data:/srv/media:ro
+    # Сеть wa-db: служба копий читает базу шлюза WhatsApp.
+    networks:
+      - default
+      - wa-db
+
+  # Восстановление из копии. Служба не стартует сама: её запускает только команда
+  # из docs/runbook.md, часть 16. Копии она только читает, файлы сообщений пишет.
+  restore:
+    image: postgres:17
+    profiles: ["restore"]
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["bash", "/ops/backups.sh"]
+    environment: *backup-env
+    volumes:
+      - ./ops/backups.sh:/ops/backups.sh:ro
+      - ${BACKUP_PATH:-./data/backups}:/backups:ro
+      - media_data:/srv/media
+    networks:
+      - default
+      - wa-db
 
   # Свой шлюз WhatsApp: программа Evolution API (Apache 2.0 с условиями, D-038).
   # У шлюза нет открытых портов: его видит только сервер CRM внутри сети Docker.
@@ -203,6 +257,6 @@ networks:
     internal: true
   # Сеть шлюза WhatsApp: шлюз, сервер CRM и служба заданий. Выход в интернет нужен WhatsApp.
   wa: {}
-  # Закрытая сеть базы шлюза: в ней только шлюз и его база. Выхода наружу нет.
+  # Закрытая сеть базы шлюза: шлюз, его база и службы копий. Выхода наружу нет.
   wa-db:
     internal: true

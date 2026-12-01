@@ -133,6 +133,9 @@ def test_every_route_names_its_section():
                 # Очередь фоновых заданий видит только раздел «Консоль платформы».
                 if full == "/console/jobs":
                     assert operation.view_func.section == "console", f"{full} is not in console"
+                # Состояние резервных копий видит только раздел «Консоль платформы».
+                if full == "/console/backup":
+                    assert operation.view_func.section == "console", f"{full} is not in console"
                 # Раздел «Сообщения»: диалоги ведёт отдел продаж, номера ведёт РОП.
                 if full.startswith("/chat"):
                     action = getattr(operation.view_func, "action", None)

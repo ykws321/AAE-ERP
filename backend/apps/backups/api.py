@@ -1,0 +1,29 @@
+"""Маршрут раздела «Консоль платформы»: состояние резервных копий (T03, D-068)."""
+
+from datetime import datetime
+
+from ninja import Router, Schema
+
+from apps.accounts.permissions import require_section
+
+from . import service
+
+router = Router(tags=["console"])
+
+
+class BackupOut(Schema):
+    state: str
+    finished_at: datetime | None
+    error: str
+    last_ok_at: datetime | None
+    last_ok_name: str
+    size: int
+    copies: int
+    keep: int
+
+
+@router.get("/backup", response=BackupOut)
+@require_section("console")
+def backup(request):
+    """Последняя копия цела или нет, когда она сделана, сколько копий хранится."""
+    return service.overview()

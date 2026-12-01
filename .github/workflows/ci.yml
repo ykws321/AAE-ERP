@@ -195,6 +195,41 @@ jobs:
             echo "База шлюза вышла в интернет"; exit 1
           fi
           echo "порт закрыт, база без выхода"
+      - name: Резервная копия и восстановление на чистой базе
+        # Метка в базе CRM и файл во вложениях. Копия. Затем тома базы и файлов удаляются:
+        # сервер базы чистый. Служба restore возвращает базу, файлы и базу шлюза из копии.
+        run: |
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from apps.clients.models import Client
+          Client.objects.create(name="Проба копии T03", name_key="проба копии t03")
+          PY
+          docker compose exec -T backend sh -c 'mkdir -p /srv/media/probe && echo "файл пробы" > /srv/media/probe/t03.txt'
+          docker compose run --rm -T backup once
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from apps.backups import service
+          view = service.overview()
+          assert view["state"] == "ok" and view["copies"] == 1, view
+          print("копия в консоли:", view["last_ok_name"], view["size"])
+          PY
+          name=$(cd data/backups && ls -d 20??-??-??_???? | tail -n 1)
+          test -f "data/backups/$name/gateway.dump"
+          if docker compose run --rm -T restore restore "/backups/$name"; then
+            echo "Восстановление началось без CONFIRM=yes"; exit 1
+          fi
+          docker compose rm --stop --force backend worker web backup gateway db
+          docker volume rm aae-crm_db_data aae-crm_media_data
+          docker compose up -d --wait db
+          docker compose run --rm -T -e CONFIRM=yes restore restore "/backups/$name"
+          docker compose up -d --wait
+          docker compose exec -T backend python manage.py shell <<'PY'
+          from apps.clients.models import Client
+          assert Client.objects.filter(name="Проба копии T03").count() == 1
+          print("метка в базе на месте")
+          PY
+          test "$(docker compose exec -T backend cat /srv/media/probe/t03.txt)" = "файл пробы"
+          # Владелец файлов прежний: сервер CRM пишет в папку вложений после восстановления.
+          docker compose exec -T backend touch /srv/media/probe/after-restore.txt
+          curl --fail --silent http://localhost/api/v1/health
       - name: Журнал при ошибке
         if: failure()
         run: docker compose logs --no-color

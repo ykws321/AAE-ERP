@@ -8,6 +8,7 @@ from apps.accounts.roles import ALL_SECTIONS
 from apps.agent import catalog as agent_catalog
 from apps.agent import rules as agent_rules
 from apps.agent.models import Fact, Launch, Lesson, Profile, Run, Study
+from apps.backups import service as backups
 from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
@@ -112,6 +113,14 @@ def test_channel_codes_have_labels():
 def test_every_key_of_the_console_has_a_label_and_a_hint():
     assert keys_of("secretNames") == set(vault.NAMES)
     assert keys_of("secretHints") == set(vault.NAMES)
+
+
+def test_every_state_and_error_of_backups_has_a_text():
+    script = (ROOT / "ops" / "backups.sh").read_text(encoding="utf-8")
+    steps = set(re.findall(r"\{ fail (\w+); return 1; \}", script))
+    assert {"crm_dump", "media", "gateway_dump", "check"} <= steps <= set(backups.ERRORS)
+    assert keys_of("backupStates") == set(backups.STATES)
+    assert keys_of("backupErrors") == set(backups.ERRORS)
 
 
 def test_every_kind_of_a_background_job_has_a_label():

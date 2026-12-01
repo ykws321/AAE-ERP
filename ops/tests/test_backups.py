@@ -1,0 +1,261 @@
+"""Скрипт резервных копий ops/backups.sh (T03, D-068) на подставных pg_dump, pg_restore и psql.
+
+Настоящую базу проверяет шаг CI «Резервная копия и восстановление на чистой базе».
+Скрипт работает в контейнере Linux. На другой системе тест пропускается.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "backups.sh"
+
+FAKES = {
+    "pg_dump": r"""#!/usr/bin/env bash
+file=""
+for arg in "$@"; do case "$arg" in --file=*) file="${arg#--file=}" ;; esac; done
+echo "pg_dump host=${PGHOST:-} user=${PGUSER:-} db=${PGDATABASE:-} pw=${PGPASSWORD:-}" >>"$FAKE_LOG"
+case ",${FAKE_FAIL:-}," in *",dump:${PGHOST:-},"*) exit 1 ;; esac
+# Дамп, который pg_restore не читает: проверка копии должна его поймать.
+case ",${FAKE_FAIL:-}," in *",garbage:${PGHOST:-},"*) echo "garbage" >"$file"; exit 0 ;; esac
+printf 'DUMP %s\n' "${PGDATABASE:-}" >"$file"
+""",
+    "pg_restore": r"""#!/usr/bin/env bash
+list=0; out=""; file=""
+for arg in "$@"; do
+  case "$arg" in --list) list=1 ;; --file=*) out="${arg#--file=}" ;; -*) ;; *) file="$arg" ;; esac
+done
+grep -q '^DUMP ' "$file" || exit 1
+[ "$list" = 1 ] && exit 0
+echo "pg_restore $(head -1 "$file") host=${PGHOST:-}" >>"$FAKE_LOG"
+cp "$file" "$out"
+""",
+    "psql": r"""#!/usr/bin/env bash
+file=""
+for arg in "$@"; do case "$arg" in --file=*) file="${arg#--file=}" ;; esac; done
+echo "psql host=${PGHOST:-} user=${PGUSER:-} db=${PGDATABASE:-} $*" >>"$FAKE_LOG"
+case ",${FAKE_FAIL:-}," in *",psql:${PGHOST:-},"*) exit 1 ;; esac
+cp "$file" "$FAKE_RESTORED/${PGDATABASE}.sql"
+""",
+}
+
+# Подставной sleep для режима loop: 1-й вызов сразу возвращает управление, 2-й завершает скрипт.
+SLEEP = r"""#!/usr/bin/env bash
+count=$(( $(cat "$FAKE_SLEEPS" 2>/dev/null || echo 0) + 1 ))
+echo "$count" >"$FAKE_SLEEPS"
+[ "$count" -ge 2 ] && exit 99
+exit 0
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("bash"), "скрипт работает в Linux")
+class Backup(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name, body in FAKES.items():
+            self.fake(name, body)
+        self.backups = self.root / "backups"
+        self.media = self.root / "media"
+        (self.media / "chat").mkdir(parents=True)
+        (self.media / "chat" / "photo.jpg").write_bytes(b"photo")
+        self.log = self.root / "calls.log"
+        self.restored = self.root / "restored"
+        self.restored.mkdir()
+        self.env = {
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "BACKUP_DIR": str(self.backups),
+            "MEDIA_DIR": str(self.media),
+            "BACKUP_KEEP": "14",
+            "PGHOST": "db",
+            "PGUSER": "aae",
+            "PGDATABASE": "aae_crm",
+            "PGPASSWORD": "probe-db-password",
+            "GATEWAY_DB_PASSWORD": "probe-gateway-password",
+            "FAKE_LOG": str(self.log),
+            "FAKE_RESTORED": str(self.restored),
+            "FAKE_SLEEPS": str(self.root / "sleeps"),
+            "TZ": "Asia/Almaty",
+        }
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text(body, encoding="utf-8")
+        path.chmod(0o755)
+
+    def run_script(self, *args, **env):
+        return subprocess.run(
+            ["bash", str(SCRIPT), *args],
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def calls(self):
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+
+    def status(self):
+        return json.loads((self.backups / "status.json").read_text(encoding="utf-8"))
+
+    def copies(self):
+        return sorted(p.name for p in self.backups.iterdir() if p.is_dir())
+
+    def make_copy(self, **env):
+        result = self.run_script("once", **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return self.backups / self.status()["name"]
+
+    def test_copy_has_dump_files_sums_and_status(self):
+        copy = self.make_copy()
+        self.assertEqual(
+            sorted(p.name for p in copy.iterdir()),
+            ["SHA256SUMS", "crm.dump", "done", "media.tar.gz"],
+        )
+        status = self.status()
+        self.assertIs(status["ok"], True)
+        self.assertEqual(status["error"], "")
+        self.assertEqual(status["last_ok_name"], copy.name)
+        self.assertEqual(status["keep"], 14)
+        self.assertGreater(status["size"], 0)
+        self.assertEqual(self.calls(), ["pg_dump host=db user=aae db=aae_crm pw=probe-db-password"])
+        self.assertEqual(self.run_script("check", str(copy)).returncode, 0)
+
+    def test_gateway_base_only_with_the_whatsapp_profile(self):
+        copy = self.make_copy(COMPOSE_PROFILES="voice,whatsapp")
+        self.assertTrue((copy / "gateway.dump").exists())
+        self.assertIn("gateway.dump", (copy / "SHA256SUMS").read_text(encoding="utf-8"))
+        self.assertIn(
+            "pg_dump host=gateway-db user=gateway db=gateway pw=probe-gateway-password",
+            self.calls(),
+        )
+        # Похожее слово в профилях не включает шлюз.
+        shutil.rmtree(copy)
+        self.log.unlink()
+        copy = self.make_copy(COMPOSE_PROFILES="voice,whatsapp-old")
+        self.assertFalse((copy / "gateway.dump").exists())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_failed_step_keeps_old_copies_and_last_good_copy(self):
+        good = self.make_copy()
+        good_size = self.status()["size"]
+        good.rename(self.backups / "2000-01-01_0000")
+        for env, code in (
+            ({"FAKE_FAIL": "dump:db"}, "crm_dump"),
+            ({"MEDIA_DIR": str(self.root / "no-such-folder")}, "media"),
+            ({"FAKE_FAIL": "dump:gateway-db", "COMPOSE_PROFILES": "whatsapp"}, "gateway_dump"),
+            ({"FAKE_FAIL": "garbage:db"}, "check"),
+        ):
+            with self.subTest(code=code):
+                result = self.run_script("once", **env)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                status = self.status()
+                self.assertIs(status["ok"], False)
+                self.assertEqual(status["error"], code)
+                self.assertEqual(status["last_ok_name"], good.name)
+                self.assertEqual(status["size"], good_size)
+                self.assertEqual(self.copies(), ["2000-01-01_0000"])
+
+    def test_check_finds_a_changed_file(self):
+        copy = self.make_copy()
+        with (copy / "media.tar.gz").open("ab") as archive:
+            archive.write(b"x")
+        result = self.run_script("check", str(copy))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("суммы не сошлись", result.stdout)
+        (copy / "done").unlink()
+        self.assertEqual(self.run_script("check", str(copy)).returncode, 1)
+
+    def test_rotation_keeps_newest_complete_copies(self):
+        self.backups.mkdir()
+        for day in (1, 2, 3):
+            old = self.backups / f"2000-01-0{day}_0000"
+            old.mkdir()
+            (old / "done").write_text("x", encoding="utf-8")
+        (self.backups / "2000-01-04_0000").mkdir()  # без метки done: не копия
+        stale = self.backups / ".partial-2000-01-05_0000"
+        fresh = self.backups / ".partial-2999-01-01_0000"
+        stale.mkdir()
+        fresh.mkdir()
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(stale, (two_days_ago, two_days_ago))
+        copy = self.make_copy(BACKUP_KEEP="2")
+        self.assertEqual(
+            self.copies(),
+            sorted([".partial-2999-01-01_0000", "2000-01-03_0000", "2000-01-04_0000", copy.name]),
+        )
+
+    def test_restore_needs_confirm(self):
+        copy = self.make_copy()
+        (self.media / "new.txt").write_text("после копии", encoding="utf-8")
+        result = self.run_script("restore", str(copy))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("CONFIRM=yes", result.stdout)
+        self.assertTrue((self.media / "new.txt").exists())
+        self.assertFalse(any(line.startswith(("pg_restore", "psql")) for line in self.calls()))
+
+    def test_restore_brings_back_base_and_files(self):
+        copy = self.make_copy(COMPOSE_PROFILES="whatsapp")
+        (self.media / "new.txt").write_text("после копии", encoding="utf-8")
+        (self.media / "chat" / "photo.jpg").unlink()
+        result = self.run_script("restore", str(copy), CONFIRM="yes", COMPOSE_PROFILES="whatsapp")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.media / "new.txt").exists())
+        self.assertEqual((self.media / "chat" / "photo.jpg").read_bytes(), b"photo")
+        crm = [line for line in self.calls() if line.startswith("psql host=db ")]
+        gateway = [line for line in self.calls() if line.startswith("psql host=gateway-db ")]
+        self.assertEqual(len(crm), 1)
+        self.assertIn("user=aae db=aae_crm", crm[0])
+        self.assertIn("user=gateway db=gateway", gateway[0])
+        for line in crm + gateway:
+            self.assertIn("--single-transaction", line)
+            self.assertIn("--set=ON_ERROR_STOP=1", line)
+            self.assertIn("DROP SCHEMA IF EXISTS public CASCADE", line)
+        self.assertEqual((self.restored / "aae_crm.sql").read_text(), "DUMP aae_crm\n")
+        self.assertEqual((self.restored / "gateway.sql").read_text(), "DUMP gateway\n")
+
+    def test_failed_base_restore_leaves_files_alone(self):
+        copy = self.make_copy()
+        (self.media / "new.txt").write_text("после копии", encoding="utf-8")
+        result = self.run_script("restore", str(copy), CONFIRM="yes", FAKE_FAIL="psql:db")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("осталась прежней", result.stdout)
+        self.assertTrue((self.media / "new.txt").exists())
+
+    def test_broken_copy_is_not_restored(self):
+        copy = self.make_copy()
+        (copy / "done").unlink()
+        result = self.run_script("restore", str(copy), CONFIRM="yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(any(line.startswith("psql") for line in self.calls()))
+
+    def test_loop_survives_a_failed_copy(self):
+        # В цикле функция once работает без set -e: каждый шаг проверяется явно.
+        self.fake("sleep", SLEEP)
+        for env, code in (({"FAKE_FAIL": "dump:db"}, "crm_dump"), ({"MEDIA_DIR": "/nope"}, "media")):
+            with self.subTest(code=code):
+                (self.root / "sleeps").unlink(missing_ok=True)
+                result = self.run_script("loop", **env)
+                self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+                self.assertIn("копия не сделана", result.stdout)
+                self.assertEqual(self.status()["error"], code)
+                self.assertEqual([p.name for p in self.backups.iterdir() if p.is_dir()], [])
+
+    def test_loop_makes_a_copy(self):
+        self.fake("sleep", SLEEP)
+        result = self.run_script("loop")
+        self.assertEqual(result.returncode, 99)
+        self.assertIs(self.status()["ok"], True)
+        self.assertEqual(len(self.copies()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
