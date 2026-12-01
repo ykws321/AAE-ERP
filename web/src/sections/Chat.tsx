@@ -413,6 +413,7 @@ function Feed(props: {
   canLiftStop: boolean;
   canNote: boolean;
   canPrice: boolean;
+  canPriceList: boolean;
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
@@ -897,6 +898,7 @@ function Feed(props: {
           editing={editing ? { id: editing.id, line: editing.text } : null}
           onCancelEdit={stopEditing}
           canPrice={props.canPrice}
+          canPriceList={props.canPriceList}
         />
       )}
       {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}
@@ -1061,6 +1063,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
               canLiftStop={me.actions.includes("chat.numbers")}
               canNote={me.actions.includes("clients.edit")}
               canPrice={me.menu.includes("products")}
+              canPriceList={me.menu.includes("prices") && me.actions.includes("prices.send")}
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}

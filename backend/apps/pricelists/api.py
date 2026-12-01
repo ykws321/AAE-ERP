@@ -1,0 +1,370 @@
+"""Маршруты раздела «Прайс» (S34, D-069)."""
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from django.http import FileResponse, HttpResponse
+from django.utils.http import content_disposition_header
+from ninja import Query, Router, Schema
+
+from apps.accounts.permissions import require_action, require_section
+
+from . import render, service
+
+router = Router(tags=["prices"])
+
+
+class IndustryOut(Schema):
+    id: int
+    name: str
+    keywords: str
+    groups: list[str]
+    products: list[int]
+    excluded: list[int]
+    related: list[int]
+    count: int
+
+
+class GroupOut(Schema):
+    name: str
+    count: int
+
+
+class PriceTypeOut(Schema):
+    id: int
+    name: str
+    currency: str
+
+
+class SetupOut(Schema):
+    industries: list[IndustryOut]
+    groups: list[GroupOut]
+    price_types: list[PriceTypeOut]
+    # Названия товаров из списков «вручную» и «убраны» для окна индустрии.
+    names: dict[int, str]
+    synced_at: datetime | None
+    can_edit: bool
+    can_send: bool
+    can_discount: bool
+    can_history: bool
+
+
+class SpecIn(Schema):
+    industries: list[int] = []
+    with_related: bool = True
+    groups: list[str] = []
+    added: list[int] = []
+    removed: list[int] = []
+    price_types: list[int] = []
+    columns: list[str] = []
+    hide_empty: bool = True
+    sort: str = "group"
+    note: str = ""
+    discount: str = "0"
+
+
+class RowOut(Schema):
+    id: int
+    code: str
+    name: str
+    article: str
+    unit: str
+    pack: str
+    group: str
+    prices: list[Decimal | None]
+    period: date | None
+    why: str
+    industries: list[str]
+
+
+class PreviewOut(Schema):
+    items: list[RowOut]
+    total: int
+    hidden: int
+    price_date: date | None
+    price_types: list[PriceTypeOut]
+    industries: list[str]
+    discount: str
+
+
+class FileIn(Schema):
+    spec: SpecIn
+    title: str
+    format: str = "pdf"
+    list_id: int | None = None
+
+
+class SendIn(FileIn):
+    client_id: int | None = None
+    dialog_id: int | None = None
+    caption: str = ""
+
+
+class ListIn(Schema):
+    title: str
+    spec: SpecIn
+
+
+class ListOut(Schema):
+    id: int
+    title: str
+    spec: dict
+    created_by: str
+    mine: bool
+    updated_at: datetime
+
+
+class IndustryIn(Schema):
+    name: str
+    keywords: str = ""
+    groups: list[str] = []
+    products: list[int] = []
+    excluded: list[int] = []
+    related: list[int] = []
+
+
+class ProductOut(Schema):
+    id: int
+    code: str
+    name: str
+    group: str
+
+
+class ClientOut(Schema):
+    id: int
+    name: str
+    city: str
+    activity: str
+    industries: list[int]
+
+
+class SendingOut(Schema):
+    id: int
+    title: str
+    list_id: int | None
+    rows: int
+    price_date: date | None
+    format: str
+    client_id: int | None
+    client_name: str
+    dialog_id: int | None
+    state: str
+    sent_by: str
+    sent_at: datetime
+    size: int
+    discount: str
+
+
+class HistoryOut(Schema):
+    total: int
+    items: list[SendingOut]
+
+
+class HintOut(Schema):
+    group: str
+    count: int
+    industries: list[int]
+    why: str
+
+
+class HintsOut(Schema):
+    running: bool
+    started_at: datetime | None
+    finished_at: datetime | None
+    error: str
+    made: int
+    items: list[HintOut]
+
+
+class HintIn(Schema):
+    group: str
+    accept: bool
+    industries: list[int] | None = None
+
+
+class HistoryFilter(Schema):
+    client_id: int | None = None
+    mine: bool = False
+    limit: int = 50
+    offset: int = 0
+
+
+def _list_out(row, user) -> dict:
+    author = row.created_by
+    return {
+        "id": row.pk,
+        "title": row.title,
+        "spec": row.spec,
+        "created_by": (author.get_full_name() or author.email) if author else "",
+        "mine": row.created_by_id == user.pk,
+        "updated_at": row.updated_at,
+    }
+
+
+@router.get("/setup", response=SetupOut)
+@require_section("prices")
+def setup(request):
+    """Индустрии, рубрики 1С, типы цен и права для экрана сборки."""
+    return service.setup(request.user)
+
+
+@router.post("/preview", response=PreviewOut)
+@require_section("prices")
+def preview(request, body: SpecIn, list_id: int | None = None):
+    """Строки прайса по составу. Ничего не сохраняет."""
+    base = service.get_list(list_id).spec if list_id else None
+    spec = service.clean_spec(body.dict(), user=request.user, base=base)
+    return service.build(spec)
+
+
+@router.post("/file")
+@require_section("prices")
+def make_file(request, body: FileIn):
+    """Файл прайса для скачивания: PDF или Excel."""
+    data, name = service.download(
+        request.user,
+        raw_spec=body.spec.dict(),
+        title=body.title,
+        fmt=body.format,
+        list_id=body.list_id,
+        request=request,
+    )
+    response = HttpResponse(data, content_type=render.MIME[body.format])
+    response["Content-Disposition"] = content_disposition_header(True, name)
+    return response
+
+
+@router.get("/products", response=list[ProductOut])
+@require_section("prices")
+def products(request, q: str = ""):
+    return service.find_products(q)
+
+
+@router.get("/clients", response=list[ClientOut])
+@require_section("prices")
+@require_action("prices.send")
+def find_clients(request, q: str = ""):
+    return service.find_clients(q)
+
+
+@router.get("/lists", response=list[ListOut])
+@require_section("prices")
+def lists(request):
+    return [_list_out(row, request.user) for row in service.lists(request.user)]
+
+
+@router.post("/lists", response=ListOut)
+@require_section("prices")
+def create_list(request, body: ListIn):
+    row = service.save_list(
+        request.user, title=body.title, raw_spec=body.spec.dict(), request=request
+    )
+    return _list_out(row, request.user)
+
+
+@router.post("/lists/{list_id}", response=ListOut)
+@require_section("prices")
+def change_list(request, list_id: int, body: ListIn):
+    row = service.save_list(
+        request.user, title=body.title, raw_spec=body.spec.dict(), list_id=list_id,
+        request=request,
+    )  # fmt: skip
+    return _list_out(row, request.user)
+
+
+@router.post("/lists/{list_id}/archive", response=ListOut)
+@require_section("prices")
+def archive_list(request, list_id: int):
+    return _list_out(service.archive_list(request.user, list_id, request=request), request.user)
+
+
+@router.post("/industries", response=SetupOut)
+@require_section("prices")
+@require_action("prices.edit")
+def create_industry(request, body: IndustryIn):
+    service.save_industry(request.user, body.dict(), request=request)
+    return service.setup(request.user)
+
+
+@router.post("/industries/{industry_id}", response=SetupOut)
+@require_section("prices")
+@require_action("prices.edit")
+def change_industry(request, industry_id: int, body: IndustryIn):
+    service.save_industry(request.user, body.dict(), industry_id=industry_id, request=request)
+    return service.setup(request.user)
+
+
+@router.post("/industries/{industry_id}/archive", response=SetupOut)
+@require_section("prices")
+@require_action("prices.edit")
+def archive_industry(request, industry_id: int):
+    service.archive_industry(request.user, industry_id, request=request)
+    return service.setup(request.user)
+
+
+@router.get("/hints", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def hints(request):
+    """Подсказки модели ИИ: каким индустриям подходит рубрика 1С."""
+    return service.hints_view()
+
+
+@router.post("/hints/run", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def run_hints(request):
+    return service.start_hints(request.user, request=request)
+
+
+@router.post("/hints/decide", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def decide_hint(request, body: HintIn):
+    return service.decide_hint(
+        request.user, group=body.group, accept=body.accept, industries=body.industries,
+        request=request,
+    )  # fmt: skip
+
+
+@router.post("/send", response=SendingOut)
+@require_section("prices")
+@require_action("prices.send")
+def send(request, body: SendIn):
+    """Прайс клиенту в диалог. Файл идёт через очередь номера, история хранит копию."""
+    row = service.send(
+        request.user,
+        raw_spec=body.spec.dict(),
+        title=body.title,
+        fmt=body.format,
+        client_id=body.client_id,
+        dialog_id=body.dialog_id,
+        caption=body.caption,
+        list_id=body.list_id,
+        request=request,
+    )
+    return service.sending_view(row)
+
+
+@router.get("/history", response=HistoryOut)
+@require_section("prices")
+@require_action("prices.history")
+def history(request, filters: Query[HistoryFilter]):
+    limit = min(max(filters.limit, 1), 100)
+    items, total = service.history(
+        request.user,
+        client_id=filters.client_id,
+        mine=filters.mine,
+        limit=limit,
+        offset=max(filters.offset, 0),
+    )
+    return {"total": total, "items": items}
+
+
+@router.get("/history/{sending_id}/file")
+@require_section("prices")
+@require_action("prices.history")
+def history_file(request, sending_id: int):
+    """Тот файл, который получил клиент."""
+    path, name, mime = service.sending_file(sending_id)
+    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)

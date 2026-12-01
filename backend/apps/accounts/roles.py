@@ -12,6 +12,7 @@ ALL_SECTIONS = [
     "orders",
     "chat",
     "products",
+    "prices",
     "campaigns",
     "reports",
     "stock",
@@ -24,24 +25,25 @@ ALL_SECTIONS = [
 ]
 
 MENU: dict[str, list[str]] = {
-    Role.MANAGER: ["my_day", "clients", "orders", "chat", "products"],
-    Role.TEAM_LEAD: ["my_day", "clients", "orders", "chat", "products", "reports"],
+    Role.MANAGER: ["my_day", "clients", "orders", "chat", "products", "prices"],
+    Role.TEAM_LEAD: ["my_day", "clients", "orders", "chat", "products", "prices", "reports"],
     Role.SALES_HEAD: [
         "my_day",
         "clients",
         "orders",
         "chat",
         "products",
+        "prices",
         "campaigns",
         "reports",
         "agent",
     ],  # fmt: skip
-    Role.DIRECTOR: ["reports", "clients", "orders", "agent", "access"],
-    Role.MARKETER: ["campaigns", "clients", "reports"],
-    Role.TECHNOLOGIST: ["products", "documents", "chat"],
+    Role.DIRECTOR: ["reports", "clients", "orders", "prices", "agent", "access"],
+    Role.MARKETER: ["campaigns", "clients", "prices", "reports"],
+    Role.TECHNOLOGIST: ["products", "prices", "documents", "chat"],
     Role.ACCOUNTANT: ["orders", "documents", "reports"],
     Role.STOREKEEPER: ["stock", "orders"],
-    Role.CATALOG_KEEPER: ["products", "catalog_queue", "documents"],
+    Role.CATALOG_KEEPER: ["products", "prices", "catalog_queue", "documents"],
     Role.PLATFORM_OWNER: list(ALL_SECTIONS),
     Role.AGENT: [],
 }
@@ -77,6 +79,26 @@ ACTIONS: dict[str, set[str]] = {
     "deals.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
     "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
+    # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.
+    "prices.send": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # История отправок прайса: кому, кто, когда, какой прайс.
+    "prices.history": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
+    # Индустрии, рубрики и общие шаблоны прайса ведут те, кто знает товар и рынок.
+    "prices.edit": {
+        Role.SALES_HEAD,
+        Role.MARKETER,
+        Role.TECHNOLOGIST,
+        Role.CATALOG_KEEPER,
+        Role.PLATFORM_OWNER,
+    },
+    # Скидка в прайсе — деньги: её задаёт РОП или директор (limits.md, пункт 6).
+    "prices.discount": {Role.SALES_HEAD, Role.DIRECTOR},
     # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
     "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Диалоги всех номеров.

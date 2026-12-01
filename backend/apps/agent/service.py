@@ -11,6 +11,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.channels import service as channels
 from apps.deals import service as deals
+from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
@@ -498,6 +499,23 @@ def readiness() -> list[dict]:
             "drafts_clean": drafts.filter(edited=False).count(),
         })  # fmt: skip
     return result
+
+
+def ask_json(kind: str, system: str, user: str, *, max_tokens: int = 1500) -> dict:
+    """Запрос другого модуля к модели ИИ для задания. Ответ — словарь из JSON модели.
+
+    Расход идёт в учёт обучения (LearnCall, строка «learning» в расходе).
+    Нет ключа или ключ не принят — jobs.Failed. Запас на сегодня кончился — jobs.Later.
+    Модель не ответила — jobs.Retry.
+    """
+    if not learning._ready_key():
+        raise jobs.Failed("ai_key_missing")
+    try:
+        return learning._call(kind, system, user, max_tokens=max_tokens)
+    except llm.LlmError as problem:
+        if problem.kind == "auth":
+            raise jobs.Failed(problem.code) from None
+        raise jobs.Retry(problem.code) from None
 
 
 def costs(days: int = 14) -> list[dict]:

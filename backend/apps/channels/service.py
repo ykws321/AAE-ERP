@@ -1134,6 +1134,17 @@ def study_dialog(dialog_id: int) -> tuple[Dialog | None, list[Message]]:
     return dialog, list(dialog.messages.order_by("sent_at", "id"))
 
 
+def message_states(ids) -> dict[int, str]:
+    """Состояние сообщений по номерам: отправлено, доставлено, прочитано и другие.
+
+    Удалённое у всех сообщение получает состояние deleted. Сообщения нет — номера нет в ответе.
+    """
+    rows = Message.objects.filter(pk__in=[pk for pk in ids if pk]).values_list(
+        "pk", "status", "deleted"
+    )
+    return {pk: ("deleted" if deleted else status) for pk, status, deleted in rows}
+
+
 def last_message_id(channel_id: int) -> int:
     """Номер последнего сообщения номера. Сообщений нет: 0."""
     rows = Message.objects.filter(dialog__channel_id=channel_id)

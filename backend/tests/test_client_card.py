@@ -107,7 +107,14 @@ def test_card_needs_a_name_and_the_right_role(client, make_user):
     assert post_json(client, CLIENTS, {"city": "Алматы"}).json() == {"error": "name_required"}
     assert Client.objects.count() == 0
     actions = client.get("/api/v1/me").json()["actions"]
-    assert actions == ["chat.work", "clients.edit", "clients.pairs", "deals.work"]
+    assert actions == [
+        "chat.work",
+        "clients.edit",
+        "clients.pairs",
+        "deals.work",
+        "prices.history",
+        "prices.send",
+    ]
 
 
 # --- Правка --------------------------------------------------------------------------

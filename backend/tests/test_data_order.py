@@ -195,6 +195,8 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
         "clients.edit",
         "clients.pairs",
         "deals.work",
+        "prices.history",
+        "prices.send",
     ]
     items = {item["low"]["name"]: item for item in client.get(PAIRS).json()["items"]}
     assert {name: item["needs_head"] for name, item in items.items()} == {
@@ -229,7 +231,7 @@ def test_role_outside_sales_does_not_see_questions(client, make_user):
     body = {"verdict": "same", "keep": pair.low_id}
     assert post_json(client, f"{PAIRS}/{pair.id}", body).status_code == 403
     assert Client.objects.count() == 2
-    assert client.get("/api/v1/me").json()["actions"] == []
+    assert client.get("/api/v1/me").json()["actions"] == ["prices.edit"]  # индустрии прайса
 
 
 def test_head_answers_same_and_different(client, head):
@@ -277,6 +279,10 @@ def test_head_answers_same_and_different(client, head):
         "deals.all",
         "deals.approve",
         "deals.work",
+        "prices.discount",
+        "prices.edit",
+        "prices.history",
+        "prices.send",
     ]
 
 
