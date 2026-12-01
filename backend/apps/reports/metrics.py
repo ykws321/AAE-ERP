@@ -132,7 +132,8 @@ def abc(orders) -> list[dict]:
     for client, value in sorted(sums.items(), key=lambda item: (-item[1], item[0])):
         before = percent(total, whole) or Decimal(0)
         total += value
-        grade = next(name for name, limit in ABC_LIMITS if before < limit)
+        # Клиент с нулевой суммой после 100% накопленной доли — последний класс, не ошибка.
+        grade = next((name for name, limit in ABC_LIMITS if before < limit), ABC_LIMITS[-1][0])
         found.append({"client_id": client, "client": names[client], "sum": value,
                       "share": percent(value, whole), "grade": grade})  # fmt: skip
     return found

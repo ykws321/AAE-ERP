@@ -39,10 +39,25 @@ export function campaignMetric(kind: string, value: unknown): string {
   return t.campaigns.points(`${sign}${plain}`);
 }
 
-// Сегмент для списка: «Регион: Шымкент», «Должники».
-export function segmentText(segment: string, city: string): string {
-  const label = t.campaigns.segments[segment] ?? segment;
-  return segment === "city" && city ? t.campaigns.segmentCity(label, city) : label;
+// Сегмент для списка: «Регион: Шымкент», «Должники», «Покупатели товара за 90 дней: Глазурь».
+export type SegmentPart = {
+  segment: string;
+  city: string;
+  product: string;
+  group: string;
+  group_without: string;
+};
+
+export function segmentText(row: SegmentPart): string {
+  const c = t.campaigns;
+  const label = c.segments[row.segment] ?? row.segment;
+  if (row.segment === "city" && row.city) return c.segmentCity(label, row.city);
+  if (["product", "waitlist"].includes(row.segment) && row.product) {
+    return c.segmentProduct(label, row.product);
+  }
+  if (row.segment === "white_spot" && row.group)
+    return c.segmentWhite(row.group, row.group_without);
+  return label;
 }
 
 // Текст автосообщения с данными заказа: «{номер}» → «128». Неизвестное поле остаётся как есть.

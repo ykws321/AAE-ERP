@@ -1440,6 +1440,24 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
     return found
 
 
+def missing_clients(days: int, product_id: int | None = None) -> set[int]:
+    """Лист ожидания: клиенты, чью строку склад отметил «Товара нет» за N дней."""
+    rows = Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))
+    if product_id is not None:
+        rows = rows.filter(product_id=product_id)
+    return set(rows.values_list("order__client_id", flat=True))
+
+
+def product_buyers(product_ids, days: int) -> set[int]:
+    """Клиенты, которым товар из списка отгружен за N дней. Отмена и «товара нет» не в счёт."""
+    since = timezone.now() - timedelta(days=days)
+    rows = Line.objects.filter(product_id__in=list(product_ids), missing=False,
+                               order__shipped_at__gte=since).exclude(
+        order__stage=Stage.CANCELLED
+    )  # fmt: skip
+    return set(rows.values_list("order__client_id", flat=True))
+
+
 def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decimal]]:
     """Заказы клиентов, созданные после since и не позже until, кроме отменённых.
 

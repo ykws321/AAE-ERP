@@ -346,6 +346,17 @@ def groups_of(ids) -> dict[int, str]:
     return dict(rows)
 
 
+def group_names() -> list[str]:
+    """Группы 1С активных товаров: выбор «белого пятна» в разделе «Кампании»."""
+    rows = Product.objects.filter(is_active=True, is_service=False).exclude(group_name="")
+    return sorted(set(rows.values_list("group_name", flat=True)))
+
+
+def group_products(group: str) -> set[int]:
+    """Товары группы 1С, копии включительно: заказ мог взять копию."""
+    return set(Product.objects.filter(group_name=group).values_list("pk", flat=True))
+
+
 def known_ids(ids) -> set[int]:
     """Номера товаров из списка, которые есть в базе."""
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))

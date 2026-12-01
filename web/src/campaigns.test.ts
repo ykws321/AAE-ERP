@@ -23,11 +23,19 @@ describe("campaignMetric", () => {
 });
 
 describe("segmentText", () => {
-  it("adds the city to the region segment only", () => {
-    expect(segmentText("city", "Шымкент")).toBe("Регион: Шымкент");
-    expect(segmentText("debtors", "")).toBe("Должники");
-    expect(segmentText("city", "")).toBe("Регион");
-    expect(segmentText("vip", "")).toBe("vip");
+  const row = { segment: "", city: "", product: "", group: "", group_without: "" };
+  it("adds the city, the product or the groups of the segment", () => {
+    expect(segmentText({ ...row, segment: "city", city: "Шымкент" })).toBe("Регион: Шымкент");
+    expect(segmentText({ ...row, segment: "debtors" })).toBe("Должники");
+    expect(segmentText({ ...row, segment: "city" })).toBe("Регион");
+    expect(segmentText({ ...row, segment: "vip" })).toBe("vip");
+    expect(segmentText({ ...row, segment: "product", product: "Глазурь" })).toBe(
+      "Покупатели товара за 90 дней: Глазурь",
+    );
+    expect(segmentText({ ...row, segment: "waitlist" })).toBe("Лист ожидания: товара не было");
+    expect(
+      segmentText({ ...row, segment: "white_spot", group: "Начинки", group_without: "Глазурь" }),
+    ).toBe("Белое пятно: берёт «Начинки», не берёт «Глазурь»");
   });
 });
 

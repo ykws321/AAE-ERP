@@ -23,17 +23,22 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.audit.service import record
+from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.orders import service as orders
 from apps.printing import service as printing
+from apps.reports import service as reports
 from config.errors import ApiProblem
 
 from .models import AutoMessage, AutoSent, Campaign, Recipient
 
-SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city")
+SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city", "class_a", "waitlist",
+            "product", "white_spot")  # fmt: skip
+# Окна сегментов, дней: класс A и «белое пятно» — по году отгрузок, товар и лист ожидания — 90.
+YEAR_DAYS, PRODUCT_DAYS = 365, 90
 APPROVAL_FROM = 100  # больше 100 контактов — решение РОП
 CONTROL_FROM = 200  # от 200 контактов — контрольная группа 10%
 CONTROL_SHARE = 10
@@ -53,13 +58,13 @@ def _need(user, action: str):
 
 def _rows():
     """Кампании с числом отправленных сообщений: 1 запрос на список."""
-    return Campaign.objects.select_related("channel", "created_by", "approved_by").annotate(
-        sent_count=Count("recipients", filter=Q(recipients__state=Recipient.State.SENT))
-    )
+    return Campaign.objects.select_related(
+        "channel", "product", "created_by", "approved_by"
+    ).annotate(sent_count=Count("recipients", filter=Q(recipients__state=Recipient.State.SENT)))
 
 
 def _get(campaign_id: int, *, lock=False) -> Campaign:
-    rows = Campaign.objects.select_related("channel", "created_by", "approved_by")
+    rows = Campaign.objects.select_related("channel", "product", "created_by", "approved_by")
     if lock:
         rows = rows.select_for_update(of=("self",))
     found = rows.filter(pk=campaign_id).first()
@@ -71,8 +76,53 @@ def _get(campaign_id: int, *, lock=False) -> Campaign:
 # ---------- Сегмент ----------
 
 
-def segment_clients(segment: str, city: str = "") -> set[int]:
-    """Клиенты сегмента до правил рассылки."""
+def _target(data: dict) -> dict:
+    """Сегмент и его параметры: город, товар, группы товара. 1 проверка для preview и save."""
+    segment = str(data.get("segment") or "")
+    if segment not in SEGMENTS:
+        raise ApiProblem(422, "bad_segment")
+    target = {"segment": segment, "city": "", "product_id": None, "group": "",
+              "group_without": ""}  # fmt: skip
+    if segment == "city":
+        target["city"] = " ".join(str(data.get("city") or "").split())
+        if not target["city"]:
+            raise ApiProblem(422, "city_required")
+    if segment in ("product", "waitlist") and data.get("product_id") is not None:
+        if not catalog.known_ids({data["product_id"]}):
+            raise ApiProblem(422, "segment_product")
+        target["product_id"] = data["product_id"]
+    if segment == "product" and target["product_id"] is None:
+        raise ApiProblem(422, "product_required")
+    if segment == "white_spot":
+        target["group"] = str(data.get("group") or "").strip()
+        target["group_without"] = str(data.get("group_without") or "").strip()
+        groups = set(catalog.group_names())
+        if target["group"] not in groups or target["group_without"] not in groups:
+            raise ApiProblem(422, "group_required")
+        if target["group"] == target["group_without"]:
+            raise ApiProblem(422, "same_group")
+    return target
+
+
+def _target_of(campaign: Campaign) -> dict:
+    return {"segment": campaign.segment, "city": campaign.city,
+            "product_id": campaign.product_id, "group": campaign.group,
+            "group_without": campaign.group_without}  # fmt: skip
+
+
+def segment_clients(target: dict) -> set[int] | None:
+    """Клиенты сегмента до правил рассылки. None — все клиенты с согласием."""
+    segment = target["segment"]
+    if segment == "class_a":
+        return reports.grade_clients("A", YEAR_DAYS)
+    if segment == "waitlist":
+        return orders.missing_clients(PRODUCT_DAYS, target["product_id"])
+    if segment == "product":
+        return orders.product_buyers({target["product_id"]}, PRODUCT_DAYS)
+    if segment == "white_spot":
+        have = orders.product_buyers(catalog.group_products(target["group"]), YEAR_DAYS)
+        without = orders.product_buyers(catalog.group_products(target["group_without"]), YEAR_DAYS)
+        return have - without
     if segment == "risk":
         return deals.rhythm_clients(("risk", "high", "sleeping"))
     if segment == "lost":
@@ -84,17 +134,13 @@ def segment_clients(segment: str, city: str = "") -> set[int]:
     if segment == "leads":
         return deals.stale_leads(3)
     if segment == "city":
-        return clients.in_city(city)
+        return clients.in_city(target["city"])
     return None  # «Все клиенты с согласием»
 
 
-def audience(segment: str, city: str, channel_id: int) -> dict:
+def audience(target: dict, channel_id: int) -> dict:
     """Кому уйдёт рассылка: сегмент → согласие → диалог номера, где клиент писал сам."""
-    if segment not in SEGMENTS:
-        raise ApiProblem(422, "bad_segment")
-    if segment == "city" and not city.strip():
-        raise ApiProblem(422, "city_required")
-    base = segment_clients(segment, city)
+    base = segment_clients(target)
     agreed = clients.consenting(base)
     dialogs = channels.mailing_dialogs(channel_id, agreed)
     total = len(agreed) if base is None else len(base)
@@ -113,7 +159,7 @@ def _control(size: int) -> int:
 def preview(user, data: dict) -> dict:
     _need(user, "campaigns.work")
     channel = _channel(data.get("channel_id"))
-    found = audience(str(data.get("segment") or ""), str(data.get("city") or ""), channel["id"])
+    found = audience(_target(data), channel["id"])
     size = len(found["dialogs"])
     control = _control(size)
     return {
@@ -144,15 +190,10 @@ def _fields(data: dict) -> dict:
         raise ApiProblem(422, "text_required")
     if len(text) > MAX_TEXT or len(text_b) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
-    segment = str(data.get("segment") or "")
-    if segment not in SEGMENTS:
-        raise ApiProblem(422, "bad_segment")
-    city = " ".join(str(data.get("city") or "").split()) if segment == "city" else ""
-    if segment == "city" and not city:
-        raise ApiProblem(422, "city_required")
+    target = _target(data)
     _channel(data.get("channel_id"))
-    return {"name": name, "text": text, "text_b": text_b, "segment": segment, "city": city,
-            "channel_id": data.get("channel_id")}  # fmt: skip
+    return {"name": name, "text": text, "text_b": text_b, "channel_id": data.get("channel_id"),
+            **target}  # fmt: skip
 
 
 def save(user, data: dict, campaign_id: int | None = None, *, request=None) -> Campaign:
@@ -182,7 +223,7 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
         campaign = _get(campaign_id, lock=True)
         if campaign.status != Campaign.Status.DRAFT:
             raise ApiProblem(409, "campaign_stage")
-        found = audience(campaign.segment, campaign.city, campaign.channel_id)["dialogs"]
+        found = audience(_target_of(campaign), campaign.channel_id)["dialogs"]
         if not found:
             raise ApiProblem(409, "no_recipients")
         # 2 варианта текста сравнивают в сегменте от 200 контактов: на малом сегменте разница —
@@ -437,6 +478,10 @@ def out(campaign: Campaign, user, *, full=False) -> dict:
         "name": campaign.name,
         "segment": campaign.segment,
         "city": campaign.city,
+        "product_id": campaign.product_id,
+        "product": campaign.product.name if campaign.product else "",
+        "group": campaign.group,
+        "group_without": campaign.group_without,
         "channel_id": campaign.channel_id,
         "channel": campaign.channel.title,
         "text": campaign.text,
@@ -492,6 +537,14 @@ def listing(user, status: str = "") -> dict:
     return {"items": [out(row, user) for row in rows[:100]], "counts": counts}
 
 
+def products(query: str) -> list[dict]:
+    """Товары для сегмента: поиск по названию, коду или артикулу, 20 строк."""
+    if len(query.strip()) < 2:
+        return []
+    found, _ = catalog.search_products(query, limit=20)
+    return [{"id": row.pk, "name": row.name, "code": row.code} for row in found]
+
+
 def get(user, campaign_id: int) -> dict:
     return out(_get(campaign_id), user, full=True)
 
@@ -502,6 +555,7 @@ def setup(user) -> dict:
         "channels": [
             {"id": row["id"], "title": row["title"]} for row in channels.mailing_channels()
         ],  # fmt: skip
+        "groups": catalog.group_names(),
         "can_work": has_action(user, "campaigns.work"),
         "can_approve": has_action(user, "campaigns.approve"),
         "approval_from": APPROVAL_FROM,
