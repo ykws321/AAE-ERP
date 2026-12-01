@@ -377,6 +377,48 @@ export type AgentRun = {
   review_note: string;
   reviewed_by: string;
   delivery: string;
+  // Урок из комментария разбора. Урока нет — пустые строки.
+  lesson_state: string;
+  lesson_text: string;
+  created_at: string;
+};
+
+// Изучение переписки 1 номера агентом (D-063). Пустое состояние: агент номер не изучал.
+export type AgentStudy = {
+  channel_id: number;
+  title: string;
+  state: "" | "run" | "done";
+  total: number;
+  done: number;
+  examples: number;
+  digest: "" | "wait" | "done" | "no_key" | "failed";
+  summary: string;
+  files: { kind: string; name: string; count: number }[];
+  finished_at: string | null;
+};
+
+export type AgentLearning = {
+  studies: AgentStudy[];
+  examples: Record<string, number>;
+  lessons: Record<string, number>;
+  can_edit: boolean;
+};
+
+export type AgentLesson = {
+  id: number;
+  source: "review" | "history";
+  skill: string;
+  situation: string;
+  answer: string;
+  review: string;
+  comment: string;
+  text: string;
+  state: "wait" | "held" | "on" | "off" | "empty";
+  topic: string;
+  author: string;
+  edited: boolean;
+  switched_by: string;
+  switched_at: string | null;
   created_at: string;
 };
 

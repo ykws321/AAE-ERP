@@ -191,3 +191,161 @@ class Run(models.Model):
 
     def __str__(self):
         return f"{self.skill}:{self.status}"
+
+
+class Lesson(models.Model):
+    """Урок агента: 1 правило для скилла. Агент учитывает урок в следующих ответах (D-063).
+
+    Урок из разбора: модель делает его из комментария РОП. Урок из истории: модель делает его
+    из ответов менеджеров. Урок ниже правил компании: правило скилла и контролёр работают при
+    любом уроке. Урок о деньгах, документах и «я человек» и урок из истории ждут владельца
+    платформы. Владелец платформы правит, выключает и включает уроки.
+    """
+
+    class Source(models.TextChoices):
+        REVIEW = "review", "разбор РОП"
+        HISTORY = "history", "история чатов"
+
+    class State(models.TextChoices):
+        WAIT = "wait", "модель готовит урок"
+        HELD = "held", "ждёт владельца платформы"
+        ON = "on", "работает"
+        OFF = "off", "выключен"
+        EMPTY = "empty", "в комментарии нет урока"
+
+    class Topic(models.TextChoices):
+        MONEY = "money", "деньги"
+        DOCUMENTS = "documents", "документы"
+        IDENTITY = "identity", "агент — человек"
+        HISTORY = "history", "урок из истории"
+
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.REVIEW)
+    run = models.OneToOneField(
+        Run, null=True, blank=True, on_delete=models.SET_NULL, related_name="lesson"
+    )
+    # Пусто: урок для всех скиллов.
+    skill = models.CharField(max_length=20, blank=True)
+    # Слова клиента и ответ агента в момент разбора. Телефон и почта скрыты.
+    situation = models.TextField(blank=True)
+    answer = models.TextField(blank=True)
+    review = models.CharField(max_length=10, choices=Run.Review.choices, blank=True)
+    comment = models.CharField("комментарий РОП", max_length=300, blank=True)
+    text = models.CharField("урок", max_length=300, blank=True)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.WAIT)
+    # Почему урок ждёт владельца: тема урока.
+    topic = models.CharField(max_length=10, choices=Topic.choices, blank=True)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Владелец платформы правил текст урока: модель его больше не трогает.
+    edited = models.BooleanField(default=False)
+    switched_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    switched_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "урок агента"
+        verbose_name_plural = "уроки агента"
+        ordering = ["-id"]
+        indexes = [models.Index(fields=["state", "skill"], name="agent_lesson_state")]
+
+    def __str__(self):
+        return f"{self.skill or 'все'}: {self.text[:40]}"
+
+
+class Example(models.Model):
+    """Пример ответа менеджера: слова клиента и ответ человека компании в 1 диалоге.
+
+    Пример берётся из переписки номера: из истории чатов и из новых сообщений. Ответ агента
+    примером не бывает. Личный диалог агент не изучает. Телефон и почта в тексте скрыты.
+    """
+
+    class Source(models.TextChoices):
+        CHAT = "chat", "ответ человека"
+        DRAFT = "draft", "правленый черновик"
+
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.CHAT)
+    dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="+")
+    channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="+")
+    # Последнее сообщение клиента перед ответом и первое сообщение ответа.
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="+")
+    reply = models.OneToOneField(Message, on_delete=models.CASCADE, related_name="+")
+    situation = models.TextField()
+    answer = models.TextField(blank=True)
+    # Черновик агента, который менеджер исправил перед отправкой.
+    agent_text = models.TextField(blank=True)
+    # Файлы ответа: вид и имя файла.
+    files = models.JSONField(default=list, blank=True)
+    # Клиент написал после ответа: разговор пошёл дальше.
+    worked = models.BooleanField(default=False)
+    # Основы слов клиента через пробел: по ним система ищет похожий случай.
+    words = models.TextField(blank=True)
+    sent_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "пример ответа"
+        verbose_name_plural = "примеры ответов"
+        ordering = ["-sent_at", "-id"]
+
+    def __str__(self):
+        return f"{self.source}:{self.reply_id}"
+
+
+class Study(models.Model):
+    """Изучение переписки 1 номера: агент проходит все диалоги и берёт примеры ответов."""
+
+    class State(models.TextChoices):
+        RUN = "run", "агент изучает чаты"
+        DONE = "done", "чаты изучены"
+
+    class Digest(models.TextChoices):
+        NONE = "", "нет"
+        WAIT = "wait", "модель делает выводы"
+        DONE = "done", "выводы готовы"
+        NO_KEY = "no_key", "ключ модели ИИ не задан"
+        FAILED = "failed", "модель не ответила"
+
+    channel = models.OneToOneField(Channel, on_delete=models.CASCADE, related_name="+")
+    state = models.CharField(max_length=10, choices=State.choices, default=State.RUN)
+    total = models.PositiveIntegerField(default=0)
+    done = models.PositiveIntegerField(default=0)
+    examples = models.PositiveIntegerField(default=0)
+    # Последний изученный диалог: изучение идёт частями по номеру диалога.
+    cursor = models.PositiveBigIntegerField(default=0)
+    # Последнее сообщение номера, которое агент уже видел. Новые сообщения агент изучает сам.
+    seen = models.PositiveBigIntegerField(default=0)
+    digest = models.CharField(max_length=10, choices=Digest.choices, blank=True)
+    summary = models.TextField("выводы по истории", blank=True)
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "изучение переписки"
+        verbose_name_plural = "изучение переписки"
+
+    def __str__(self):
+        return f"{self.channel_id}:{self.state}"
+
+
+class LearnCall(models.Model):
+    """Запрос к модели ИИ для обучения: урок из комментария или выводы по истории."""
+
+    kind = models.CharField(max_length=10)
+    model = models.CharField(max_length=60)
+    tokens_in = models.PositiveIntegerField(default=0)
+    tokens_out = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        verbose_name = "запрос обучения"
+        verbose_name_plural = "запросы обучения"
+
+    def __str__(self):
+        return f"{self.kind}:{self.tokens_out}"

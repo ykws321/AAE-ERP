@@ -95,6 +95,8 @@ ACTIONS: dict[str, set[str]] = {
     "agent.launch": {Role.PLATFORM_OWNER},
     # Разбор ответов агента после запуска ведёт РОП: совпадает, отличается, критичная ошибка.
     "agent.review": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Уроки агента и изучение переписки: правка, включение, выключение (решение D-063).
+    "agent.lessons": {Role.PLATFORM_OWNER},
     # Пауза запуска и кнопка «Стоп»: РОП, директор, владелец платформы.
     "agent.stop": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Остановку агента снимает владелец платформы.

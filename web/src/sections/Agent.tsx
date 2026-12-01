@@ -11,18 +11,23 @@ import type {
   AgentCost,
   AgentLaunch,
   AgentLaunches,
+  AgentLearning,
+  AgentLesson,
   AgentReadiness,
   AgentRun,
   AgentState,
+  AgentStudy,
 } from "../types";
 import { Empty, ErrorLine, Modal } from "../ui";
+import { STUDY_POLL_MS, studyBusy } from "../study";
+import StudyLine from "./StudyLine";
 
 const API = "/api/v1/agent";
 const p = t.agentPage;
 
-type Tab = "launches" | "review" | "journal" | "costs";
+type Tab = "launches" | "review" | "journal" | "learning" | "costs";
 
-// Раздел «Агент»: «Стоп», запуски скиллов, разбор ответов, журнал и расход на модель ИИ.
+// Раздел «Агент»: «Стоп», запуски скиллов, разбор ответов, журнал, обучение и расход на модель ИИ.
 export default function Agent({ me }: { me: Me }) {
   const canChat = me.menu.includes("chat");
   const [state, setState] = useState<AgentState | null>(null);
@@ -60,7 +65,7 @@ export default function Agent({ me }: { me: Me }) {
   }
 
   const tabs: Tab[] = ["launches"];
-  if (state?.can_review) tabs.push("review", "journal");
+  if (state?.can_review) tabs.push("review", "journal", "learning");
   if (state?.can_edit) tabs.push("costs");
 
   return (
@@ -109,6 +114,7 @@ export default function Agent({ me }: { me: Me }) {
       )}
       {state && tab === "review" && <Runs todo canChat={canChat} />}
       {state && tab === "journal" && <Runs todo={false} canChat={canChat} />}
+      {state && tab === "learning" && <Learning />}
       {state && tab === "costs" && <Costs />}
     </>
   );
@@ -751,6 +757,17 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
             <dd>{run.review_note}</dd>
           </>
         )}
+        {run.lesson_state && (
+          <>
+            <dt>{p.lesson}</dt>
+            <dd>
+              <span className={`badge lesson-${run.lesson_state}`}>
+                {t.lessonStates[run.lesson_state] ?? run.lesson_state}
+              </span>{" "}
+              {run.lesson_text}
+            </dd>
+          </>
+        )}
       </dl>
       {run.status !== "failed" && (
         <div className="agent-review">
@@ -762,6 +779,7 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />
+            <small className="form-hint">{p.reviewNoteHint}</small>
           </label>
           <div className="actions">
             {Object.entries(t.agentReviews).map(([key, title]) => (
@@ -784,6 +802,337 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
   );
 }
 
+// --- Обучение -------------------------------------------------------------------------
+
+const l = t.learning;
+type LessonsPage = { items: AgentLesson[]; total: number };
+
+function Learning() {
+  const [data, setData] = useState<AgentLearning | null>(null);
+  const [error, setError] = useState("");
+  const [turn, setTurn] = useState(0);
+  const [state, setState] = useState("");
+  const refresh = useCallback(() => setTurn((value) => value + 1), []);
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentLearning>(`${API}/learning`)
+      .then((next) => {
+        if (!active) return;
+        setData(next);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  const busy = data ? studyBusy(data.studies) : false;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(refresh, STUDY_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [busy, refresh]);
+
+  const list = useList<AgentLesson, LessonsPage>(
+    (offset) => getJson<LessonsPage>(`${API}/lessons`, { state, offset }),
+    `${state}|${turn}`,
+  );
+  const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
+  const total = list.data?.total ?? 0;
+  if (!data)
+    return error ? (
+      <ErrorLine text={error} onRetry={refresh} />
+    ) : (
+      <p className="muted">{t.loading}</p>
+    );
+  const chat = data.examples.chat ?? 0;
+  const draft = data.examples.draft ?? 0;
+
+  return (
+    <>
+      <section className="learning">
+        <h2>{l.studyTitle}</h2>
+        <p className="muted">{l.studyHint}</p>
+        <p className="num">
+          {l.counts(formatCount(chat + draft), formatCount(chat), formatCount(draft))}
+        </p>
+        {error && <ErrorLine text={error} onRetry={refresh} />}
+        <ul className="study-list">
+          {data.studies.map((study) => (
+            <StudyCard
+              key={study.channel_id}
+              study={study}
+              canEdit={data.can_edit}
+              onChange={refresh}
+            />
+          ))}
+        </ul>
+      </section>
+      <section className="learning">
+        <h2>{l.lessonsTitle}</h2>
+        <p className="muted">{l.lessonsHint}</p>
+        <div className="toolbar">
+          <select
+            aria-label={l.stateFilter}
+            value={state}
+            onChange={(event) => setState(event.target.value)}
+          >
+            <option value="">{l.allStates}</option>
+            {Object.entries(t.lessonStates).map(([key, title]) => (
+              <option key={key} value={key}>
+                {title} ({formatCount(data.lessons[key] ?? 0)})
+              </option>
+            ))}
+          </select>
+          {list.data && <span className="count num">{l.found(formatCount(total))}</span>}
+        </div>
+        {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+        {list.data && total === 0 && <Empty title={l.noLessons} />}
+        <ul className="agent-runs">
+          {list.items.map((item) => {
+            const lesson = changed[item.id] ?? item;
+            return (
+              <LessonCard
+                key={lesson.id}
+                lesson={lesson}
+                canEdit={data.can_edit}
+                onChange={(next) => setChanged((value) => ({ ...value, [next.id]: next }))}
+              />
+            );
+          })}
+        </ul>
+        {list.items.length < total && (
+          <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+            {list.busy ? t.loading : t.more}
+          </button>
+        )}
+        {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      </section>
+    </>
+  );
+}
+
+function StudyCard(props: { study: AgentStudy; canEdit: boolean; onChange: () => void }) {
+  const { study } = props;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const digest = t.studyDigests[study.digest || "none"];
+
+  async function act(path: "study" | "digest") {
+    if (path === "study" && study.state === "done" && !window.confirm(l.restudyAsk)) return;
+    setBusy(true);
+    try {
+      await postJson<AgentStudy>(`${API}/learning/${study.channel_id}/${path}`);
+      setError("");
+      props.onChange();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="study-card">
+      <b>{study.title}</b>
+      {study.state ? <StudyLine study={study} /> : <p className="muted">{l.notStudied}</p>}
+      {study.state === "done" && digest && <p className="muted">{digest}</p>}
+      {study.summary && (
+        <>
+          <h3>{l.summary}</h3>
+          <p>{study.summary}</p>
+        </>
+      )}
+      {study.files.length > 0 && (
+        <>
+          <h3>{l.files}</h3>
+          <ul className="file-counts">
+            {study.files.map((file) => (
+              <li key={`${file.kind}|${file.name}`} className="num">
+                {l.fileLine(
+                  t.messageKinds[file.kind] ?? file.kind,
+                  file.name,
+                  formatCount(file.count),
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {props.canEdit && study.state !== "run" && (
+        <div className="actions">
+          <button
+            className="ghost compact"
+            type="button"
+            disabled={busy}
+            onClick={() => void act("study")}
+          >
+            {study.state === "done" ? l.restudy : l.study}
+          </button>
+          {study.state === "done" && (study.digest === "no_key" || study.digest === "failed") && (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void act("digest")}
+            >
+              {l.digest}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+    </li>
+  );
+}
+
+function LessonCard(props: {
+  lesson: AgentLesson;
+  canEdit: boolean;
+  onChange: (lesson: AgentLesson) => void;
+}) {
+  const { lesson } = props;
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(lesson.text);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(body: { text?: string; state?: string }) {
+    setBusy(true);
+    try {
+      props.onChange(await postJson<AgentLesson>(`${API}/lessons/${lesson.id}`, body));
+      setEditing(false);
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void save({ text });
+  }
+
+  const shown =
+    lesson.text || (lesson.state === "wait" ? l.waiting : lesson.state === "empty" ? l.empty : "");
+  return (
+    <li className="agent-run">
+      <header>
+        <span className="badge">
+          {lesson.skill ? (t.agentSkills[lesson.skill] ?? lesson.skill) : l.forAllSkills}
+        </span>
+        <span className={`badge lesson-${lesson.state}`}>
+          {t.lessonStates[lesson.state] ?? lesson.state}
+        </span>
+        {lesson.state === "held" && lesson.topic && (
+          <span className="badge">{t.lessonTopics[lesson.topic] ?? lesson.topic}</span>
+        )}
+        <span className="muted">{t.lessonSources[lesson.source] ?? lesson.source}</span>
+        <span className="muted num">{formatMoment(lesson.created_at)}</span>
+      </header>
+      {editing ? (
+        <form className="form" onSubmit={submit}>
+          <label className="field">
+            {l.lessonText}
+            <textarea
+              rows={3}
+              maxLength={300}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              required
+            />
+          </label>
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {l.save}
+            </button>
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+            >
+              {l.cancel}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className={lesson.text ? "lesson-text" : "muted"}>{shown}</p>
+      )}
+      <dl>
+        {lesson.comment && (
+          <>
+            <dt>{l.comment}</dt>
+            <dd>
+              {lesson.comment}
+              {lesson.author && <span className="muted"> · {lesson.author}</span>}
+            </dd>
+          </>
+        )}
+        {lesson.situation && (
+          <>
+            <dt>{l.situation}</dt>
+            <dd>{lesson.situation}</dd>
+          </>
+        )}
+        {lesson.answer && (
+          <>
+            <dt>{l.answer}</dt>
+            <dd>{lesson.answer}</dd>
+          </>
+        )}
+        {lesson.edited && (
+          <>
+            <dt />
+            <dd className="muted">{l.edited}</dd>
+          </>
+        )}
+      </dl>
+      {props.canEdit && !editing && (
+        <div className="actions">
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setText(lesson.text);
+              setEditing(true);
+            }}
+          >
+            <Pencil aria-hidden="true" />
+            {l.edit}
+          </button>
+          {lesson.text && lesson.state !== "on" && (
+            <button
+              className="primary compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void save({ state: "on" })}
+            >
+              {lesson.state === "held" ? l.accept : l.turnOn}
+            </button>
+          )}
+          {lesson.state === "on" && (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void save({ state: "off" })}
+            >
+              {l.turnOff}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+    </li>
+  );
+}
+
 // --- Расход ---------------------------------------------------------------------------
 
 function Costs() {
@@ -802,7 +1151,8 @@ function Costs() {
 
   if (!rows) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
   const sum = (pick: (row: AgentCost) => number) => rows.reduce((all, row) => all + pick(row), 0);
-  const name = (skill: string) => (skill === "button" ? p.button : (t.agentSkills[skill] ?? skill));
+  const own: Record<string, string> = { button: p.button, learning: p.learningCost };
+  const name = (skill: string) => own[skill] ?? t.agentSkills[skill] ?? skill;
   return (
     <section>
       <p className="muted">{p.costsHint}</p>

@@ -1914,14 +1914,16 @@ video.msg-media {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+  /* 5 вкладок не помещаются в узкий экран: вкладки идут лентой с прокруткой. */
   .agent-tabs {
     display: flex;
     width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .agent-tabs button {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0 6px;
+    flex: 1 0 auto;
+    padding: 0 10px;
   }
   .agent-cards {
     grid-template-columns: minmax(0, 1fr);
@@ -1979,4 +1981,74 @@ video.msg-media {
   width: 100%;
   height: 8px;
   accent-color: var(--accent);
+}
+/* Обучение агента: изучение чатов по номерам и уроки (D-063). */
+.learning {
+  display: grid;
+  gap: 12px;
+  margin-bottom: var(--gap);
+}
+.learning h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.learning > p {
+  max-width: none;
+  margin: 0;
+}
+.study-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.study-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 16px;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.study-card h3 {
+  margin: 4px 0 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.study-card p {
+  margin: 0;
+}
+.study-card .actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+.file-counts {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  font-size: var(--t-s);
+  list-style: none;
+}
+.lesson-text {
+  max-width: none;
+  margin: 0;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.badge.lesson-on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.badge.lesson-off,
+.badge.lesson-empty {
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line);
 }

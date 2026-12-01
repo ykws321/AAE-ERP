@@ -14,11 +14,13 @@ from apps.deals import service as deals
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import catalog, llm, prompt, rules, runner
-from .models import Draft, Launch, Policy, Run
+from . import catalog, learning, llm, prompt, rules, runner
+from .models import Draft, Launch, LearnCall, Policy, Run
 
 # Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
 channels.message_received.connect(runner.on_message, dispatch_uid="agent.on_message")
+# История чатов номера загружена: агент изучает чаты (D-063).
+channels.history_loaded.connect(learning.on_history, dispatch_uid="agent.on_history")
 
 LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
 
@@ -121,13 +123,14 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
             raise ApiProblem(429, "agent_limit")
         try:
             answer = llm.complete(
-                prompt.system(policy.intro),
+                prompt.system(policy.intro, lessons=learning.lessons_for("")),
                 prompt.user(
                     dialog=dialog,
                     messages=channels.history(dialog),
                     deal_facts=deals.lead_facts(dialog.client_id),
                     instruction=instruction,
                     previous=old.text if old is not None and instruction else "",
+                    examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
                 ),
                 model=policy.model,
                 key=key,
@@ -174,7 +177,7 @@ def drop(user, dialog_id: int, *, request=None) -> None:
         record("agent.draft_dropped", actor=user, request=request, obj=dialog)
 
 
-# --- Запуски агента: карточка запуска, утверждение, пауза, «Стоп» -------------------------
+# --- Запуски агента: карточка запуска, пауза, «Стоп» --------------------------------------
 
 LAUNCH_FIELDS = ("skill", "function", "circle", "channel_ids", "hours", "max_messages", "volume",
                  "daily_dialogs", "intro", "stop_on_complaint")  # fmt: skip
@@ -407,7 +410,9 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
     review: «todo» — ответы в стол и черновики, которые ещё никто не разобрал;
     «noted» — ответы с комментарием разбора. Комментарий читает владелец платформы.
     """
-    rows = Run.objects.select_related("dialog__client", "message", "launch", "reviewed_by", "sent")
+    rows = Run.objects.select_related(
+        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson"
+    )
     if status:
         rows = rows.filter(status=status)
     if skill:
@@ -435,8 +440,8 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
 def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None) -> Run:
     """Разбор ответа агента: совпадает, отличается или критичная ошибка.
 
-    Оценка и комментарий не меняют поведение агента: комментарий не идёт в запрос к модели,
-    скиллы меняет владелец платформы (решение D-061). Критичная ошибка — тормоз: запуски «сам»
+    Комментарий учит агента (D-063): модель делает из него урок для скилла. Урок о деньгах,
+    документах и «я человек» ждёт владельца платформы. Критичная ошибка — тормоз: запуски «сам»
     этого скилла встают на паузу, паузу снимает владелец платформы.
     """
     if verdict not in Run.Review.values:
@@ -444,12 +449,15 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
     note = " ".join(str(note or "").split())
     if len(note) > 300:
         raise ApiProblem(422, "too_long")
-    run = Run.objects.select_related("launch").filter(pk=run_id).first()
+    run = Run.objects.select_related("launch", "dialog__client", "message").filter(pk=run_id)
+    run = run.first()
     if run is None:
         raise ApiProblem(404, "not_found")
     run.review, run.review_note = verdict, note
     run.reviewed_by, run.reviewed_at = user, timezone.now()
-    run.save(update_fields=["review", "review_note", "reviewed_by", "reviewed_at"])
+    with transaction.atomic():
+        run.save(update_fields=["review", "review_note", "reviewed_by", "reviewed_at"])
+        learning.comment_lesson(run, author=user)
     record("agent.run_reviewed", actor=user, request=request, obj=run.dialog,
            data={"run": run.pk, "review": verdict})  # fmt: skip
     if verdict == Run.Review.CRITICAL:
@@ -457,7 +465,10 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
             skill=run.skill, function=Launch.Function.AUTO, state=Launch.State.ON
         ):
             runner.pause(launch, "critical", actor=user, request=request)
-    return run
+    # Свежая запись: урок мог появиться или уйти.
+    return Run.objects.select_related(
+        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson"
+    ).get(pk=run.pk)
 
 
 def readiness() -> list[dict]:
@@ -486,7 +497,8 @@ def readiness() -> list[dict]:
 
 
 def costs(days: int = 14) -> list[dict]:
-    """Расход на модель ИИ по дням и скиллам: запросы и токены."""
+    """Расход на модель ИИ по дням и скиллам: запросы и токены. button — черновик по кнопке,
+    learning — уроки и выводы по истории."""
     since = timezone.localdate() - timedelta(days=days - 1)
     table: dict = {}
     for row in Run.objects.filter(created_at__date__gte=since, tokens_out__gt=0).values(
@@ -497,14 +509,16 @@ def costs(days: int = 14) -> list[dict]:
         cell[0] += 1
         cell[1] += row["tokens_in"]
         cell[2] += row["tokens_out"]
-    for row in Draft.objects.filter(created_at__date__gte=since, tokens_out__gt=0).values(
-        "created_at", "tokens_in", "tokens_out"
+    for kind, rows in (
+        ("button", Draft.objects.filter(created_at__date__gte=since, tokens_out__gt=0)),
+        ("learning", LearnCall.objects.filter(created_at__date__gte=since)),
     ):
-        key = (timezone.localtime(row["created_at"]).date(), "button")
-        cell = table.setdefault(key, [0, 0, 0])
-        cell[0] += 1
-        cell[1] += row["tokens_in"]
-        cell[2] += row["tokens_out"]
+        for row in rows.values("created_at", "tokens_in", "tokens_out"):
+            key = (timezone.localtime(row["created_at"]).date(), kind)
+            cell = table.setdefault(key, [0, 0, 0])
+            cell[0] += 1
+            cell[1] += row["tokens_in"]
+            cell[2] += row["tokens_out"]
     return [
         {"day": day, "skill": skill, "calls": cell[0], "tokens_in": cell[1], "tokens_out": cell[2]}
         for (day, skill), cell in sorted(table.items(), reverse=True)

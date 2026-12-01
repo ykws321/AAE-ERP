@@ -12,7 +12,7 @@ import segno
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models import F, Q
+from django.db.models import F, Max, Q
 from django.dispatch import Signal
 from django.utils import timezone
 
@@ -1031,6 +1031,47 @@ def awaiting(dialog: Dialog) -> Message | None:
 
 # Сообщение ушло собеседнику: шлюз подтвердил отправку.
 GONE = Message.GONE
+
+
+# Изучение переписки агентом (D-063). Личный диалог агент не изучает: его текста нет в системе.
+
+
+def study_total(channel_id: int) -> int:
+    """Число диалогов номера, которые агент изучает."""
+    return Dialog.objects.filter(channel_id=channel_id, is_personal=False).count()
+
+
+def study_dialogs(channel_id: int, after: int, limit: int) -> list[int]:
+    """Номера диалогов номера после after по возрастанию: без личных диалогов."""
+    rows = Dialog.objects.filter(channel_id=channel_id, is_personal=False, pk__gt=after)
+    return list(rows.order_by("pk").values_list("pk", flat=True)[:limit])
+
+
+def study_dialog(dialog_id: int) -> tuple[Dialog | None, list[Message]]:
+    """Диалог и все его сообщения по порядку. Личного или удалённого диалога нет: (None, [])."""
+    dialog = Dialog.objects.select_related("client").filter(pk=dialog_id).first()
+    if dialog is None or dialog.is_personal:
+        return None, []
+    return dialog, list(dialog.messages.order_by("sent_at", "id"))
+
+
+def last_message_id(channel_id: int) -> int:
+    """Номер последнего сообщения номера. Сообщений нет: 0."""
+    rows = Message.objects.filter(dialog__channel_id=channel_id)
+    return rows.aggregate(top=Max("pk"))["top"] or 0
+
+
+def new_messages(channel_id: int, after: int, limit: int) -> tuple[list[int], int]:
+    """Диалоги с сообщениями новее after: не больше limit сообщений по порядку.
+
+    Отдаёт номера диалогов и номер последнего взятого сообщения: с него идёт следующий проход.
+    """
+    rows = list(
+        Message.objects.filter(dialog__channel_id=channel_id, pk__gt=after)
+        .order_by("pk")
+        .values_list("pk", "dialog_id")[:limit]
+    )
+    return sorted({dialog for _, dialog in rows}), (rows[-1][0] if rows else after)
 
 
 def reply_after(message: Message) -> Message | None:
