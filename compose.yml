@@ -97,6 +97,8 @@ services:
         condition: service_healthy
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # local_certs: HTTPS в сети офиса со своим центром сертификации Caddy (T20).
+      CADDY_CERTS: ${CADDY_CERTS:-}
     # Порт 80 на компьютере может быть занят, например сервером Apache от 1С.
     # Тогда задайте HTTP_PORT и HTTPS_PORT в файле .env.
     ports:

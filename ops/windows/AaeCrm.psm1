@@ -1,0 +1,160 @@
+﻿# Функции установки CRM на офисный ПК с Windows (T20, D-071).
+# Модуль работает в Windows PowerShell 5.1 и в PowerShell 7. Тесты: ops/windows/tests.ps1.
+# Секреты модуль не печатает: значения ключей уходят только в файл .env.
+
+Set-StrictMode -Version 2.0
+
+# Ключи файла .env, которые установка создаёт сама. Повторная установка их не меняет.
+$script:SecretKeys = @('SECRET_KEY', 'DB_PASSWORD', 'GATEWAY_KEY', 'GATEWAY_HOOK_KEY',
+    'GATEWAY_DB_PASSWORD', 'TRANSCRIBER_KEY')
+
+function New-Secret {
+    # Случайная строка для ключа: 32 байта в base64url, без знаков «=», «+» и «/».
+    param([int]$Bytes = 32)
+    $buffer = New-Object byte[] $Bytes
+    $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($buffer) } finally { $random.Dispose() }
+    return ([Convert]::ToBase64String($buffer)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function Select-LanAddress {
+    # Адрес ПК в сети офиса из списка адресов IPv4. Адреса Docker, WSL, VPN и 169.254.* не идут.
+    # Строка списка: IPAddress, InterfaceAlias, PrefixOrigin, InterfaceMetric.
+    param([object[]]$Rows)
+    $skip = 'vEthernet|WSL|Docker|Hyper-V|VirtualBox|VMware|Loopback|Tailscale|ZeroTier|VPN'
+    $good = @($Rows | Where-Object {
+            $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)' -and
+            $_.InterfaceAlias -notmatch $skip -and
+            ($_.PrefixOrigin -eq 'Dhcp' -or $_.PrefixOrigin -eq 'Manual')
+        } | Sort-Object -Property InterfaceMetric)
+    if ($good.Count -eq 0) { return $null }
+    return $good[0].IPAddress
+}
+
+function Get-LanAddress {
+    $rows = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $metric = (Get-NetIPInterface -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4 `
+                    -ErrorAction SilentlyContinue).InterfaceMetric
+            [pscustomobject]@{ IPAddress = $_.IPAddress; InterfaceAlias = $_.InterfaceAlias;
+                PrefixOrigin = [string]$_.PrefixOrigin; InterfaceMetric = $metric }
+        }
+    return Select-LanAddress -Rows $rows
+}
+
+function Read-EnvFile {
+    # Файл .env в упорядоченный словарь. Строки-комментарии и пустые строки не идут.
+    param([string]$Path)
+    $values = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $Path)) { return $values }
+    foreach ($line in Get-Content -LiteralPath $Path -Encoding UTF8) {
+        $text = $line.Trim()
+        if ($text -eq '' -or $text.StartsWith('#')) { continue }
+        $at = $text.IndexOf('=')
+        if ($at -lt 1) { continue }
+        $values[$text.Substring(0, $at).Trim()] = $text.Substring($at + 1).Trim()
+    }
+    return $values
+}
+
+function Merge-EnvValues {
+    # Старые значения остаются: ключи, пароль базы и код первого запуска не меняются.
+    # Новые значения адреса и портов заменяют старые: адрес ПК мог смениться.
+    param([System.Collections.IDictionary]$Old, [System.Collections.IDictionary]$New)
+    $result = [ordered]@{}
+    foreach ($key in $New.Keys) { $result[$key] = $New[$key] }
+    foreach ($key in $Old.Keys) {
+        if ($script:SecretKeys -ccontains $key -and $Old[$key]) {
+            $result[$key] = $Old[$key]
+        } elseif (-not $result.Contains($key)) {
+            $result[$key] = $Old[$key]
+        }
+    }
+    foreach ($key in $script:SecretKeys) {
+        if (-not $result.Contains($key) -or -not $result[$key]) { $result[$key] = New-Secret }
+    }
+    # Код первого запуска нужен 1 раз: только в новом файле .env. Удалённая строка не возвращается.
+    if ($Old.Count -eq 0 -and -not $result.Contains('SETUP_CODE')) { $result['SETUP_CODE'] = New-Secret -Bytes 9 }
+    return $result
+}
+
+function Get-Origins {
+    # Адреса, с которых сотрудники открывают CRM: https://адрес[:порт] через запятую.
+    param([string[]]$Hosts, [int]$HttpsPort)
+    $suffix = if ($HttpsPort -eq 443) { '' } else { ":$HttpsPort" }
+    return (($Hosts | Where-Object { $_ }) | ForEach-Object { "https://$_$suffix" }) -join ','
+}
+
+function New-EnvValues {
+    # Значения .env для работы в сети офиса по HTTPS со своим центром сертификации Caddy.
+    param([string]$Address, [string]$ComputerName, [int]$HttpPort, [int]$HttpsPort,
+        [string]$BackupPath, [string]$Profiles = 'whatsapp,voice')
+    $hosts = @($Address, $ComputerName.ToLowerInvariant(), 'localhost') | Where-Object { $_ }
+    $values = [ordered]@{
+        APP_ENV = 'prod'
+        SITE_ADDRESS = ($hosts -join ', ')
+        CADDY_CERTS = 'local_certs'
+        ALLOWED_HOSTS = ($hosts -join ',')
+        CSRF_TRUSTED_ORIGINS = (Get-Origins -Hosts $hosts -HttpsPort $HttpsPort)
+        HTTP_PORT = "$HttpPort"
+        HTTPS_PORT = "$HttpsPort"
+        BACKUP_PATH = $BackupPath
+        COMPOSE_PROFILES = $Profiles
+        DB_NAME = 'aae_crm'
+        DB_USER = 'aae'
+    }
+    return $values
+}
+
+function Format-EnvText {
+    # Текст файла .env. Порядок строк постоянный: файл удобно сравнить с прошлым.
+    param([System.Collections.IDictionary]$Values)
+    $lines = @(
+        '# Файл создан установкой ops/windows/install.ps1. В репозиторий не попадает.',
+        '# Храните копию файла отдельно от копий базы (docs/runbook.md, часть 16).'
+    )
+    foreach ($key in $Values.Keys) {
+        $value = [string]$Values[$key]
+        if ($value -match "[`r`n]") { throw "Значение $key содержит перевод строки" }
+        $lines += "$key=$value"
+    }
+    return ($lines -join "`n") + "`n"
+}
+
+function Select-BackupFolder {
+    # Папка копий на другом диске, чем Windows. Другого диска нет — папка на диске C и предупреждение.
+    param([string[]]$Drives, [string]$SystemDrive = 'C:')
+    $other = @($Drives | Where-Object { $_ -and $_.TrimEnd('\') -ne $SystemDrive } | Sort-Object)
+    if ($other.Count -gt 0) {
+        return [pscustomobject]@{ Path = ($other[0].TrimEnd('\') + '\AAE-CRM-backups'); SameDisk = $false }
+    }
+    return [pscustomobject]@{ Path = ($SystemDrive + '\AAE-CRM-backups'); SameDisk = $true }
+}
+
+function Select-Port {
+    # Первый свободный порт из списка. Порт 80 часто держит Apache от 1С.
+    param([int[]]$Wanted, [int[]]$Busy)
+    foreach ($port in $Wanted) { if ($Busy -notcontains $port) { return $port } }
+    return $null
+}
+
+function Get-BusyPorts {
+    return @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty LocalPort -Unique)
+}
+
+function Get-ShortcutText {
+    # Ярлык сотрудника: файл .url открывает CRM в браузере по умолчанию.
+    param([string]$Url)
+    return "[InternetShortcut]`r`nURL=$Url`r`n"
+}
+
+function Get-CrmUrl {
+    param([string]$Address, [int]$HttpsPort)
+    if ($HttpsPort -eq 443) { return "https://$Address/" }
+    return "https://${Address}:$HttpsPort/"
+}
+
+Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
+    Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
+    Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl

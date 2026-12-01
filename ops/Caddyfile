@@ -1,3 +1,9 @@
+# Общие настройки Caddy. CADDY_CERTS=local_certs: свой центр сертификации Caddy для работы
+# в сети офиса по HTTPS (ops/windows/install.ps1). Пусто: Caddy сам получает сертификат домена.
+{
+	{$CADDY_CERTS}
+}
+
 # Caddy — вход в систему из сети.
 # SITE_ADDRESS=:80            — работа по HTTP (проба на своём компьютере).
 # SITE_ADDRESS=crm.example.kz — Caddy сам получает сертификат и включает HTTPS.
