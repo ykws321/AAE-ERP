@@ -2010,3 +2010,28 @@ def media_file(user, message_id: int) -> tuple[Path, Message]:
     if root not in path.parents or not path.is_file():
         raise ApiProblem(404, "not_found")
     return path, message
+
+
+# ---------- Отчёты ----------
+
+
+def report_messages(start, end) -> list[dict]:
+    """Сообщения номеров за период по порядку времени: для времени первого ответа.
+
+    Личные диалоги сотрудника в отчёт не входят."""
+    rows = (
+        Message.objects.filter(sent_at__date__gte=start, sent_at__date__lte=end,
+                               dialog__is_personal=False)
+        .select_related("dialog__channel").order_by("dialog_id", "sent_at", "id")
+    )  # fmt: skip
+    return [
+        {
+            "dialog_id": row.dialog_id,
+            "channel_id": row.dialog.channel_id,
+            "channel": row.dialog.channel.title,
+            "client_id": row.dialog.client_id,
+            "origin": row.origin,
+            "sent_at": row.sent_at,
+        }
+        for row in rows
+    ]

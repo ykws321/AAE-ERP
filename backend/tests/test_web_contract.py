@@ -78,6 +78,15 @@ def audit_actions_of_the_server() -> set[str]:
     return codes
 
 
+def test_reports_texts_match_the_server():
+    """Раздел «Отчёты»: панели, метрики, сроки долга и столбцы имеют подписи."""
+    from apps.reports import metrics, service
+
+    assert keys_of("reportPanels") == set(service.PANELS)
+    assert keys_of("reportMetrics") == set(metrics.CATALOG)
+    assert keys_of("debtAges") == set(metrics.DEBT_AGES)
+
+
 def test_every_audit_action_has_a_label():
     codes = audit_actions_of_the_server()
     # Проверка видит условные коды: «да» и «нет» обеих веток.

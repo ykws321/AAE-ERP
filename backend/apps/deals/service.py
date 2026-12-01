@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.accounts.models import Role
@@ -738,3 +738,34 @@ def rhythm_lists(user, scope: str = "mine") -> dict:
         "due": [rhythm_out(row) for row in due[:LIST_LIMIT]],
         "risk": [rhythm_out(row) for row in risk[:LIST_LIMIT]],
     }
+
+
+# ---------- Отчёты ----------
+
+
+def report_leads(start, end) -> list[dict]:
+    """Сделки воронки «Новый клиент», созданные или закрытые за период (обе даты входят)."""
+    rows = (
+        Deal.objects.filter(funnel="new_client").select_related("owner")
+        .filter(Q(created_at__date__gte=start, created_at__date__lte=end)
+                | Q(closed_at__date__gte=start, closed_at__date__lte=end))
+    )  # fmt: skip
+    return [
+        {
+            "id": deal.pk,
+            "owner_id": deal.owner_id,
+            "owner": (deal.owner.get_full_name() or deal.owner.email) if deal.owner else "",
+            "source": deal.source,
+            "created_on": timezone.localtime(deal.created_at).date(),
+            "closed_on": timezone.localtime(deal.closed_at).date() if deal.closed_at else None,
+            "result": deal.result,
+        }
+        for deal in rows.order_by("id")
+    ]
+
+
+def rhythm_counts() -> dict[str, int]:
+    """Клиенты по статусу ритма: активные, под риском, высокий риск, уснувшие, потерянные."""
+    rows = Rhythm.objects.values("status").annotate(n=Count("id")).order_by()
+    found = {row["status"]: row["n"] for row in rows}
+    return {status: found.get(status, 0) for status in funnels.RHYTHM_STATUSES}

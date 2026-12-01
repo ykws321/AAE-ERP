@@ -848,6 +848,35 @@ export interface AuditRow {
   ip: string | null;
 }
 
+// Раздел «Отчёты» (S39).
+export interface ReportSetup {
+  panels: string[];
+  docs_panels: string[];
+  today: string;
+}
+
+export interface ReportBar {
+  key: string;
+  kind: string;
+  items: { key: string; value: string | number; count?: number }[];
+}
+
+export interface ReportTable {
+  key: string;
+  columns: { key: string; kind: string }[];
+  rows: Record<string, unknown>[];
+}
+
+export interface ReportPanel {
+  panel: string;
+  start: string;
+  end: string;
+  docs: string;
+  tiles: { key: string; kind: string; value: string | number | null }[];
+  tables: ReportTable[];
+  bars: ReportBar[];
+}
+
 // Очередь раздела «Склад» и числа его представлений.
 export interface StockQueue {
   items: OrderRow[];

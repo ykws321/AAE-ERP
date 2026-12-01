@@ -24,7 +24,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery, Sum
+from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -1326,3 +1326,54 @@ def setup(user) -> dict:
         "can_ship": has_action(user, "orders.ship"),
         "reserve_days": RESERVE_DAYS,
     }
+
+
+# ---------- Отчёты ----------
+
+
+def _report_row(order: Order) -> dict:
+    return {
+        "id": order.pk,
+        "owner_id": order.owner_id,
+        "owner": _person(order.owner),
+        "client_id": order.client_id,
+        "client": order.client.name,
+        "total": order.total,
+        "docs": order.docs,
+        "shipped_on": timezone.localtime(order.shipped_at).date() if order.shipped_at else None,
+        "due_on": order.due_on,
+    }
+
+
+def _report_orders(docs: str):
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).select_related("client", "owner")
+    return rows.filter(docs=docs) if docs else rows
+
+
+def shipped_between(start, end, *, docs: str = "") -> list[dict]:
+    """Отгрузки за период: день отгрузки по местному времени, обе даты входят."""
+    rows = _report_orders(docs).filter(shipped_at__date__gte=start, shipped_at__date__lte=end)
+    return [_report_row(order) for order in rows.order_by("shipped_at", "id")]
+
+
+def open_debts(*, docs: str = "") -> list[dict]:
+    """Отгруженные и не оплаченные заказы: долг клиента на сегодня."""
+    rows = _report_orders(docs).filter(shipped_at__isnull=False, paid_at=None)
+    return [_report_row(order) for order in rows.order_by("shipped_at", "id")]
+
+
+def first_shipments(*, docs: str = "") -> dict[int, object]:
+    """День первой отгрузки каждого клиента: новый клиент периода."""
+    rows = (
+        _report_orders(docs).filter(shipped_at__isnull=False).values("client_id")
+        .annotate(first=Min("shipped_at")).order_by()
+    )  # fmt: skip
+    return {row["client_id"]: timezone.localtime(row["first"]).date() for row in rows}
+
+
+def clients_ordered(start, end) -> set[int]:
+    """Клиенты с заказом, созданным за период (кроме отменённых): «диалоги с заказом»."""
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+        created_at__date__gte=start, created_at__date__lte=end
+    )
+    return set(rows.values_list("client_id", flat=True))
