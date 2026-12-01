@@ -299,6 +299,10 @@
   margin: 0;
   color: var(--ink-2);
 }
+/* Правило .page p сильнее простого класса. Строка ошибки в разделе остаётся красной. */
+.page p.error {
+  color: var(--danger);
+}
 
 .topbar {
   display: none;

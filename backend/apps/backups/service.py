@@ -1,0 +1,112 @@
+"""Резервные копии (T03, D-068): консоль читает состояние копий из папки BACKUP_DIR.
+
+Копии делает служба backup по скрипту ops/backups.sh. Сервер CRM видит папку только для чтения:
+файл status.json и папки копий. Содержимое копий сервер не читает.
+"""
+
+import json
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+
+# Копия делается 1 раз в сутки. Нет новой копии дольше 26 часов: служба копий стоит.
+STALE = timedelta(hours=26)
+COPY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}")
+STATES = ("off", "none", "ok", "stale", "failed")
+# Коды шагов скрипта ops/backups.sh и 2 кода сервера. Другое слово в файле состояния: unknown.
+ERRORS = (
+    "folder",
+    "crm_dump",
+    "media",
+    "gateway_dump",
+    "check",
+    "move",
+    "status_unreadable",
+    "unknown",
+)
+
+
+def folder() -> Path | None:
+    """Папка копий или None, если копии не настроены."""
+    return Path(settings.BACKUP_DIR) if settings.BACKUP_DIR else None
+
+
+def _moment(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return moment if timezone.is_aware(moment) else None
+
+
+def _number(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def copies(root: Path) -> list[str]:
+    """Полные копии: папка с именем ГГГГ-ММ-ДД_ЧЧММ и меткой done. Новые первыми."""
+    return sorted(
+        (
+            item.name
+            for item in root.iterdir()
+            if item.is_dir() and COPY_NAME.fullmatch(item.name) and (item / "done").is_file()
+        ),
+        reverse=True,
+    )
+
+
+def overview(now: datetime | None = None) -> dict:
+    """Состояние копий для консоли.
+
+    state: off — папка копий не настроена; none — копий ещё нет; ok — последняя копия цела
+    и моложе 26 часов; stale — новой копии нет дольше 26 часов; failed — последняя копия
+    не сделана, код шага в error.
+    """
+    now = now or timezone.now()
+    view = {
+        "state": "off",
+        "finished_at": None,
+        "error": "",
+        "last_ok_at": None,
+        "last_ok_name": "",
+        "size": 0,
+        "copies": 0,
+        "keep": 0,
+    }
+    root = folder()
+    if root is None or not root.is_dir():
+        return view
+    view["copies"] = len(copies(root))
+    path = root / "status.json"
+    if not path.is_file():
+        view["state"] = "none"
+        return view
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        view.update(state="failed", error="status_unreadable")
+        return view
+    name = data.get("last_ok_name")
+    view.update(
+        finished_at=_moment(data.get("finished_at")),
+        last_ok_at=_moment(data.get("last_ok_at")),
+        last_ok_name=name if isinstance(name, str) and COPY_NAME.fullmatch(name) else "",
+        size=_number(data.get("size")),
+        keep=_number(data.get("keep")),
+    )
+    if data.get("ok") is not True:
+        error = data.get("error")
+        view["state"] = "failed"
+        view["error"] = error if error in ERRORS else "unknown"
+    elif view["last_ok_at"] is None or now - view["last_ok_at"] > STALE:
+        view["state"] = "stale"
+    else:
+        view["state"] = "ok"
+    return view

@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
+import { backupBadge, backupLine, backupProblem } from "../backups";
 import { clockOptions, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { AgentPolicy, ChatChannels, JobsState, SecretRow, VoiceState } from "../types";
+import type {
+  AgentPolicy,
+  BackupState,
+  ChatChannels,
+  JobsState,
+  SecretRow,
+  VoiceState,
+} from "../types";
 import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
 
 const API = "/api/v1/console/secrets";
@@ -374,6 +382,43 @@ function VoiceBlock({ turn }: { turn: number }) {
 }
 
 // «Консоль платформы»: владелец платформы вводит ключи внешних служб и видит состояние каналов.
+// Резервные копии (D-068): копии делает служба backup, карточка читает её состояние.
+function BackupBlock() {
+  const [state, setState] = useState<BackupState | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<BackupState>("/api/v1/console/backup")
+      .then((data) => active && setState(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const problem = state ? backupProblem(state) : "";
+  return (
+    <section className="console-block">
+      <h2>{t.console.backup}</h2>
+      <p className="muted">{t.console.backupHint}</p>
+      {error && <ErrorLine text={error} />}
+      {state && (
+        <ul className="keys">
+          <li>
+            <div>
+              <b>{t.console.backupLast}</b>
+              <small>{backupLine(state)}</small>
+            </div>
+            <span className={`badge ${backupBadge(state)}`}>{t.backupStates[state.state]}</span>
+          </li>
+        </ul>
+      )}
+      {problem && <ErrorLine text={problem} />}
+    </section>
+  );
+}
+
 function JobsBlock() {
   const [state, setState] = useState<JobsState | null>(null);
   const [error, setError] = useState("");
@@ -530,6 +575,7 @@ export default function Console() {
       <AgentBlock turn={keysTurn} />
       <VoiceBlock turn={keysTurn} />
       <JobsBlock />
+      <BackupBlock />
       <section className="console-block">
         <h2>{t.console.channels}</h2>
         <p className="muted">{t.console.channelsHint}</p>

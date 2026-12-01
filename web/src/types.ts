@@ -528,6 +528,17 @@ export interface JobsState {
   last_failed: { kind: string; error: string; finished_at: string }[];
 }
 
+export interface BackupState {
+  state: "off" | "none" | "ok" | "stale" | "failed";
+  finished_at: string | null;
+  error: string;
+  last_ok_at: string | null;
+  last_ok_name: string;
+  size: number;
+  copies: number;
+  keep: number;
+}
+
 export interface VoiceState {
   provider: string;
   auto: boolean;

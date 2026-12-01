@@ -939,7 +939,37 @@ export const t = {
     jobsRunning: "Идёт",
     jobsFailed: "Ошибок за сутки",
     jobsLastFailed: "Последние ошибки за сутки:",
+    backup: "Резервные копии",
+    backupHint:
+      "Служба копий каждую ночь сохраняет базу CRM, файлы сообщений и вход номеров WhatsApp. Восстановление: docs/runbook.md, часть 16.",
+    backupLast: "Последняя целая копия",
+    backupNone: "Целой копии ещё нет.",
+    backupCopies: (count: number, keep: number) => `копий хранится: ${count} из ${keep}`,
+    backupFailed: (when: string, reason: string) =>
+      when ? `Копия не сделана ${when}: ${reason}.` : `Копия не сделана: ${reason}.`,
+    backupStale:
+      "Новой копии нет дольше 26 часов. Служба копий не работает. Проверьте её на сервере: docker compose ps backup.",
+    backupOff: "Папка копий не подключена к серверу CRM. Настройка: docs/runbook.md, часть 16.",
   },
+  // Состояние резервных копий в консоли (D-068).
+  backupStates: {
+    ok: "копия цела",
+    stale: "нет новой копии",
+    failed: "копия не сделана",
+    none: "копий ещё нет",
+    off: "не настроено",
+  } as Record<string, string>,
+  // Шаг, на котором копия не сделана. Коды — шаги скрипта ops/backups.sh.
+  backupErrors: {
+    folder: "нет места или прав на папку копий",
+    crm_dump: "база CRM не ответила",
+    media: "папка файлов не прочитана",
+    gateway_dump: "база шлюза WhatsApp не ответила",
+    check: "копия не прошла проверку",
+    move: "копия не перенесена в папку копий",
+    status_unreadable: "файл состояния копий не прочитан",
+    unknown: "причина не известна",
+  } as Record<string, string>,
   jobKinds: {
     "agent.answer": "Ответ агента",
     "agent.close": "Сверка ответов агента с ответами людей",
@@ -1258,9 +1288,11 @@ export const t = {
       failed: "Микрофон не отвечает. Закройте другие программы с микрофоном и повторите.",
     } as Record<string, string>,
     size: (bytes: number) =>
-      bytes >= 1048576
-        ? `${(bytes / 1048576).toFixed(1).replace(".", ",")} МБ`
-        : `${Math.ceil(bytes / 1024)} КБ`,
+      bytes >= 1073741824
+        ? `${(bytes / 1073741824).toFixed(1).replace(".", ",")} ГБ`
+        : bytes >= 1048576
+          ? `${(bytes / 1048576).toFixed(1).replace(".", ",")} МБ`
+          : `${Math.ceil(bytes / 1024)} КБ`,
     unread: (count: number) => `Новых сообщений: ${count}`,
     addNumber: "Добавить номер",
     editNumber: "Изменить номер",

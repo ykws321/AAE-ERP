@@ -12,6 +12,12 @@ describe("размер файла в ленте диалога", () => {
     expect(t.chat.size(1048576)).toBe("1,0 МБ");
     expect(t.chat.size(5767168)).toBe("5,5 МБ");
   });
+
+  it("пишет копию базы от 1 ГБ в ГБ", () => {
+    expect(t.chat.size(1073741823)).toBe("1024,0 МБ");
+    expect(t.chat.size(1073741824)).toBe("1,0 ГБ");
+    expect(t.chat.size(2684354560)).toBe("2,5 ГБ");
+  });
 });
 
 describe("строка диалога в списке", () => {

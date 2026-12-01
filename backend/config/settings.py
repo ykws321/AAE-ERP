@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "apps.channels",
     "apps.vault",
     "apps.library",
+    "apps.backups",
     "apps.agent",
     "apps.jobs",
 ]
@@ -157,6 +158,9 @@ AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
 ELEVENLABS_URL = env("ELEVENLABS_URL", "https://api.elevenlabs.io/v1/speech-to-text")
 # Вложения сообщений. Папка лежит вне репозитория.
 MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", "media")
+# Папка резервных копий: служба backup пишет копии, сервер читает их состояние (D-068).
+# Пустое значение: консоль показывает, что копии не настроены.
+BACKUP_DIR = env("BACKUP_DIR")
 
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15
