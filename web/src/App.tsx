@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Bot,
   ChartColumn,
   ClipboardList,
+  Ellipsis,
   FileText,
   History,
   KeyRound,
@@ -22,7 +23,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
-import { OpenDialog } from "./nav";
+import { OpenDialog, ViewsSlot } from "./nav";
+import type { SectionViews } from "./nav";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import CatalogQueue from "./sections/CatalogQueue";
@@ -39,7 +41,7 @@ import SetupForm from "./sections/Setup";
 import { errorText, t } from "./strings";
 import "./App.css";
 import "./sections.css";
-import { PasswordField } from "./ui";
+import { Modal, PasswordField } from "./ui";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -93,18 +95,13 @@ export default function App() {
 
   return (
     <>
-      <div className="ambient" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </div>
       {state.kind === "loading" && <p className="center">{t.loading}</p>}
       {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
       {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
       {state.kind === "setup" && (
         <SetupForm
           needCode={state.code}
-          brand={<Brand />}
+          brand={<BrandLine />}
           onDone={(me) => setState({ kind: "user", me })}
         />
       )}
@@ -121,6 +118,16 @@ function Brand() {
       {t.company}
       <small>{t.product}</small>
     </p>
+  );
+}
+
+// Знак и имя компании в 1 строке: вход и первый запуск.
+function BrandLine() {
+  return (
+    <div className="brand-line">
+      <Mark />
+      <Brand />
+    </div>
   );
 }
 
@@ -144,8 +151,8 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
 
   return (
     <main className="login">
-      <form className="glass" onSubmit={submit}>
-        <Brand />
+      <form className="surface" onSubmit={submit}>
+        <BrandLine />
         <h2>{t.login.title}</h2>
         <label>
           {t.login.email}
@@ -176,10 +183,67 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
   );
 }
 
+// Нижнее меню телефона: столько разделов, остальные — за кнопкой «Ещё».
+const PHONE_TABS = 4;
+
+function Mark() {
+  return (
+    <span className="mark" aria-hidden="true">
+      {t.mark}
+    </span>
+  );
+}
+
+function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chips" }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Ряд капсул на телефоне прокручивается к выбранному представлению.
+  useEffect(() => {
+    box.current
+      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [views.current]);
+  return (
+    <div className={kind === "column" ? "view-list" : "view-chips"} role="group" ref={box}>
+      {views.items.map((item) => (
+        <button
+          type="button"
+          key={item.key}
+          aria-pressed={item.key === views.current}
+          onClick={() => views.pick(item.key)}
+        >
+          <span>{item.label}</span>
+          {item.count !== undefined && item.count !== null && (
+            <b className={item.alarm && item.count > 0 ? "view-count alarm num" : "view-count num"}>
+              {item.count}
+            </b>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SectionButton(props: { code: string; current: boolean; onPick: (code: string) => void }) {
+  const Icon = ICONS[props.code] ?? ListChecks;
+  return (
+    <button
+      type="button"
+      aria-current={props.current ? "page" : undefined}
+      title={t.menu[props.code] ?? props.code}
+      onClick={() => props.onPick(props.code)}
+    >
+      <Icon aria-hidden="true" />
+      <span>{t.menuShort[props.code] ?? t.menu[props.code] ?? props.code}</span>
+    </button>
+  );
+}
+
 function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const [me, setMe] = useState(first);
   const [profile, setProfile] = useState(false);
+  const [more, setMore] = useState(false);
   const [section, setSection] = useState(me.menu[0] ?? "");
+  const [views, setViews] = useState<SectionViews | null>(null);
   // Диалог, который раздел «Сообщения» открывает сразу: сотрудник нажал «Написать» в карточке.
   const [chatStart, setChatStart] = useState<number | null>(null);
   const openDialog = useCallback((dialogId: number) => {
@@ -187,28 +251,12 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     setSection("chat");
   }, []);
   const [error, setError] = useState("");
-  const nav = useRef<HTMLElement>(null);
 
-  // Подсветка активного раздела едет к выбранной кнопке.
-  useLayoutEffect(() => {
-    const box = nav.current;
-    if (!box) return;
-    const place = () => {
-      const button = box.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!button) return;
-      box.style.setProperty("--pill-x", `${button.offsetLeft}px`);
-      box.style.setProperty("--pill-y", `${button.offsetTop}px`);
-      box.style.setProperty("--pill-w", `${button.offsetWidth}px`);
-      box.style.setProperty("--pill-h", `${button.offsetHeight}px`);
-    };
-    place();
-    box
-      .querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const observer = new ResizeObserver(place);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [section]);
+  function pick(code: string) {
+    setMore(false);
+    setChatStart(null);
+    setSection(code);
+  }
 
   async function leave() {
     try {
@@ -219,25 +267,18 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     }
   }
 
-  const exit = (
-    <button
-      className="icon-button"
-      type="button"
-      onClick={leave}
-      aria-label={t.logout}
-      title={t.logout}
-    >
-      <LogOut aria-hidden="true" />
-    </button>
-  );
+  const tabs = me.menu.length <= PHONE_TABS + 1 ? me.menu : me.menu.slice(0, PHONE_TABS);
+  const rest = me.menu.slice(tabs.length);
+  const role = t.roles[me.role] ?? me.role;
 
   return (
-    <div className="shell">
-      <header className="topbar glass">
+    <div className={views ? "shell has-views" : "shell"}>
+      <header className="topbar">
+        <Mark />
         <Brand />
         <span className="topbar-actions">
           <button
-            className="icon-button"
+            className="icon-button plain"
             type="button"
             aria-label={t.profile.open}
             title={t.profile.open}
@@ -245,84 +286,129 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           >
             <UserRound aria-hidden="true" />
           </button>
-          {exit}
+          <button
+            className="icon-button plain"
+            type="button"
+            onClick={leave}
+            aria-label={t.logout}
+            title={t.logout}
+          >
+            <LogOut aria-hidden="true" />
+          </button>
         </span>
       </header>
-      <aside className="rail glass">
-        <Brand />
-        <nav className="nav" ref={nav} aria-label={t.navLabel}>
-          <span className="pill" aria-hidden="true" />
-          {me.menu.map((key) => {
-            const Icon = ICONS[key] ?? ListChecks;
-            return (
-              <button
-                type="button"
-                key={key}
-                aria-current={key === section ? "page" : undefined}
-                onClick={() => {
-                  setChatStart(null);
-                  setSection(key);
-                }}
-              >
-                <Icon aria-hidden="true" />
-                {t.menu[key] ?? key}
-              </button>
-            );
-          })}
+      <aside className="rail">
+        <span title={`${t.company} ${t.product}`}>
+          <Mark />
+        </span>
+        <nav className="nav" aria-label={t.navLabel}>
+          {me.menu.map((code) => (
+            <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+          ))}
         </nav>
         <div className="who">
           <button
-            className="who-button"
+            className="avatar"
             type="button"
-            title={t.profile.open}
+            aria-label={`${t.profile.open}: ${me.email}, ${role}`}
+            title={`${me.email}\n${role}`}
             onClick={() => setProfile(true)}
           >
-            <b>{me.email}</b>
-            <span>{t.roles[me.role] ?? me.role}</span>
+            {me.email.slice(0, 1).toUpperCase()}
           </button>
-          {exit}
+          <button
+            className="icon-button plain"
+            type="button"
+            onClick={leave}
+            aria-label={t.logout}
+            title={t.logout}
+          >
+            <LogOut aria-hidden="true" />
+          </button>
         </div>
       </aside>
+      {views && (
+        <aside className="views" aria-label={t.shell.views}>
+          <p className="views-title">{t.menu[section] ?? section}</p>
+          <ViewList views={views} kind="column" />
+        </aside>
+      )}
+      {views && (
+        <div className="views-bar">
+          <ViewList views={views} kind="chips" />
+        </div>
+      )}
       <OpenDialog.Provider value={openDialog}>
-        <main className="page surface" key={section}>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-          {section === "clients" && <Clients me={me} />}
-          {section === "products" && <Products />}
-          {section === "access" && <Access />}
-          {section === "catalog_queue" && <CatalogQueue />}
-          {section === "my_day" && <MyDay me={me} />}
-          {section === "chat" && <Chat me={me} startWith={chatStart} />}
-          {section === "console" && <Console />}
-          {section === "agent" && <Agent me={me} />}
-          {section === "documents" && <Documents me={me} />}
-          {section === "prices" && <Prices me={me} />}
-          {section === "orders" && <Orders me={me} />}
-          {section &&
-            ![
-              "clients",
-              "products",
-              "access",
-              "catalog_queue",
-              "my_day",
-              "chat",
-              "console",
-              "agent",
-              "documents",
-              "prices",
-              "orders",
-            ].includes(section) && (
+        <ViewsSlot.Provider value={setViews}>
+          <main className="page surface" key={section}>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+            {section === "clients" && <Clients me={me} />}
+            {section === "products" && <Products />}
+            {section === "access" && <Access />}
+            {section === "catalog_queue" && <CatalogQueue />}
+            {section === "my_day" && <MyDay me={me} />}
+            {section === "chat" && <Chat me={me} startWith={chatStart} />}
+            {section === "console" && <Console />}
+            {section === "agent" && <Agent me={me} />}
+            {section === "documents" && <Documents me={me} />}
+            {section === "prices" && <Prices me={me} />}
+            {section === "orders" && <Orders me={me} />}
+            {section && !BUILT.includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>
                 <p>{t.sectionInWork}</p>
               </>
             )}
-          {!section && <p>{t.noSections}</p>}
-        </main>
+            {!section && <p>{t.noSections}</p>}
+          </main>
+        </ViewsSlot.Provider>
       </OpenDialog.Provider>
+      <nav className="tabbar glass" aria-label={t.navLabel}>
+        {tabs.map((code) => (
+          <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+        ))}
+        {rest.length > 0 && (
+          <button
+            type="button"
+            aria-current={rest.includes(section) ? "page" : undefined}
+            aria-haspopup="dialog"
+            onClick={() => setMore(true)}
+          >
+            <Ellipsis aria-hidden="true" />
+            <span>{t.shell.more}</span>
+          </button>
+        )}
+      </nav>
+      {more && (
+        <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
+          <nav className="more-grid" aria-label={t.navLabel}>
+            {rest.map((code) => (
+              <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+            ))}
+          </nav>
+          <div className="more-who">
+            <button
+              className="who-button"
+              type="button"
+              onClick={() => {
+                setMore(false);
+                setProfile(true);
+              }}
+            >
+              <b>{me.email}</b>
+              <span>{role}</span>
+            </button>
+            <button className="ghost with-icon" type="button" onClick={leave}>
+              <LogOut aria-hidden="true" />
+              {t.logout}
+            </button>
+          </div>
+        </Modal>
+      )}
       {profile && (
         <Profile
           me={me}
@@ -333,3 +419,18 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     </div>
   );
 }
+
+// Разделы, у которых есть экран. Остальные показывают строку «Раздел в разработке».
+const BUILT = [
+  "clients",
+  "products",
+  "access",
+  "catalog_queue",
+  "my_day",
+  "chat",
+  "console",
+  "agent",
+  "documents",
+  "prices",
+  "orders",
+];

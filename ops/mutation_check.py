@@ -41,6 +41,19 @@ MUTATIONS = [
         "    return True",
     ),
     ("apps/orders/service.py", '        if "approval" in levels:', "        if False:"),
+    # Представления разделов (D-074): счётчики «Мои заказы» и «Диалоги», отсрочка в строке списка.
+    ("apps/orders/service.py", '"mine": rows.filter(owner=user).count(),', '"mine": rows.count(),'),
+    (
+        "apps/orders/service.py",
+        '        "docs": order.docs,\n        "deferral_days": order.deferral_days,\n',
+        '        "docs": order.docs,\n        "deferral_days": 0,\n',
+    ),
+    ("apps/channels/service.py", "unread__gt=0).count()", "unread__gte=0).count()"),
+    (
+        "apps/channels/service.py",
+        "Dialog.objects.filter(channel__in=visible_channels(user), unread__gt=0)",
+        "Dialog.objects.filter(unread__gt=0)",
+    ),
 ]
 
 

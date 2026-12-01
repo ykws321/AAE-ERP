@@ -823,6 +823,11 @@ def dialogs(user, *, channel_id: int | None = None, query: str = "", offset: int
     return list(page), total
 
 
+def waiting_dialogs(user) -> int:
+    """Диалоги с непрочитанными сообщениями по всем номерам, которые видит сотрудник."""
+    return Dialog.objects.filter(channel__in=visible_channels(user), unread__gt=0).count()
+
+
 def get_dialog(user, dialog_id: int, *, lock=False) -> Dialog:
     rows = Dialog.objects.filter(channel__in=visible_channels(user)).select_related(
         "channel", "client"

@@ -21,6 +21,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { useViews } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
@@ -908,9 +909,18 @@ function Feed(props: {
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
 export default function Chat({ me, startWith }: { me: Me; startWith?: number | null }) {
-  const [view, setView] = useState<"dialogs" | "numbers">("dialogs");
+  const [view, setView] = useState("dialogs");
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
+  const [waiting, setWaiting] = useState<number | null>(null);
+  useViews(
+    [
+      { key: "dialogs", label: t.chat.dialogs, count: waiting, alarm: true },
+      { key: "numbers", label: t.chat.numbers },
+    ],
+    view,
+    setView,
+  );
   const [channel, setChannel] = useState("");
   const [text, setText] = useState("");
   const query = useDebounced(text);
@@ -932,10 +942,14 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
   useEffect(() => {
     let active = true;
     const load = () =>
-      getJson<{ items: ChatDialog[] }>(`${API}/dialogs`, { channel_id: channel, q: query })
+      getJson<{ items: ChatDialog[]; waiting: number }>(`${API}/dialogs`, {
+        channel_id: channel,
+        q: query,
+      })
         .then((data) => {
           if (active) {
             setDialogs(data.items);
+            setWaiting(data.waiting);
             setError("");
           }
         })
@@ -974,22 +988,6 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
     <>
       <div className="section-head">
         <h1>{t.menu.chat}</h1>
-        <span className="switch" role="group" aria-label={t.menu.chat}>
-          <button
-            type="button"
-            aria-pressed={view === "dialogs"}
-            onClick={() => setView("dialogs")}
-          >
-            {t.chat.dialogs}
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === "numbers"}
-            onClick={() => setView("numbers")}
-          >
-            {t.chat.numbers}
-          </button>
-        </span>
       </div>
       {view === "numbers" && <Numbers me={me} data={channels} onChange={reload} />}
       {view === "dialogs" && (

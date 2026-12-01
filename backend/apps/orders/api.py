@@ -43,6 +43,7 @@ class RowOut(Schema):
     stage: str
     stage_at: datetime
     docs: str
+    deferral_days: int
     total: Decimal | None
     lines: int | None
     created_at: datetime
@@ -56,6 +57,12 @@ class RowOut(Schema):
 class CountOut(Schema):
     count: int
     sum: Decimal | None
+
+
+class CountsOut(Schema):
+    attention: int
+    mine: int
+    all: int
 
 
 class ListOut(Schema):
@@ -276,6 +283,12 @@ def list_orders(request, filters: Query[ListFilter]):
 @require_section("orders")
 def attention(request):
     return service.attention(request.user)
+
+
+@router.get("/counts", response=CountsOut)
+@require_section("orders")
+def counts(request):
+    return service.counts(request.user)
 
 
 @router.get("/products", response=list[ProductOut])

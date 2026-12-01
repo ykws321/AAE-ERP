@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
+import { useViews } from "../nav";
 import type { Me } from "../api";
 import { problemText, useDebounced, useList } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
@@ -199,6 +200,15 @@ export default function Documents({ me }: { me: Me }) {
   const query = useDebounced(text.trim());
   const [kind, setKind] = useState("");
   const [archived, setArchived] = useState(false);
+  const pick = useCallback((key: string) => setArchived(key === "archive"), []);
+  useViews(
+    [
+      { key: "active", label: l.active },
+      { key: "archive", label: l.archive },
+    ],
+    archived ? "archive" : "active",
+    pick,
+  );
   const [newKind, setNewKind] = useState("other");
   const [open, setOpen] = useState<LibraryFile | null>(null);
   const [notice, setNotice] = useState<string[]>([]);
@@ -231,14 +241,6 @@ export default function Documents({ me }: { me: Me }) {
     <>
       <div className="section-head">
         <h1>{t.menu.documents}</h1>
-        <span className="switch" role="group" aria-label={l.archive}>
-          <button type="button" aria-pressed={!archived} onClick={() => setArchived(false)}>
-            {l.active}
-          </button>
-          <button type="button" aria-pressed={archived} onClick={() => setArchived(true)}>
-            {l.archive}
-          </button>
-        </span>
       </div>
       <p className="muted">{l.hint}</p>
       <div className="toolbar">

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { FileDown, FileSpreadsheet, Plus, Save, Search, Send, X } from "lucide-react";
+import { useViews } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate } from "../format";
@@ -608,17 +609,16 @@ export default function Prices({ me }: { me: Me }) {
     ...(setup?.can_history ? ["history" as Tab] : []),
     "industries",
   ];
+  const pick = useCallback((key: string) => setTab(key as Tab), []);
+  useViews(
+    tabs.map((key) => ({ key, label: p.tabs[key] })),
+    tab,
+    pick,
+  );
   return (
     <>
       <div className="section-head">
         <h1>{t.menu.prices}</h1>
-        <span className="switch price-tabs" role="group" aria-label={t.menu.prices}>
-          {tabs.map((key) => (
-            <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>
-              {p.tabs[key]}
-            </button>
-          ))}
-        </span>
       </div>
       <p className="muted">{p.hint}</p>
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}

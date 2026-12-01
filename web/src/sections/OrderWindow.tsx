@@ -21,6 +21,7 @@ import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import {
+  checkText,
   addLine,
   baseQuantity,
   checkLevel,
@@ -45,6 +46,13 @@ const o = t.orders;
 
 // Шаги воронки: пройдено, сейчас, впереди. Отменённый заказ показывает 1 метку.
 function Steps({ order }: { order: Order }) {
+  const strip = useRef<HTMLOListElement>(null);
+  // Телефон: лента шагов прокручивается к текущему шагу.
+  useEffect(() => {
+    const box = strip.current;
+    const now = box?.querySelector<HTMLElement>('[aria-current="step"]')?.parentElement;
+    if (box && now) box.scrollLeft = now.offsetLeft - box.offsetLeft - 8;
+  }, [order.stage]);
   if (order.stage === "cancelled") {
     return (
       <p className="order-cancelled" role="status">
@@ -56,7 +64,7 @@ function Steps({ order }: { order: Order }) {
   const steps = stepsOf(order);
   return (
     <>
-      <ol className="order-steps" aria-label={o.steps}>
+      <ol className="order-steps" aria-label={o.steps} ref={strip}>
         {steps.map((step) => {
           const state = stepState(steps, order.stage, step);
           return (
@@ -95,7 +103,7 @@ function Checks({ checks, draft }: { checks: OrderCheck[]; draft: boolean }) {
           {checks.map((item) => (
             <li key={item.code} className={item.level}>
               <span className="badge">{t.orderLevels[item.level]}</span>
-              {t.orderChecks[item.code]?.(item) ?? item.code}
+              {checkText(item)}
             </li>
           ))}
         </ul>
@@ -171,7 +179,12 @@ function ProductSearch(props: { priceType: number | null; onPick: (row: OrderPro
   );
 }
 
-type Fields = { docs: string; price_type_id: number | null; deferral: string; note: string };
+type Fields = {
+  docs: string;
+  price_type_id: number | null;
+  deferral: string;
+  note: string;
+};
 
 // Черновик: правка сохраняется сама через 0,6 с после последнего ввода.
 function DraftEditor(props: {
@@ -392,7 +405,9 @@ function DraftEditor(props: {
                       onClick={() => {
                         const value = Number(row.amount.replace(",", "."));
                         if (value > 1)
-                          patch(index, { amount: plainNumber(String(value - 1), false) });
+                          patch(index, {
+                            amount: plainNumber(String(value - 1), false),
+                          });
                       }}
                     >
                       <Minus aria-hidden="true" />
@@ -410,7 +425,9 @@ function DraftEditor(props: {
                       aria-label={o.more}
                       onClick={() => {
                         const value = Number(row.amount.replace(",", ".")) || 0;
-                        patch(index, { amount: plainNumber(String(value + 1), false) });
+                        patch(index, {
+                          amount: plainNumber(String(value + 1), false),
+                        });
                       }}
                     >
                       <Plus aria-hidden="true" />
@@ -581,7 +598,10 @@ export default function OrderWindow(props: {
     if (!order) return;
     setBusy(true);
     try {
-      const made = await postJson<Order>(API, { client_id: order.client_id, repeat_of: order.id });
+      const made = await postJson<Order>(API, {
+        client_id: order.client_id,
+        repeat_of: order.id,
+      });
       props.onOpen?.(made.id);
     } catch (problem) {
       setError(problemText(problem));
@@ -593,54 +613,93 @@ export default function OrderWindow(props: {
   const title = order ? `${o.title(order.id)} · ${order.client_name}` : o.title(props.orderId);
   const can = (action: string) => order?.actions.includes(action) ?? false;
   return (
-    <Modal title={title} onClose={props.onClose} wide sticky>
+    <Modal title={title} onClose={props.onClose} wide xl sticky>
       {!order && !error && <p className="muted">{t.loading}</p>}
       {order && setup && (
         <>
-          <p className="card-line order-meta">
-            <span className={`badge stage-${order.stage}`}>{t.orderStages[order.stage]}</span>
-            <span>{t.orderDocs[order.docs]}</span>
-            <span>{o.payment(order.deferral_days)}</span>
-            {order.price_type && <span>{order.price_type}</span>}
-            {order.owner && <span>{order.owner}</span>}
-            {order.repeat_of && <span>{o.repeatOf(order.repeat_of)}</span>}
-          </p>
-          <Steps order={order} />
-          {notice && <p className="muted">{notice}</p>}
-          {order.approval_note && (
-            <p className="order-note" role="note">
-              <b>{o.approvalNote}:</b> {order.approval_note}
-            </p>
-          )}
-          {can("edit") ? (
-            <DraftEditor
-              key={order.id}
-              order={order}
-              setup={setup}
-              onSaved={onSaved}
-              registerFlush={registerFlush}
-            />
-          ) : (
-            <Lines order={order} />
-          )}
-          {order.stage !== "cancelled" && order.total !== null && (
-            <Checks checks={order.checks} draft={order.stage === "draft"} />
-          )}
-          <Facts order={order} />
-          <Files order={order} canSend={can("send")} onSend={() => setDialog("send")} />
-          <details className="card-part">
-            <summary>{o.history}</summary>
-            <ul className="events">
-              {order.history.map((row, index) => (
-                <li key={`${row.at}-${index}`}>
-                  <span>{t.orderEvents[row.action] ?? row.action}</span>
-                  <small>
-                    {row.actor} · {formatMoment(row.at)}
-                  </small>
-                </li>
-              ))}
-            </ul>
-          </details>
+          <div className="order-layout">
+            <aside className="order-props" aria-label={o.props.title}>
+              <h3>{o.props.title}</h3>
+              <dl className="props">
+                <div>
+                  <dt>{o.props.stage}</dt>
+                  <dd>
+                    <span className={`badge stage-${order.stage}`}>
+                      {t.orderStages[order.stage]}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{o.props.client}</dt>
+                  <dd>{order.client_name}</dd>
+                </div>
+                <div>
+                  <dt>{o.props.docs}</dt>
+                  <dd>{t.orderDocs[order.docs]}</dd>
+                </div>
+                <div>
+                  <dt>{o.props.payment}</dt>
+                  <dd>{o.payment(order.deferral_days)}</dd>
+                </div>
+                {order.price_type && (
+                  <div>
+                    <dt>{o.props.priceType}</dt>
+                    <dd>{order.price_type}</dd>
+                  </div>
+                )}
+                {order.owner && (
+                  <div>
+                    <dt>{o.props.owner}</dt>
+                    <dd>{order.owner}</dd>
+                  </div>
+                )}
+                {order.repeat_of && (
+                  <div>
+                    <dt>{o.props.repeat}</dt>
+                    <dd>{o.title(order.repeat_of)}</dd>
+                  </div>
+                )}
+              </dl>
+              <Facts order={order} />
+              <Files order={order} canSend={can("send")} onSend={() => setDialog("send")} />
+            </aside>
+            <div className="order-work">
+              <Steps order={order} />
+              {notice && <p className="muted">{notice}</p>}
+              {order.approval_note && (
+                <p className="order-note" role="note">
+                  <b>{o.approvalNote}:</b> {order.approval_note}
+                </p>
+              )}
+              {can("edit") ? (
+                <DraftEditor
+                  key={order.id}
+                  order={order}
+                  setup={setup}
+                  onSaved={onSaved}
+                  registerFlush={registerFlush}
+                />
+              ) : (
+                <Lines order={order} />
+              )}
+              {order.stage !== "cancelled" && order.total !== null && (
+                <Checks checks={order.checks} draft={order.stage === "draft"} />
+              )}
+              <details className="card-part">
+                <summary>{o.history}</summary>
+                <ul className="events">
+                  {order.history.map((row, index) => (
+                    <li key={`${row.at}-${index}`}>
+                      <span>{t.orderEvents[row.action] ?? row.action}</span>
+                      <small>
+                        {row.actor} · {formatMoment(row.at)}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </div>
+          </div>
           {error && <ErrorLine text={error} />}
           <div className="order-actions">
             {can("submit") && (
@@ -770,7 +829,11 @@ export default function OrderWindow(props: {
                 setBusy(true);
                 setError("");
                 try {
-                  setOrder(await upload<Order>(`${API}/${order.id}/files`, file, { kind }));
+                  setOrder(
+                    await upload<Order>(`${API}/${order.id}/files`, file, {
+                      kind,
+                    }),
+                  );
                   setDialog(null);
                 } catch (problem) {
                   setError(problemText(problem));
@@ -894,7 +957,7 @@ function ActionWindow(props: {
               {order.checks
                 .filter((item) => item.level !== "info")
                 .map((item) => (
-                  <li key={item.code}>{t.orderChecks[item.code]?.(item) ?? item.code}</li>
+                  <li key={item.code}>{checkText(item)}</li>
                 ))}
             </ul>
             <label className="field">
@@ -1020,7 +1083,10 @@ function ActionWindow(props: {
               type="button"
               disabled={props.busy}
               onClick={() =>
-                void props.onRun("/send", { file_id: pick ? Number(pick) : null, caption: note })
+                void props.onRun("/send", {
+                  file_id: pick ? Number(pick) : null,
+                  caption: note,
+                })
               }
             >
               <Send aria-hidden="true" />

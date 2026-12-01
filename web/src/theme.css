@@ -1,95 +1,121 @@
 /*
  * Токены дизайна. Правила: governance/standards/design.md
+ * Дизайн = Cosmos + Zendesk (D-074): формы Cosmos, палитра и боковая панель Zendesk.
  * Компонент не задаёт цвет, тень, радиус и время сам. Он берёт токен из этого файла.
  */
 :root {
   color-scheme: light dark;
 
-  /* Цвет: нейтральная основа и 1 акцент */
-  --bg: #eef0f2;
-  --spot-a: #cfe1d6;
-  --spot-b: #d3dcea;
-  --spot-c: #f4ead9;
-  --ink: #1a1d21;
-  --ink-2: #5a626c;
-  --line: rgb(26 29 33 / 10%);
-  --accent: #1f6f43;
+  /* Цвет: палитра Zendesk (D-074). Нейтральная основа и 1 акцент. */
+  --bg: #f8f9f9;
+  --surface: #ffffff;
+  --surface-2: #f8f9f9;
+  --ink: #2f3941;
+  --ink-2: #68737d;
+  --line: #d8dcde;
+  --accent: #1f73b7;
   --accent-ink: #ffffff;
-  --accent-soft: rgb(31 111 67 / 12%);
-  --danger: #b93a24;
-  --danger-soft: rgb(185 58 36 / 11%);
-  --veil: rgb(238 240 242 / 62%);
+  --accent-soft: #edf7ff;
+  --danger: #cc3340;
+  --danger-soft: #fff0f1;
+  --ok: #038153;
+  --ok-soft: #edf8f4;
+  --warn: #ad5918;
+  --warn-soft: #fff7ed;
+  --veil: rgb(31 42 55 / 45%);
+  --field-bg: #ffffff;
 
-  /* Стекло */
-  --glass-bg: rgb(255 255 255 / 58%);
-  --glass-bg-strong: rgb(255 255 255 / 78%);
+  /* Тень: поверхность почти плоская, окно поверх экрана поднято. */
+  --surface-shadow: 0 1px 2px rgb(31 42 55 / 6%);
+  --raise-shadow: 0 1px 2px rgb(31 42 55 / 8%), 0 24px 56px -16px rgb(31 42 55 / 30%);
+  --pill-shadow: 0 1px 2px rgb(31 42 55 / 14%);
+
+  /* Тёмная колонка разделов (как в Zendesk) */
+  --rail: #1f2a37;
+  --rail-ink: #c2c8cc;
+  --rail-ink-on: #ffffff;
+  --rail-on: rgb(255 255 255 / 12%);
+  --rail-hover: rgb(255 255 255 / 7%);
+  --rail-line: rgb(255 255 255 / 9%);
+
+  /* Стекло: только нижнее меню телефона. */
+  --glass-bg: rgb(255 255 255 / 72%);
+  --glass-bg-strong: rgb(255 255 255 / 94%);
   --glass-rim: linear-gradient(
     140deg,
     rgb(255 255 255 / 95%),
-    rgb(255 255 255 / 30%) 42%,
-    rgb(255 255 255 / 60%)
+    rgb(255 255 255 / 35%) 42%,
+    rgb(255 255 255 / 65%)
   );
-  --glass-blur: blur(26px) saturate(170%);
-  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 24px 60px -30px rgb(26 29 33 / 38%);
-  --surface: #ffffff;
-  --surface-shadow: 0 1px 2px rgb(26 29 33 / 6%), 0 12px 32px -20px rgb(26 29 33 / 25%);
-  --field-bg: rgb(255 255 255 / 70%);
-  --pill-shadow: 0 1px 0 rgb(255 255 255 / 60%) inset, 0 8px 20px -12px rgb(26 29 33 / 45%);
+  --glass-blur: blur(22px) saturate(180%);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 18px 44px -22px rgb(31 42 55 / 40%);
 
-  /* Форма */
-  --r-s: 10px;
-  --r-m: 16px;
-  --r-l: 28px;
-  /* Пилюля и круг: поле сообщения, круглые кнопки. */
+  /* Форма: мягкие скругления (как в Cosmos) */
+  --r-s: 8px;
+  --r-m: 10px;
+  --r-l: 16px;
+  /* Нижнее меню телефона */
+  --r-xl: 22px;
+  /* Пилюля и круг: капсулы этапов, счётчики, поле сообщения, круглые кнопки. */
   --r-pill: 999px;
   --gap: 16px;
 
   /* Шрифт */
   --font: "Golos Text Variable", system-ui, "Segoe UI", Roboto, sans-serif;
   --t-s: 13px;
-  --t-m: 15px;
-  --t-l: 18px;
-  --t-xl: 24px;
-  --t-2xl: 32px;
+  --t-m: 14px;
+  --t-l: 16px;
+  --t-xl: 20px;
+  --t-2xl: 24px;
+
+  /* Размер каркаса */
+  --rail-w: 84px;
+  --views-w: 232px;
 
   /* Движение */
   --fast: 140ms;
-  --slow: 320ms;
+  --slow: 260ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1113;
-    --spot-a: #173326;
-    --spot-b: #1b2738;
-    --spot-c: #2e2618;
-    --ink: #eceff1;
-    --ink-2: #a3acb5;
-    --line: rgb(255 255 255 / 12%);
-    --accent: #58b987;
-    --accent-ink: #0c1a13;
-    --accent-soft: rgb(88 185 135 / 16%);
-    --danger: #ff8a73;
-    --danger-soft: rgb(255 138 115 / 15%);
-    --veil: rgb(15 17 19 / 66%);
-    --glass-bg: rgb(32 36 40 / 55%);
-    --glass-bg-strong: rgb(32 36 40 / 80%);
+    --bg: #0f141a;
+    --surface: #171e26;
+    --surface-2: #1d252f;
+    --ink: #e9ebed;
+    --ink-2: #9aa5b1;
+    --line: #2b3540;
+    --accent: #5eaee0;
+    --accent-ink: #08131c;
+    --accent-soft: #13293a;
+    --danger: #ff8a94;
+    --danger-soft: #3a1a1e;
+    --ok: #5fd3a6;
+    --ok-soft: #13332a;
+    --warn: #f0a35e;
+    --warn-soft: #3a2814;
+    --veil: rgb(0 0 0 / 62%);
+    --field-bg: #121920;
+    --surface-shadow: none;
+    --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
+    --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
+    --rail: #0b1015;
+    --rail-ink: #c2c8cc;
+    --rail-line: rgb(255 255 255 / 7%);
+    --glass-bg: rgb(23 30 38 / 66%);
+    --glass-bg-strong: rgb(23 30 38 / 94%);
     --glass-rim: linear-gradient(
       140deg,
-      rgb(255 255 255 / 28%),
+      rgb(255 255 255 / 22%),
       rgb(255 255 255 / 5%) 42%,
-      rgb(255 255 255 / 14%)
+      rgb(255 255 255 / 12%)
     );
-    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 24px 60px -30px rgb(0 0 0 / 70%);
-    --surface: #17191c;
-    --surface-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -20px rgb(0 0 0 / 80%);
-    --field-bg: rgb(255 255 255 / 7%);
-    --pill-shadow: 0 1px 0 rgb(255 255 255 / 10%) inset, 0 8px 20px -12px rgb(0 0 0 / 80%);
+    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 18px 44px -22px rgb(0 0 0 / 80%);
   }
 }
 
-/* Человек просит меньше прозрачности, или браузер не умеет размытие: панели плотные. */
+/* Человек просит меньше прозрачности, или браузер не умеет размытие: панель плотная. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --glass-bg: var(--glass-bg-strong);
@@ -130,7 +156,9 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -149,7 +177,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* Стекло: только плавающие элементы — навигация, окно поверх экрана, уведомление, вход. */
+/* Стекло: только нижнее меню телефона (D-074). */
 .glass {
   background:
     linear-gradient(var(--glass-bg), var(--glass-bg)) padding-box,
@@ -161,7 +189,7 @@ button {
   backdrop-filter: var(--glass-blur);
 }
 
-/* Плотная поверхность: рабочая область с данными. Здесь стекла нет. */
+/* Плотная поверхность: рабочая область с данными, окно, вход. */
 .surface {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -169,55 +197,13 @@ button {
   box-shadow: var(--surface-shadow);
 }
 
-/* Фон: 3 мягких световых пятна медленно плывут за стеклом. */
-.ambient {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  background: var(--bg);
-}
-
-.ambient i {
-  position: absolute;
-  width: 62vmax;
-  height: 62vmax;
-  border-radius: 50%;
-  filter: blur(70px);
-  opacity: 0.9;
-  animation: drift 48s var(--ease) infinite alternate;
-}
-
-.ambient i:nth-child(1) {
-  top: -24vmax;
-  left: -16vmax;
-  background: var(--spot-a);
-}
-
-.ambient i:nth-child(2) {
-  right: -22vmax;
-  bottom: -26vmax;
-  background: var(--spot-b);
-  animation-duration: 62s;
-  animation-direction: alternate-reverse;
-}
-
-.ambient i:nth-child(3) {
-  top: 30%;
-  left: 38%;
-  width: 40vmax;
-  height: 40vmax;
-  background: var(--spot-c);
-  animation-duration: 74s;
-}
-
-@keyframes drift {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  to {
-    transform: translate3d(9vmax, 6vmax, 0) scale(1.18);
+/* Телефон: поле в 16 пикселей. Браузер телефона не увеличивает экран при вводе.
+   Правило сильнее размеров полей в разделах: иначе поле 14 px увеличивает экран. */
+@media (max-width: 860px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

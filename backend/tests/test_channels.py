@@ -310,6 +310,10 @@ def test_employee_sees_only_his_numbers(client, staff, gw):
     assert post_json(client, f"{CHAT}/dialogs/{hidden.pk}/read").status_code == 404
     only = client.get(f"{CHAT}/dialogs", {"channel_id": shared.pk}).json()
     assert [row["channel"] for row in only["items"]] == ["Общий"]
+    # Число диалогов с непрочитанными: все видимые номера, фильтр списка не влияет.
+    Dialog.objects.filter(channel=own).update(unread=0)
+    Dialog.objects.filter(channel__in=(shared, other)).update(unread=3)
+    assert client.get(f"{CHAT}/dialogs", {"channel_id": own.pk}).json()["waiting"] == 1
 
 
 def test_head_changes_members_rule_and_owner(client, staff, gw):

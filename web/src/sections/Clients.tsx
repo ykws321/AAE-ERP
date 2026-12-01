@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useViews } from "../nav";
 import { CopyCheck, Pencil, Plus, Search, Upload } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
@@ -42,6 +43,17 @@ export default function Clients({ me }: { me: Me }) {
   const canEdit = me.actions.includes("clients.edit");
   const canDeal = me.actions.includes("deals.work");
   const [view, setView] = useState("list");
+  // Представления: список клиентов и воронка сделок. Без права на сделки — только список.
+  useViews(
+    canDeal
+      ? [
+          { key: "list", label: t.clients.views.list },
+          { key: "board", label: t.clients.views.board },
+        ]
+      : null,
+    view,
+    setView,
+  );
   const [leading, setLeading] = useState(false);
   const [deal, setDeal] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
@@ -79,23 +91,6 @@ export default function Clients({ me }: { me: Me }) {
       <div className="section-head">
         <h1>{t.menu.clients}</h1>
         <span className="head-actions">
-          {canDeal && (
-            <span className="switch" role="group">
-              {[
-                ["list", t.deals.list],
-                ["board", t.deals.board],
-              ].map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  aria-pressed={view === code}
-                  onClick={() => setView(code)}
-                >
-                  {label}
-                </button>
-              ))}
-            </span>
-          )}
           {canDeal && (
             <button className="ghost with-icon" type="button" onClick={() => setLeading(true)}>
               <Plus aria-hidden="true" />

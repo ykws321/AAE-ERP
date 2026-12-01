@@ -138,6 +138,8 @@ class DialogOut(Schema):
 class DialogsOut(Schema):
     items: list[DialogOut]
     total: int
+    # Диалоги с непрочитанными сообщениями по всем видимым номерам: число представления.
+    waiting: int
 
 
 class MediaOut(Schema):
@@ -489,7 +491,8 @@ def dialogs(request, filters: Query[DialogFilter]):
     rows, total = service.dialogs(
         request.user, channel_id=filters.channel_id, query=filters.q, offset=filters.offset
     )
-    return {"items": [_dialog(row) for row in rows], "total": total}
+    return {"items": [_dialog(row) for row in rows], "total": total,
+            "waiting": service.waiting_dialogs(request.user)}  # fmt: skip
 
 
 @router.post("/dialogs", response=ReachOut)

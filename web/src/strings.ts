@@ -4,6 +4,31 @@ export const t = {
   company: "AlmatyAgroExport",
   product: "CRM",
   navLabel: "Разделы",
+  // Знак компании в тёмной колонке разделов.
+  mark: "AAE",
+  shell: {
+    views: "Представления",
+    more: "Ещё",
+    moreTitle: "Все разделы",
+  },
+  // Короткие имена разделов: тёмная колонка и нижнее меню телефона.
+  menuShort: {
+    my_day: "Мой день",
+    clients: "Клиенты",
+    orders: "Заказы",
+    chat: "Сообщения",
+    products: "Товары",
+    prices: "Прайс",
+    campaigns: "Кампании",
+    reports: "Отчёты",
+    stock: "Склад",
+    documents: "Документы",
+    catalog_queue: "Справочник",
+    console: "Консоль",
+    audit: "Журнал",
+    access: "Доступы",
+    agent: "Агент",
+  } as Record<string, string>,
   loading: "Загрузка…",
   loadError: "Система не отвечает. Проверьте связь и обновите страницу.",
   login: {
@@ -277,7 +302,12 @@ export const t = {
   access: {
     add: "Добавить сотрудника",
     count: (total: number) => `Сотрудников: ${total}`,
-    columns: { person: "Сотрудник", role: "Роль", state: "Доступ", lastLogin: "Последний вход" },
+    columns: {
+      person: "Сотрудник",
+      role: "Роль",
+      state: "Доступ",
+      lastLogin: "Последний вход",
+    },
     active: "Работает",
     off: "Отключён",
     never: "не входил",
@@ -302,6 +332,8 @@ export const t = {
   retry: "Повторить",
   search: "Поиск",
   clients: {
+    // Представления раздела «Клиенты».
+    views: { list: "Все клиенты", board: "Воронка сделок" },
     searchHint: "Название, контакт, телефон или БИН",
     allCities: "Все города",
     allStatuses: "Все статусы",
@@ -558,8 +590,6 @@ export const t = {
     create: "Создать",
     scopeMine: "Мои",
     scopeAll: "Все",
-    list: "Список",
-    board: "Воронка",
     empty: "Сделок на этом этапе нет.",
     closed30: (won: number, lost: number) => `За 30 дней: успех ${won}, отказ ${lost}.`,
     due: (moment: string) => `срок ${moment}`,
@@ -837,7 +867,6 @@ export const t = {
       learning: "Обучение",
       costs: "Расход",
     } as Record<string, string>,
-    tabsLabel: "Части раздела",
     add: "Новый запуск",
     noLaunches: "Запусков нет.",
     noLaunchesHint: "Начните с обучения: агент пишет ответы в стол, клиент их не видит.",
@@ -1099,12 +1128,16 @@ export const t = {
   // Раздел «Заказы» (S09, D-072): воронка 2 «Заказ».
   orders: {
     hint: "Заказ идёт по этапам: черновик, проверка, резерв, документы, оплата и отгрузка. Заказ в пределах условий клиента идёт сам. Отступление ждёт решения РОП.",
-    tabs: { attention: "Ждут вас", list: "Все заказы", board: "Воронка" },
+    tabs: {
+      attention: "Ждут вас",
+      mine: "Мои заказы",
+      list: "Все заказы",
+      board: "Воронка",
+    },
     newOrder: "Новый заказ",
     title: (id: number) => `Заказ № ${id}`,
     searchLabel: "Поиск заказа",
     searchPlaceholder: "Клиент или номер",
-    mine: "Только мои",
     allStages: "Все этапы",
     empty: "Заказов нет.",
     emptyHint: "Создайте заказ кнопкой «Новый заказ» или из карточки клиента.",
@@ -1146,7 +1179,12 @@ export const t = {
     noProducts: "Товар не найден.",
     frequent: "Часто берёт",
     frequentHint: "Нажмите товар, чтобы добавить его в заказ.",
-    lineHead: { product: "Товар", quantity: "Количество", price: "Цена", amount: "Сумма" },
+    lineHead: {
+      product: "Товар",
+      quantity: "Количество",
+      price: "Цена",
+      amount: "Сумма",
+    },
     packs: "Упаковки",
     base: "Единицы",
     unitLabel: (unit: string) => unit || "ед.",
@@ -1197,17 +1235,32 @@ export const t = {
     lines: "Товары",
     files: "Файлы заказа",
     noFiles: "Файлов нет. Бухгалтерия кладёт сюда счёт и накладную из 1С.",
-    fileLine: (who: string, when: string) => `${who}, ${when}`,
-    fileSent: (who: string, when: string) => `клиенту отправил ${who}, ${when}`,
+    fileLine: (who: string, when: string) => (who ? `${who}, ${when}` : when),
+    fileSent: (who: string, when: string) =>
+      who ? `клиенту отправил ${who}, ${when}` : `отправлен клиенту ${when}`,
     download: "Скачать",
     history: "Журнал заказа",
     approvalNote: "Комментарий РОП",
     shipNote: "Заметка склада",
     cancelled: (reason: string) => `Заказ отменён: ${reason}`,
-    paidBy: (who: string, when: string) => `Оплату отметил ${who}, ${when}`,
-    shippedBy: (who: string, when: string) => `Отгрузил ${who}, ${when}`,
-    approvedBy: (who: string, when: string) => `Согласовал ${who}, ${when}`,
-    repeatOf: (id: number) => `Повтор заказа № ${id}`,
+    // Имени нет (сотрудник удалён): строка без имени, без лишней запятой.
+    paidBy: (who: string, when: string) =>
+      who ? `Оплату отметил ${who}, ${when}` : `Оплата отмечена ${when}`,
+    shippedBy: (who: string, when: string) =>
+      who ? `Отгрузил ${who}, ${when}` : `Отгружен ${when}`,
+    approvedBy: (who: string, when: string) =>
+      who ? `Согласовал ${who}, ${when}` : `Согласован ${when}`,
+    // Свойства заказа: левая колонка окна заказа.
+    props: {
+      title: "Свойства заказа",
+      stage: "Этап",
+      client: "Клиент",
+      docs: "Документы",
+      payment: "Оплата",
+      priceType: "Тип цены",
+      owner: "Менеджер",
+      repeat: "Повтор",
+    },
     copy: "Копия заказа PDF",
     // Действия
     actions: {
@@ -1358,7 +1411,12 @@ export const t = {
   // Раздел «Прайс» (S34, D-069): сборка прайса под индустрию и отправка клиенту.
   prices: {
     hint: "Прайс собирается из каталога и цен 1С под индустрию клиента. Отправьте его клиенту отсюда же: история сохранит, кому и что ушло.",
-    tabs: { build: "Собрать", lists: "Шаблоны", history: "История", industries: "Индустрии" },
+    tabs: {
+      build: "Собрать",
+      lists: "Шаблоны",
+      history: "История",
+      industries: "Индустрии",
+    },
     template: "Шаблон",
     noTemplate: "Без шаблона",
     title: "Название прайса",
