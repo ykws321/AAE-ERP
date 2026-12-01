@@ -24,7 +24,8 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Max, Q, Sum
+from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -51,6 +52,10 @@ RESERVE_JOB = "orders.reserve"
 MAX_LINES = 200
 MAX_NOTE = 500
 MAX_CANCEL_NOTE = 255
+MAX_MISSING_NOTE = 200
+# Раздел «Склад»: очереди и срок списка «Отгружено».
+STOCK_VIEWS = ("pick", "packed", "ship", "done")
+DONE_DAYS = 30
 MAX_DEFERRAL = 180
 MAX_QUANTITY = Decimal("1000000")
 MAX_PRICE = Decimal("1000000000")
@@ -80,6 +85,7 @@ DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
 # Повод заказа в списке «Ждут вас».
 ATTENTION = (
     "returned",
+    "missing",
     "draft",
     "approve",
     "make_documents",
@@ -87,6 +93,7 @@ ATTENTION = (
     "reserve_released",
     "mark_paid",
     "overdue",
+    "pack",
     "ship",
 )
 ACTIONS = (
@@ -100,6 +107,9 @@ ACTIONS = (
     "send",
     "handed",
     "pay",
+    "unpack",
+    "pack",
+    "missing",
     "ship",
     "picking",
     "repeat",
@@ -560,6 +570,7 @@ def to_draft(user, order_id: int, *, request=None) -> Order:
         _enter(order, Stage.DRAFT)
         order.reserved_until = None
         order.approved_by, order.approved_at = None, None
+        order.packed_at, order.packed_by = None, None  # состав изменится: сборка заново
         order.save()
     record("orders.returned", actor=user, request=request, obj=order, data={"from": before})
     return order
@@ -772,7 +783,11 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, Stage.SHIPMENT)
+        if order.lines.filter(missing=True).exists():
+            raise ApiProblem(409, "missing_lines")
         order.shipped_at, order.shipped_by, order.ship_note = timezone.now(), user, note
+        if order.packed_at is None:  # отгрузка — заказ собран
+            order.packed_at, order.packed_by = order.shipped_at, user
         order.reserved_until = None
         if order.paid_at:
             _close(order)
@@ -785,6 +800,54 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     if order.stage == Stage.CLOSED:
         _closed(order, user, request)
     deals.refresh_rhythm(order.client_id)  # отгрузка — покупка: ритм клиента новый
+    return order
+
+
+def pack(user, order_id: int, *, packed: bool = True, request=None) -> Order:
+    """Кладовщик отмечает: заказ собран. «Не собран» возвращает заказ в сборку."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, *HELD)
+        if order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        if packed:
+            if order.packed_at:
+                raise ApiProblem(409, "already_packed")
+            if order.lines.filter(missing=True).exists():
+                raise ApiProblem(409, "missing_lines")
+            order.packed_at, order.packed_by = timezone.now(), user
+        elif order.packed_at is None:
+            return order  # уже в сборке: менять нечего
+        else:
+            order.packed_at, order.packed_by = None, None
+        order.save(update_fields=["packed_at", "packed_by"])
+    record("orders.packed" if packed else "orders.unpacked", actor=user, request=request,
+           obj=order)  # fmt: skip
+    return order
+
+
+def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, note: str = "",
+                 request=None) -> Order:  # fmt: skip
+    """Склад отмечает строку: товара нет. Сборка снимается, менеджер видит повод."""
+    note = _text(note, MAX_MISSING_NOTE)
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, *HELD)
+        if order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        line = order.lines.filter(pk=line_id).first()
+        if line is None:
+            raise ApiProblem(404, "not_found")
+        line.missing = missing
+        line.missing_note = note if missing else ""
+        line.missing_at = timezone.now() if missing else None
+        line.missing_by = user if missing else None
+        line.save(update_fields=["missing", "missing_note", "missing_at", "missing_by"])
+        if missing and order.packed_at:
+            order.packed_at, order.packed_by = None, None
+            order.save(update_fields=["packed_at", "packed_by"])
+    record("orders.line_missing" if missing else "orders.line_found", actor=user, request=request,
+           obj=order, data={"line": line.position, "code": line.code})  # fmt: skip
     return order
 
 
@@ -828,6 +891,47 @@ def _person(user) -> str:
     return (user.get_full_name() or user.email) if user else ""
 
 
+def _counted(rows):
+    """Число строк и строк «товара нет» — подзапросами: фильтр по строкам не множит счёт."""
+    lines = Line.objects.filter(order=OuterRef("pk")).order_by().values("order")
+    count = lines.annotate(n=Count("id")).values("n")
+    gone = lines.filter(missing=True).annotate(n=Count("id")).values("n")
+    return rows.annotate(lines_count=Coalesce(Subquery(count), 0),
+                         missing_count=Coalesce(Subquery(gone), 0))  # fmt: skip
+
+
+def _has_missing():
+    return Exists(Line.objects.filter(order=OuterRef("pk"), missing=True))
+
+
+def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
+    """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада."""
+    if not has_action(user, "orders.ship"):
+        raise ApiProblem(403, "forbidden")
+    if view not in STOCK_VIEWS:
+        raise ApiProblem(422, "bad_view")
+    rows = visible(user)
+    text = " ".join(str(q or "").split())
+    if text:
+        condition = Q(client__name__icontains=text)
+        if text.lstrip("№ ").isdigit():
+            condition |= Q(pk=int(text.lstrip("№ ")))
+        rows = rows.filter(condition)
+    waiting = rows.filter(stage__in=HELD, shipped_at=None)
+    since = timezone.now() - timedelta(days=DONE_DAYS)
+    sets = {
+        "pick": waiting.filter(packed_at=None),
+        "packed": waiting.filter(packed_at__isnull=False),
+        "ship": waiting.filter(stage=Stage.SHIPMENT),
+        "done": rows.filter(shipped_at__gte=since),
+    }
+    counts = {name: query.count() for name, query in sets.items()}
+    order = ("-shipped_at", "-id") if view == "done" else ("stage_at", "id")
+    page = _counted(sets[view].select_related("client", "owner")).order_by(*order)[:LIST_LIMIT]
+    prices = sees_prices(user)
+    return {"items": [row_out(row, prices=prices) for row in page], "counts": counts}
+
+
 def sees_prices(user) -> bool:
     """Цены и суммы видит отдел продаж и бухгалтерия. Складу цены не нужны."""
     return has_action(user, "orders.work") or has_action(user, "orders.all")
@@ -857,9 +961,7 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
         rows = rows.filter(stage=stage)
     total = rows.count()
     page = list(
-        rows.select_related("client", "owner")
-        .annotate(lines_count=Count("lines"))
-        .order_by("-id")[offset : offset + limit]
+        _counted(rows.select_related("client", "owner")).order_by("-id")[offset : offset + limit]
     )
     prices = sees_prices(user)
     if not prices:
@@ -880,6 +982,9 @@ def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
         "deferral_days": order.deferral_days,
         "total": order.total if prices else None,
         "lines": getattr(order, "lines_count", None),
+        "missing": getattr(order, "missing_count", 0),
+        "packed": order.packed_at is not None,
+        "shipped": order.shipped_at is not None,
         "created_at": order.created_at,
         "due_on": order.due_on,
         "reserved_until": order.reserved_until,
@@ -901,7 +1006,7 @@ def counts(user) -> dict:
 
 def attention(user) -> list[dict]:
     """Заказы, которые ждут действия этого сотрудника. Порядок — как в ATTENTION."""
-    rows = visible(user).select_related("client", "owner").order_by("stage_at", "id")
+    rows = _counted(visible(user).select_related("client", "owner")).order_by("stage_at", "id")
     found: list[tuple[str, Order]] = []
 
     def add(reason: str, query):
@@ -910,6 +1015,7 @@ def attention(user) -> list[dict]:
     if has_action(user, "orders.work"):
         mine = rows.filter(owner=user)
         add("returned", mine.filter(stage=Stage.DRAFT).exclude(approval_note=""))
+        add("missing", mine.filter(_has_missing(), stage__in=HELD, shipped_at=None))
         add("draft", mine.filter(stage=Stage.DRAFT, approval_note=""))
     if has_action(user, "orders.approve"):
         add("approve", rows.filter(stage=Stage.CHECK))
@@ -926,6 +1032,9 @@ def attention(user) -> list[dict]:
         add("overdue", rows.filter(owner=user, stage=Stage.PAYMENT,
                                    due_on__lt=timezone.localdate()))  # fmt: skip
     if has_action(user, "orders.ship"):
+        early = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT)
+        add("pack", rows.filter(stage__in=early, shipped_at=None, packed_at=None)
+            .exclude(_has_missing()))  # fmt: skip
         add("ship", rows.filter(stage=Stage.SHIPMENT))
     prices = sees_prices(user)
     return [row_out(order, reason, prices=prices) for reason, order in found]
@@ -936,8 +1045,7 @@ def client_summary(user, client_id: int) -> dict:
     client = clients.get_client(client_id)
     terms = terms_of(client.pk)
     last = list(
-        visible(user).filter(client=client).select_related("client", "owner")
-        .annotate(lines_count=Count("lines"))
+        _counted(visible(user).filter(client=client).select_related("client", "owner"))
         .order_by("-id")[:5]
     )  # fmt: skip
     return {
@@ -1087,6 +1195,12 @@ def allowed(user, order: Order) -> list[str]:
         can.add("handed")
     if has_action(user, "orders.pay") and stage in HELD and not order.paid_at:
         can.add("pay")
+    if has_action(user, "orders.ship") and stage in HELD and not order.shipped_at:
+        if order.packed_at:
+            can.add("unpack")
+        elif not order.lines.filter(missing=True).exists():
+            can.add("pack")
+        can.add("missing")
     if has_action(user, "orders.ship") and stage == Stage.SHIPMENT:
         can.add("ship")
     if (has_action(user, "orders.ship") or has_action(user, "orders.all")) and stage in SHIP_VIEW:
@@ -1112,6 +1226,9 @@ def _line_out(line: Line, *, prices: bool = True) -> dict:
         "price": line.price if prices else None,
         "manual": line.manual,
         "amount": line.amount if prices else None,
+        "missing": line.missing,
+        "missing_note": line.missing_note,
+        "missing_at": line.missing_at,
     }
 
 
@@ -1141,6 +1258,8 @@ def view(user, order: Order) -> dict:
         "shipped_at": order.shipped_at,
         "shipped_by": _person(order.shipped_by),
         "ship_note": order.ship_note,
+        "packed_at": order.packed_at,
+        "packed_by": _person(order.packed_by),
         "closed_at": order.closed_at,
         "cancel_reason": order.cancel_reason,
         "cancel_note": order.cancel_note,

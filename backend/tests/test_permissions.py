@@ -106,6 +106,8 @@ ORDER_ACTIONS = {
     ("/orders/{order_id}/files", "POST"): "orders.documents",
     ("/orders/{order_id}/paid", "POST"): "orders.pay",
     ("/orders/{order_id}/shipped", "POST"): "orders.ship",
+    ("/orders/{order_id}/packed", "POST"): "orders.ship",
+    ("/orders/{order_id}/missing", "POST"): "orders.ship",
 }
 
 
@@ -168,6 +170,11 @@ def test_every_route_names_its_section():
                     if wanted is None and method == "POST":
                         wanted = "orders.work"
                     assert action == wanted, f"{full} must require {wanted}"
+                # Раздел «Склад»: очереди сборки видит тот, кто отгружает (кладовщик).
+                if full.startswith("/stock"):
+                    assert operation.view_func.section == "stock", f"{full} is not in stock"
+                    action = getattr(operation.view_func, "action", None)
+                    assert action == "orders.ship", f"{full} must require orders.ship"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":
                     assert operation.view_func.section == "console", f"{full} is not in console"

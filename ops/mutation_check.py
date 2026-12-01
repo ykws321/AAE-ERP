@@ -59,6 +59,23 @@ MUTATIONS = [
     ("apps/audit/api.py", "rows = rows.filter(actor_email=filters.actor)", "pass"),
     ("apps/audit/api.py", "created_at__date__lte=filters.day_to", "created_at__date__lt=filters.day_to"),
     ("apps/audit/api.py", "created_at__date__gte=filters.day_from", "created_at__date__gt=filters.day_from"),
+    # Склад (S38): «товара нет» не пускает сборку и отгрузку; сборка снимается.
+    (
+        "apps/orders/service.py",
+        "            if order.lines.filter(missing=True).exists():\n"
+        '                raise ApiProblem(409, "missing_lines")\n'
+        "            order.packed_at",
+        "            order.packed_at",
+    ),
+    (
+        "apps/orders/service.py",
+        "        _stage(order, Stage.SHIPMENT)\n"
+        "        if order.lines.filter(missing=True).exists():\n"
+        '            raise ApiProblem(409, "missing_lines")\n',
+        "        _stage(order, Stage.SHIPMENT)\n",
+    ),
+    ("apps/orders/service.py", '"pick": waiting.filter(packed_at=None),', '"pick": waiting,'),
+    ("apps/orders/service.py", "        if missing and order.packed_at:", "        if False:"),
 ]
 
 

@@ -4080,3 +4080,26 @@ p.order-debt {
     min-width: 0;
   }
 }
+
+/* Раздел «Склад» (S38): строка «товара нет» в окне заказа. */
+.order-line.missing .order-line-name b {
+  color: var(--danger);
+}
+.order-line-missing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+.order-line-missing small {
+  color: var(--ink-2);
+}
+.order-line-name .link {
+  justify-self: start;
+  margin-top: 4px;
+  font-size: var(--t-s);
+}
+p.stock-note {
+  margin-top: var(--gap);
+}

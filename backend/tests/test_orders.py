@@ -432,7 +432,8 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert post_json(client, f"{API}/{number}/paid").status_code == 403
 
     chat.login(client, people["storekeeper"])
-    assert client.get(f"{API}/attention").json() == []  # ещё не оплачен
+    rows = client.get(f"{API}/attention").json()  # ещё не оплачен: склад только собирает
+    assert [(row["id"], row["reason"]) for row in rows] == [(number, "pack")]
     chat.login(client, people["accountant"])
     order = post_json(client, f"{API}/{number}/paid").json()
     assert order["stage"] == "shipment" and order["paid_by"] == "acc@example.kz"
@@ -443,7 +444,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert [(row["id"], row["reason"], row["total"]) for row in rows] == [(number, "ship", None)]
     seen = client.get(f"{API}/{number}").json()
     assert seen["total"] is None and seen["lines_items"][0]["price"] is None  # склад без цен
-    assert seen["actions"] == ["ship", "picking"]
+    assert seen["actions"] == ["pack", "missing", "ship", "picking"]
     sheet = client.get(f"{API}/{number}/picking")
     assert sheet.status_code == 200 and sheet.content[:4] == b"%PDF"
     assert "attachment" in sheet["Content-Disposition"]

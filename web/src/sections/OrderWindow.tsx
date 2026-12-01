@@ -7,6 +7,8 @@ import {
   FileDown,
   FileUp,
   Minus,
+  PackageCheck,
+  PackageX,
   Plus,
   RotateCcw,
   Search,
@@ -38,7 +40,14 @@ import {
 } from "../orders";
 import type { DraftLine } from "../orders";
 import { t } from "../strings";
-import type { ClientOrders, Order, OrderCheck, OrderProduct, OrdersSetup } from "../types";
+import type {
+  ClientOrders,
+  Order,
+  OrderCheck,
+  OrderLine,
+  OrderProduct,
+  OrdersSetup,
+} from "../types";
 import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/orders";
@@ -496,17 +505,39 @@ function DraftEditor(props: {
   );
 }
 
-function Lines({ order }: { order: Order }) {
+function Lines(props: {
+  order: Order;
+  // Склад отмечает строку: товара нет / товар есть.
+  onMissing?: (line: OrderLine) => void;
+  onFound?: (line: OrderLine) => void;
+}) {
+  const { order } = props;
   const prices = order.total !== null;
   return (
     <section className="card-part">
       <h3>{o.lines}</h3>
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
-          <li key={row.id} className="order-line">
+          <li key={row.id} className={row.missing ? "order-line missing" : "order-line"}>
             <span className="order-line-name">
               <b>{row.name}</b>
               <small className="num">{row.code}</small>
+              {row.missing && (
+                <span className="order-line-missing">
+                  <span className="badge status-refused">{o.missingMark}</span>
+                  {row.missing_note && <small>{row.missing_note}</small>}
+                </span>
+              )}
+              {props.onMissing && !row.missing && (
+                <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
+                  {o.actions.missing}
+                </button>
+              )}
+              {props.onFound && row.missing && (
+                <button className="link" type="button" onClick={() => props.onFound?.(row)}>
+                  {o.actions.found}
+                </button>
+              )}
             </span>
             <span className="num order-line-qty">
               {row.packs !== null
@@ -538,7 +569,7 @@ function Lines({ order }: { order: Order }) {
   );
 }
 
-type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | null;
+type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | "missing" | null;
 
 // Окно заказа: черновик для правки или карточка заказа с действиями роли.
 export default function OrderWindow(props: {
@@ -552,6 +583,7 @@ export default function OrderWindow(props: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
   const [notice, setNotice] = useState("");
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
   const registerFlush = useCallback((flush: () => Promise<boolean>) => {
@@ -680,7 +712,22 @@ export default function OrderWindow(props: {
                   registerFlush={registerFlush}
                 />
               ) : (
-                <Lines order={order} />
+                <Lines
+                  order={order}
+                  onMissing={
+                    can("missing")
+                      ? (line) => {
+                          setMissingLine(line);
+                          setDialog("missing");
+                        }
+                      : undefined
+                  }
+                  onFound={
+                    can("missing")
+                      ? (line) => void run("/missing", { line_id: line.id, missing: false })
+                      : undefined
+                  }
+                />
               )}
               {order.stage !== "cancelled" && order.total !== null && (
                 <Checks checks={order.checks} draft={order.stage === "draft"} />
@@ -754,6 +801,30 @@ export default function OrderWindow(props: {
                 {o.actions.pay}
               </button>
             )}
+            {can("pack") && (
+              <button
+                className={order.stage === "shipment" ? "ghost with-icon" : "primary compact"}
+                type="button"
+                disabled={busy}
+                title={o.actionHints.pack}
+                onClick={() => void run("/packed", { packed: true })}
+              >
+                <PackageCheck aria-hidden="true" />
+                {o.actions.pack}
+              </button>
+            )}
+            {can("unpack") && (
+              <button
+                className="ghost with-icon"
+                type="button"
+                disabled={busy}
+                title={o.actionHints.unpack}
+                onClick={() => void run("/packed", { packed: false })}
+              >
+                <RotateCcw aria-hidden="true" />
+                {o.actions.unpack}
+              </button>
+            )}
             {can("ship") && (
               <button
                 className="primary compact"
@@ -822,6 +893,7 @@ export default function OrderWindow(props: {
             <ActionWindow
               kind={dialog}
               order={order}
+              line={missingLine}
               busy={busy}
               onClose={() => setDialog(null)}
               onRun={run}
@@ -858,6 +930,8 @@ function Facts({ order }: { order: Order }) {
   if (order.approved_by && order.approved_at)
     rows.push(o.approvedBy(order.approved_by, formatMoment(order.approved_at)));
   if (order.paid_at) rows.push(o.paidBy(order.paid_by, formatMoment(order.paid_at)));
+  if (order.packed_at && !order.shipped_at)
+    rows.push(o.packedBy(order.packed_by, formatMoment(order.packed_at)));
   if (order.shipped_at) rows.push(o.shippedBy(order.shipped_by, formatMoment(order.shipped_at)));
   if (order.due_on && !order.paid_at) rows.push(o.dueOn(formatDate(order.due_on)));
   if (order.ship_note) rows.push(`${o.shipNote}: ${order.ship_note}`);
@@ -928,6 +1002,7 @@ function ActionWindow(props: {
   kind: Exclude<Dialog, null>;
   order: Order;
   busy: boolean;
+  line?: OrderLine | null;
   onClose: () => void;
   onRun: (path: string, body?: object) => Promise<void>;
   onUpload: (file: File, kind: string) => Promise<void>;
@@ -947,6 +1022,7 @@ function ActionWindow(props: {
     send: o.sendTitle,
     ship: o.shipTitle,
     pay: o.actions.pay,
+    missing: o.missingTitle,
   };
   return (
     <Modal title={titles[kind]} onClose={props.onClose}>
@@ -1091,6 +1167,34 @@ function ActionWindow(props: {
             >
               <Send aria-hidden="true" />
               {o.actions.send}
+            </button>
+          </>
+        )}
+        {kind === "missing" && props.line && (
+          <>
+            <p>
+              <b>{props.line.name}</b> <span className="muted">{props.line.code}</span>
+            </p>
+            <p className="muted">{o.missingHint}</p>
+            <label className="field">
+              <span>{o.missingNote}</span>
+              <textarea
+                rows={2}
+                maxLength={200}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <button
+              className="primary compact danger"
+              type="button"
+              disabled={props.busy}
+              onClick={() =>
+                void props.onRun("/missing", { line_id: props.line?.id, missing: true, note })
+              }
+            >
+              <PackageX aria-hidden="true" />
+              {o.actions.missing}
             </button>
           </>
         )}
