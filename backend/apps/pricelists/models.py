@@ -1,0 +1,108 @@
+"""Раздел «Прайс» (S34): индустрии, шаблоны прайса и история отправок.
+
+Цены и товары система берёт из 1С (модуль catalog). Здесь лежит только то, что решают люди:
+каким индустриям подходит товар, как собран прайс и кому он ушёл.
+"""
+
+from django.conf import settings
+from django.db import models
+
+
+class Industry(models.Model):
+    """Индустрия клиента: кондитерское производство, пекарня, мясопереработка и другие.
+
+    Товар подходит индустрии по 3 правилам: рубрика 1С в списке groups, слово из keywords
+    в названии или рубрике товара, товар в списке products. Товар из excluded не подходит.
+    """
+
+    name = models.CharField("название", max_length=120, unique=True)
+    # Основы слов через запятую: «начинк, глазур». По ним система подбирает товары
+    # и подсказывает индустрию клиента по полю «деятельность».
+    keywords = models.TextField("слова", blank=True)
+    groups = models.JSONField("рубрики 1С", default=list, blank=True)
+    products = models.JSONField("товары вручную", default=list, blank=True)
+    excluded = models.JSONField("товары убраны", default=list, blank=True)
+    related = models.ManyToManyField("self", blank=True, symmetrical=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "индустрия"
+        verbose_name_plural = "индустрии"
+
+    def __str__(self):
+        return self.name
+
+
+class PriceList(models.Model):
+    """Шаблон прайса: как собрать прайс. Цены система берёт из 1С в момент сборки."""
+
+    title = models.CharField("название", max_length=160)
+    # Состав прайса: индустрии, рубрики, товары, типы цен, колонки. Проверяет service.clean_spec.
+    spec = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["title", "id"]
+        verbose_name = "шаблон прайса"
+        verbose_name_plural = "шаблоны прайса"
+
+    def __str__(self):
+        return self.title
+
+
+class Sending(models.Model):
+    """1 отправка прайса клиенту: что ушло, кому, кто отправил и когда.
+
+    Файл отправки хранится отдельно от сообщения: история показывает тот прайс,
+    который получил клиент, даже после правки шаблона и смены цен.
+    """
+
+    class Format(models.TextChoices):
+        PDF = "pdf", "PDF"
+        XLSX = "xlsx", "Excel"
+
+    price_list = models.ForeignKey(
+        PriceList, null=True, blank=True, on_delete=models.SET_NULL, related_name="sendings"
+    )
+    title = models.CharField(max_length=160)
+    spec = models.JSONField(default=dict)
+    rows = models.PositiveIntegerField()
+    price_date = models.DateField(null=True, blank=True)
+    fmt = models.CharField(max_length=4, choices=Format.choices)
+    client = models.ForeignKey(
+        "clients.Client", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    client_name = models.CharField(max_length=255, blank=True)
+    # Номера диалога и сообщения в модуле channels. Состояние сообщения даёт его service.
+    dialog_id = models.BigIntegerField(null=True, blank=True)
+    message_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    # Файл на диске: MEDIA_ROOT/pricelists/…
+    path = models.CharField(max_length=255)
+    name = models.CharField(max_length=255)
+    size = models.PositiveIntegerField()
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    sent_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-sent_at", "-id"]
+        verbose_name = "отправка прайса"
+        verbose_name_plural = "отправки прайса"
+
+    def __str__(self):
+        return f"{self.title} → {self.client_name}"

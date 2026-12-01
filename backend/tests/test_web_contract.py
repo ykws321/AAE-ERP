@@ -14,6 +14,7 @@ from apps.clients import importer
 from apps.clients.models import Client
 from apps.deals import funnels
 from apps.jobs import service as jobs
+from apps.pricelists import service as prices
 from apps.vault import service as vault
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -121,6 +122,11 @@ def test_every_state_and_error_of_backups_has_a_text():
     assert {"crm_dump", "media", "gateway_dump", "check"} <= steps <= set(backups.ERRORS)
     assert keys_of("backupStates") == set(backups.STATES)
     assert keys_of("backupErrors") == set(backups.ERRORS)
+
+
+def test_every_reason_and_state_of_a_price_has_a_text():
+    assert keys_of("priceReasons") == set(prices.REASONS)
+    assert keys_of("priceStates") == set(Message.Status.values) | {"deleted", "gone"}
 
 
 def test_every_kind_of_a_background_job_has_a_label():

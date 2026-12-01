@@ -279,6 +279,41 @@ def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[d
     return result
 
 
+def price_products() -> list[dict]:
+    """Активные товары для раздела «Прайс»: рубрика 1С, фасовка и цена каждого типа цен.
+
+    Копии и услуги в прайс не входят. Цена типа: значение, валюта и дата цены из 1С.
+    """
+    rows = (
+        Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+        .prefetch_related("prices__price_type")
+        .order_by("group_name", "name_key", "id")
+    )
+    return [
+        {
+            "id": product.pk,
+            "code": product.code,
+            "name": product.name,
+            "name_key": product.name_key,
+            "article": product.article,
+            "unit": product.unit,
+            "group": product.group_name,
+            "pack_size": product.pack_size,
+            "pack_unit": product.pack_unit,
+            "prices": {
+                price.price_type_id: {
+                    "value": price.value,
+                    "currency": price.currency or price.price_type.currency,
+                    "period": price.period,
+                }
+                for price in product.prices.all()
+                if price.price_type.is_active
+            },
+        }
+        for product in rows
+    ]
+
+
 def known_ids(ids) -> set[int]:
     """Номера товаров из списка, которые есть в базе."""
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))

@@ -97,6 +97,29 @@ export async function upload<T>(
   return (await (await send(path, { method: "POST", body: form })).json()) as T;
 }
 
+// Файл с сервера по POST: прайс в PDF или Excel. Имя файла берётся из заголовка ответа.
+export async function postFile(path: string, body: object): Promise<{ blob: Blob; name: string }> {
+  const response = await post(path, body);
+  return {
+    blob: await response.blob(),
+    name: fileName(response.headers.get("Content-Disposition") ?? ""),
+  };
+}
+
+// Имя из Content-Disposition: сначала filename* (UTF-8), затем filename.
+export function fileName(header: string): string {
+  const encoded = header.match(/filename\*=utf-8''([^;]+)/i);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim());
+    } catch {
+      // Испорченное имя: ниже простое имя или запасное.
+    }
+  }
+  const plain = header.match(/filename="([^"]+)"/i);
+  return plain ? plain[1] : "file";
+}
+
 export async function fetchMe(): Promise<Me | null> {
   const response = await fetch("/api/v1/me", { credentials: "same-origin" });
   if (response.status === 401) {

@@ -133,6 +133,19 @@ def test_every_route_names_its_section():
                 # Очередь фоновых заданий видит только раздел «Консоль платформы».
                 if full == "/console/jobs":
                     assert operation.view_func.section == "console", f"{full} is not in console"
+                # Раздел «Прайс»: отправка — отдел продаж, история — продажи и директор,
+                # индустрии — те, кто знает товар. Сборку и файл видит весь раздел.
+                if full.startswith("/prices"):
+                    action = getattr(operation.view_func, "action", None)
+                    assert operation.view_func.section == "prices", f"{full} is not in prices"
+                    wanted = None
+                    if full in ("/prices/send", "/prices/clients"):
+                        wanted = "prices.send"
+                    elif full.startswith("/prices/history"):
+                        wanted = "prices.history"
+                    elif full.startswith("/prices/industries"):
+                        wanted = "prices.edit"
+                    assert action == wanted, f"{full} must require {wanted}"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":
                     assert operation.view_func.section == "console", f"{full} is not in console"

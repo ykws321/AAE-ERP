@@ -546,3 +546,117 @@ export interface VoiceState {
   key_set: boolean;
   active: string;
 }
+
+// Раздел «Прайс» (S34).
+export interface PriceIndustry {
+  id: number;
+  name: string;
+  keywords: string;
+  groups: string[];
+  products: number[];
+  excluded: number[];
+  related: number[];
+  count: number;
+}
+
+export interface PriceKind {
+  id: number;
+  name: string;
+  currency: string;
+}
+
+export interface PriceSetup {
+  industries: PriceIndustry[];
+  groups: { name: string; count: number }[];
+  price_types: PriceKind[];
+  names: Record<number, string>;
+  synced_at: string | null;
+  can_edit: boolean;
+  can_send: boolean;
+  can_discount: boolean;
+  can_history: boolean;
+}
+
+export interface PriceSpec {
+  industries: number[];
+  with_related: boolean;
+  groups: string[];
+  added: number[];
+  removed: number[];
+  price_types: number[];
+  columns: string[];
+  hide_empty: boolean;
+  sort: "group" | "name";
+  note: string;
+  discount: string;
+}
+
+export interface PriceRow {
+  id: number;
+  code: string;
+  name: string;
+  article: string;
+  unit: string;
+  pack: string;
+  group: string;
+  prices: (string | null)[];
+  period: string | null;
+  why: string;
+  industries: string[];
+}
+
+export interface PricePreview {
+  items: PriceRow[];
+  total: number;
+  hidden: number;
+  price_date: string | null;
+  price_types: PriceKind[];
+  industries: string[];
+  discount: string;
+}
+
+export interface PriceTemplate {
+  id: number;
+  title: string;
+  spec: PriceSpec;
+  created_by: string;
+  mine: boolean;
+  updated_at: string;
+}
+
+export interface PriceSending {
+  id: number;
+  title: string;
+  list_id: number | null;
+  rows: number;
+  price_date: string | null;
+  format: string;
+  client_id: number | null;
+  client_name: string;
+  dialog_id: number | null;
+  state: string;
+  sent_by: string;
+  sent_at: string;
+  size: number;
+  discount: string;
+}
+
+export interface PriceHistory {
+  total: number;
+  items: PriceSending[];
+}
+
+export interface PriceClient {
+  id: number;
+  name: string;
+  city: string;
+  activity: string;
+  industries: number[];
+}
+
+export interface PriceProduct {
+  id: number;
+  code: string;
+  name: string;
+  group: string;
+}

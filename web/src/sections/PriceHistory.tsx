@@ -1,0 +1,86 @@
+import { useState } from "react";
+import { Download, FileSpreadsheet, FileText } from "lucide-react";
+import { getJson } from "../api";
+import type { Me } from "../api";
+import { formatMoment } from "../format";
+import { useList } from "../hooks";
+import { stateBadge } from "../prices";
+import { t } from "../strings";
+import type { PriceHistory as Page, PriceSending } from "../types";
+import { Empty, ErrorLine } from "../ui";
+
+const API = "/api/v1/prices";
+const p = t.prices;
+
+// Вкладка «История»: кому, кто, когда и какой прайс отправил. Файл — тот, что получил клиент.
+export default function PriceHistory({ me }: { me: Me }) {
+  const [mine, setMine] = useState(me.role === "manager");
+  const list = useList<PriceSending, Page>(
+    (offset) => getJson<Page>(`${API}/history`, { mine: mine ? "true" : undefined, offset }),
+    String(mine),
+  );
+  const total = list.data?.total ?? 0;
+
+  return (
+    <>
+      <div className="toolbar">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={mine}
+            onChange={(event) => setMine(event.target.checked)}
+          />
+          <span>{p.mineOnly}</span>
+        </label>
+        {list.data && <span className="count num">{p.historyCount(total)}</span>}
+      </div>
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {list.data && total === 0 && <Empty title={p.historyEmpty} />}
+      {list.items.length > 0 && (
+        <ul className="file-list" aria-busy={list.busy}>
+          {list.items.map((row) => {
+            const Icon = row.format === "xlsx" ? FileSpreadsheet : FileText;
+            return (
+              <li key={row.id} className="file-row price-sent">
+                <Icon aria-hidden="true" />
+                <span className="file-main">
+                  <b>{row.client_name}</b>
+                  <small>
+                    {[
+                      row.title,
+                      p.historyLine(row.rows, row.format, row.sent_by),
+                      Number(row.discount) > 0 ? p.withDiscount(row.discount) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                <span className="file-side num">
+                  <span className={`badge ${stateBadge(row.state)}`}>
+                    {t.priceStates[row.state] ?? row.state}
+                  </span>
+                  <small>{formatMoment(row.sent_at)}</small>
+                </span>
+                <a
+                  className="icon-button"
+                  href={`${API}/history/${row.id}/file`}
+                  aria-label={p.download}
+                  title={p.download}
+                  download
+                >
+                  <Download aria-hidden="true" />
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {list.items.length < total && (
+        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+          {list.busy ? t.loading : t.more}
+        </button>
+      )}
+      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+    </>
+  );
+}

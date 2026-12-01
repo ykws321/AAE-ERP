@@ -2967,3 +2967,279 @@ fieldset.plain {
     padding-left: 34px;
   }
 }
+
+/* Раздел «Прайс» (S34). Настройки слева, прайс справа. Телефон: 1 колонка. */
+.price-build {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.price-setup {
+  display: grid;
+  gap: 12px;
+  padding: var(--gap);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.price-setup .field select,
+.price-setup .field input {
+  width: 100%;
+}
+.price-part {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.price-part legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.price-part .check {
+  min-height: 36px;
+  margin-bottom: 0;
+}
+.price-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.price-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: var(--t-s);
+  color: var(--ink);
+  cursor: pointer;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+}
+.price-chip small {
+  color: var(--ink-2);
+}
+.price-chip[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.price-chip[aria-pressed="true"] small {
+  color: inherit;
+}
+.price-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.price-groups summary {
+  min-height: 36px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.price-groups input[type="search"],
+.price-industry input[type="search"] {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  margin: 4px 0;
+  font: inherit;
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.price-groups ul,
+.price-group-list {
+  max-height: 260px;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.price-groups .check span,
+.price-group-list .check span {
+  flex: 1;
+  min-width: 0;
+}
+.price-groups .check small,
+.price-group-list .check small {
+  color: var(--ink-2);
+}
+.price-picker .search,
+.price-send .search {
+  max-width: none;
+}
+.price-found {
+  display: grid;
+  gap: 4px;
+  max-height: 280px;
+  padding: 0;
+  margin: 6px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.price-found button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.price-found button:hover,
+.price-found button:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.price-found svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.price-found span,
+.price-client span {
+  display: grid;
+  min-width: 0;
+}
+.price-found small,
+.price-client small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.price-sheet {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.price-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.price-actions .primary {
+  margin-left: auto;
+}
+p.price-summary {
+  max-width: none;
+}
+.rows.price-rows .rows-head,
+.rows.price-rows .row {
+  grid-template-columns: minmax(0, 3fr) repeat(var(--price-columns), minmax(96px, 1fr)) 44px;
+  padding: 6px 8px;
+}
+.rows.price-rows .rows-head span:not(:first-child) {
+  text-align: right;
+}
+.price-group {
+  padding: 8px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+}
+.price-removed .link {
+  margin-left: 6px;
+}
+.price-client {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.price-fits {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.price-list-row,
+.price-sent {
+  cursor: default;
+}
+.price-list-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+.price-sent > a.icon-button {
+  flex: none;
+}
+.price-industry textarea {
+  width: 100%;
+}
+.price-extra {
+  display: grid;
+  gap: 12px;
+}
+.price-toggle {
+  display: none;
+}
+@media (max-width: 860px) {
+  .price-build {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .price-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .price-toggle {
+    display: block;
+    justify-self: start;
+  }
+  .price-extra.short {
+    display: none;
+  }
+  .price-actions .ghost {
+    flex: 1 1 calc(50% - 4px);
+    gap: 6px;
+    justify-content: center;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .price-actions .primary {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .rows.price-rows .rows-head {
+    display: none;
+  }
+  .rows.price-rows .row {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .rows.price-rows .cell-name {
+    grid-column: 1;
+  }
+  .rows.price-rows .cell-price {
+    grid-column: 1;
+    text-align: left;
+  }
+  .rows.price-rows .cell-price::before {
+    margin-right: 6px;
+    color: var(--ink-2);
+    content: attr(data-title) ":";
+  }
+  .rows.price-rows .row > span:last-child {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .price-list-row {
+    flex-wrap: wrap;
+  }
+}
