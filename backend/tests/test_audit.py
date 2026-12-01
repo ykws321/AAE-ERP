@@ -130,10 +130,28 @@ def test_owner_sees_the_people_of_the_journal(client, make_user):
     assert people == sorted({owner.email, "mgr@example.kz"})
 
 
-def test_manager_has_no_journal(client, make_user):
-    make_user(role=Role.MANAGER)
-    do_login(client)
-    assert client.get(f"{URL}/actors").status_code == 403
+def test_journal_scope_follows_the_role(client, make_user):
+    manager = make_user(role=Role.MANAGER)
+    other = make_user(email="m2@example.kz", role=Role.MANAGER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    store = make_user(email="store@example.kz", role=Role.STOREKEEPER)
+    director = make_user(email="boss@example.kz", role=Role.DIRECTOR)
+    for actor in (manager, other, head, store):
+        record("test.event", actor=actor)
+    record("test.event")  # система
+
+    def emails(user):
+        do_login(client, user.email)
+        return sorted(row["actor_email"] for row in client.get(URL, {"groups": "test"}).json())
+
+    # Менеджер — свои действия, РОП — отдел продаж, директор — все (вкладка «Роли и экраны»).
+    assert emails(manager) == ["manager@example.kz"]
+    assert emails(head) == ["head@example.kz", "m2@example.kz", "manager@example.kz"]
+    assert len(emails(director)) == 5
+    do_login(client, manager.email)
+    assert client.get(f"{URL}/actors").json() == ["manager@example.kz"]
+    do_login(client, store.email)
+    assert client.get(URL).status_code == 403
 
 
 def test_journal_pages_back_by_id(client, make_user):
