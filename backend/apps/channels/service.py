@@ -68,6 +68,15 @@ TEMPO = {
     "typing_max": (0, 25),
 }
 MAX_UPLOAD = 16 * 1024 * 1024
+# Голосовое из системы: запись браузера. Вид записи система узнаёт по первым байтам файла.
+MAX_VOICE = 5 * 1024 * 1024
+VOICE_FORMATS = (
+    (b"\x1a\x45\xdf\xa3", "audio/webm", "voice.webm"),  # Chrome, Edge, Firefox
+    (b"OggS", "audio/ogg", "voice.ogg"),  # Firefox
+)
+VOICE_MP4 = ("audio/mp4", "voice.m4a")  # Safari: байты 4–8 файла — «ftyp»
+# Запись браузера идёт 32 кбит/с: столько байт в секунду. По размеру система знает длину записи.
+VOICE_RATE = 4000
 # Файлы, которые сотрудник отправляет из системы: расширение -> тип. Другие виды система не шлёт.
 UPLOADS = {
     ".jpg": "image/jpeg",
@@ -993,10 +1002,30 @@ def typing_seconds(channel: Channel, text: str) -> float:
     return round(min(len(text) / channel.typing_cps, channel.typing_max), 1)
 
 
+def show_seconds(channel: Channel, message: Message) -> float:
+    """Пауза перед сообщением: «печатает…» для текста, «записывает аудио…» для голосового.
+
+    Голосовое: пауза равна длине записи, но не больше предела номера.
+    """
+    if message.kind != Message.Kind.VOICE:
+        return typing_seconds(channel, message.text)
+    if not channel.typing_on:
+        return 0.0
+    return round(min(message.media_size / VOICE_RATE, channel.typing_max), 1)
+
+
+def voice_format(data: bytes) -> tuple[str, str] | None:
+    """Тип и имя файла записи по первым байтам. Чужой файл — None."""
+    for magic, mime, name in VOICE_FORMATS:
+        if data.startswith(magic):
+            return mime, name
+    return VOICE_MP4 if data[4:8] == b"ftyp" else None
+
+
 def _enter(channel: Channel, message: Message, now: datetime) -> datetime:
     """Сообщение встаёт в очередь номера. Номер под блокировкой держит интервал."""
     start = max(now, channel.next_send_at or now)
-    busy = typing_seconds(channel, message.text) + channel.gap_seconds
+    busy = show_seconds(channel, message) + channel.gap_seconds
     channel.next_send_at = start + timedelta(seconds=busy)
     channel.save(update_fields=["next_send_at"])
     jobs.enqueue(
@@ -1104,6 +1133,32 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
     # Журнал хранит вид и размер файла. Имя файла и подпись в журнал не идут.
     record("chat.file_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk, "kind": kind, "size": len(data)})  # fmt: skip
+    return message
+
+
+def send_voice(user, dialog_id: int, *, data: bytes, request=None) -> Message:
+    """Голосовое из системы: запись с микрофона браузера. Шлюз переведёт её в голосовое WhatsApp.
+
+    Голосовое проходит те же правила, что и текст: очередь номера и правила сообщений первым.
+    Своё голосовое система расшифровывает: текст виден в ленте.
+    """
+    if not data:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_VOICE:
+        raise ApiProblem(422, "voice_too_big")
+    found = voice_format(data)
+    if found is None:
+        raise ApiProblem(422, "voice_format")
+    dialog = _open_for_reply(user, dialog_id)
+    stored = _store_file(dialog.channel, data, *found)
+    try:
+        message = _post(user, dialog, "", kind=Message.Kind.VOICE, **stored)
+    except ApiProblem:
+        _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
+        raise
+    record("chat.voice_sent", actor=user, request=request, obj=dialog,
+           data={"message": message.pk, "size": len(data)})  # fmt: skip
+    _ask_transcript(message)
     return message
 
 
@@ -1267,9 +1322,13 @@ def _send_job(payload: dict) -> None:
     )
     if not claimed:
         return  # сотрудник отменил сообщение в эту секунду
-    typing_ms = int(typing_seconds(channel, message.text) * 1000)
+    typing_ms = int(show_seconds(channel, message) * 1000)
     try:
-        if message.media_path:
+        if message.kind == Message.Kind.VOICE:
+            remote_id = gateway.send_voice(
+                channel.code, dialog.chat_id, data, recording_ms=typing_ms
+            )
+        elif message.media_path:
             remote_id = gateway.send_media(
                 channel.code, dialog.chat_id, kind=message.kind, mime=message.media_mime,
                 name=message.media_name, data=data, caption=message.text, typing_ms=typing_ms,
@@ -1298,7 +1357,8 @@ def _send_job(payload: dict) -> None:
         # Событие шлюза об этом сообщении могло прийти раньше ответа шлюза: копию убираем.
         echo = Message.objects.filter(dialog=dialog, remote_id=remote_id).exclude(pk=message.pk)
         status = Message.Status.SENT
-        for copy in echo:
+        copies = list(echo)
+        for copy in copies:
             if copy.status in (Message.Status.DELIVERED, Message.Status.READ):
                 status = copy.status
         echo.delete()
@@ -1307,6 +1367,8 @@ def _send_job(payload: dict) -> None:
         )
         Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
         Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
+    for copy in copies:
+        _drop_file(copy.media_path)  # файл копии из шлюза больше не нужен
 
 
 def media_file(user, message_id: int) -> tuple[Path, Message]:

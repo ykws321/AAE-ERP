@@ -487,6 +487,15 @@ def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[s
     return _message(sent)
 
 
+@router.post("/dialogs/{dialog_id}/send-voice", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def send_voice(request, dialog_id: int, file: File[UploadedFile]):
+    """Голосовое из системы. Сервер читает не больше предела: длинная запись получает отказ."""
+    data = file.read(service.MAX_VOICE + 1)
+    return _message(service.send_voice(request.user, dialog_id, data=data, request=request))
+
+
 @router.post("/messages/{message_id}/cancel", response=DoneOut)
 @require_section("chat")
 @require_action("chat.work")

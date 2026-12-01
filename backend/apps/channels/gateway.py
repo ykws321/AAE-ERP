@@ -30,6 +30,8 @@ HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION
 TIMEOUT = 30
 # Отметка «прочитано» идёт перед отправкой: она не держит сообщение долго.
 READ_TIMEOUT = 10
+# Шлюз переводит голосовое в ogg/opus программой ffmpeg: запрос ждёт столько секунд сверх обычного.
+CONVERT_TIMEOUT = 30
 MAX_MEDIA_BYTES = 25 * 1024 * 1024
 # Состояние соединения в шлюзе -> состояние номера в системе.
 # «refused»: шлюз показал QR-код 30 раз и остановил вход.
@@ -263,6 +265,18 @@ def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data
     }
     body, timeout = _typing(body, typing_ms)
     return _sent_id(_call("POST", _path("/message/sendMedia/{code}", code), body, timeout=timeout))
+
+
+def send_voice(code: str, chat_id: str, data: bytes, *, recording_ms: int = 0) -> str:
+    """Голосовое сообщение. Шлюз переводит запись в ogg/opus и шлёт её как голосовое.
+
+    Пока идёт пауза recording_ms, собеседник видит «записывает аудио…». Перевод звука
+    занимает время: запрос ждёт дольше обычного.
+    """
+    body = {"number": chat_id, "audio": base64.b64encode(data).decode(), "encoding": True}
+    body, timeout = _typing(body, recording_ms)
+    path = _path("/message/sendWhatsAppAudio/{code}", code)
+    return _sent_id(_call("POST", path, body, timeout=timeout + CONVERT_TIMEOUT))
 
 
 def mark_read(code: str, chat_id: str, remote_ids: list[str]) -> None:

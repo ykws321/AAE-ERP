@@ -5,6 +5,7 @@ import {
   Lock,
   LockOpen,
   MessageSquareOff,
+  Mic,
   Paperclip,
   Phone,
   PhoneIncoming,
@@ -12,6 +13,8 @@ import {
   PhoneOff,
   Search,
   Send,
+  Square,
+  Trash,
   X,
 } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
@@ -20,6 +23,15 @@ import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { callText, errorText, lastLine, t } from "../strings";
 import type { AgentPolicy, ChatChannels, ChatDialog, ChatFeed, ChatMessage } from "../types";
+import {
+  canRecord,
+  clockText,
+  fixDuration,
+  MAX_SECONDS,
+  useRecorder,
+  voiceFileName,
+} from "../voice";
+import type { Recorded } from "../voice";
 import { ErrorLine } from "../ui";
 import DraftPanel from "./DraftPanel";
 import Numbers from "./Numbers";
@@ -210,7 +222,10 @@ function Feed(props: {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const [voice, setVoice] = useState<Recorded | null>(null);
   const [error, setError] = useState("");
+  const recorder = useRecorder(setVoice, (problem) => setError(t.chat.mic[problem]));
+  const recording = recorder.seconds !== null;
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLLIElement>(null);
   const last = useRef(0);
@@ -284,12 +299,22 @@ function Feed(props: {
     }
   }
 
+  // Запись ушла или её удалили: память браузера под запись освобождается.
+  function dropVoice() {
+    if (voice) URL.revokeObjectURL(voice.url);
+    setVoice(null);
+  }
+
   function send(event?: FormEvent) {
     event?.preventDefault();
     // Правила не пускают сообщение первым: причина стоит над полем ввода.
-    if ((!text.trim() && !file) || busy || feed?.compose.blocked) return;
+    if ((!text.trim() && !file && !voice) || busy || recording || feed?.compose.blocked) return;
     void act(async () => {
-      if (file) {
+      if (voice) {
+        const record = new File([voice.blob], voiceFileName(voice.type), { type: voice.type });
+        await upload(`${API}/dialogs/${dialogId}/send-voice`, record);
+        dropVoice();
+      } else if (file) {
         await upload(`${API}/dialogs/${dialogId}/send-file`, file, { caption: text });
         setFile(null);
       } else {
@@ -425,6 +450,49 @@ function Feed(props: {
       )}
       {feed && dialog && feed.can_send && (
         <form className="chat-send" onSubmit={send}>
+          {(recording || voice) && (
+            <div className="chat-voice">
+              {recording ? (
+                <>
+                  <span className="rec-dot" aria-hidden="true" />
+                  <span className="num" role="timer">
+                    {t.chat.recording(clockText(recorder.seconds ?? 0), clockText(MAX_SECONDS))}
+                  </span>
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-label={t.chat.stopRecord}
+                    title={t.chat.stopRecord}
+                    onClick={recorder.stop}
+                  >
+                    <Square aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                voice && (
+                  <>
+                    <audio
+                      controls
+                      preload="metadata"
+                      src={voice.url}
+                      aria-label={t.chat.voiceReady}
+                      onLoadedMetadata={(event) => fixDuration(event.currentTarget)}
+                    />
+                    {/* Запись готова: её можно прослушать, удалить или отправить. */}
+                    <button
+                      className="icon-button"
+                      type="button"
+                      aria-label={t.chat.dropRecord}
+                      title={t.chat.dropRecord}
+                      onClick={dropVoice}
+                    >
+                      <Trash aria-hidden="true" />
+                    </button>
+                  </>
+                )
+              )}
+            </div>
+          )}
           {file && (
             <p className="chat-file">
               <Paperclip aria-hidden="true" />
@@ -456,23 +524,49 @@ function Feed(props: {
             type="button"
             aria-label={t.chat.attach}
             title={t.chat.attach}
+            disabled={recording || Boolean(voice)}
             onClick={() => picker.current?.click()}
           >
             <Paperclip aria-hidden="true" />
           </button>
-          <textarea
-            rows={2}
-            value={text}
-            maxLength={4000}
-            aria-label={file ? t.chat.caption : t.chat.message}
-            placeholder={file ? t.chat.caption : t.chat.message}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={onKey}
-          />
+          {/* Микрофон браузер даёт только по HTTPS: по адресу http кнопки нет. */}
+          {canRecord() && (
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.record}
+              title={t.chat.record}
+              disabled={
+                busy || recording || Boolean(voice) || Boolean(file) || Boolean(text.trim())
+              }
+              onClick={() => {
+                setError("");
+                void recorder.start();
+              }}
+            >
+              <Mic aria-hidden="true" />
+            </button>
+          )}
+          {!recording && !voice && (
+            <textarea
+              rows={2}
+              value={text}
+              maxLength={4000}
+              aria-label={file ? t.chat.caption : t.chat.message}
+              placeholder={file ? t.chat.caption : t.chat.message}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={onKey}
+            />
+          )}
           <button
             className="primary compact"
             type="submit"
-            disabled={busy || (!text.trim() && !file) || Boolean(feed.compose.blocked)}
+            disabled={
+              busy ||
+              recording ||
+              (!text.trim() && !file && !voice) ||
+              Boolean(feed.compose.blocked)
+            }
           >
             <Send aria-hidden="true" />
             {feed.compose.opener ? t.chat.sendFirst : t.chat.send}

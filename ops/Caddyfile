@@ -30,7 +30,10 @@
 		header @fresh Cache-Control "no-cache"
 
 		# Политика содержимого: окно CRM запускает только свои скрипты, стили и шрифты.
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# media-src blob: — сотрудник слушает своё голосовое до отправки: запись лежит в памяти браузера.
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# Микрофон нужен только для голосового из «Сообщений». Камера и место — никому.
+		header Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=()"
 
 		try_files {path} /index.html
 		file_server
