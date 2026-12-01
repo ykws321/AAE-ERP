@@ -67,6 +67,11 @@ MEDIA = {
 
 # Ответы шлюза, после которых сообщение точно не ушло: ошибка в запросе, ключе или номере.
 REFUSED = (400, 401, 403, 404, 422)
+# Причина разрыва, после которой шлюз не подключает номер сам: устройство отключили
+# от номера (401) или WhatsApp закрыл доступ (402, 403, 406). Это сигналы риска.
+CLOSED = {401: "device_removed", 402: "blocked", 403: "blocked", 406: "blocked"}
+# Ошибка 463: WhatsApp запретил номеру начинать новые чаты. Число стоит отдельно от цифр.
+REACHOUT = re.compile(rb"(?<!\d)463(?!\d)")
 
 
 class GatewayError(Exception):
@@ -76,10 +81,19 @@ class GatewayError(Exception):
     дал бы клиенту 2 одинаковых сообщения.
     """
 
-    def __init__(self, text: str, status: int = 0, *, unsure: bool = False):
+    def __init__(self, text: str, status: int = 0, *, unsure: bool = False, reachout=False):
         super().__init__(text)
         self.status = status
         self.unsure = unsure
+        # Шлюз назвал ошибку 463: номер не может писать первым.
+        self.reachout = reachout
+
+
+def _error_text(problem: urllib.error.HTTPError) -> bytes:
+    try:
+        return problem.read(4096) or b""
+    except (AttributeError, OSError, ValueError):
+        return b""  # ответ без тела
 
 
 def _call(
@@ -101,9 +115,11 @@ def _call(
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as problem:
-        unsure = problem.code not in REFUSED
+        # Текст ошибки система не хранит и не пишет в журнал: в нём бывает номер клиента.
+        reachout = bool(REACHOUT.search(_error_text(problem)))
+        unsure = problem.code not in REFUSED and not reachout
         raise GatewayError(
-            f"gateway answered {problem.code}", problem.code, unsure=unsure
+            f"gateway answered {problem.code}", problem.code, unsure=unsure, reachout=reachout
         ) from None
     except urllib.error.URLError as problem:
         # Шлюз не принял соединение или его имя не найдено: запрос до него не дошёл.
@@ -354,7 +370,16 @@ def parse(body: dict) -> tuple[str, list[dict]]:
             state_name = STATES.get(str(row.get("state")))
             if state_name:
                 phone = _phone(str(row.get("wuid") or ""))
-                events.append({"type": "state", "state": state_name, "phone": phone})
+                reason = row.get("statusReason")
+                events.append(
+                    {
+                        "type": "state",
+                        "state": state_name,
+                        "phone": phone,
+                        # Шлюз сообщает «close», когда сам номер не переподключает.
+                        "closed": CLOSED.get(reason, "") if row.get("state") == "close" else "",
+                    }
+                )
         elif kind == "messages.update":
             status = ACKS.get(str(row.get("status")))
             remote_id = str(row.get("keyId") or (row.get("key") or {}).get("id") or "")

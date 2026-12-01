@@ -209,6 +209,15 @@ export type ChatChannel = {
   send_days: string;
   openers_today: number;
   warm_until: string | null;
+  // Пауза по сигналу риска и доля ответов на сообщения первым за 7 дней, проценты.
+  paused: boolean;
+  pause_reason: string;
+  reply_share: number | null;
+};
+
+// Номер на паузе: строка для экрана «Мой день».
+export type ChatAlerts = {
+  items: { channel_id: number; title: string; reason: string; paused_at: string }[];
 };
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };

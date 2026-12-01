@@ -61,6 +61,7 @@ class FakeGateway:
         self.sent = []
         self.typing = []  # «печатает…» перед каждым сообщением, миллисекунды
         self.read = []  # отметки «прочитано»: номер, собеседник, номера сообщений
+        self.starts = 0  # сколько раз система запускала сессию номера
         self.calls = []  # порядок запросов к шлюзу: «read» и «send»
         self.downloads = []
         self.fail = set()
@@ -75,11 +76,14 @@ class FakeGateway:
         """Отказы отправки: шлюз отклонил запрос, шлюз не работает, шлюз не ответил."""
         self._check("send", 400)
         self._check("send_down")
+        if "send_463" in self.fail:  # WhatsApp запретил номеру новые чаты
+            raise gateway.GatewayError("gateway answered 500", 500, reachout=True)
         if "send_unsure" in self.fail:
             raise gateway.GatewayError("timeout", unsure=True)
 
     def start(self, code):
         self._check("start")
+        self.starts += 1
         return self.state_now
 
     def state(self, code):
@@ -1789,6 +1793,37 @@ def test_gateway_says_if_a_message_could_go(monkeypatch, settings):
     )  # fmt: skip
     assert http.timeout == gateway.READ_TIMEOUT == 10
 
+    # Ошибка 463: WhatsApp запретил номеру новые чаты. Сообщение не ушло.
+    reachout = (
+        (500, {"status": 500, "response": {"message": "Error in ack: 463"}}, True),
+        (400, {"status": 400, "response": {"message": ["463"]}}, True),
+        # Число 463 внутри номера клиента ошибкой не считается.
+        (500, {"status": 500, "response": {"message": [{"number": "77014632233"}]}}, False),
+        (500, {"status": 500, "error": "Internal Server Error"}, False),
+    )
+    for status, body, found in reachout:
+        http.answers[path] = (status, body)
+        with pytest.raises(gateway.GatewayError) as problem:
+            gateway.send_text("wa1", JID, "Привет")
+        assert (problem.value.reachout, problem.value.unsure) == (
+            found,
+            status == 500 and not found,
+        )
+
+    # Шлюз закрыл номер и сам его не подключает: причина идёт в событие.
+    def closed(data):
+        code, events = gateway.parse(
+            {"event": "connection.update", "instance": "wa1", "data": data}
+        )
+        return [(row["state"], row["closed"]) for row in events]
+
+    assert closed({"state": "close", "statusReason": 401}) == [("stopped", "device_removed")]
+    for reason in (402, 403, 406):
+        assert closed({"state": "close", "statusReason": reason}) == [("stopped", "blocked")]
+    assert closed({"state": "close", "statusReason": 428}) == [("stopped", "")]
+    assert closed({"state": "close"}) == [("stopped", "")]
+    assert closed({"state": "open", "statusReason": 401}) == [("working", "")]
+
 
 def URLError():
     return urllib.error.URLError("no route")
@@ -2489,3 +2524,239 @@ def test_system_marks_the_dialog_read_before_it_answers(client, staff, gw, monke
     assert jobs.work_once(later()) is True
     assert len(gw.read) == 2 and gw.calls[-2:] == ["send", "send"]
     assert Message.objects.get(remote_id="PH-1").status == "sent"
+
+
+# --- Сигнал риска: пауза номера ---------------------------------------------------
+
+
+def test_risk_signal_pauses_the_number(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    a, b, c = (old_dialog(client, clock, channel, number) for number in (1, 2, 3))
+    hook(client, upsert(channel.code, "IN-9", stamp=int(clock.now.timestamp())))
+    waiting = Dialog.objects.get(chat_id=JID)  # этот клиент ждёт ответа
+
+    def number():
+        row = client.get(f"{CHAT}/channels").json()["items"][0]
+        return row["paused"], row["pause_reason"]
+
+    def set_pause(paused, reason=""):
+        body = {"paused": paused, "reason": reason} if reason else {"paused": paused}
+        return post_json(client, f"{CHAT}/channels/{channel.pk}/pause", body)
+
+    # WhatsApp ответил ошибкой 463: сообщение не ушло, номер встал на паузу.
+    first = write(client, a, TEXT_A).json()["id"]
+    held = write(client, b, TEXT_B).json()["id"]  # ждёт паузу 2 минуты
+    gw.fail = {"send_463"}
+    assert jobs.work_once() is True
+    row = Message.objects.get(pk=first)
+    assert (row.status, row.fail_code) == ("failed", "reachout_limit")
+    channel.refresh_from_db()
+    assert (channel.paused_at, channel.pause_reason, channel.paused_by) == (
+        clock.now, "reachout_limit", None,
+    )  # fmt: skip
+    log = AuditLog.objects.get(action="chat.channel_paused")
+    assert (log.data, log.actor) == ({"reason": "reachout_limit"}, None)
+    assert number() == (True, "reachout_limit") and gw.starts == 0  # сессию система не трогает
+    # Номер на паузе не пишет первым. Новая ошибка 463 второй записи в журнал не даёт.
+    assert compose(client, c)["blocked"] == "number_paused"
+    refused(client, c, "number_paused", TEXT_C)
+    reply = write(client, waiting, "Здравствуйте")
+    assert reply.status_code == 200
+    clock.step(seconds=60)
+    assert jobs.work_once() is True
+    assert Message.objects.get(pk=reply.json()["id"]).fail_code == "reachout_limit"
+    assert AuditLog.objects.filter(action="chat.channel_paused").count() == 1
+    # Ответ клиенту идёт и на паузе.
+    gw.fail = set()
+    retried = post_json(client, f"{CHAT}/messages/{reply.json()['id']}/retry")
+    assert retried.status_code == 200
+    clock.step(seconds=30)
+    assert jobs.work_once() is True and gw.sent[-1][2] == "Здравствуйте"
+    # Сообщение первым ждало своё время, когда номер встал на паузу: оно не уходит.
+    clock.step(minutes=2)
+    assert jobs.work_once() is True and jobs.work_once() is True
+    row = Message.objects.get(pk=held)
+    assert (row.status, row.fail_code) == ("failed", "number_paused") and len(gw.sent) == 1
+
+    # Руководитель и владелец платформы видят строку о паузе. Менеджер — нет.
+    assert client.get(f"{CHAT}/alerts").status_code == 403
+    login(client, staff["head"])
+    assert client.get(f"{CHAT}/alerts").json() == {
+        "items": [
+            {
+                "channel_id": channel.pk,
+                "title": channel.title,
+                "reason": "reachout_limit",
+                "paused_at": client.get(f"{CHAT}/alerts").json()["items"][0]["paused_at"],
+            }
+        ]
+    }
+    # Паузу снимает владелец платформы.
+    answer = set_pause(False)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+    assert number() == (True, "reachout_limit")
+    login(client, staff["boss"])
+    clock.step(minutes=5)
+    lifted = set_pause(False).json()
+    assert (lifted["paused"], lifted["pause_reason"]) == (False, "")
+    channel.refresh_from_db()
+    assert (channel.paused_at, channel.paused_by, channel.resumed_at) == (None, None, clock.now)
+    log = AuditLog.objects.get(action="chat.channel_resumed")
+    assert (log.data, log.actor) == ({"reason": "reachout_limit"}, staff["boss"])
+    assert set_pause(False).status_code == 200  # паузы нет: записи в журнале нет
+    assert AuditLog.objects.filter(action="chat.channel_resumed").count() == 1
+    assert client.get(f"{CHAT}/alerts").json() == {"items": []}
+    login(client, staff["m1"])
+    assert compose(client, c)["blocked"] == ""
+
+    # Жалоба клиента: паузу ставит руководитель. Причину системы человек не ставит.
+    assert set_pause(True, "complaint").status_code == 403  # менеджер номера не ведёт
+    login(client, staff["head"])
+    for reason in ("", "low_replies", "reachout_limit", "что-то"):
+        answer = set_pause(True, reason)
+        assert (answer.status_code, answer.json()) == (422, {"error": "bad_pause"}), reason
+    assert number() == (False, "")
+    paused = set_pause(True, "complaint").json()
+    assert (paused["paused"], paused["pause_reason"]) == (True, "complaint")
+    channel.refresh_from_db()
+    assert channel.paused_by == staff["head"]
+    log = AuditLog.objects.filter(action="chat.channel_paused").order_by("-id").first()
+    assert (log.data, log.actor) == ({"reason": "complaint"}, staff["head"])
+    # Номер уже на паузе: вторая пауза причину не меняет.
+    assert set_pause(True, "manual").json()["pause_reason"] == "complaint"
+    assert AuditLog.objects.filter(action="chat.channel_paused").count() == 2
+    # После снятия паузы номер не помнит, кто её ставил.
+    login(client, staff["boss"])
+    assert set_pause(False).json()["paused"] is False
+    channel.refresh_from_db()
+    assert (channel.paused_at, channel.pause_reason, channel.paused_by) == (None, "", None)
+
+
+def test_gateway_close_event_pauses_a_working_number(client, staff, gw, clock):
+    channel = make_channel(staff, owner="m1")
+    Channel.objects.filter(pk=channel.pk).update(mode="send", state="qr")
+
+    def event(state, reason=None):
+        data = {"state": state} if reason is None else {"state": state, "statusReason": reason}
+        hook(client, {"event": "connection.update", "instance": channel.code, "data": data})
+        channel.refresh_from_db()
+        return channel.state, channel.pause_reason or ("без причины" if channel.paused_at else "")
+
+    # Номер не был подключён: отказ входа по QR-коду сигналом не считается.
+    assert event("close", 401) == ("stopped", "")
+    assert event("open") == ("working", "")
+    # Шлюз переподключает номер сам (потеря связи): сигнала нет.
+    assert event("close", 428) == ("stopped", "")
+    assert event("open") == ("working", "")
+    # Устройство отключили от номера в WhatsApp: пауза. Сессию система не запускает.
+    assert event("close", 401) == ("stopped", "device_removed")
+    log = AuditLog.objects.get(action="chat.channel_paused")
+    assert (log.data, log.actor) == ({"reason": "device_removed"}, None) and gw.starts == 0
+    # Руководитель подключил номер снова: пауза остаётся до решения владельца платформы.
+    assert event("open") == ("working", "device_removed")
+    Channel.objects.update(paused_at=None, pause_reason="")
+    # WhatsApp закрыл доступ номеру.
+    assert event("close", 403) == ("stopped", "blocked")
+    Channel.objects.update(paused_at=None, pause_reason="", state="working")
+
+    # Руководитель отключил номер из системы: событие шлюза о выходе — не сигнал риска.
+    real = gw.logout
+
+    def logout_with_event(code):
+        real(code)
+        hook(client, {"event": "connection.update", "instance": code,
+                      "data": {"state": "close", "statusReason": 401}})  # fmt: skip
+
+    gw_logout = "apps.channels.gateway.logout"
+    import unittest.mock
+
+    login(client, staff["head"])
+    with unittest.mock.patch(gw_logout, logout_with_event):
+        assert post_json(client, f"{CHAT}/channels/{channel.pk}/logout").status_code == 200
+    channel.refresh_from_db()
+    assert (channel.state, channel.paused_at) == ("stopped", None)
+    # Шлюз не ответил на выход: номер остаётся в прежнем состоянии.
+    Channel.objects.update(state="working")
+    gw.fail = {"logout"}
+    assert post_json(client, f"{CHAT}/channels/{channel.pk}/logout").status_code == 502
+    channel.refresh_from_db()
+    assert channel.state == "working"
+
+
+def test_low_reply_share_pauses_the_number(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    other = make_channel(staff, owner="m1", title="Второй номер")
+    Channel.objects.filter(pk=other.pk).update(mode="send", state="working")
+    count = [0]
+
+    def opener(number_channel, sent_at, *, answered=False, status="sent"):
+        """Сообщение первым в своём диалоге. answered: клиент ответил через час."""
+        count[0] += 1
+        dialog = old_dialog(client, clock, number_channel, count[0])
+        Message.objects.create(
+            dialog=dialog, remote_id=f"OP-{count[0]}", direction="out", origin="phone",
+            status=status, sent_at=sent_at, opener=True, due_at=sent_at,
+        )  # fmt: skip
+        if answered:
+            stamp = int((sent_at + timedelta(hours=1)).timestamp())
+            hook(client, upsert(number_channel.code, f"AN-{count[0]}", dialog.chat_id, stamp=stamp))
+
+    def check():
+        jobs.HANDLERS["channels.reply_share"].run({})
+        return {row.pk: row.pause_reason for row in Channel.objects.all()}
+
+    def share(number_channel=channel):
+        rows = client.get(f"{CHAT}/channels").json()["items"]
+        return next(row["reply_share"] for row in rows if row["id"] == number_channel.pk)
+
+    ago = clock.now - timedelta(days=2)
+    # 9 сообщений без ответа: данных мало, паузы нет.
+    for _ in range(9):
+        opener(channel, ago)
+    assert check() == {channel.pk: "", other.pk: ""} and share() is None
+    # 10 сообщений, 3 ответа: доля 30%. Пауза идёт ниже 30%.
+    for _ in range(3):
+        opener(channel, ago, answered=True)
+    Message.objects.filter(remote_id__in=("OP-1", "OP-2")).delete()
+    assert check() == {channel.pk: "", other.pk: ""} and share() == 30
+    # Вне счёта: ошибка отправки, сообщение в очереди, сообщение старше 7 дней и младше 24 часов.
+    opener(channel, ago, status="failed")
+    opener(channel, ago, status="queued")
+    opener(channel, clock.now - timedelta(days=7, minutes=1))
+    opener(channel, clock.now - timedelta(hours=23, minutes=59))
+    opener(other, ago)  # сообщение другого номера
+    # Ответ сотрудника клиенту — не сообщение первым и не ответ клиента.
+    silent = Message.objects.get(remote_id="OP-3").dialog
+    for remote_id, is_opener in (("RE-1", False), ("RE-2", False)):
+        Message.objects.create(
+            dialog=silent, remote_id=remote_id, direction="out", origin="system", status="sent",
+            sent_at=ago + timedelta(hours=1), opener=is_opener, due_at=ago + timedelta(hours=1),
+        )  # fmt: skip
+    assert check() == {channel.pk: "", other.pk: ""} and share() == 30
+    # Клиент ещё не успел ответить за 24 часа. Через минуту сообщение входит в счёт: 3 из 11.
+    clock.step(minutes=1)
+    login(client, staff["m1"])
+    assert share() == 27
+    assert check() == {channel.pk: "low_replies", other.pk: ""}
+    channel.refresh_from_db()
+    assert (channel.paused_at, channel.paused_by) == (clock.now, None)
+    log = AuditLog.objects.get(action="chat.channel_paused")
+    assert (log.data, log.actor) == ({"reason": "low_replies"}, None)
+    assert check()[channel.pk] == "low_replies"  # повтор проверки: записи в журнале нет
+    assert AuditLog.objects.filter(action="chat.channel_paused").count() == 1
+
+    # Владелец платформы снял паузу: счёт идёт заново, старые сообщения номер не останавливают.
+    login(client, staff["boss"])
+    clock.step(hours=1)
+    assert (
+        post_json(client, f"{CHAT}/channels/{channel.pk}/pause", {"paused": False}).status_code
+        == 200
+    )
+    assert check() == {channel.pk: "", other.pk: ""} and share() is None
+    # Номер в режиме «только чтение» система на паузу не ставит.
+    Channel.objects.filter(pk=other.pk).update(mode="mirror")
+    for _ in range(9):  # с прошлым сообщением — ровно 10: этого хватает для вывода
+        opener(other, ago)
+    assert check() == {channel.pk: "", other.pk: ""} and share(other) == 0
+    Channel.objects.filter(pk=other.pk).update(mode="send")
+    assert check() == {channel.pk: "", other.pk: "low_replies"}
