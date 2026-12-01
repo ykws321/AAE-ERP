@@ -213,6 +213,9 @@ export type ChatChannel = {
   paused: boolean;
   pause_reason: string;
   reply_share: number | null;
+  history_progress: number | null;
+  history_count: number;
+  history_done_at: string | null;
 };
 
 // Номер на паузе: строка для экрана «Мой день».

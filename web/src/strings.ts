@@ -959,6 +959,11 @@ export const t = {
     pauseReason: "Причина",
     pauseLiftAsk: "Номер снова сможет писать первым. Снять паузу?",
     replyShare: (percent: number) => `Доля ответов за 7 дней: ${percent}% (цель 50%)`,
+    historyLoading: (percent: number, count: string) =>
+      `Загрузка истории чатов: ${percent}%, сообщений ${count}`,
+    historyDone: (count: string, when: string) =>
+      `История чатов загружена ${when}: сообщений ${count}`,
+    historyLabel: "Загрузка истории чатов",
     openersToday: (count: number, limit: number) =>
       `Написали первыми сегодня: ${count} из ${limit}`,
     warmUntil: (moment: string) => `Прогрев до ${moment}: номер только отвечает`,
@@ -1013,7 +1018,8 @@ export const t = {
     ],
     qrAlt: "QR-код для входа номера",
     qrWait: "QR-код готовится…",
-    qrDone: "Номер подключён.",
+    qrDone:
+      "Номер подключён. WhatsApp передаёт историю чатов: она появится в «Диалогах» за несколько минут.",
     done: "Готово",
     gateway: "Шлюз WhatsApp: Evolution API.",
   },

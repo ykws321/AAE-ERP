@@ -26,7 +26,18 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 
-HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE", "CALL"]
+# MESSAGES_SET: история чатов, которую WhatsApp отдаёт номеру при входе по QR-коду (D-061).
+HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE", "CALL",
+               "MESSAGES_SET"]  # fmt: skip
+# Настройки номера в шлюзе. syncFullHistory: при входе WhatsApp отдаёт всю историю чатов.
+SETTINGS = {
+    "groupsIgnore": True,
+    "rejectCall": False,
+    "alwaysOnline": False,
+    "readMessages": False,
+    "readStatus": False,
+    "syncFullHistory": True,
+}
 TIMEOUT = 30
 # Отметка «прочитано» идёт перед отправкой: она не держит сообщение долго.
 READ_TIMEOUT = 10
@@ -177,21 +188,13 @@ def start(code: str) -> str:
         _call(
             "POST",
             "/instance/create",
-            {
-                "instanceName": code,
-                "integration": "WHATSAPP-BAILEYS",
-                "qrcode": False,
-                "groupsIgnore": True,
-                "rejectCall": False,
-                "alwaysOnline": False,
-                "readMessages": False,
-                "readStatus": False,
-                "syncFullHistory": False,
-            },
+            {"instanceName": code, "integration": "WHATSAPP-BAILEYS", "qrcode": False, **SETTINGS},
         )
     except GatewayError as problem:
         if problem.status not in (403, 409):  # номер с этим кодом уже есть в шлюзе
             raise
+        # Номер создан раньше: настройки задаются заново, история придёт при следующем входе.
+        _call("POST", _path("/settings/set/{code}", code), SETTINGS)
     set_hook(code)
     # Этот запрос начинает вход номера. Шлюз отвечает на него QR-кодом или состоянием.
     _call("GET", _path("/instance/connect/{code}", code))
@@ -450,8 +453,17 @@ def parse(body: dict) -> tuple[str, list[dict]]:
             event = _message(row)
             if event:
                 events.append(event)
+        elif kind == "messages.set":
+            # История чатов: сообщения прошлых дней. Агент на них не отвечает.
+            event = _message(row)
+            if event:
+                events.append({**event, "history": True})
         elif kind == "call":
             event = _call_event(row)
             if event:
                 events.append(event)
+    if kind == "messages.set":
+        # Шлюз шлёт историю частями. Ход загрузки — в процентах, последняя часть — isLatest.
+        events.append({"type": "history", "progress": min(_size(body.get("progress")), 100),
+                       "latest": body.get("isLatest") is True})  # fmt: skip
     return code, events

@@ -82,6 +82,10 @@ class Channel(models.Model):
     hours_to = models.TimeField("часы отправки: до", default=time(18, 0))
     # Дни отправки: цифры дней недели, 1 — понедельник.
     send_days = models.CharField("дни отправки", max_length=7, default="12345")
+    # История чатов при входе по QR-коду: ход в процентах, число новых сообщений, конец загрузки.
+    history_progress = models.PositiveSmallIntegerField(null=True, blank=True)
+    history_count = models.PositiveIntegerField(default=0)
+    history_done_at = models.DateTimeField(null=True, blank=True)
     # Первое подключение номера к шлюзу. От него идёт прогрев: 10 дней только ответы.
     linked_at = models.DateTimeField(null=True, blank=True)
     # Пауза номера по сигналу риска. Ставит система или руководитель, снимает владелец платформы.
@@ -226,6 +230,8 @@ class Message(models.Model):
     fail_code = models.CharField(max_length=40, blank=True)
     # Компания написала первой: сообщение входит в дневной лимит номера.
     opener = models.BooleanField("сообщение первым", default=False)
+    # Сообщение из истории чатов: пришло при входе номера, а не в момент отправки.
+    history = models.BooleanField(default=False)
     # Сообщение из системы уйдёт не раньше этого времени.
     due_at = models.DateTimeField(null=True, blank=True)
     author = models.ForeignKey(
