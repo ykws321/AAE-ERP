@@ -186,7 +186,10 @@ jobs:
           done
       - name: У шлюза нет открытого порта, у его базы нет выхода в интернет
         run: |
-          if docker compose port gateway 8080; then echo "Порт шлюза открыт"; exit 1; fi
+          # Порт без публикации: команда пишет пустую строку или «:0».
+          published=$(docker compose port gateway 8080 2>/dev/null || true)
+          echo "порт шлюза на узле: '${published}'"
+          case "$published" in ""|":0") ;; *) echo "Порт шлюза открыт"; exit 1;; esac
           if curl --silent --max-time 3 http://localhost:8080/; then echo "Шлюз виден с узла"; exit 1; fi
           if docker compose exec -T gateway-db bash -c 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/443"'; then
             echo "База шлюза вышла в интернет"; exit 1
