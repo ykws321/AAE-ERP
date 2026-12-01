@@ -181,6 +181,25 @@ MUTATIONS = [
     ("apps/accounts/service.py", '        if row["action"] == "auth.login" and row["actor_email"] == email:', '        if False:'),
     ("apps/accounts/service.py", '        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == email:', '        elif False:'),
     ("apps/accounts/service.py", '                and row["created_at"] > state["reset"] for row in rows)', '                for row in rows) and False'),
+    # T12 второй фактор.
+    ("apps/accounts/permissions.py", "            if totp_setup_needed(request.user):", "            if False:"),
+    ("apps/accounts/permissions.py", "    return totp_required(user) and user.totp_on is None", "    return totp_required(user)"),
+    ("apps/accounts/totp.py", "        if step > last_step and", "        if step >= last_step and"),
+    ("apps/accounts/totp.py", "range(now - DRIFT, now + DRIFT + 1)", "range(now - DRIFT, now + DRIFT)"),
+    ("apps/accounts/totp.py", 'number_text("".join(code.split()), DIGITS)', '"".join(code.split())'),
+    ("apps/accounts/totp.py", "    if code is None:\n        return None\n", ""),
+    ("config/text.py", "        if value is not None:\n", "        if sign.isdigit():\n"),
+    ("config/text.py", "    if not clean or len(clean) > longest:", "    if not clean:"),
+    ("config/text.py", "    return digits if len(digits) == len(clean) else None", "    return digits or None"),
+    ("apps/accounts/views.py", "    if user.totp_on is not None:", "    if False:"),
+    ("apps/accounts/views.py", "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES)", "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES * 100)"),
+    ("apps/accounts/views.py", '        if pending["tries"] >= CODE_TRIES:', '        if pending["tries"] > CODE_TRIES:'),
+    ("apps/accounts/views.py", "    if user is None or expired:", "    if expired:"),
+    ("apps/accounts/service.py", '        fresh.save(update_fields=["totp_step"])', "        pass"),
+    ("apps/accounts/service.py", "        token = fresh.totp_pending if pending else fresh.totp_token", "        token = fresh.totp_token"),
+    ("apps/accounts/service.py", '    if totp_required(user):\n        raise ApiProblem(409, "totp_required")', "    if False:\n        pass"),
+    ("apps/accounts/service.py", '    if not user.check_password(password or ""):\n        raise ApiProblem(403, "wrong_password")\n    drop_totp(user)', "    drop_totp(user)"),
+    ("config/settings.py", '"SECOND_FACTOR_ROLES", "director,platform_owner"', '"SECOND_FACTOR_ROLES", "platform_owner"'),
 ]
 
 

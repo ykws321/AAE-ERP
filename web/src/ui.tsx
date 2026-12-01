@@ -66,6 +66,18 @@ export function Empty({
   );
 }
 
+// Итог действия в форме: успех (зелёная строка) или ошибка.
+export type Note = { ok: boolean; text: string } | null;
+
+export function NoteLine({ note }: { note: Note }) {
+  if (!note) return null;
+  return (
+    <p className={note.ok ? "ok-line" : "error"} role={note.ok ? "status" : "alert"}>
+      {note.text}
+    </p>
+  );
+}
+
 export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
     <p className="error" role="alert">

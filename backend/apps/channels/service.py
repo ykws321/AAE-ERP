@@ -24,6 +24,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
+from config.text import ascii_digits
 
 from . import gateway, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
@@ -814,7 +815,7 @@ def dialogs(user, *, channel_id: int | None = None, query: str = "", offset: int
         rows = rows.filter(channel_id=channel_id)
     text = " ".join(query.split())
     if text:
-        digits = "".join(ch for ch in text if ch.isdigit())
+        digits = ascii_digits(text)
         found = Q(title__icontains=text) | Q(client__name__icontains=text)
         if len(digits) >= 3:
             found |= Q(phone__contains=digits)

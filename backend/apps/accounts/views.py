@@ -1,7 +1,7 @@
 """Вход и выход. Сессия хранится в cookie. Каждый POST требует токен CSRF."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
@@ -78,8 +78,54 @@ def login_view(request):
         audit.record("auth.login_denied", actor=user, request=request, data={"reason": "agent"})
         return JsonResponse({"error": "role_cannot_login"}, status=403)
 
+    if user.totp_on is not None:
+        # Пароль верен. Вход — после кода приложения (второй фактор, T12).
+        request.session.cycle_key()
+        request.session[PENDING] = {"user": user.pk, "at": timezone.now().isoformat(), "tries": 0}
+        return JsonResponse({"second_factor": True})
+
     login(request, user)
     audit.record("auth.login", actor=user, request=request)
+    return JsonResponse(me_payload(user))
+
+
+PENDING = "second_factor"
+CODE_TRIES = 5
+
+
+@require_POST
+@csrf_protect
+def login_code_view(request):
+    """Второй шаг входа: код приложения. 5 неверных кодов — вход начинается с пароля."""
+    try:
+        payload = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    pending = request.session.get(PENDING)
+    if not pending:
+        return JsonResponse({"error": "code_expired"}, status=401)
+    started = datetime.fromisoformat(pending["at"])
+    user = service.active_user(pending["user"])
+    expired = timezone.now() - started > timedelta(minutes=settings.SECOND_FACTOR_MINUTES)
+    if user is None or expired:
+        request.session.pop(PENDING, None)
+        return JsonResponse({"error": "code_expired"}, status=401)
+    if not service.check_code(user, code):
+        # Неверный код считается неверной попыткой входа: лимиты адреса и почты действуют.
+        audit.record("auth.login_failed", request=request,
+                     data={"email": user.email, "reason": "code"})  # fmt: skip
+        pending["tries"] += 1
+        if pending["tries"] >= CODE_TRIES:
+            request.session.pop(PENDING, None)
+            return JsonResponse({"error": "code_expired"}, status=401)
+        request.session[PENDING] = pending
+        return JsonResponse({"error": "bad_code"}, status=401)
+    request.session.pop(PENDING, None)
+    login(request, user)
+    audit.record("auth.login", actor=user, request=request, data={"factor": "code"})
     return JsonResponse(me_payload(user))
 
 

@@ -5,7 +5,8 @@ import { getJson, postJson } from "../api";
 import { formatDate } from "../format";
 import { problemText, useList } from "../hooks";
 import { t } from "../strings";
-import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
+import { ErrorLine, Modal, NoteLine, PasswordField, TextField } from "../ui";
+import type { Note } from "../ui";
 
 type Person = {
   id: number;
@@ -15,6 +16,7 @@ type Person = {
   role: string;
   is_active: boolean;
   last_login: string | null;
+  totp_on: string | null;
 };
 type People = { total: number; roles: string[]; me: number; items: Person[] };
 
@@ -206,6 +208,8 @@ function EditPerson(props: {
   const [lastName, setLastName] = useState(person.last_name);
   const [role, setRole] = useState(person.role);
   const [active, setActive] = useState(person.is_active);
+  const [codeOn, setCodeOn] = useState(person.totp_on);
+  const [codeNote, setCodeNote] = useState<Note>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -225,6 +229,23 @@ function EditPerson(props: {
       else setNote(done);
     } catch (problem) {
       setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Сброс кода: ответ пишется в блоке второго фактора, не в блоке пароля.
+  async function resetCode() {
+    if (!window.confirm(t.access.codeResetAsk)) return;
+    setBusy(true);
+    setCodeNote(null);
+    try {
+      await postJson(`/api/v1/users/${person.id}/second-factor`);
+      setCodeOn(null);
+      setChanged(true);
+      setCodeNote({ ok: true, text: t.access.codeResetDone });
+    } catch (problem) {
+      setCodeNote({ ok: false, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -305,6 +326,27 @@ function EditPerson(props: {
             </button>
           </div>
         </form>
+      )}
+      {!props.mine && !locked && (
+        <section className="form">
+          <h3>{t.secondFactor.title}</h3>
+          <p className="form-hint">
+            {codeOn ? t.access.codeOn(formatDate(codeOn)) : t.access.codeOff}
+          </p>
+          {codeOn && (
+            <div className="actions">
+              <button
+                className="ghost danger"
+                type="button"
+                disabled={busy}
+                onClick={() => void resetCode()}
+              >
+                {t.access.codeReset}
+              </button>
+            </div>
+          )}
+          <NoteLine note={codeNote} />
+        </section>
       )}
     </Modal>
   );

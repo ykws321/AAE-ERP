@@ -4380,3 +4380,42 @@ p.stock-note {
   padding: 6px 0;
   text-align: left;
 }
+
+/* Второй фактор (T12): QR-код на белом поле — камера телефона читает его и в тёмной теме. */
+.code-setup {
+  display: grid;
+  gap: 12px;
+}
+.code-qr {
+  width: 240px;
+  height: 240px;
+  padding: 8px;
+  background: var(--qr-bg);
+  border-radius: var(--r-m);
+}
+.code-secret {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+.code-input {
+  max-width: 200px;
+  font-size: var(--t-xl);
+  letter-spacing: 0.2em;
+}
+/* Экран настройки кода стоит на месте формы входа: те же поля, форма внутри без своей рамки. */
+.login .code-gate {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  max-width: 520px;
+  padding: 32px 28px 28px;
+}
+.login .code-gate form {
+  max-width: none;
+  padding: 0;
+  animation: none;
+}
+.login .code-gate > .link {
+  justify-self: center;
+}

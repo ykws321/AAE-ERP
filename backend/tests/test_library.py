@@ -204,6 +204,7 @@ def test_agent_picks_only_offered_files(world, clock):
                       {"id": price.pk, "title": "Прайс декабрь"}]  # fmt: skip
     assert runner.chosen_files("просто текст", offered) == []
     assert runner.chosen_files(files_answer("x", "12"), offered) == []
+    assert runner.chosen_files(files_answer("x", ["²", "9" * 30]), offered) == []  # не падает
     many = [service.upload(name=f"Фото {n}.png", data=PNG + bytes([n]), kind="photo",
                            actor=boss) for n in range(4)]  # fmt: skip
     offered = runner.offer_files("фото")

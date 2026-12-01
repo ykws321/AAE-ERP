@@ -58,6 +58,11 @@ class User(AbstractUser):
     username = None
     email = models.EmailField("почта", unique=True)
     role = models.CharField("роль", max_length=32, choices=Role.choices, default=Role.MANAGER)
+    # Второй фактор (T12): ключ приложения кодов в зашифрованном виде (vault.seal).
+    totp_token = models.TextField(blank=True)
+    totp_pending = models.TextField(blank=True)  # ключ настройки до первого верного кода
+    totp_on = models.DateTimeField(null=True, blank=True)
+    totp_step = models.BigIntegerField(default=0)  # шаг последнего кода: код не идёт 2 раза
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

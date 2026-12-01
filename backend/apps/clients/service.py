@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.audit.service import record
 from config.errors import ApiProblem
+from config.text import ascii_digits, number_text
 
 from . import dedup, importer
 from .models import Client, ClientAlias, Contact, ImportBatch, ImportRow, MergeRecord
@@ -60,7 +61,7 @@ def search_clients(
         rows = rows.filter(status=status)
     text = " ".join(query.split())
     if text:
-        digits = "".join(char for char in text if char.isdigit())
+        digits = ascii_digits(text)
         condition = (
             Q(name__icontains=text)
             | Q(name_key__contains=importer.name_key(text) or "\x00")
@@ -109,7 +110,7 @@ def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Clien
 def mobile_number(text: str) -> str:
     """Мобильный номер из текста человека: «8 701 000 00 01» → «+77010000001». Иначе bad_phone."""
     raw = str(text or "").strip()
-    digits = "".join(sign for sign in raw if sign.isdigit())
+    digits = ascii_digits(raw)
     found = importer.phone_from_digits(digits, raw.startswith("+"), "")
     if found is None or found[1] != "mobile":
         raise ApiProblem(422, "bad_phone")
@@ -165,8 +166,11 @@ def _clean_card(data: dict) -> dict:
         raise ApiProblem(422, "name_required")
     if clean.get("status") and clean["status"] not in Client.Status.values:
         raise ApiProblem(422, "bad_status")
-    if clean.get("bin") and not (clean["bin"].isdigit() and len(clean["bin"]) == 12):
-        raise ApiProblem(422, "bad_bin")
+    if clean.get("bin"):
+        bin_digits = number_text(clean["bin"], 12)
+        if bin_digits is None or len(bin_digits) != 12:
+            raise ApiProblem(422, "bad_bin")
+        clean["bin"] = bin_digits
     if clean.get("email"):
         clean["email"] = clean["email"].lower()
         try:

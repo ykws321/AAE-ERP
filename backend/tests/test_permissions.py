@@ -12,7 +12,9 @@ from .conftest import do_login
 URL = "/api/v1/audit"
 # Маршруты без раздела. Каждый новый пункт списка — решение в governance/decisions.csv.
 # Профиль доступен каждой роли: свой пароль и своя почта (D-030).
-OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email"}
+# Второй фактор настраивает сам сотрудник до работы в разделах (D-081).
+OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email", "/account/totp/start",
+               "/account/totp/confirm", "/account/totp/off"}  # fmt: skip
 # Маршруты программ: вход по ключу программы, а не по сессии человека.
 # Коннектор 1С (D-025) и свой шлюз WhatsApp (D-038).
 MACHINE_ROUTES = {

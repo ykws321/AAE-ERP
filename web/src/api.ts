@@ -7,7 +7,14 @@ export type Me = {
   role: string;
   menu: string[];
   actions: string[];
+  // Второй фактор (T12): включён; роль обязана войти с кодом, а код не настроен.
+  second_factor: boolean;
+  second_factor_required: boolean;
+  second_factor_setup: boolean;
 };
+
+// Ответ на пароль: вход готов или нужен код приложения.
+export type LoginStep = Me | { second_factor: true; email?: undefined };
 
 export class ApiError extends Error {
   status: number;
@@ -131,8 +138,13 @@ export async function fetchMe(): Promise<Me | null> {
   return (await response.json()) as Me;
 }
 
-export async function login(email: string, password: string): Promise<Me> {
+export async function login(email: string, password: string): Promise<LoginStep> {
   const response = await post("/api/auth/login", { email, password });
+  return (await response.json()) as LoginStep;
+}
+
+export async function loginCode(code: string): Promise<Me> {
+  const response = await post("/api/auth/login/code", { code });
   return (await response.json()) as Me;
 }
 

@@ -1,0 +1,31 @@
+"""Цифры в тексте людей. Одна реализация для всех модулей.
+
+str.isdigit() и re «\\d» берут не только 0–9: «１２» (полная ширина, клавиатура Китая),
+«١٢» (арабские) и «²» (степень). int("²") падает, а цифры полной ширины в номере телефона
+ломают поиск дублей.
+Здесь цифры приводятся к 0–9, знаки без десятичного значения («²», «½») отбрасываются.
+"""
+
+import unicodedata
+
+# 18 цифр всегда меньше предела bigint в Postgres (19 цифр): номер не даёт ошибку базы.
+LONGEST_NUMBER = 18
+
+
+def ascii_digits(text: str) -> str:
+    """Все цифры текста подряд, как 0–9. «+7 (701) １２３» → «7701123»."""
+    out = []
+    for sign in str(text or ""):
+        value = unicodedata.decimal(sign, None)
+        if value is not None:
+            out.append(str(value))
+    return "".join(out)
+
+
+def number_text(text: str, longest: int = LONGEST_NUMBER) -> str | None:
+    """Текст целиком — целое число без знака, не длиннее longest цифр: цифры 0–9. Иначе None."""
+    clean = str(text or "").strip()
+    if not clean or len(clean) > longest:
+        return None
+    digits = ascii_digits(clean)
+    return digits if len(digits) == len(clean) else None

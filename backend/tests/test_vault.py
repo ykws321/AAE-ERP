@@ -5,12 +5,12 @@ import json
 import pytest
 from django.db import connection
 
-from apps.accounts.models import Role
+from apps.accounts.models import Role, User
 from apps.audit.models import AuditLog
 from apps.vault import service
 from apps.vault.models import Secret
 
-from .conftest import do_login, post_json
+from .conftest import TOTP_SECRET, do_login, post_json
 
 URL = "/api/v1/console/secrets"
 VALUE = "sk-test-0123456789-very-secret-value"
@@ -102,6 +102,9 @@ def test_only_platform_owner_reaches_the_keys(client, make_user, role):
 def test_key_written_with_another_secret_key_is_marked_unreadable(client, boss, settings):
     post_json(client, f"{URL}/ai_key", {"value": VALUE})
     settings.SECRET_KEY = "another-secret-key-for-this-test"
+    # Новый SECRET_KEY закрывает и ключ второго фактора: владелец сбрасывает его командой
+    # reset_second_factor и настраивает заново (runbook, часть 28).
+    User.objects.filter(pk=boss.pk).update(totp_token=service.seal(TOTP_SECRET))
     do_login(client, email=boss.email)  # новый SECRET_KEY закрывает старые сеансы
     item = row(client.get(URL).json(), "ai_key")
     assert item["is_set"] and not item["readable"]

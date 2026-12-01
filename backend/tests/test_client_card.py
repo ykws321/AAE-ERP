@@ -68,6 +68,24 @@ def test_manager_creates_a_card_with_phones(client, manager):
     assert (log.actor, log.object_id, log.data["phones"]) == (manager, str(card["id"]), 2)
 
 
+def test_wide_digits_become_plain_digits(client, manager):
+    """Цифры полной ширины (клавиатура Китая) в номере и БИН: в базе 0–9, дубль находится."""
+
+    def wide(text):
+        return "".join(chr(0xFF10 + int(sign)) if sign.isascii() and sign.isdigit() else sign
+                       for sign in text)  # fmt: skip
+
+    card = create(client, bin=wide("123456789012"), contacts=[{"phone": wide("8 701 000 00 01")}])
+    assert card.status_code == 200, card.content
+    saved = Client.objects.get(pk=card.json()["id"])
+    assert saved.bin == "123456789012"
+    assert list(saved.contacts.values_list("phone", flat=True)) == ["+77010000001"]
+    again = create(client, name="ТОО Лилия", contacts=[{"phone": "+77010000001"}])
+    assert again.json() == {"error": "phone_taken"}
+    found = client.get(CLIENTS, {"q": wide("0000001")}).json()
+    assert [item["id"] for item in found["items"]] == [saved.pk]
+
+
 @pytest.mark.parametrize(
     ("body", "status", "code"),
     [
@@ -75,6 +93,7 @@ def test_manager_creates_a_card_with_phones(client, manager):
         ({"name": "ТОО"}, 422, "name_required"),  # одна форма собственности — не название
         ({"bin": "12345"}, 422, "bad_bin"),
         ({"bin": "12345678901a"}, 422, "bad_bin"),
+        ({"bin": "12345678901²"}, 422, "bad_bin"),  # «²» проходит isdigit(), но не цифра
         ({"email": "нет почты"}, 422, "bad_email"),
         ({"status": "vip"}, 422, "bad_status"),
         ({"next_contact_on": "05.12.2026"}, 422, "bad_date"),

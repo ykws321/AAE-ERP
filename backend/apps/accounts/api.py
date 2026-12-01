@@ -6,6 +6,8 @@ from django.contrib.auth import update_session_auth_hash
 from ninja import Router, Schema
 from pydantic import Field
 
+from config.api import me_payload
+
 from . import service
 from .permissions import require_section
 
@@ -31,6 +33,7 @@ class UserOut(Schema):
     role: str
     is_active: bool
     last_login: datetime | None
+    totp_on: datetime | None
 
 
 class UsersOut(Schema):
@@ -76,6 +79,38 @@ def change_email(request, body: EmailIn):
     return {"email": request.user.email}
 
 
+class TotpStartOut(Schema):
+    secret: str
+    uri: str
+    qr: str
+
+
+class CodeIn(Schema):
+    code: str
+
+
+class TotpOffIn(Schema):
+    password: str
+
+
+@account.post("/totp/start", response=TotpStartOut)
+def totp_start(request):
+    """Новый ключ приложения кодов: QR-код и ключ текстом. Ключ работает после 1 верного кода."""
+    return service.totp_start(request.user)
+
+
+@account.post("/totp/confirm")
+def totp_confirm(request, body: CodeIn):
+    service.totp_confirm(request.user, body.code, request=request)
+    return me_payload(request.user)
+
+
+@account.post("/totp/off")
+def totp_off(request, body: TotpOffIn):
+    service.totp_off(request.user, body.password, request=request)
+    return me_payload(request.user)
+
+
 @users.get("", response=UsersOut)
 @require_section("access")
 def list_users(request):
@@ -98,6 +133,13 @@ def update_user(request, user_id: int, body: UserChange):
     return service.update_user(
         request.user, user_id, changes=body.dict(exclude_unset=True), request=request
     )
+
+
+@users.post("/{user_id}/second-factor", response=UserOut)
+@require_section("access")
+def reset_second_factor(request, user_id: int):
+    """Сброс второго фактора: сотрудник потерял телефон и настроит код заново."""
+    return service.totp_reset(request.user, user_id, request=request)
 
 
 @users.post("/{user_id}/password")
