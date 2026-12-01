@@ -1,0 +1,40 @@
+"""Экран дня по роли (вкладка «Роли и экраны», «Экран каждой роли»).
+
+Менеджер: диалоги без ответа, черновики агента на проверку. Руководитель группы и РОП:
+нагрузка менеджеров. РОП: согласования, что агент сделал сам и что передал людям, закуп
+(упущенный спрос). Модуль только читает: данные дают модули через свой service.py.
+Блок приходит, только если у роли есть право на его данные.
+"""
+
+from apps.accounts.permissions import has_action
+from apps.agent import service as agent
+from apps.campaigns import service as campaigns
+from apps.channels import service as channels
+from apps.claims import service as claims
+from apps.deals import service as deals
+from apps.orders import service as orders
+
+# Упущенный спрос: отметки склада «Товара нет» за 30 дней.
+MISSING_DAYS = 30
+
+
+def day(user) -> dict:
+    out: dict = {}
+    if has_action(user, "chat.work"):
+        out["dialogs"] = channels.unanswered(user)
+        out["drafts"] = agent.ready_drafts(user)
+    if has_action(user, "deals.all"):
+        out["load"] = deals.load()
+    approvals = {}
+    if has_action(user, "campaigns.approve"):
+        approvals["campaigns"] = campaigns.waiting_approval()
+    if has_action(user, "claims.decide"):
+        approvals["claims"] = claims.waiting_decision()
+    if approvals:
+        out["approvals"] = approvals
+    if has_action(user, "agent.review"):
+        out["agent"] = agent.day_counts()
+    if has_action(user, "deals.approve"):
+        out["missing"] = orders.missing_top(MISSING_DAYS)
+        out["missing_days"] = MISSING_DAYS
+    return out

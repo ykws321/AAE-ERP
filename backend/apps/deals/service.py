@@ -13,6 +13,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import history, record
 from apps.clients import service as clients
 from apps.jobs import service as jobs
+from config import clock
 from config.errors import ApiProblem
 
 from . import funnels, rhythm
@@ -455,9 +456,7 @@ def my_day(user, scope: str = "mine") -> dict:
         .order_by("due_at", "id")
     )
     now = timezone.now()
-    end = timezone.make_aware(
-        datetime.combine(timezone.localdate() + timedelta(days=1), datetime.min.time())
-    )
+    end = clock.day_end()
     first = {name: order[0][0] for name, order in funnels.FUNNELS.items()}
     leads = deals.filter(funnel="new_client", stage=first["new_client"])
     idle = deals.annotate(has_task=_with_task()).filter(has_task=False)
@@ -470,6 +469,26 @@ def my_day(user, scope: str = "mine") -> dict:
         "idle": list(rows.filter(pk__in=idle.values("pk")).order_by("stage_at")[:LIST_LIMIT]),
         "open": deals.count(),
     }
+
+
+def load() -> list[dict]:
+    """Нагрузка отдела: у каждого менеджера и руководителя группы открытые сделки,
+    просроченные задачи и задачи на сегодня. Для экрана руководителя."""
+    now = timezone.now()
+    end = clock.day_end()
+    people = User.objects.filter(is_active=True, role__in=(Role.MANAGER, Role.TEAM_LEAD))
+    tasks = Task.objects.filter(state=Task.State.OPEN, deal__result=Deal.Result.OPEN)
+    out = []
+    for person in people.order_by("first_name", "email"):
+        mine = tasks.filter(assignee=person)
+        out.append({
+            "user_id": person.pk,
+            "name": person.first_name or person.email,
+            "open": Deal.objects.filter(owner=person, result=Deal.Result.OPEN).count(),
+            "overdue": mine.filter(due_at__lt=now).count(),
+            "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
+        })  # fmt: skip
+    return out
 
 
 def board(user, funnel: str, scope: str = "mine") -> dict:

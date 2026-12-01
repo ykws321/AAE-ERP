@@ -25,7 +25,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, fetchSetup, login, loginCode, logout } from "./api";
 import type { Me } from "./api";
-import { OpenDialog, ViewsSlot } from "./nav";
+import { OpenDialog, OpenSection, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
@@ -332,11 +332,11 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   }, []);
   const [error, setError] = useState("");
 
-  function pick(code: string) {
+  const pick = useCallback((code: string) => {
     setMore(false);
     setChatStart(null);
     setSection(code);
-  }
+  }, []);
 
   async function leave() {
     try {
@@ -419,39 +419,41 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         </div>
       )}
       <OpenDialog.Provider value={openDialog}>
-        <ViewsSlot.Provider value={setViews}>
-          <main className="page surface" key={section}>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            {section === "clients" && <Clients me={me} />}
-            {section === "products" && <Products />}
-            {section === "access" && <Access />}
-            {section === "catalog_queue" && <CatalogQueue />}
-            {section === "my_day" && <MyDay me={me} />}
-            {section === "chat" && <Chat me={me} startWith={chatStart} />}
-            {section === "console" && <Console />}
-            {section === "agent" && <Agent me={me} />}
-            {section === "documents" && <Documents me={me} />}
-            {section === "prices" && <Prices me={me} />}
-            {section === "orders" && <Orders me={me} />}
-            {section === "audit" && <Audit />}
-            {section === "stock" && <Stock me={me} />}
-            {section === "reports" && <Reports />}
-            {section === "campaigns" && <Campaigns />}
-            {section === "samples" && <Samples me={me} />}
-            {section === "claims" && <Claims me={me} />}
-            {section && !BUILT.includes(section) && (
-              <>
-                <h1>{t.menu[section] ?? section}</h1>
-                <p>{t.sectionInWork}</p>
-              </>
-            )}
-            {!section && <p>{t.noSections}</p>}
-          </main>
-        </ViewsSlot.Provider>
+        <OpenSection.Provider value={pick}>
+          <ViewsSlot.Provider value={setViews}>
+            <main className="page surface" key={section}>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+              {section === "clients" && <Clients me={me} />}
+              {section === "products" && <Products />}
+              {section === "access" && <Access />}
+              {section === "catalog_queue" && <CatalogQueue />}
+              {section === "my_day" && <MyDay me={me} />}
+              {section === "chat" && <Chat me={me} startWith={chatStart} />}
+              {section === "console" && <Console />}
+              {section === "agent" && <Agent me={me} />}
+              {section === "documents" && <Documents me={me} />}
+              {section === "prices" && <Prices me={me} />}
+              {section === "orders" && <Orders me={me} />}
+              {section === "audit" && <Audit />}
+              {section === "stock" && <Stock me={me} />}
+              {section === "reports" && <Reports />}
+              {section === "campaigns" && <Campaigns />}
+              {section === "samples" && <Samples me={me} />}
+              {section === "claims" && <Claims me={me} />}
+              {section && !BUILT.includes(section) && (
+                <>
+                  <h1>{t.menu[section] ?? section}</h1>
+                  <p>{t.sectionInWork}</p>
+                </>
+              )}
+              {!section && <p>{t.noSections}</p>}
+            </main>
+          </ViewsSlot.Provider>
+        </OpenSection.Provider>
       </OpenDialog.Provider>
       <nav className="tabbar glass" aria-label={t.navLabel}>
         {tabs.map((code) => (

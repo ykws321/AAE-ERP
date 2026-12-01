@@ -185,6 +185,9 @@ def test_every_route_names_its_section():
                     assert operation.view_func.section == "samples", f"{full} is not in samples"
                 if full.startswith("/claims"):
                     assert operation.view_func.section == "claims", f"{full} is not in claims"
+                # Экран дня (S46): блоки по праву роли, маршрут — раздел «Мой день».
+                if full.startswith("/today"):
+                    assert operation.view_func.section == "my_day", f"{full} is not in my_day"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":
                     assert operation.view_func.section == "console", f"{full} is not in console"

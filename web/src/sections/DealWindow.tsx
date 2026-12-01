@@ -228,7 +228,7 @@ export default function DealWindow(props: {
           {deal.tasks.map((task) => (
             <li key={task.id} className={task.state === "open" ? "" : "closed"}>
               <span>
-                <b>{taskText(task, deal.funnel)}</b>
+                <b>{taskText(task)}</b>
                 <small className={task.overdue ? "late num" : "num"}>
                   {[
                     formatMoment(task.due_at),

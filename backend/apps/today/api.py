@@ -1,0 +1,72 @@
+"""Блоки экрана дня по роли: раздел «Мой день»."""
+
+from datetime import datetime
+
+from ninja import Router, Schema
+
+from apps.accounts.permissions import require_section
+
+from . import service
+
+router = Router(tags=["today"])
+
+
+class DialogRow(Schema):
+    dialog_id: int
+    name: str
+    since: datetime
+    late: bool
+
+
+class Dialogs(Schema):
+    count: int
+    late: int
+    norm_minutes: int
+    items: list[DialogRow]
+
+
+class LoadRow(Schema):
+    user_id: int
+    name: str
+    open: int
+    overdue: int
+    today: int
+
+
+class ClaimsWaiting(Schema):
+    count: int
+    late: int
+
+
+class Approvals(Schema):
+    campaigns: int | None = None
+    claims: ClaimsWaiting | None = None
+
+
+class AgentDay(Schema):
+    sent: int
+    handoffs: int
+    drafts: int
+
+
+class MissingRow(Schema):
+    product_id: int
+    name: str
+    clients: int
+    lines: int
+
+
+class DayOut(Schema):
+    dialogs: Dialogs | None = None
+    drafts: int | None = None
+    load: list[LoadRow] | None = None
+    approvals: Approvals | None = None
+    agent: AgentDay | None = None
+    missing: list[MissingRow] | None = None
+    missing_days: int | None = None
+
+
+@router.get("", response=DayOut)
+@require_section("my_day")
+def today(request):
+    return service.day(request.user)

@@ -3,15 +3,17 @@ import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
+import { taskText } from "../deals";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { ChatAlerts, Day, OrderRow, RhythmRow, TaskItem } from "../types";
+import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
 import { OrderCard } from "./Orders";
 import OrderWindow from "./OrderWindow";
+import { DayBlocks, DayTiles } from "./RoleDay";
 
 // «Мой день»: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
 export default function MyDay({ me }: { me: Me }) {
@@ -31,6 +33,26 @@ export default function MyDay({ me }: { me: Me }) {
   const seesOrders = me.menu.includes("orders");
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [order, setOrder] = useState<number | null>(null);
+  // Блоки роли (S46): диалоги без ответа, нагрузка, согласования, агент, закуп.
+  const [role, setRole] = useState<RoleDay | null>(null);
+  const [roleError, setRoleError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<RoleDay>("/api/v1/today")
+      .then((data) => {
+        if (active) {
+          setRole(data);
+          setRoleError("");
+        }
+      })
+      .catch((problem) => {
+        if (active) setRoleError(problemText(problem));
+      });
+    return () => {
+      active = false;
+    };
+  }, [turn]);
 
   useEffect(() => {
     if (!seesOrders) return;
@@ -138,11 +160,7 @@ export default function MyDay({ me }: { me: Me }) {
               <button className="task-open" type="button" onClick={() => setOpen(task.deal_id)}>
                 <b>{task.client}</b>
                 <small className={task.overdue ? "late num" : "num"}>
-                  {[
-                    task.title || t.dealTasks[`new_client_${task.kind}`] || task.kind,
-                    formatMoment(task.due_at),
-                    scope === "all" ? task.assignee : "",
-                  ]
+                  {[taskText(task), formatMoment(task.due_at), scope === "all" ? task.assignee : ""]
                     .filter(Boolean)
                     .join(" · ")}
                 </small>
@@ -175,6 +193,7 @@ export default function MyDay({ me }: { me: Me }) {
         </span>
       </div>
       {error && <ErrorLine text={error} onRetry={reload} />}
+      {roleError && <ErrorLine text={roleError} onRetry={reload} />}
       {alerts.map((alert) => (
         <p key={alert.channel_id} className="alert-line num" role="status">
           {t.day.numberPaused(
@@ -188,7 +207,9 @@ export default function MyDay({ me }: { me: Me }) {
       {day && (
         <>
           <p className="muted num">{t.day.summary(day.open, day.later)}</p>
+          {role && <DayTiles day={role} />}
           <div className="day-grid">
+            {role && <DayBlocks day={role} />}
             {seesOrders && orders.length > 0 && (
               <section className="day-block">
                 <h2>

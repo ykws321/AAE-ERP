@@ -30,7 +30,7 @@ export function stageName(funnel: string, stage: string): string {
   return t.dealStages[`${funnel}_${stage}`] ?? stage;
 }
 
-// Текст задачи: задача человека хранит свой текст, задача этапа — код этапа.
-export function taskText(task: TaskItem, funnel: string): string {
-  return task.title || t.dealTasks[`${funnel}_${task.kind}`] || task.kind;
+// Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
+export function taskText(task: TaskItem): string {
+  return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;
 }

@@ -1423,9 +1423,26 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
     return found
 
 
+def _missing_lines(days: int):
+    """Строки, которые склад отметил «Товара нет» за N дней."""
+    return Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))
+
+
+def missing_top(days: int, limit: int = 5) -> list[dict]:
+    """Упущенный спрос: товары, которых не было при сборке за N дней. Больше клиентов — выше."""
+    rows = (
+        _missing_lines(days)
+        .values("product_id", "product__name")
+        .annotate(clients=Count("order__client_id", distinct=True), lines=Count("id"))
+        .order_by("-clients", "-lines", "product__name")[:limit]
+    )
+    return [{"product_id": row["product_id"], "name": row["product__name"],
+             "clients": row["clients"], "lines": row["lines"]} for row in rows]  # fmt: skip
+
+
 def missing_clients(days: int, product_id: int | None = None) -> set[int]:
     """Лист ожидания: клиенты, чью строку склад отметил «Товара нет» за N дней."""
-    rows = Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))
+    rows = _missing_lines(days)
     if product_id is not None:
         rows = rows.filter(product_id=product_id)
     return set(rows.values_list("order__client_id", flat=True))

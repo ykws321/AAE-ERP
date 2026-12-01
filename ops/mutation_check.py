@@ -490,6 +490,22 @@ MUTATIONS = [
         "        _not_claim(deal)\n        deal.lost_reason",
         "        deal.lost_reason",
     ),
+    # Экран дня (S46): менеджер видит только свои номера, блоки руководителя — по праву.
+    (
+        "apps/channels/service.py",
+        "Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False)",
+        "Dialog.objects.filter(is_personal=False)",
+    ),
+    (
+        "apps/agent/service.py",
+        "status=Draft.Status.READY, dialog__channel__in=channels.visible_channels(user)",
+        "status=Draft.Status.READY",
+    ),
+    ("apps/today/service.py", '    if has_action(user, "deals.all"):', "    if True:"),
+    ("apps/today/service.py", '    if has_action(user, "campaigns.approve"):', "    if True:"),
+    ("apps/today/service.py", '    if has_action(user, "claims.decide"):', "    if True:"),
+    ("apps/today/service.py", '    if has_action(user, "agent.review"):', "    if True:"),
+    ("apps/today/service.py", '    if has_action(user, "deals.approve"):', "    if True:"),
 ]
 
 

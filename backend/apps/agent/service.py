@@ -13,6 +13,7 @@ from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
+from config import clock
 from config.errors import ApiProblem
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner
@@ -389,19 +390,45 @@ def channel_choices(user) -> list[dict]:
     return [{"id": row.pk, "title": row.title} for row in rows]
 
 
+# Агент передал диалог человеку: сам решил передать или контролёр остановил ответ.
+HANDED = (Run.Status.HANDOFF, Run.Status.BLOCKED)
+
+
 def launch_stats(launch: Launch) -> dict:
     """Числа карточки: диалогов всего и сегодня, ответов, передач, черновиков без правок."""
     runs = launch.runs.all()
-    day = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    day = clock.day_start()
     drafts = Draft.objects.filter(pk__in=runs.exclude(draft=None).values("draft"))
     closed = drafts.filter(status=Draft.Status.USED)
     return {
         "dialogs": runs.values("dialog").distinct().count(),
         "dialogs_today": runs.filter(created_at__gte=day).values("dialog").distinct().count(),
         "answers": runs.count(),
-        "handoffs": runs.filter(status__in=(Run.Status.HANDOFF, Run.Status.BLOCKED)).count(),
+        "handoffs": runs.filter(status__in=HANDED).count(),
         "drafts_used": closed.count(),
         "drafts_clean": closed.filter(edited=False).count(),
+    }
+
+
+def ready_drafts(user) -> int:
+    """Черновики агента, которые ждут сотрудника: в диалогах номеров, которые он видит."""
+    return Draft.objects.filter(
+        status=Draft.Status.READY, dialog__channel__in=channels.visible_channels(user)
+    ).count()
+
+
+def day_counts() -> dict:
+    """Агент сегодня: сам ответил клиенту, передал человеку, дал черновик менеджеру.
+
+    Запуск «обучение» клиенту не пишет и людям не передаёт: его ответы не в счёт.
+    """
+    runs = Run.objects.filter(created_at__gte=clock.day_start()).exclude(
+        function=Launch.Function.LEARN
+    )
+    return {
+        "sent": runs.filter(status=Run.Status.SENT).count(),
+        "handoffs": runs.filter(status__in=HANDED).count(),
+        "drafts": runs.filter(status=Run.Status.DRAFT).count(),
     }
 
 
