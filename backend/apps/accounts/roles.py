@@ -17,6 +17,7 @@ ALL_SECTIONS = [
     "stock",
     "documents",
     "catalog_queue",
+    "agent",
     "console",
     "audit",
     "access",
@@ -25,8 +26,17 @@ ALL_SECTIONS = [
 MENU: dict[str, list[str]] = {
     Role.MANAGER: ["my_day", "clients", "orders", "chat", "products"],
     Role.TEAM_LEAD: ["my_day", "clients", "orders", "chat", "products", "reports"],
-    Role.SALES_HEAD: ["my_day", "clients", "orders", "chat", "products", "campaigns", "reports"],
-    Role.DIRECTOR: ["reports", "clients", "orders", "access"],
+    Role.SALES_HEAD: [
+        "my_day",
+        "clients",
+        "orders",
+        "chat",
+        "products",
+        "campaigns",
+        "reports",
+        "agent",
+    ],  # fmt: skip
+    Role.DIRECTOR: ["reports", "clients", "orders", "agent", "access"],
     Role.MARKETER: ["campaigns", "clients", "reports"],
     Role.TECHNOLOGIST: ["products", "documents", "chat"],
     Role.ACCOUNTANT: ["orders", "documents", "reports"],
@@ -81,6 +91,14 @@ ACTIONS: dict[str, set[str]] = {
     "console.secrets": {Role.PLATFORM_OWNER},
     # Настройку агента общения меняет владелец платформы.
     "console.agent": {Role.PLATFORM_OWNER},
+    # Агентов настраивает владелец платформы: запуск работает без утверждения (решение D-060).
+    "agent.launch": {Role.PLATFORM_OWNER},
+    # Разбор ответов агента после запуска ведёт РОП: совпадает, отличается, критичная ошибка.
+    "agent.review": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Пауза запуска и кнопка «Стоп»: РОП, директор, владелец платформы.
+    "agent.stop": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Остановку агента снимает владелец платформы.
+    "agent.resume": {Role.PLATFORM_OWNER},
     # Способ расшифровки голосовых: своя служба или ElevenLabs. Решает, куда идёт звук клиента.
     "console.voice": {Role.PLATFORM_OWNER},
     # На вопрос о похожих клиентах отвечает отдел продаж.

@@ -1,28 +1,29 @@
 """Агент общения: настройка и черновики ответов. Клиенту пишет только человек."""
 
-import json
 import re
+from datetime import time, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import llm, prompt, rules
-from .models import Draft, Policy
+from . import catalog, llm, prompt, rules, runner
+from .models import Draft, Launch, Policy, Run
+
+# Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
+channels.message_received.connect(runner.on_message, dispatch_uid="agent.on_message")
 
 LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
-# Ошибка модели -> код ошибки для экрана.
-PROBLEMS = {"auth": "ai_key_rejected", "busy": "ai_busy", "down": "ai_down", "bad": "ai_down"}
 
 
-def get_policy() -> Policy:
-    policy, _ = Policy.objects.get_or_create(pk=1)
-    return policy
+get_policy = runner.get_policy
 
 
 def policy_view() -> dict:
@@ -33,7 +34,13 @@ def policy_view() -> dict:
         "model": policy.model,
         "daily_limit": policy.daily_limit,
         "key_set": bool(vault.get("ai_key")),
-        "drafts_today": _today().count(),
+        "calls_today": runner.calls_today(),
+        "work_from": policy.work_from.strftime("%H:%M"),
+        "work_to": policy.work_to.strftime("%H:%M"),
+        "work_days": policy.work_days,
+        "wait_minutes": policy.wait_minutes,
+        "handoff_text": policy.handoff_text,
+        "prices_on": policy.prices_on,
     }
 
 
@@ -70,43 +77,13 @@ def set_policy(changes: dict, *, actor, request=None) -> dict:
     return policy_view()
 
 
-def _today():
-    """Черновики за сегодня, которые стоили запроса к модели."""
-    return Draft.objects.filter(created_at__date=timezone.localdate(), tokens_out__gt=0)
-
-
-def _close(draft: Draft) -> bool:
-    """Сотрудник ответил клиенту: черновик закрыт. Система запоминает ответ для обучения."""
-    reply = channels.reply_after(draft.message)
-    if reply is None:
-        return False
-    draft.status = Draft.Status.USED
-    draft.final_text = reply.text
-    draft.edited = bool(draft.text) and reply.text.strip() != draft.text.strip()
-    draft.save(update_fields=["status", "final_text", "edited"])
-    return True
-
-
 def current(user, dialog_id: int) -> Draft | None:
     """Черновик, который ждёт решения сотрудника. Ответ уже отправлен — черновика нет."""
     dialog = channels.get_dialog(user, dialog_id)
     draft = dialog.drafts.filter(status__in=LIVE).first()
-    if draft is None or _close(draft):
+    if draft is None or runner.close_draft(draft):
         return None
     return draft
-
-
-def _parse(text: str) -> tuple[str, str, str]:
-    """Ответ модели: действие, текст клиенту, сводка менеджеру. Не JSON — это текст черновика."""
-    found = re.search(r"\{.*\}", text, re.S)
-    try:
-        data = json.loads(found.group()) if found else None
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        return "draft", text.strip(), ""
-    action = "handoff" if data.get("action") == "handoff" else "draft"
-    return action, str(data.get("text") or "").strip(), str(data.get("note") or "").strip()
 
 
 def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
@@ -140,7 +117,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
         key = vault.get("ai_key")
         if not key:
             raise ApiProblem(409, "ai_key_missing")
-        if _today().count() >= policy.daily_limit:
+        if runner.calls_today() >= policy.daily_limit:
             raise ApiProblem(429, "agent_limit")
         try:
             answer = llm.complete(
@@ -156,8 +133,8 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
                 key=key,
             )
         except llm.LlmError as problem:
-            raise ApiProblem(502, PROBLEMS[problem.kind]) from None
-        action, text, note = _parse(answer.text)
+            raise ApiProblem(502, problem.code) from None
+        action, text, note = runner.parse_answer(answer.text)
         draft.model, draft.tokens_in, draft.tokens_out = (
             policy.model,
             answer.tokens_in,
@@ -180,8 +157,403 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     return draft
 
 
+MAX_SPOKEN = channels.MAX_SPOKEN
+
+
+def make_spoken(user, dialog_id: int, data: bytes, *, request=None) -> tuple[Draft, str]:
+    """Правка черновика голосом. Звук идёт в расшифровку и не хранится. Отдаёт черновик и текст."""
+    channels.get_dialog(user, dialog_id)  # чужой диалог: 404 до разбора звука
+    text = channels.speech_to_text(data)[:500]
+    return make(user, dialog_id, text, request=request), text
+
+
 def drop(user, dialog_id: int, *, request=None) -> None:
     dialog = channels.get_dialog(user, dialog_id)
     changed = dialog.drafts.filter(status__in=LIVE).update(status=Draft.Status.DROPPED)
     if changed:
         record("agent.draft_dropped", actor=user, request=request, obj=dialog)
+
+
+# --- Запуски агента: карточка запуска, утверждение, пауза, «Стоп» -------------------------
+
+LAUNCH_FIELDS = ("skill", "function", "circle", "channel_ids", "hours", "max_messages", "volume",
+                 "daily_dialogs", "intro", "stop_on_complaint")  # fmt: skip
+# Черновики и «сам» пишут клиенту: в 1 круге скилла работает 1 такой запуск.
+TO_CLIENT = (Launch.Function.DRAFT, Launch.Function.AUTO)
+
+
+def _clean_launch(data: dict, launch: Launch | None) -> dict:
+    """Поля карточки запуска после проверки. Ошибка — код для экрана."""
+    clean = {}
+    if launch is None or "skill" in data:
+        if data.get("skill") not in catalog.SKILLS:
+            raise ApiProblem(422, "bad_skill")
+        clean["skill"] = data["skill"]
+    if launch is None or "function" in data:
+        if data.get("function") not in catalog.FUNCTIONS:
+            raise ApiProblem(422, "bad_function")
+        clean["function"] = data["function"]
+    if "circle" in data:
+        if data["circle"] not in catalog.CIRCLES:
+            raise ApiProblem(422, "bad_circle")
+        clean["circle"] = data["circle"]
+    if "hours" in data:
+        if data["hours"] not in Launch.Hours.values:
+            raise ApiProblem(422, "bad_launch_hours")
+        clean["hours"] = data["hours"]
+    # Коды ошибок стоят буквально: проверка веб-приложения ищет текст для каждого кода.
+    if "max_messages" in data:
+        value = data["max_messages"]
+        if value is not None and not 1 <= value <= 50:
+            raise ApiProblem(422, "bad_max_messages")
+        clean["max_messages"] = value
+    if "volume" in data:
+        value = data["volume"]
+        if value is not None and not 1 <= value <= 10000:
+            raise ApiProblem(422, "bad_volume")
+        clean["volume"] = value
+    if "daily_dialogs" in data:
+        if not 1 <= (data["daily_dialogs"] or 0) <= 1000:
+            raise ApiProblem(422, "bad_daily_dialogs")
+        clean["daily_dialogs"] = data["daily_dialogs"]
+    if "intro" in data:
+        intro = " ".join(str(data["intro"] or "").split())
+        if len(intro) > 200:
+            raise ApiProblem(422, "too_long")
+        clean["intro"] = intro
+    if "stop_on_complaint" in data:
+        clean["stop_on_complaint"] = bool(data["stop_on_complaint"])
+    if "channel_ids" in data:
+        ids = sorted({int(pk) for pk in data["channel_ids"] or []})
+        found = channels.channels_by_ids(ids)
+        if len(found) != len(ids):
+            raise ApiProblem(422, "bad_channel")
+        clean["channels"] = found
+    return clean
+
+
+def _channel_set(launch: Launch) -> set:
+    return set(launch.channels.values_list("pk", flat=True))
+
+
+def _conflict(launch: Launch) -> None:
+    """В 1 круге клиентов скилл пишет клиенту по 1 запуску: черновик или «сам», не 2 сразу."""
+    if launch.function not in TO_CLIENT:
+        return
+    mine = _channel_set(launch)
+    circles = set(catalog.WIDER.get(launch.circle, ())) | {launch.circle}
+    for row in Launch.objects.filter(
+        skill=launch.skill,
+        function__in=TO_CLIENT,
+        state=Launch.State.ON,
+    ).exclude(pk=launch.pk):
+        theirs = _channel_set(row)
+        overlap = not mine or not theirs or mine & theirs
+        crossed = row.circle in circles or launch.circle in catalog.WIDER.get(row.circle, ())
+        if overlap and (crossed or row.circle == "all" or launch.circle == "all"):
+            raise ApiProblem(409, "launch_conflict")
+
+
+def save_launch(data: dict, *, actor, launch_id: int | None = None, request=None) -> Launch:
+    """Новая карточка или правка. Запуск работает сразу: агентов настраивает владелец платформы."""
+    with transaction.atomic():
+        launch = None
+        if launch_id is not None:
+            launch = Launch.objects.select_for_update().filter(pk=launch_id).first()
+            if launch is None:
+                raise ApiProblem(404, "not_found")
+        clean = _clean_launch(data, launch)
+        picked = clean.pop("channels", None)
+        if launch is None:
+            launch = Launch(created_by=actor)
+        for name, value in clean.items():
+            setattr(launch, name, value)
+        # Новая карточка и правка выключенной карточки включают запуск. Пауза остаётся паузой.
+        if launch.pk is None or launch.state == Launch.State.OFF:
+            launch.state, launch.reason, launch.started_at = Launch.State.ON, "", timezone.now()
+        launch.save()
+        if picked is not None:
+            launch.channels.set(picked)
+        _conflict(launch)
+    record("agent.launch_saved", actor=actor, request=request, obj=launch,
+           data={"launch": launch.pk, "skill": launch.skill, "function": launch.function,
+                 "circle": launch.circle, "state": launch.state})  # fmt: skip
+    return launch
+
+
+def set_launch_state(user, launch_id: int, state: str, *, request=None) -> Launch:
+    """Пауза, продолжение или выключение 1 запуска.
+
+    Паузу ставит каждый, у кого есть кнопка «Стоп». Продолжение и выключение — владелец платформы.
+    """
+    if state not in (Launch.State.ON, Launch.State.PAUSED, Launch.State.OFF):
+        raise ApiProblem(422, "bad_state")
+    if state != Launch.State.PAUSED and not has_action(user, "agent.launch"):
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        launch = Launch.objects.select_for_update().filter(pk=launch_id).first()
+        if launch is None:
+            raise ApiProblem(404, "not_found")
+        was = launch.state
+        if state == Launch.State.ON and was != Launch.State.PAUSED:
+            raise ApiProblem(409, "launch_not_paused")
+        if state == Launch.State.PAUSED and was != Launch.State.ON:
+            raise ApiProblem(409, "launch_not_on")
+        if state == Launch.State.ON:
+            _conflict(launch)
+        launch.state = state
+        launch.reason = "manual" if state == Launch.State.PAUSED else ""
+        launch.save(update_fields=["state", "reason", "updated_at"])
+    record("agent.launch_state", actor=user, request=request, obj=launch,
+           data={"launch": launch.pk, "from": was, "to": state})  # fmt: skip
+    return launch
+
+
+def stop_all(user, *, request=None) -> dict:
+    """Кнопка «Стоп»: агент молчит сразу. Сообщения агента, которые не ушли, уходят из очереди."""
+    with transaction.atomic():
+        policy = get_policy()
+        Policy.objects.select_for_update().get(pk=policy.pk)
+        first = not Policy.objects.filter(pk=policy.pk, stopped_at__isnull=False).exists()
+        if first:
+            Policy.objects.filter(pk=policy.pk).update(stopped_at=timezone.now(), stopped_by=user)
+    dropped = channels.drop_agent_queue()
+    if first or dropped:
+        record("agent.stopped", actor=user, request=request, data={"dropped": dropped})
+    return agent_state(user)
+
+
+def resume_all(user, *, request=None) -> dict:
+    """Агент снова работает по своим запускам. Снимает остановку владелец платформы."""
+    changed = Policy.objects.filter(pk=get_policy().pk, stopped_at__isnull=False).update(
+        stopped_at=None, stopped_by=None
+    )
+    if changed:
+        record("agent.resumed", actor=user, request=request)
+    return agent_state(user)
+
+
+def agent_state(user) -> dict:
+    """Строка состояния агента для шапки экрана."""
+    policy = get_policy()
+    working = Launch.objects.filter(state=Launch.State.ON)
+    return {
+        "stopped": policy.stopped_at is not None,
+        "stopped_at": policy.stopped_at,
+        "stopped_by": _person(policy.stopped_by),
+        "learn": working.filter(function=Launch.Function.LEARN).count(),
+        "draft": working.filter(function=Launch.Function.DRAFT).count(),
+        "auto": working.filter(function=Launch.Function.AUTO).count(),
+        "paused": Launch.objects.filter(state=Launch.State.PAUSED).count(),
+        "can_stop": has_action(user, "agent.stop"),
+        "can_resume": has_action(user, "agent.resume"),
+        "can_review": has_action(user, "agent.review"),
+        "can_edit": has_action(user, "agent.launch"),
+    }
+
+
+def _person(user) -> str:
+    if user is None:
+        return ""
+    return user.get_full_name() or user.email
+
+
+def launches() -> list[Launch]:
+    """Работающие запуски и запуски на паузе по порядку создания, потом 20 последних выключенных."""
+    return list(
+        Launch.objects.exclude(state=Launch.State.OFF)
+        .select_related("created_by")
+        .prefetch_related("channels")
+        .order_by("id")
+    ) + list(
+        Launch.objects.filter(state=Launch.State.OFF)
+        .select_related("created_by")
+        .prefetch_related("channels")
+        .order_by("-updated_at")[:20]
+    )
+
+
+def channel_choices(user) -> list[dict]:
+    """Номера для карточки запуска. Список нужен только тому, кто меняет запуски."""
+    if not has_action(user, "agent.launch"):
+        return []
+    rows = channels.visible_channels(user).order_by("title", "id").distinct()
+    return [{"id": row.pk, "title": row.title} for row in rows]
+
+
+def launch_stats(launch: Launch) -> dict:
+    """Числа карточки: диалогов всего и сегодня, ответов, передач, черновиков без правок."""
+    runs = launch.runs.all()
+    day = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    drafts = Draft.objects.filter(pk__in=runs.exclude(draft=None).values("draft"))
+    closed = drafts.filter(status=Draft.Status.USED)
+    return {
+        "dialogs": runs.values("dialog").distinct().count(),
+        "dialogs_today": runs.filter(created_at__gte=day).values("dialog").distinct().count(),
+        "answers": runs.count(),
+        "handoffs": runs.filter(status__in=(Run.Status.HANDOFF, Run.Status.BLOCKED)).count(),
+        "drafts_used": closed.count(),
+        "drafts_clean": closed.filter(edited=False).count(),
+    }
+
+
+# --- Журнал агента и разбор ответов --------------------------------------------------------
+
+
+def runs(user, *, status: str = "", skill: str = "", review: str = "", query: str = "",
+         offset: int = 0, limit: int = 50, request=None) -> tuple[list[Run], int]:  # fmt: skip
+    """Ответы агента: новые сверху. Текст клиентов виден в журнале: запись о просмотре — в журнал.
+
+    review: «todo» — ответы в стол и черновики, которые ещё никто не разобрал;
+    «noted» — ответы с комментарием разбора. Комментарий читает владелец платформы.
+    """
+    rows = Run.objects.select_related("dialog__client", "message", "launch", "reviewed_by", "sent")
+    if status:
+        rows = rows.filter(status=status)
+    if skill:
+        rows = rows.filter(skill=skill)
+    if review == "todo":
+        rows = rows.filter(review="").exclude(status=Run.Status.FAILED)
+    elif review == "noted":
+        rows = rows.exclude(review_note="")
+    elif review:
+        rows = rows.filter(review=review)
+    text = " ".join(str(query or "").split())
+    if text:
+        rows = rows.filter(
+            Q(dialog__title__icontains=text) | Q(dialog__phone__icontains=text)
+            | Q(dialog__client__name__icontains=text)
+        )  # fmt: skip
+    total = rows.count()
+    page = list(rows[offset : offset + min(limit, 100)])
+    if page:
+        record("agent.runs_opened", actor=user, request=request,
+               data={"runs": [row.pk for row in page][:100]})  # fmt: skip
+    return page, total
+
+
+def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None) -> Run:
+    """Разбор ответа агента: совпадает, отличается или критичная ошибка.
+
+    Оценка и комментарий не меняют поведение агента: комментарий не идёт в запрос к модели,
+    скиллы меняет владелец платформы (решение D-061). Критичная ошибка — тормоз: запуски «сам»
+    этого скилла встают на паузу, паузу снимает владелец платформы.
+    """
+    if verdict not in Run.Review.values:
+        raise ApiProblem(422, "bad_review")
+    note = " ".join(str(note or "").split())
+    if len(note) > 300:
+        raise ApiProblem(422, "too_long")
+    run = Run.objects.select_related("launch").filter(pk=run_id).first()
+    if run is None:
+        raise ApiProblem(404, "not_found")
+    run.review, run.review_note = verdict, note
+    run.reviewed_by, run.reviewed_at = user, timezone.now()
+    run.save(update_fields=["review", "review_note", "reviewed_by", "reviewed_at"])
+    record("agent.run_reviewed", actor=user, request=request, obj=run.dialog,
+           data={"run": run.pk, "review": verdict})  # fmt: skip
+    if verdict == Run.Review.CRITICAL:
+        for launch in Launch.objects.filter(
+            skill=run.skill, function=Launch.Function.AUTO, state=Launch.State.ON
+        ):
+            runner.pause(launch, "critical", actor=user, request=request)
+    return run
+
+
+def readiness() -> list[dict]:
+    """Показатели готовности каждого скилла. Это совет: функцию включают и без них."""
+    result = []
+    for skill in catalog.SKILLS:
+        rows = Run.objects.filter(skill=skill)
+        shadow = rows.filter(function=Launch.Function.LEARN)
+        reviewed = shadow.exclude(review="")
+        last = list(rows.exclude(review="").order_by("-id").values_list("review", flat=True)[:50])
+        first = rows.order_by("id").values_list("created_at", flat=True).first()
+        drafts = Draft.objects.filter(
+            pk__in=rows.exclude(draft=None).values("draft"), status=Draft.Status.USED
+        )
+        result.append({
+            "skill": skill,
+            "days": (timezone.now() - first).days if first else 0,
+            "shadow": shadow.count(),
+            "reviewed": reviewed.count(),
+            "match": reviewed.filter(review=Run.Review.MATCH).count(),
+            "critical_last50": last.count(Run.Review.CRITICAL),
+            "drafts": drafts.count(),
+            "drafts_clean": drafts.filter(edited=False).count(),
+        })  # fmt: skip
+    return result
+
+
+def costs(days: int = 14) -> list[dict]:
+    """Расход на модель ИИ по дням и скиллам: запросы и токены."""
+    since = timezone.localdate() - timedelta(days=days - 1)
+    table: dict = {}
+    for row in Run.objects.filter(created_at__date__gte=since, tokens_out__gt=0).values(
+        "created_at", "skill", "tokens_in", "tokens_out"
+    ):
+        key = (timezone.localtime(row["created_at"]).date(), row["skill"])
+        cell = table.setdefault(key, [0, 0, 0])
+        cell[0] += 1
+        cell[1] += row["tokens_in"]
+        cell[2] += row["tokens_out"]
+    for row in Draft.objects.filter(created_at__date__gte=since, tokens_out__gt=0).values(
+        "created_at", "tokens_in", "tokens_out"
+    ):
+        key = (timezone.localtime(row["created_at"]).date(), "button")
+        cell = table.setdefault(key, [0, 0, 0])
+        cell[0] += 1
+        cell[1] += row["tokens_in"]
+        cell[2] += row["tokens_out"]
+    return [
+        {"day": day, "skill": skill, "calls": cell[0], "tokens_in": cell[1], "tokens_out": cell[2]}
+        for (day, skill), cell in sorted(table.items(), reverse=True)
+    ]
+
+
+def set_hours(changes: dict, *, actor, request=None) -> dict:
+    """Рабочее время компании, ожидание менеджера, текст передачи и цены агента."""
+    done = {}
+    with transaction.atomic():
+        get_policy()
+        policy = Policy.objects.select_for_update().get(pk=1)
+        for name in ("work_from", "work_to"):
+            if changes.get(name) is not None:
+                try:
+                    value = time.fromisoformat(str(changes[name]))
+                except ValueError:
+                    raise ApiProblem(422, "bad_work_hours") from None
+                if value.second or value.tzinfo is not None:
+                    raise ApiProblem(422, "bad_work_hours")
+                if value != getattr(policy, name):
+                    setattr(policy, name, value)
+                    done[name] = value.strftime("%H:%M")
+        # Свои коды: тексты часов и дней отправки номера говорят о другом правиле.
+        if policy.work_from >= policy.work_to:
+            raise ApiProblem(422, "bad_work_hours")
+        if changes.get("work_days") is not None:
+            try:
+                days = channels.parse_days(changes["work_days"])
+            except ApiProblem:
+                raise ApiProblem(422, "bad_work_days") from None
+            if days != policy.work_days:
+                policy.work_days = done["work_days"] = days
+        if changes.get("wait_minutes") is not None:
+            if not 0 <= changes["wait_minutes"] <= 60:
+                raise ApiProblem(422, "bad_wait")
+            if changes["wait_minutes"] != policy.wait_minutes:
+                policy.wait_minutes = done["wait_minutes"] = changes["wait_minutes"]
+        if changes.get("handoff_text") is not None:
+            text = " ".join(str(changes["handoff_text"]).split())
+            if not text or len(text) > 300:
+                raise ApiProblem(422, "bad_handoff_text")
+            if text != policy.handoff_text:
+                policy.handoff_text = done["handoff_text"] = text
+        if changes.get("prices_on") is not None and bool(changes["prices_on"]) != policy.prices_on:
+            policy.prices_on = done["prices_on"] = bool(changes["prices_on"])
+        if done:
+            policy.updated_by = actor
+            policy.save()
+    if done:
+        record("agent.policy_changed", actor=actor, request=request, data=done)
+    return policy_view()

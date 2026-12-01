@@ -1,0 +1,361 @@
+"""Агент общения отвечает по карточкам запуска: обучение, черновик или «сам».
+
+Порядок ответа (вкладка «Агенты и скиллы», раздел «Как агент обрабатывает сообщение»):
+событие → клиент → право на ответ → выбор скилла → факты → ответ → контролёр → действие по
+функции → журнал. Модуль зовут только service.py этого модуля и очередь заданий.
+"""
+
+import json
+import re
+from datetime import datetime, timedelta
+
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.audit.service import record
+from apps.catalog import service as products
+from apps.channels import service as channels
+from apps.deals import service as deals
+from apps.jobs import service as jobs
+from apps.vault import service as vault
+from config.errors import ApiProblem
+
+from . import catalog, llm, prompt, rules
+from .models import Draft, Launch, Policy, Run
+
+ANSWER = "agent.answer"
+CLOSE = "agent.close"
+# Вопрос о цене или наличии: скилл «Цена и наличие».
+PRICE_WORDS = re.compile(
+    r"цен[аыуе]|сколько|почём|почем|прайс|наличи|остат|есть ли|е[щш]ё есть|еще есть|есть\s*\?"
+    r"|бағас|қанша",
+    re.I,
+)
+LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
+# Ответ агента ушёл клиенту или менеджеру: столько раз агент писал в диалоге по запуску.
+SPOKE = (Run.Status.SENT, Run.Status.DRAFT)
+
+
+def get_policy() -> Policy:
+    policy, _ = Policy.objects.get_or_create(pk=1)
+    return policy
+
+
+def in_work(policy: Policy, moment: datetime) -> bool:
+    local = timezone.localtime(moment)
+    return (
+        str(local.isoweekday()) in policy.work_days
+        and policy.work_from <= local.time() < policy.work_to
+    )
+
+
+def company_wrote(dialog) -> bool:
+    """Компания уже писала в диалоге: человек или агент."""
+    return dialog.messages.filter(direction="out").exclude(status="failed").exists()
+
+
+def circle_of(dialog) -> str:
+    """Круг клиентов диалога: новый лид, лид или клиент."""
+    lead = dialog.client_id is None or bool(deals.lead_facts(dialog.client_id))
+    if not lead:
+        return "clients"
+    return "leads" if company_wrote(dialog) else "new_leads"
+
+
+def route(dialog, message) -> str:
+    """Скилл задачи для ответа на сообщение клиента."""
+    said = message.text or message.transcript
+    if not company_wrote(dialog):
+        return "first_reply"
+    if rules.handoff_reason(said) == "complaint":
+        return "complaint"
+    if PRICE_WORDS.search(said):
+        return "price"
+    return "qualify" if circle_of(dialog) != "clients" else "product"
+
+
+def matching(skill: str, circle: str, channel_id: int, policy: Policy, now) -> list[Launch]:
+    """Работающие запуски для этого скилла, круга, номера и времени."""
+    hours = ["always", "work" if in_work(policy, now) else "off_hours"]
+    rows = (
+        Launch.objects.filter(
+            state=Launch.State.ON, skill=skill, circle__in=catalog.WIDER[circle], hours__in=hours
+        )
+        .filter(Q(channels=None) | Q(channels=channel_id))
+        .distinct()
+        .order_by("id")
+    )
+    return list(rows)
+
+
+def _dialogs(launch: Launch, since=None) -> int:
+    rows = launch.runs.all()
+    if since is not None:
+        rows = rows.filter(created_at__gte=since)
+    return rows.values("dialog").distinct().count()
+
+
+def calls_today() -> int:
+    """Запросы к модели за сегодня: черновики по кнопке и ответы по запускам."""
+    day = timezone.localdate()
+    drafts = Draft.objects.filter(created_at__date=day, tokens_out__gt=0).count()
+    return drafts + Run.objects.filter(created_at__date=day, tokens_out__gt=0).count()
+
+
+def pause(launch: Launch, reason: str, *, actor=None, request=None) -> bool:
+    if reason not in catalog.PAUSES:
+        raise ValueError(reason)  # экран знает текст только для причин из списка
+    changed = Launch.objects.filter(pk=launch.pk, state=Launch.State.ON).update(
+        state=Launch.State.PAUSED, reason=reason
+    )
+    if changed:
+        launch.state, launch.reason = Launch.State.PAUSED, reason
+        record("agent.launch_paused", actor=actor, request=request, obj=launch,
+               data={"reason": reason})  # fmt: skip
+    return bool(changed)
+
+
+def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool):
+    """1 запрос к модели. Отдаёт ответ модели и цены каталога, которые агенту можно назвать."""
+    found = None
+    allowed = ()
+    if skill in ("product", "price"):
+        prices = policy.prices_on and skill == "price"
+        said = message.text or message.transcript
+        found = products.match_products(said, prices=prices)
+        allowed = tuple(value for card in found for value in card.get("цены", {}).values())
+    answer = llm.complete(
+        prompt.system(intro, skill=skill, send=send, prices=bool(allowed)),
+        prompt.user(
+            dialog=dialog,
+            messages=channels.history(dialog),
+            deal_facts=deals.lead_facts(dialog.client_id),
+            instruction="",
+            previous="",
+            products=found,
+        ),  # fmt: skip
+        model=policy.model,
+        key=vault.get("ai_key"),
+    )
+    return answer, allowed
+
+
+def parse_answer(text: str) -> tuple[str, str, str]:
+    """Ответ модели: действие, текст клиенту, сводка менеджеру. Не JSON — это текст ответа."""
+    found = re.search(r"\{.*\}", text, re.S)
+    try:
+        data = json.loads(found.group()) if found else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return "draft", text.strip(), ""
+    action = "handoff" if data.get("action") == "handoff" else "draft"
+    return action, str(data.get("text") or "").strip(), str(data.get("note") or "").strip()
+
+
+def close_draft(draft: Draft) -> bool:
+    """Сотрудник ответил клиенту: черновик закрыт. Система запоминает ответ для обучения."""
+    reply = channels.reply_after(draft.message)
+    if reply is None:
+        return False
+    draft.status = Draft.Status.USED
+    draft.final_text = reply.text
+    draft.edited = bool(draft.text) and reply.text.strip() != draft.text.strip()
+    draft.save(update_fields=["status", "final_text", "edited"])
+    return True
+
+
+def on_message(sender, message, **kwargs) -> None:
+    """Новое сообщение клиента: задание ответа агента, если хоть 1 запуск работает."""
+    if get_policy().stopped_at or not Launch.objects.filter(state=Launch.State.ON).exists():
+        return
+    jobs.enqueue(ANSWER, {"dialog": message.dialog_id}, key=f"answer:{message.dialog_id}")
+
+
+def _handoff(dialog, run: Run, policy: Policy, launch: Launch, note: str, to_head=False) -> None:
+    """Режим «сам»: агент называет клиенту срок ответа, ставит задачу и передаёт диалог."""
+    try:
+        run.sent = channels.send_agent(dialog.pk, policy.handoff_text)
+    except ApiProblem as problem:
+        run.reason = run.reason or problem.code
+    channels.hand_to_human(dialog)
+    title = f"Агент передал диалог: {note or dialog.title or dialog.phone}"
+    deals.agent_task(dialog.client_id, title, minutes=30, to_head=to_head,
+                     fallback=dialog.channel.owner)  # fmt: skip
+
+
+def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
+    """Действие по функции запуска: ответ в стол, черновик менеджеру или ответ клиенту."""
+    run = Run(launch=launch, skill=launch.skill, function=launch.function, dialog=dialog,
+              message=message, model=result["model"], text=result["text"], note=result["note"],
+              reason=result["reason"])  # fmt: skip
+    if result["first"]:  # стоимость запроса пишем в 1 запись, а не в каждую
+        run.tokens_in, run.tokens_out = result["tokens_in"], result["tokens_out"]
+    blocked, handoff = result["blocked"], result["handoff"]
+    if launch.function == Launch.Function.LEARN:
+        run.status = Run.Status.BLOCKED if blocked else Run.Status.SHADOW
+    elif launch.function == Launch.Function.DRAFT:
+        draft = Draft(dialog=dialog, message=message, note=result["note"][:500],
+                      model=result["model"])  # fmt: skip
+        if handoff or blocked:
+            # Окно черновика знает причины передачи. Отказ контролёра там зовётся «unsafe».
+            reason = "unsafe" if blocked else result["reason"] or "model"
+            draft.status, draft.reason = Draft.Status.HANDOFF, reason
+            run.status = Run.Status.BLOCKED if blocked else Run.Status.HANDOFF
+        else:
+            draft.status, draft.text = Draft.Status.READY, result["text"]
+            run.status = Run.Status.DRAFT
+        dialog.drafts.filter(status__in=LIVE).update(status=Draft.Status.DROPPED)
+        draft.save()
+        run.draft = draft
+    elif handoff or blocked:
+        run.status = Run.Status.BLOCKED if blocked else Run.Status.HANDOFF
+        _handoff(dialog, run, policy, launch, result["note"],
+                 to_head=launch.skill == "complaint")  # fmt: skip
+    else:
+        try:
+            run.sent = channels.send_agent(dialog.pk, result["text"])
+            run.status = Run.Status.SENT
+        except ApiProblem as problem:
+            run.status, run.reason = Run.Status.FAILED, problem.code
+        if launch.skill == "complaint":
+            channels.hand_to_human(dialog)
+            deals.agent_task(dialog.client_id, f"Жалоба клиента: {result['note']}"[:200],
+                             minutes=24 * 60, to_head=True,
+                             fallback=dialog.channel.owner)  # fmt: skip
+    run.save()
+    record("agent.answered", obj=dialog,
+           data={"run": run.pk, "launch": launch.pk, "status": run.status,
+                 "reason": run.reason})  # fmt: skip
+    return run
+
+
+def _stop_conditions(dialog, said: str, policy: Policy) -> None:
+    """Жалоба клиента после ответа агента: запуски «сам» этого диалога встают на паузу."""
+    if rules.handoff_reason(said) != "complaint":
+        return
+    spoke = Launch.objects.filter(
+        runs__dialog=dialog, runs__status=Run.Status.SENT, state=Launch.State.ON,
+        function=Launch.Function.AUTO, stop_on_complaint=True,
+    ).distinct()  # fmt: skip
+    for launch in spoke:
+        pause(launch, "complaint")
+
+
+@jobs.handler(ANSWER, attempts=2)
+def answer_job(payload: dict) -> None:
+    """Ответ агента на последнее сообщение клиента в диалоге. Повтор задания ничего не дублирует."""
+    from apps.channels.models import Dialog
+
+    dialog = Dialog.objects.select_related("channel", "client").filter(pk=payload.get("dialog"))
+    dialog = dialog.first()
+    message = channels.awaiting(dialog) if dialog else None
+    policy = get_policy()
+    if message is None or policy.stopped_at:
+        return
+    now = timezone.now()
+    said = message.text or message.transcript
+    _stop_conditions(dialog, said, policy)
+    if channels.agent_may_answer(dialog, now):
+        return
+    skill = route(dialog, message)
+    launches = [
+        launch
+        for launch in matching(skill, circle_of(dialog), dialog.channel_id, policy, now)
+        if not launch.runs.filter(message=message).exists()
+    ]
+    wait = message.sent_at + timedelta(minutes=policy.wait_minutes)
+    later = any(launch.function == Launch.Function.AUTO for launch in launches) and (
+        in_work(policy, now) and now < wait
+    )
+    if later:  # рабочее время: агент даёт менеджеру ответить первым
+        launches = [launch for launch in launches if launch.function != Launch.Function.AUTO]
+    day_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    ready = []
+    writer = None  # клиенту пишет 1 запуск: старший из черновиков и «сам»
+    for launch in launches:
+        writing = launch.function != Launch.Function.LEARN
+        if writing and writer is not None:
+            continue
+        if not launch.runs.filter(dialog=dialog).exists():
+            if _dialogs(launch, day_start) >= launch.daily_dialogs:
+                continue  # лимит диалогов в день
+        if writing:
+            writer = launch
+        ready.append(launch)
+    if ready:
+        _answer(dialog, message, skill, ready, policy)
+    if later:
+        raise jobs.Later(wait)
+    newest = channels.awaiting(dialog)
+    if newest is not None and newest.pk != message.pk:
+        raise jobs.Later(timezone.now())  # клиент написал ещё раз, пока агент отвечал
+
+
+def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy) -> None:
+    said = message.text or message.transcript
+    reason = rules.handoff_reason(said) if said else "no_text"
+    if reason == "complaint" and skill == "complaint":
+        reason = ""  # скилл «Жалоба» сам отвечает на жалобу и передаёт диалог РОП
+    over = {
+        launch.pk
+        for launch in launches
+        if launch.max_messages is not None
+        and launch.runs.filter(dialog=dialog, status__in=SPOKE).count() >= launch.max_messages
+    }
+    result = {"model": "", "text": "", "note": "", "reason": reason, "blocked": False,
+              "handoff": bool(reason), "tokens_in": 0, "tokens_out": 0, "first": True}  # fmt: skip
+    needs_model = not reason and any(launch.pk not in over for launch in launches)
+    if needs_model:
+        if not vault.get("ai_key") or calls_today() >= policy.daily_limit:
+            for launch in launches:
+                Run.objects.create(launch=launch, skill=skill, function=launch.function,
+                                   dialog=dialog, message=message, status=Run.Status.FAILED,
+                                   reason="ai_key_missing" if not vault.get("ai_key")
+                                   else "agent_limit")  # fmt: skip
+            return
+        send = any(launch.function == Launch.Function.AUTO for launch in launches)
+        intro = next((launch.intro for launch in launches if launch.intro), policy.intro)
+        try:
+            answer, allowed = _generate(dialog, message, skill, policy, intro, send)
+        except llm.LlmError as problem:
+            for launch in launches:
+                Run.objects.create(launch=launch, skill=skill, function=launch.function,
+                                   dialog=dialog, message=message, status=Run.Status.FAILED,
+                                   reason=problem.code)  # fmt: skip
+            return
+        action, text, note = parse_answer(answer.text)
+        result.update(model=policy.model, note=note[:500], tokens_in=answer.tokens_in,
+                      tokens_out=answer.tokens_out)  # fmt: skip
+        verdict = rules.check(text, allowed) if text else ""
+        if action == "handoff" or not text:
+            result.update(handoff=True, reason="model")
+        elif verdict:
+            result.update(blocked=True, reason=verdict, text=text[: channels.MAX_TEXT])
+        else:
+            result["text"] = text[: channels.MAX_TEXT]
+    for launch in launches:
+        own = dict(result)
+        if launch.pk in over:
+            own.update(handoff=True, reason="max_messages", text="", blocked=False)
+        _act(launch, dialog, message, policy, own)
+        result["first"] = False
+        if launch.volume and _dialogs(launch) >= launch.volume:
+            pause(launch, "volume")
+
+
+@jobs.handler(CLOSE, every=600)
+def close_job(payload: dict) -> None:
+    """Раз в 10 минут: ответ человека рядом с ответом агента в стол; черновики, на которые
+    человек уже ответил, закрыты. Так копятся данные для обучения."""
+    since = timezone.now() - timedelta(days=14)
+    for run in Run.objects.filter(
+        status__in=(Run.Status.SHADOW, Run.Status.BLOCKED), human_text="", created_at__gte=since
+    ).select_related("message__dialog"):
+        reply = channels.reply_after(run.message)
+        if reply is not None and reply.origin != "agent":
+            Run.objects.filter(pk=run.pk).update(human_text=reply.text or f"[{reply.kind}]")
+    for draft in Draft.objects.filter(status__in=LIVE, created_at__gte=since).select_related(
+        "message__dialog"
+    ):
+        close_draft(draft)

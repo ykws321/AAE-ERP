@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  Bot,
   ChartColumn,
   ClipboardList,
   FileText,
@@ -22,6 +23,7 @@ import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
 import { OpenDialog } from "./nav";
 import Access from "./sections/Access";
+import Agent from "./sections/Agent";
 import CatalogQueue from "./sections/CatalogQueue";
 import Chat from "./sections/Chat";
 import Console from "./sections/Console";
@@ -49,6 +51,7 @@ const ICONS: Record<string, LucideIcon> = {
   console: SlidersHorizontal,
   audit: History,
   access: KeyRound,
+  agent: Bot,
 };
 
 type State =
@@ -289,6 +292,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           {section === "my_day" && <MyDay me={me} />}
           {section === "chat" && <Chat me={me} startWith={chatStart} />}
           {section === "console" && <Console />}
+          {section === "agent" && <Agent me={me} />}
           {section &&
             ![
               "clients",
@@ -298,6 +302,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               "my_day",
               "chat",
               "console",
+              "agent",
             ].includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>

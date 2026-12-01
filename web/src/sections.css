@@ -1740,8 +1740,9 @@ video.msg-media {
   .preview li {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* Кнопки шага стоят у нижнего края окна. Под ними — плотная полоса: текст списка не просвечивает. */
-  .actions {
+  /* Кнопки шага окна стоят у его нижнего края. Под ними — плотная полоса: текст не просвечивает.
+     Кнопки карточек и блоков страницы стоят на месте. */
+  .modal .actions {
     position: sticky;
     bottom: calc(-18px - env(safe-area-inset-bottom));
     padding: 12px 0 calc(18px + env(safe-area-inset-bottom));
@@ -1765,4 +1766,197 @@ video.msg-media {
 .msg-actions {
   display: flex;
   gap: 16px;
+}
+
+/* Раздел «Агент». Кнопка «Стоп» — цвет опасного действия: она глушит агента сразу. */
+.primary.danger {
+  color: var(--accent-ink);
+  background: var(--danger);
+}
+.agent-state {
+  margin: 0 0 var(--gap);
+}
+.agent-tabs {
+  margin-bottom: var(--gap);
+}
+.agent-part {
+  margin-top: calc(var(--gap) * 2);
+}
+.agent-part h2 {
+  margin: 0 0 4px;
+  font-size: var(--t-l);
+}
+.rows.figures .rows-head,
+.rows.figures .row {
+  grid-template-columns: minmax(0, 2fr) repeat(var(--figure-columns), minmax(0, 1fr));
+}
+.rows.figures .num,
+.rows.figures .rows-head span:not(:first-child) {
+  text-align: right;
+}
+.number-card .actions {
+  justify-content: flex-start;
+}
+.agent-cards {
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+.agent-cards dl {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+}
+.agent-cards dd {
+  overflow-wrap: break-word;
+}
+/* Выбор функции запуска: название и подсказка под ним. */
+.checks label.choice {
+  align-items: flex-start;
+  padding: 6px 0;
+}
+.checks label.choice input {
+  margin-top: 2px;
+}
+.choice span {
+  display: grid;
+  gap: 2px;
+}
+.choice small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.agent-runs {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.agent-run {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.agent-run header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+}
+.agent-run header .link {
+  font-weight: 600;
+}
+.agent-run dl {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+.agent-run dt {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.agent-run dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-run .run-reason {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.agent-run .run-reason.bad {
+  color: var(--danger);
+}
+.agent-review {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.agent-review .actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.agent-review button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.agent-review button.danger[aria-pressed="true"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+.badge.run-sent,
+.badge.review-match {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.badge.run-blocked,
+.badge.run-failed,
+.badge.review-critical {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+@media (max-width: 860px) {
+  .rows.figures .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .agent-tabs {
+    display: flex;
+    width: 100%;
+  }
+  .agent-tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .agent-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rows.figures .row span:first-child {
+    font-weight: 600;
+  }
+  .rows.figures .row .blank {
+    display: none;
+  }
+  .rows.figures .row span[data-title] {
+    display: flex;
+    justify-content: space-between;
+    text-align: left;
+  }
+  .rows.figures .row span[data-title]::before {
+    font-size: var(--t-s);
+    color: var(--ink-2);
+    content: attr(data-title);
+  }
+  .agent-run dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .agent-run dd {
+    margin-bottom: 6px;
+  }
+}
+.agent-form + .agent-form {
+  padding-top: var(--gap);
+  margin-top: var(--gap);
+  border-top: 1px solid var(--line);
+}
+.agent-form h3 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.draft-redo .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 0;
+}
+.draft-rec {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--t-s);
 }

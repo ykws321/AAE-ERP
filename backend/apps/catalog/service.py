@@ -248,6 +248,37 @@ def search_products(
     return page, total
 
 
+def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[dict]:
+    """Товары для ответа агента по словам сообщения клиента. Больше совпавших слов — выше.
+
+    Слово короче 4 букв система не ищет: «мне», «для». prices: в ответе цены по типам цен.
+    """
+    words = [word for word in name_key(text).split() if len(word) >= 4][:12]
+    if not words:
+        return []
+    stems = {word[:-2] if len(word) > 6 else word for word in words}  # «глазурь» и «глазури»
+    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    found = {}
+    for stem in stems:
+        for product in rows.filter(name_key__contains=stem)[:50]:
+            found.setdefault(product.pk, [product, 0])[1] += 1
+    best = sorted(found.values(), key=lambda pair: (-pair[1], pair[0].name_key))[:limit]
+    result = []
+    for product, _ in best:
+        card = {"товар": product.name, "единица": product.unit}
+        if product.pack_size:
+            card["фасовка"] = f"{product.pack_size.normalize():f} {product.pack_unit}".strip()
+        if prices:
+            card["цены"] = {
+                row.price_type.name: float(row.value)
+                # Поздняя цена типа идёт последней и остаётся в словаре.
+                for row in product.prices.select_related("price_type").order_by("period", "id")
+                if row.price_type.is_active
+            }
+        result.append(card)
+    return result
+
+
 def price_types() -> list[PriceType]:
     return list(PriceType.objects.filter(is_active=True))
 

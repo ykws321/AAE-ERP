@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
-import { formatMoment } from "../format";
+import { clockOptions, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { AgentPolicy, ChatChannels, JobsState, SecretRow, VoiceState } from "../types";
@@ -53,7 +53,126 @@ function KeyForm(props: { name: string; onClose: (rows: SecretRow[] | null) => v
   );
 }
 
-// Настройка агента: черновики, представление, модель и дневной лимит.
+// Рабочее время компании, ожидание менеджера, текст передачи и цены агента.
+function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) => void }) {
+  const policy = props.policy;
+  const [from, setFrom] = useState(policy.work_from);
+  const [to, setTo] = useState(policy.work_to);
+  const [days, setDays] = useState(policy.work_days);
+  const [wait, setWait] = useState(String(policy.wait_minutes));
+  const [handoff, setHandoff] = useState(policy.handoff_text);
+  const [prices, setPrices] = useState(policy.prices_on);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function toggleDay(day: string) {
+    setDays((value) => (value.includes(day) ? value.replace(day, "") : value + day));
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setNote("");
+    try {
+      const body = {
+        work_from: from,
+        work_to: to,
+        work_days: days,
+        wait_minutes: Number(wait),
+        handoff_text: handoff,
+        prices_on: prices,
+      };
+      props.onSaved(await postJson<AgentPolicy>("/api/v1/agent/hours", body));
+      setError("");
+      setNote(t.agent.saved);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="form agent-form" onSubmit={save}>
+      <h3>{t.agent.hours}</h3>
+      <p className="form-hint">{t.agent.hoursHint}</p>
+      <div className="pair">
+        <label className="field">
+          {t.agent.workFrom}
+          <select value={from} onChange={(event) => setFrom(event.target.value)}>
+            {clockOptions(from).map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          {t.agent.workTo}
+          <select value={to} onChange={(event) => setTo(event.target.value)}>
+            {clockOptions(to).map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <fieldset className="checks">
+        <legend>{t.agent.workDays}</legend>
+        <div className="week">
+          {t.chat.weekDays.map((name, index) => (
+            <label key={name}>
+              <input
+                type="checkbox"
+                checked={days.includes(String(index + 1))}
+                onChange={() => toggleDay(String(index + 1))}
+              />
+              {name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <label className="field">
+        {t.agent.wait}
+        <input
+          type="number"
+          min={0}
+          max={60}
+          required
+          value={wait}
+          onChange={(event) => setWait(event.target.value)}
+        />
+      </label>
+      <p className="form-hint">{t.agent.waitHint}</p>
+      <label className="field">
+        {t.agent.handoffText}
+        <textarea
+          rows={2}
+          maxLength={300}
+          value={handoff}
+          onChange={(event) => setHandoff(event.target.value)}
+        />
+      </label>
+      <p className="form-hint">{t.agent.handoffHint}</p>
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={prices}
+          onChange={(event) => setPrices(event.target.checked)}
+        />
+        {t.agent.prices}
+      </label>
+      <p className="form-hint">{t.agent.pricesHint}</p>
+      {error && <ErrorLine text={error} />}
+      <div className="actions">
+        <button className="primary compact" type="submit" disabled={busy}>
+          {busy ? t.saving : t.agent.save}
+        </button>
+        {note && <span className="muted">{note}</span>}
+      </div>
+    </form>
+  );
+}
+
+// Настройка агента: черновик по кнопке, представление, модель и дневной лимит запросов.
 function AgentBlock({ turn }: { turn: number }) {
   const [policy, setPolicy] = useState<AgentPolicy | null>(null);
   const [on, setOn] = useState(false);
@@ -125,7 +244,7 @@ function AgentBlock({ turn }: { turn: number }) {
               />
             </label>
           </div>
-          <p className="muted num">{t.agent.today(policy.drafts_today, policy.daily_limit)}</p>
+          <p className="muted num">{t.agent.today(policy.calls_today, policy.daily_limit)}</p>
           {error && <ErrorLine text={error} />}
           <div className="actions">
             <button className="primary compact" type="submit" disabled={busy}>
@@ -135,6 +254,7 @@ function AgentBlock({ turn }: { turn: number }) {
           </div>
         </form>
       )}
+      {policy && <WorkHours policy={policy} onSaved={setPolicy} />}
       {!policy && error && <ErrorLine text={error} />}
     </section>
   );

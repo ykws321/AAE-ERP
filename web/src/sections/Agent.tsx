@@ -1,0 +1,835 @@
+import { useCallback, useContext, useEffect, useState } from "react";
+import type { CSSProperties, FormEvent, ReactNode } from "react";
+import { OctagonX, Pause, Pencil, Play, Plus, Power, Search } from "lucide-react";
+import { getJson, postJson } from "../api";
+import type { Me } from "../api";
+import { formatCount, formatDate, formatMoment } from "../format";
+import { problemText, useDebounced, useList } from "../hooks";
+import { OpenDialog } from "../nav";
+import { errorText, t } from "../strings";
+import type {
+  AgentCost,
+  AgentLaunch,
+  AgentLaunches,
+  AgentReadiness,
+  AgentRun,
+  AgentState,
+} from "../types";
+import { Empty, ErrorLine, Modal } from "../ui";
+
+const API = "/api/v1/agent";
+const p = t.agentPage;
+
+type Tab = "launches" | "review" | "journal" | "costs";
+
+// Раздел «Агент»: «Стоп», запуски скиллов, разбор ответов, журнал и расход на модель ИИ.
+export default function Agent({ me }: { me: Me }) {
+  const canChat = me.menu.includes("chat");
+  const [state, setState] = useState<AgentState | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<Tab>("launches");
+  const [turn, setTurn] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const refresh = useCallback(() => setTurn((value) => value + 1), []);
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentState>(`${API}/state`)
+      .then((data) => {
+        if (!active) return;
+        setState(data);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  async function flip(stop: boolean) {
+    if (!window.confirm(stop ? p.stopAsk : p.resumeAsk)) return;
+    setBusy(true);
+    try {
+      await postJson<AgentState>(`${API}/${stop ? "stop" : "resume"}`);
+      refresh();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tabs: Tab[] = ["launches"];
+  if (state?.can_review) tabs.push("review", "journal");
+  if (state?.can_edit) tabs.push("costs");
+
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.agent}</h1>
+        <div className="head-actions">
+          {state && !state.stopped && state.can_stop && (
+            <button
+              className="primary compact danger"
+              type="button"
+              disabled={busy}
+              onClick={() => void flip(true)}
+            >
+              <OctagonX aria-hidden="true" />
+              {p.stop}
+            </button>
+          )}
+          {state?.stopped && state.can_resume && (
+            <button
+              className="primary compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void flip(false)}
+            >
+              <Play aria-hidden="true" />
+              {p.resume}
+            </button>
+          )}
+        </div>
+      </div>
+      {state && <StateLine state={state} />}
+      {error && <ErrorLine text={error} onRetry={refresh} />}
+      {!state && !error && <p className="muted">{t.loading}</p>}
+      {state && tabs.length > 1 && (
+        <div className="switch agent-tabs" role="group" aria-label={p.tabsLabel}>
+          {tabs.map((key) => (
+            <button type="button" key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>
+              {p.tabs[key]}
+            </button>
+          ))}
+        </div>
+      )}
+      {state && tab === "launches" && (
+        <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
+      )}
+      {state && tab === "review" && <Runs todo canChat={canChat} />}
+      {state && tab === "journal" && <Runs todo={false} canChat={canChat} />}
+      {state && tab === "costs" && <Costs />}
+    </>
+  );
+}
+
+function StateLine({ state }: { state: AgentState }) {
+  if (state.stopped)
+    return (
+      <p className="alert-line" role="status">
+        {p.stopped(formatMoment(state.stopped_at), state.stopped_by)}
+      </p>
+    );
+  return (
+    <p className="muted num agent-state" role="status">
+      {p.working(state.learn, state.draft, state.auto)}
+    </p>
+  );
+}
+
+// --- Запуски --------------------------------------------------------------------------
+
+function Launches(props: { turn: number; canStop: boolean; onChange: () => void }) {
+  const [data, setData] = useState<AgentLaunches | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<AgentLaunch | "new" | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentLaunches>(`${API}/launches`)
+      .then((answer) => {
+        if (!active) return;
+        setData(answer);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.turn]);
+
+  async function act(launch: AgentLaunch, path: string, body: object = {}, ask = "") {
+    if (ask && !window.confirm(ask)) return;
+    setBusy(true);
+    try {
+      await postJson(`${API}/launches/${launch.id}/${path}`, body);
+      setError("");
+      props.onChange();
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!data) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  return (
+    <>
+      {data.can_edit && (
+        <div className="toolbar">
+          <button className="primary compact" type="button" onClick={() => setEditing("new")}>
+            <Plus aria-hidden="true" />
+            {p.add}
+          </button>
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+      {data.items.length === 0 && <Empty title={p.noLaunches} hint={p.noLaunchesHint} />}
+      <ul className="numbers agent-cards">
+        {data.items.map((launch) => (
+          <li key={launch.id} className="number-card">
+            <LaunchCard launch={launch} />
+            <div className="actions">
+              {props.canStop && launch.state === "on" && (
+                <button
+                  className="ghost compact"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(launch, "state", { state: "paused" })}
+                >
+                  <Pause aria-hidden="true" />
+                  {p.pause}
+                </button>
+              )}
+              {data.can_edit && launch.state === "paused" && (
+                <button
+                  className="ghost compact"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(launch, "state", { state: "on" })}
+                >
+                  <Play aria-hidden="true" />
+                  {p.goOn}
+                </button>
+              )}
+              {data.can_edit && (
+                <button className="ghost compact" type="button" onClick={() => setEditing(launch)}>
+                  <Pencil aria-hidden="true" />
+                  {p.edit}
+                </button>
+              )}
+              {data.can_edit && launch.state !== "off" && (
+                <button
+                  className="ghost compact danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(launch, "state", { state: "off" }, p.turnOffAsk)}
+                >
+                  <Power aria-hidden="true" />
+                  {p.turnOff}
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Readiness rows={data.readiness} />
+      {editing && (
+        <LaunchForm
+          launch={editing === "new" ? null : editing}
+          channels={data.channels}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            props.onChange();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const STATE_BADGE: Record<string, string> = {
+  on: "state-working",
+  paused: "state-failed",
+  off: "",
+};
+
+function LaunchCard({ launch }: { launch: AgentLaunch }) {
+  const limit = (value: number | null) => (value === null ? p.noLimit : String(value));
+  const stats = launch.stats;
+  return (
+    <>
+      <header>
+        <b>{t.agentSkills[launch.skill] ?? launch.skill}</b>
+        <span className="badge">{t.agentFunctions[launch.function] ?? launch.function}</span>
+        <span className={`badge ${STATE_BADGE[launch.state] ?? ""}`}>
+          {t.agentStates[launch.state] ?? launch.state}
+        </span>
+      </header>
+      {launch.state === "paused" && launch.reason && (
+        <p className="pause-note" role="status">
+          {t.agentPauses[launch.reason] ?? launch.reason}
+        </p>
+      )}
+      <dl>
+        <dt>{p.circle}</dt>
+        <dd>{t.agentCircles[launch.circle] ?? launch.circle}</dd>
+        <dt>{p.channels}</dt>
+        <dd>{launch.channels.join(", ") || p.allChannels}</dd>
+        <dt>{p.hours}</dt>
+        <dd>{t.agentHours[launch.hours] ?? launch.hours}</dd>
+        {launch.function !== "learn" && (
+          <>
+            <dt>{p.maxMessagesShort}</dt>
+            <dd className="num">{limit(launch.max_messages)}</dd>
+          </>
+        )}
+        <dt>{p.volume}</dt>
+        <dd className="num">{limit(launch.volume)}</dd>
+        <dt>{p.dailyDialogs}</dt>
+        <dd className="num">{launch.daily_dialogs}</dd>
+        {launch.function === "auto" && (
+          <>
+            <dt>{p.intro}</dt>
+            <dd>{launch.intro || p.introFromConsole}</dd>
+            <dt>{p.onComplaint}</dt>
+            <dd>{launch.stop_on_complaint ? p.pauseOnComplaint : p.goOnComplaint}</dd>
+          </>
+        )}
+        <dt>{p.author}</dt>
+        <dd>{launch.created_by}</dd>
+      </dl>
+      <p className="muted num">
+        {p.stats(stats.dialogs, stats.dialogs_today, stats.answers, stats.handoffs)}
+      </p>
+      {launch.function === "draft" && (
+        <p className="muted num">{p.draftStats(stats.drafts_used, stats.drafts_clean)}</p>
+      )}
+    </>
+  );
+}
+
+function percent(part: number, whole: number): string {
+  return whole ? `${Math.round((part * 100) / whole)}%` : "—";
+}
+
+// Таблица чисел: на компьютере — колонки, на телефоне — подписи у каждого числа.
+function Figures(props: { label: string; head: string[]; rows: ReactNode[][] }) {
+  return (
+    <div
+      className="rows figures"
+      role="table"
+      aria-label={props.label}
+      style={{ "--figure-columns": props.head.length - 1 } as CSSProperties}
+    >
+      <div className="rows-head" role="row">
+        {props.head.map((title) => (
+          <span role="columnheader" key={title}>
+            {title}
+          </span>
+        ))}
+      </div>
+      {props.rows.map((cells, index) => (
+        <div className="row" role="row" key={index}>
+          {cells.map((cell, column) =>
+            cell === "" ? (
+              <span role="cell" key={column} className="blank" />
+            ) : (
+              <span
+                role="cell"
+                key={column}
+                className={column ? "num" : undefined}
+                data-title={column ? props.head[column] : undefined}
+              >
+                {typeof cell === "number" ? formatCount(cell) : cell}
+              </span>
+            ),
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Readiness({ rows }: { rows: AgentReadiness[] }) {
+  return (
+    <section className="agent-part">
+      <h2>{p.readiness}</h2>
+      <p className="muted">{p.readinessHint}</p>
+      <Figures
+        label={p.readiness}
+        head={p.readinessHead}
+        rows={rows.map((row) => [
+          t.agentSkills[row.skill] ?? row.skill,
+          row.days,
+          row.shadow,
+          row.reviewed,
+          percent(row.match, row.reviewed),
+          row.critical_last50,
+          row.drafts,
+          percent(row.drafts_clean, row.drafts),
+        ])}
+      />
+    </section>
+  );
+}
+
+// Число в поле формы: пустое поле — «без предела».
+function numberOrNull(value: string): number | null {
+  return value.trim() === "" ? null : Number(value);
+}
+
+function LaunchForm(props: {
+  launch: AgentLaunch | null;
+  channels: { id: number; title: string }[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const launch = props.launch;
+  const [skill, setSkill] = useState(launch?.skill ?? Object.keys(t.agentSkills)[0]);
+  const [kind, setKind] = useState(launch?.function ?? "learn");
+  const [circle, setCircle] = useState(launch?.circle ?? "all");
+  const [picked, setPicked] = useState<number[]>(launch?.channel_ids ?? []);
+  const [hours, setHours] = useState(launch?.hours ?? "always");
+  const [maxMessages, setMaxMessages] = useState(String(launch?.max_messages ?? ""));
+  const [volume, setVolume] = useState(String(launch?.volume ?? ""));
+  const [daily, setDaily] = useState(String(launch?.daily_dialogs ?? 30));
+  const [intro, setIntro] = useState(launch?.intro ?? "");
+  const [stopOnComplaint, setStopOnComplaint] = useState(launch?.stop_on_complaint ?? true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function toggle(id: number) {
+    setPicked((value) => (value.includes(id) ? value.filter((one) => one !== id) : [...value, id]));
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const body = {
+      skill,
+      function: kind,
+      circle,
+      channel_ids: picked,
+      hours,
+      max_messages: numberOrNull(maxMessages),
+      volume: numberOrNull(volume),
+      daily_dialogs: Number(daily) || 0,
+      intro,
+      stop_on_complaint: stopOnComplaint,
+    };
+    try {
+      await postJson(launch ? `${API}/launches/${launch.id}` : `${API}/launches`, body);
+      props.onSaved();
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={launch ? p.formEdit : p.formNew} onClose={props.onClose} wide sticky>
+      <form className="form" onSubmit={save}>
+        <div className="pair">
+          <label className="field">
+            {p.skill}
+            <select value={skill} onChange={(event) => setSkill(event.target.value)}>
+              {Object.entries(t.agentSkills).map(([key, title]) => (
+                <option key={key} value={key}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {p.circle}
+            <select value={circle} onChange={(event) => setCircle(event.target.value)}>
+              {Object.entries(t.agentCircles).map(([key, title]) => (
+                <option key={key} value={key}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="form-hint">{p.circleHints[circle]}</p>
+        <fieldset className="checks">
+          <legend>{p.function}</legend>
+          {Object.entries(t.agentFunctions).map(([key, title]) => (
+            <label key={key} className="choice">
+              <input
+                type="radio"
+                name="function"
+                checked={kind === key}
+                onChange={() => setKind(key)}
+              />
+              <span>
+                <b>{title}</b>
+                <small>{p.functionHints[key]}</small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {kind !== "learn" && <p className="form-hint">{p.writesNote}</p>}
+        <fieldset className="checks">
+          <legend>{p.channels}</legend>
+          {props.channels.map((channel) => (
+            <label key={channel.id}>
+              <input
+                type="checkbox"
+                checked={picked.includes(channel.id)}
+                onChange={() => toggle(channel.id)}
+              />
+              {channel.title}
+            </label>
+          ))}
+          <p className="form-hint">{p.channelsHint}</p>
+        </fieldset>
+        <div className="pair">
+          <label className="field">
+            {p.hours}
+            <select value={hours} onChange={(event) => setHours(event.target.value)}>
+              {Object.entries(t.agentHours).map(([key, title]) => (
+                <option key={key} value={key}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {p.dailyDialogs}
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              required
+              value={daily}
+              onChange={(event) => setDaily(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="pair">
+          {kind !== "learn" && (
+            <label className="field">
+              {p.maxMessages}
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={maxMessages}
+                onChange={(event) => setMaxMessages(event.target.value)}
+              />
+            </label>
+          )}
+          <label className="field">
+            {p.volume}
+            <input
+              type="number"
+              min={1}
+              max={10000}
+              value={volume}
+              onChange={(event) => setVolume(event.target.value)}
+            />
+          </label>
+        </div>
+        <p className="form-hint">{p.limitHint}</p>
+        {kind === "auto" && (
+          <>
+            <label className="field">
+              {p.intro}
+              <input
+                type="text"
+                maxLength={200}
+                value={intro}
+                onChange={(event) => setIntro(event.target.value)}
+              />
+            </label>
+            <p className="form-hint">{p.introHint}</p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={stopOnComplaint}
+                onChange={(event) => setStopOnComplaint(event.target.checked)}
+              />
+              {p.stopOnComplaint}
+            </label>
+          </>
+        )}
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : t.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// --- Разбор и журнал ------------------------------------------------------------------
+
+type RunsPage = { items: AgentRun[]; total: number };
+
+function runReason(run: AgentRun): string {
+  if (!run.reason) return "";
+  if (run.status === "blocked") return t.agentVerdicts[run.reason] ?? run.reason;
+  return t.draftReasons[run.reason] ?? errorText(run.reason);
+}
+
+function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
+  const [status, setStatus] = useState("");
+  const [skill, setSkill] = useState("");
+  const [review, setReview] = useState("");
+  const [query, setQuery] = useState("");
+  const late = useDebounced(query);
+  const list = useList<AgentRun, RunsPage>(
+    (offset) =>
+      getJson<RunsPage>(`${API}/runs`, {
+        review: todo ? "todo" : review,
+        status,
+        skill,
+        q: late,
+        offset,
+      }),
+    `${todo}|${status}|${skill}|${review}|${late}`,
+  );
+  const [changed, setChanged] = useState<Record<number, AgentRun>>({});
+  const total = list.data?.total ?? 0;
+
+  return (
+    <>
+      {todo ? (
+        <p className="muted">{p.todoHint}</p>
+      ) : (
+        <div className="toolbar">
+          <label className="search">
+            <Search aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={p.searchRuns}
+              placeholder={p.searchRuns}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <select
+            aria-label={p.allStatuses}
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+          >
+            <option value="">{p.allStatuses}</option>
+            {Object.entries(t.agentRuns).map(([key, title]) => (
+              <option key={key} value={key}>
+                {title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={p.allSkills}
+            value={skill}
+            onChange={(event) => setSkill(event.target.value)}
+          >
+            <option value="">{p.allSkills}</option>
+            {Object.entries(t.agentSkills).map(([key, title]) => (
+              <option key={key} value={key}>
+                {title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={p.allReviews}
+            value={review}
+            onChange={(event) => setReview(event.target.value)}
+          >
+            <option value="">{p.allReviews}</option>
+            {Object.entries(t.agentReviews).map(([key, title]) => (
+              <option key={key} value={key}>
+                {title}
+              </option>
+            ))}
+            <option value="noted">{p.noted}</option>
+          </select>
+          {list.data && <span className="count num">{p.found(total)}</span>}
+        </div>
+      )}
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {list.data && total === 0 && <Empty title={todo ? p.noTodo : p.noRuns} />}
+      <ul className="agent-runs">
+        {list.items.map((item) => {
+          const run = changed[item.id] ?? item;
+          return (
+            <RunCard
+              key={run.id}
+              run={run}
+              canChat={canChat}
+              onReviewed={(next) => setChanged((value) => ({ ...value, [next.id]: next }))}
+            />
+          );
+        })}
+      </ul>
+      {list.items.length < total && (
+        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+          {list.busy ? t.loading : t.more}
+        </button>
+      )}
+      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+    </>
+  );
+}
+
+function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: AgentRun) => void }) {
+  const { run, onReviewed } = props;
+  const openDialog = useContext(OpenDialog);
+  const [note, setNote] = useState(run.review_note);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reason = runReason(run);
+  // Красным — только отказ контролёра и ошибка. Передача человеку — обычный итог.
+  const bad = run.status === "blocked" || run.status === "failed";
+
+  async function review(value: string) {
+    if (value === "critical" && !window.confirm(p.criticalAsk)) return;
+    setBusy(true);
+    try {
+      onReviewed(await postJson<AgentRun>(`${API}/runs/${run.id}/review`, { review: value, note }));
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="agent-run">
+      <header>
+        {props.canChat ? (
+          <button className="link" type="button" onClick={() => openDialog(run.dialog_id)}>
+            {run.who}
+          </button>
+        ) : (
+          <b>{run.who}</b>
+        )}
+        <span className="muted num">{formatMoment(run.created_at)}</span>
+        <span className="badge">{t.agentSkills[run.skill] ?? run.skill}</span>
+        <span className={`badge run-${run.status}`}>{t.agentRuns[run.status] ?? run.status}</span>
+        {run.review && (
+          <span className={`badge review-${run.review}`}>
+            {p.reviewed(t.agentReviews[run.review] ?? run.review, run.reviewed_by)}
+          </span>
+        )}
+      </header>
+      <dl>
+        <dt>{p.client}</dt>
+        <dd>{run.client_text}</dd>
+        <dt>{p.answer}</dt>
+        <dd>{run.text || p.noAnswer}</dd>
+        {run.status === "sent" && (
+          <>
+            <dt>{p.delivery}</dt>
+            <dd>
+              {run.delivery === "cancelled"
+                ? p.cancelled
+                : (t.chatStatus[run.delivery] ?? run.delivery)}
+            </dd>
+          </>
+        )}
+        {reason && (
+          <>
+            <dt />
+            <dd className={bad ? "run-reason bad" : "run-reason"}>{reason}</dd>
+          </>
+        )}
+        {run.note && (
+          <>
+            <dt>{p.note}</dt>
+            <dd>{run.note}</dd>
+          </>
+        )}
+        {run.function === "learn" && (
+          <>
+            <dt>{p.human}</dt>
+            <dd>{run.human_text || p.noHuman}</dd>
+          </>
+        )}
+        {run.review_note && (
+          <>
+            <dt>{p.reviewComment}</dt>
+            <dd>{run.review_note}</dd>
+          </>
+        )}
+      </dl>
+      {run.status !== "failed" && (
+        <div className="agent-review">
+          <label className="field">
+            {p.reviewNote}
+            <input
+              type="text"
+              maxLength={300}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          <div className="actions">
+            {Object.entries(t.agentReviews).map(([key, title]) => (
+              <button
+                key={key}
+                type="button"
+                className={key === "critical" ? "ghost compact danger" : "ghost compact"}
+                aria-pressed={run.review === key}
+                disabled={busy}
+                onClick={() => void review(key)}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+          {error && <ErrorLine text={error} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
+// --- Расход ---------------------------------------------------------------------------
+
+function Costs() {
+  const [rows, setRows] = useState<AgentCost[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentCost[]>(`${API}/costs`)
+      .then((data) => active && setRows(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!rows) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  const sum = (pick: (row: AgentCost) => number) => rows.reduce((all, row) => all + pick(row), 0);
+  const name = (skill: string) => (skill === "button" ? p.button : (t.agentSkills[skill] ?? skill));
+  return (
+    <section>
+      <p className="muted">{p.costsHint}</p>
+      {rows.length === 0 ? (
+        <Empty title={p.noCosts} />
+      ) : (
+        <Figures
+          label={p.tabs.costs}
+          head={p.costsHead}
+          rows={[
+            ...rows.map((row) => [
+              formatDate(row.day),
+              name(row.skill),
+              row.calls,
+              row.tokens_in,
+              row.tokens_out,
+            ]),
+            [
+              p.total,
+              "",
+              sum((row) => row.calls),
+              sum((row) => row.tokens_in),
+              sum((row) => row.tokens_out),
+            ],
+          ]}
+        />
+      )}
+    </section>
+  );
+}

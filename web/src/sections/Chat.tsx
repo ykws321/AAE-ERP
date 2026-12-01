@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import {
   ArrowLeft,
+  Bot,
+  BotOff,
   Lock,
   LockOpen,
   MessageSquareOff,
@@ -141,7 +143,9 @@ function Waiting(props: { message: ChatMessage; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const stuck = message.status === "failed" || message.status === "unsure";
-  if (message.origin !== "system" || (message.status !== "queued" && !stuck)) return null;
+  // Ответ агента в очереди номера сотрудник тоже может убрать.
+  const ours = message.origin === "system" || message.origin === "agent";
+  if (!ours || (message.status !== "queued" && !stuck)) return null;
 
   async function act(what: "cancel" | "retry") {
     setBusy(true);
@@ -332,6 +336,11 @@ function Feed(props: {
     });
   }
 
+  // «Ведёт человек»: агент не отвечает в этом диалоге.
+  function toggleHuman(dialog: ChatDialog) {
+    void act(() => postJson(`${API}/dialogs/${dialogId}/human`, { human: !dialog.human_only }));
+  }
+
   // «Не писать первым»: отметку ставит сотрудник диалога, снимает руководитель.
   function toggleStop(stopped: boolean) {
     if (!window.confirm(stopped ? t.chat.stopLiftAsk : t.chat.stopAsk)) return;
@@ -368,6 +377,7 @@ function Feed(props: {
                   dialog.client_id ? clientLabel(dialog) : t.chat.noCard,
                   dialog.channel,
                   feed?.stopped ? t.chat.stopBadge : "",
+                  dialog.human_only ? t.chat.humanBadge : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -384,6 +394,19 @@ function Feed(props: {
                 onClick={() => toggleStop(feed.stopped)}
               >
                 <MessageSquareOff aria-hidden="true" />
+              </button>
+            )}
+            {!dialog.is_personal && (
+              <button
+                className="icon-button"
+                type="button"
+                aria-pressed={dialog.human_only}
+                aria-label={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
+                title={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
+                disabled={busy}
+                onClick={() => toggleHuman(dialog)}
+              >
+                {dialog.human_only ? <BotOff aria-hidden="true" /> : <Bot aria-hidden="true" />}
               </button>
             )}
             <button

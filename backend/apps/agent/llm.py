@@ -15,12 +15,17 @@ VERSION = "2023-06-01"
 TIMEOUT = 60
 
 
+# Вид ошибки модели -> код ошибки для экрана и журнала агента.
+CODES = {"auth": "ai_key_rejected", "busy": "ai_busy", "down": "ai_down", "bad": "ai_down"}
+
+
 class LlmError(Exception):
     """Модель не ответила. kind: auth (ключ не принят), busy (лимит службы), down, bad."""
 
     def __init__(self, kind: str):
         super().__init__(kind)
         self.kind = kind
+        self.code = CODES[kind]
 
 
 @dataclass

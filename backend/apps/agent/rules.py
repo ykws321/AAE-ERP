@@ -5,6 +5,7 @@
 """
 
 import re
+from decimal import Decimal, InvalidOperation
 
 # Причина передачи диалога человеку -> слова в сообщении клиента (русский и казахский).
 HANDOFF = (
@@ -39,8 +40,8 @@ HANDOFF = (
 HUMAN_CLAIM = (
     r"я (не бот|не робот|человек|живой)|это не бот|не бот\b|с вами (говорит|общается) человек"
 )
-# Цена в черновике. У агента пока нет инструмента цен: любая сумма в тексте придумана.
-PRICE = r"\d[\d\s.,]*\s?(тг|тенге|₸|kzt|руб\w*|\$|usd|сом\w*)"
+# Цена в черновике: сумма с денежной единицей.
+PRICE = r"(\d[\d\s.,]*)\s?(тг|тенге|₸|kzt|руб\w*|\$|usd|сом\w*)"
 
 
 def handoff_reason(text: str) -> str:
@@ -52,9 +53,35 @@ def handoff_reason(text: str) -> str:
     return ""
 
 
+def _amount(text: str) -> Decimal | None:
+    digits = re.sub(r"[\s ]", "", text).replace(",", ".").rstrip(".")
+    try:
+        return Decimal(digits)
+    except InvalidOperation:
+        return None
+
+
+# Отказы контролёра: ответ назвал агента человеком, назвал цену вне каталога, тронул документы.
+VERDICTS = ("human_claim", "price", "documents")
+
+
+def check(draft: str, prices: tuple = ()) -> str:
+    """Контролёр: правило, которое нарушает ответ агента. Нет нарушения — пустая строка.
+
+    prices — цены из каталога, которые агенту можно назвать. Другая сумма — придуманная цена.
+    """
+    low = draft.lower()
+    if re.search(HUMAN_CLAIM, low):
+        return "human_claim"
+    allowed = {Decimal(str(value)) for value in prices}
+    for match in re.finditer(PRICE, low):
+        if _amount(match.group(1)) not in allowed:
+            return "price"
+    if any(re.search(pattern, low) for reason, pattern in HANDOFF if reason == "documents"):
+        return "documents"
+    return ""
+
+
 def unsafe(draft: str) -> bool:
     """Черновик нарушает правило: «я человек», сумма денег или режим документов."""
-    low = draft.lower()
-    if re.search(HUMAN_CLAIM, low) or re.search(PRICE, low):
-        return True
-    return any(re.search(pattern, low) for reason, pattern in HANDOFF if reason == "documents")
+    return bool(check(draft))

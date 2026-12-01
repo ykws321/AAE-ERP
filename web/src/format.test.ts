@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clockOptions,
+  formatCount,
   formatDate,
   formatMoment,
   formatMoney,
@@ -29,6 +30,15 @@ describe("formatDate", () => {
   it("gives an empty text for no date", () => {
     expect(formatDate(null)).toBe("");
     expect(formatDate("soon")).toBe("");
+  });
+});
+
+describe("formatCount", () => {
+  it("groups digits and keeps small numbers", () => {
+    expect(formatCount(12500)).toBe("12\u00a0500");
+    expect(formatCount(1234567)).toBe("1\u00a0234\u00a0567");
+    expect(formatCount(60)).toBe("60");
+    expect(formatCount(0)).toBe("0");
   });
 });
 

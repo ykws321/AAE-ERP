@@ -5,7 +5,9 @@ from pathlib import Path
 
 from apps.accounts.models import Role
 from apps.accounts.roles import ALL_SECTIONS
+from apps.agent import catalog as agent_catalog
 from apps.agent import rules as agent_rules
+from apps.agent.models import Launch, Run
 from apps.channels.models import Channel, Message
 from apps.clients import importer
 from apps.clients.models import Client
@@ -117,5 +119,19 @@ def test_every_kind_of_a_background_job_has_a_label():
 
 
 def test_every_reason_of_a_handoff_has_a_text():
-    reasons = {reason for reason, _ in agent_rules.HANDOFF} | {"no_text", "model", "unsafe"}
+    # max_messages: запуск с черновиками передаёт диалог после предела сообщений агента.
+    extra = {"no_text", "model", "unsafe", "max_messages"}
+    reasons = {reason for reason, _ in agent_rules.HANDOFF} | extra
     assert keys_of("draftReasons") == reasons
+
+
+def test_agent_codes_have_labels():
+    assert keys_of("agentSkills") == set(agent_catalog.SKILLS)
+    assert keys_of("agentFunctions") == set(agent_catalog.FUNCTIONS) == set(Launch.Function.values)
+    assert keys_of("agentCircles") == set(agent_catalog.CIRCLES) == set(Launch.Circle.values)
+    assert keys_of("agentHours") == set(Launch.Hours.values)
+    assert keys_of("agentStates") == set(Launch.State.values)
+    assert keys_of("agentPauses") == set(agent_catalog.PAUSES)
+    assert keys_of("agentRuns") == set(Run.Status.values)
+    assert keys_of("agentReviews") == set(Run.Review.values)
+    assert keys_of("agentVerdicts") == set(agent_rules.VERDICTS)

@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Bot } from "lucide-react";
-import { getJson, postJson } from "../api";
+import { Bot, Mic, Square } from "lucide-react";
+import { getJson, postJson, upload } from "../api";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { AgentDraft } from "../types";
+import { MAX_SECONDS, canRecord, clockText, useRecorder, voiceFileName } from "../voice";
+import type { Recorded } from "../voice";
 
 type Box = { draft: AgentDraft | null };
+type Spoken = Box & { instruction: string };
 
 // Черновик агента под лентой диалога. Клиенту текст отправляет только сотрудник.
 export default function DraftPanel(props: {
@@ -23,8 +26,16 @@ export default function DraftPanel(props: {
   const [redo, setRedo] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [copied, setCopied] = useState(false);
+  // Правка голосом: текст, который система услышала в записи. id — сообщение клиента.
+  const [heard, setHeard] = useState({ id: 0, text: "" });
+  const [hearing, setHearing] = useState(false);
+  const [micError, setMicError] = useState("");
+  const recorder = useRecorder(
+    (voice) => void speak(voice),
+    (problem) => setMicError(t.chat.mic[problem]),
+  );
   const url = `/api/v1/agent/dialogs/${dialogId}/draft`;
-  const busy = working || (waitingId !== 0 && result.id !== waitingId);
+  const busy = working || hearing || (waitingId !== 0 && result.id !== waitingId);
 
   // Новое сообщение клиента: экран берёт готовый черновик или просит агента написать его.
   useEffect(() => {
@@ -49,12 +60,32 @@ export default function DraftPanel(props: {
     try {
       const box = await postJson<Box>(url, { instruction: text });
       setResult({ id: waitingId, draft: box.draft, error: "" });
+      setHeard({ id: 0, text: "" });
       setRedo(false);
       setInstruction("");
     } catch (problem) {
       setResult({ id: waitingId, draft: null, error: problemText(problem) });
     } finally {
       setWorking(false);
+    }
+  }
+
+  // Запись правки идёт на сервер. Сервер делает из неё текст и просит новый черновик.
+  async function speak(voice: Recorded) {
+    URL.revokeObjectURL(voice.url);
+    setHearing(true);
+    setMicError("");
+    try {
+      const file = new File([voice.blob], voiceFileName(voice.type), { type: voice.type });
+      const answer = await upload<Spoken>(`${url}/voice`, file);
+      setResult({ id: waitingId, draft: answer.draft, error: "" });
+      setHeard({ id: waitingId, text: answer.instruction });
+      setRedo(false);
+      setInstruction("");
+    } catch (problem) {
+      setMicError(problemText(problem));
+    } finally {
+      setHearing(false);
     }
   }
 
@@ -91,7 +122,7 @@ export default function DraftPanel(props: {
         <Bot aria-hidden="true" />
         <b>{t.agent.title}</b>
       </header>
-      {busy && <p className="muted">{t.agent.writing}</p>}
+      {busy && <p className="muted">{hearing ? t.agent.hearing : t.agent.writing}</p>}
       {!busy && error && (
         <p className="draft-note">
           {error}{" "}
@@ -107,6 +138,9 @@ export default function DraftPanel(props: {
       )}
       {!busy && live?.status === "ready" && (
         <>
+          {heard.id === waitingId && heard.text && (
+            <p className="draft-note">{t.agent.heard(heard.text)}</p>
+          )}
           <p className="draft-text">{live.text}</p>
           {live.note && <p className="draft-note">{live.note}</p>}
           <div className="actions">
@@ -146,11 +180,44 @@ export default function DraftPanel(props: {
                   onChange={(event) => setInstruction(event.target.value)}
                 />
               </label>
-              <button className="primary compact" type="submit" disabled={!instruction.trim()}>
-                {t.agent.send}
-              </button>
+              <div className="actions">
+                {canRecord() && recorder.seconds === null && (
+                  <button
+                    className="ghost compact with-icon"
+                    type="button"
+                    onClick={() => void recorder.start()}
+                  >
+                    <Mic aria-hidden="true" />
+                    {t.agent.speak}
+                  </button>
+                )}
+                {recorder.seconds !== null && (
+                  <>
+                    <span className="draft-rec num" role="status">
+                      <span className="rec-dot" aria-hidden="true" />
+                      {t.chat.recording(clockText(recorder.seconds), clockText(MAX_SECONDS))}
+                    </span>
+                    <button
+                      className="ghost compact with-icon"
+                      type="button"
+                      onClick={recorder.stop}
+                    >
+                      <Square aria-hidden="true" />
+                      {t.agent.stopSpeak}
+                    </button>
+                  </>
+                )}
+                <button
+                  className="primary compact"
+                  type="submit"
+                  disabled={!instruction.trim() || recorder.seconds !== null}
+                >
+                  {t.agent.send}
+                </button>
+              </div>
             </form>
           )}
+          {micError && <p className="draft-note">{micError}</p>}
         </>
       )}
     </aside>

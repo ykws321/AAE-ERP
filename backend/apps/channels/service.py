@@ -14,6 +14,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
 from django.db.models import F, Q
+from django.dispatch import Signal
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -28,6 +29,10 @@ from . import gateway, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 
 User = get_user_model()
+# Новое сообщение собеседника в системе. Агент общения слушает его через свой service.py.
+message_received = Signal()
+# Человек ответил клиенту: агент молчит в этом диалоге столько часов.
+HUMAN_QUIET = timedelta(hours=12)
 PAGE = 50
 MAX_TEXT = 4000
 # Фоновое задание: расшифровка голосового сразу после его прихода.
@@ -670,6 +675,8 @@ def _store(channel: Channel, event: dict) -> str:
     if not from_me and openers.is_stop(text):
         _stop(dialog)
     _ask_transcript(message)
+    if not from_me:
+        message_received.send(sender=Message, message=message)
     return "stored"
 
 
@@ -816,6 +823,28 @@ def transcribe_message(user, message_id: int, *, request=None) -> Message:
         raise ApiProblem(*VOICE_PROBLEMS.get(problem.kind, VOICE_PROBLEMS["down"])) from None
 
 
+# Голосовая правка сотрудника для агента: короче записи в 2 МБ достаточно.
+MAX_SPOKEN = 2 * 1024 * 1024
+
+
+def speech_to_text(data: bytes) -> str:
+    """Текст голосовой команды сотрудника. Звук система не хранит: он нужен только для текста."""
+    if not data:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_SPOKEN:
+        raise ApiProblem(422, "voice_too_big")
+    if voice_format(data) is None:
+        raise ApiProblem(422, "voice_format")
+    try:
+        text, _, _ = transcribe.to_text(data)
+    except transcribe.TranscribeError as problem:
+        raise ApiProblem(*VOICE_PROBLEMS.get(problem.kind, VOICE_PROBLEMS["down"])) from None
+    text = " ".join(text.split())
+    if not text:
+        raise ApiProblem(422, "voice_empty")
+    return text
+
+
 def _transcript_key(message_id: int) -> str:
     return f"transcribe:{message_id}"
 
@@ -857,6 +886,99 @@ def _transcribe_job(payload: dict) -> None:
         if problem.kind == "down":
             raise jobs.Retry(code) from None  # служба не отвечает: повтор с паузой
         raise jobs.Failed(code) from None
+
+
+def send_agent(dialog_id: int, text: str) -> Message:
+    """Ответ агента клиенту в режиме «сам». Он идёт через очередь и темп номера, как ответ человека.
+
+    Сообщение агента проходит те же правила: номер в режиме отправки, номер подключён,
+    правила сообщений первым.
+    """
+    text = str(text or "").strip()[:MAX_TEXT]
+    if not text:
+        raise ApiProblem(422, "text_required")
+    dialog = Dialog.objects.select_related("channel").get(pk=dialog_id)
+    if dialog.is_personal:
+        raise ApiProblem(409, "personal_dialog")
+    if dialog.channel.mode != Channel.Mode.SEND:
+        raise ApiProblem(409, "mirror_mode")
+    if dialog.channel.state != Channel.State.WORKING:
+        raise ApiProblem(409, "channel_offline")
+    with transaction.atomic():
+        opener = openers.is_opener(dialog, timezone.now())
+        message = _outgoing(None, dialog, text, origin=Message.Origin.AGENT, opener=opener)
+        return _queue(message)
+
+
+def channels_by_ids(ids: list[int]) -> list[Channel]:
+    """Номера по списку номеров записей. Чужой номер записи не попадает в ответ."""
+    return list(Channel.objects.filter(pk__in=ids))
+
+
+# Дни недели строкой «12345»: общая проверка для номеров и рабочего времени агента.
+parse_days = openers.parse_days
+
+
+def human_replied(dialog: Dialog, since: datetime) -> bool:
+    """Человек писал клиенту после этого времени: с телефона или из системы."""
+    return (
+        dialog.messages.filter(
+            direction=Message.Direction.OUT,
+            origin__in=(Message.Origin.PHONE, Message.Origin.SYSTEM),
+            sent_at__gte=since,
+        )
+        .exclude(status=Message.Status.FAILED)
+        .exists()
+    )
+
+
+def agent_may_answer(dialog: Dialog, now: datetime) -> str:
+    """Причина, по которой агент молчит в диалоге. Пусто — агент может ответить.
+
+    Агент молчит: диалог личный, диалог ведёт человек, клиент написал «стоп»,
+    человек ответил клиенту за последние 12 часов.
+    """
+    if dialog.is_personal:
+        return "personal"
+    if dialog.human_only:
+        return "human_only"
+    if openers.stopped(dialog):
+        return "client_stopped"
+    if human_replied(dialog, now - HUMAN_QUIET):
+        return "human_replied"
+    return ""
+
+
+def hand_to_human(dialog: Dialog) -> None:
+    """Агент передал диалог: дальше ведёт человек. Метку снимает сотрудник диалога."""
+    if not dialog.human_only:
+        Dialog.objects.filter(pk=dialog.pk).update(human_only=True)
+        dialog.human_only = True
+        record("chat.dialog_human", obj=dialog, data={"human": True, "by": "agent"})
+
+
+def set_human(user, dialog_id: int, human: bool, *, request=None) -> Dialog:
+    """Метка «ведёт человек»: агент не отвечает в диалоге. Ставит и снимает сотрудник диалога."""
+    dialog = get_dialog(user, dialog_id)
+    if dialog.human_only != bool(human):
+        Dialog.objects.filter(pk=dialog.pk).update(human_only=bool(human))
+        dialog.human_only = bool(human)
+        record("chat.dialog_human", actor=user, request=request, obj=dialog,
+               data={"human": dialog.human_only, "by": "employee"})  # fmt: skip
+    return dialog
+
+
+def drop_agent_queue() -> int:
+    """Кнопка «Стоп» агента: сообщения агента, которые ещё не ушли, уходят из очереди."""
+    waiting = list(
+        Message.objects.filter(origin=Message.Origin.AGENT, status=Message.Status.QUEUED)
+    )
+    for message in waiting:
+        gone, _ = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).delete()
+        if gone:
+            for job in jobs.alive_jobs([_send_key(message.pk), _hold_key(message.pk)]):
+                jobs.cancel(job.pk)
+    return len(waiting)
 
 
 def history(dialog: Dialog, limit: int = 20) -> list[Message]:
@@ -1066,22 +1188,24 @@ def _hold_key(message_id: int) -> str:
     return f"hold:{message_id}"
 
 
-def _outgoing(user, dialog: Dialog, text: str, **fields) -> Message:
+def _outgoing(user, dialog: Dialog, text: str, origin=Message.Origin.SYSTEM, **fields) -> Message:
     """Новое сообщение из системы: оно стоит в очереди и видно в ленте."""
     now = timezone.now()
     message = Message.objects.create(
         dialog=dialog,
         remote_id=f"local-{uuid.uuid4().hex}",  # номер в канале сообщение получит после отправки
         direction=Message.Direction.OUT,
-        origin=Message.Origin.SYSTEM,
+        origin=origin,
         text=text,
         status=Message.Status.QUEUED,
         author=user,
         sent_at=now,
         **fields,
     )
+    # Ответ агента не значит, что человек прочитал диалог.
+    seen = {"unread": 0} if origin == Message.Origin.SYSTEM else {}
     Dialog.objects.filter(pk=dialog.pk).update(
-        last_at=now, last_text=text[:160], last_kind=fields.get("kind", Message.Kind.TEXT), unread=0
+        last_at=now, last_text=text[:160], last_kind=fields.get("kind", Message.Kind.TEXT), **seen
     )
     return message
 
@@ -1169,7 +1293,7 @@ def _own_message(user, message_id: int, states: tuple) -> Message:
         .filter(
             pk=message_id,
             dialog__channel__in=visible_channels(user),
-            origin=Message.Origin.SYSTEM,
+            origin__in=(Message.Origin.SYSTEM, Message.Origin.AGENT),
         )
         .first()
     )
