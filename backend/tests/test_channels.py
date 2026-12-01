@@ -123,6 +123,14 @@ class FakeGateway:
         self.quotes.append(quoted)
         return self.next_id
 
+    def send_contact(self, code, chat_id, name, phone, company=""):
+        self._check_send()
+        self.calls.append("contact")
+        self.sent.append((code, chat_id, "contact", name, phone, company))
+        self.typing.append(0)
+        self.quotes.append(None)
+        return self.next_id
+
     def send_reaction(self, code, chat_id, remote_id, from_me, emoji):
         self._check("action", 400)
         self._check("action_down")
@@ -170,7 +178,7 @@ def gw(monkeypatch):
     fake = FakeGateway()
     names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download",
              "mark_read", "set_hook", "send_voice", "send_reaction", "edit_text",
-             "delete_for_all")  # fmt: skip
+             "delete_for_all", "send_contact")  # fmt: skip
     for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
@@ -1759,8 +1767,8 @@ def test_parse_reads_the_gateway_shapes():
     rows = [{"key": {"id": "A1"}, "status": "PLAYED"}, {"status": "READ"}, "x"]
     many = {"event": "MESSAGES_UPDATE", "instance": "wa1", "data": rows}
     assert gateway.parse(many)[1] == [{"type": "ack", "remote_id": "A1", "status": "read"}]
-    contact = upsert("wa1", "A2", message={"contactMessage": {"displayName": "Иван"}})
-    assert gateway.parse(contact)[1][0]["kind"] == "other"
+    poll = upsert("wa1", "A2", message={"pollCreationMessage": {"name": "Опрос"}})
+    assert gateway.parse(poll)[1][0]["kind"] == "other"
     mine = gateway.parse(upsert("wa1", "A3", from_me=True, name="Тимур"))[1][0]
     assert mine["from_me"] and mine["name"] == ""
     assert gateway.parse({"event": "qrcode.updated", "instance": "wa1", "data": {}}) == ("wa1", [])

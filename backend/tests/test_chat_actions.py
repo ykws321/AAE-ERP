@@ -476,3 +476,95 @@ def test_forward_copies_messages_to_dialogs(client, staff, gw, settings, chat):
     refused = post_json(client, url, {"messages": [photo.pk], "dialogs": [second.pk]})
     assert refused.json() == {"error": "cannot_forward"}
     assert Message.objects.count() == count
+
+
+# --- Контакт -------------------------------------------------------------------------------
+
+VCARD = (
+    "BEGIN:VCARD\nVERSION:3.0\nN:Иван\nFN:Иван Петров\nORG:Пекарня «Колос»;\n"
+    "item1.TEL;waid=77017654321:+7 701 765 43 21\nitem1.X-ABLabel:Celular\nEND:VCARD"
+)
+
+
+def test_parse_reads_contact_cards():
+    card = {"contactMessage": {"displayName": "Иван", "vcard": VCARD}}
+    single = upsert("wa1", "C1", message=card)
+    event = gateway.parse(single)[1][0]
+    assert (event["kind"], event["text"]) == ("contact", "")
+    assert event["card"] == {"contacts": [
+        {"name": "Иван", "phone": "+77017654321", "company": "Пекарня «Колос»"}
+    ]}  # fmt: skip
+    plain = "BEGIN:VCARD\nFN:Алия\nTEL;type=CELL:8 (701) 222-33-44\nEND:VCARD"
+    many = {"contactsArrayMessage": {"displayName": "2 contacts", "contacts": [
+        {"vcard": plain}, {"displayName": "Без телефона", "vcard": "BEGIN:VCARD\nEND:VCARD"},
+        {"vcard": "BEGIN:VCARD\nEND:VCARD"}, "x"]}}  # fmt: skip
+    event = gateway.parse(upsert("wa1", "C2", message=many))[1][0]
+    assert event["card"] == {"contacts": [
+        {"name": "Алия", "phone": "+77012223344", "company": ""},
+        {"name": "Без телефона", "phone": "", "company": ""},
+    ]}  # fmt: skip
+    short = "BEGIN:VCARD\nFN:Короткий\nTEL:12345\nEND:VCARD"
+    row = upsert("wa1", "C3", message={"contactMessage": {"vcard": short}})
+    event = gateway.parse(row)[1][0]
+    assert event["card"]["contacts"][0]["phone"] == ""  # не номер: телефона нет
+
+
+def test_gateway_sends_a_contact_card(monkeypatch, settings):
+    sent = {"key": {"remoteJid": JID, "fromMe": True, "id": "OUT-C"}}
+    http = base.FakeHttp({"/message/sendContact/wa1": sent})
+    monkeypatch.setattr(gateway.urllib.request, "urlopen", http)
+    assert gateway.send_contact("wa1", JID, "Отдел продаж", "+77010000001", "AAE") == "OUT-C"
+    assert gateway.send_contact("wa1", JID, "Тимур", "+77010000002") == "OUT-C"
+    assert [body for _, _, body, _ in http.requests] == [
+        {"number": JID, "contact": [{"fullName": "Отдел продаж", "wuid": "77010000001",
+                                     "phoneNumber": "+77010000001", "organization": "AAE"}]},
+        {"number": JID, "contact": [{"fullName": "Тимур", "wuid": "77010000002",
+                                     "phoneNumber": "+77010000002"}]},
+    ]  # fmt: skip
+
+
+def test_employee_sends_and_forwards_a_contact(client, staff, gw, chat):
+    channel, dialog, first = chat
+    url = f"{CHAT}/dialogs/{dialog.pk}/send-contact"
+    for body, code in (
+        ({"name": " ", "phone": "+77010000001"}, "contact_name_required"),
+        ({"name": "Склад", "phone": "12345"}, "bad_phone"),
+        ({"name": "Склад", "phone": "8 727 250 00 00"}, "bad_phone"),  # городской: не WhatsApp
+        ({"name": "С" * 121, "phone": "+77010000001"}, "too_long"),
+    ):
+        refused = post_json(client, url, body)
+        assert (refused.status_code, refused.json()) == (422, {"error": code}), body
+    answer = post_json(client, url, {"name": " Отдел  продаж ", "phone": "8 (701) 000-00-01",
+                                     "company": "AAE"})  # fmt: skip
+    assert answer.status_code == 200
+    data = answer.json()
+    assert (data["kind"], data["text"], data["status"]) == ("contact", "", "queued")
+    assert data["contacts"] == [{"name": "Отдел продаж", "phone": "+77010000001", "company": "AAE"}]
+    assert jobs.work_once(later()) is True
+    assert gw.sent[-1] == (channel.code, JID, "contact", "Отдел продаж", "+77010000001", "AAE")
+    assert Dialog.objects.get().last_kind == "contact"
+    log = AuditLog.objects.filter(action="chat.contact_sent").get()
+    assert "Отдел" not in str(log.data) and "7010000001" not in str(log.data)
+
+    # Контакт от клиента: карточка в ленте, текст в заметку, пересылка 1 контакта.
+    vcard = {"contactMessage": {"displayName": "Иван", "vcard": VCARD}}
+    hook(client, upsert(channel.code, "IN-C", message=vcard))
+    card = Message.objects.get(remote_id="IN-C")
+    assert item(client, dialog, card)["contacts"][0]["phone"] == "+77017654321"
+    assert post_json(client, f"{CHAT}/messages/{card.pk}/to-note", {}).status_code == 200
+    assert Client.objects.get(pk=dialog.client_id).note.endswith(" Иван +77017654321")
+    hook(client, upsert(channel.code, "IN-9", OTHER, name="Берик"))
+    second = Dialog.objects.get(chat_id=OTHER)
+    forward = {"messages": [card.pk], "dialogs": [second.pk]}
+    assert post_json(client, f"{CHAT}/messages/forward", forward).json()[0]["sent"] == 1
+    copy = second.messages.get(kind="contact")
+    assert (copy.card, copy.forwarded) == (card.card, True)
+    # Несколько контактов или контакт без телефона шлюз не отправит: пересылки нет.
+    Message.objects.filter(pk=card.pk).update(card={"contacts": [{"name": "Без", "phone": ""}]})
+    refused = post_json(client, f"{CHAT}/messages/forward", forward)
+    assert refused.json() == {"error": "cannot_forward"}
+
+    Channel.objects.update(mode="mirror")
+    assert post_json(client, url, {"name": "Склад", "phone": "+77010000001"}).json() == {
+        "error": "mirror_mode"
+    }

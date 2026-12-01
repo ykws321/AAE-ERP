@@ -157,6 +157,12 @@ class QuoteOut(Schema):
     deleted: str
 
 
+class ContactCardOut(Schema):
+    name: str
+    phone: str
+    company: str
+
+
 class MessageOut(Schema):
     id: int
     direction: str
@@ -188,6 +194,8 @@ class MessageOut(Schema):
     pinned: bool
     starred: bool
     forwarded: bool
+    # Сообщение вида «контакт»: карточки контактов. У других сообщений список пуст.
+    contacts: list[ContactCardOut]
 
 
 class ComposeOut(Schema):
@@ -319,7 +327,7 @@ def _quote(message) -> dict:
         "id": message.pk,
         "direction": message.direction,
         "kind": message.kind,
-        "text": (message.text or message.transcript)[:160],
+        "text": service.plain_text(message)[:160],
         "author": _name(message.author),
         "sent_at": message.sent_at,
         "deleted": message.deleted,
@@ -362,6 +370,11 @@ def _message(message, busy=(), starred=()) -> dict:
         "pinned": message.pinned_at is not None,
         "starred": message.pk in starred,
         "forwarded": message.forwarded,
+        "contacts": [
+            {key: str(row.get(key) or "") for key in ("name", "phone", "company")}
+            for row in (message.card or {}).get("contacts") or []
+            if isinstance(row, dict)
+        ],
     }
 
 
@@ -575,6 +588,22 @@ def send_voice(request, dialog_id: int, file: File[UploadedFile],
     data = file.read(service.MAX_VOICE + 1)
     sent = service.send_voice(request.user, dialog_id, data=data, reply_to=reply_to,
                               request=request)  # fmt: skip
+    return _message(sent)
+
+
+class ContactIn(Schema):
+    name: str = Field(max_length=200)
+    phone: str = Field(max_length=40)
+    company: str = Field("", max_length=200)
+
+
+@router.post("/dialogs/{dialog_id}/send-contact", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def send_contact(request, dialog_id: int, body: ContactIn):
+    """Карточка контакта: имя и мобильный телефон. Встаёт в очередь номера."""
+    sent = service.send_contact(request.user, dialog_id, name=body.name, phone=body.phone,
+                                company=body.company, request=request)  # fmt: skip
     return _message(sent)
 
 

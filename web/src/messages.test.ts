@@ -43,6 +43,7 @@ function message(fields: Partial<ChatMessage> = {}): ChatMessage {
     pinned: false,
     starred: false,
     forwarded: false,
+    contacts: [],
     ...fields,
   };
 }
@@ -105,6 +106,17 @@ describe("пересылка и текст", () => {
       message({ id: 2, kind: "image", text: "", media: FILE, sent_at: ago(2000) }),
     ];
     expect(joinTexts(rows)).toBe("первое\nтретье");
+  });
+
+  it("контакт: пересылка 1 контакта с телефоном, текст — имя и телефон", () => {
+    const card = { name: "Иван", phone: "+77017654321", company: "" };
+    const contact = message({ kind: "contact", text: "", contacts: [card] });
+    expect(canForward(contact)).toBe(true);
+    expect(plainText(contact)).toBe("Иван +77017654321");
+    expect(canForward(message({ kind: "contact", text: "", contacts: [card, card] }))).toBe(false);
+    const noPhone = message({ kind: "contact", text: "", contacts: [{ ...card, phone: "" }] });
+    expect(canForward(noPhone)).toBe(false);
+    expect(plainText(noPhone)).toBe("Иван");
   });
 
   it("выбор сообщения: повторное нажатие снимает выбор", () => {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addFiles, EMOJI, fileGroup, insertAt, MAX_FILES, REACTIONS } from "./compose";
+import {
+  addFiles,
+  EMOJI,
+  fileGroup,
+  insertAt,
+  insertBlock,
+  MAX_FILES,
+  priceLine,
+  REACTIONS,
+} from "./compose";
 
 describe("вставка в текст", () => {
   it("ставит кусок на место курсора и выделения", () => {
@@ -47,5 +56,40 @@ describe("файлы к отправке", () => {
   it("эмодзи и реакции без повторов", () => {
     expect(new Set(EMOJI).size).toBe(EMOJI.length);
     expect(REACTIONS).toEqual(["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+  });
+});
+
+describe("строки прайса", () => {
+  const flour = {
+    name: "Мука высший сорт (50кг)",
+    unit: "мешок",
+    prices: [
+      { type: "Опт", value: "12500.00", currency: "тг" },
+      { type: "Розница", value: "13999.50", currency: "тг" },
+    ],
+  };
+
+  it("цена выбранного типа с единицей", () => {
+    expect(priceLine(flour, "Опт")).toBe("Мука высший сорт (50кг) — 12\u00a0500 тг за мешок");
+    expect(priceLine(flour, "Розница")).toBe(
+      "Мука высший сорт (50кг) — 13\u00a0999,50 тг за мешок",
+    );
+    expect(priceLine({ ...flour, unit: "" }, "Опт")).toBe(
+      "Мука высший сорт (50кг) — 12\u00a0500 тг",
+    );
+  });
+
+  it("нет цены этого типа — только название", () => {
+    expect(priceLine(flour, "Дилер")).toBe("Мука высший сорт (50кг)");
+  });
+
+  it("блок встаёт отдельным абзацем на место курсора", () => {
+    expect(insertBlock("", 0, 0, "A\nB")).toEqual({ text: "A\nB", caret: 3 });
+    expect(insertBlock("Цены:", 5, 5, "A")).toEqual({ text: "Цены:\nA", caret: 7 });
+    expect(insertBlock("Цены:\nИтог", 6, 6, "A")).toEqual({ text: "Цены:\nA\nИтог", caret: 8 });
+    expect(insertBlock("Добрый день", 6, 6, "A")).toEqual({
+      text: "Добрый\nA\n день",
+      caret: 9,
+    });
   });
 });

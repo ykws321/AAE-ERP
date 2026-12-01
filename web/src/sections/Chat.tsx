@@ -18,6 +18,7 @@ import {
   Pin,
   Search,
   Star,
+  UserRound,
   X,
 } from "lucide-react";
 import { getJson, postJson } from "../api";
@@ -77,6 +78,26 @@ function Attachment({ message }: { message: ChatMessage }) {
       <span>{media.name || media.mime}</span>
       <small className="num">{t.chat.size(media.size)}</small>
     </a>
+  );
+}
+
+// Карточки контактов: имя, телефон и компания. Кнопки «написать» нет: система не пишет
+// людям, которые не обращались в компанию (limits.md, п. 3).
+function Contacts({ message }: { message: ChatMessage }) {
+  if (message.kind !== "contact" || message.contacts.length === 0) return null;
+  return (
+    <ul className="msg-contacts" aria-label={t.chat.contactCard}>
+      {message.contacts.map((card, index) => (
+        <li key={`${card.phone}-${index}`}>
+          <UserRound aria-hidden="true" />
+          <span>
+            <b>{card.name || t.chat.contactCard}</b>
+            {card.phone && <small className="num">{formatPhone(card.phone)}</small>}
+            {card.company && <small>{card.company}</small>}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -258,7 +279,8 @@ function Bubble(props: {
   const out = message.direction === "out";
   const from = message.origin === "system" ? message.author : t.chatOrigins[message.origin];
   const call = message.kind === "call";
-  const empty = !call && !message.text && !message.media && !message.media_error;
+  const card = message.kind === "contact" && message.contacts.length > 0;
+  const empty = !call && !card && !message.text && !message.media && !message.media_error;
   const stuck = message.status === "failed" || message.status === "unsure";
   const box = useRef<HTMLLIElement>(null);
   const classes = [
@@ -327,6 +349,7 @@ function Bubble(props: {
       )}
       {message.deleted && <p className="msg-note">{t.chat.deletedBy[message.deleted]}</p>}
       <Call message={message} />
+      <Contacts message={message} />
       <Attachment message={message} />
       <Transcript message={message} canAsk={props.canTranscribe} onDone={props.onChange} />
       {message.text && <p>{message.text}</p>}
@@ -389,6 +412,7 @@ function Feed(props: {
   draftsOn: boolean;
   canLiftStop: boolean;
   canNote: boolean;
+  canPrice: boolean;
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
@@ -865,6 +889,7 @@ function Feed(props: {
           onCancelReply={() => setReply(null)}
           editing={editing ? { id: editing.id, line: editing.text } : null}
           onCancelEdit={stopEditing}
+          canPrice={props.canPrice}
         />
       )}
       {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}
@@ -1028,6 +1053,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
               draftsOn={draftsOn}
               canLiftStop={me.actions.includes("chat.numbers")}
               canNote={me.actions.includes("clients.edit")}
+              canPrice={me.menu.includes("products")}
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}

@@ -198,6 +198,7 @@ class Message(models.Model):
         AUDIO = "audio", "аудио"
         FILE = "file", "файл"
         CALL = "call", "звонок"
+        CONTACT = "contact", "контакт"
         OTHER = "other", "другое"
 
     class CallState(models.TextChoices):
@@ -274,6 +275,8 @@ class Message(models.Model):
     starred_by = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+")
     # Пересланное сообщение: метка «Переслано» в ленте.
     forwarded = models.BooleanField(default=False)
+    # Карточка контакта: имя, телефон и компания. Есть только у сообщения вида «контакт».
+    card = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

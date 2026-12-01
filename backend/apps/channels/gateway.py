@@ -32,6 +32,8 @@ HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION
                "MESSAGES_SET", "MESSAGES_EDITED", "MESSAGES_DELETE"]  # fmt: skip
 # Удаление у всех приходит протокольным сообщением этого вида.
 REVOKE = ("REVOKE", 0, "0")
+# Контактов в 1 сообщении система берёт не больше.
+MAX_CONTACTS = 10
 # Настройки номера в шлюзе. syncFullHistory: при входе WhatsApp отдаёт всю историю чатов.
 SETTINGS = {
     "groupsIgnore": True,
@@ -301,6 +303,16 @@ def send_voice(code: str, chat_id: str, data: bytes, *, recording_ms: int = 0,
     return _sent_id(_call("POST", path, body, timeout=timeout + CONVERT_TIMEOUT))
 
 
+def send_contact(code: str, chat_id: str, name: str, phone: str, company: str = "") -> str:
+    """Карточка контакта. Шлюз собирает vCard сам; «печатает…» и цитату он здесь не берёт."""
+    digits = re.sub(r"\D", "", phone)
+    card = {"fullName": name, "wuid": digits, "phoneNumber": f"+{digits}"}
+    if company:
+        card["organization"] = company
+    body = {"number": chat_id, "contact": [card]}
+    return _sent_id(_call("POST", _path("/message/sendContact/{code}", code), body))
+
+
 def send_reaction(code: str, chat_id: str, remote_id: str, from_me: bool, emoji: str) -> None:
     """Реакция компании на сообщение. Пустая реакция снимает прошлую."""
     body = {"key": {"remoteJid": chat_id, "fromMe": from_me, "id": remote_id}, "reaction": emoji}
@@ -421,6 +433,33 @@ def _content(message: dict) -> tuple[str, dict, bool]:
     return "", {}, once
 
 
+def _vcard_value(line: str) -> str:
+    return line.split(":", 1)[1].strip() if ":" in line else ""
+
+
+def _card(row: dict) -> dict | None:
+    """Контакт из сообщения WhatsApp: имя, телефон и компания из vCard."""
+    if not isinstance(row, dict):
+        return None
+    name, phone, company = str(row.get("displayName") or ""), "", ""
+    for line in str(row.get("vcard") or "").splitlines():
+        head = line.split(":", 1)[0].upper()
+        if head == "FN" and not name:
+            name = _vcard_value(line)
+        elif head == "ORG":
+            company = _vcard_value(line).strip(";").replace(";", " ").strip()
+        elif (head.startswith("TEL") or ".TEL" in head) and not phone:
+            waid = re.search(r"waid=(\d{10,15})", line, re.IGNORECASE)
+            value = _vcard_value(line)
+            digits = waid.group(1) if waid else re.sub(r"\D", "", value)
+            if not waid and not value.startswith("+") and len(digits) == 11 and digits[0] == "8":
+                digits = "7" + digits[1:]  # «8 701 …»: номер Казахстана без кода страны
+            phone = f"+{digits}" if 10 <= len(digits) <= 15 else ""
+    if not name and not phone:
+        return None
+    return {"name": name[:120], "phone": phone, "company": company[:120]}
+
+
 def _reaction(key: dict, body: dict) -> dict | None:
     """Реакция собеседника или компании: сообщение-цель и эмодзи. Пустой эмодзи снимает реакцию."""
     target = body.get("key") or {}
@@ -485,6 +524,10 @@ def _message(data: dict) -> dict | None:
     }
     if kind in ("conversation", "extendedTextMessage"):
         event["kind"], event["text"] = "text", str(body.get("text") or "")
+    elif kind in ("contactMessage", "contactsArrayMessage"):
+        rows = body.get("contacts") if kind == "contactsArrayMessage" else [body]
+        cards = [_card(row) for row in (rows if isinstance(rows, list) else [])[:MAX_CONTACTS]]
+        event["kind"], event["card"] = "contact", {"contacts": [card for card in cards if card]}
     elif kind in MEDIA:
         event["kind"] = "voice" if kind == "audioMessage" and body.get("ptt") else MEDIA[kind]
         event["text"] = str(body.get("caption") or "")

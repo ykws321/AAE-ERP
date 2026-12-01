@@ -1,4 +1,6 @@
 // Окно сообщений (S29): эмодзи, вставка в текст и файлы к отправке.
+import { formatMoney } from "./format";
+import { t } from "./strings";
 
 // Эмодзи панели: частые в переписке с клиентами. Это данные, а не текст экрана.
 export const EMOJI = [
@@ -103,3 +105,33 @@ export const PICKS = {
   media: ".jpg,.jpeg,.png,.webp,.mp4",
   audio: ".mp3,.ogg,.m4a",
 } as const;
+
+// Строка прайса для сообщения: товар, цена выбранного типа и единица.
+// Нет цены этого типа — только название: цену вне прайса подтверждает человек (limits.md, п. 6).
+export function priceLine(
+  product: {
+    name: string;
+    unit: string;
+    prices: { type: string; value: string; currency: string }[];
+  },
+  type: string,
+): string {
+  const price = product.prices.find((row) => row.type === type);
+  if (!price) return product.name;
+  const money = `${formatMoney(price.value)} ${price.currency}`.trim();
+  return t.chat.priceLine(product.name, money, product.unit);
+}
+
+// Строки прайса встают на место курсора отдельным абзацем.
+export function insertBlock(
+  text: string,
+  start: number,
+  end: number,
+  block: string,
+): { text: string; caret: number } {
+  const from = Math.max(0, Math.min(start, text.length));
+  const before = from > 0 && text[from - 1] !== "\n" ? "\n" : "";
+  const to = Math.max(from, Math.min(end, text.length));
+  const after = to < text.length && text[to] !== "\n" ? "\n" : "";
+  return insertAt(text, from, to, before + block + after);
+}
