@@ -20,7 +20,11 @@ MUTATIONS = [
     ("apps/accounts/views.py", "    if user.role == Role.AGENT:", "    if False:"),
     ("apps/accounts/views.py", ">= settings.LOGIN_FAILURE_LIMIT", "> settings.LOGIN_FAILURE_LIMIT"),
     ("apps/accounts/views.py", "    if last_success:\n        since = last_success\n", ""),
-    ("apps/accounts/views.py", "created_at__gt=since\n", "created_at__gt=since - timedelta(days=1)\n"),
+    (
+        "apps/accounts/views.py",
+        "created_at__gt=since\n",
+        "created_at__gt=since - timedelta(days=1)\n",
+    ),
     (
         "apps/accounts/views.py",
         "failures.filter(ip__isnull=True) if ip is None else failures.filter(ip=ip)",
@@ -32,7 +36,7 @@ MUTATIONS = [
     ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
     ("apps/audit/api.py", "rows.filter(id__lt=filters.before)", "rows"),
     ("apps/audit/admin.py", "return False", "return True"),
-    ("config/settings.py", "DEBUG = APP_ENV == \"dev\"", "DEBUG = True"),
+    ("config/settings.py", 'DEBUG = APP_ENV == "dev"', "DEBUG = True"),
     # Заказы (S09): менеджер видит свои заказы, склад — без цен, отступление ждёт РОП.
     ("apps/orders/service.py", "    return rows.filter(owner=user)\n", "    return rows\n"),
     (
@@ -57,8 +61,16 @@ MUTATIONS = [
     # Журнал действий (S37): группа по модулю, сотрудник, границы периода.
     ("apps/audit/api.py", 'Q(action__startswith=f"{name}.")', "Q(action__startswith=name)"),
     ("apps/audit/api.py", "rows = rows.filter(actor_email=filters.actor)", "pass"),
-    ("apps/audit/api.py", "created_at__date__lte=filters.day_to", "created_at__date__lt=filters.day_to"),
-    ("apps/audit/api.py", "created_at__date__gte=filters.day_from", "created_at__date__gt=filters.day_from"),
+    (
+        "apps/audit/api.py",
+        "created_at__date__lte=filters.day_to",
+        "created_at__date__lt=filters.day_to",
+    ),
+    (
+        "apps/audit/api.py",
+        "created_at__date__gte=filters.day_from",
+        "created_at__date__gt=filters.day_from",
+    ),
     # Склад (S38): «товара нет» не пускает сборку и отгрузку; сборка снимается.
     (
         "apps/orders/service.py",
@@ -80,16 +92,36 @@ MUTATIONS = [
     ("apps/reports/metrics.py", "    if days <= 30:", "    if days < 30:"),
     ("apps/reports/metrics.py", "if before < limit)", "if before <= limit)"),
     ("apps/reports/metrics.py", "waiting.setdefault(dialog, row)", "waiting[dialog] = row"),
-    ("apps/reports/metrics.py", 'HUMAN = ("phone", "system")', 'HUMAN = ("phone", "system", "agent")'),
-    ("apps/reports/service.py", '"debts": {Role.DIRECTOR,', '"debts": {Role.SALES_HEAD, Role.DIRECTOR,'),
+    (
+        "apps/reports/metrics.py",
+        'HUMAN = ("phone", "system")',
+        'HUMAN = ("phone", "system", "agent")',
+    ),
+    (
+        "apps/reports/service.py",
+        '"debts": {Role.DIRECTOR,',
+        '"debts": {Role.SALES_HEAD, Role.DIRECTOR,',
+    ),
     ("apps/reports/service.py", "    if start > end or", "    if False or"),
     # Кампании (S40): согласие, клиент сам писал, «стоп», часы, неделя, РОП, контроль, результат.
-    ("apps/campaigns/service.py", "    if not clients.consenting({row.client_id}):", "    if False:"),
+    (
+        "apps/campaigns/service.py",
+        "    if not clients.consenting({row.client_id}):",
+        "    if False:",
+    ),
     ("apps/campaigns/service.py", "    since = now - WEEK\n", "    since = now\n"),
-    ("apps/campaigns/service.py", "opens <= local.time() < closes", "opens <= local.time() <= closes"),
+    (
+        "apps/campaigns/service.py",
+        "opens <= local.time() < closes",
+        "opens <= local.time() <= closes",
+    ),
     ("apps/campaigns/service.py", 'max(rules["hours_from"], EARLIEST)', 'rules["hours_from"]'),
     ("apps/campaigns/service.py", 'min(rules["hours_to"], LATEST)', 'rules["hours_to"]'),
-    ("apps/campaigns/service.py", "if last and now < last.sent_at + _pause(rules, last):", "if False:"),
+    (
+        "apps/campaigns/service.py",
+        "if last and now < last.sent_at + _pause(rules, last):",
+        "if False:",
+    ),
     ("apps/campaigns/service.py", '>= rules["known_limit"]:', '> rules["known_limit"]:'),
     ("apps/campaigns/service.py", "size >= CONTROL_FROM else 0", "size > CONTROL_FROM else 0"),
     (
@@ -109,13 +141,21 @@ MUTATIONS = [
         "if True:",
     ),
     ("apps/campaigns/service.py", '("risk", "high", "sleeping")', '("risk", "sleeping")'),
-    ("apps/orders/service.py", "due_on__lt=timezone.localdate()", "due_on__lte=timezone.localdate()"),
+    (
+        "apps/orders/service.py",
+        "due_on__lt=timezone.localdate()",
+        "due_on__lte=timezone.localdate()",
+    ),
     (
         "apps/orders/service.py",
         "rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(shipped_at__gte=since)",
         "rows = Order.objects.filter(shipped_at__gte=since)",
     ),
-    ("apps/deals/service.py", "result=Deal.Result.OPEN, created_at__lt=since)", "result=Deal.Result.OPEN)"),
+    (
+        "apps/deals/service.py",
+        "result=Deal.Result.OPEN, created_at__lt=since)",
+        "result=Deal.Result.OPEN)",
+    ),
     (
         "apps/orders/service.py",
         "        Order.objects.exclude(stage=Stage.CANCELLED)\n"
@@ -137,69 +177,225 @@ MUTATIONS = [
         "rows = rows.filter(stage=Stage.RESERVE, stage_at__gte=since)",
         "rows = rows.filter(stage=Stage.RESERVE)",
     ),
-    ("apps/orders/service.py", "rows.filter(docs=Order.Docs.WITH, docs_ready_at__gte=since)", "rows.filter(docs_ready_at__gte=since)"),
-    ("apps/orders/service.py", "rows.filter(packed_at__gte=since, shipped_at=None)", "rows.filter(packed_at__gte=since)"),
-    ("apps/orders/service.py", "unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)", "unpaid = rows.filter(paid_at=None)"),
+    (
+        "apps/orders/service.py",
+        "rows.filter(docs=Order.Docs.WITH, docs_ready_at__gte=since)",
+        "rows.filter(docs_ready_at__gte=since)",
+    ),
+    (
+        "apps/orders/service.py",
+        "rows.filter(packed_at__gte=since, shipped_at=None)",
+        "rows.filter(packed_at__gte=since)",
+    ),
+    (
+        "apps/orders/service.py",
+        "unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)",
+        "unpaid = rows.filter(paid_at=None)",
+    ),
     (
         "apps/orders/service.py",
         ", due_on__gte=today - timedelta(days=OVERDUE_DAYS))",
         ")",
     ),
-    ("apps/orders/service.py", 'if before.count() != (0 if fact == "first_shipped" else 2):', "if False:"),
-    ("apps/campaigns/service.py", '    if spec["ads"]:\n        if not clients.consenting', '    if False:\n        if not clients.consenting'),
-    ("apps/campaigns/service.py", "    return AutoSent.objects.filter(client_id=client_id, kind__in=ads,", "    return False and AutoSent.objects.filter(client_id=client_id, kind__in=ads,"),
-    ("apps/campaigns/service.py", "if fact[\"id\"] not in seen:", "if True:"),
-    ("apps/campaigns/service.py", "    if claim is None:\n        return \"taken\"", "    if False:\n        return \"taken\""),
-    ("apps/campaigns/service.py", "if any(name not in _fields_of(kind) for name in PLACEHOLDER.findall(text)):", "if False:"),
-    ("apps/campaigns/service.py", "        if enabled and not row.enabled:\n", "        if enabled:\n"),
-    ("apps/channels/service.py", "    if wait_answer and not openers.is_opener(", "    if not openers.is_opener("),
-    ("apps/channels/service.py", "        if not openers.stopped(dialog):\n            return dialog.pk", "        return dialog.pk"),
+    (
+        "apps/orders/service.py",
+        'if before.count() != (0 if fact == "first_shipped" else 2):',
+        "if False:",
+    ),
+    (
+        "apps/campaigns/service.py",
+        '    if spec["ads"]:\n        if not clients.consenting',
+        "    if False:\n        if not clients.consenting",
+    ),
+    (
+        "apps/campaigns/service.py",
+        "    return AutoSent.objects.filter(client_id=client_id, kind__in=ads,",
+        "    return False and AutoSent.objects.filter(client_id=client_id, kind__in=ads,",
+    ),
+    ("apps/campaigns/service.py", 'if fact["id"] not in seen:', "if True:"),
+    (
+        "apps/campaigns/service.py",
+        '    if claim is None:\n        return "taken"',
+        '    if False:\n        return "taken"',
+    ),
+    (
+        "apps/campaigns/service.py",
+        "if any(name not in _fields_of(kind) for name in PLACEHOLDER.findall(text)):",
+        "if False:",
+    ),
+    (
+        "apps/campaigns/service.py",
+        "        if enabled and not row.enabled:\n",
+        "        if enabled:\n",
+    ),
+    (
+        "apps/channels/service.py",
+        "    if wait_answer and not openers.is_opener(",
+        "    if not openers.is_opener(",
+    ),
+    (
+        "apps/channels/service.py",
+        "        if not openers.stopped(dialog):\n            return dialog.pk",
+        "        return dialog.pk",
+    ),
     # Сегменты (S41): лист ожидания, покупатели товара, класс A, «белое пятно», проверки.
-    ("apps/orders/service.py", "Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))", "Line.objects.filter(missing=True)"),
-    ("apps/orders/service.py", "    if product_id is not None:\n        rows = rows.filter(product_id=product_id)", "    if False:\n        rows = rows.filter(product_id=product_id)"),
-    ("apps/orders/service.py", "product_id__in=list(product_ids), missing=False,", "product_id__in=list(product_ids),"),
-    ("apps/orders/service.py", "                               order__shipped_at__gte=since).exclude(", "                               ).exclude("),
-    ("apps/orders/service.py", "        order__stage=Stage.CANCELLED\n    )  # fmt: skip\n    return set(rows.values_list(\"order__client_id\"", "        order__stage=\"none\"\n    )  # fmt: skip\n    return set(rows.values_list(\"order__client_id\""),
-    ("apps/reports/service.py", 'for row in m.abc(shipped) if row["grade"] == grade}', "for row in m.abc(shipped)}"),
+    (
+        "apps/orders/service.py",
+        "Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))",
+        "Line.objects.filter(missing=True)",
+    ),
+    (
+        "apps/orders/service.py",
+        "    if product_id is not None:\n        rows = rows.filter(product_id=product_id)",
+        "    if False:\n        rows = rows.filter(product_id=product_id)",
+    ),
+    (
+        "apps/orders/service.py",
+        "product_id__in=list(product_ids), missing=False,",
+        "product_id__in=list(product_ids),",
+    ),
+    (
+        "apps/orders/service.py",
+        "                               order__shipped_at__gte=since).exclude(",
+        "                               ).exclude(",
+    ),
+    (
+        "apps/orders/service.py",
+        "        order__stage=Stage.CANCELLED\n    )  # fmt: skip\n    return "
+        'set(rows.values_list("order__client_id"',
+        '        order__stage="none"\n    )  # fmt: skip\n    return '
+        'set(rows.values_list("order__client_id"',
+    ),
+    (
+        "apps/reports/service.py",
+        'for row in m.abc(shipped) if row["grade"] == grade}',
+        "for row in m.abc(shipped)}",
+    ),
     ("apps/reports/metrics.py", "if before < limit), ABC_LIMITS[-1][0])", "if before < limit))"),
     ("apps/campaigns/service.py", "        return have - without", "        return have"),
-    ("apps/campaigns/service.py", '        if target["group"] == target["group_without"]:', "        if False:"),
-    ("apps/campaigns/service.py", '    if segment == "product" and target["product_id"] is None:', "    if False:"),
-    ("apps/campaigns/service.py", '        if not catalog.known_ids({data["product_id"]}):', "        if False:"),
+    (
+        "apps/campaigns/service.py",
+        '        if target["group"] == target["group_without"]:',
+        "        if False:",
+    ),
+    (
+        "apps/campaigns/service.py",
+        '    if segment == "product" and target["product_id"] is None:',
+        "    if False:",
+    ),
+    (
+        "apps/campaigns/service.py",
+        '        if not catalog.known_ids({data["product_id"]}):',
+        "        if False:",
+    ),
     # Меню и области (T06): свой журнал, журнал отдела, свои показатели.
     ("apps/audit/api.py", "        return rows.filter(actor=user)", "        return rows"),
-    ("apps/audit/api.py", "        return rows.filter(actor__role__in=SALES)", "        return rows"),
+    (
+        "apps/audit/api.py",
+        "        return rows.filter(actor__role__in=SALES)",
+        "        return rows",
+    ),
     (
         "apps/audit/api.py",
         '    rows = _scope(AuditLog.objects.exclude(actor_email=""), request.user)',
         '    rows = (AuditLog.objects.exclude(actor_email=""))',
     ),
-    ("apps/reports/service.py", 'return [row for row in rows if row["owner_id"] == user.pk]', "return list(rows)"),
+    (
+        "apps/reports/service.py",
+        'return [row for row in rows if row["owner_id"] == user.pk]',
+        "return list(rows)",
+    ),
     # Общий лимит входа на почту (T08): окно, сброс входом и снятием блока, 1 запись на блок.
     ("apps/accounts/views.py", " or service.email_locked(", " and service.email_locked("),
-    ("apps/accounts/service.py", '        "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,', '        "locked": len(failures) > settings.LOGIN_EMAIL_FAILURE_LIMIT,'),
-    ("apps/accounts/service.py", '        if row["action"] == "auth.login" and row["actor_email"] == email:', '        if False:'),
-    ("apps/accounts/service.py", '        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == email:', '        elif False:'),
-    ("apps/accounts/service.py", '                and row["created_at"] > state["reset"] for row in rows)', '                for row in rows) and False'),
+    (
+        "apps/accounts/service.py",
+        '        "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,',
+        '        "locked": len(failures) > settings.LOGIN_EMAIL_FAILURE_LIMIT,',
+    ),
+    (
+        "apps/accounts/service.py",
+        '        if row["action"] == "auth.login" and row["actor_email"] == email:',
+        "        if False:",
+    ),
+    (
+        "apps/accounts/service.py",
+        '        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == '
+        "email:",
+        "        elif False:",
+    ),
+    (
+        "apps/accounts/service.py",
+        '                and row["created_at"] > state["reset"] for row in rows)',
+        "                for row in rows) and False",
+    ),
     # T12 второй фактор.
-    ("apps/accounts/permissions.py", "            if totp_setup_needed(request.user):", "            if False:"),
-    ("apps/accounts/permissions.py", "    return totp_required(user) and user.totp_on is None", "    return totp_required(user)"),
-    ("apps/accounts/totp.py", "        if step > last_step and", "        if step >= last_step and"),
-    ("apps/accounts/totp.py", "range(now - DRIFT, now + DRIFT + 1)", "range(now - DRIFT, now + DRIFT)"),
-    ("apps/accounts/totp.py", 'number_text("".join(code.split()), DIGITS)', '"".join(code.split())'),
+    (
+        "apps/accounts/permissions.py",
+        "            if totp_setup_needed(request.user):",
+        "            if False:",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "    return totp_required(user) and user.totp_on is None",
+        "    return totp_required(user)",
+    ),
+    (
+        "apps/accounts/totp.py",
+        "        if step > last_step and",
+        "        if step >= last_step and",
+    ),
+    (
+        "apps/accounts/totp.py",
+        "range(now - DRIFT, now + DRIFT + 1)",
+        "range(now - DRIFT, now + DRIFT)",
+    ),
+    (
+        "apps/accounts/totp.py",
+        'number_text("".join(code.split()), DIGITS)',
+        '"".join(code.split())',
+    ),
     ("apps/accounts/totp.py", "    if code is None:\n        return None\n", ""),
     ("config/text.py", "        if value is not None:\n", "        if sign.isdigit():\n"),
     ("config/text.py", "    if not clean or len(clean) > longest:", "    if not clean:"),
-    ("config/text.py", "    return digits if len(digits) == len(clean) else None", "    return digits or None"),
+    (
+        "config/text.py",
+        "    return digits if len(digits) == len(clean) else None",
+        "    return digits or None",
+    ),
     ("apps/accounts/views.py", "    if user.totp_on is not None:", "    if False:"),
-    ("apps/accounts/views.py", "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES)", "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES * 100)"),
-    ("apps/accounts/views.py", '        if pending["tries"] >= CODE_TRIES:', '        if pending["tries"] > CODE_TRIES:'),
+    (
+        "apps/accounts/views.py",
+        "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES)",
+        "> timedelta(minutes=settings.SECOND_FACTOR_MINUTES * 100)",
+    ),
+    (
+        "apps/accounts/views.py",
+        '        if pending["tries"] >= CODE_TRIES:',
+        '        if pending["tries"] > CODE_TRIES:',
+    ),
     ("apps/accounts/views.py", "    if user is None or expired:", "    if expired:"),
     ("apps/accounts/service.py", '        fresh.save(update_fields=["totp_step"])', "        pass"),
-    ("apps/accounts/service.py", "        token = fresh.totp_pending if pending else fresh.totp_token", "        token = fresh.totp_token"),
-    ("apps/accounts/service.py", '    if totp_required(user):\n        raise ApiProblem(409, "totp_required")', "    if False:\n        pass"),
-    ("apps/accounts/service.py", '    if not user.check_password(password or ""):\n        raise ApiProblem(403, "wrong_password")\n    drop_totp(user)', "    drop_totp(user)"),
-    ("config/settings.py", '"SECOND_FACTOR_ROLES", "director,platform_owner"', '"SECOND_FACTOR_ROLES", "platform_owner"'),
+    (
+        "apps/accounts/service.py",
+        "        token = fresh.totp_pending if pending else fresh.totp_token",
+        "        token = fresh.totp_token",
+    ),
+    (
+        "apps/accounts/service.py",
+        '    if totp_required(user):\n        raise ApiProblem(409, "totp_required")',
+        "    if False:\n        pass",
+    ),
+    (
+        "apps/accounts/service.py",
+        '    if not user.check_password(password or ""):\n        raise ApiProblem(403, '
+        '"wrong_password")\n    drop_totp(user)',
+        "    drop_totp(user)",
+    ),
+    (
+        "config/settings.py",
+        '"SECOND_FACTOR_ROLES", "director,platform_owner"',
+        '"SECOND_FACTOR_ROLES", "platform_owner"',
+    ),
 ]
 
 

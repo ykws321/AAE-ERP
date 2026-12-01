@@ -1,0 +1,12 @@
+# Стиль кода Python для всего репозитория: backend, connector-1c, ops, transcriber.
+# backend/pyproject.toml берёт эти правила через extend. Коннектору 1С нужен Python 3.12.
+line-length = 100
+target-version = "py312"
+extend-exclude = ["**/migrations"]
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "DJ"]
+
+# Модули сервера CRM: ops/e2e_users.py идёт в manage.py shell и берёт их как свои.
+[lint.isort]
+known-first-party = ["apps", "config"]

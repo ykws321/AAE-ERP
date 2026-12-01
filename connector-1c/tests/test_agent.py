@@ -124,8 +124,11 @@ class MainTest(unittest.TestCase):
         self.onec = FakeOneC(
             {"Catalog_Номенклатура": goods(3), "Catalog_Валюты": [{"Ref_Key": "kzt"}]}
         )
-        self.env = {"ONEC_ODATA_URL": "http://localhost/base/odata/standard.odata", "ONEC_USER": "u",
-                    "ONEC_PASSWORD": "secret-password"}  # fmt: skip
+        self.env = {
+            "ONEC_ODATA_URL": "http://localhost/base/odata/standard.odata",
+            "ONEC_USER": "u",
+            "ONEC_PASSWORD": "secret-password",
+        }
 
     def run_main(self, argv, env=None, now="2026-11-30 19:00"):
         out, err = io.StringIO(), io.StringIO()

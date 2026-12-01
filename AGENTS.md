@@ -14,7 +14,7 @@
 - `governance/` — решения (`decisions.csv`, `adr/`) и стандарты (`standards/`).
 - `registry/` — очередь задач и риски.
 - `docs/` — запуск и обслуживание.
-- `claude/` — уроки проекта, карта скиллов.
+- `claude/` — уроки, карта скиллов.
 - `data/` — данные, вне git.
 - Проект продукта: документ проекта в Claude.
 
@@ -37,7 +37,7 @@
 
 ## Проверки перед «готово»
 ```
-cd backend && uv run ruff check . && uv run ruff format --check . && uv run pytest
+cd backend && uv run ruff check .. && uv run ruff format --check .. && uv run pytest
 cd web && npm run lint && npm test && npm run build
 python ops/check_order.py
 ```

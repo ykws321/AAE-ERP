@@ -26,7 +26,9 @@ GOOD = {
     "claude/README.md": "# claude\n",
     "claude/lessons.md": "# Уроки\n",
     "governance/README.md": "# governance\n",
-    "governance/decisions.csv": f"{DECISIONS}\nD-001,2026-11-30,Решение,Владелец,Причина,код,тест,\n",
+    "governance/decisions.csv": (
+        f"{DECISIONS}\nD-001,2026-11-30,Решение,Владелец,Причина,код,тест,\n"
+    ),
     "registry/README.md": "# registry\n",
     "registry/queue.csv": (
         f"{QUEUE}\n"
@@ -36,7 +38,9 @@ GOOD = {
     ),
     "registry/risks.csv": f"{RISKS}\nРиск,средняя,ущерб,признак,ответ,Claude\n",
     "web/README.md": "# web\n",
-    "web/src/App.tsx": "// Комментарий на русском языке разрешён.\nexport const a = <p>{t.title}</p>;\n",
+    "web/src/App.tsx": (
+        "// Комментарий на русском языке разрешён.\nexport const a = <p>{t.title}</p>;\n"
+    ),
     "web/src/App.css": "/* цвет #fff в комментарии разрешён */\n.a { color: var(--ink); }\n",
     "web/src/theme.css": ":root { --ink: #1a1d21; }\n",
     "web/src/strings.ts": 'export const t = { title: "Заказы" };\n',
@@ -120,7 +124,12 @@ class CheckOrderTest(unittest.TestCase):
         self.assert_problem(".gitignore: нет строки data/")
 
     def test_bad_names(self):
-        for name in ("web/report_v2.md", "web/план финал.md", "web/App copy.tsx", "web/notes-new.md"):
+        for name in (
+            "web/report_v2.md",
+            "web/план финал.md",
+            "web/App copy.tsx",
+            "web/notes-new.md",
+        ):
             with self.subTest(name=name):
                 self.write(name, "x\n")
                 self.assert_problem("запрещённое слово в имени")
@@ -159,7 +168,9 @@ class CheckOrderTest(unittest.TestCase):
         rows = "".join(f"A{n},Задача,КР1,Claude,активна,,Критерий,,\n" for n in range(7))
         self.write("registry/queue.csv", f"{QUEUE}\n{rows}")
         self.assertEqual(self.problems(), [])
-        self.write("registry/queue.csv", f"{QUEUE}\n{rows}A7,Задача,КР1,Claude,активна,,Критерий,,\n")
+        self.write(
+            "registry/queue.csv", f"{QUEUE}\n{rows}A7,Задача,КР1,Claude,активна,,Критерий,,\n"
+        )
         self.assert_problem("активных задач 8, предел 7")
 
     def test_wrong_header(self):
@@ -176,7 +187,9 @@ class CheckOrderTest(unittest.TestCase):
         }
         for row, part in cases.items():
             with self.subTest(part=part):
-                self.write("governance/decisions.csv", GOOD["governance/decisions.csv"] + row + "\n")
+                self.write(
+                    "governance/decisions.csv", GOOD["governance/decisions.csv"] + row + "\n"
+                )
                 self.assert_problem(part)
 
     def test_decision_may_replace_a_known_decision(self):
@@ -210,7 +223,9 @@ class CheckOrderTest(unittest.TestCase):
         self.assert_problem("web/src/App.tsx:1: русский текст в компоненте")
 
     def test_russian_text_after_a_block_comment_gives_the_right_line(self):
-        self.write("web/src/App.tsx", "/* Блок\n   комментария */\nconst a = 1;\nconst b = 'Склад';\n")
+        self.write(
+            "web/src/App.tsx", "/* Блок\n   комментария */\nconst a = 1;\nconst b = 'Склад';\n"
+        )
         self.assert_problem("web/src/App.tsx:4: русский текст в компоненте")
 
     def test_raw_colour_in_component_styles(self):
@@ -226,7 +241,10 @@ class CheckOrderTest(unittest.TestCase):
                 self.assert_problem("web/src/App.css: переход меняет")
 
     def test_good_transition_is_allowed(self):
-        self.write("web/src/App.css", ".a { width: 10px; transition: transform 1s, opacity 1s; }\n.b { height: 2px; }\n")
+        self.write(
+            "web/src/App.css",
+            ".a { width: 10px; transition: transform 1s, opacity 1s; }\n.b { height: 2px; }\n",
+        )
         self.assertEqual(self.problems(), [])
 
 
