@@ -1,0 +1,294 @@
+"""Раздел «Отчёты»: панели по ролям. Данные берёт у модулей через их service.py."""
+
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+
+from apps.accounts.models import Role
+from apps.channels import service as channels
+from apps.deals import funnels
+from apps.deals import service as deals
+from apps.orders import service as orders
+from config.errors import ApiProblem
+
+from . import metrics as m
+
+# Панель → роли (вкладка «Отчёты и прогнозы»). Владелец платформы видит все панели.
+PANELS = {
+    "sales": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "debts": {Role.DIRECTOR, Role.ACCOUNTANT, Role.PLATFORM_OWNER},
+    "clients": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "chat": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    "marketing": {Role.MARKETER, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+}
+# Фильтр «режим документов» есть у панелей с заказами.
+DOCS_PANELS = ("sales", "debts", "clients")
+DOCS = ("", "with", "without")
+MAX_DAYS = 731
+ACTIVE_DAYS = 30
+
+
+def panels_of(user) -> list[str]:
+    return [name for name, roles in PANELS.items() if user.role in roles]
+
+
+def setup(user) -> dict:
+    today = timezone.localdate()
+    return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS), "today": today}
+
+
+def _period(start: date | None, end: date | None) -> tuple[date, date]:
+    today = timezone.localdate()
+    end = end or today
+    start = start or end.replace(day=1)
+    if start > end or (end - start).days > MAX_DAYS:
+        raise ApiProblem(422, "bad_period")
+    return start, end
+
+
+def _tile(key, value) -> dict:
+    return {"key": key, "kind": m.CATALOG[key], "value": value}
+
+
+def _columns(*keys) -> list[dict]:
+    return [{"key": key, "kind": m.CATALOG.get(key, "text")} for key in keys]
+
+
+def _sales(start, end, docs) -> dict:
+    shipped = orders.shipped_between(start, end, docs=docs)
+    window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
+    firsts = orders.first_shipments(docs=docs)
+    found = deals.report_leads(start, end)
+    by_owner = defaultdict(lambda: {"orders": [], "deals": []})
+    names = {}
+    for row in shipped:
+        by_owner[row["owner_id"]]["orders"].append(row)
+        names[row["owner_id"]] = row["owner"]
+    for row in found:
+        by_owner[row["owner_id"]]["deals"].append(row)
+        names.setdefault(row["owner_id"], row["owner"])
+    rows = []
+    for owner, part in by_owner.items():
+        own_leads = m.leads(part["deals"], start, end)
+        rows.append({
+            "owner": names.get(owner) or "",
+            "shipped_orders": len(part["orders"]),
+            "shipped_sum": m.shipped_sum(part["orders"]),
+            "avg_check": m.avg_check(part["orders"]),
+            "leads": len(own_leads),
+            "won": sum(1 for row in own_leads if row["result"] == "won"),
+            "conversion": m.conversion(part["deals"], start, end),
+        })  # fmt: skip
+    rows.sort(key=lambda row: (-row["shipped_sum"], row["owner"]))
+    period_leads = m.leads(found, start, end)
+    return {
+        "tiles": [
+            _tile("shipped_sum", m.shipped_sum(shipped)),
+            _tile("shipped_orders", len(shipped)),
+            _tile("avg_check", m.avg_check(shipped)),
+            _tile("new_clients", m.new_clients(shipped, firsts, start, end)),
+            _tile("active_base", m.active_base(window)),
+            _tile("leads", len(period_leads)),
+            _tile("conversion", m.conversion(found, start, end)),
+            _tile("deal_days", m.deal_days(found, start, end)),
+        ],
+        "tables": [
+            {
+                "key": "managers",
+                "columns": _columns(
+                    "owner",
+                    "shipped_orders",
+                    "shipped_sum",
+                    "avg_check",
+                    "leads",
+                    "won",
+                    "conversion",
+                ),
+                "rows": rows,
+            }
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
+def _debts(docs) -> dict:
+    today = timezone.localdate()
+    debts = orders.open_debts(docs=docs)
+    by_owner = defaultdict(list)
+    names = {}
+    for row in debts:
+        by_owner[row["owner_id"]].append(row)
+        names[row["owner_id"]] = row["owner"]
+    rows = []
+    for owner, part in by_owner.items():
+        ages = m.debt_ages(part, today)
+        rows.append({"owner": names.get(owner) or "", "debt_orders": len(part),
+                     "debt": m.shipped_sum(part), "overdue": m.overdue(part, today),
+                     **{f"age_{age}": value for age, value in ages.items()}})  # fmt: skip
+    rows.sort(key=lambda row: (-row["debt"], row["owner"]))
+    ages = m.debt_ages(debts, today)
+    return {
+        "tiles": [
+            _tile("debt", m.shipped_sum(debts)),
+            _tile("overdue", m.overdue(debts, today)),
+            _tile("debt_orders", len(debts)),
+        ],
+        "tables": [
+            {
+                "key": "managers",
+                "columns": _columns(
+                    "owner",
+                    "debt_orders",
+                    "debt",
+                    "overdue",
+                    *(f"age_{age}" for age in m.DEBT_AGES),
+                ),
+                "rows": rows,
+            }
+        ],  # fmt: skip
+        "bars": [
+            {
+                "key": "debt_ages",
+                "kind": "money",
+                "items": [{"key": age, "value": ages[age]} for age in m.DEBT_AGES],
+            }
+        ],  # fmt: skip
+    }
+
+
+def _clients(start, end, docs) -> dict:
+    shipped = orders.shipped_between(start, end, docs=docs)
+    window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
+    grades = m.abc(shipped)
+    counts = deals.rhythm_counts()
+    summary = []
+    for grade, _limit in m.ABC_LIMITS:
+        part = [row for row in grades if row["grade"] == grade]
+        summary.append({"key": grade, "value": sum((row["sum"] for row in part), Decimal(0)),
+                        "count": len(part)})  # fmt: skip
+    return {
+        "tiles": [
+            _tile("active_base", m.active_base(window)),
+            _tile("top10_share", m.top10_share(grades)),
+        ],
+        "tables": [
+            {
+                "key": "top",
+                "columns": _columns("client", "grade", "shipped_sum", "share"),
+                "rows": [
+                    {
+                        "client": row["client"],
+                        "grade": row["grade"],
+                        "shipped_sum": row["sum"],
+                        "share": row["share"],
+                    }
+                    for row in grades[:20]
+                ],
+            }
+        ],  # fmt: skip
+        "bars": [
+            {"key": "abc", "kind": "money", "items": summary},
+            {
+                "key": "rhythm",
+                "kind": "count",
+                "items": [
+                    {"key": status, "value": counts[status]} for status in funnels.RHYTHM_STATUSES
+                ],
+            },
+        ],  # fmt: skip
+    }
+
+
+def _chat(start, end) -> dict:
+    messages = channels.report_messages(start, end)
+    replies = m.first_replies(messages)
+    open_dialogs = m.unanswered(messages)
+    dialogs = {row["dialog_id"]: row for row in messages}
+    ordered = orders.clients_ordered(start, end)
+    with_order = {key for key, row in dialogs.items() if row["client_id"] in ordered}
+    by_channel = defaultdict(lambda: {"dialogs": set(), "replies": []})
+    names = {}
+    for row in messages:
+        by_channel[row["channel_id"]]["dialogs"].add(row["dialog_id"])
+        names[row["channel_id"]] = row["channel"]
+    for row in replies:
+        by_channel[row["channel_id"]]["replies"].append(row)
+    rows = [{"channel": names[key], "dialogs": len(part["dialogs"]),
+             "replies": len(part["replies"]), "first_reply": m.first_reply(part["replies"]),
+             "unanswered": len(part["dialogs"] & open_dialogs)}
+            for key, part in by_channel.items()]  # fmt: skip
+    rows.sort(key=lambda row: (-row["dialogs"], row["channel"]))
+    return {
+        "tiles": [
+            _tile("first_reply", m.first_reply(replies)),
+            _tile("unanswered", len(open_dialogs)),
+            _tile("dialogs", len(dialogs)),
+            _tile("dialogs_with_order", m.percent(len(with_order), len(dialogs))),
+        ],
+        "tables": [
+            {
+                "key": "channels",
+                "columns": _columns("channel", "dialogs", "replies", "first_reply", "unanswered"),
+                "rows": rows,
+            }
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
+def _marketing(start, end) -> dict:
+    found = deals.report_leads(start, end)
+    period = m.leads(found, start, end)
+    by_source = defaultdict(list)
+    for row in period:
+        by_source[row["source"] or "other"].append(row)
+    rows = [{"source": source, "leads": len(part),
+             "won": sum(1 for row in part if row["result"] == "won"),
+             "conversion": m.conversion(part, start, end)}
+            for source, part in by_source.items()]  # fmt: skip
+    rows.sort(key=lambda row: (-row["leads"], row["source"]))
+    return {
+        "tiles": [
+            _tile("leads", len(period)),
+            _tile("won", sum(1 for row in period if row["result"] == "won")),
+            _tile("conversion", m.conversion(found, start, end)),
+        ],
+        "tables": [
+            {
+                "key": "sources",
+                "columns": _columns("source", "leads", "won", "conversion"),
+                "rows": rows,
+            }
+        ],  # fmt: skip
+        "bars": [
+            {
+                "key": "sources",
+                "kind": "count",
+                "items": [{"key": row["source"], "value": row["leads"]} for row in rows],
+            }
+        ],  # fmt: skip
+    }
+
+
+def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
+    if name not in PANELS:
+        raise ApiProblem(404, "not_found")
+    if user.role not in PANELS[name]:
+        raise ApiProblem(403, "forbidden")
+    if docs not in DOCS:
+        raise ApiProblem(422, "bad_docs")
+    start, end = _period(start, end)
+    docs = docs if name in DOCS_PANELS else ""
+    if name == "sales":
+        data = _sales(start, end, docs)
+    elif name == "debts":
+        data = _debts(docs)
+    elif name == "clients":
+        data = _clients(start, end, docs)
+    elif name == "chat":
+        data = _chat(start, end)
+    else:
+        data = _marketing(start, end)
+    return {"panel": name, "start": start, "end": end, "docs": docs, **data}

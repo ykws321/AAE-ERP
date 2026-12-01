@@ -76,6 +76,13 @@ MUTATIONS = [
     ),
     ("apps/orders/service.py", '"pick": waiting.filter(packed_at=None),', '"pick": waiting,'),
     ("apps/orders/service.py", "        if missing and order.packed_at:", "        if False:"),
+    # Отчёты (S39): границы сроков долга, классы ABC, ожидание ответа, права панелей.
+    ("apps/reports/metrics.py", "    if days <= 30:", "    if days < 30:"),
+    ("apps/reports/metrics.py", "if before < limit)", "if before <= limit)"),
+    ("apps/reports/metrics.py", "waiting.setdefault(dialog, row)", "waiting[dialog] = row"),
+    ("apps/reports/metrics.py", 'HUMAN = ("phone", "system")', 'HUMAN = ("phone", "system", "agent")'),
+    ("apps/reports/service.py", '"debts": {Role.DIRECTOR,', '"debts": {Role.SALES_HEAD, Role.DIRECTOR,'),
+    ("apps/reports/service.py", "    if start > end or", "    if False or"),
 ]
 
 
