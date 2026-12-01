@@ -1,0 +1,365 @@
+import { useEffect, useState } from "react";
+import { Plus, Search } from "lucide-react";
+import { getJson, postJson } from "../api";
+import type { Me } from "../api";
+import { formatDate, formatMoment } from "../format";
+import { problemText, useDebounced, useList } from "../hooks";
+import { loadOrdersSetup, money, OPEN_STAGES } from "../orders";
+import { t } from "../strings";
+import type { Order, OrderList, OrderRow, OrdersSetup } from "../types";
+import { Empty, ErrorLine, Modal } from "../ui";
+import OrderWindow from "./OrderWindow";
+
+const API = "/api/v1/orders";
+const o = t.orders;
+type Tab = "attention" | "list" | "board";
+// Поводы, которые говорят о проблеме: красная метка.
+const ALARMS = ["overdue", "reserve_released", "returned"];
+
+// Отметки заказа: повод, резерв, срок оплаты, возврат от РОП.
+export function OrderMarks({ row }: { row: OrderRow }) {
+  const late = row.due_on !== null && row.stage === "payment" && row.due_on < today();
+  return (
+    <span className="deal-marks">
+      {row.reason && (
+        <span
+          className={`badge ${ALARMS.includes(row.reason) ? "status-refused" : "status-active"}`}
+        >
+          {t.orderAttention[row.reason]}
+        </span>
+      )}
+      {row.returned && !row.reason && <span className="badge status-refused">{o.returned}</span>}
+      {row.reserve_released && <span className="badge status-refused">{o.reserveReleased}</span>}
+      {row.due_on && row.stage === "payment" && (
+        <span className={late ? "badge status-refused num" : "badge num"}>
+          {o.dueOn(formatDate(row.due_on))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function today(): string {
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+// Карточка заказа в воронке и в списке «Ждут вас».
+export function OrderCard({ row, onOpen }: { row: OrderRow; onOpen: () => void }) {
+  return (
+    <button className="deal-card order-card" type="button" onClick={onOpen}>
+      <span className="order-card-top">
+        <b>{row.client_name}</b>
+        <span className="num">{o.title(row.id)}</span>
+      </span>
+      <small>
+        {[
+          t.orderStages[row.stage],
+          row.total !== null ? money(row.total) : "",
+          row.owner,
+          formatMoment(row.stage_at),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </small>
+      <OrderMarks row={row} />
+    </button>
+  );
+}
+
+// Выбор клиента для нового заказа.
+function ClientPick(props: { onPick: (clientId: number) => void; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [found, setFound] = useState<{ id: number; name: string; city: string }[] | null>(null);
+
+  useEffect(() => {
+    if (query.length < 2) return;
+    let active = true;
+    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, { q: query })
+      .then((rows) => active && setFound(rows))
+      .catch(() => active && setFound([]));
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  const shown = query.length >= 2 ? found : null;
+  return (
+    <Modal title={o.pickClient} onClose={props.onClose}>
+      <label className="search wide-search">
+        <Search aria-hidden="true" />
+        <input
+          type="search"
+          autoFocus
+          value={text}
+          placeholder={o.pickClientHint}
+          aria-label={o.pickClient}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      {shown && shown.length === 0 && <p className="muted">{o.noClients}</p>}
+      {shown && shown.length > 0 && (
+        <ul className="order-found">
+          {shown.map((row) => (
+            <li key={row.id}>
+              <button type="button" onClick={() => props.onPick(row.id)}>
+                <Plus aria-hidden="true" />
+                <span>
+                  <b>{row.name}</b>
+                  <small>{row.city}</small>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
+
+function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => void }) {
+  return (
+    <div className="rows orders">
+      <div className="rows-head" aria-hidden="true">
+        <span>{o.columns.number}</span>
+        <span>{o.columns.client}</span>
+        <span>{o.columns.stage}</span>
+        <span className="cell-price">{o.columns.total}</span>
+        <span>{o.columns.manager}</span>
+        <span>{o.columns.date}</span>
+      </div>
+      {items.map((row) => (
+        <button className="row" type="button" key={row.id} onClick={() => onOpen(row.id)}>
+          <span className="num">{row.id}</span>
+          <span>
+            <b>{row.client_name}</b>
+            <OrderMarks row={row} />
+          </span>
+          <span>
+            <span className={`badge stage-${row.stage}`}>{t.orderStages[row.stage]}</span>
+          </span>
+          <span className="num cell-price">{money(row.total)}</span>
+          <span>{row.owner}</span>
+          <span className="num">{formatMoment(row.created_at)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ListTab(props: { setup: OrdersSetup; turn: number; onOpen: (id: number) => void }) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [stage, setStage] = useState("");
+  const [mine, setMine] = useState(false);
+  const list = useList<OrderRow, OrderList>(
+    (offset) => getJson<OrderList>(`${API}/list`, { q: query, stage, mine, offset }),
+    `${query}|${stage}|${mine}|${props.turn}`,
+  );
+  const counts = list.data?.counts ?? {};
+  return (
+    <>
+      <div className="toolbar">
+        <label className="search">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            value={text}
+            placeholder={o.searchPlaceholder}
+            aria-label={o.searchLabel}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <select
+          aria-label={o.columns.stage}
+          value={stage}
+          onChange={(event) => setStage(event.target.value)}
+        >
+          <option value="">{o.allStages}</option>
+          {Object.entries(t.orderStages).map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+              {counts[code] ? ` · ${counts[code].count}` : ""}
+            </option>
+          ))}
+        </select>
+        {props.setup.can_all && props.setup.can_work && (
+          <label className="toggle">
+            <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+            {o.mine}
+          </label>
+        )}
+        {list.data && <span className="count num">{list.data.total}</span>}
+      </div>
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {list.data && list.items.length === 0 && <Empty title={o.empty} hint={o.emptyHint} />}
+      {list.items.length > 0 && <Rows items={list.items} onOpen={props.onOpen} />}
+      {list.data && list.items.length < list.data.total && (
+        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+          {t.more}
+        </button>
+      )}
+    </>
+  );
+}
+
+function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
+  const [columns, setColumns] = useState<Record<string, OrderList> | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all(OPEN_STAGES.map((stage) => getJson<OrderList>(`${API}/list`, { stage })))
+      .then((pages) => {
+        if (!active) return;
+        setColumns(Object.fromEntries(OPEN_STAGES.map((stage, at) => [stage, pages[at]])));
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.turn]);
+
+  if (error) return <ErrorLine text={error} />;
+  if (!columns) return <p className="muted">{t.loading}</p>;
+  return (
+    <div className="board orders-board">
+      {OPEN_STAGES.map((stage) => {
+        const page = columns[stage];
+        const sum = page.counts[stage]?.sum ?? null;
+        return (
+          <section className="board-column" key={stage} aria-label={t.orderStages[stage]}>
+            <h3>
+              {t.orderStages[stage]}
+              <span className="num">
+                {page.total}
+                {sum !== null && page.total > 0 ? ` · ${money(sum)}` : ""}
+              </span>
+            </h3>
+            {page.items.map((row) => (
+              <OrderCard key={row.id} row={row} onOpen={() => props.onOpen(row.id)} />
+            ))}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
+  const [rows, setRows] = useState<OrderRow[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<OrderRow[]>(`${API}/attention`)
+      .then((data) => {
+        if (active) {
+          setRows(data);
+          setError("");
+        }
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.turn]);
+
+  if (error) return <ErrorLine text={error} />;
+  if (!rows) return <p className="muted">{t.loading}</p>;
+  if (rows.length === 0) return <Empty title={o.attentionEmpty} hint={o.attentionHint} />;
+  return (
+    <div className="order-attention">
+      {rows.map((row) => (
+        <OrderCard key={`${row.reason}-${row.id}`} row={row} onOpen={() => props.onOpen(row.id)} />
+      ))}
+    </div>
+  );
+}
+
+// Раздел «Заказы»: «Ждут вас», все заказы, воронка 2 по этапам.
+export default function Orders({ me }: { me: Me }) {
+  const [setup, setSetup] = useState<OrdersSetup | null>(null);
+  const [tab, setTab] = useState<Tab>("attention");
+  const [open, setOpen] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    loadOrdersSetup()
+      .then((data) => active && setSetup(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function create(clientId: number) {
+    setPicking(false);
+    try {
+      const order = await postJson<Order>(API, { client_id: clientId });
+      setOpen(order.id);
+      setTurn((value) => value + 1);
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+  }
+
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.orders}</h1>
+        {setup?.can_work && (
+          <button className="primary compact" type="button" onClick={() => setPicking(true)}>
+            <Plus aria-hidden="true" />
+            {o.newOrder}
+          </button>
+        )}
+      </div>
+      <p className="muted hint-line">{o.hint}</p>
+      {error && <ErrorLine text={error} />}
+      {setup && (
+        <>
+          <span className="switch tabs" role="group">
+            {(["attention", "list", "board"] as Tab[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={tab === code}
+                onClick={() => setTab(code)}
+              >
+                {o.tabs[code]}
+              </button>
+            ))}
+          </span>
+          <div className="tab-body">
+            {tab === "attention" && <AttentionTab turn={turn} onOpen={setOpen} />}
+            {tab === "list" && <ListTab setup={setup} turn={turn} onOpen={setOpen} />}
+            {tab === "board" && <BoardTab turn={turn} onOpen={setOpen} />}
+          </div>
+        </>
+      )}
+      {picking && <ClientPick onPick={(id) => void create(id)} onClose={() => setPicking(false)} />}
+      {open !== null && (
+        <OrderWindow
+          key={open}
+          me={me}
+          orderId={open}
+          onOpen={(id) => {
+            setOpen(id);
+            setTurn((value) => value + 1);
+          }}
+          onClose={() => {
+            setOpen(null);
+            setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}

@@ -5,11 +5,13 @@ import type { Me } from "../api";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { ChatAlerts, Day, TaskItem } from "../types";
+import type { ChatAlerts, Day, OrderRow, TaskItem } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
+import { OrderCard } from "./Orders";
+import OrderWindow from "./OrderWindow";
 
 // «Мой день»: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
 export default function MyDay({ me }: { me: Me }) {
@@ -25,6 +27,23 @@ export default function MyDay({ me }: { me: Me }) {
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
   const seesNumbers = me.actions.includes("chat.numbers");
   const [alerts, setAlerts] = useState<ChatAlerts["items"]>([]);
+  // Заказы, которые ждут этого сотрудника: решение, документ, оплата, отгрузка.
+  const seesOrders = me.menu.includes("orders");
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [order, setOrder] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!seesOrders) return;
+    let active = true;
+    getJson<OrderRow[]>("/api/v1/orders/attention")
+      .then((rows) => active && setOrders(rows))
+      .catch(() => {
+        // Список заказов — подсказка дня. Ошибка его чтения не закрывает «Мой день».
+      });
+    return () => {
+      active = false;
+    };
+  }, [seesOrders, turn]);
 
   useEffect(() => {
     if (!seesNumbers) return;
@@ -135,6 +154,21 @@ export default function MyDay({ me }: { me: Me }) {
         <>
           <p className="muted num">{t.day.summary(day.open, day.later)}</p>
           <div className="day-grid">
+            {seesOrders && orders.length > 0 && (
+              <section className="day-block">
+                <h2>
+                  {t.day.orders}
+                  <span className="num">{orders.length}</span>
+                </h2>
+                {orders.map((row) => (
+                  <OrderCard
+                    key={`${row.reason}-${row.id}`}
+                    row={row}
+                    onOpen={() => setOrder(row.id)}
+                  />
+                ))}
+              </section>
+            )}
             {tasks(t.day.overdue, day.overdue)}
             {tasks(t.day.today, day.today)}
             <section className="day-block">
@@ -181,6 +215,18 @@ export default function MyDay({ me }: { me: Me }) {
           onClose={(changed) => {
             setOpen(null);
             if (changed) reload();
+          }}
+        />
+      )}
+      {order !== null && (
+        <OrderWindow
+          key={order}
+          me={me}
+          orderId={order}
+          onOpen={setOrder}
+          onClose={() => {
+            setOrder(null);
+            reload();
           }}
         />
       )}

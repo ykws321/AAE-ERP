@@ -314,6 +314,32 @@ def price_products() -> list[dict]:
     ]
 
 
+def order_products(ids) -> dict[int, Product]:
+    """Товары для строк заказа: активные главные записи без услуг, с ценами всех типов."""
+    rows = Product.objects.filter(
+        pk__in=list(ids), is_active=True, is_service=False, duplicate_of=None
+    ).prefetch_related("prices__price_type")
+    return {product.pk: product for product in rows}
+
+
+def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
+    """Цена товара для типа цен и дата цены из 1С. Нет цены или тип выключен — (None, None).
+
+    Читает цены, которые уже загружены вместе с товаром (prefetch_related «prices»).
+    """
+    for price in product.prices.all():
+        if price.price_type_id == price_type_id and price.price_type.is_active:
+            return price.value, price.period
+    return None, None
+
+
+def get_price_type(price_type_id: int | None) -> PriceType | None:
+    """Активный тип цен по номеру. Нет такого типа — None."""
+    if price_type_id is None:
+        return None
+    return PriceType.objects.filter(pk=price_type_id, is_active=True).first()
+
+
 def known_ids(ids) -> set[int]:
     """Номера товаров из списка, которые есть в базе."""
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))

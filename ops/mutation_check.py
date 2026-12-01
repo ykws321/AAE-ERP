@@ -33,6 +33,14 @@ MUTATIONS = [
     ("apps/audit/api.py", "rows.filter(id__lt=before)", "rows"),
     ("apps/audit/admin.py", "return False", "return True"),
     ("config/settings.py", "DEBUG = APP_ENV == \"dev\"", "DEBUG = True"),
+    # Заказы (S09): менеджер видит свои заказы, склад — без цен, отступление ждёт РОП.
+    ("apps/orders/service.py", "    return rows.filter(owner=user)\n", "    return rows\n"),
+    (
+        "apps/orders/service.py",
+        '    return has_action(user, "orders.work") or has_action(user, "orders.all")',
+        "    return True",
+    ),
+    ("apps/orders/service.py", '        if "approval" in levels:', "        if False:"),
 ]
 
 

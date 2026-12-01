@@ -1,0 +1,1075 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Ban,
+  Check,
+  ClipboardCheck,
+  Copy,
+  FileDown,
+  FileUp,
+  Minus,
+  Plus,
+  RotateCcw,
+  Search,
+  Send,
+  Timer,
+  Truck,
+  Wallet,
+  X,
+} from "lucide-react";
+import { getJson, postJson, upload } from "../api";
+import type { Me } from "../api";
+import { formatDate, formatMoment } from "../format";
+import { problemText, useDebounced } from "../hooks";
+import {
+  addLine,
+  baseQuantity,
+  checkLevel,
+  draftFrom,
+  isManual,
+  lineAmount,
+  lineBody,
+  loadOrdersSetup,
+  money,
+  orderSum,
+  plainNumber,
+  stepState,
+  stepsOf,
+} from "../orders";
+import type { DraftLine } from "../orders";
+import { t } from "../strings";
+import type { ClientOrders, Order, OrderCheck, OrderProduct, OrdersSetup } from "../types";
+import { ErrorLine, Modal } from "../ui";
+
+const API = "/api/v1/orders";
+const o = t.orders;
+
+// Шаги воронки: пройдено, сейчас, впереди. Отменённый заказ показывает 1 метку.
+function Steps({ order }: { order: Order }) {
+  if (order.stage === "cancelled") {
+    return (
+      <p className="order-cancelled" role="status">
+        {o.cancelled(t.orderCancel[order.cancel_reason] ?? order.cancel_reason)}
+        {order.cancel_note && ` — ${order.cancel_note}`}
+      </p>
+    );
+  }
+  const steps = stepsOf(order);
+  return (
+    <>
+      <ol className="order-steps" aria-label={o.steps}>
+        {steps.map((step) => {
+          const state = stepState(steps, order.stage, step);
+          return (
+            <li key={step} className={`order-step ${state}`}>
+              <span aria-current={state === "now" ? "step" : undefined}>
+                {state === "done" && <Check aria-hidden="true" />}
+                {t.orderStages[step]}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="muted">{t.orderStageHints[order.stage]}</p>
+    </>
+  );
+}
+
+function Checks({ checks, draft }: { checks: OrderCheck[]; draft: boolean }) {
+  const level = checkLevel(checks);
+  // Черновик: что будет после отправки. Отправленный заказ: итог проверки при отправке.
+  const summary = draft
+    ? level === "block"
+      ? o.checksBlock
+      : level === "approval"
+        ? o.checksApproval
+        : o.checksOk
+    : level === "approval"
+      ? o.checksDoneApproval
+      : o.checksDoneOk;
+  return (
+    <section className={`order-checks ${level}`} aria-label={o.checks}>
+      <h3>{o.checks}</h3>
+      <p>{summary}</p>
+      {checks.length > 0 && (
+        <ul>
+          {checks.map((item) => (
+            <li key={item.code} className={item.level}>
+              <span className="badge">{t.orderLevels[item.level]}</span>
+              {t.orderChecks[item.code]?.(item) ?? item.code}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// Поиск товара для строки заказа: цена — тип цены заказа.
+function ProductSearch(props: { priceType: number | null; onPick: (row: OrderProduct) => void }) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [found, setFound] = useState<OrderProduct[] | null>(null);
+
+  useEffect(() => {
+    if (query.length < 2) return;
+    let active = true;
+    getJson<OrderProduct[]>(`${API}/products`, {
+      q: query,
+      price_type_id: props.priceType ?? undefined,
+    })
+      .then((rows) => active && setFound(rows))
+      .catch(() => active && setFound([]));
+    return () => {
+      active = false;
+    };
+  }, [query, props.priceType]);
+
+  const shown = query.length >= 2 ? found : null;
+  return (
+    <div className="order-search">
+      <label className="search">
+        <Search aria-hidden="true" />
+        <input
+          type="search"
+          value={text}
+          placeholder={o.productSearch}
+          aria-label={o.addProduct}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      {shown && shown.length === 0 && <p className="muted">{o.noProducts}</p>}
+      {shown && shown.length > 0 && (
+        <ul className="order-found">
+          {shown.map((row) => (
+            <li key={row.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  props.onPick(row);
+                  setText("");
+                  setFound(null);
+                }}
+              >
+                <Plus aria-hidden="true" />
+                <span>
+                  <b>{row.name}</b>
+                  <small className="num">
+                    {[row.code, row.pack_label && o.packLabel(row.pack_label), row.group]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                <span className="num order-found-price">
+                  {row.price ? money(row.price) : o.noListPrice}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+type Fields = { docs: string; price_type_id: number | null; deferral: string; note: string };
+
+// Черновик: правка сохраняется сама через 0,6 с после последнего ввода.
+function DraftEditor(props: {
+  order: Order;
+  setup: OrdersSetup;
+  onSaved: (order: Order) => void;
+  registerFlush: (flush: () => Promise<boolean>) => void;
+}) {
+  const { order } = props;
+  const [lines, setLines] = useState<DraftLine[]>(() => draftFrom(order));
+  const [fields, setFields] = useState<Fields>({
+    docs: order.docs,
+    price_type_id: order.price_type_id,
+    deferral: String(order.deferral_days),
+    note: order.note,
+  });
+  const [frequent, setFrequent] = useState<ClientOrders["frequent"]>([]);
+  const [state, setState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
+  const [error, setError] = useState("");
+  const turn = useRef(0);
+  const latest = useRef({ lines, fields });
+  const saving = useRef<Promise<boolean> | null>(null);
+  const onSaved = props.onSaved;
+
+  useEffect(() => {
+    let active = true;
+    getJson<ClientOrders>(`${API}/clients/${order.client_id}`)
+      .then((data) => active && setFrequent(data.frequent))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [order.client_id]);
+
+  const save = useCallback((): Promise<boolean> => {
+    const mine = ++turn.current;
+    const { lines: rows, fields: values } = latest.current;
+    setState("saving");
+    const body = {
+      docs: values.docs,
+      price_type_id: values.price_type_id,
+      deferral_days: Number.parseInt(values.deferral || "0", 10),
+      note: values.note,
+      lines: rows.map(lineBody),
+    };
+    const job = postJson<Order>(`${API}/${order.id}`, body)
+      .then((saved) => {
+        if (mine !== turn.current) return true;
+        // Ввод человека остаётся. С сервера приходят цены прайса нового типа цен.
+        const prices = new Map(saved.lines_items.map((row) => [row.product_id, row.list_price]));
+        setLines((current) =>
+          current.map((row) =>
+            prices.has(row.product_id) ? { ...row, list_price: prices.get(row.product_id)! } : row,
+          ),
+        );
+        setError("");
+        setState("saved");
+        onSaved(saved);
+        return true;
+      })
+      .catch((problem: unknown) => {
+        if (mine === turn.current) {
+          setError(problemText(problem));
+          setState("dirty");
+        }
+        return false;
+      });
+    saving.current = job;
+    return job;
+  }, [order.id, onSaved]);
+
+  // Отправка заказа ждёт последнее сохранение.
+  const flush = useCallback(async (): Promise<boolean> => {
+    if (state === "dirty") return save();
+    if (saving.current) return saving.current;
+    return true;
+  }, [state, save]);
+
+  const register = props.registerFlush;
+  useEffect(() => register(flush), [register, flush]);
+
+  useEffect(() => {
+    latest.current = { lines, fields };
+    if (state !== "dirty") return;
+    const timer = setTimeout(() => void save(), 600);
+    return () => clearTimeout(timer);
+  }, [lines, fields, state, save]);
+
+  function change(next: DraftLine[]) {
+    setLines(next);
+    setState("dirty");
+  }
+
+  function setField<Key extends keyof Fields>(key: Key, value: Fields[Key]) {
+    setFields((current) => ({ ...current, [key]: value }));
+    setState("dirty");
+  }
+
+  function patch(index: number, values: Partial<DraftLine>) {
+    change(lines.map((row, at) => (at === index ? { ...row, ...values } : row)));
+  }
+
+  const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
+  return (
+    <>
+      <div className="order-fields">
+        <label className="field">
+          <span>{o.docs}</span>
+          <select value={fields.docs} onChange={(event) => setField("docs", event.target.value)}>
+            {Object.entries(t.orderDocs).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{o.priceType}</span>
+          <select
+            value={fields.price_type_id ?? ""}
+            onChange={(event) =>
+              setField("price_type_id", event.target.value ? Number(event.target.value) : null)
+            }
+          >
+            <option value="">{o.noPriceType}</option>
+            {props.setup.price_types.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{o.deferral}</span>
+          <input
+            className="num"
+            inputMode="numeric"
+            value={fields.deferral}
+            onChange={(event) => setField("deferral", event.target.value.replace(/\D/g, ""))}
+          />
+          <small>{o.deferralHint}</small>
+        </label>
+      </div>
+
+      <ProductSearch
+        priceType={kind ? kind.id : null}
+        onPick={(row) => change(addLine(lines, row))}
+      />
+      {frequent.length > 0 && (
+        <div className="order-frequent">
+          <span>{o.frequent}</span>
+          {frequent.map((row) => (
+            <button
+              key={row.product_id}
+              type="button"
+              className="chip"
+              title={o.frequentHint}
+              onClick={async () => {
+                try {
+                  const found = await getJson<OrderProduct[]>(`${API}/products`, {
+                    id: row.product_id,
+                    price_type_id: fields.price_type_id ?? undefined,
+                  });
+                  if (found[0]) change(addLine(lines, found[0]));
+                } catch (problem) {
+                  setError(problemText(problem));
+                }
+              }}
+            >
+              <Plus aria-hidden="true" />
+              {row.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {lines.length === 0 ? (
+        <p className="muted">{o.noLines}</p>
+      ) : (
+        <ul className="order-lines" aria-label={o.lines}>
+          {lines.map((row, index) => {
+            const base = baseQuantity(row);
+            const amount = lineAmount(row);
+            return (
+              <li key={row.product_id} className="order-line">
+                <span className="order-line-name">
+                  <b>{row.name}</b>
+                  <small className="num">
+                    {[row.code, row.pack_label && o.packLabel(row.pack_label)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                <span className="order-line-qty">
+                  {row.pack_base && (
+                    <span className="switch small" role="group">
+                      <button
+                        type="button"
+                        aria-pressed={row.mode === "packs"}
+                        onClick={() => patch(index, { mode: "packs" })}
+                      >
+                        {o.packs}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={row.mode === "quantity"}
+                        onClick={() => patch(index, { mode: "quantity" })}
+                      >
+                        {o.unitLabel(row.unit)}
+                      </button>
+                    </span>
+                  )}
+                  <span className="stepper">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={o.less}
+                      onClick={() => {
+                        const value = Number(row.amount.replace(",", "."));
+                        if (value > 1)
+                          patch(index, { amount: plainNumber(String(value - 1), false) });
+                      }}
+                    >
+                      <Minus aria-hidden="true" />
+                    </button>
+                    <input
+                      className="num"
+                      inputMode="decimal"
+                      aria-label={o.quantityLabel(row.name)}
+                      value={row.amount}
+                      onChange={(event) => patch(index, { amount: event.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={o.more}
+                      onClick={() => {
+                        const value = Number(row.amount.replace(",", ".")) || 0;
+                        patch(index, { amount: plainNumber(String(value + 1), false) });
+                      }}
+                    >
+                      <Plus aria-hidden="true" />
+                    </button>
+                  </span>
+                  <small className="num">
+                    {row.mode === "packs" && base
+                      ? o.equals(plainNumber(base), row.unit)
+                      : row.mode === "quantity"
+                        ? o.unitLabel(row.unit)
+                        : ""}
+                  </small>
+                </span>
+                <span className="order-line-price">
+                  <input
+                    className="num"
+                    inputMode="decimal"
+                    aria-label={o.priceLabel(row.name)}
+                    placeholder={row.list_price ? plainNumber(row.list_price) : "—"}
+                    value={row.price}
+                    onChange={(event) => patch(index, { price: event.target.value })}
+                  />
+                  <small>
+                    {isManual(row) ? (
+                      <span className="badge status-refused">{o.manual}</span>
+                    ) : row.list_price ? (
+                      o.listPrice(money(row.list_price))
+                    ) : (
+                      o.noListPrice
+                    )}
+                  </small>
+                </span>
+                <b className="num order-line-amount">{money(amount)}</b>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={o.remove(row.name)}
+                  title={o.remove(row.name)}
+                  onClick={() => change(lines.filter((_, at) => at !== index))}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="order-total">
+        <span>{o.total}</span>
+        <b className="num">{money(orderSum(lines))}</b>
+      </p>
+      <label className="field">
+        <span>{o.note}</span>
+        <textarea
+          rows={2}
+          maxLength={500}
+          value={fields.note}
+          onChange={(event) => setField("note", event.target.value)}
+        />
+      </label>
+      <p className="save-state" role="status">
+        {state === "saving" ? o.saving : state === "saved" ? o.saved : ""}
+      </p>
+      {error && <ErrorLine text={error} />}
+    </>
+  );
+}
+
+function Lines({ order }: { order: Order }) {
+  const prices = order.total !== null;
+  return (
+    <section className="card-part">
+      <h3>{o.lines}</h3>
+      <ul className="order-lines read">
+        {order.lines_items.map((row) => (
+          <li key={row.id} className="order-line">
+            <span className="order-line-name">
+              <b>{row.name}</b>
+              <small className="num">{row.code}</small>
+            </span>
+            <span className="num order-line-qty">
+              {row.packs !== null
+                ? o.packsLine(
+                    plainNumber(row.packs),
+                    row.pack_label,
+                    plainNumber(row.quantity),
+                    row.unit,
+                  )
+                : o.baseLine(plainNumber(row.quantity), row.unit)}
+            </span>
+            {prices && (
+              <span className="num order-line-price">
+                {money(row.price)}
+                {row.manual && <span className="badge status-refused">{o.manual}</span>}
+              </span>
+            )}
+            {prices && <b className="num order-line-amount">{money(row.amount)}</b>}
+          </li>
+        ))}
+      </ul>
+      {prices && (
+        <p className="order-total">
+          <span>{o.total}</span>
+          <b className="num">{money(order.total)}</b>
+        </p>
+      )}
+    </section>
+  );
+}
+
+type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | null;
+
+// Окно заказа: черновик для правки или карточка заказа с действиями роли.
+export default function OrderWindow(props: {
+  me: Me;
+  orderId: number;
+  onClose: () => void;
+  onOpen?: (orderId: number) => void;
+}) {
+  const [order, setOrder] = useState<Order | null>(null);
+  const [setup, setSetup] = useState<OrdersSetup | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [notice, setNotice] = useState("");
+  const flushRef = useRef<() => Promise<boolean>>(async () => true);
+  const registerFlush = useCallback((flush: () => Promise<boolean>) => {
+    flushRef.current = flush;
+  }, []);
+  const onSaved = useCallback((saved: Order) => setOrder(saved), []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadOrdersSetup(), getJson<Order>(`${API}/${props.orderId}`)])
+      .then(([options, data]) => {
+        if (!active) return;
+        setSetup(options);
+        setOrder(data);
+        if (data.skipped) setNotice(o.skipped(data.skipped));
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.orderId]);
+
+  async function run(path: string, body: object = {}) {
+    setBusy(true);
+    setError("");
+    try {
+      setOrder(await postJson<Order>(`${API}/${props.orderId}${path}`, body));
+      setDialog(null);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    setBusy(true);
+    const saved = await flushRef.current();
+    setBusy(false);
+    if (saved) await run("/submit");
+  }
+
+  async function repeat() {
+    if (!order) return;
+    setBusy(true);
+    try {
+      const made = await postJson<Order>(API, { client_id: order.client_id, repeat_of: order.id });
+      props.onOpen?.(made.id);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = order ? `${o.title(order.id)} · ${order.client_name}` : o.title(props.orderId);
+  const can = (action: string) => order?.actions.includes(action) ?? false;
+  return (
+    <Modal title={title} onClose={props.onClose} wide sticky>
+      {!order && !error && <p className="muted">{t.loading}</p>}
+      {order && setup && (
+        <>
+          <p className="card-line order-meta">
+            <span className={`badge stage-${order.stage}`}>{t.orderStages[order.stage]}</span>
+            <span>{t.orderDocs[order.docs]}</span>
+            <span>{o.payment(order.deferral_days)}</span>
+            {order.price_type && <span>{order.price_type}</span>}
+            {order.owner && <span>{order.owner}</span>}
+            {order.repeat_of && <span>{o.repeatOf(order.repeat_of)}</span>}
+          </p>
+          <Steps order={order} />
+          {notice && <p className="muted">{notice}</p>}
+          {order.approval_note && (
+            <p className="order-note" role="note">
+              <b>{o.approvalNote}:</b> {order.approval_note}
+            </p>
+          )}
+          {can("edit") ? (
+            <DraftEditor
+              key={order.id}
+              order={order}
+              setup={setup}
+              onSaved={onSaved}
+              registerFlush={registerFlush}
+            />
+          ) : (
+            <Lines order={order} />
+          )}
+          {order.stage !== "cancelled" && order.total !== null && (
+            <Checks checks={order.checks} draft={order.stage === "draft"} />
+          )}
+          <Facts order={order} />
+          <Files order={order} canSend={can("send")} onSend={() => setDialog("send")} />
+          <details className="card-part">
+            <summary>{o.history}</summary>
+            <ul className="events">
+              {order.history.map((row, index) => (
+                <li key={`${row.at}-${index}`}>
+                  <span>{t.orderEvents[row.action] ?? row.action}</span>
+                  <small>
+                    {row.actor} · {formatMoment(row.at)}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          </details>
+          {error && <ErrorLine text={error} />}
+          <div className="order-actions">
+            {can("submit") && (
+              <button className="primary compact" type="button" disabled={busy} onClick={submit}>
+                <Send aria-hidden="true" />
+                {o.actions.submit}
+              </button>
+            )}
+            {can("approve") && (
+              <button
+                className="primary compact"
+                type="button"
+                disabled={busy}
+                onClick={() => setDialog("decide")}
+              >
+                <ClipboardCheck aria-hidden="true" />
+                {o.decideTitle}
+              </button>
+            )}
+            {can("upload") && (
+              <button
+                className={order.stage === "reserve" ? "primary compact" : "ghost with-icon"}
+                type="button"
+                disabled={busy}
+                onClick={() => setDialog("upload")}
+              >
+                <FileUp aria-hidden="true" />
+                {o.actions.upload}
+              </button>
+            )}
+            {can("handed") && (
+              <button
+                className="ghost with-icon"
+                type="button"
+                disabled={busy}
+                title={o.actionHints.handed}
+                onClick={() => void run("/handed")}
+              >
+                <Check aria-hidden="true" />
+                {o.actions.handed}
+              </button>
+            )}
+            {can("pay") && (
+              <button
+                className={order.stage === "payment" ? "primary compact" : "ghost with-icon"}
+                type="button"
+                disabled={busy}
+                title={o.actionHints.pay}
+                onClick={() => setDialog("pay")}
+              >
+                <Wallet aria-hidden="true" />
+                {o.actions.pay}
+              </button>
+            )}
+            {can("ship") && (
+              <button
+                className="primary compact"
+                type="button"
+                disabled={busy}
+                title={o.actionHints.ship}
+                onClick={() => setDialog("ship")}
+              >
+                <Truck aria-hidden="true" />
+                {o.actions.ship}
+              </button>
+            )}
+            {can("picking") && (
+              <a className="ghost with-icon" href={`${API}/${order.id}/picking`} download>
+                <FileDown aria-hidden="true" />
+                {o.actions.picking}
+              </a>
+            )}
+            {can("send") && (
+              <a className="ghost with-icon" href={`${API}/${order.id}/copy`} download>
+                <FileDown aria-hidden="true" />
+                {o.copy}
+              </a>
+            )}
+            {can("extend") && (
+              <button
+                className="ghost with-icon"
+                type="button"
+                disabled={busy}
+                onClick={() => void run("/reserve")}
+              >
+                <Timer aria-hidden="true" />
+                {o.actions.extend}
+              </button>
+            )}
+            {can("draft") && (
+              <button
+                className="ghost with-icon"
+                type="button"
+                disabled={busy}
+                onClick={() => void run("/draft")}
+              >
+                <RotateCcw aria-hidden="true" />
+                {o.actions.draft}
+              </button>
+            )}
+            {can("repeat") && (
+              <button className="ghost with-icon" type="button" disabled={busy} onClick={repeat}>
+                <Copy aria-hidden="true" />
+                {o.actions.repeat}
+              </button>
+            )}
+            {can("cancel") && (
+              <button
+                className="ghost danger with-icon"
+                type="button"
+                disabled={busy}
+                onClick={() => setDialog("cancel")}
+              >
+                <Ban aria-hidden="true" />
+                {o.actions.cancel}
+              </button>
+            )}
+          </div>
+          {dialog && (
+            <ActionWindow
+              kind={dialog}
+              order={order}
+              busy={busy}
+              onClose={() => setDialog(null)}
+              onRun={run}
+              onUpload={async (file, kind) => {
+                setBusy(true);
+                setError("");
+                try {
+                  setOrder(await upload<Order>(`${API}/${order.id}/files`, file, { kind }));
+                  setDialog(null);
+                } catch (problem) {
+                  setError(problemText(problem));
+                  setDialog(null);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
+        </>
+      )}
+      {error && !order && <ErrorLine text={error} />}
+    </Modal>
+  );
+}
+
+function Facts({ order }: { order: Order }) {
+  const rows: string[] = [];
+  if (order.reserved_until) rows.push(o.reserveTill(formatMoment(order.reserved_until)));
+  if (order.reserve_released) rows.push(o.reserveReleased);
+  if (order.approved_by && order.approved_at)
+    rows.push(o.approvedBy(order.approved_by, formatMoment(order.approved_at)));
+  if (order.paid_at) rows.push(o.paidBy(order.paid_by, formatMoment(order.paid_at)));
+  if (order.shipped_at) rows.push(o.shippedBy(order.shipped_by, formatMoment(order.shipped_at)));
+  if (order.due_on && !order.paid_at) rows.push(o.dueOn(formatDate(order.due_on)));
+  if (order.ship_note) rows.push(`${o.shipNote}: ${order.ship_note}`);
+  if (!order.lines_items.length && !rows.length) return null;
+  return (
+    <>
+      {order.note && order.stage !== "draft" && (
+        <p className="order-note">
+          <b>{o.note}:</b> {order.note}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="order-facts">
+          {rows.map((row) => (
+            <li key={row}>{row}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
+  const { order } = props;
+  if (order.stage === "draft" && order.files.length === 0) return null;
+  return (
+    <section className="card-part">
+      <h3>{o.files}</h3>
+      {order.files.length === 0 ? (
+        <p className="muted">{o.noFiles}</p>
+      ) : (
+        <ul className="merges">
+          {order.files.map((item) => (
+            <li key={item.id}>
+              <span>
+                <b>
+                  {t.orderFileKinds[item.kind] ?? item.kind}: {item.name}
+                </b>
+                <small>
+                  {[
+                    o.fileLine(item.added_by, formatMoment(item.added_at)),
+                    item.sent_at ? o.fileSent(item.sent_by, formatMoment(item.sent_at)) : "",
+                    item.state ? (t.priceStates[item.state] ?? item.state) : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              <a className="link" href={`${API}/${order.id}/files/${item.id}`} download>
+                {o.download}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {props.canSend && (
+        <button className="link with-icon" type="button" onClick={props.onSend}>
+          <Send aria-hidden="true" />
+          {o.actions.send}
+        </button>
+      )}
+    </section>
+  );
+}
+
+// Окно действия: решение РОП, отмена, документ 1С, отправка, оплата, отгрузка.
+function ActionWindow(props: {
+  kind: Exclude<Dialog, null>;
+  order: Order;
+  busy: boolean;
+  onClose: () => void;
+  onRun: (path: string, body?: object) => Promise<void>;
+  onUpload: (file: File, kind: string) => Promise<void>;
+}) {
+  const { kind, order } = props;
+  const [note, setNote] = useState("");
+  const [reason, setReason] = useState("client_refused");
+  const [fileKind, setFileKind] = useState("invoice");
+  const [file, setFile] = useState<File | null>(null);
+  const documents = order.files.filter((item) => item.kind !== "order");
+  const [pick, setPick] = useState(documents.length ? String(documents[0].id) : "");
+
+  const titles = {
+    decide: o.decideTitle,
+    cancel: o.cancelTitle,
+    upload: o.uploadTitle,
+    send: o.sendTitle,
+    ship: o.shipTitle,
+    pay: o.actions.pay,
+  };
+  return (
+    <Modal title={titles[kind]} onClose={props.onClose}>
+      <div className="form">
+        {kind === "decide" && (
+          <>
+            <ul className="order-facts">
+              {order.checks
+                .filter((item) => item.level !== "info")
+                .map((item) => (
+                  <li key={item.code}>{t.orderChecks[item.code]?.(item) ?? item.code}</li>
+                ))}
+            </ul>
+            <label className="field">
+              <span>{o.decideNote}</span>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+              <small>{o.decideRejectHint}</small>
+            </label>
+            <div className="actions">
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy}
+                onClick={() => void props.onRun("/decide", { approve: true, note })}
+              >
+                <Check aria-hidden="true" />
+                {o.actions.approve}
+              </button>
+              <button
+                className="ghost danger with-icon"
+                type="button"
+                disabled={props.busy || !note.trim()}
+                onClick={() => void props.onRun("/decide", { approve: false, note })}
+              >
+                <RotateCcw aria-hidden="true" />
+                {o.actions.reject}
+              </button>
+            </div>
+          </>
+        )}
+        {kind === "cancel" && (
+          <>
+            <label className="field">
+              <span>{o.cancelReason}</span>
+              <select value={reason} onChange={(event) => setReason(event.target.value)}>
+                {Object.entries(t.orderCancel).map(([code, label]) => (
+                  <option key={code} value={code}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>{o.cancelNote}</span>
+              <input
+                maxLength={255}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </label>
+            <button
+              className="ghost danger with-icon"
+              type="button"
+              disabled={props.busy}
+              onClick={() => void props.onRun("/cancel", { reason, note })}
+            >
+              <Ban aria-hidden="true" />
+              {o.actions.cancel}
+            </button>
+          </>
+        )}
+        {kind === "upload" && (
+          <>
+            <p className="muted">{o.uploadHint}</p>
+            <label className="field">
+              <span>{o.uploadKind}</span>
+              <select value={fileKind} onChange={(event) => setFileKind(event.target.value)}>
+                {["invoice", "waybill", "other"].map((code) => (
+                  <option key={code} value={code}>
+                    {t.orderFileKinds[code]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>{o.uploadFile}</span>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
+                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              />
+            </label>
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy || !file}
+              onClick={() => file && void props.onUpload(file, fileKind)}
+            >
+              <FileUp aria-hidden="true" />
+              {o.actions.upload}
+            </button>
+          </>
+        )}
+        {kind === "send" && (
+          <>
+            <p className="muted">{o.sendHint}</p>
+            <label className="field">
+              <span>{o.sendFile}</span>
+              <select value={pick} onChange={(event) => setPick(event.target.value)}>
+                {documents.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {t.orderFileKinds[item.kind]}: {item.name}
+                  </option>
+                ))}
+                <option value="">{o.copy}</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>{o.sendCaption}</span>
+              <textarea
+                rows={3}
+                maxLength={1000}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy}
+              onClick={() =>
+                void props.onRun("/send", { file_id: pick ? Number(pick) : null, caption: note })
+              }
+            >
+              <Send aria-hidden="true" />
+              {o.actions.send}
+            </button>
+          </>
+        )}
+        {kind === "ship" && (
+          <>
+            <p className="muted">{o.shipHint}</p>
+            <label className="field">
+              <span>{o.shipNote}</span>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy}
+              onClick={() => void props.onRun("/shipped", { note })}
+            >
+              <Truck aria-hidden="true" />
+              {o.actions.ship}
+            </button>
+          </>
+        )}
+        {kind === "pay" && (
+          <>
+            <p>
+              {o.title(order.id)} · {order.client_name} ·{" "}
+              <b className="num">{money(order.total)}</b>
+            </p>
+            <p className="muted">{o.actionHints.pay}</p>
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy}
+              onClick={() => void props.onRun("/paid")}
+            >
+              <Wallet aria-hidden="true" />
+              {o.confirm}
+            </button>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

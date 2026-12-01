@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import {
+  addLine,
+  baseQuantity,
+  checkLevel,
+  cleanNumber,
+  draftFrom,
+  isManual,
+  lineAmount,
+  lineBody,
+  orderSum,
+  plainNumber,
+  stepState,
+  stepsOf,
+} from "./orders";
+import type { DraftLine } from "./orders";
+import type { Order, OrderProduct } from "./types";
+
+const NBSP = "\u00a0";
+
+function line(extra: Partial<DraftLine> = {}): DraftLine {
+  return {
+    product_id: 1,
+    code: "P-1",
+    name: "Глазурь (13кг)",
+    unit: "кг",
+    pack_base: "13.000",
+    pack_label: "13 кг",
+    mode: "packs",
+    amount: "4",
+    price: "",
+    list_price: "1000.00",
+    ...extra,
+  };
+}
+
+const product: OrderProduct = {
+  id: 2,
+  code: "P-2",
+  name: "Соль",
+  unit: "кг",
+  group: "",
+  pack_base: null,
+  pack_label: "",
+  price: "100.50",
+  price_date: null,
+};
+
+describe("ввод количества и цены", () => {
+  it("читает пробелы и запятую", () => {
+    expect(cleanNumber(` 1${NBSP}250,5 `)).toBe("1250.5");
+  });
+
+  it("переводит упаковки в базовую единицу", () => {
+    expect(baseQuantity(line())).toBe("52.000");
+    expect(baseQuantity(line({ amount: "1,5", pack_base: "0.500" }))).toBe("0.750");
+    expect(baseQuantity(line({ mode: "quantity", amount: "2,5" }))).toBe("2.500");
+    expect(baseQuantity(line({ amount: "" }))).toBeNull();
+    expect(baseQuantity(line({ amount: "0" }))).toBeNull();
+    expect(baseQuantity(line({ amount: "1.0005" }))).toBeNull();
+    expect(baseQuantity(line({ amount: "-1" }))).toBeNull();
+    expect(baseQuantity(line({ pack_base: null }))).toBeNull();
+  });
+
+  it("считает сумму до копеек, половина вверх", () => {
+    expect(lineAmount(line())).toBe("52000.00");
+    expect(lineAmount(line({ mode: "quantity", amount: "2.5", list_price: "100.50" }))).toBe(
+      "251.25",
+    );
+    // 0,333 × 1,50 = 0,4995 → 0,50
+    expect(lineAmount(line({ mode: "quantity", amount: "0.333", list_price: "1.50" }))).toBe(
+      "0.50",
+    );
+    expect(lineAmount(line({ price: "950" }))).toBe("49400.00");
+    expect(lineAmount(line({ list_price: null }))).toBeNull();
+    expect(lineAmount(line({ price: "9,999" }))).toBeNull();
+    expect(orderSum([line(), line({ mode: "quantity", amount: "1", list_price: null })])).toBe(
+      "52000.00",
+    );
+  });
+
+  it("отмечает ручную цену как сервер", () => {
+    expect(isManual(line())).toBe(false);
+    expect(isManual(line({ price: "1000" }))).toBe(false);
+    expect(isManual(line({ price: "999,99" }))).toBe(true);
+    expect(isManual(line({ price: "5", list_price: null }))).toBe(true);
+  });
+
+  it("собирает строку для сервера", () => {
+    expect(lineBody(line({ price: "950,5" }))).toEqual({
+      product_id: 1,
+      packs: "4",
+      price: "950.5",
+    });
+    expect(lineBody(line({ mode: "quantity", amount: "" }))).toEqual({
+      product_id: 1,
+      quantity: "0",
+    });
+  });
+});
+
+describe("строки заказа", () => {
+  it("берёт строки сервера: цена в поле — только ручная", () => {
+    const order = {
+      lines_items: [
+        {
+          product_id: 1,
+          code: "P-1",
+          name: "Глазурь",
+          unit: "кг",
+          pack_base: "13.000",
+          pack_label: "13 кг",
+          packs: "4.000",
+          quantity: "52.000",
+          list_price: "1000.00",
+          price: "1000.00",
+          manual: false,
+        },
+        {
+          product_id: 2,
+          code: "P-2",
+          name: "Соль",
+          unit: "кг",
+          pack_base: null,
+          pack_label: "",
+          packs: null,
+          quantity: "1250.500",
+          list_price: null,
+          price: "90.00",
+          manual: true,
+        },
+      ],
+    } as unknown as Order;
+    const [glaze, salt] = draftFrom(order);
+    expect([glaze.mode, glaze.amount, glaze.price]).toEqual(["packs", "4", ""]);
+    expect([salt.mode, salt.amount, salt.price]).toEqual(["quantity", "1250,5", "90"]);
+  });
+
+  it("второе нажатие на товар добавляет 1 к количеству", () => {
+    const once = addLine([], product);
+    expect(once).toHaveLength(1);
+    expect([once[0].mode, once[0].amount, once[0].list_price]).toEqual(["quantity", "1", "100.50"]);
+    const twice = addLine(once, product);
+    expect(twice).toHaveLength(1);
+    expect(twice[0].amount).toBe("2");
+    const packed = addLine([], { ...product, id: 3, pack_base: "25.000" });
+    expect(packed[0].mode).toBe("packs");
+  });
+
+  it("показывает число без лишних нулей", () => {
+    expect(plainNumber("52.000")).toBe("52");
+    expect(plainNumber("1250.500")).toBe(`1${NBSP}250,5`);
+    expect(plainNumber("1250.500", false)).toBe("1250,5");
+  });
+});
+
+describe("этапы заказа", () => {
+  it("ставит оплату до или после отгрузки по условиям", () => {
+    expect(stepsOf({ deferral_days: 0 }).slice(4)).toEqual(["payment", "shipment", "closed"]);
+    expect(stepsOf({ deferral_days: 7 }).slice(4)).toEqual(["shipment", "payment", "closed"]);
+  });
+
+  it("отмечает пройденный, текущий и следующий шаг", () => {
+    const steps = stepsOf({ deferral_days: 0 });
+    expect(stepState(steps, "documents", "reserve")).toBe("done");
+    expect(stepState(steps, "documents", "documents")).toBe("now");
+    expect(stepState(steps, "documents", "payment")).toBe("next");
+    expect(stepState(steps, "closed", "shipment")).toBe("done");
+    expect(stepState(steps, "cancelled", "draft")).toBe("next");
+  });
+
+  it("называет итог проверки", () => {
+    expect(checkLevel([{ level: "info" }])).toBe("ok");
+    expect(checkLevel([{ level: "info" }, { level: "approval" }])).toBe("approval");
+    expect(checkLevel([{ level: "approval" }, { level: "block" }])).toBe("block");
+  });
+});

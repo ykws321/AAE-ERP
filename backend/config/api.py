@@ -89,6 +89,7 @@ from apps.deals.api import router as deals_router  # noqa: E402
 from apps.jobs.api import router as jobs_router  # noqa: E402
 from apps.library.api import router as library_router  # noqa: E402
 from apps.onec.api import router as onec_router  # noqa: E402
+from apps.orders.api import router as orders_router  # noqa: E402
 from apps.pricelists.api import router as prices_router  # noqa: E402
 from apps.vault.api import router as console_router  # noqa: E402
 
@@ -106,4 +107,5 @@ api.add_router("/agent", agent_router)
 api.add_router("/products", catalog_router)
 api.add_router("/library", library_router)
 api.add_router("/prices", prices_router)
+api.add_router("/orders", orders_router)
 api.add_router("/onec", onec_router)

@@ -1,0 +1,422 @@
+"""Маршруты раздела «Заказы» (S09, D-072)."""
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from django.http import FileResponse, HttpResponse
+from django.utils.http import content_disposition_header
+from ninja import File, Form, Query, Router, Schema
+from ninja.files import UploadedFile
+
+from apps.accounts.permissions import require_action, require_section
+from apps.channels import service as channels
+
+from . import service
+
+router = Router(tags=["orders"])
+
+
+class PriceTypeOut(Schema):
+    id: int
+    name: str
+    currency: str
+
+
+class SetupOut(Schema):
+    price_types: list[PriceTypeOut]
+    synced_at: datetime | None
+    can_work: bool
+    can_all: bool
+    can_approve: bool
+    can_terms: bool
+    can_documents: bool
+    can_pay: bool
+    can_ship: bool
+    reserve_days: int
+
+
+class RowOut(Schema):
+    id: int
+    client_id: int
+    client_name: str
+    owner: str
+    stage: str
+    stage_at: datetime
+    docs: str
+    total: Decimal | None
+    lines: int | None
+    created_at: datetime
+    due_on: date | None
+    reserved_until: datetime | None
+    reserve_released: bool
+    returned: bool
+    reason: str
+
+
+class CountOut(Schema):
+    count: int
+    sum: Decimal | None
+
+
+class ListOut(Schema):
+    total: int
+    counts: dict[str, CountOut]
+    items: list[RowOut]
+
+
+class ListFilter(Schema):
+    stage: str = ""
+    q: str = ""
+    client_id: int | None = None
+    mine: bool = False
+    offset: int = 0
+
+
+class TermsOut(Schema):
+    price_type_id: int | None
+    price_type: str
+    deferral_days: int
+    credit_limit: Decimal
+    docs: str
+    updated_by: str
+    updated_at: datetime
+
+
+class TermsIn(Schema):
+    price_type_id: int | None = None
+    deferral_days: int = 0
+    credit_limit: str = "0"
+    docs: str = "on_request"
+
+
+class FrequentOut(Schema):
+    product_id: int
+    name: str
+    orders: int
+    packs: Decimal | None
+    quantity: Decimal | None
+
+
+class ClientOrdersOut(Schema):
+    client_id: int
+    client_name: str
+    terms: TermsOut | None
+    debt: Decimal
+    overdue: Decimal
+    overdue_orders: int
+    orders: list[RowOut]
+    frequent: list[FrequentOut]
+    can_terms: bool
+    can_order: bool
+
+
+class LineOut(Schema):
+    id: int
+    position: int
+    product_id: int
+    code: str
+    name: str
+    unit: str
+    pack_base: Decimal | None
+    pack_label: str
+    packs: Decimal | None
+    quantity: Decimal
+    list_price: Decimal | None
+    price: Decimal | None
+    manual: bool
+    amount: Decimal | None
+
+
+class FileOut(Schema):
+    id: int
+    kind: str
+    name: str
+    size: int
+    added_by: str
+    added_at: datetime
+    sent_by: str
+    sent_at: datetime | None
+    state: str
+
+
+class HistoryOut(Schema):
+    action: str
+    actor: str
+    at: datetime
+
+
+class OrderOut(RowOut):
+    client_city: str
+    owner_id: int | None
+    price_type_id: int | None
+    price_type: str
+    currency: str
+    deferral_days: int
+    note: str
+    checks: list[dict]
+    approval_note: str
+    approved_by: str
+    approved_at: datetime | None
+    submitted_at: datetime | None
+    docs_ready_at: datetime | None
+    docs_handed_at: datetime | None
+    paid_at: datetime | None
+    paid_by: str
+    shipped_at: datetime | None
+    shipped_by: str
+    ship_note: str
+    closed_at: datetime | None
+    cancel_reason: str
+    cancel_note: str
+    repeat_of: int | None
+    lines_items: list[LineOut]
+    files: list[FileOut]
+    history: list[HistoryOut]
+    terms: TermsOut | None
+    actions: list[str]
+    skipped: int = 0
+
+
+class CreateIn(Schema):
+    client_id: int
+    repeat_of: int | None = None
+
+
+class LineIn(Schema):
+    product_id: int
+    packs: str | None = None
+    quantity: str | None = None
+    price: str | None = None
+
+
+class ChangeIn(Schema):
+    docs: str | None = None
+    price_type_id: int | None = None
+    deferral_days: int | None = None
+    note: str | None = None
+    lines: list[LineIn] | None = None
+
+
+class DecideIn(Schema):
+    approve: bool
+    note: str = ""
+
+
+class CancelIn(Schema):
+    reason: str
+    note: str = ""
+
+
+class SendIn(Schema):
+    file_id: int | None = None
+    caption: str = ""
+
+
+class ShipIn(Schema):
+    note: str = ""
+
+
+class ProductOut(Schema):
+    id: int
+    code: str
+    name: str
+    unit: str
+    group: str
+    pack_base: Decimal | None
+    pack_label: str
+    price: Decimal | None
+    price_date: date | None
+
+
+class ClientOut(Schema):
+    id: int
+    name: str
+    city: str
+
+
+def _out(request, order, skipped: int = 0) -> dict:
+    order = service.get_order(request.user, order.pk)
+    return {**service.view(request.user, order), "skipped": skipped}
+
+
+def _pdf(data: bytes, name: str) -> HttpResponse:
+    response = HttpResponse(data, content_type=service.render.MIME)
+    response["Content-Disposition"] = content_disposition_header(True, name)
+    return response
+
+
+@router.get("/setup", response=SetupOut)
+@require_section("orders")
+def setup(request):
+    return service.setup(request.user)
+
+
+@router.get("/list", response=ListOut)
+@require_section("orders")
+def list_orders(request, filters: Query[ListFilter]):
+    return service.search(request.user, stage=filters.stage, q=filters.q,
+                          client_id=filters.client_id, mine=filters.mine,
+                          offset=max(filters.offset, 0))  # fmt: skip
+
+
+@router.get("/attention", response=list[RowOut])
+@require_section("orders")
+def attention(request):
+    return service.attention(request.user)
+
+
+@router.get("/products", response=list[ProductOut])
+@require_section("orders")
+@require_action("orders.work")
+def products(request, q: str = "", price_type_id: int | None = None, id: int | None = None):
+    return service.find_products(q, price_type_id, product_id=id)
+
+
+@router.get("/clients", response=list[ClientOut])
+@require_section("orders")
+@require_action("orders.work")
+def find_clients(request, q: str = ""):
+    return service.find_clients(q)
+
+
+@router.get("/clients/{client_id}", response=ClientOrdersOut)
+@require_section("orders")
+def client_orders(request, client_id: int):
+    return service.client_summary(request.user, client_id)
+
+
+@router.post("/clients/{client_id}/terms", response=ClientOrdersOut)
+@require_section("orders")
+@require_action("orders.terms")
+def set_terms(request, client_id: int, body: TermsIn):
+    service.set_terms(request.user, client_id, body.model_dump(), request=request)
+    return service.client_summary(request.user, client_id)
+
+
+@router.post("", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def create(request, body: CreateIn):
+    order, skipped = service.create(request.user, body.client_id, repeat_of=body.repeat_of,
+                                    request=request)  # fmt: skip
+    return _out(request, order, skipped)
+
+
+@router.get("/{order_id}", response=OrderOut)
+@require_section("orders")
+def get_order(request, order_id: int):
+    return _out(request, service.get_order(request.user, order_id))
+
+
+@router.post("/{order_id}", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def change(request, order_id: int, body: ChangeIn):
+    data = body.model_dump(exclude_unset=True)
+    if "lines" in data and data["lines"] is not None:
+        data["lines"] = [
+            {key: value for key, value in line.items() if value is not None or key == "product_id"}
+            for line in data["lines"]
+        ]
+    return _out(request, service.update(request.user, order_id, data, request=request))
+
+
+@router.post("/{order_id}/submit", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def submit(request, order_id: int):
+    return _out(request, service.submit(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/decide", response=OrderOut)
+@require_section("orders")
+@require_action("orders.approve")
+def decide(request, order_id: int, body: DecideIn):
+    order = service.decide(request.user, order_id, approve=body.approve, note=body.note,
+                           request=request)  # fmt: skip
+    return _out(request, order)
+
+
+@router.post("/{order_id}/draft", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def to_draft(request, order_id: int):
+    return _out(request, service.to_draft(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/cancel", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def cancel(request, order_id: int, body: CancelIn):
+    order = service.cancel(request.user, order_id, body.reason, body.note, request=request)
+    return _out(request, order)
+
+
+@router.post("/{order_id}/reserve", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def extend(request, order_id: int):
+    return _out(request, service.extend_reserve(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/files", response=OrderOut)
+@require_section("orders")
+@require_action("orders.documents")
+def add_document(request, order_id: int, file: File[UploadedFile], kind: Form[str] = "invoice"):
+    """Документ 1С. Сервер читает не больше предела: большой файл получает отказ."""
+    data = file.read(channels.MAX_UPLOAD + 1)
+    item = service.add_document(request.user, order_id, kind=kind, name=file.name or "",
+                                data=data, request=request)  # fmt: skip
+    return _out(request, item.order)
+
+
+@router.get("/{order_id}/files/{file_id}")
+@require_section("orders")
+def download(request, order_id: int, file_id: int):
+    path, name, mime = service.file_of(request.user, order_id, file_id)
+    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+
+
+@router.post("/{order_id}/send", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def send(request, order_id: int, body: SendIn):
+    item = service.send(request.user, order_id, file_id=body.file_id, caption=body.caption,
+                        request=request)  # fmt: skip
+    return _out(request, item.order)
+
+
+@router.post("/{order_id}/handed", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def handed(request, order_id: int):
+    return _out(request, service.handed(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/paid", response=OrderOut)
+@require_section("orders")
+@require_action("orders.pay")
+def paid(request, order_id: int):
+    return _out(request, service.mark_paid(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/shipped", response=OrderOut)
+@require_section("orders")
+@require_action("orders.ship")
+def shipped(request, order_id: int, body: ShipIn):
+    order = service.mark_shipped(request.user, order_id, note=body.note, request=request)
+    return _out(request, order)
+
+
+@router.get("/{order_id}/picking")
+@require_section("orders")
+def picking(request, order_id: int):
+    data, name = service.picking(request.user, order_id)
+    return _pdf(data, name)
+
+
+@router.get("/{order_id}/copy")
+@require_section("orders")
+def copy(request, order_id: int):
+    data, name = service.copy(request.user, order_id)
+    return _pdf(data, name)

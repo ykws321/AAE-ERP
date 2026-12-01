@@ -72,6 +72,8 @@ INSTALLED_APPS = [
     "apps.library",
     "apps.backups",
     "apps.pricelists",
+    "apps.printing",
+    "apps.orders",
     "apps.agent",
     "apps.jobs",
 ]

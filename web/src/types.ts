@@ -676,3 +676,156 @@ export interface PriceHints {
   made: number;
   items: PriceHint[];
 }
+
+// Раздел «Заказы» (S09, D-072).
+export interface OrderRow {
+  id: number;
+  client_id: number;
+  client_name: string;
+  owner: string;
+  stage: string;
+  stage_at: string;
+  docs: string;
+  // Складу цены не приходят: null.
+  total: string | null;
+  lines: number | null;
+  created_at: string;
+  due_on: string | null;
+  reserved_until: string | null;
+  reserve_released: boolean;
+  returned: boolean;
+  reason: string;
+}
+
+export interface OrderList {
+  total: number;
+  counts: Record<string, { count: number; sum: string | null }>;
+  items: OrderRow[];
+}
+
+export interface OrderCheck {
+  code: string;
+  level: "block" | "approval" | "info";
+  lines?: number;
+  days?: number;
+  allowed?: number;
+  debt?: string;
+  limit?: string;
+  orders?: number;
+  sum?: string;
+}
+
+export interface OrderLine {
+  id: number;
+  position: number;
+  product_id: number;
+  code: string;
+  name: string;
+  unit: string;
+  pack_base: string | null;
+  pack_label: string;
+  packs: string | null;
+  quantity: string;
+  list_price: string | null;
+  price: string | null;
+  manual: boolean;
+  amount: string | null;
+}
+
+export interface OrderFile {
+  id: number;
+  kind: string;
+  name: string;
+  size: number;
+  added_by: string;
+  added_at: string;
+  sent_by: string;
+  sent_at: string | null;
+  state: string;
+}
+
+export interface OrderTerms {
+  price_type_id: number | null;
+  price_type: string;
+  deferral_days: number;
+  credit_limit: string;
+  docs: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface Order extends OrderRow {
+  client_city: string;
+  owner_id: number | null;
+  price_type_id: number | null;
+  price_type: string;
+  currency: string;
+  deferral_days: number;
+  note: string;
+  checks: OrderCheck[];
+  approval_note: string;
+  approved_by: string;
+  approved_at: string | null;
+  submitted_at: string | null;
+  docs_ready_at: string | null;
+  docs_handed_at: string | null;
+  paid_at: string | null;
+  paid_by: string;
+  shipped_at: string | null;
+  shipped_by: string;
+  ship_note: string;
+  closed_at: string | null;
+  cancel_reason: string;
+  cancel_note: string;
+  repeat_of: number | null;
+  lines_items: OrderLine[];
+  files: OrderFile[];
+  history: { action: string; actor: string; at: string }[];
+  terms: OrderTerms | null;
+  actions: string[];
+  skipped: number;
+}
+
+export interface OrdersSetup {
+  price_types: { id: number; name: string; currency: string }[];
+  synced_at: string | null;
+  can_work: boolean;
+  can_all: boolean;
+  can_approve: boolean;
+  can_terms: boolean;
+  can_documents: boolean;
+  can_pay: boolean;
+  can_ship: boolean;
+  reserve_days: number;
+}
+
+export interface OrderProduct {
+  id: number;
+  code: string;
+  name: string;
+  unit: string;
+  group: string;
+  pack_base: string | null;
+  pack_label: string;
+  price: string | null;
+  price_date: string | null;
+}
+
+export interface ClientOrders {
+  client_id: number;
+  client_name: string;
+  terms: OrderTerms | null;
+  debt: string;
+  overdue: string;
+  overdue_orders: number;
+  orders: OrderRow[];
+  frequent: {
+    product_id: number;
+    name: string;
+    orders: number;
+    packs: string | null;
+    quantity: string;
+  }[];
+  can_terms: boolean;
+  can_order: boolean;
+}
