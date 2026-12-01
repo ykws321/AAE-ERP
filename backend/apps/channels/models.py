@@ -232,7 +232,7 @@ class Message(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
     # Причина состояния «ошибка»: код для экрана.
     fail_code = models.CharField(max_length=40, blank=True)
-    # Компания написала первой: сообщение входит в дневной лимит номера.
+    # Компания написала первой. Такое сообщение не уходит клиенту со «стоп» и с номера на паузе.
     opener = models.BooleanField("сообщение первым", default=False)
     # Сообщение из истории чатов: пришло при входе номера, а не в момент отправки.
     history = models.BooleanField(default=False)

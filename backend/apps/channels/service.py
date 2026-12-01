@@ -673,7 +673,7 @@ def _store(channel: Channel, event: dict) -> str:
                 _link_client(dialog, channel, name, create=not history)
             if name and not dialog.title:
                 dialog.title = name
-            # Сотрудник написал первым с телефона: сообщение входит в дневной лимит номера.
+            # Сотрудник написал первым с телефона: сообщение получает метку «первым».
             # Части истории идут не по порядку: «первым» в истории система не определяет.
             opener = from_me and not history and openers.is_opener(dialog, sent_at)
             # Сообщение истории сотрудник уже видел в телефоне: отметку «прочитано» система

@@ -579,7 +579,7 @@ def test_history_fills_dialogs_without_leads_and_without_the_agent(client, staff
     assert (incoming.status, incoming.history, incoming.opener) == ("read", True, False)
     reply = Message.objects.get(remote_id="H-2")
     assert (reply.status, reply.origin, reply.opener) == ("sent", "phone", False)
-    # Компания написала первой в истории: дневной лимит сегодня это не трогает.
+    # Компания написала первой в истории: метку «первым» история не ставит.
     assert Message.objects.get(remote_id="H-6").opener is False
     # Файл истории система не забирает. Слово «стоп» из истории — запрет писать первым.
     picture = Message.objects.get(remote_id="H-4")
