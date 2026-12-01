@@ -152,6 +152,8 @@ class FeedOut(Schema):
     dialog: DialogOut
     can_send: bool
     can_transcribe: bool
+    # Собеседник просил не писать ему первым.
+    stopped: bool
     compose: ComposeOut
     items: list[MessageOut]
 
@@ -172,6 +174,10 @@ class TextIn(Schema):
 
 class PersonalIn(Schema):
     personal: bool
+
+
+class StopIn(Schema):
+    stopped: bool
 
 
 class HookOut(Schema):
@@ -346,6 +352,7 @@ def feed(request, dialog_id: int, before: int | None = None):
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
         "can_transcribe": service.transcribe.is_on(),
+        "stopped": openers.stopped(dialog),
         "compose": openers.state(dialog, timezone.now()),
         "items": [_message(row, busy) for row in rows],
     }
@@ -363,6 +370,15 @@ def read(request, dialog_id: int):
 @require_action("chat.work")
 def personal(request, dialog_id: int, body: PersonalIn):
     return _dialog(service.set_personal(request.user, dialog_id, body.personal, request=request))
+
+
+@router.post("/dialogs/{dialog_id}/stop", response=DoneOut)
+@require_section("chat")
+@require_action("chat.work")
+def stop(request, dialog_id: int, body: StopIn):
+    """Клиент просил не писать ему первым. Отметку ставит сотрудник, снимает руководитель."""
+    service.set_stop(request.user, dialog_id, body.stopped, request=request)
+    return {"done": True}
 
 
 @router.post("/dialogs/{dialog_id}/send", response=MessageOut)

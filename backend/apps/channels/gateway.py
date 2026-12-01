@@ -25,6 +25,8 @@ from django.conf import settings
 
 HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE"]
 TIMEOUT = 30
+# Отметка «прочитано» идёт перед отправкой: она не держит сообщение долго.
+READ_TIMEOUT = 10
 MAX_MEDIA_BYTES = 25 * 1024 * 1024
 # Состояние соединения в шлюзе -> состояние номера в системе.
 # «refused»: шлюз показал QR-код 30 раз и остановил вход.
@@ -233,6 +235,13 @@ def send_media(code: str, chat_id: str, *, kind: str, mime: str, name: str, data
     }
     body, timeout = _typing(body, typing_ms)
     return _sent_id(_call("POST", _path("/message/sendMedia/{code}", code), body, timeout=timeout))
+
+
+def mark_read(code: str, chat_id: str, remote_ids: list[str]) -> None:
+    """Отмечает сообщения собеседника прочитанными: он видит 2 синие галочки."""
+    rows = [{"remoteJid": chat_id, "fromMe": False, "id": remote_id} for remote_id in remote_ids]
+    _call("POST", _path("/chat/markMessageAsRead/{code}", code), {"readMessages": rows},
+          timeout=READ_TIMEOUT)  # fmt: skip
 
 
 def download(code: str, raw: dict, *, voice: bool = False) -> tuple[bytes, str, str]:
