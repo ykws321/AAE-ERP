@@ -18,6 +18,7 @@ ALL_SECTIONS = [
     "stock",
     "documents",
     "catalog_queue",
+    "samples",
     "agent",
     "console",
     "audit",
@@ -30,6 +31,7 @@ MENU: dict[str, list[str]] = {
         "my_day",
         "clients",
         "orders",
+        "samples",
         "chat",
         "products",
         "prices",
@@ -41,6 +43,7 @@ MENU: dict[str, list[str]] = {
         "my_day",
         "clients",
         "orders",
+        "samples",
         "chat",
         "products",
         "prices",
@@ -52,6 +55,7 @@ MENU: dict[str, list[str]] = {
         "my_day",
         "clients",
         "orders",
+        "samples",
         "chat",
         "products",
         "prices",
@@ -73,7 +77,8 @@ MENU: dict[str, list[str]] = {
     ],
     Role.MARKETER: ["campaigns", "clients", "prices", "reports"],
     # Технолог по вкладке: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
-    Role.TECHNOLOGIST: ["products", "prices", "documents"],
+    # Главный экран — «Образцы и претензии» (S44).
+    Role.TECHNOLOGIST: ["samples", "products", "prices", "documents"],
     Role.ACCOUNTANT: ["orders", "documents", "reports"],
     Role.STOREKEEPER: ["stock", "orders"],
     Role.CATALOG_KEEPER: ["products", "prices", "catalog_queue", "documents"],
@@ -158,6 +163,25 @@ ACTIONS: dict[str, set[str]] = {
     "orders.ship": {Role.STOREKEEPER, Role.PLATFORM_OWNER},
     # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
     "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Образцы (S44): заявку создаёт менеджер из сделки, выдаёт склад, отзыв пишет менеджер
+    # или технолог, заметку о тесте — технолог.
+    "samples.request": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    "samples.all": {
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.TECHNOLOGIST,
+        Role.STOREKEEPER,
+        Role.PLATFORM_OWNER,
+    },
+    "samples.issue": {Role.STOREKEEPER, Role.PLATFORM_OWNER},
+    "samples.result": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.TECHNOLOGIST,
+        Role.PLATFORM_OWNER,
+    },
+    "samples.tech": {Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
     # Диалоги всех номеров.
     "chat.all": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Номера: подключение по QR-коду и сотрудник номера. QR-код сканирует РОП.

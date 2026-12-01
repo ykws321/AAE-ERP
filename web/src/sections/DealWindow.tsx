@@ -8,6 +8,7 @@ import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { DealFull, RhythmSignal } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
+import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
 
 const DEALS = "/api/v1/deals";
@@ -214,6 +215,9 @@ export default function DealWindow(props: {
           </div>
         </section>
       )}
+
+      {(deal.funnel === "new_client" || deal.funnel === "growth") &&
+        me.menu.includes("samples") && <DealSamples me={me} dealId={deal.id} open={open} />}
 
       <section className="card-part">
         <h3>{t.deals.tasks}</h3>

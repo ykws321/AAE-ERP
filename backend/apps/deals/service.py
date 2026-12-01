@@ -208,6 +208,49 @@ def move(user, deal_id: int, stage: str, *, request=None) -> Deal:
     return deal
 
 
+def sample_deal(user, deal_id: int) -> Deal:
+    """Сделка заявки на образцы: сотрудник её видит, она открыта, в воронке есть этап образцов."""
+    deal = get_deal(user, deal_id)
+    _open(deal)
+    if deal.funnel not in funnels.SAMPLE_STAGES:
+        raise ApiProblem(422, "sample_funnel")
+    return deal
+
+
+def samples_issued(deal_id: int, *, actor, request=None) -> None:
+    """Склад выдал образцы: «Клиент получил образцы» — сделка идёт с этапа образцов в тест.
+
+    Задача «получить отзыв» ставится через 5 дней. Закрытую сделку система не трогает.
+    """
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().filter(pk=deal_id).first()
+        if deal is None or deal.result != Deal.Result.OPEN:
+            return
+        sample, trial = funnels.SAMPLE_STAGES.get(deal.funnel, ("", ""))
+        before = deal.stage
+        if sample and deal.stage == sample:
+            _enter(deal, trial, actor=actor)
+            deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        task = Task.objects.create(
+            deal=deal,
+            assignee=deal.owner,
+            kind=funnels.SAMPLE_FEEDBACK,
+            due_at=timezone.now() + timedelta(days=funnels.SAMPLE_FEEDBACK_DAYS),
+        )
+    if deal.stage != before:
+        record("deals.stage_changed", actor=actor, request=request, obj=deal,
+               data={"from": before, "to": deal.stage, "by": "samples"})  # fmt: skip
+    record("deals.task_added", actor=actor, request=request, obj=deal,
+           data={"task": task.pk, "by": "samples"})  # fmt: skip
+
+
+def samples_answered(deal_id: int) -> None:
+    """Отзыв об образцах записан: задача «получить отзыв» закрыта."""
+    Task.objects.filter(
+        deal_id=deal_id, kind=funnels.SAMPLE_FEEDBACK, state=Task.State.OPEN
+    ).update(state=Task.State.DONE, done_at=timezone.now())
+
+
 def _close(deal: Deal, result: str):
     now = timezone.now()
     deal.result, deal.closed_at, deal.due_at = result, now, None

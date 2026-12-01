@@ -414,6 +414,41 @@ MUTATIONS = [
         "    if batches:\n        record(",
         "    if True:\n        record(",
     ),
+    # S44 образцы.
+    (
+        "apps/samples/service.py",
+        'return rows if has_action(user, "samples.all") else rows.filter(owner=user)',
+        "return rows",
+    ),
+    (
+        "apps/samples/service.py",
+        "        _status(item, Status.REQUESTED)\n        item.status, item.issued_at",
+        "        item.status, item.issued_at",
+    ),
+    ("apps/samples/service.py", "        _status(item, Status.ISSUED)\n", ""),
+    (
+        "apps/samples/service.py",
+        "        _status(item, Status.REQUESTED)\n        item.status, item.cancelled_at",
+        "        item.status, item.cancelled_at",
+    ),
+    ("apps/samples/service.py", "clean.get(product_id, Decimal(0)) + quantity", "quantity"),
+    ("apps/samples/service.py", "owner=deal.owner or user", "owner=user"),
+    ("apps/samples/service.py", "        deals.get_deal(user, deal_id)  #", "        #"),
+    ("apps/samples/service.py", "not 0 < quantity <= MAX_QUANTITY", "not 0 < quantity"),
+    (
+        "apps/samples/service.py",
+        'if not has_action(user, "samples.request"):\n'
+        '        raise ApiProblem(403, "forbidden")\n    deal_id',
+        "deal_id",
+    ),
+    ("apps/deals/service.py", "        if sample and deal.stage == sample:", "        if sample:"),
+    ("apps/deals/service.py", "timedelta(days=funnels.SAMPLE_FEEDBACK_DAYS)", "timedelta(days=7)"),
+    (
+        "apps/deals/service.py",
+        "    ).update(state=Task.State.DONE, done_at=timezone.now())",
+        "    ).update(state=Task.State.CANCELLED, done_at=timezone.now())",
+    ),
+    ("apps/deals/service.py", '        raise ApiProblem(422, "sample_funnel")', "        pass"),
 ]
 
 

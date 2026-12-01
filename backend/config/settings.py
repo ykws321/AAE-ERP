@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "apps.printing",
     "apps.orders",
     "apps.campaigns",
+    "apps.samples",
     "apps.agent",
     "apps.jobs",
 ]

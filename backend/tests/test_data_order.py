@@ -198,6 +198,8 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
         "orders.work",
         "prices.history",
         "prices.send",
+        "samples.request",
+        "samples.result",
     ]
     items = {item["low"]["name"]: item for item in client.get(PAIRS).json()["items"]}
     assert {name: item["needs_head"] for name, item in items.items()} == {
@@ -292,6 +294,9 @@ def test_head_answers_same_and_different(client, head):
         "prices.edit",
         "prices.history",
         "prices.send",
+        "samples.all",
+        "samples.request",
+        "samples.result",
     ]
 
 
