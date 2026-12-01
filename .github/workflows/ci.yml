@@ -61,8 +61,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      # Стиль всех папок Python репозитория (T21): правила в ruff.toml в корне.
+      - run: uv run ruff check ..
+      - run: uv run ruff format --check ..
       - run: uv run python manage.py makemigrations --check --dry-run
       - run: uv run pytest
 
@@ -241,11 +242,16 @@ jobs:
           Client.objects.create(name="Проба копии T03", name_key="проба копии t03")
           PY
           docker compose exec -T backend sh -c 'mkdir -p /srv/media/probe && echo "файл пробы" > /srv/media/probe/t03.txt'
+          # Копия по расписанию (BACKUP_AT 02:30 по Алматы = 21:30 UTC) могла уже лечь в папку,
+          # если CI идёт в это время. Цикл копий стоит, счёт копий — от числа до пробы.
+          docker compose stop backup
+          before=$(ls -d data/backups/20??-??-??_???? 2>/dev/null | wc -l)
           docker compose run --rm -T backup once
-          docker compose exec -T backend python manage.py shell <<'PY'
+          docker compose exec -T -e BEFORE="$before" backend python manage.py shell <<'PY'
+          import os
           from apps.backups import service
           view = service.overview()
-          assert view["state"] == "ok" and view["copies"] == 1, view
+          assert view["state"] == "ok" and view["copies"] == int(os.environ["BEFORE"]) + 1, view
           print("копия в консоли:", view["last_ok_name"], view["size"])
           PY
           name=$(cd data/backups && ls -d 20??-??-??_???? | tail -n 1)

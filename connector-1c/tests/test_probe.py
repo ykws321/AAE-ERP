@@ -40,7 +40,9 @@ class ConnectionStringTest(unittest.TestCase):
         self.assertEqual(len(set(articles)), 3)
 
     def test_every_test_good_has_a_price(self):
-        self.assertEqual({article for _, article in probe_com.TEST_GOODS}, set(probe_com.TEST_PRICES))
+        self.assertEqual(
+            {article for _, article in probe_com.TEST_GOODS}, set(probe_com.TEST_PRICES)
+        )
 
 
 if __name__ == "__main__":

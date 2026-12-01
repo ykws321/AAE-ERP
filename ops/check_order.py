@@ -35,7 +35,14 @@ QUEUE_STATUSES = {"активна", "бэклог", "готово", "архив"
 DECISIONS_HEADER = [
     "id", "дата", "решение", "кто", "почему", "где применено", "как проверить", "заменяет",
 ]  # fmt: skip
-RISKS_HEADER = ["риск", "вероятность", "ущерб", "признак раннего предупреждения", "ответ", "владелец"]
+RISKS_HEADER = [
+    "риск",
+    "вероятность",
+    "ущерб",
+    "признак раннего предупреждения",
+    "ответ",
+    "владелец",
+]
 
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
@@ -99,7 +106,9 @@ def check_names(root: Path, files: list[Path], problems: list[str]) -> None:
             if len(words) > 1 and any(VERSION_WORD.match(word) for word in words):
                 bad.add("версия в имени")
             if bad:
-                problems.append(f"{'/'.join(key)}: запрещённое слово в имени: {', '.join(sorted(bad))}")
+                problems.append(
+                    f"{'/'.join(key)}: запрещённое слово в имени: {', '.join(sorted(bad))}"
+                )
 
 
 def check_queue(root: Path, problems: list[str]) -> None:
@@ -119,7 +128,9 @@ def check_queue(root: Path, problems: list[str]) -> None:
         if row["статус"] == "активна":
             active += 1
             if not row["владелец"] or not row["критерий готовности"]:
-                problems.append(f"{name}: активная задача без владельца или без критерия готовности")
+                problems.append(
+                    f"{name}: активная задача без владельца или без критерия готовности"
+                )
         if row["статус"] == "готово" and not (row["доказательство"] and row["дата"]):
             problems.append(f"{name}: статус «готово» без доказательства или без даты")
         for other in filter(None, (part.strip() for part in row["зависимость"].split(";"))):
@@ -155,7 +166,9 @@ def check_risks(root: Path, problems: list[str]) -> None:
 def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
     for path in files:
         relative = path.relative_to(root).as_posix()
-        is_env = path.name == ".env" or (path.name.startswith(".env.") and path.name != ".env.example")
+        is_env = path.name == ".env" or (
+            path.name.startswith(".env.") and path.name != ".env.example"
+        )
         if is_env or path.suffix not in TEXT_SUFFIXES or path.stat().st_size > 1_000_000:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -166,12 +179,18 @@ def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
             clean = BLOCK_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text)
             for number, line in enumerate(clean.splitlines(), start=1):
                 if CYRILLIC.search(line.split("//")[0]):
-                    problems.append(f"{relative}:{number}: русский текст в компоненте; место текста — strings.ts")
+                    problems.append(
+                        f"{relative}:{number}: русский текст в компоненте; место текста — "
+                        "strings.ts"
+                    )
         if in_web and path.suffix == ".css" and path.name != "theme.css":
             if RAW_COLOR.search(BLOCK_COMMENT.sub("", text)):
                 problems.append(f"{relative}: цвет задан числом; место цвета — токен в theme.css")
         if in_web and path.suffix == ".css" and BAD_TRANSITION.search(BLOCK_COMMENT.sub("", text)):
-            problems.append(f"{relative}: переход меняет all, width, height, top или left; используй transform и opacity")
+            problems.append(
+                f"{relative}: переход меняет all, width, height, top или left; используй transform "
+                "и opacity"
+            )
 
 
 def check_mutations(root: Path, problems: list[str]) -> None:
@@ -200,7 +219,9 @@ def check(root: Path) -> tuple[list[str], int]:
     for name, limit in SIZE_LIMITS.items():
         if (root / name).is_file() and (root / name).stat().st_size > limit:
             problems.append(f"{name}: {(root / name).stat().st_size} байт, предел {limit}")
-    if (root / "CLAUDE.md").is_file() and "@AGENTS.md" not in (root / "CLAUDE.md").read_text("utf-8"):
+    if (root / "CLAUDE.md").is_file() and "@AGENTS.md" not in (root / "CLAUDE.md").read_text(
+        "utf-8"
+    ):
         problems.append("CLAUDE.md: нет строки @AGENTS.md")
 
     for folder in sorted(item for item in root.iterdir() if item.is_dir()):
@@ -210,11 +231,16 @@ def check(root: Path) -> tuple[list[str], int]:
         if not readme.is_file():
             problems.append(f"{folder.name}/: нет README.md")
         elif readme.stat().st_size > FOLDER_README_LIMIT:
-            problems.append(f"{folder.name}/README.md: {readme.stat().st_size} байт, предел {FOLDER_README_LIMIT}")
+            problems.append(
+                f"{folder.name}/README.md: {readme.stat().st_size} байт, предел "
+                f"{FOLDER_README_LIMIT}"
+            )
 
     if (root / ".gitignore").is_file():
         ignored = {line.strip() for line in (root / ".gitignore").read_text("utf-8").splitlines()}
-        problems += [f".gitignore: нет строки {line}" for line in (".env", "data/") if line not in ignored]
+        problems += [
+            f".gitignore: нет строки {line}" for line in (".env", "data/") if line not in ignored
+        ]
 
     files = list(walk(root))
     check_names(root, files, problems)

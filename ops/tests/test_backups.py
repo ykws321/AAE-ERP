@@ -240,7 +240,10 @@ class Backup(unittest.TestCase):
     def test_loop_survives_a_failed_copy(self):
         # В цикле функция once работает без set -e: каждый шаг проверяется явно.
         self.fake("sleep", SLEEP)
-        for env, code in (({"FAKE_FAIL": "dump:db"}, "crm_dump"), ({"MEDIA_DIR": "/nope"}, "media")):
+        for env, code in (
+            ({"FAKE_FAIL": "dump:db"}, "crm_dump"),
+            ({"MEDIA_DIR": "/nope"}, "media"),
+        ):
             with self.subTest(code=code):
                 (self.root / "sleeps").unlink(missing_ok=True)
                 result = self.run_script("loop", **env)
