@@ -1,0 +1,116 @@
+﻿# Тесты функций установки на Windows (T20). Запуск: pwsh -File ops/windows/tests.ps1
+# CI запускает файл в PowerShell 7 и в Windows PowerShell 5.1 на windows-latest.
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'AaeCrm.psm1') -Force
+$script:Failed = 0
+$script:Count = 0
+
+function Check([string]$Name, [scriptblock]$Test) {
+    $script:Count += 1
+    try {
+        $ok = & $Test
+        if ($ok -ne $true) { throw 'условие ложно' }
+        Write-Host "ok   $Name"
+    } catch {
+        $script:Failed += 1
+        Write-Host "FAIL $Name — $($_.Exception.Message)"
+    }
+}
+
+Check 'ключ: base64url без знаков = + /, каждый раз новый' {
+    $a = New-Secret; $b = New-Secret
+    ($a -cmatch '^[A-Za-z0-9_-]{43}$') -and ($a -cne $b)
+}
+
+Check 'адрес ПК: сеть офиса, а не Docker, WSL и 169.254' {
+    $rows = @(
+        [pscustomobject]@{ IPAddress = '172.20.0.1'; InterfaceAlias = 'vEthernet (WSL)'; PrefixOrigin = 'Manual'; InterfaceMetric = 5 },
+        [pscustomobject]@{ IPAddress = '169.254.10.2'; InterfaceAlias = 'Ethernet 2'; PrefixOrigin = 'WellKnown'; InterfaceMetric = 1 },
+        [pscustomobject]@{ IPAddress = '192.168.1.40'; InterfaceAlias = 'Wi-Fi'; PrefixOrigin = 'Dhcp'; InterfaceMetric = 50 },
+        [pscustomobject]@{ IPAddress = '192.168.1.10'; InterfaceAlias = 'Ethernet'; PrefixOrigin = 'Dhcp'; InterfaceMetric = 25 },
+        [pscustomobject]@{ IPAddress = '8.8.8.8'; InterfaceAlias = 'Ethernet 3'; PrefixOrigin = 'Manual'; InterfaceMetric = 1 }
+    )
+    (Select-LanAddress -Rows $rows) -eq '192.168.1.10'
+}
+
+Check 'адреса сети офиса нет — пусто' {
+    $rows = @([pscustomobject]@{ IPAddress = '172.20.0.1'; InterfaceAlias = 'vEthernet (Default Switch)'; PrefixOrigin = 'Manual'; InterfaceMetric = 5 })
+    $null -eq (Select-LanAddress -Rows $rows)
+}
+
+Check 'файл .env: комментарии и пустые строки не идут, «=» в значении остаётся' {
+    $path = Join-Path ([IO.Path]::GetTempPath()) ("aae-env-" + [guid]::NewGuid() + '.txt')
+    Set-Content -LiteralPath $path -Value "# заметка`n`nA=1`nB = x=y `nплохая строка" -Encoding UTF8
+    $values = Read-EnvFile -Path $path
+    Remove-Item -LiteralPath $path
+    ($values.Count -eq 2) -and ($values['A'] -eq '1') -and ($values['B'] -eq 'x=y')
+}
+
+Check 'повторная установка: ключи прежние, адрес новый' {
+    $old = [ordered]@{ SECRET_KEY = 'old-secret'; DB_PASSWORD = 'old-db'; SITE_ADDRESS = '192.168.1.5'; EXTRA = 'keep' }
+    $new = New-EnvValues -Address '192.168.1.10' -ComputerName 'OFFICE-PC' -HttpPort 8080 -HttpsPort 8443 -BackupPath 'D:\AAE-CRM-backups'
+    $merged = Merge-EnvValues -Old $old -New $new
+    ($merged['SECRET_KEY'] -eq 'old-secret') -and ($merged['DB_PASSWORD'] -eq 'old-db') -and
+    ($merged['SITE_ADDRESS'] -eq '192.168.1.10, office-pc, localhost') -and ($merged['EXTRA'] -eq 'keep') -and
+    ($merged['GATEWAY_KEY'].Length -ge 40) -and (-not $merged.Contains('SETUP_CODE'))
+}
+
+Check 'первая установка: код первого запуска и все ключи' {
+    $new = New-EnvValues -Address '10.0.0.7' -ComputerName 'PC' -HttpPort 80 -HttpsPort 443 -BackupPath 'C:\AAE-CRM-backups'
+    $merged = Merge-EnvValues -Old ([ordered]@{}) -New $new
+    $keys = 'SECRET_KEY', 'DB_PASSWORD', 'GATEWAY_KEY', 'GATEWAY_HOOK_KEY', 'GATEWAY_DB_PASSWORD', 'TRANSCRIBER_KEY', 'SETUP_CODE'
+    $all = $true
+    foreach ($key in $keys) { if (-not $merged[$key]) { $all = $false } }
+    $all -and ($merged['SECRET_KEY'] -cne $merged['DB_PASSWORD'])
+}
+
+Check 'адреса для CSRF: порт 443 без номера, другой порт с номером' {
+    ((Get-Origins -Hosts @('10.0.0.7', 'pc') -HttpsPort 443) -eq 'https://10.0.0.7,https://pc') -and
+    ((Get-Origins -Hosts @('10.0.0.7') -HttpsPort 8443) -eq 'https://10.0.0.7:8443')
+}
+
+Check 'значения .env для сети офиса' {
+    $values = New-EnvValues -Address '192.168.1.10' -ComputerName 'OFFICE-PC' -HttpPort 8080 -HttpsPort 8443 -BackupPath 'D:\b'
+    ($values['APP_ENV'] -eq 'prod') -and ($values['CADDY_CERTS'] -eq 'local_certs') -and
+    ($values['ALLOWED_HOSTS'] -eq '192.168.1.10,office-pc,localhost') -and
+    ($values['CSRF_TRUSTED_ORIGINS'] -eq 'https://192.168.1.10:8443,https://office-pc:8443,https://localhost:8443') -and
+    ($values['COMPOSE_PROFILES'] -eq 'whatsapp,voice') -and (-not $values.Contains('COOKIE_SECURE'))
+}
+
+Check 'текст .env: строки по порядку, перевод строки в значении запрещён' {
+    $text = Format-EnvText -Values ([ordered]@{ A = '1'; B = '2' })
+    $bad = $false
+    try { Format-EnvText -Values ([ordered]@{ A = "1`nB=2" }) | Out-Null } catch { $bad = $true }
+    $text.EndsWith("A=1`nB=2`n") -and $bad
+}
+
+Check 'папка копий: другой диск, иначе диск Windows с предупреждением' {
+    $other = Select-BackupFolder -Drives @('C:', 'E:', 'D:') -SystemDrive 'C:'
+    $same = Select-BackupFolder -Drives @('C:') -SystemDrive 'C:'
+    ($other.Path -eq 'D:\AAE-CRM-backups') -and (-not $other.SameDisk) -and
+    ($same.Path -eq 'C:\AAE-CRM-backups') -and $same.SameDisk
+}
+
+Check 'порт: первый свободный' {
+    ((Select-Port -Wanted @(80, 8080) -Busy @(80, 135)) -eq 8080) -and
+    ($null -eq (Select-Port -Wanted @(80) -Busy @(80)))
+}
+
+Check 'ярлык и адрес CRM' {
+    ((Get-ShortcutText -Url 'https://10.0.0.7/') -eq "[InternetShortcut]`r`nURL=https://10.0.0.7/`r`n") -and
+    ((Get-CrmUrl -Address '10.0.0.7' -HttpsPort 443) -eq 'https://10.0.0.7/') -and
+    ((Get-CrmUrl -Address '10.0.0.7' -HttpsPort 8443) -eq 'https://10.0.0.7:8443/')
+}
+
+Check 'все сценарии читаются без ошибок разбора' {
+    $bad = 0
+    foreach ($file in Get-ChildItem -Path $PSScriptRoot -Include '*.ps1', '*.psm1' -Recurse) {
+        $tokens = $null; $errors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+        if ($errors.Count -gt 0) { $bad += 1; Write-Host "  $($file.Name): $($errors[0].Message)" }
+    }
+    $bad -eq 0
+}
+
+Write-Host "`nТестов: $script:Count, ошибок: $script:Failed"
+if ($script:Failed -gt 0) { exit 1 }

@@ -22,6 +22,22 @@ jobs:
       - run: python -m unittest discover -s transcriber/tests
       - run: python ops/check_order.py
 
+  # Установка на офисный ПК (T20): тесты функций и план установки на настоящем Windows.
+  # Windows PowerShell 5.1 стоит на ПК офиса по умолчанию, PowerShell 7 — у владельца.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Тесты в PowerShell 7
+        shell: pwsh
+        run: ./ops/windows/tests.ps1
+      - name: Тесты в Windows PowerShell 5.1
+        shell: powershell
+        run: ./ops/windows/tests.ps1
+      - name: План установки без изменений
+        shell: powershell
+        run: ./ops/windows/install.ps1 -Plan
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -230,6 +246,17 @@ jobs:
           # Владелец файлов прежний: сервер CRM пишет в папку вложений после восстановления.
           docker compose exec -T backend touch /srv/media/probe/after-restore.txt
           curl --fail --silent http://localhost/api/v1/health
+      - name: HTTPS в сети офиса со своим центром сертификации Caddy
+        # Режим установки ops/windows/install.ps1: CADDY_CERTS=local_certs и адрес без порта.
+        # Клиент проверяет сертификат по корню Caddy, как браузер сотрудника после staff.ps1.
+        run: |
+          printf 'CADDY_CERTS=local_certs\nSITE_ADDRESS=localhost\nCSRF_TRUSTED_ORIGINS=https://localhost\n' >> .env
+          docker compose up -d --wait web
+          docker compose cp web:/data/caddy/pki/authorities/local/root.crt /tmp/crm-root.crt
+          curl --fail --silent --cacert /tmp/crm-root.crt https://localhost/api/v1/health
+          curl --fail --silent --cacert /tmp/crm-root.crt https://localhost/ | grep -q '<div id="root">'
+          code=$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost/)
+          test "$code" = "308"  # HTTP переходит на HTTPS
       - name: Журнал при ошибке
         if: failure()
         run: docker compose logs --no-color
