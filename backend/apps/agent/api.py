@@ -8,7 +8,7 @@ from ninja.files import UploadedFile
 from apps.accounts.permissions import has_action, require_action, require_section
 from apps.channels import service as channels
 
-from . import learning, service
+from . import learning, profiles, service
 
 router = Router(tags=["agent"])
 
@@ -500,3 +500,74 @@ def set_lesson(request, lesson_id: int, body: LessonIn):
     changed = learning.set_lesson(lesson_id, text=body.text, state=body.state,
                                   actor=request.user, request=request)  # fmt: skip
     return _lesson(changed)
+
+
+class SourceOut(Schema):
+    message: int
+    at: datetime
+    channel: str
+
+
+class FactOut(Schema):
+    id: int
+    field: str
+    value: str
+    # new — предложил ИИ, confirmed — подтвердил менеджер.
+    state: str
+    # Пусто: факт написал менеджер.
+    sources: list[SourceOut]
+    by: str
+    changed_at: datetime | None
+
+
+class ProfileOut(Schema):
+    # Пусто: профиля нет. wait — ИИ собирает профиль.
+    state: str
+    built_at: datetime | None
+    messages: int
+    facts: list[FactOut]
+
+
+class FactIn(Schema):
+    field: str = Field(..., max_length=20)
+    value: str = Field(..., max_length=2000)
+
+
+class FactChangeIn(Schema):
+    value: str | None = Field(None, max_length=2000)
+    state: str | None = Field(None, max_length=20)
+
+
+@router.get("/clients/{client_id}/profile", response=ProfileOut)
+@require_section("clients")
+def client_profile(request, client_id: int):
+    """ИИ-профиль клиента в карточке: факты с источником."""
+    return profiles.view(client_id)
+
+
+@router.post("/clients/{client_id}/profile", response=ProfileOut)
+@require_section("clients")
+@require_action("clients.edit")
+def build_profile(request, client_id: int):
+    """Менеджер просит собрать профиль заново."""
+    profiles.ask(client_id, actor=request.user, request=request)
+    return profiles.view(client_id)
+
+
+@router.post("/clients/{client_id}/profile/facts", response=FactOut)
+@require_section("clients")
+@require_action("clients.edit")
+def add_fact(request, client_id: int, body: FactIn):
+    fact = profiles.add_fact(client_id, body.field, body.value, actor=request.user,
+                             request=request)  # fmt: skip
+    return profiles.fact_view(fact)
+
+
+@router.post("/facts/{fact_id}", response=FactOut)
+@require_section("clients")
+@require_action("clients.edit")
+def change_fact(request, fact_id: int, body: FactChangeIn):
+    """Менеджер подтверждает, правит или убирает факт профиля."""
+    fact = profiles.set_fact(fact_id, value=body.value, state=body.state, actor=request.user,
+                             request=request)  # fmt: skip
+    return profiles.fact_view(fact)

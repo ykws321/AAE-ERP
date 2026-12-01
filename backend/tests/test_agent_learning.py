@@ -26,12 +26,13 @@ JID_A, JID_B, JID_C = (f"7701555000{n}@s.whatsapp.net" for n in (1, 2, 3))
 
 
 class Brain(FakeModel):
-    """Модель теста: ответ клиенту, урок из комментария или выводы по истории."""
+    """Модель теста: ответ клиенту, урок, выводы по истории или профиль клиента."""
 
     def __init__(self):
         super().__init__()
         self.lesson = {"lesson": LESSON_TEXT, "topic": "other"}
         self.digest = {"summary": "Менеджеры отвечают коротко.", "lessons": []}
+        self.profile = {"facts": []}
         self.side = None
 
     def __call__(self, system, user, *, model, key, max_tokens=700):
@@ -39,6 +40,8 @@ class Brain(FakeModel):
             kind, body = "lesson", self.lesson
         elif "Сравни ответы менеджеров" in system:
             kind, body = "digest", self.digest
+        elif "Ты собираешь профиль клиента" in system:
+            kind, body = "profile", self.profile
         else:
             kind, body = "answer", None
         self.calls.append({"kind": kind, "system": system, "user": user, "key": key})

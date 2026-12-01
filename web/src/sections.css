@@ -2052,3 +2052,83 @@ video.msg-media {
   background: transparent;
   border: 1px solid var(--line);
 }
+/* Профиль клиента в карточке (D-064): поле, факт, источник и решение менеджера. */
+.profile-part > p {
+  max-width: none;
+  margin: 0 0 8px;
+}
+.profile-facts {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+.profile-fact {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.profile-field {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.profile-value {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.profile-fact > small {
+  grid-column: 2;
+  font-size: var(--t-s);
+}
+.profile-actions {
+  display: flex;
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  gap: 4px;
+}
+.profile-actions .icon-button {
+  width: 32px;
+  height: 32px;
+}
+.profile-fact.proposed .profile-value {
+  color: var(--ink-2);
+}
+.profile-edit {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2 / span 2;
+  gap: 8px;
+  align-items: center;
+}
+.profile-edit input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+/* Кнопки профиля — часть карточки, а не нижняя панель окна. */
+.profile-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+@media (max-width: 860px) {
+  .profile-fact {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .profile-field,
+  .profile-value,
+  .profile-fact > small,
+  .profile-edit {
+    grid-column: 1;
+  }
+  .profile-actions {
+    grid-row: 1 / span 3;
+    grid-column: 2;
+  }
+}

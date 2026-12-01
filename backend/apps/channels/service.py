@@ -1061,6 +1061,20 @@ def last_message_id(channel_id: int) -> int:
     return rows.aggregate(top=Max("pk"))["top"] or 0
 
 
+def client_messages(client_id: int, limit: int) -> list[Message]:
+    """Последние сообщения клиента во всех его диалогах, кроме личных: старые сверху.
+
+    Звонок — не сообщение: его нет в списке. У сообщения есть номер компании: dialog.channel.
+    """
+    rows = (
+        Message.objects.select_related("dialog__channel")
+        .filter(dialog__client_id=client_id, dialog__is_personal=False)
+        .exclude(kind=Message.Kind.CALL)
+        .order_by("-sent_at", "-id")[:limit]
+    )
+    return list(rows)[::-1]
+
+
 def new_messages(channel_id: int, after: int, limit: int) -> tuple[list[int], int]:
     """Диалоги с сообщениями новее after: не больше limit сообщений по порядку.
 
