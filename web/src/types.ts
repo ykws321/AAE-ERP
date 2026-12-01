@@ -200,19 +200,17 @@ export type ChatChannel = {
   typing_on: boolean;
   typing_cps: number;
   typing_max: number;
-  // Сообщения первым: границы номера, счёт за сегодня и конец прогрева.
-  opener_limit: number;
-  opener_pause_from: number;
-  opener_pause_to: number;
+  // Рассылки номера (D-062): 2 лимита в день, пауза, часы и дни. В переписке лимитов нет.
+  mailing_new_limit: number;
+  mailing_known_limit: number;
+  mailing_pause_from: number;
+  mailing_pause_to: number;
   hours_from: string;
   hours_to: string;
   send_days: string;
-  openers_today: number;
-  warm_until: string | null;
-  // Пауза по сигналу риска и доля ответов на сообщения первым за 7 дней, проценты.
+  // Пауза по сигналу риска от WhatsApp.
   paused: boolean;
   pause_reason: string;
-  reply_share: number | null;
   history_progress: number | null;
   history_count: number;
   history_done_at: string | null;
@@ -264,13 +262,10 @@ export type ChatMessage = {
   call_video: boolean;
 };
 
-// Подсказка для поля ввода: человек пишет первым? Причина отказа, время отправки и остаток.
+// Подсказка для поля ввода: человек пишет первым? Тогда запрет: «стоп» или пауза номера.
 export type ChatCompose = {
   opener: boolean;
   blocked: string;
-  at: string | null;
-  left: number;
-  limit: number;
 };
 
 export type ChatFeed = {

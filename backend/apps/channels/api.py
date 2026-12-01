@@ -50,19 +50,17 @@ class ChannelOut(Schema):
     typing_on: bool
     typing_cps: int
     typing_max: int
-    # Сообщения первым: границы номера, счёт за сегодня и конец прогрева.
-    opener_limit: int
-    opener_pause_from: int
-    opener_pause_to: int
+    # Рассылки номера (D-062): 2 лимита в день, пауза, часы и дни. В переписке лимитов нет.
+    mailing_new_limit: int
+    mailing_known_limit: int
+    mailing_pause_from: int
+    mailing_pause_to: int
     hours_from: str
     hours_to: str
     send_days: str
-    openers_today: int
-    warm_until: datetime | None
-    # Пауза по сигналу риска и доля ответов на сообщения первым за 7 дней, проценты.
+    # Пауза по сигналу риска от WhatsApp.
     paused: bool
     pause_reason: str
-    reply_share: int | None
     # История чатов: None — ещё не шла; 0–100 — ход загрузки; history_done_at — конец.
     history_progress: int | None
     history_count: int
@@ -108,9 +106,10 @@ class ChannelPatch(Schema):
     typing_on: bool | None = None
     typing_cps: int | None = None
     typing_max: int | None = None
-    opener_limit: int | None = None
-    opener_pause_from: int | None = None
-    opener_pause_to: int | None = None
+    mailing_new_limit: int | None = None
+    mailing_known_limit: int | None = None
+    mailing_pause_from: int | None = None
+    mailing_pause_to: int | None = None
     hours_from: str | None = Field(None, max_length=8)
     hours_to: str | None = Field(None, max_length=8)
     send_days: str | None = Field(None, max_length=7)
@@ -162,7 +161,7 @@ class MessageOut(Schema):
     # Сообщение из системы: причина ошибки и время, не раньше которого оно уйдёт из очереди.
     fail: str
     due_at: datetime | None
-    # Отложенное сообщение первым ждёт дольше минуты: лента называет время.
+    # Сообщение ждёт в очереди номера дольше минуты: лента называет время.
     held: bool
     # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
     call_state: str
@@ -170,13 +169,10 @@ class MessageOut(Schema):
 
 
 class ComposeOut(Schema):
-    """Подсказка для поля ввода: человек пишет первым? Тогда причина отказа, время и остаток."""
+    """Подсказка для поля ввода: человек пишет первым? Тогда запрет: «стоп» или пауза номера."""
 
     opener: bool
     blocked: str
-    at: datetime | None
-    left: int
-    limit: int
 
 
 class FeedOut(Schema):
@@ -254,17 +250,15 @@ def _channel(channel: Channel) -> dict:
         "typing_on": channel.typing_on,
         "typing_cps": channel.typing_cps,
         "typing_max": channel.typing_max,
-        "opener_limit": channel.opener_limit,
-        "opener_pause_from": channel.opener_pause_from,
-        "opener_pause_to": channel.opener_pause_to,
+        "mailing_new_limit": channel.mailing_new_limit,
+        "mailing_known_limit": channel.mailing_known_limit,
+        "mailing_pause_from": channel.mailing_pause_from,
+        "mailing_pause_to": channel.mailing_pause_to,
         "hours_from": channel.hours_from.strftime("%H:%M"),
         "hours_to": channel.hours_to.strftime("%H:%M"),
         "send_days": channel.send_days,
-        "openers_today": openers.count_on(channel, timezone.localdate()),
-        "warm_until": openers.warm_until(channel, timezone.now()),
         "paused": channel.paused_at is not None,
         "pause_reason": channel.pause_reason,
-        "reply_share": openers.share_percent(channel, timezone.now()),
         "history_progress": channel.history_progress,
         "history_count": channel.history_count,
         "history_done_at": channel.history_done_at,
