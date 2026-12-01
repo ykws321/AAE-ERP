@@ -1032,3 +1032,13 @@ export type AutoMessage = {
 };
 
 export type AutoMessageList = { items: AutoMessage[]; days: number; can_work: boolean };
+
+export type LoginAlert = {
+  email: string;
+  failures: number;
+  addresses: number;
+  last_at: string;
+  locked: boolean;
+};
+
+export type LoginAlerts = { items: LoginAlert[]; limit: number; window: number; hours: number };

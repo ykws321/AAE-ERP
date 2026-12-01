@@ -62,7 +62,9 @@ def login_view(request):
     if not email or not password:
         return JsonResponse({"error": "bad_request"}, status=400)
 
-    if _too_many_failures(email, audit.client_ip(request)):
+    if _too_many_failures(email, audit.client_ip(request)) or service.email_locked(
+        email, request=request
+    ):
         audit.record("auth.login_blocked", request=request, data={"email": email})
         return JsonResponse({"error": "too_many_attempts"}, status=429)
 

@@ -105,3 +105,41 @@ def update_user(request, user_id: int, body: UserChange):
 def reset_password(request, user_id: int, body: NewPasswordIn):
     service.reset_password(request.user, user_id, password=body.password, request=request)
     return {"ok": True}
+
+
+# ---------- Консоль платформы: попытки входа (T08) ----------
+
+logins = Router(tags=["console"])
+
+
+class LoginAlertOut(Schema):
+    email: str
+    failures: int
+    addresses: int
+    last_at: datetime
+    locked: bool
+
+
+class LoginAlertsOut(Schema):
+    items: list[LoginAlertOut]
+    limit: int
+    window: int
+    hours: int
+
+
+class UnlockIn(Schema):
+    email: str
+
+
+@logins.get("/logins", response=LoginAlertsOut)
+@require_section("console")
+def login_alerts(request):
+    """Почты с неверными паролями за 24 часа и общий блок почты."""
+    return service.login_alerts()
+
+
+@logins.post("/logins/unlock", response=LoginAlertsOut)
+@require_section("console")
+def unlock(request, body: UnlockIn):
+    """Снять общий блок почты. Блок на 1 адрес (5 попыток, 15 минут) остаётся."""
+    return service.unlock_email(request.user, body.email, request=request)

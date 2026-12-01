@@ -168,6 +168,9 @@ BACKUP_DIR = env("BACKUP_DIR")
 
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15
+# Общий лимит на почту со всех адресов (T08): подбор пароля с разных адресов.
+LOGIN_EMAIL_FAILURE_LIMIT = 20
+LOGIN_EMAIL_WINDOW_MINUTES = 60
 
 # Сессия живёт 12 часов. Значение нужно сверить с вкладкой «Роли и экраны».
 SESSION_COOKIE_AGE = 60 * 60 * 12

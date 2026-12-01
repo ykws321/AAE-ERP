@@ -77,6 +77,7 @@ def me_payload(user) -> dict:
 
 # Роутеры модулей. Импорт стоит в конце файла: модули сами импортируют config.api.
 from apps.accounts.api import account as account_router  # noqa: E402
+from apps.accounts.api import logins as logins_router  # noqa: E402
 from apps.accounts.api import users as users_router  # noqa: E402
 from apps.agent.api import router as agent_router  # noqa: E402
 from apps.audit.api import router as audit_router  # noqa: E402
@@ -108,6 +109,7 @@ api.add_router("/chat", chat_router)
 api.add_router("/console", console_router)
 api.add_router("/console", jobs_router)
 api.add_router("/console", backups_router)
+api.add_router("/console", logins_router)
 api.add_router("/console", voice_router)
 api.add_router("/agent", agent_router)
 api.add_router("/products", catalog_router)

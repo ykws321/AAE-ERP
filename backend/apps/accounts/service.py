@@ -4,14 +4,16 @@
 """
 
 import hmac
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import connection, transaction
+from django.utils import timezone
 
-from apps.audit.service import record
+from apps.audit.service import events, record
 from config.errors import ApiProblem
 
 from .models import Role, User, normalize_email
@@ -197,3 +199,78 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         user.set_password(password)
         user.save(update_fields=["password"])
     record("access.password_reset", actor=actor, request=request, obj=user)
+
+
+# ---------- Общий лимит входа на почту (T08) ----------
+
+LOGIN_ACTIONS = ("auth.login", "auth.login_failed", "auth.email_locked", "auth.email_unlocked")
+ALERT_HOURS = 24
+
+
+def _login_state(email: str, rows: list[dict], now) -> dict:
+    """Неверные попытки почты после последнего входа или снятия блока.
+
+    rows — записи окна лимита по порядку: вход и снятие блока начинают счёт заново."""
+    window = now - timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES)
+    reset = window
+    failures = []
+    for row in rows:
+        if row["action"] == "auth.login" and row["actor_email"] == email:
+            reset, failures = max(reset, row["created_at"]), []
+        elif row["action"] == "auth.email_unlocked" and row["data"].get("email") == email:
+            reset, failures = max(reset, row["created_at"]), []
+        elif row["action"] == "auth.login_failed" and row["data"].get("email") == email:
+            failures.append(row)
+    return {
+        "failures": failures,
+        "reset": reset,
+        "locked": len(failures) >= settings.LOGIN_EMAIL_FAILURE_LIMIT,
+    }
+
+
+def email_locked(email: str, *, request=None) -> bool:
+    """Почта закрыта для входа со всех адресов. Первый блок окна пишется в журнал."""
+    now = timezone.now()
+    since = now - timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES)
+    rows = events(LOGIN_ACTIONS, since)
+    state = _login_state(email, rows, now)
+    if not state["locked"]:
+        return False
+    # 1 запись «почта закрыта» на 1 блок: после входа или снятия блока — новая.
+    noted = any(row["action"] == "auth.email_locked" and row["data"].get("email") == email
+                and row["created_at"] > state["reset"] for row in rows)  # fmt: skip
+    if not noted:
+        record("auth.email_locked", request=request,
+               data={"email": email, "failures": len(state["failures"])})  # fmt: skip
+    return True
+
+
+def login_alerts() -> dict:
+    """Почты с неверными паролями за 24 часа: число попыток, адресов, блок. Экран консоли."""
+    now = timezone.now()
+    rows = events(LOGIN_ACTIONS, now - timedelta(hours=ALERT_HOURS))
+    failures = [row for row in rows if row["action"] == "auth.login_failed"]
+    window = now - timedelta(minutes=settings.LOGIN_EMAIL_WINDOW_MINUTES)
+    recent = [row for row in rows if row["created_at"] > window]
+    items = []
+    for email in sorted({row["data"].get("email") or "" for row in failures} - {""}):
+        failed = [row for row in failures if row["data"].get("email") == email]
+        items.append({
+            "email": email,
+            "failures": len(failed),
+            "addresses": len({row["ip"] for row in failed}),
+            "last_at": failed[-1]["created_at"],
+            "locked": _login_state(email, recent, now)["locked"],
+        })  # fmt: skip
+    items.sort(key=lambda row: (not row["locked"], -row["failures"], row["email"]))
+    return {"items": items[:50], "limit": settings.LOGIN_EMAIL_FAILURE_LIMIT,
+            "window": settings.LOGIN_EMAIL_WINDOW_MINUTES, "hours": ALERT_HOURS}  # fmt: skip
+
+
+def unlock_email(actor: User, email: str, *, request=None) -> dict:
+    """Владелец платформы снимает общий блок почты: счёт неверных попыток идёт заново."""
+    email = normalize_email(email)
+    if not email:
+        raise ApiProblem(422, "bad_email")
+    record("auth.email_unlocked", actor=actor, request=request, data={"email": email})
+    return login_alerts()
