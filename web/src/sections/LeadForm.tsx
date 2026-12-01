@@ -67,11 +67,13 @@ export default function LeadForm(props: {
           <label className="field">
             {t.deals.funnel}
             <select value={funnel} onChange={(event) => setFunnel(event.target.value)}>
-              {(meta?.funnels ?? [{ code: "new_client" }]).map((item) => (
-                <option key={item.code} value={item.code}>
-                  {t.dealFunnels[item.code] ?? item.code}
-                </option>
-              ))}
+              {(meta?.funnels ?? [{ code: "new_client" }])
+                .filter((item) => !meta?.system_funnels.includes(item.code))
+                .map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {t.dealFunnels[item.code] ?? item.code}
+                  </option>
+                ))}
             </select>
           </label>
           <label className="field">

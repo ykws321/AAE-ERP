@@ -1,0 +1,188 @@
+import { useEffect, useState } from "react";
+import { getJson, postJson } from "../api";
+import { stageName } from "../deals";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { FunnelSettings as Settings } from "../types";
+import { ErrorLine, Modal } from "../ui";
+
+const API = "/api/v1/deals/settings";
+const s = t.funnelSettings;
+const UNITS: [string, number][] = [
+  ["minutes", 1],
+  ["hours", 60],
+  ["days", 1440],
+];
+
+// Срок в минутах → число и единица: 1440 → 1 дн., 90 → 90 мин.
+function split(minutes: number | null): { value: string; unit: string } {
+  if (minutes === null) return { value: "", unit: "days" };
+  if (minutes % 1440 === 0) return { value: String(minutes / 1440), unit: "days" };
+  if (minutes % 60 === 0) return { value: String(minutes / 60), unit: "hours" };
+  return { value: String(minutes), unit: "minutes" };
+}
+
+function join(value: string, unit: string): number | null {
+  if (!value.trim()) return null;
+  const size = UNITS.find(([code]) => code === unit)?.[1] ?? 1;
+  return Math.round(Number(value) * size);
+}
+
+function label(minutes: number | null): string {
+  if (minutes === null) return s.noDeadline;
+  const part = split(minutes);
+  return `${part.value} ${s.units[part.unit]}`;
+}
+
+type Row = { funnel: string; stage: string; default: number | null; value: string; unit: string };
+
+// Настройки воронок без программиста: сроки этапов и параметры ритма (S24).
+export default function FunnelSettings({ onClose }: { onClose: () => void }) {
+  const [data, setData] = useState<Settings | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [rhythm, setRhythm] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+
+  function show(next: Settings) {
+    setData(next);
+    setRows(next.stages.map((row) => ({ ...row, ...split(row.minutes) })));
+    setRhythm(Object.fromEntries(Object.entries(next.rhythm).map(([key, v]) => [key, String(v)])));
+  }
+
+  useEffect(() => {
+    let active = true;
+    getJson<Settings>(API)
+      .then((next) => active && show(next))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function save() {
+    if (!data) return;
+    setBusy(true);
+    setError("");
+    setDone(false);
+    try {
+      const body = {
+        stages: rows.map((row) => ({
+          funnel: row.funnel,
+          stage: row.stage,
+          minutes: join(row.value, row.unit),
+        })),
+        rhythm: Object.fromEntries(
+          Object.entries(rhythm).map(([key, value]) => [
+            key,
+            key === "factor" ? value.replace(",", ".") : Number.parseInt(value || "0", 10),
+          ]),
+        ),
+      };
+      show(await postJson<Settings>(API, body));
+      setDone(true);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const edit = data?.can_edit ?? false;
+  const funnels = [...new Set(rows.map((row) => row.funnel))];
+  return (
+    <Modal title={s.title} onClose={onClose} wide sticky>
+      <p className="muted">{s.hint}</p>
+      {!edit && data && <p className="muted">{s.readOnly}</p>}
+      {data && (
+        <div className="settings-grid">
+          <section className="card-part">
+            <h3>{s.stages}</h3>
+            {funnels.map((funnel) => (
+              <div className="settings-funnel" key={funnel}>
+                <h4>{t.dealFunnels[funnel] ?? funnel}</h4>
+                {rows.map((row, index) =>
+                  row.funnel !== funnel ? null : (
+                    <label className="settings-row" key={`${row.funnel}-${row.stage}`}>
+                      <span>
+                        {stageName(row.funnel, row.stage)}
+                        <small>{s.defaultValue(label(row.default))}</small>
+                      </span>
+                      <input
+                        className="num"
+                        inputMode="numeric"
+                        disabled={!edit}
+                        placeholder={s.noDeadline}
+                        aria-label={`${s.minutes}: ${stageName(row.funnel, row.stage)}`}
+                        value={row.value}
+                        onChange={(event) =>
+                          setRows(
+                            rows.map((item, at) =>
+                              at === index
+                                ? { ...item, value: event.target.value.replace(/\D/g, "") }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                      <select
+                        disabled={!edit}
+                        aria-label={s.minutes}
+                        value={row.unit}
+                        onChange={(event) =>
+                          setRows(
+                            rows.map((item, at) =>
+                              at === index ? { ...item, unit: event.target.value } : item,
+                            ),
+                          )
+                        }
+                      >
+                        {UNITS.map(([code]) => (
+                          <option key={code} value={code}>
+                            {s.units[code]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ),
+                )}
+              </div>
+            ))}
+          </section>
+          <section className="card-part">
+            <h3>{s.rhythm}</h3>
+            {Object.keys(rhythm).map((key) => (
+              <label className="settings-row rhythm-row" key={key}>
+                <span>
+                  {t.rhythmFields[key] ?? key}
+                  <small>{s.defaultValue(String(data.rhythm_default[key]))}</small>
+                </span>
+                <input
+                  className="num"
+                  inputMode="decimal"
+                  disabled={!edit}
+                  value={rhythm[key]}
+                  onChange={(event) => setRhythm({ ...rhythm, [key]: event.target.value })}
+                />
+              </label>
+            ))}
+          </section>
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+      {done && (
+        <p className="muted" role="status">
+          {s.saved}
+        </p>
+      )}
+      {edit && (
+        <div className="actions">
+          <button className="primary compact" type="button" disabled={busy} onClick={save}>
+            {t.save}
+          </button>
+        </div>
+      )}
+    </Modal>
+  );
+}

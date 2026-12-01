@@ -1,6 +1,7 @@
 """Сделки и задачи: лид, этапы воронки, отказ, успех. Другие модули зовут только этот файл."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -11,10 +12,11 @@ from apps.accounts.models import Role
 from apps.accounts.permissions import has_action
 from apps.audit.service import history, record
 from apps.clients import service as clients
+from apps.jobs import service as jobs
 from config.errors import ApiProblem
 
-from . import funnels
-from .models import Deal, Task
+from . import funnels, rhythm
+from .models import Deal, Rhythm, Setting, Task
 
 User = get_user_model()
 # Роли, за которыми закрепляют сделку.
@@ -55,7 +57,7 @@ def _open(deal: Deal):
 def _enter(deal: Deal, stage: str, *, actor):
     """Вход в этап: срок этапа и задача этапа. Старую задачу этапа система снимает."""
     now = timezone.now()
-    span = funnels.minutes(deal.funnel, stage)
+    span = stage_minutes(deal.funnel, stage)
     deal.stage, deal.stage_at = stage, now
     deal.due_at = now + timedelta(minutes=span) if span else None
     deal.tasks.filter(state=Task.State.OPEN).exclude(kind="").update(
@@ -91,7 +93,7 @@ def create_deal(data: dict, *, actor, request=None) -> Deal:
     Клиента нет — система создаёт карточку. Так лид из любого канала не даёт дубль.
     """
     funnel = data.get("funnel") or "new_client"
-    if funnel not in funnels.FUNNELS:
+    if funnel not in funnels.FUNNELS or funnel in funnels.SYSTEM_FUNNELS:
         raise ApiProblem(422, "bad_funnel")
     source = data.get("source") or ""
     if source and source not in funnels.SOURCES:
@@ -184,7 +186,8 @@ def move(user, deal_id: int, stage: str, *, request=None) -> Deal:
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
         order = funnels.stages(deal.funnel)
-        if stage not in order:
+        # Этап сделки «Возврат клиента» меняет результат сигнала, а не кнопка этапа.
+        if stage not in order or deal.funnel in funnels.SYSTEM_FUNNELS:
             raise ApiProblem(422, "bad_stage")
         now_at, to = order.index(deal.stage), order.index(stage)
         skip = funnels.SKIPS.get((deal.funnel, deal.stage))
@@ -438,3 +441,300 @@ def tasks_of(deal: Deal) -> list[Task]:
     rows = deal.tasks.select_related("assignee")
     closed = rows.exclude(state=Task.State.OPEN).order_by("-done_at")[:5]
     return [*rows.filter(state=Task.State.OPEN), *closed]
+
+
+# ---------- Настройки воронок без программиста (S24, D-073) ----------
+
+MAX_STAGE_MINUTES = 90 * funnels.DAY
+# Пределы параметров ритма: (наименьшее, наибольшее).
+RHYTHM_LIMITS = {
+    "min_days": (1, 60),
+    "max_days": (7, 365),
+    "new_days": (7, 180),
+    "lost_days": (30, 730),
+    "window": (3, 12),
+    "drop_percent": (10, 90),
+}
+FACTOR_LIMITS = (Decimal("1.0"), Decimal("3.0"))
+
+
+def _stage_key(funnel: str, stage: str) -> str:
+    return f"stage:{funnel}:{stage}"
+
+
+def _stored() -> dict:
+    return {row.key: row.value for row in Setting.objects.all()}
+
+
+def stage_table() -> dict[tuple[str, str], int | None]:
+    """Сроки всех этапов за 1 запрос: настройка РОП или стартовое значение."""
+    stored = _stored()
+    return {
+        (funnel, stage): stored.get(_stage_key(funnel, stage), default)
+        if _stage_key(funnel, stage) in stored
+        else default
+        for funnel, order in funnels.FUNNELS.items()
+        for stage, default in order
+    }
+
+
+def stage_minutes(funnel: str, stage: str) -> int | None:
+    """Срок этапа: настройка РОП или стартовое значение из документа. None — без срока."""
+    row = Setting.objects.filter(key=_stage_key(funnel, stage)).first()
+    return row.value if row is not None else funnels.minutes(funnel, stage)
+
+
+def rhythm_config() -> dict:
+    stored = _stored()
+    return {name: stored.get(f"rhythm:{name}", value) for name, value in funnels.RHYTHM.items()}
+
+
+def settings_view(user) -> dict:
+    table = stage_table()
+    return {
+        "stages": [
+            {
+                "funnel": funnel,
+                "stage": stage,
+                "default": default,
+                "minutes": table[(funnel, stage)],
+            }
+            for funnel, order in funnels.FUNNELS.items()
+            for stage, default in order
+        ],
+        "rhythm": rhythm_config(),
+        "rhythm_default": dict(funnels.RHYTHM),
+        "can_edit": has_action(user, "deals.settings"),
+    }
+
+
+def _clean_minutes(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STAGE_MINUTES:
+        raise ApiProblem(422, "bad_setting")
+    return value
+
+
+def _clean_rhythm(data: dict) -> dict:
+    clean = dict(rhythm_config())
+    for name, value in data.items():
+        if name == "factor":
+            try:
+                factor = Decimal(str(value).replace(",", "."))
+            except InvalidOperation:
+                raise ApiProblem(422, "bad_setting") from None
+            low, high = FACTOR_LIMITS
+            if (
+                not factor.is_finite()
+                or not low <= factor <= high
+                or factor != factor.quantize(Decimal("0.1"))
+            ):
+                raise ApiProblem(422, "bad_setting")
+            clean[name] = str(factor.quantize(Decimal("0.1")))
+        elif name in RHYTHM_LIMITS:
+            low, high = RHYTHM_LIMITS[name]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise ApiProblem(422, "bad_setting")
+            clean[name] = value
+        else:
+            raise ApiProblem(422, "bad_setting")
+    if clean["min_days"] > clean["max_days"]:
+        raise ApiProblem(422, "bad_setting")
+    return clean
+
+
+def set_settings(user, data: dict, *, request=None) -> dict:
+    """РОП меняет сроки этапов и параметры ритма. Значение по умолчанию — строка удаляется."""
+    wanted: dict[str, object] = {}
+    for item in data.get("stages") or []:
+        funnel, stage = item.get("funnel"), item.get("stage")
+        if funnel not in funnels.FUNNELS or stage not in funnels.stages(funnel):
+            raise ApiProblem(422, "bad_setting")
+        wanted[_stage_key(funnel, stage)] = (_clean_minutes(item.get("minutes")),
+                                             funnels.minutes(funnel, stage))  # fmt: skip
+    if data.get("rhythm"):
+        for name, value in _clean_rhythm(data["rhythm"]).items():
+            wanted[f"rhythm:{name}"] = (value, funnels.RHYTHM[name])
+    changed = {}
+    with transaction.atomic():
+        stored = {row.key: row for row in Setting.objects.select_for_update()}
+        for key, (value, default) in wanted.items():
+            row = stored.get(key)
+            before = row.value if row is not None else default
+            if before == value:
+                continue
+            changed[key] = {"before": before, "after": value}
+            if value == default:
+                Setting.objects.filter(key=key).delete()
+            else:
+                values = {"value": value, "updated_by": user}
+                Setting.objects.update_or_create(key=key, defaults=values)
+    if changed:
+        record("deals.settings_changed", actor=user, request=request, data=changed)
+    return settings_view(user)
+
+
+# ---------- Ритм клиента и воронка «Возврат клиента» (S24, D-073) ----------
+
+RHYTHM_JOB = "deals.rhythm"
+SIGNAL_STATUSES = ("risk", "high", "sleeping")
+
+
+def refresh_rhythm(client_id: int, *, today: date | None = None) -> Rhythm | None:
+    """Ритм клиента по истории отгрузок. Нарушение ритма или сигнал — сделка «Возврат клиента»."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    history = orders.purchases(client_id)
+    data = rhythm.compute(
+        [rhythm.Purchase(item["day"], item["total"], item["groups"]) for item in history],
+        today or timezone.localdate(),
+        rhythm_config(),
+    )
+    if data is None:
+        Rhythm.objects.filter(client_id=client_id).delete()
+        return None
+    owner = max(history, key=lambda item: item["day"])["owner_id"]
+    row, _ = Rhythm.objects.update_or_create(client_id=client_id,
+                                             defaults={**data, "owner_id": owner})  # fmt: skip
+    _signal(row)
+    return row
+
+
+def _signal(row: Rhythm) -> Deal | None:
+    """Сигнал → 1 открытая сделка «Возврат клиента». Повтор обновляет сигналы сделки.
+
+    Сделка, закрытая после последнего заказа, новую сделку не даёт до следующего заказа:
+    «клиент ушёл» не возвращается каждые 6 часов.
+    """
+    found = []
+    if row.status in SIGNAL_STATUSES:
+        found.append({"code": "rhythm", "status": row.status, "days": row.days,
+                      "threshold": row.threshold_days})  # fmt: skip
+    found += row.signals
+    if not found:
+        return None
+    open_deal = Deal.objects.filter(client_id=row.client_id, funnel="return",
+                                    result=Deal.Result.OPEN).first()  # fmt: skip
+    if open_deal is not None:
+        if open_deal.facts.get("signals") != found:
+            open_deal.facts = {**open_deal.facts, "signals": found}
+            open_deal.save(update_fields=["facts", "updated_at"])
+        return open_deal
+    closed = Deal.objects.filter(client_id=row.client_id, funnel="return",
+                                 closed_at__date__gte=row.last_order_on)  # fmt: skip
+    if closed.exists():
+        return None
+    deal = Deal(client_id=row.client_id, funnel="return", owner_id=row.owner_id,
+                facts={"signals": found})  # fmt: skip
+    try:
+        with transaction.atomic():
+            _enter_new(deal, None)
+    except ApiProblem:
+        return None  # другой процесс создал сделку раньше
+    record("deals.created", obj=deal,
+           data={"funnel": "return", "client": row.client_id, "owner": row.owner_id,
+                 "signals": [item["code"] for item in found]})  # fmt: skip
+    return deal
+
+
+@jobs.handler(RHYTHM_JOB, every=6 * 3600)
+def _rhythm_job(payload: dict) -> None:
+    """Ритм всех клиентов с заказами: статус меняется с каждым днём без заказа."""
+    from apps.orders import service as orders
+
+    for client_id in orders.purchase_clients():
+        refresh_rhythm(client_id)
+
+
+def order_placed(client_id: int) -> Deal | None:
+    """Клиент сделал заказ: сделка «Возврат клиента» получает успех. Цель воронки достигнута."""
+    with transaction.atomic():
+        deal = (
+            Deal.objects.select_for_update()
+            .filter(client_id=client_id, funnel="return", result=Deal.Result.OPEN)
+            .first()
+        )
+        if deal is None:
+            return None
+        _close(deal, Deal.Result.WON)
+        deal.save()
+    record("deals.won", obj=deal, data={"funnel": "return", "by": "order"})
+    return deal
+
+
+def _day(value) -> date:
+    try:
+        day = date.fromisoformat(str(value))
+    except ValueError:
+        raise ApiProblem(422, "bad_date") from None
+    today = timezone.localdate()
+    if not today <= day <= today + timedelta(days=180):
+        raise ApiProblem(422, "bad_date")
+    return day
+
+
+def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "",
+                   note: str = "", request=None) -> Deal:  # fmt: skip
+    """Результат сигнала: «заказ будет» к дате, «отложить до даты», «клиент ушёл» с причиной."""
+    if outcome not in funnels.OUTCOMES:
+        raise ApiProblem(422, "bad_outcome")
+    probe = get_deal(user, deal_id)
+    if probe.funnel != "return":
+        raise ApiProblem(422, "bad_funnel")
+    if outcome == "left":
+        return close_lost(user, deal_id, reason, note, request=request)
+    day = _day(on)
+    due = timezone.make_aware(datetime.combine(day, time(10, 0)))
+    with transaction.atomic():
+        deal = get_deal(user, deal_id, lock=True)
+        _open(deal)
+        stage = "waiting" if outcome == "will_order" else "signal"
+        _enter(deal, stage, actor=user)
+        deal.tasks.filter(state=Task.State.OPEN, kind=stage).update(due_at=due)
+        deal.due_at = due
+        deal.facts = {**deal.facts, "outcome": outcome, "on": day.isoformat()}
+        deal.save(update_fields=["stage", "stage_at", "due_at", "facts", "updated_at"])
+    record("deals.outcome", actor=user, request=request, obj=deal,
+           data={"outcome": outcome, "on": day.isoformat()})  # fmt: skip
+    return deal
+
+
+def rhythm_view(client_id: int) -> dict | None:
+    row = Rhythm.objects.filter(client_id=client_id).first()
+    return rhythm_out(row) if row else None
+
+
+def rhythm_out(row: Rhythm) -> dict:
+    return {
+        "client_id": row.client_id,
+        "client": row.client.name,
+        "city": row.client.city,
+        "orders": row.orders,
+        "last_order_on": row.last_order_on,
+        "interval_days": row.interval_days,
+        "threshold_days": row.threshold_days,
+        "expected_on": row.expected_on,
+        "days": row.days,
+        "ratio": row.ratio,
+        "status": row.status,
+        "signals": row.signals,
+        "owner": (row.owner.get_full_name() or row.owner.email) if row.owner else "",
+    }
+
+
+def rhythm_lists(user, scope: str = "mine") -> dict:
+    """«Мой день»: кто должен заказать сегодня по ритму и кто под риском."""
+    rows = Rhythm.objects.select_related("client", "owner")
+    if scope == "all":
+        if not has_action(user, "deals.all"):
+            raise ApiProblem(403, "forbidden")
+    else:
+        rows = rows.filter(owner=user)
+    today = timezone.localdate()
+    due = rows.filter(status="active", expected_on__lte=today).order_by("expected_on", "id")
+    risk = rows.filter(status__in=SIGNAL_STATUSES).order_by("-ratio", "id")
+    return {
+        "due": [rhythm_out(row) for row in due[:LIST_LIMIT]],
+        "risk": [rhythm_out(row) for row in risk[:LIST_LIMIT]],
+    }

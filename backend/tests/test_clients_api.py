@@ -98,6 +98,7 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "clients.pairs",
         "deals.all",
         "deals.approve",
+        "deals.settings",
         "deals.work",
         "orders.all",
         "orders.approve",

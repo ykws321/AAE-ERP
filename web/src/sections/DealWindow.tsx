@@ -6,7 +6,7 @@ import { stageName, taskText, useDealsMeta } from "../deals";
 import { formatMoment, toLocalInput } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { DealFull } from "../types";
+import type { DealFull, RhythmSignal } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
 import WriteButton from "./WriteButton";
 
@@ -124,6 +124,9 @@ export default function DealWindow(props: {
       )}
       {error && <ErrorLine text={error} />}
 
+      {deal.funnel === "return" && (
+        <ReturnPart deal={deal} busy={busy} reasons={meta?.reasons ?? []} onSend={send} />
+      )}
       <section className="card-part">
         <h3>{t.deals.stage}</h3>
         <ol className="stage-steps">
@@ -135,7 +138,7 @@ export default function DealWindow(props: {
                   at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"
                 }
                 aria-current={at === index ? "step" : undefined}
-                disabled={busy || !open || at === index}
+                disabled={busy || !open || at === index || deal.funnel === "return"}
                 onClick={() => void send("/stage", { stage: item.code })}
               >
                 {stageName(deal.funnel, item.code)}
@@ -151,7 +154,7 @@ export default function DealWindow(props: {
                   ? t.deals.overdue
                   : t.deals.due(formatMoment(deal.due_at))
                 : "",
-              t.deals.stageHint,
+              deal.funnel === "return" ? "" : t.deals.stageHint,
             ]
               .filter(Boolean)
               .join(". ")}
@@ -341,5 +344,108 @@ export default function DealWindow(props: {
         </ul>
       </section>
     </Modal>
+  );
+}
+
+// Сигнал «Возврат клиента»: почему система создала сделку и 3 результата сигнала.
+function ReturnPart(props: {
+  deal: DealFull;
+  busy: boolean;
+  reasons: string[];
+  onSend: (path: string, body: object) => Promise<boolean>;
+}) {
+  const { deal } = props;
+  const facts = deal.facts as unknown as { signals?: RhythmSignal[] };
+  // Завтра по часам устройства: самая ранняя дата результата.
+  const [tomorrow] = useState(() =>
+    toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)).slice(0, 10),
+  );
+  const [outcome, setOutcome] = useState("will_order");
+  const [day, setDay] = useState(tomorrow);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const open = deal.result === "open";
+  const r = t.rhythm;
+  const hint =
+    outcome === "will_order"
+      ? r.willOrderHint
+      : outcome === "postpone"
+        ? r.postponeHint
+        : r.leftHint;
+  return (
+    <section className="card-part">
+      <h3>{r.signals}</h3>
+      <ul className="signal-list">
+        {(facts.signals ?? []).map((item) => (
+          <li key={item.code}>
+            {item.status && (
+              <span className="badge status-refused">{t.rhythmStatus[item.status]}</span>
+            )}
+            {t.rhythmSignals[item.code]?.(item) ?? item.code}
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <div className="form outcome-form">
+          <p className="muted">{r.outcomeHint}</p>
+          <span className="switch" role="group">
+            {Object.entries(t.dealOutcomes).map(([code, label]) => (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={outcome === code}
+                onClick={() => setOutcome(code)}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+          <p className="muted">{hint}</p>
+          {outcome === "left" ? (
+            <div className="pair">
+              <label className="field">
+                {t.deals.lostReason}
+                <select value={reason} onChange={(event) => setReason(event.target.value)}>
+                  <option value="" />
+                  {props.reasons.map((code) => (
+                    <option key={code} value={code}>
+                      {t.dealReasons[code] ?? code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
+            </div>
+          ) : (
+            <label className="field">
+              {r.outcomeDate}
+              <input
+                type="date"
+                min={tomorrow}
+                value={day}
+                onChange={(e) => setDay(e.target.value)}
+              />
+            </label>
+          )}
+          <div className="actions">
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy || (outcome === "left" && !reason)}
+              onClick={() =>
+                void props.onSend("/outcome", {
+                  outcome,
+                  on: outcome === "left" ? null : day,
+                  reason,
+                  note,
+                })
+              }
+            >
+              {r.save}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

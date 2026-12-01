@@ -340,6 +340,12 @@ def get_price_type(price_type_id: int | None) -> PriceType | None:
     return PriceType.objects.filter(pk=price_type_id, is_active=True).first()
 
 
+def groups_of(ids) -> dict[int, str]:
+    """Рубрика 1С каждого товара из списка. Нет рубрики — пустая строка."""
+    rows = Product.objects.filter(pk__in=list(ids)).values_list("pk", "group_name")
+    return dict(rows)
+
+
 def known_ids(ids) -> set[int]:
     """Номера товаров из списка, которые есть в базе."""
     return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))

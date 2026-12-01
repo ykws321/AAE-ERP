@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatMoment } from "../format";
+import { formatDate, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { ChatAlerts, Day, OrderRow, TaskItem } from "../types";
+import type { ChatAlerts, Day, OrderRow, RhythmRow, TaskItem } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
 import { DealCard, ScopeSwitch } from "./Funnel";
@@ -87,6 +87,41 @@ export default function MyDay({ me }: { me: Me }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  // Клиенты по ритму: кто должен заказать и кто под риском. Нажатие открывает карточку.
+  function clients(title: string, rows: RhythmRow[]) {
+    if (rows.length === 0) return null;
+    return (
+      <section className="day-block">
+        <h2>
+          {title}
+          <span className="num">{rows.length}</span>
+        </h2>
+        <ul className="task-list">
+          {rows.map((row) => (
+            <li key={row.client_id}>
+              <span>
+                <b>{row.client}</b>
+                <small className="num">
+                  {[
+                    row.status === "active"
+                      ? t.rhythm.expected(formatDate(row.expected_on))
+                      : t.rhythm.days(row.days, row.threshold_days),
+                    scope === "all" ? row.owner : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              <span className={row.status === "active" ? "badge" : "badge status-refused"}>
+                {t.rhythmStatus[row.status]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
   }
 
   function tasks(title: string, rows: TaskItem[]) {
@@ -171,6 +206,8 @@ export default function MyDay({ me }: { me: Me }) {
             )}
             {tasks(t.day.overdue, day.overdue)}
             {tasks(t.day.today, day.today)}
+            {clients(t.rhythm.atRisk, day.risk)}
+            {clients(t.rhythm.dueToday, day.due)}
             <section className="day-block">
               <h2>
                 {t.day.leads}
