@@ -1010,3 +1010,20 @@ export type Campaign = {
 };
 
 export type CampaignList = { items: Campaign[]; counts: Record<string, number> };
+
+export type AutoMessage = {
+  kind: string;
+  enabled: boolean;
+  text: string;
+  channel_id: number | null;
+  channel: string;
+  ads: boolean;
+  fields: string[];
+  sent: number;
+  skipped: number;
+  last_sent_at: string | null;
+  updated_by: string;
+  updated_at: string;
+};
+
+export type AutoMessageList = { items: AutoMessage[]; days: number; can_work: boolean };

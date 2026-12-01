@@ -85,7 +85,7 @@ MUTATIONS = [
     ("apps/reports/service.py", "    if start > end or", "    if False or"),
     # Кампании (S40): согласие, клиент сам писал, «стоп», часы, неделя, РОП, контроль, результат.
     ("apps/campaigns/service.py", "    if not clients.consenting({row.client_id}):", "    if False:"),
-    ("apps/campaigns/service.py", "sent_at__gte=now - WEEK", "sent_at__gte=now"),
+    ("apps/campaigns/service.py", "    since = now - WEEK\n", "    since = now\n"),
     ("apps/campaigns/service.py", "opens <= local.time() < closes", "opens <= local.time() <= closes"),
     ("apps/campaigns/service.py", 'max(rules["hours_from"], EARLIEST)', 'rules["hours_from"]'),
     ("apps/campaigns/service.py", 'min(rules["hours_to"], LATEST)', 'rules["hours_to"]'),
@@ -131,6 +131,29 @@ MUTATIONS = [
     ("apps/channels/service.py", "    clients.drop_consent(dialog.client_id)", "    pass"),
     ("apps/channels/service.py", 'if row["last"] > since[row["dialog_id"]]', ""),
     ("apps/channels/service.py", "if moment > since[pk]", ""),
+    # Автосообщения (S42): окно события, режим документов, оплата, согласие, ответ, 1 раз.
+    (
+        "apps/orders/service.py",
+        "rows = rows.filter(stage=Stage.RESERVE, stage_at__gte=since)",
+        "rows = rows.filter(stage=Stage.RESERVE)",
+    ),
+    ("apps/orders/service.py", "rows.filter(docs=Order.Docs.WITH, docs_ready_at__gte=since)", "rows.filter(docs_ready_at__gte=since)"),
+    ("apps/orders/service.py", "rows.filter(packed_at__gte=since, shipped_at=None)", "rows.filter(packed_at__gte=since)"),
+    ("apps/orders/service.py", "unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)", "unpaid = rows.filter(paid_at=None)"),
+    (
+        "apps/orders/service.py",
+        ", due_on__gte=today - timedelta(days=OVERDUE_DAYS))",
+        ")",
+    ),
+    ("apps/orders/service.py", 'if before.count() != (0 if fact == "first_shipped" else 2):', "if False:"),
+    ("apps/campaigns/service.py", '    if spec["ads"]:\n        if not clients.consenting', '    if False:\n        if not clients.consenting'),
+    ("apps/campaigns/service.py", "    return AutoSent.objects.filter(client_id=client_id, kind__in=ads,", "    return False and AutoSent.objects.filter(client_id=client_id, kind__in=ads,"),
+    ("apps/campaigns/service.py", "if fact[\"id\"] not in seen:", "if True:"),
+    ("apps/campaigns/service.py", "    if claim is None:\n        return \"taken\"", "    if False:\n        return \"taken\""),
+    ("apps/campaigns/service.py", "if any(name not in _fields_of(kind) for name in PLACEHOLDER.findall(text)):", "if False:"),
+    ("apps/campaigns/service.py", "        if enabled and not row.enabled:\n", "        if enabled:\n"),
+    ("apps/channels/service.py", "    if wait_answer and not openers.is_opener(", "    if not openers.is_opener("),
+    ("apps/channels/service.py", "        if not openers.stopped(dialog):\n            return dialog.pk", "        return dialog.pk"),
 ]
 
 

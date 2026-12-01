@@ -2079,19 +2079,41 @@ def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     return found
 
 
-def send_mailing(dialog_id: int, text: str) -> int:
-    """Сообщение рассылки встаёт в очередь номера. Запрет («стоп», пауза номера) — ApiProblem."""
+def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True) -> int:
+    """Сообщение рассылки или автосообщение встаёт в очередь номера.
+
+    Запрет («стоп», пауза номера) — ApiProblem. wait_answer: клиент ждёт ответа менеджера —
+    сообщение ждёт (реклама). Сервисное сообщение о заказе идёт и в этом случае."""
     dialog = Dialog.objects.select_related("channel").filter(pk=dialog_id).first()
     if dialog is None:
         raise ApiProblem(404, "not_found")
     if dialog.channel.mode != Channel.Mode.SEND:
         raise ApiProblem(409, "mirror_mode")
     # Клиент ждёт ответа: ответ менеджера важнее рекламы. Рассылка ждёт.
-    if not openers.is_opener(dialog, timezone.now()):
+    if wait_answer and not openers.is_opener(dialog, timezone.now()):
         raise ApiProblem(409, "client_waiting")
     with transaction.atomic():
         message = _queue(_outgoing(None, dialog, text, opener=True))
     return message.pk
+
+
+def dialog_channel(dialog_id: int) -> int | None:
+    return Dialog.objects.filter(pk=dialog_id).values_list("channel_id", flat=True).first()
+
+
+def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
+    """Диалог для автосообщения клиенту: номер в режиме «чтение и отправка», клиент писал сам.
+
+    channel_id пусто — номер, где клиент писал последним. «Стоп» — диалога нет."""
+    wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
+    rows = Dialog.objects.filter(client_id=client_id, is_personal=False,
+                                 channel__mode=Channel.Mode.SEND).filter(Exists(wrote))  # fmt: skip
+    if channel_id is not None:
+        rows = rows.filter(channel_id=channel_id)
+    for dialog in rows.order_by("-last_at", "-id"):
+        if not openers.stopped(dialog):
+            return dialog.pk
+    return None
 
 
 def replied_after(pairs) -> set[int]:

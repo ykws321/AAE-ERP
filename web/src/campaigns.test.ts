@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { campaignMetric, segmentText } from "./campaigns";
+import { campaignMetric, fillText, sampleValues, segmentText } from "./campaigns";
 
 const NBSP = "\u00a0";
 const POINTS = `${NBSP}п.${NBSP}п.`;
@@ -28,5 +28,22 @@ describe("segmentText", () => {
     expect(segmentText("debtors", "")).toBe("Должники");
     expect(segmentText("city", "")).toBe("Регион");
     expect(segmentText("vip", "")).toBe("vip");
+  });
+});
+
+describe("fillText", () => {
+  it("puts the order data into the fields and keeps an unknown field", () => {
+    expect(fillText("Заказ № {номер} на {сумма}", { номер: "128", сумма: "5 ₸" })).toBe(
+      "Заказ № 128 на 5 ₸",
+    );
+    expect(fillText("Срок {срок}", { номер: "1" })).toBe("Срок {срок}");
+  });
+});
+
+describe("sampleValues", () => {
+  it("gives tomorrow as the due date, also at the end of a month", () => {
+    const values = sampleValues(new Date(2026, 11, 31, 23, 30));
+    expect(values.срок).toBe("01.01.2027");
+    expect(values.сумма).toBe(`120${NBSP}000${NBSP}₸`);
   });
 });

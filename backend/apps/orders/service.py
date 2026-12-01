@@ -1397,6 +1397,49 @@ def buyers(days: int) -> set[int]:
     return set(rows.values_list("client_id", flat=True))
 
 
+# События заказа для автосообщений раздела «Кампании». Окно: событие не раньше since.
+ORDER_FACTS = ("reserved", "docs_ready", "packed", "due_tomorrow", "overdue", "first_shipped",
+               "third_shipped")  # fmt: skip
+# Знакомство и опрос идут не сразу после отгрузки: клиент сначала получает товар.
+AFTER_SHIPMENT = {"first_shipped": timedelta(days=3), "third_shipped": timedelta(days=2)}
+OVERDUE_DAYS = 3
+
+
+def order_facts(fact: str, since, now=None) -> list[dict]:
+    """Заказы с событием fact после since: номер, клиент, сумма, срок оплаты.
+
+    Отменённый заказ события не даёт. Напоминание об оплате — отгружен и не оплачен."""
+    now = now or timezone.now()
+    today = timezone.localdate(now)
+    rows = Order.objects.exclude(stage=Stage.CANCELLED)
+    unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)
+    if fact == "reserved":
+        rows = rows.filter(stage=Stage.RESERVE, stage_at__gte=since)
+    elif fact == "docs_ready":
+        rows = rows.filter(docs=Order.Docs.WITH, docs_ready_at__gte=since)
+    elif fact == "packed":
+        rows = rows.filter(packed_at__gte=since, shipped_at=None)
+    elif fact == "due_tomorrow":
+        rows = unpaid.filter(due_on=today + timedelta(days=1))
+    elif fact == "overdue":
+        rows = unpaid.filter(due_on__lt=today, due_on__gte=today - timedelta(days=OVERDUE_DAYS))
+    elif fact in AFTER_SHIPMENT:
+        rows = rows.filter(shipped_at__gte=since, shipped_at__lte=now - AFTER_SHIPMENT[fact])
+    else:
+        raise ValueError(fact)
+    found = []
+    for row in rows.order_by("id"):
+        if fact in AFTER_SHIPMENT:
+            before = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+                client_id=row.client_id, shipped_at__lt=row.shipped_at
+            )
+            if before.count() != (0 if fact == "first_shipped" else 2):
+                continue
+        found.append({"id": row.pk, "client_id": row.client_id, "total": row.total,
+                      "due_on": row.due_on})  # fmt: skip
+    return found
+
+
 def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decimal]]:
     """Заказы клиентов, созданные после since и не позже until, кроме отменённых.
 

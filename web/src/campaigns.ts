@@ -1,4 +1,6 @@
 // Раздел «Кампании» (S40): этапы кампании, сегмент и вид метрик.
+import { formatDate, toLocalInput } from "./format";
+import { money } from "./orders";
 import { formatMetric } from "./reports";
 import { t } from "./strings";
 
@@ -41,4 +43,19 @@ export function campaignMetric(kind: string, value: unknown): string {
 export function segmentText(segment: string, city: string): string {
   const label = t.campaigns.segments[segment] ?? segment;
   return segment === "city" && city ? t.campaigns.segmentCity(label, city) : label;
+}
+
+// Текст автосообщения с данными заказа: «{номер}» → «128». Неизвестное поле остаётся как есть.
+export function fillText(text: string, values: Record<string, string>): string {
+  return text.replace(/\{([^{}]*)\}/g, (whole, name: string) => values[name] ?? whole);
+}
+
+// Пример данных заказа для текста автосообщения: номер 128, сумма, срок оплаты — завтра.
+export function sampleValues(today: Date): Record<string, string> {
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  return {
+    номер: "128",
+    сумма: money("120000.00"),
+    срок: formatDate(toLocalInput(tomorrow).slice(0, 10)),
+  };
 }
