@@ -1128,6 +1128,8 @@ p.note {
 }
 .msg {
   display: grid;
+  /* Колонка не шире пузыря: голосовое и длинный файл не выходят за край. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   max-width: min(78%, 560px);
   padding: 8px 12px;
@@ -1197,10 +1199,6 @@ video.msg-media {
 .msg .link {
   justify-self: start;
 }
-.msg audio {
-  width: 280px;
-  max-width: 100%;
-}
 .msg-file {
   display: flex;
   gap: 8px;
@@ -1220,38 +1218,6 @@ video.msg-media {
   width: 18px;
   height: 18px;
 }
-.chat-send {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: flex-end;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line);
-}
-/* Голосовое из системы: запись идёт или готова к отправке. Строка встаёт на место поля ввода. */
-.chat-voice {
-  display: flex;
-  flex: 1;
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 4px 0 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-m);
-}
-.chat-voice audio {
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-}
-.chat-voice .num {
-  flex: 1;
-}
-.chat-voice .icon-button {
-  flex: none;
-}
 .rec-dot {
   flex: none;
   width: 10px;
@@ -1269,46 +1235,6 @@ video.msg-media {
   .rec-dot {
     animation: none;
   }
-}
-.chat-feed .chat-file {
-  display: flex;
-  flex: 1 0 100%;
-  gap: 8px;
-  align-items: center;
-  max-width: none;
-  margin: 0;
-  color: var(--ink);
-}
-.chat-file span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-file svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-}
-.chat-file small {
-  flex: none;
-  color: var(--ink-2);
-}
-.chat-send textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  padding: 10px 14px;
-  font: inherit;
-  color: var(--ink);
-  resize: none;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-m);
-}
-.chat-send textarea:focus-visible {
-  border-color: var(--accent);
-  outline: none;
-  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 /* Подсказка над полем ввода: человек пишет клиенту первым. */
 .chat-feed .chat-opener {
@@ -1597,18 +1523,6 @@ video.msg-media {
   }
   .chat-back {
     display: inline-flex;
-  }
-  /* Телефон: поле ответа занимает всю строку, кнопки стоят под ним. */
-  .chat-send textarea,
-  .chat-send .chat-voice {
-    flex: 1 0 100%;
-    order: -1;
-  }
-  .chat-send .chat-file {
-    order: -2;
-  }
-  .chat-send button[type="submit"] {
-    margin-left: auto;
   }
   .msg {
     max-width: 88%;
@@ -2131,4 +2045,267 @@ video.msg-media {
     grid-row: 1 / span 3;
     grid-column: 2;
   }
+}
+/* Строка сообщения как в WhatsApp (S29): «+», эмодзи, поле-пилюля, микрофон или «Отправить». */
+.composer {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.composer-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.composer-row > .icon-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-pill);
+}
+.composer-pill {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 1px 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+}
+.composer-pill:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.composer-pill textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 140px;
+  padding: 10px 4px;
+  font: inherit;
+  color: var(--ink);
+  resize: none;
+  field-sizing: content;
+  background: none;
+  border: 0;
+  outline: none;
+}
+.composer-smile,
+.composer-clip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 40px;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.composer-smile svg,
+.composer-clip svg {
+  width: 22px;
+  height: 22px;
+}
+.composer-go {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--accent-ink);
+  cursor: pointer;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--r-pill);
+}
+.composer-go:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.composer-go svg {
+  width: 20px;
+  height: 20px;
+}
+.composer-menu,
+.composer-emoji {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: 12px;
+  z-index: 5;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--surface-shadow);
+}
+.composer-menu {
+  display: grid;
+  min-width: 220px;
+}
+.composer-menu button {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.composer-menu button:hover,
+.composer-menu button:focus-visible,
+.composer-emoji button:hover,
+.composer-emoji button:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.composer-menu svg {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.composer-emoji {
+  right: 12px;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  max-width: 360px;
+}
+.composer-emoji button {
+  aspect-ratio: 1;
+  font-size: var(--t-xl);
+  line-height: 1;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.composer-files {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.composer-files li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  color: var(--ink);
+}
+.composer-files span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-files > li > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.composer-files small {
+  flex: none;
+  color: var(--ink-2);
+}
+.composer-files .icon-button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+}
+.composer-row.recording {
+  align-items: center;
+  min-height: 44px;
+}
+.rec-dot.paused {
+  opacity: 0.35;
+  animation: none;
+}
+.rec-wave {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  overflow: hidden;
+}
+.rec-wave i {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 4px;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+.composer-row audio {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+/* Голосовое в ленте: кнопка, волна с ходом прослушивания, время. */
+.voice-player {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 280px;
+  max-width: 100%;
+}
+.voice-play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--accent-ink);
+  cursor: pointer;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--r-pill);
+}
+.voice-play svg {
+  width: 16px;
+  height: 16px;
+}
+/* Узкий пузырь на телефоне: столбики сжимаются до 1 пикселя, время остаётся в пузыре. */
+.voice-wave {
+  display: flex;
+  flex: 1;
+  gap: 1px;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  cursor: pointer;
+}
+.voice-wave:focus-visible {
+  border-radius: var(--r-s);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.voice-wave span {
+  flex: 1 1 0;
+  min-width: 1px;
+  background: var(--ink-2);
+  border-radius: var(--r-pill);
+  opacity: 0.45;
+}
+.voice-wave span.on {
+  background: var(--accent);
+  opacity: 1;
+}
+.voice-player small {
+  flex: none;
+  color: var(--ink-2);
+}
+.voice-player audio {
+  display: none;
 }
