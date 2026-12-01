@@ -81,6 +81,7 @@ MAX_FORWARD_MESSAGES = 20
 MAX_FORWARD_DIALOGS = 5
 MAX_STARRED = 50  # избранных сообщений в ответе ленты
 MEDIA_KINDS = ("image", "video", "voice", "audio", "file")
+MAX_CARD = 120  # имя и компания в карточке контакта
 
 MAX_UPLOAD = 16 * 1024 * 1024
 # Голосовое из системы: запись браузера. Вид записи система узнаёт по первым байтам файла.
@@ -736,6 +737,7 @@ def _store(channel: Channel, event: dict) -> str:
             message = Message.objects.create(
                 reply_to=reply_to,
                 forwarded=bool(event.get("forwarded")),
+                card=event.get("card") or {},
                 dialog=dialog,
                 remote_id=remote_id,
                 direction=Message.Direction.OUT if from_me else Message.Direction.IN,
@@ -1447,6 +1449,42 @@ def send_voice(user, dialog_id: int, *, data: bytes, reply_to: int | None = None
     return message
 
 
+def send_contact(user, dialog_id: int, *, name: str, phone: str, company: str = "",
+                 request=None) -> Message:  # fmt: skip
+    """Карточка контакта: имя и мобильный телефон. Собеседник сохранит контакт в телефоне.
+
+    Шлюз шлёт карточку без «печатает…» и без цитаты. Правила очереди номера те же.
+    """
+    name, company = " ".join(str(name or "").split()), " ".join(str(company or "").split())
+    if not name:
+        raise ApiProblem(422, "contact_name_required")
+    if len(name) > MAX_CARD or len(company) > MAX_CARD:
+        raise ApiProblem(422, "too_long")
+    number = clients.mobile_number(phone)
+    dialog = _open_for_reply(user, dialog_id)
+    card = {"contacts": [{"name": name, "phone": number, "company": company}]}
+    message = _post(user, dialog, "", kind=Message.Kind.CONTACT, card=card)
+    # Имя и телефон в журнал не идут: они лежат в сообщении.
+    record("chat.contact_sent", actor=user, request=request, obj=dialog,
+           data={"message": message.pk})  # fmt: skip
+    return message
+
+
+def plain_text(message: Message) -> str:
+    """Текст сообщения для заметки: текст, расшифровка или контакты строками."""
+    text = (message.text or message.transcript).strip()
+    if text or message.kind != Message.Kind.CONTACT:
+        return text
+    rows = (message.card or {}).get("contacts") or []
+    return "\n".join(" ".join(filter(None, (row.get("name"), row.get("phone")))) for row in rows)
+
+
+def _sendable_card(message: Message) -> bool:
+    """Контакт можно переслать: в сообщении 1 контакт с телефоном."""
+    rows = (message.card or {}).get("contacts") or []
+    return len(rows) == 1 and bool(rows[0].get("phone"))
+
+
 def _own_message(user, message_id: int, states: tuple) -> Message:
     """Сообщение из системы в диалоге, который человек видит, в одном из состояний."""
     message = (
@@ -1705,7 +1743,7 @@ def message_to_note(user, message_id: int, *, request=None) -> Message:
     message = _seen_message(user, message_id)
     if message.dialog.client_id is None:
         raise ApiProblem(409, "no_client")
-    text = (message.text or message.transcript).strip()
+    text = plain_text(message)
     if not text:
         raise ApiProblem(422, "text_required")
     stamp = timezone.localtime(message.sent_at).strftime("%d.%m.%Y %H:%M")
@@ -1715,6 +1753,8 @@ def message_to_note(user, message_id: int, *, request=None) -> Message:
 
 def _forward_one(user, dialog: Dialog, row: Message) -> Message:
     """Копия сообщения в другой диалог. Файл система копирует: у копии своя ссылка на файл."""
+    if row.kind == Message.Kind.CONTACT:
+        return _post(user, dialog, "", kind=row.kind, card=row.card, forwarded=True)
     if not row.media_path:
         return _post(user, dialog, row.text, forwarded=True)
     try:
@@ -1751,9 +1791,10 @@ def forward(user, message_ids: list, dialog_ids: list, *, request=None) -> list[
             raise ApiProblem(409, "personal_dialog")
         if row.deleted:
             raise ApiProblem(409, "message_deleted")
-        empty = not row.text and not row.media_path
+        contact = row.kind == Message.Kind.CONTACT
+        empty = not row.text and not row.media_path and not contact
         lost = row.kind in MEDIA_KINDS and not row.media_path  # файл не забран из шлюза
-        if row.kind == Message.Kind.CALL or empty or lost:
+        if row.kind == Message.Kind.CALL or empty or lost or (contact and not _sendable_card(row)):
             raise ApiProblem(409, "cannot_forward")
         if row.media_path and not (Path(settings.MEDIA_ROOT) / row.media_path).is_file():
             raise ApiProblem(409, "no_file")
@@ -1866,6 +1907,12 @@ def _send_job(payload: dict) -> None:
             remote_id = gateway.send_voice(
                 channel.code, dialog.chat_id, data, recording_ms=typing_ms, quoted=quoted
             )
+        elif message.kind == Message.Kind.CONTACT:
+            first = ((message.card or {}).get("contacts") or [{}])[0]
+            remote_id = gateway.send_contact(
+                channel.code, dialog.chat_id, first.get("name", ""), first.get("phone", ""),
+                first.get("company", ""),
+            )  # fmt: skip
         elif message.media_path:
             remote_id = gateway.send_media(
                 channel.code, dialog.chat_id, kind=message.kind, mime=message.media_mime,

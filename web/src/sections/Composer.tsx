@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import {
+  BookOpen,
   Check,
+  Contact,
   FileText,
   Image as ImageIcon,
   Mic,
@@ -19,10 +21,12 @@ import {
   X,
 } from "lucide-react";
 import { postJson, upload } from "../api";
-import { addFiles, EMOJI, fileGroup, insertAt, PICKS } from "../compose";
+import { addFiles, EMOJI, fileGroup, insertAt, insertBlock, PICKS } from "../compose";
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
+import ContactWindow from "./ContactWindow";
+import PriceWindow from "./PriceWindow";
 
 const API = "/api/v1/chat";
 const FILE_ICONS = { image: ImageIcon, video: Video, audio: Music, doc: FileText };
@@ -43,11 +47,14 @@ export default function Composer(props: {
   onCancelReply: () => void;
   editing: { id: number; line: string } | null;
   onCancelEdit: () => void;
+  // Раздел «Товары» есть у роли: «+» показывает «Каталог и прайс».
+  canPrice: boolean;
 }) {
   const { dialogId, text, setText, act, reply, editing } = props;
   const [files, setFiles] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
+  const [win, setWin] = useState<"" | "contact" | "price">("");
   const field = useRef<HTMLTextAreaElement>(null);
   const pickers = useRef<Record<Pick, HTMLInputElement | null>>({
     doc: null,
@@ -172,6 +179,23 @@ export default function Composer(props: {
     });
   }
 
+  // Строки прайса встают на место курсора отдельным абзацем.
+  function addBlock(block: string) {
+    const box = field.current;
+    const next = insertBlock(
+      text,
+      box?.selectionStart ?? text.length,
+      box?.selectionEnd ?? text.length,
+      block,
+    );
+    setText(next.text);
+    setWin("");
+    window.requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -188,268 +212,313 @@ export default function Composer(props: {
     ...new Array<number>(LIVE_BARS - recorder.levels.length).fill(0),
     ...recorder.levels,
   ];
-  return (
-    <form className="composer" onSubmit={send}>
-      {(reply || editing) && (
-        <div className="composer-quote">
-          {editing ? <Pencil aria-hidden="true" /> : <Reply aria-hidden="true" />}
-          <span>
-            <b>{editing ? t.chat.editing : t.chat.replyTo(reply?.who ?? "")}</b>
-            <small>{editing ? editing.line : reply?.line}</small>
-          </span>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={editing ? t.chat.cancelEdit : t.chat.cancelReply}
-            title={editing ? t.chat.cancelEdit : t.chat.cancelReply}
-            onClick={editing ? props.onCancelEdit : props.onCancelReply}
-          >
-            <X aria-hidden="true" />
-          </button>
-        </div>
-      )}
-      {files.length > 0 && (
-        <ul className="composer-files">
-          {files.map((file) => {
-            const Icon = FILE_ICONS[fileGroup(file)];
-            return (
-              <li key={`${file.name}|${file.size}|${file.lastModified}`}>
-                <Icon aria-hidden="true" />
-                <span>{file.name}</span>
-                <small className="num">{t.chat.size(file.size)}</small>
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-label={t.chat.removeFile}
-                  title={t.chat.removeFile}
-                  onClick={() => setFiles((rows) => rows.filter((row) => row !== file))}
-                >
-                  <X aria-hidden="true" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {(Object.keys(PICKS) as Pick[]).map((pick) => (
-        <input
-          key={pick}
-          ref={(element) => {
-            pickers.current[pick] = element;
-          }}
-          type="file"
-          hidden
-          multiple
-          accept={PICKS[pick]}
-          onChange={(event) => {
-            picked(event.target.files);
-            event.target.value = "";
+  // Окна «Контакт» и «Каталог и прайс» стоят рядом со строкой, а не внутри её формы:
+  // форма в форме отправляет страницу браузером мимо React.
+  const windows = (
+    <>
+      {win === "contact" && (
+        <ContactWindow
+          dialogId={dialogId}
+          onClose={(sent) => {
+            setWin("");
+            if (sent) act(async () => undefined); // лента читает новое сообщение
           }}
         />
-      ))}
-      {menu === "plus" && (
-        <div className="composer-menu" role="menu" aria-label={t.chat.attach}>
-          {(
-            [
-              ["doc", FileText, t.chat.pickDoc],
-              ["media", ImageIcon, t.chat.pickMedia],
-              ["audio", Music, t.chat.pickAudio],
-            ] as const
-          ).map(([pick, Icon, title]) => (
+      )}
+      {win === "price" && <PriceWindow onInsert={addBlock} onClose={() => setWin("")} />}
+    </>
+  );
+  return (
+    <>
+      {windows}
+      <form className="composer" onSubmit={send}>
+        {(reply || editing) && (
+          <div className="composer-quote">
+            {editing ? <Pencil aria-hidden="true" /> : <Reply aria-hidden="true" />}
+            <span>
+              <b>{editing ? t.chat.editing : t.chat.replyTo(reply?.who ?? "")}</b>
+              <small>{editing ? editing.line : reply?.line}</small>
+            </span>
             <button
-              key={pick}
+              className="icon-button"
+              type="button"
+              aria-label={editing ? t.chat.cancelEdit : t.chat.cancelReply}
+              title={editing ? t.chat.cancelEdit : t.chat.cancelReply}
+              onClick={editing ? props.onCancelEdit : props.onCancelReply}
+            >
+              <X aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {files.length > 0 && (
+          <ul className="composer-files">
+            {files.map((file) => {
+              const Icon = FILE_ICONS[fileGroup(file)];
+              return (
+                <li key={`${file.name}|${file.size}|${file.lastModified}`}>
+                  <Icon aria-hidden="true" />
+                  <span>{file.name}</span>
+                  <small className="num">{t.chat.size(file.size)}</small>
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-label={t.chat.removeFile}
+                    title={t.chat.removeFile}
+                    onClick={() => setFiles((rows) => rows.filter((row) => row !== file))}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {(Object.keys(PICKS) as Pick[]).map((pick) => (
+          <input
+            key={pick}
+            ref={(element) => {
+              pickers.current[pick] = element;
+            }}
+            type="file"
+            hidden
+            multiple
+            accept={PICKS[pick]}
+            onChange={(event) => {
+              picked(event.target.files);
+              event.target.value = "";
+            }}
+          />
+        ))}
+        {menu === "plus" && (
+          <div className="composer-menu" role="menu" aria-label={t.chat.attach}>
+            {(
+              [
+                ["doc", FileText, t.chat.pickDoc],
+                ["media", ImageIcon, t.chat.pickMedia],
+                ["audio", Music, t.chat.pickAudio],
+              ] as const
+            ).map(([pick, Icon, title]) => (
+              <button
+                key={pick}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu("");
+                  pickers.current[pick]?.click();
+                }}
+              >
+                <Icon aria-hidden="true" />
+                {title}
+              </button>
+            ))}
+            <button
               type="button"
               role="menuitem"
+              disabled={props.blocked}
               onClick={() => {
                 setMenu("");
-                pickers.current[pick]?.click();
+                setWin("contact");
               }}
             >
-              <Icon aria-hidden="true" />
-              {title}
+              <Contact aria-hidden="true" />
+              {t.chat.pickContact}
             </button>
-          ))}
-        </div>
-      )}
-      {menu === "emoji" && (
-        <div className="composer-emoji" role="menu" aria-label={t.chat.emoji}>
-          {EMOJI.map((piece) => (
-            <button
-              key={piece}
-              type="button"
-              role="menuitem"
-              aria-label={piece}
-              onClick={() => addEmoji(piece)}
-            >
-              {piece}
-            </button>
-          ))}
-        </div>
-      )}
-      {recording ? (
-        <div className="composer-row recording">
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={t.chat.dropRecord}
-            title={t.chat.dropRecord}
-            onClick={recorder.drop}
-          >
-            <Trash aria-hidden="true" />
-          </button>
-          <span className={recorder.paused ? "rec-dot paused" : "rec-dot"} aria-hidden="true" />
-          <span className="num" role="timer" aria-label={t.chat.recordTime}>
-            {clockText(recorder.seconds ?? 0)}
-          </span>
-          <span className="rec-wave" aria-hidden="true">
-            {waves.map((level, index) => (
-              <i key={index} style={{ height: `${Math.max(8, Math.round(level * 100))}%` }} />
-            ))}
-          </span>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={recorder.paused ? t.chat.resumeRecord : t.chat.pauseRecord}
-            title={recorder.paused ? t.chat.resumeRecord : t.chat.pauseRecord}
-            onClick={recorder.paused ? recorder.resume : recorder.pause}
-          >
-            {recorder.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-          </button>
-          <button
-            className="composer-go"
-            type="submit"
-            aria-label={t.chat.sendVoice}
-            title={t.chat.sendVoice}
-            disabled={props.busy || props.blocked}
-          >
-            <Send aria-hidden="true" />
-          </button>
-        </div>
-      ) : voice ? (
-        <div className="composer-row">
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={t.chat.dropRecord}
-            title={t.chat.dropRecord}
-            onClick={dropVoice}
-          >
-            <Trash aria-hidden="true" />
-          </button>
-          <audio
-            controls
-            preload="metadata"
-            src={voice.url}
-            aria-label={t.chat.voiceReady}
-            onLoadedMetadata={(event) => fixDuration(event.currentTarget)}
-          />
-          <button
-            className="composer-go"
-            type="submit"
-            aria-label={t.chat.sendVoice}
-            title={t.chat.sendVoice}
-            disabled={props.busy || props.blocked}
-          >
-            <Send aria-hidden="true" />
-          </button>
-        </div>
-      ) : editing ? (
-        <div className="composer-row">
-          <div className="composer-pill">
-            <textarea
-              ref={field}
-              rows={1}
-              value={text}
-              maxLength={4000}
-              aria-label={t.chat.editing}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={onKey}
-            />
-          </div>
-          <button
-            className="composer-go"
-            type="submit"
-            aria-label={t.chat.saveEdit}
-            title={t.chat.saveEdit}
-            disabled={props.busy || !text.trim()}
-          >
-            <Check aria-hidden="true" />
-          </button>
-        </div>
-      ) : (
-        <div className="composer-row">
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={t.chat.attach}
-            title={t.chat.attach}
-            aria-expanded={menu === "plus"}
-            onClick={() => setMenu(menu === "plus" ? "" : "plus")}
-          >
-            {menu === "plus" ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-          </button>
-          <div className="composer-pill">
-            <button
-              className="composer-smile"
-              type="button"
-              aria-label={t.chat.emoji}
-              title={t.chat.emoji}
-              aria-expanded={menu === "emoji"}
-              onClick={() => setMenu(menu === "emoji" ? "" : "emoji")}
-            >
-              <Smile aria-hidden="true" />
-            </button>
-            <textarea
-              ref={field}
-              rows={1}
-              value={text}
-              maxLength={4000}
-              aria-label={files.length > 0 ? t.chat.caption : t.chat.message}
-              placeholder={files.length > 0 ? t.chat.caption : t.chat.message}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={onKey}
-            />
-            {files.length === 0 && (
+            {props.canPrice && (
               <button
-                className="composer-clip"
                 type="button"
-                aria-label={t.chat.pickDoc}
-                title={t.chat.pickDoc}
-                onClick={() => pickers.current.doc?.click()}
+                role="menuitem"
+                onClick={() => {
+                  setMenu("");
+                  setWin("price");
+                }}
               >
-                <Paperclip aria-hidden="true" />
+                <BookOpen aria-hidden="true" />
+                {t.chat.pickPrice}
               </button>
             )}
           </div>
-          {hasContent || !canRecord() ? (
+        )}
+
+        {menu === "emoji" && (
+          <div className="composer-emoji" role="menu" aria-label={t.chat.emoji}>
+            {EMOJI.map((piece) => (
+              <button
+                key={piece}
+                type="button"
+                role="menuitem"
+                aria-label={piece}
+                onClick={() => addEmoji(piece)}
+              >
+                {piece}
+              </button>
+            ))}
+          </div>
+        )}
+        {recording ? (
+          <div className="composer-row recording">
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.dropRecord}
+              title={t.chat.dropRecord}
+              onClick={recorder.drop}
+            >
+              <Trash aria-hidden="true" />
+            </button>
+            <span className={recorder.paused ? "rec-dot paused" : "rec-dot"} aria-hidden="true" />
+            <span className="num" role="timer" aria-label={t.chat.recordTime}>
+              {clockText(recorder.seconds ?? 0)}
+            </span>
+            <span className="rec-wave" aria-hidden="true">
+              {waves.map((level, index) => (
+                <i key={index} style={{ height: `${Math.max(8, Math.round(level * 100))}%` }} />
+              ))}
+            </span>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={recorder.paused ? t.chat.resumeRecord : t.chat.pauseRecord}
+              title={recorder.paused ? t.chat.resumeRecord : t.chat.pauseRecord}
+              onClick={recorder.paused ? recorder.resume : recorder.pause}
+            >
+              {recorder.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            </button>
             <button
               className="composer-go"
               type="submit"
-              aria-label={t.chat.send}
-              title={t.chat.send}
-              disabled={props.busy || !hasContent || props.blocked}
+              aria-label={t.chat.sendVoice}
+              title={t.chat.sendVoice}
+              disabled={props.busy || props.blocked}
             >
               <Send aria-hidden="true" />
             </button>
-          ) : (
-            /* Микрофон браузер даёт только по HTTPS: по адресу http кнопки нет. */
+          </div>
+        ) : voice ? (
+          <div className="composer-row">
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.dropRecord}
+              title={t.chat.dropRecord}
+              onClick={dropVoice}
+            >
+              <Trash aria-hidden="true" />
+            </button>
+            <audio
+              controls
+              preload="metadata"
+              src={voice.url}
+              aria-label={t.chat.voiceReady}
+              onLoadedMetadata={(event) => fixDuration(event.currentTarget)}
+            />
             <button
               className="composer-go"
-              type="button"
-              aria-label={t.chat.record}
-              title={t.chat.record}
+              type="submit"
+              aria-label={t.chat.sendVoice}
+              title={t.chat.sendVoice}
               disabled={props.busy || props.blocked}
-              onClick={() => {
-                props.onError("");
-                setMenu("");
-                void recorder.start();
-              }}
             >
-              <Mic aria-hidden="true" />
+              <Send aria-hidden="true" />
             </button>
-          )}
-        </div>
-      )}
-    </form>
+          </div>
+        ) : editing ? (
+          <div className="composer-row">
+            <div className="composer-pill">
+              <textarea
+                ref={field}
+                rows={1}
+                value={text}
+                maxLength={4000}
+                aria-label={t.chat.editing}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={onKey}
+              />
+            </div>
+            <button
+              className="composer-go"
+              type="submit"
+              aria-label={t.chat.saveEdit}
+              title={t.chat.saveEdit}
+              disabled={props.busy || !text.trim()}
+            >
+              <Check aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <div className="composer-row">
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.attach}
+              title={t.chat.attach}
+              aria-expanded={menu === "plus"}
+              onClick={() => setMenu(menu === "plus" ? "" : "plus")}
+            >
+              {menu === "plus" ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
+            </button>
+            <div className="composer-pill">
+              <button
+                className="composer-smile"
+                type="button"
+                aria-label={t.chat.emoji}
+                title={t.chat.emoji}
+                aria-expanded={menu === "emoji"}
+                onClick={() => setMenu(menu === "emoji" ? "" : "emoji")}
+              >
+                <Smile aria-hidden="true" />
+              </button>
+              <textarea
+                ref={field}
+                rows={1}
+                value={text}
+                maxLength={4000}
+                aria-label={files.length > 0 ? t.chat.caption : t.chat.message}
+                placeholder={files.length > 0 ? t.chat.caption : t.chat.message}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={onKey}
+              />
+              {files.length === 0 && (
+                <button
+                  className="composer-clip"
+                  type="button"
+                  aria-label={t.chat.pickDoc}
+                  title={t.chat.pickDoc}
+                  onClick={() => pickers.current.doc?.click()}
+                >
+                  <Paperclip aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {hasContent || !canRecord() ? (
+              <button
+                className="composer-go"
+                type="submit"
+                aria-label={t.chat.send}
+                title={t.chat.send}
+                disabled={props.busy || !hasContent || props.blocked}
+              >
+                <Send aria-hidden="true" />
+              </button>
+            ) : (
+              /* Микрофон браузер даёт только по HTTPS: по адресу http кнопки нет. */
+              <button
+                className="composer-go"
+                type="button"
+                aria-label={t.chat.record}
+                title={t.chat.record}
+                disabled={props.busy || props.blocked}
+                onClick={() => {
+                  props.onError("");
+                  setMenu("");
+                  void recorder.start();
+                }}
+              >
+                <Mic aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+      </form>
+    </>
   );
 }

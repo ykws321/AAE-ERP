@@ -47,12 +47,20 @@ export function canDeleteForAll(message: ChatMessage, now: number): boolean {
 export function canForward(message: ChatMessage): boolean {
   if (message.kind === "call" || message.deleted) return false;
   if (MEDIA.has(message.kind)) return Boolean(message.media);
+  // Шлюз шлёт 1 контакт с телефоном: несколько контактов переслать нельзя.
+  if (message.kind === "contact") {
+    return message.contacts.length === 1 && Boolean(message.contacts[0].phone);
+  }
   return Boolean(message.text);
 }
 
-// Текст для копирования и для заметки: текст, подпись или расшифровка голосового.
+// Текст для копирования и для заметки: текст, подпись, расшифровка или контакты строками.
 export function plainText(message: ChatMessage): string {
-  return (message.text || message.transcript || "").trim();
+  const text = (message.text || message.transcript || "").trim();
+  if (text || message.kind !== "contact") return text;
+  return message.contacts
+    .map((card) => [card.name, card.phone].filter(Boolean).join(" "))
+    .join("\n");
 }
 
 // Несколько выбранных сообщений копируются строками по времени, как в WhatsApp.

@@ -2734,3 +2734,85 @@ video.msg-media {
     color: var(--ink);
   }
 }
+/* Карточка контакта в пузыре и окна «Контакт» и «Каталог и прайс» (S29). */
+.msg-contacts {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  margin-right: 24px;
+  list-style: none;
+}
+.msg-contacts li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--line);
+  border-radius: var(--r-s);
+}
+.msg-contacts svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+.msg-contacts span {
+  display: grid;
+  min-width: 0;
+}
+.msg-contacts small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.contact-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.contact-picks small {
+  flex-basis: 100%;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.contact-picks button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.price-tools .search {
+  flex: 1 1 240px;
+}
+/* Тип цены не сжимается: на телефоне он встаёт отдельной строкой. */
+.price-tools select {
+  flex: 0 1 240px;
+  min-width: 160px;
+}
+@media (max-width: 860px) {
+  .price-tools select {
+    flex: 1 1 100%;
+  }
+}
+.price-list {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+}
+.price-list label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.price-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.checks .price-value {
+  flex: none;
+  font-weight: 600;
+  text-align: right;
+}

@@ -269,7 +269,11 @@ export type ChatMessage = {
   pinned: boolean;
   starred: boolean;
   forwarded: boolean;
+  // Сообщение вида «контакт»: карточки контактов.
+  contacts: ContactCard[];
 };
+
+export type ContactCard = { name: string; phone: string; company: string };
 
 // Короткий вид сообщения: цитата ответа, закреплённое и избранное.
 export type ChatQuote = {

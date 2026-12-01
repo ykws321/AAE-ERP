@@ -114,6 +114,7 @@ export const t = {
     delete_too_late: "Удалить у всех можно 2 дня после отправки.",
     action_refused: "Шлюз WhatsApp отклонил действие. Сообщение могло устареть.",
     no_client: "У диалога нет карточки клиента.",
+    contact_name_required: "Введите имя контакта.",
     bad_forward: "Выберите до 20 сообщений и до 5 диалогов.",
     cannot_forward: "Это сообщение нельзя переслать: звонок, пустое или без файла.",
     bad_tempo:
@@ -992,6 +993,7 @@ export const t = {
     audio: "Аудио",
     file: "Файл",
     call: "Звонок",
+    contact: "Контакт",
     other: "Сообщение",
   } as Record<string, string>,
   // Звонок собеседника в ленте: итог звонка.
@@ -1168,6 +1170,27 @@ export const t = {
     forwardFailed: (title: string, reason: string) => `${title}: ${reason}`,
     copied: "Текст скопирован.",
     copyFailed: "Браузер не дал скопировать текст. Выделите текст и скопируйте вручную.",
+    // «+» → Контакт и Каталог/Прайс (S29).
+    pickContact: "Контакт",
+    pickPrice: "Каталог и прайс",
+    contactTitle: "Отправить контакт",
+    contactHint: "Собеседник сохранит контакт в телефоне. Номер — мобильный.",
+    contactName: "Имя",
+    contactPhone: "Мобильный телефон",
+    contactCompany: "Компания (не обязательно)",
+    contactNumbers: "Номера компании",
+    contactSend: "Отправить контакт",
+    contactCard: "Контакт",
+    priceTitle: "Каталог и прайс",
+    priceHint:
+      "Отметьте товары. Строки с ценой встанут в поле сообщения: текст можно поправить до отправки.",
+    priceType: "Тип цены",
+    priceSearch: "Название, код или артикул",
+    priceNone: "нет цены",
+    priceInsert: (count: number) => `Вставить в сообщение: ${count}`,
+    priceEmpty: "Товары не найдены. Товары и цены приходят из 1С.",
+    priceLine: (name: string, price: string, unit: string) =>
+      unit ? `${name} — ${price} за ${unit}` : `${name} — ${price}`,
     noted: "Текст добавлен в заметку клиента.",
     starredMark: "в избранном",
     pinnedMark: "закреплено",

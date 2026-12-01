@@ -106,6 +106,16 @@ def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Clien
     return client, mobile[0]
 
 
+def mobile_number(text: str) -> str:
+    """Мобильный номер из текста человека: «8 701 000 00 01» → «+77010000001». Иначе bad_phone."""
+    raw = str(text or "").strip()
+    digits = "".join(sign for sign in raw if sign.isdigit())
+    found = importer.phone_from_digits(digits, raw.startswith("+"), "")
+    if found is None or found[1] != "mobile":
+        raise ApiProblem(422, "bad_phone")
+    return found[0]
+
+
 # --- Карточка: создание и правка ------------------------------------------------
 
 
