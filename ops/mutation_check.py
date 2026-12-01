@@ -54,6 +54,11 @@ MUTATIONS = [
         "Dialog.objects.filter(channel__in=visible_channels(user), unread__gt=0)",
         "Dialog.objects.filter(unread__gt=0)",
     ),
+    # Журнал действий (S37): группа по модулю, сотрудник, границы периода.
+    ("apps/audit/api.py", 'Q(action__startswith=f"{name}.")', "Q(action__startswith=name)"),
+    ("apps/audit/api.py", "rows = rows.filter(actor_email=filters.actor)", "pass"),
+    ("apps/audit/api.py", "created_at__date__lte=filters.day_to", "created_at__date__lt=filters.day_to"),
+    ("apps/audit/api.py", "created_at__date__gte=filters.day_from", "created_at__date__gt=filters.day_from"),
 ]
 
 

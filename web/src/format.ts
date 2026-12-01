@@ -12,6 +12,13 @@ export function formatDate(day: string | null): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
 
+// Момент ISO → «30.11.2026 18:45» по часам устройства: журнал хранит записи годами.
+export function formatStamp(moment: string | null): string {
+  const date = new Date(moment ?? "");
+  if (!moment || Number.isNaN(date.getTime())) return "";
+  return `${formatMoment(moment).replace(" ", `.${date.getFullYear()} `)}`;
+}
+
 // Момент ISO → «30.11 18:45» по часам устройства. Плохой момент даёт пустую строку.
 export function formatMoment(moment: string | null): string {
   const date = new Date(moment ?? "");

@@ -3982,3 +3982,101 @@ p.order-debt {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Раздел «Журнал действий»: строка записи раскрывает подробности. */
+.audit-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.rows.audit .rows-head,
+.rows.audit .row {
+  grid-template-columns: 150px minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr) 18px;
+}
+.rows.audit .row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+.audit-row.open > .row {
+  background: var(--surface-2);
+}
+.audit-time {
+  color: var(--ink-2);
+}
+.audit-details {
+  display: grid;
+  gap: 10px;
+  padding: 10px 8px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.audit-details dl.props {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.audit-details p.muted {
+  margin: 0;
+}
+.day-field {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.day-field input {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.day-field input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+@media (max-width: 860px) {
+  .rows.audit .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+  }
+  .rows.audit .row > .audit-time {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: var(--t-s);
+  }
+  .rows.audit .row > .audit-actor {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .rows.audit .row > .audit-action,
+  .rows.audit .row > .audit-object {
+    grid-column: 1 / -1;
+  }
+  .rows.audit .row > .audit-object {
+    font-size: var(--t-s);
+    color: var(--ink-2);
+  }
+  .rows.audit .row > svg {
+    display: none;
+  }
+  /* Сотрудник — во всю ширину, 2 даты — в 1 строку. */
+  .audit-tools select {
+    flex-basis: 100%;
+  }
+  .day-field {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 4px;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .day-field input {
+    width: 100%;
+    min-width: 0;
+  }
+}

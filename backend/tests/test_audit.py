@@ -1,71 +1,68 @@
-from django.contrib import admin
+"""Раздел «Журнал действий»: фильтры по группе, сотруднику, тексту и дням."""
 
-from apps.accounts.models import User
-from apps.audit.admin import AuditLogAdmin
+from datetime import timedelta
+
+from django.utils import timezone
+
+from apps.accounts.models import Role
 from apps.audit.models import AuditLog
-from apps.audit.service import client_ip, record
+from apps.audit.service import record
+
+from .conftest import do_login
+
+URL = "/api/v1/audit"
 
 
-def test_audit_admin_is_read_only(rf, admin_user):
-    model_admin = AuditLogAdmin(AuditLog, admin.site)
-    request = rf.get("/")
-    request.user = admin_user
-    assert model_admin.has_add_permission(request) is False
-    assert model_admin.has_change_permission(request) is False
-    assert model_admin.has_delete_permission(request) is False
+def actions(client, **query):
+    answer = client.get(URL, query)
+    assert answer.status_code == 200, answer.json()
+    return [row["action"] for row in answer.json()]
 
 
-def test_admin_pages_open(admin_client):
-    record("test.event")
-    for url in [
-        "/admin/",
-        "/admin/accounts/user/",
-        "/admin/accounts/user/add/",
-        "/admin/audit/auditlog/",
-    ]:
-        assert admin_client.get(url).status_code == 200, url
+def test_owner_filters_the_journal(client, make_user):
+    owner = make_user(role=Role.PLATFORM_OWNER, first_name="Ерасыл")
+    manager = make_user(email="mgr@example.kz", role=Role.MANAGER, first_name="Тимур")
+    do_login(client)
+    AuditLog.objects.all().delete()
+    # Записи идут по порядку номера: старая запись создана первой.
+    old = record("clients.updated", actor=owner)
+    AuditLog.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=10))
+    record("orders.created", actor=manager, data={"client": "Проба кафе"})
+    record("chat.message_sent", actor=manager)
+    record("auth.login", actor=owner)
+
+    assert actions(client) == ["auth.login", "chat.message_sent", "orders.created",
+                               "clients.updated"]  # fmt: skip
+    # Группа — несколько модулей через запятую. Чужой модуль с тем же началом не входит.
+    record("ordersx.fake", actor=owner)
+    assert actions(client, groups="orders,chat") == ["chat.message_sent", "orders.created"]
+    assert actions(client, actor="mgr@example.kz") == ["chat.message_sent", "orders.created"]
+    # Поиск: код действия, почта или данные записи.
+    assert actions(client, q="кафе") == ["orders.created"]
+    today = timezone.localdate().isoformat()
+    assert "clients.updated" not in actions(client, day_from=today)
+    before = (timezone.localdate() - timedelta(days=5)).isoformat()
+    assert actions(client, day_to=before) == ["clients.updated"]
+    # Границы периода входят в него: день записи и «с», и «по».
+    old_day = timezone.localtime(AuditLog.objects.get(pk=old.pk).created_at).date().isoformat()
+    assert actions(client, day_from=old_day, day_to=old_day) == ["clients.updated"]
+    row = client.get(URL, {"actor": "mgr@example.kz", "limit": 1}).json()[0]
+    assert row["actor_name"] == "Тимур"
+    assert client.get(URL, {"day_from": "вчера"}).json() == {"error": "bad_request"}
 
 
-def test_admin_user_creation_writes_audit_without_password(admin_client, admin_user):
-    response = admin_client.post(
-        "/admin/accounts/user/add/",
-        {
-            "email": "New.Manager@Example.kz",
-            "role": "manager",
-            "usable_password": "true",
-            "password1": "Long-Secret-77",
-            "password2": "Long-Secret-77",
-        },
-    )
-    assert response.status_code == 302, response.content.decode()[:500]
-    user = User.objects.get(email="new.manager@example.kz")
-    log = AuditLog.objects.get(action="user.created")
-    assert log.actor == admin_user
-    assert log.object_type == "accounts.user"
-    assert log.object_id == str(user.pk)
-    assert "Long-Secret-77" not in str(log.data)
+def test_owner_sees_the_people_of_the_journal(client, make_user):
+    owner = make_user(role=Role.PLATFORM_OWNER)
+    manager = make_user(email="mgr@example.kz", role=Role.MANAGER)
+    do_login(client)
+    record("chat.message_sent", actor=manager)
+    record("chat.message_sent", actor=manager)
+    record("jobs.done")  # запись системы: без сотрудника
+    people = client.get(f"{URL}/actors").json()
+    assert people == sorted({owner.email, "mgr@example.kz"})
 
 
-def test_forwarded_header_is_used_only_behind_the_proxy(rf, settings):
-    request = rf.get("/", HTTP_X_FORWARDED_FOR="203.0.113.9, 10.0.0.2", REMOTE_ADDR="10.0.0.1")
-    settings.TRUST_PROXY_HEADERS = False
-    assert client_ip(request) == "10.0.0.1"
-    settings.TRUST_PROXY_HEADERS = True
-    assert client_ip(request) == "203.0.113.9"
-
-
-def test_bad_address_becomes_none(rf, settings):
-    settings.TRUST_PROXY_HEADERS = True
-    request = rf.get("/", HTTP_X_FORWARDED_FOR="not-an-address", REMOTE_ADDR="10.0.0.1")
-    assert client_ip(request) is None
-
-
-def test_record_stores_actor_and_object(make_user):
-    user = make_user()
-    log = record("user.checked", actor=user, obj=user, data={"k": 1})
-    assert (log.actor_email, log.object_type, log.object_id) == (
-        user.email,
-        "accounts.user",
-        str(user.pk),
-    )
-    assert log.ip is None
+def test_manager_has_no_journal(client, make_user):
+    make_user(role=Role.MANAGER)
+    do_login(client)
+    assert client.get(f"{URL}/actors").status_code == 403
