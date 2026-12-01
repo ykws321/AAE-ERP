@@ -63,6 +63,10 @@ class ChannelOut(Schema):
     paused: bool
     pause_reason: str
     reply_share: int | None
+    # История чатов: None — ещё не шла; 0–100 — ход загрузки; history_done_at — конец.
+    history_progress: int | None
+    history_count: int
+    history_done_at: datetime | None
 
 
 class AlertOut(Schema):
@@ -261,6 +265,9 @@ def _channel(channel: Channel) -> dict:
         "paused": channel.paused_at is not None,
         "pause_reason": channel.pause_reason,
         "reply_share": openers.share_percent(channel, timezone.now()),
+        "history_progress": channel.history_progress,
+        "history_count": channel.history_count,
+        "history_done_at": channel.history_done_at,
     }
 
 

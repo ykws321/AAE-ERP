@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Pause, Pencil, Play, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
-import { clockOptions, formatMoment, formatPhone } from "../format";
+import { clockOptions, formatCount, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
@@ -377,6 +377,27 @@ function PauseWindow(props: { channel: ChatChannel; onClose: (saved: boolean) =>
   );
 }
 
+// Ход загрузки истории чатов номера: полоса до конца загрузки, потом итог.
+function History({ channel }: { channel: ChatChannel }) {
+  if (channel.history_progress === null) return null;
+  const count = formatCount(channel.history_count);
+  if (channel.history_done_at)
+    return (
+      <p className="muted num">
+        {t.chat.historyDone(count, formatMoment(channel.history_done_at))}
+      </p>
+    );
+  return (
+    <div className="history-bar">
+      <p className="muted num">{t.chat.historyLoading(channel.history_progress, count)}</p>
+      <progress max={100} value={channel.history_progress} aria-label={t.chat.historyLabel} />
+    </div>
+  );
+}
+
+// Пока идёт загрузка истории, список номеров читается заново раз в 5 секунд.
+const HISTORY_POLL_MS = 5000;
+
 export default function Numbers(props: {
   me: Me;
   data: ChatChannels | null;
@@ -390,6 +411,15 @@ export default function Numbers(props: {
   const canResume = props.me.actions.includes("chat.resume");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const loading = Boolean(
+    data?.items.some((row) => row.history_progress !== null && !row.history_done_at),
+  );
+
+  useEffect(() => {
+    if (!loading) return;
+    const timer = window.setInterval(onChange, HISTORY_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [loading, onChange]);
 
   async function act(run: () => Promise<unknown>) {
     setBusy(true);
@@ -476,6 +506,7 @@ export default function Numbers(props: {
               {channel.reply_share !== null && (
                 <p className="muted num">{t.chat.replyShare(channel.reply_share)}</p>
               )}
+              <History channel={channel} />
               {canManage && (
                 <div className="actions">
                   {channel.state !== "working" && (

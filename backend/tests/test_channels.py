@@ -504,6 +504,112 @@ def test_phone_reply_and_delivery_statuses(client, staff, gw):
     assert dialog.last_text == "Здравствуйте" and dialog.unread == 1
 
 
+# --- История чатов при входе номера (D-061) -------------------------------------------
+
+
+def history(code, rows, *, progress=40, latest=False):
+    """Часть истории чатов от шлюза: несколько сообщений, ход загрузки и признак конца."""
+    data = []
+    for remote_id, jid, text, stamp, from_me, extra in rows:
+        data.append({"key": {"remoteJid": jid, "fromMe": from_me, "id": remote_id},
+                     "pushName": "" if from_me else "Айгуль", "messageTimestamp": stamp,
+                     "message": extra or {"conversation": text}})  # fmt: skip
+    return {"event": "messages.set", "instance": code, "data": data, "progress": progress,
+            "isLatest": latest}  # fmt: skip
+
+
+def test_parse_reads_a_part_of_the_history():
+    body = history("wa1", [("H-1", JID, "Добрый день", 1764000000, False, None),
+                           ("H-2", "120363000000000000@g.us", "в группе", 1764000001, False, None)],
+                   progress=130, latest=True)  # fmt: skip
+    code, events = gateway.parse(body)
+    assert code == "wa1" and [row["type"] for row in events] == ["message", "history"]
+    assert events[0]["history"] is True and events[0]["text"] == "Добрый день"
+    assert events[1] == {"type": "history", "progress": 100, "latest": True}
+    # Конец загрузки — только настоящий признак isLatest, а не текст «false».
+    assert gateway.parse({**body, "isLatest": "false"})[1][-1]["latest"] is False
+    # Живое сообщение историей не считается.
+    _, live = gateway.parse(upsert("wa1", "L-1"))
+    assert "history" not in live[0]
+    assert gateway.HOOK_EVENTS[-1] == "MESSAGES_SET" and gateway.SETTINGS["syncFullHistory"]
+
+
+def test_history_fills_dialogs_without_leads_and_without_the_agent(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    known = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    Contact.objects.create(client=known, phone="+77011112233", kind="mobile", is_primary=True)
+    stranger = "77015556677@s.whatsapp.net"
+    woke = []
+    service.message_received.connect(lambda sender, message, **kw: woke.append(message.pk),
+                                      dispatch_uid="test.history", weak=False)  # fmt: skip
+    loaded = []
+    service.history_loaded.connect(lambda sender, channel, **kw: loaded.append(channel.pk),
+                                   dispatch_uid="test.history_loaded", weak=False)  # fmt: skip
+    try:
+        photo = {"imageMessage": {"mimetype": "image/jpeg", "caption": "Прайс", "fileLength": 10}}
+        first = history(channel.code, [
+            ("H-1", JID, "Добрый день, нужна мука", 1764000000, False, None),
+            ("H-2", JID, "Здравствуйте! Мука есть", 1764000060, True, None),
+            ("H-3", stranger, "Стоп", 1764000100, False, None),
+            ("H-4", stranger, "", 1764000200, True, photo),
+            ("H-6", "77017778899@s.whatsapp.net", "Добрый день! Новый прайс", 1764000250, True,
+             None),
+        ], progress=40)  # fmt: skip
+        answer = hook(client, first).json()
+        assert answer == {"done": ["stored"] * 5 + ["history"]}
+        # Повтор части не копирует сообщения: ход и число не растут назад и не удваиваются.
+        again = hook(client, {**first, "progress": 20}).json()
+        assert again["done"][:5] == ["duplicate"] * 5
+    finally:
+        service.message_received.disconnect(dispatch_uid="test.history")
+        service.history_loaded.disconnect(dispatch_uid="test.history_loaded")
+    channel.refresh_from_db()
+    assert (channel.history_progress, channel.history_count, channel.history_done_at) == (
+        40,
+        5,
+        None,
+    )
+    mine = Dialog.objects.get(chat_id=JID)
+    # Известный клиент получает диалог. Незнакомец из истории не становится лидом.
+    assert mine.client == known and Dialog.objects.get(chat_id=stranger).client is None
+    assert Client.objects.count() == 1 and not Deal.objects.exists() and not Task.objects.exists()
+    assert (mine.unread, mine.last_text) == (0, "Здравствуйте! Мука есть")
+    incoming = Message.objects.get(remote_id="H-1")
+    assert (incoming.status, incoming.history, incoming.opener) == ("read", True, False)
+    reply = Message.objects.get(remote_id="H-2")
+    assert (reply.status, reply.origin, reply.opener) == ("sent", "phone", False)
+    # Компания написала первой в истории: дневной лимит сегодня это не трогает.
+    assert Message.objects.get(remote_id="H-6").opener is False
+    # Файл истории система не забирает. Слово «стоп» из истории — запрет писать первым.
+    picture = Message.objects.get(remote_id="H-4")
+    assert (picture.kind, picture.text, picture.media_path) == ("image", "Прайс", "")
+    assert gw.downloads == [] and Stop.objects.count() == 1
+    assert woke == [] and loaded == [] and not Job.objects.exists()
+
+    # Последняя часть: загрузка закончена, событие для агента, запись в журнал.
+    service.history_loaded.connect(lambda sender, channel, **kw: loaded.append(channel.pk),
+                                   dispatch_uid="test.history_loaded", weak=False)  # fmt: skip
+    try:
+        hook(client, history(channel.code, [("H-5", JID, "Спасибо", 1764000300, False, None)],
+                             progress=90, latest=True))  # fmt: skip
+        hook(client, history(channel.code, [], progress=100, latest=True))
+    finally:
+        service.history_loaded.disconnect(dispatch_uid="test.history_loaded")
+    channel.refresh_from_db()
+    assert (channel.history_progress, channel.history_count) == (100, 6)
+    assert Dialog.objects.get(chat_id=JID).unread == 0  # «Спасибо» из истории не непрочитанное
+    assert channel.history_done_at is not None and loaded == [channel.pk]
+    log = AuditLog.objects.get(action="chat.history_loaded")
+    assert log.data == {"messages": 6} and log.actor is None
+    # Живое сообщение после истории: обычный путь, лид и задача.
+    hook(client, upsert(channel.code, "LIVE-1", stranger, name="Ерлан", stamp=1764500000))
+    assert Dialog.objects.get(chat_id=stranger).unread == 1
+    login(client, staff["head"])
+    row = next(item for item in client.get(f"{CHAT}/channels").json()["items"]
+               if item["id"] == channel.pk)  # fmt: skip
+    assert (row["history_progress"], row["history_count"]) == (100, 6)
+
+
 @pytest.mark.parametrize(
     ("jid", "message"),
     [
@@ -1700,10 +1806,13 @@ def test_gateway_requests(monkeypatch, settings):
     monkeypatch.setattr(gateway.urllib.request, "urlopen", http)
 
     assert gateway.start("wa1") == "qr"  # номер уже есть в шлюзе: ответ 403 не ошибка
-    create, hook_set, begin, _state = http.requests
+    create, again, hook_set, begin, _state = http.requests
     assert begin[:2] == ("GET", "/instance/connect/wa1")
     assert create[:2] == ("POST", "/instance/create")
     assert create[2]["instanceName"] == "wa1" and create[2]["groupsIgnore"] is True
+    # Вся история чатов: WhatsApp отдаёт её при входе. Старый номер получает настройку заново.
+    assert create[2]["syncFullHistory"] is True
+    assert again[:3] == ("POST", "/settings/set/wa1", gateway.SETTINGS)
     assert create[3]["Apikey"] == "api-key-for-tests"
     assert hook_set[:2] == ("POST", "/webhook/set/wa1")
     config = hook_set[2]["webhook"]
@@ -1713,7 +1822,7 @@ def test_gateway_requests(monkeypatch, settings):
     # Вебхук система задаёт и отдельно, по расписанию: запрос короткий, шлюз она долго не ждёт.
     gateway.set_hook("wa2")
     assert http.requests[-1][:3] == ("POST", "/webhook/set/wa2", gateway.hook_config())
-    assert http.timeout == gateway.READ_TIMEOUT and len(http.requests) == 5
+    assert http.timeout == gateway.READ_TIMEOUT and len(http.requests) == 6
     with pytest.raises(gateway.GatewayError):
         gateway.set_hook("wa3")
 

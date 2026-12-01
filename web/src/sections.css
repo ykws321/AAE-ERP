@@ -1960,3 +1960,13 @@ video.msg-media {
   align-items: center;
   font-size: var(--t-s);
 }
+/* Ход загрузки истории чатов на карточке номера. */
+.history-bar {
+  display: grid;
+  gap: 6px;
+}
+.history-bar progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}

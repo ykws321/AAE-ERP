@@ -31,6 +31,8 @@ from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 User = get_user_model()
 # Новое сообщение собеседника в системе. Агент общения слушает его через свой service.py.
 message_received = Signal()
+# История чатов номера загружена. Агент общения изучает её (вкладка «Агенты и скиллы»).
+history_loaded = Signal()
 # Человек ответил клиенту: агент молчит в этом диалоге столько часов.
 HUMAN_QUIET = timedelta(hours=12)
 PAGE = 50
@@ -487,12 +489,17 @@ def _store_file(channel: Channel, data: bytes, mime: str, name: str) -> dict:
     }
 
 
-def _link_client(dialog: Dialog, channel: Channel, name: str):
-    """Связывает диалог с клиентом. Нового собеседника система делает лидом."""
+def _link_client(dialog: Dialog, channel: Channel, name: str, *, create: bool = True):
+    """Связывает диалог с клиентом. Нового собеседника система делает лидом.
+
+    create=False: история чатов. Диалог получает только уже известного клиента (D-061).
+    """
     if not dialog.phone:
         return
     try:
         client = clients.find_by_phone(dialog.phone)
+        if client is None and not create:
+            return
         if client is None:
             card = {
                 "name": name or dialog.phone,
@@ -572,9 +579,35 @@ def handle(body: dict) -> list[str]:
             done.append("ack")
         elif event["type"] == "call":
             done.append(_store_call(channel, event))
+        elif event["type"] == "history":
+            stored = sum(
+                1
+                for one, row in zip(done, events[: len(done)], strict=True)
+                if one == "stored" and row.get("history")
+            )
+            _history_step(channel, event, stored)
+            done.append("history")
         else:
             done.append(_store(channel, event))
     return done
+
+
+def _history_step(channel: Channel, event: dict, stored: int) -> None:
+    """Ход загрузки истории чатов номера. Части приходят не по порядку: ход не идёт назад."""
+    now = timezone.now()
+    with transaction.atomic():
+        row = Channel.objects.select_for_update().get(pk=channel.pk)
+        row.history_progress = max(row.history_progress or 0, event["progress"])
+        row.history_count += stored
+        finished = row.history_done_at is None and (event["latest"] or row.history_progress >= 100)
+        if finished:
+            row.history_done_at, row.history_progress = now, 100
+        row.save(update_fields=["history_progress", "history_count", "history_done_at"])
+    channel.history_progress, channel.history_count = row.history_progress, row.history_count
+    channel.history_done_at = row.history_done_at
+    if finished:
+        record("chat.history_loaded", obj=channel, data={"messages": row.history_count})
+        history_loaded.send(sender=Channel, channel=channel)
 
 
 def _store_call(channel: Channel, event: dict) -> str:
@@ -631,9 +664,11 @@ def _store(channel: Channel, event: dict) -> str:
     if known is not None and known.messages.filter(remote_id=remote_id).exists():
         return "duplicate"
     name = " ".join(event["name"].split())[:120]
+    history = bool(event.get("history"))
     media = {}
     # Файл система забирает до блокировки диалога: шлюз отвечает долго.
-    if event["media"]:
+    # Файлы истории система не забирает: их тысячи, агенту для обучения нужен текст.
+    if event["media"] and not history:
         media = _save_media(channel, event["media"], voice=event["kind"] == "voice")
     sent_at, text = _moment(event["sent_at"]), event["text"][:MAX_TEXT]
     with transaction.atomic():
@@ -645,11 +680,15 @@ def _store(channel: Channel, event: dict) -> str:
             verdict = "duplicate"
         else:
             if dialog.client_id is None:
-                _link_client(dialog, channel, name)
+                _link_client(dialog, channel, name, create=not history)
             if name and not dialog.title:
                 dialog.title = name
             # Сотрудник написал первым с телефона: сообщение входит в дневной лимит номера.
-            opener = from_me and openers.is_opener(dialog, sent_at)
+            # Части истории идут не по порядку: «первым» в истории система не определяет.
+            opener = from_me and not history and openers.is_opener(dialog, sent_at)
+            # Сообщение истории сотрудник уже видел в телефоне: отметку «прочитано» система
+            # не шлёт.
+            seen = Message.Status.READ if history else Message.Status.RECEIVED
             message = Message.objects.create(
                 dialog=dialog,
                 remote_id=remote_id,
@@ -657,23 +696,28 @@ def _store(channel: Channel, event: dict) -> str:
                 origin=Message.Origin.PHONE if from_me else Message.Origin.CLIENT,
                 kind=event["kind"],
                 text=text,
-                status=Message.Status.SENT if from_me else Message.Status.RECEIVED,
+                status=Message.Status.SENT if from_me else seen,
                 sent_at=sent_at,
                 opener=opener,
                 due_at=sent_at if opener else None,
+                history=history,
                 **media,
             )
             if dialog.last_at is None or sent_at >= dialog.last_at:
                 dialog.last_at, dialog.last_text = sent_at, text[:160]
                 dialog.last_kind = event["kind"]
-            # Ответ с телефона значит: сотрудник прочитал диалог.
-            dialog.unread = 0 if from_me else dialog.unread + 1
+            # Ответ с телефона значит: сотрудник прочитал диалог. История не входит в непрочитанные.
+            if not history:
+                dialog.unread = 0 if from_me else dialog.unread + 1
             dialog.save()
     if verdict:
         _drop_file(media.get("media_path", ""))
         return verdict
+    # Слово «стоп» из истории тоже запрет: клиент просил не писать ему первым.
     if not from_me and openers.is_stop(text):
         _stop(dialog)
+    if history:
+        return "stored"  # агент не отвечает на историю, расшифровки нет: файл не забран
     _ask_transcript(message)
     if not from_me:
         message_received.send(sender=Message, message=message)
