@@ -16,13 +16,10 @@
 """
 
 import hashlib
-import re
-import uuid
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
@@ -35,6 +32,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from config import files
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -658,31 +656,12 @@ def _closed(order: Order, user, request):
     deals.first_order_closed(order.client_id)
 
 
-def _store(data: bytes, name: str) -> str:
-    extension = Path(name).suffix.lower()
-    if not re.fullmatch(r"\.[a-z0-9]{1,8}", extension):
-        extension = ".bin"
-    now = timezone.now()
-    relative = Path("orders") / f"{now:%Y}" / f"{now:%m}" / f"{uuid.uuid4().hex}{extension}"
-    target = Path(settings.MEDIA_ROOT) / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return relative.as_posix()
-
-
 def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, request=None) -> File:
     """Документ 1С в заказе: счёт, накладная. Первый документ переводит заказ к документам."""
     if kind not in DOC_KINDS:
         raise ApiProblem(422, "bad_file_kind")
-    name = Path(str(name or "")).name[:255]
-    mime = channels.UPLOADS.get(Path(name).suffix.lower())
-    if mime is None:
-        raise ApiProblem(422, "attachment_type")
-    if not data:
-        raise ApiProblem(422, "file_required")
-    if len(data) > channels.MAX_UPLOAD:
-        raise ApiProblem(422, "file_too_big")
-    path = _store(data, name)
+    name, mime = channels.check_upload(name, data)
+    path = files.save("orders", name, data)
     try:
         with transaction.atomic():
             order = get_order(user, order_id, lock=True)
@@ -696,7 +675,7 @@ def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, requ
                 order.docs_ready_at = timezone.now()
                 order.save()
     except Exception:
-        (Path(settings.MEDIA_ROOT) / path).unlink(missing_ok=True)
+        files.remove(path)
         raise
     # Имя файла в журнал не идёт: в нём бывает имя клиента.
     record("orders.document_added", actor=user, request=request, obj=order,
@@ -718,7 +697,8 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
         if file_id is None:
             data = render.order_pdf(_paper(order))
             name = f"Заказ {order.pk}.pdf"
-            item = File(order=order, kind=File.Kind.ORDER, name=name, path=_store(data, name),
+            path = files.save("orders", name, data)
+            item = File(order=order, kind=File.Kind.ORDER, name=name, path=path,
                         size=len(data), mime=render.MIME, digest=hashlib.sha256(data).hexdigest(),
                         added_by=user)  # fmt: skip
         else:
@@ -732,7 +712,7 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
                                          caption=caption, request=request)  # fmt: skip
         except Exception:
             if item.pk is None:
-                (Path(settings.MEDIA_ROOT) / item.path).unlink(missing_ok=True)
+                files.remove(item.path)
             raise
         item.message_id, item.sent_by, item.sent_at = message.pk, user, timezone.now()
         item.save()
@@ -868,7 +848,7 @@ def copy(user, order_id: int) -> tuple[bytes, str]:
 
 
 def _read(item: File) -> bytes:
-    path = Path(settings.MEDIA_ROOT) / item.path
+    path = files.path_of(item.path)
     if not path.is_file():
         raise ApiProblem(404, "no_file")
     return path.read_bytes()
@@ -879,7 +859,7 @@ def file_of(user, order_id: int, file_id: int) -> tuple[Path, str, str]:
     item = order.files.filter(pk=file_id).first()
     if item is None:
         raise ApiProblem(404, "not_found")
-    path = Path(settings.MEDIA_ROOT) / item.path
+    path = files.path_of(item.path)
     if not path.is_file():
         raise ApiProblem(404, "no_file")
     return path, item.name, item.mime

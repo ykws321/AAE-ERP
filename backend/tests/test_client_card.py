@@ -128,6 +128,7 @@ def test_card_needs_a_name_and_the_right_role(client, make_user):
     actions = client.get("/api/v1/me").json()["actions"]
     assert actions == [
         "chat.work",
+        "claims.create",
         "clients.edit",
         "clients.pairs",
         "deals.work",

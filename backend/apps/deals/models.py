@@ -48,10 +48,11 @@ class Deal(models.Model):
         verbose_name_plural = "сделки"
         indexes = [models.Index(fields=["funnel", "result", "stage"])]
         constraints = [
-            # У клиента 1 открытая сделка в 1 воронке.
+            # У клиента 1 открытая сделка в 1 воронке. Претензий может быть несколько:
+            # каждая претензия — своя сделка воронки «Рекламация» (S45).
             models.UniqueConstraint(
                 fields=["client", "funnel"],
-                condition=Q(result="open"),
+                condition=Q(result="open") & ~Q(funnel="complaint"),
                 name="deals_one_open_per_funnel",
             )
         ]

@@ -301,7 +301,10 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     assert service.stage_minutes("new_client", "terms") is None  # этап без срока
     meta = client.get(f"{DEALS}/meta").json()
     stage = meta["funnels"][0]["stages"][0]
-    assert (stage["code"], stage["minutes"]) == ("new", 30) and meta["system_funnels"] == ["return"]
+    assert (stage["code"], stage["minutes"]) == ("new", 30) and meta["system_funnels"] == [
+        "return",
+        "complaint",
+    ]  # сделки «Возврат клиента» ведёт ритм, «Рекламация» — раздел «Претензии»
     # Новый лид получает срок из настройки.
     lead = post_json(client, DEALS, {"name": "Лид", "phone": "87010000002"}).json()
     task = Task.objects.get(deal_id=lead["id"])

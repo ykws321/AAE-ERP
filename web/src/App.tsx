@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import {
   Bot,
   FlaskConical,
+  MessageSquareWarning,
   ChartColumn,
   ClipboardList,
   Ellipsis,
@@ -31,6 +32,7 @@ import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
 import Reports from "./sections/Reports";
 import Campaigns from "./sections/Campaigns";
+import Claims from "./sections/Claims";
 import Samples from "./sections/Samples";
 import Stock from "./sections/Stock";
 import CatalogQueue from "./sections/CatalogQueue";
@@ -67,6 +69,7 @@ const ICONS: Record<string, LucideIcon> = {
   access: KeyRound,
   agent: Bot,
   samples: FlaskConical,
+  claims: MessageSquareWarning,
 };
 
 type State =
@@ -439,6 +442,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             {section === "reports" && <Reports />}
             {section === "campaigns" && <Campaigns />}
             {section === "samples" && <Samples me={me} />}
+            {section === "claims" && <Claims me={me} />}
             {section && !BUILT.includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>
@@ -521,4 +525,5 @@ const BUILT = [
   "reports",
   "campaigns",
   "samples",
+  "claims",
 ];

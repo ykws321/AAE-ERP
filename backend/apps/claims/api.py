@@ -1,0 +1,152 @@
+"""Раздел «Претензии» (S45): воронка 5 «Рекламация» с данными претензии."""
+
+from datetime import datetime
+
+from django.http import FileResponse
+from ninja import File, Query, Router, Schema
+from ninja.files import UploadedFile
+
+from apps.accounts.permissions import require_section
+
+from . import service
+
+router = Router(tags=["claims"])
+
+
+class Ref(Schema):
+    id: int
+    name: str
+
+
+class PhotoOut(Schema):
+    id: int
+    name: str
+
+
+class ClaimOut(Schema):
+    id: int
+    status: str
+    client: Ref
+    deal_id: int
+    owner: str
+    order_id: int | None
+    product: Ref | None
+    batch: str
+    problem: str
+    photos: list[PhotoOut]
+    check_note: str
+    checked_at: datetime | None
+    decision: str
+    source: str
+    decision_note: str
+    decided_at: datetime | None
+    execution_note: str
+    executed_at: datetime | None
+    created_at: datetime
+    due_at: datetime
+    late: bool
+
+
+class ClaimPage(Schema):
+    items: list[ClaimOut]
+    counts: dict[str, int]
+    total: int
+
+
+class ClaimIn(Schema):
+    client_id: int
+    order_id: int | None = None
+    product_id: int | None = None
+    batch: str = ""
+    problem: str = ""
+
+
+class ClaimEdit(Schema):
+    order_id: int | None = None
+    product_id: int | None = None
+    batch: str | None = None
+    problem: str | None = None
+
+
+class NoteIn(Schema):
+    note: str = ""
+
+
+class DecisionIn(Schema):
+    decision: str
+    source: str
+    note: str = ""
+
+
+def one(item) -> dict:
+    return service.out(item)
+
+
+@router.get("", response=ClaimPage)
+@require_section("claims")
+def listing(request, view: str = "accepted", client_id: int | None = None,
+            offset: int = Query(0, ge=0)):  # fmt: skip
+    """Виды: accepted, check, decision, execution — этапы; closed — закрытые."""
+    data = service.listing(request.user, view=view, client_id=client_id, offset=offset)
+    return {**data, "items": [one(item) for item in data["items"]]}
+
+
+@router.post("", response=ClaimOut)
+@require_section("claims")
+def create(request, body: ClaimIn):
+    return one(service.create(request.user, body.dict(), request=request))
+
+
+@router.get("/{claim_id}", response=ClaimOut)
+@require_section("claims")
+def detail(request, claim_id: int):
+    return one(service.get_claim(request.user, claim_id))
+
+
+@router.post("/{claim_id}", response=ClaimOut)
+@require_section("claims")
+def edit(request, claim_id: int, body: ClaimEdit):
+    """Правка на этапе «Принята»: в запросе только поля, которые меняются."""
+    data = body.dict(exclude_unset=True)
+    return one(service.edit(request.user, claim_id, data, request=request))
+
+
+@router.post("/{claim_id}/photos", response=ClaimOut)
+@require_section("claims")
+def add_photo(request, claim_id: int, file: File[UploadedFile]):
+    item = service.add_photo(request.user, claim_id, name=file.name or "", data=file.read(),
+                             request=request)  # fmt: skip
+    return one(item)
+
+
+@router.get("/{claim_id}/photos/{photo_id}")
+@require_section("claims")
+def photo(request, claim_id: int, photo_id: int):
+    path, name, mime = service.photo_of(request.user, claim_id, photo_id)
+    return FileResponse(path.open("rb"), filename=name, content_type=mime)
+
+
+@router.post("/{claim_id}/to-check", response=ClaimOut)
+@require_section("claims")
+def to_check(request, claim_id: int):
+    return one(service.to_check(request.user, claim_id, request=request))
+
+
+@router.post("/{claim_id}/checked", response=ClaimOut)
+@require_section("claims")
+def checked(request, claim_id: int, body: NoteIn):
+    return one(service.checked(request.user, claim_id, body.note, request=request))
+
+
+@router.post("/{claim_id}/decide", response=ClaimOut)
+@require_section("claims")
+def decide(request, claim_id: int, body: DecisionIn):
+    item = service.decide(request.user, claim_id, body.decision, body.source, body.note,
+                          request=request)  # fmt: skip
+    return one(item)
+
+
+@router.post("/{claim_id}/executed", response=ClaimOut)
+@require_section("claims")
+def executed(request, claim_id: int, body: NoteIn):
+    return one(service.executed(request.user, claim_id, body.note, request=request))

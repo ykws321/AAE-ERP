@@ -6,7 +6,7 @@ import type { AuditRow } from "./types";
 export const AUDIT_GROUPS: Record<string, string> = {
   all: "",
   access: "auth,account,access,user,console",
-  sales: "clients,deals,campaigns,samples",
+  sales: "clients,deals,campaigns,samples,claims",
   orders: "orders",
   chat: "chat",
   agent: "agent",

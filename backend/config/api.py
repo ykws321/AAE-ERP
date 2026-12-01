@@ -94,6 +94,7 @@ from apps.campaigns.api import router as campaigns_router  # noqa: E402
 from apps.catalog.api import router as catalog_router  # noqa: E402
 from apps.channels.api import console as voice_router  # noqa: E402
 from apps.channels.api import router as chat_router  # noqa: E402
+from apps.claims.api import router as claims_router  # noqa: E402
 from apps.clients.api import router as clients_router  # noqa: E402
 from apps.deals.api import router as deals_router  # noqa: E402
 from apps.jobs.api import router as jobs_router  # noqa: E402
@@ -111,6 +112,7 @@ api.add_router("/users", users_router)
 api.add_router("/audit", audit_router)
 api.add_router("/stock", stock_router)
 api.add_router("/samples", samples_router)
+api.add_router("/claims", claims_router)
 api.add_router("/reports", reports_router)
 api.add_router("/campaigns", campaigns_router)
 api.add_router("/clients", clients_router)
