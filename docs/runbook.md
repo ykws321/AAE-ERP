@@ -4,7 +4,7 @@
 
 ## Часть 1. Разработка на своём компьютере (Windows)
 
-Нужны 4 программы: Git, uv, Node.js 22 или новее, PostgreSQL 17.
+Нужны 4 программы: Git, uv, Node.js, PostgreSQL 17. Версия Node.js стоит в строке `FROM node:` файла `ops/Dockerfile.web`. Узнать её: `sh ops/node_version.sh`.
 
 1. Поставьте программы. Пример для Scoop:
    ```
