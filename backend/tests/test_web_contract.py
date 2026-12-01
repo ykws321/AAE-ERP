@@ -99,6 +99,7 @@ def test_channel_codes_have_labels():
     assert keys_of("chatRules") == set(Channel.LeadRule.values)
     assert keys_of("chatKinds") == set(Channel.Kind.values)
     assert keys_of("chatStatus") == set(Message.Status.values)
+    assert keys_of("chatPauses") == set(Channel.Pause.values)
     assert keys_of("chatOrigins") == set(Message.Origin.values)
 
 

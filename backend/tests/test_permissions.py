@@ -26,6 +26,7 @@ CHAT_ACTIONS = (
     ("/refresh", "chat.numbers"),
     ("/qr", "chat.numbers"),
     ("/logout", "chat.numbers"),
+    ("/alerts", "chat.numbers"),
 )
 
 

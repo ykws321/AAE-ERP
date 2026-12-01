@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Pencil, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
+import { Pause, Pencil, Play, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
 import { clockOptions, formatMoment, formatPhone } from "../format";
@@ -337,6 +337,46 @@ function NumberForm(props: {
 }
 
 // «Номера»: РОП подключает номер по QR-коду и ставит на него сотрудников.
+// Пауза вручную: руководитель называет причину. Причины системы человек не ставит.
+function PauseWindow(props: { channel: ChatChannel; onClose: (saved: boolean) => void }) {
+  const [reason, setReason] = useState("complaint");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await postJson(`${API}/${props.channel.id}/pause`, { paused: true, reason });
+      props.onClose(true);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={t.chat.pauseTitle} onClose={() => props.onClose(false)}>
+      <form className="form card-form" onSubmit={save}>
+        <p className="form-hint">{t.chat.pauseHint}</p>
+        <label className="field">
+          {t.chat.pauseReason}
+          <select value={reason} onChange={(event) => setReason(event.target.value)}>
+            <option value="complaint">{t.chatPauses.complaint}</option>
+            <option value="manual">{t.chatPauses.manual}</option>
+          </select>
+        </label>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : t.chat.pauseSet}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Numbers(props: {
   me: Me;
   data: ChatChannels | null;
@@ -346,6 +386,8 @@ export default function Numbers(props: {
   const canManage = props.me.actions.includes("chat.numbers");
   const [editing, setEditing] = useState<ChatChannel | "new" | null>(null);
   const [qr, setQr] = useState<ChatChannel | null>(null);
+  const [pausing, setPausing] = useState<ChatChannel | null>(null);
+  const canResume = props.me.actions.includes("chat.resume");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -374,6 +416,11 @@ export default function Numbers(props: {
     void act(() => postJson(`${API}/${channel.id}/logout`));
   }
 
+  function resume(channel: ChatChannel) {
+    if (!window.confirm(t.chat.pauseLiftAsk)) return;
+    void act(() => postJson(`${API}/${channel.id}/pause`, { paused: false }));
+  }
+
   if (!data) return <p className="muted">{t.loading}</p>;
   return (
     <>
@@ -400,7 +447,13 @@ export default function Numbers(props: {
                 <span className={`badge state-${channel.state}`}>
                   {t.chatStates[channel.state] ?? channel.state}
                 </span>
+                {channel.paused && <span className="badge state-failed">{t.chat.pauseBadge}</span>}
               </header>
+              {channel.paused && (
+                <p className="pause-note" role="status">
+                  {t.chat.pauseNote(t.chatPauses[channel.pause_reason] ?? channel.pause_reason)}
+                </p>
+              )}
               <p className="num">
                 {[t.chatKinds[channel.kind], formatPhone(channel.phone)]
                   .filter(Boolean)
@@ -420,6 +473,9 @@ export default function Numbers(props: {
                   ? t.chat.warmUntil(formatMoment(channel.warm_until))
                   : t.chat.openersToday(channel.openers_today, channel.opener_limit)}
               </p>
+              {channel.reply_share !== null && (
+                <p className="muted num">{t.chat.replyShare(channel.reply_share)}</p>
+              )}
               {canManage && (
                 <div className="actions">
                   {channel.state !== "working" && (
@@ -461,6 +517,28 @@ export default function Numbers(props: {
                       {t.chat.logout}
                     </button>
                   )}
+                  {!channel.paused && (
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setPausing(channel)}
+                    >
+                      <Pause aria-hidden="true" />
+                      {t.chat.pauseSet}
+                    </button>
+                  )}
+                  {channel.paused && canResume && (
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => resume(channel)}
+                    >
+                      <Play aria-hidden="true" />
+                      {t.chat.pauseLift}
+                    </button>
+                  )}
                 </div>
               )}
             </li>
@@ -476,6 +554,15 @@ export default function Numbers(props: {
           canLimit={props.me.actions.includes("chat.limit")}
           onClose={(saved) => {
             setEditing(null);
+            if (saved) onChange();
+          }}
+        />
+      )}
+      {pausing && (
+        <PauseWindow
+          channel={pausing}
+          onClose={(saved) => {
+            setPausing(null);
             if (saved) onChange();
           }}
         />

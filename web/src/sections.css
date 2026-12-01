@@ -1290,11 +1290,14 @@ video.msg-media {
 }
 .number-card header {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   justify-content: space-between;
 }
+/* Название занимает строку. Меткам не хватает места — они идут на строку ниже. */
 .number-card header b {
+  flex: 1 1 60%;
   overflow-wrap: anywhere;
   font-size: var(--t-l);
 }
@@ -1334,6 +1337,18 @@ video.msg-media {
 .badge.state-failed {
   color: var(--danger);
   background: var(--danger-soft);
+}
+/* Номер на паузе по сигналу риска: причина в карточке номера и строка в «Мой день». */
+.number-card .pause-note {
+  font-size: var(--t-s);
+  color: var(--danger);
+}
+.alert-line {
+  padding: 10px 14px;
+  margin: 0 0 var(--gap);
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--r-m);
 }
 .checks {
   display: grid;

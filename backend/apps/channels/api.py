@@ -59,6 +59,26 @@ class ChannelOut(Schema):
     send_days: str
     openers_today: int
     warm_until: datetime | None
+    # Пауза по сигналу риска и доля ответов на сообщения первым за 7 дней, проценты.
+    paused: bool
+    pause_reason: str
+    reply_share: int | None
+
+
+class AlertOut(Schema):
+    channel_id: int
+    title: str
+    reason: str
+    paused_at: datetime
+
+
+class AlertsOut(Schema):
+    items: list[AlertOut]
+
+
+class PauseIn(Schema):
+    paused: bool
+    reason: str = Field("", max_length=20)
 
 
 class ChannelsOut(Schema):
@@ -218,6 +238,9 @@ def _channel(channel: Channel) -> dict:
         "send_days": channel.send_days,
         "openers_today": openers.count_on(channel, timezone.localdate()),
         "warm_until": openers.warm_until(channel, timezone.now()),
+        "paused": channel.paused_at is not None,
+        "pause_reason": channel.pause_reason,
+        "reply_share": openers.share_percent(channel, timezone.now()),
     }
 
 
@@ -330,6 +353,34 @@ def qr(request, channel_id: int):
 def logout(request, channel_id: int):
     channel = service.get_channel(request.user, channel_id)
     return _channel(service.disconnect(channel, actor=request.user, request=request))
+
+
+@router.post("/channels/{channel_id}/pause", response=ChannelOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def pause(request, channel_id: int, body: PauseIn):
+    """Пауза номера: он не пишет первым. Ставит руководитель, снимает владелец платформы."""
+    channel = service.set_pause(request.user, channel_id, body.paused, body.reason, request=request)
+    return _channel(channel)
+
+
+@router.get("/alerts", response=AlertsOut)
+@require_section("chat")
+@require_action("chat.numbers")
+def alerts(request):
+    """Номера на паузе по сигналу риска: строка для экрана «Мой день»."""
+    rows = service.alerts(request.user)
+    return {
+        "items": [
+            {
+                "channel_id": row.pk,
+                "title": row.title,
+                "reason": row.pause_reason,
+                "paused_at": row.paused_at,
+            }
+            for row in rows
+        ]  # fmt: skip
+    }
 
 
 @router.get("/dialogs", response=DialogsOut)

@@ -5,7 +5,7 @@ import type { Me } from "../api";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { Day, TaskItem } from "../types";
+import type { ChatAlerts, Day, TaskItem } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
 import { DealCard, ScopeSwitch } from "./Funnel";
@@ -22,6 +22,24 @@ export default function MyDay({ me }: { me: Me }) {
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
   const reload = () => setTurn((value) => value + 1);
+  // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
+  const seesNumbers = me.actions.includes("chat.numbers");
+  const [alerts, setAlerts] = useState<ChatAlerts["items"]>([]);
+
+  useEffect(() => {
+    if (!seesNumbers) return;
+    let active = true;
+    getJson<ChatAlerts>("/api/v1/chat/alerts")
+      .then((data) => {
+        if (active) setAlerts(data.items);
+      })
+      .catch(() => {
+        // Строка о паузе — подсказка. Ошибка её чтения не закрывает «Мой день».
+      });
+    return () => {
+      active = false;
+    };
+  }, [seesNumbers, turn]);
 
   useEffect(() => {
     let active = true;
@@ -103,6 +121,15 @@ export default function MyDay({ me }: { me: Me }) {
         </span>
       </div>
       {error && <ErrorLine text={error} onRetry={reload} />}
+      {alerts.map((alert) => (
+        <p key={alert.channel_id} className="alert-line num" role="status">
+          {t.day.numberPaused(
+            alert.title,
+            t.chatPauses[alert.reason] ?? alert.reason,
+            formatMoment(alert.paused_at),
+          )}
+        </p>
+      ))}
       {!day && !error && <p className="muted">{t.loading}</p>}
       {day && (
         <>

@@ -7,6 +7,7 @@
 
 from datetime import datetime, time, timedelta
 
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from config.errors import ApiProblem
@@ -30,6 +31,12 @@ MAX_HOURS = timedelta(hours=8)
 DAYS = "1234567"
 # Слово отказа: собеседник пишет его — компания больше не пишет ему первой.
 STOP_WORDS = ("стоп", "stop")
+# Доля ответов на сообщения первым за 7 дней. Цель 50%, ниже 30% — пауза номера.
+# Сообщение младше 24 часов в счёт не идёт: клиент ещё не успел ответить.
+SHARE_DAYS, SHARE_AGE = timedelta(days=7), timedelta(hours=24)
+SHARE_GOAL, SHARE_LOW = 50, 30
+# Меньше 10 сообщений — мало данных: доля ничего не говорит.
+SHARE_MIN = 10
 
 
 def is_opener(dialog: Dialog, now: datetime) -> bool:
@@ -107,6 +114,8 @@ def warm_until(channel: Channel, now: datetime) -> datetime | None:
 
 def number_block(channel: Channel, start: datetime, skip=None) -> str:
     """Почему номер не пишет первым в это время. Пусто — номер может писать."""
+    if channel.paused_at is not None:
+        return "number_paused"
     if channel.linked_at is None or warm_until(channel, start) is not None:
         return "number_warming"
     day = timezone.localtime(start).date()
@@ -130,6 +139,40 @@ def contact(dialog: Dialog) -> str:
 def stopped(dialog: Dialog) -> bool:
     """Собеседник просил не писать ему первым."""
     return Stop.objects.filter(contact=contact(dialog)).exists()
+
+
+def late_block(dialog: Dialog) -> str:
+    """Причина не отправлять сообщение первым, которая появилась, пока оно ждало своё время."""
+    if dialog.channel.paused_at is not None:
+        return "number_paused"
+    if stopped(dialog):
+        return "client_stopped"
+    return ""
+
+
+def reply_share(channel: Channel, now: datetime) -> tuple[int, int]:
+    """Сообщения первым за 7 дней и сколько из них получили ответ клиента.
+
+    После снятия паузы счёт идёт заново: иначе номер встал бы на паузу снова в тот же час.
+    """
+    start = max(now - SHARE_DAYS, channel.resumed_at or now - SHARE_DAYS)
+    sent = Message.objects.filter(
+        dialog__channel=channel,
+        opener=True,
+        status__in=Message.GONE,
+        due_at__gte=start,
+        due_at__lte=now - SHARE_AGE,
+    )
+    answer = Message.objects.filter(
+        dialog=OuterRef("dialog"), direction=Message.Direction.IN, sent_at__gt=OuterRef("sent_at")
+    )
+    return sent.count(), sent.filter(Exists(answer)).count()
+
+
+def share_percent(channel: Channel, now: datetime) -> int | None:
+    """Доля ответов в процентах. Пусто: сообщений меньше 10, доля ничего не говорит."""
+    total, answered = reply_share(channel, now)
+    return None if total < SHARE_MIN else answered * 100 // total
 
 
 def dialog_block(dialog: Dialog, now: datetime, skip=None) -> str:

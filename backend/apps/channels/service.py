@@ -42,6 +42,10 @@ OFFLINE_PATIENCE = timedelta(minutes=10)
 HOLD = "channels.hold"
 # Перед ответом система отмечает прочитанными не больше стольких сообщений собеседника.
 SEEN_BATCH = 50
+# Фоновое задание: раз в час номер с низкой долей ответов встаёт на паузу.
+SHARE = "channels.reply_share"
+# Паузу по этим причинам ставит человек. Остальные причины ставит система.
+HAND_PAUSES = (Channel.Pause.COMPLAINT, Channel.Pause.MANUAL)
 # Границы темпа номера: от и до.
 TEMPO = {
     "gap_seconds": (5, 600),
@@ -287,13 +291,69 @@ def qr(channel: Channel) -> bytes:
 
 def disconnect(channel: Channel, *, actor, request=None) -> Channel:
     """Выход номера из шлюза. Диалоги и сообщения остаются в системе."""
+    was = channel.state
+    # Состояние меняем до запроса: событие шлюза о выходе не станет сигналом риска.
+    _set_state(channel, Channel.State.STOPPED)
     try:
         gateway.logout(channel.code)
     except gateway.GatewayError:
+        _set_state(channel, was)
         raise ApiProblem(502, "gateway_down") from None
-    _set_state(channel, Channel.State.STOPPED)
     record("chat.channel_stopped", actor=actor, request=request, obj=channel)
     return channel
+
+
+def pause(channel: Channel, reason: str, *, actor=None, request=None) -> bool:
+    """Пауза номера по сигналу риска: номер не пишет первым. Ответы клиентам идут.
+
+    Сессию номера система сама не перезапускает. Отдаёт True, если пауза новая.
+    """
+    now = timezone.now()
+    new = Channel.objects.filter(pk=channel.pk, paused_at=None).update(
+        paused_at=now, pause_reason=reason, paused_by=actor
+    )
+    if new:
+        channel.paused_at, channel.pause_reason, channel.paused_by = now, reason, actor
+        record("chat.channel_paused", actor=actor, request=request, obj=channel,
+               data={"reason": reason})  # fmt: skip
+    return bool(new)
+
+
+def set_pause(user, channel_id: int, paused: bool, reason: str = "", *, request=None) -> Channel:
+    """Паузу ставит руководитель: жалоба клиента или своя причина. Снимает владелец платформы."""
+    channel = get_channel(user, channel_id)
+    if paused:
+        if reason not in HAND_PAUSES:
+            raise ApiProblem(422, "bad_pause")
+        pause(channel, reason, actor=user, request=request)
+        return channel
+    if not has_action(user, "chat.resume"):
+        raise ApiProblem(403, "forbidden")
+    was = channel.pause_reason
+    lifted = (
+        Channel.objects.filter(pk=channel.pk)
+        .exclude(paused_at=None)
+        .update(paused_at=None, pause_reason="", paused_by=None, resumed_at=timezone.now())
+    )
+    if lifted:
+        record("chat.channel_resumed", actor=user, request=request, obj=channel,
+               data={"reason": was})  # fmt: skip
+    return get_channel(user, channel_id)
+
+
+def alerts(user) -> list[Channel]:
+    """Номера на паузе, которые видит человек: строка для экрана «Мой день»."""
+    return list(visible_channels(user).exclude(paused_at=None))
+
+
+@jobs.handler(SHARE, every=3600)
+def _share_job(payload: dict) -> None:
+    """Клиенты не отвечают на сообщения первым: номер встаёт на паузу. Проверка раз в час."""
+    now = timezone.now()
+    for channel in Channel.objects.filter(paused_at=None, mode=Channel.Mode.SEND):
+        total, answered = openers.reply_share(channel, now)
+        if total >= openers.SHARE_MIN and answered * 100 < openers.SHARE_LOW * total:
+            pause(channel, Channel.Pause.LOW_REPLIES)
 
 
 def _lead_owner(channel: Channel):
@@ -400,6 +460,9 @@ def handle(body: dict) -> list[str]:
             if event["phone"] and event["phone"] != channel.phone:
                 channel.phone = event["phone"]
                 channel.save(update_fields=["phone"])
+            # Рабочий номер закрыт не из системы: устройство отключили или WhatsApp закрыл доступ.
+            if event["closed"] and channel.state == Channel.State.WORKING:
+                pause(channel, event["closed"])
             if _set_state(channel, event["state"]):
                 record("chat.channel_state", obj=channel, data={"state": event["state"]})
             done.append("state")
@@ -671,7 +734,7 @@ def awaiting(dialog: Dialog) -> Message | None:
 
 
 # Сообщение ушло собеседнику: шлюз подтвердил отправку.
-GONE = (Message.Status.SENT, Message.Status.DELIVERED, Message.Status.READ)
+GONE = Message.GONE
 
 
 def reply_after(message: Message) -> Message | None:
@@ -987,9 +1050,10 @@ def _send_job(payload: dict) -> None:
     now = timezone.now()
     if channel.mode != Channel.Mode.SEND:
         raise jobs.Failed("mirror_mode")
-    # Клиент написал «стоп», пока сообщение первым ждало своё время.
-    if message.opener and openers.stopped(dialog):
-        raise jobs.Failed("client_stopped")
+    # Клиент написал «стоп» или номер встал на паузу, пока сообщение первым ждало своё время.
+    late = openers.late_block(dialog) if message.opener else ""
+    if late:
+        raise jobs.Failed(late)
     if channel.state != Channel.State.WORKING:
         if now - (message.due_at or message.sent_at) > OFFLINE_PATIENCE:
             raise jobs.Failed("channel_offline")
@@ -1023,6 +1087,11 @@ def _send_job(payload: dict) -> None:
                 channel.code, dialog.chat_id, message.text, typing_ms=typing_ms
             )
     except gateway.GatewayError as problem:
+        if problem.reachout:
+            # WhatsApp запретил номеру новые чаты: сигнал риска. Сообщение не ушло.
+            Message.objects.filter(pk=message.pk).update(status=Message.Status.QUEUED)
+            pause(channel, Channel.Pause.REACHOUT)
+            raise jobs.Failed("reachout_limit") from None
         if problem.unsure:
             # Запрос мог дойти: второй запрос дал бы клиенту 2 одинаковых сообщения.
             return _fail_message(message.pk, "send_unsure", unsure=True)

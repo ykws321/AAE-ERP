@@ -30,6 +30,15 @@ class Channel(models.Model):
         MIRROR = "mirror", "зеркало"
         SEND = "send", "чтение и отправка"
 
+    class Pause(models.TextChoices):
+        # Сигнал риска: номер на паузе не пишет первым. Ответы клиентам идут.
+        REACHOUT = "reachout_limit", "WhatsApp ограничил новые чаты (ошибка 463)"
+        DEVICE = "device_removed", "устройство отключено от номера"
+        BLOCKED = "blocked", "WhatsApp закрыл доступ номеру"
+        LOW_REPLIES = "low_replies", "мало ответов на сообщения первым"
+        COMPLAINT = "complaint", "жалоба клиента"
+        MANUAL = "manual", "пауза вручную"
+
     class LeadRule(models.TextChoices):
         # Кто получает новый лид этого номера.
         OWNER = "owner", "ответственный за номер"
@@ -75,6 +84,14 @@ class Channel(models.Model):
     send_days = models.CharField("дни отправки", max_length=7, default="12345")
     # Первое подключение номера к шлюзу. От него идёт прогрев: 10 дней только ответы.
     linked_at = models.DateTimeField(null=True, blank=True)
+    # Пауза номера по сигналу риска. Ставит система или руководитель, снимает владелец платформы.
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_reason = models.CharField(max_length=20, choices=Pause.choices, blank=True)
+    paused_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Доля ответов после паузы идёт от этого времени.
+    resumed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -177,6 +194,9 @@ class Message(models.Model):
         FAILED = "failed", "ошибка"
         # Шлюз не ответил: сообщение могло уйти. Система не шлёт его второй раз сама.
         UNSURE = "unsure", "не подтверждено"
+
+    # Сообщение ушло собеседнику: шлюз подтвердил отправку.
+    GONE = (Status.SENT, Status.DELIVERED, Status.READ)
 
     dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="messages")
     remote_id = models.CharField("номер сообщения в канале", max_length=160)
