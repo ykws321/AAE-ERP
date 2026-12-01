@@ -1,0 +1,601 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Pencil, Plus, Send, Square } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { campaignMetric, METRICS, segmentText, STATUSES, VARIANT_METRICS } from "../campaigns";
+import { formatStamp } from "../format";
+import { problemText, useDebounced } from "../hooks";
+import { useViews } from "../nav";
+import { t } from "../strings";
+import type {
+  Campaign,
+  CampaignList,
+  CampaignPreview,
+  CampaignResults,
+  CampaignSetup,
+} from "../types";
+import { Empty, ErrorLine, Modal, TextField } from "../ui";
+
+const API = "/api/v1/campaigns";
+const c = t.campaigns;
+
+function StatusMark({ status }: { status: string }) {
+  return <span className={`badge campaign-${status}`}>{c.status[status] ?? status}</span>;
+}
+
+function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
+  // Прогресс — у кампании, которая отправляет или отправляла. Ждёт РОП — только число получателей.
+  const started = !["draft", "approval"].includes(row.status);
+  return (
+    <button className="deal-card campaign-card" type="button" onClick={onOpen}>
+      <span className="order-card-top">
+        <b>{row.name}</b>
+        <StatusMark status={row.status} />
+      </span>
+      <small>{[segmentText(row.segment, row.city), row.channel].join(" · ")}</small>
+      {started && (
+        <>
+          <span className="campaign-progress" aria-hidden="true">
+            <i style={{ width: row.size ? `${(row.sent / row.size) * 100}%` : "0" }} />
+          </span>
+          <small className="num">{c.size(row.sent, row.size)}</small>
+        </>
+      )}
+      {row.status === "approval" && <small className="num">{c.recipientsCount(row.size)}</small>}
+    </button>
+  );
+}
+
+// Сообщение так, как его увидит клиент: текст и строка отказа.
+function MessagePreview({
+  text,
+  stopLine,
+  label,
+}: {
+  text: string;
+  stopLine: string;
+  label: string;
+}) {
+  return (
+    <figure className="campaign-message">
+      <figcaption>{label}</figcaption>
+      <div className="msg out">
+        <p>{text}</p>
+        <p className="campaign-stop">{stopLine}</p>
+      </div>
+    </figure>
+  );
+}
+
+// Новая кампания и правка черновика. Получатели считаются при каждой смене сегмента и номера.
+function CampaignEditor(props: {
+  setup: CampaignSetup;
+  campaign: Campaign | null;
+  onClose: (saved: Campaign | null) => void;
+}) {
+  const start = props.campaign;
+  const [name, setName] = useState(start?.name ?? "");
+  const [segment, setSegment] = useState(start?.segment ?? "all");
+  const [city, setCity] = useState(start?.city ?? "");
+  const [channel, setChannel] = useState<number>(
+    start?.channel_id ?? props.setup.channels[0]?.id ?? 0,
+  );
+  const [text, setText] = useState(start?.text ?? "");
+  const [textB, setTextB] = useState(start?.text_b ?? "");
+  const [preview, setPreview] = useState<CampaignPreview | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const place = useDebounced(city.trim());
+  const ask = useRef(0);
+
+  useEffect(() => {
+    if (!channel || (segment === "city" && !place)) return;
+    const mine = ++ask.current;
+    postJson<CampaignPreview>(`${API}/preview`, { segment, city: place, channel_id: channel })
+      .then((answer) => {
+        if (mine !== ask.current) return;
+        setPreview(answer);
+        setPreviewError("");
+      })
+      .catch((problem) => mine === ask.current && setPreviewError(problemText(problem)));
+  }, [segment, place, channel]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    const body = { name, segment, city, channel_id: channel, text, text_b: textB };
+    try {
+      const saved = await postJson<Campaign>(start ? `${API}/${start.id}` : API, body);
+      props.onClose(saved);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  const waiting = segment === "city" && !place;
+  const shown = waiting ? null : preview;
+  return (
+    <Modal title={start ? c.editTitle : c.newTitle} wide sticky onClose={() => props.onClose(null)}>
+      <form className="form campaign-form" onSubmit={save}>
+        <TextField label={c.name} required value={name} onChange={setName} />
+        <div className="pair">
+          <label className="field">
+            {c.segment}
+            <select value={segment} onChange={(event) => setSegment(event.target.value)}>
+              {props.setup.segments.map((key) => (
+                <option key={key} value={key}>
+                  {c.segments[key] ?? key}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {c.channel}
+            <select value={channel} onChange={(event) => setChannel(Number(event.target.value))}>
+              {props.setup.channels.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {segment === "city" && (
+          <TextField label={c.city} required value={city} onChange={setCity} />
+        )}
+        <section className="campaign-audience" aria-live="polite">
+          <h3>{c.audience}</h3>
+          {previewError && <ErrorLine text={previewError} />}
+          {!shown && !previewError && !waiting && <p className="muted">{c.checking}</p>}
+          {shown && (
+            <>
+              <dl className="campaign-funnel">
+                <div>
+                  <dt>{c.inSegment}</dt>
+                  <dd className="num">{shown.segment}</dd>
+                </div>
+                <div>
+                  <dt>{c.noConsent}</dt>
+                  <dd className="num">{shown.no_consent}</dd>
+                </div>
+                <div>
+                  <dt>{c.noDialog}</dt>
+                  <dd className="num">{shown.no_dialog}</dd>
+                </div>
+                <div>
+                  <dt>{c.control}</dt>
+                  <dd className="num">{shown.control}</dd>
+                </div>
+                <div className="campaign-total">
+                  <dt>{c.recipients}</dt>
+                  <dd className="num">{shown.recipients}</dd>
+                </div>
+              </dl>
+              {shown.control > 0 && <p className="muted">{c.controlHint}</p>}
+              {shown.approval && <p className="muted">{c.approvalNote}</p>}
+            </>
+          )}
+          <p className="muted">{c.rules}</p>
+        </section>
+        <label className="field">
+          {c.text}
+          <textarea
+            rows={4}
+            required
+            maxLength={1000}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          {c.textB}
+          <textarea
+            rows={3}
+            maxLength={1000}
+            value={textB}
+            onChange={(event) => setTextB(event.target.value)}
+          />
+          <span className="form-hint">{c.textBHint}</span>
+        </label>
+        {textB.trim() && shown && !shown.ab && <p className="error">{c.abSmall}</p>}
+        <p className="muted">{c.stopNote}</p>
+        {text.trim() && (
+          <MessagePreview
+            text={text.trim()}
+            stopLine={props.setup.stop_line}
+            label={textB.trim() ? c.variant("a") : c.message}
+          />
+        )}
+        {textB.trim() && (
+          <MessagePreview
+            text={textB.trim()}
+            stopLine={props.setup.stop_line}
+            label={c.variant("b")}
+          />
+        )}
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : c.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Results({ results }: { results: CampaignResults }) {
+  if (results.sent === 0) return <p className="muted">{c.noResults}</p>;
+  const shown = METRICS.filter(([key]) => {
+    if (key === "control_conversion" || key === "effect") return results.control > 0;
+    if (key === "skipped") return results.skipped > 0;
+    return true;
+  });
+  return (
+    <>
+      <p className="muted">{c.resultsHint}</p>
+      <div className="stat-tiles campaign-tiles">
+        {shown.map(([key, kind]) => (
+          <div className="stat-tile" key={key}>
+            <span>{c.metrics[key]}</span>
+            <b className="num">{campaignMetric(kind, results[key as keyof CampaignResults])}</b>
+          </div>
+        ))}
+      </div>
+      {results.variants.length > 0 && <h3 className="campaign-variants">{c.variants}</h3>}
+      {results.variants.length > 0 && (
+        <div className="report-table-wrap">
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th>{c.message}</th>
+                {VARIANT_METRICS.map(([key]) => (
+                  <th key={key} className="num">
+                    {c.metrics[key]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {results.variants.map((row) => (
+                <tr key={row.variant}>
+                  <td>{c.variant(row.variant)}</td>
+                  {VARIANT_METRICS.map(([key, kind]) => (
+                    <td key={key} className="num">
+                      {campaignMetric(kind, row[key as keyof typeof row])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+// Окно кампании: свойства слева, сообщение, результат и действия справа.
+function CampaignWindow(props: {
+  campaignId: number;
+  setup: CampaignSetup;
+  onEdit: (campaign: Campaign) => void;
+  onClose: () => void;
+}) {
+  const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<"launch" | "stop" | null>(null);
+  const [count, setCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getJson<Campaign>(`${API}/${props.campaignId}`)
+      .then((answer) => active && setCampaign(answer))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.campaignId]);
+
+  async function act(action: "launch" | "approve" | "stop") {
+    setBusy(true);
+    setError("");
+    try {
+      setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`));
+      setAsking(null);
+    } catch (problem) {
+      setError(problemText(problem));
+      setAsking(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Перед запуском человек видит, сколько клиентов получат сообщение.
+  async function askLaunch(row: Campaign) {
+    setBusy(true);
+    setError("");
+    try {
+      const shown = await postJson<CampaignPreview>(`${API}/preview`, {
+        segment: row.segment,
+        city: row.city,
+        channel_id: row.channel_id,
+      });
+      setCount(shown.recipients);
+      setAsking("launch");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (asking && campaign) {
+    return (
+      <Modal
+        title={asking === "launch" ? c.launchTitle : c.stopTitle}
+        onClose={() => setAsking(null)}
+      >
+        <p>{asking === "launch" ? c.launchText(count ?? campaign.size) : c.stopText}</p>
+        <div className="actions">
+          <button className="ghost" type="button" onClick={() => setAsking(null)}>
+            {t.back}
+          </button>
+          <button
+            className="primary compact"
+            type="button"
+            disabled={busy}
+            onClick={() => act(asking)}
+          >
+            {asking === "launch" ? c.launch : c.stop}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+  const row = campaign;
+  const labels = c.props;
+  return (
+    <Modal title={row?.name ?? c.message} xl onClose={props.onClose}>
+      {error && <ErrorLine text={error} />}
+      {!row && !error && <p className="muted">{t.loading}</p>}
+      {row && (
+        <div className="order-layout">
+          <aside className="order-props" aria-label={c.propsTitle}>
+            <dl className="props">
+              <div>
+                <dt>{labels.status}</dt>
+                <dd>
+                  <StatusMark status={row.status} />
+                </dd>
+              </div>
+              <div>
+                <dt>{labels.segment}</dt>
+                <dd>{segmentText(row.segment, row.city)}</dd>
+              </div>
+              <div>
+                <dt>{labels.channel}</dt>
+                <dd>{row.channel}</dd>
+              </div>
+              {row.status !== "draft" && (
+                <div>
+                  <dt>{labels.size}</dt>
+                  <dd className="num">{c.size(row.sent, row.size)}</dd>
+                </div>
+              )}
+              {row.control_size > 0 && (
+                <div>
+                  <dt>{labels.control}</dt>
+                  <dd className="num">{row.control_size}</dd>
+                </div>
+              )}
+              <div>
+                <dt>{labels.created}</dt>
+                <dd>{[row.created_by, formatStamp(row.created_at)].filter(Boolean).join(", ")}</dd>
+              </div>
+              {row.approved_by && (
+                <div>
+                  <dt>{labels.approved}</dt>
+                  <dd>{row.approved_by}</dd>
+                </div>
+              )}
+              {row.started_at && (
+                <div>
+                  <dt>{labels.started}</dt>
+                  <dd>{formatStamp(row.started_at)}</dd>
+                </div>
+              )}
+              {row.finished_at && (
+                <div>
+                  <dt>{labels.finished}</dt>
+                  <dd>{formatStamp(row.finished_at)}</dd>
+                </div>
+              )}
+            </dl>
+          </aside>
+          <div className="order-work">
+            {row.actions.length > 0 && (
+              <div className="head-actions campaign-actions">
+                {row.actions.includes("edit") && (
+                  <button
+                    className="ghost with-icon"
+                    type="button"
+                    onClick={() => props.onEdit(row)}
+                  >
+                    <Pencil aria-hidden="true" />
+                    {c.edit}
+                  </button>
+                )}
+                {row.actions.includes("launch") && (
+                  <button
+                    className="primary compact with-icon"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => askLaunch(row)}
+                  >
+                    <Send aria-hidden="true" />
+                    {c.launch}
+                  </button>
+                )}
+                {row.actions.includes("approve") && (
+                  <button
+                    className="primary compact"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => act("approve")}
+                  >
+                    {c.approve}
+                  </button>
+                )}
+                {row.actions.includes("stop") && (
+                  <button
+                    className="ghost danger with-icon"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setAsking("stop")}
+                  >
+                    <Square aria-hidden="true" />
+                    {c.stop}
+                  </button>
+                )}
+              </div>
+            )}
+            {row.status === "approval" && <p className="muted">{c.hints.approval}</p>}
+            <MessagePreview
+              text={row.text}
+              stopLine={props.setup.stop_line}
+              label={row.text_b ? c.variant("a") : c.message}
+            />
+            {row.text_b && (
+              <MessagePreview
+                text={row.text_b}
+                stopLine={props.setup.stop_line}
+                label={c.variant("b")}
+              />
+            )}
+            {row.results && row.status !== "draft" && (
+              <section className="report-part campaign-results">
+                <h2>{c.results}</h2>
+                <Results results={row.results} />
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// Раздел «Кампании»: этапы кампаний — представления, окно кампании, редактор черновика.
+export default function Campaigns() {
+  const [setup, setSetup] = useState<CampaignSetup | null>(null);
+  const [view, setView] = useState<string>("draft");
+  const [data, setData] = useState<CampaignList | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Campaign | "new" | null>(null);
+  const [turn, setTurn] = useState(0);
+  const ask = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    getJson<CampaignSetup>(`${API}/setup`)
+      .then((answer) => {
+        if (!active) return;
+        setSetup(answer);
+        // РОП начинает с того, что ждёт его решения.
+        if (answer.can_approve) setView("approval");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useViews(
+    STATUSES.map((key) => ({
+      key,
+      label: c.views[key],
+      count: data ? (data.counts[key] ?? 0) : null,
+      alarm: key === "approval" && Boolean(setup?.can_approve),
+    })),
+    view,
+    setView,
+  );
+
+  const load = useCallback(() => getJson<CampaignList>(API, { status: view }), [view]);
+
+  // Ответ старого запроса не перекрывает новый.
+  useEffect(() => {
+    const mine = ++ask.current;
+    load()
+      .then((page) => {
+        if (mine !== ask.current) return;
+        setData(page);
+        setError("");
+      })
+      .catch((problem) => mine === ask.current && setError(problemText(problem)));
+  }, [load, turn]);
+
+  const noChannels = setup !== null && setup.channels.length === 0;
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.campaigns}</h1>
+        {setup?.can_work && !noChannels && (
+          <button
+            className="primary compact with-icon"
+            type="button"
+            onClick={() => setEditing("new")}
+          >
+            <Plus aria-hidden="true" />
+            {c.newButton}
+          </button>
+        )}
+      </div>
+      <p className="muted hint-line">{c.hints[view]}</p>
+      {noChannels && setup?.can_work && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
+      {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && data.items.length === 0 && <Empty title={c.empty[view]} />}
+      {data && data.items.length > 0 && (
+        <div className="order-attention">
+          {data.items.map((row) => (
+            <CampaignCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
+          ))}
+        </div>
+      )}
+      {setup && editing && (
+        <CampaignEditor
+          setup={setup}
+          campaign={editing === "new" ? null : editing}
+          onClose={(saved) => {
+            setEditing(null);
+            setTurn((value) => value + 1);
+            if (saved) {
+              setView("draft");
+              setOpen(saved.id);
+            }
+          }}
+        />
+      )}
+      {setup && open !== null && !editing && (
+        <CampaignWindow
+          key={open}
+          campaignId={open}
+          setup={setup}
+          onEdit={(row) => setEditing(row)}
+          onClose={() => {
+            setOpen(null);
+            setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}

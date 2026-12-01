@@ -3,7 +3,7 @@ import { useViews } from "../nav";
 import { CopyCheck, Pencil, Plus, Search, Upload } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatPhone } from "../format";
+import { formatDate, formatPhone, formatStamp } from "../format";
 import { t } from "../strings";
 import type { Client, ClientPage, Deal, Merge, PairPage } from "../types";
 import { problemText, useDebounced, useList } from "../hooks";
@@ -306,6 +306,7 @@ function ClientCard(props: {
   const [merges, setMerges] = useState<Merge[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [consentError, setConsentError] = useState("");
 
   // Карточки, которые слиты в эту карточку. Ошибка здесь не мешает карточке.
   useEffect(() => {
@@ -342,6 +343,22 @@ function ClientCard(props: {
       active = false;
     };
   }, [canDeal, client, turn]);
+
+  // Согласие на рассылку: сотрудник записывает его со слов клиента или снимает.
+  async function consent(value: boolean) {
+    if (value === client.mailing_consent) return;
+    setBusy(true);
+    setConsentError("");
+    try {
+      props.onChange(
+        await postJson<Client>(`/api/v1/clients/${client.id}/consent`, { consent: value }),
+      );
+    } catch (problem) {
+      setConsentError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function undo(merge: Merge) {
     setBusy(true);
@@ -470,6 +487,38 @@ function ClientCard(props: {
             </div>
           ))}
       </dl>
+      <section className="card-part consent-part">
+        <h3>{card.consent}</h3>
+        <p className="muted">
+          {client.mailing_consent
+            ? card.consentYes(formatStamp(client.mailing_consent_at))
+            : card.consentNo}
+        </p>
+        {props.canEdit && (
+          <>
+            <span className="switch small" role="group" aria-label={card.consent}>
+              <button
+                type="button"
+                aria-pressed={client.mailing_consent}
+                disabled={busy}
+                onClick={() => consent(true)}
+              >
+                {card.consentOn}
+              </button>
+              <button
+                type="button"
+                aria-pressed={!client.mailing_consent}
+                disabled={busy}
+                onClick={() => consent(false)}
+              >
+                {card.consentOff}
+              </button>
+            </span>
+            <p className="form-hint">{card.consentHint}</p>
+          </>
+        )}
+        {consentError && <ErrorLine text={consentError} />}
+      </section>
       <ProfilePart clientId={client.id} canEdit={props.canEdit} />
       {client.note && (
         <section className="card-part">

@@ -232,7 +232,8 @@ def test_role_outside_sales_does_not_see_questions(client, make_user):
     body = {"verdict": "same", "keep": pair.low_id}
     assert post_json(client, f"{PAIRS}/{pair.id}", body).status_code == 403
     assert Client.objects.count() == 2
-    assert client.get("/api/v1/me").json()["actions"] == ["prices.edit"]  # индустрии прайса
+    # Индустрии прайса и рассылки.
+    assert client.get("/api/v1/me").json()["actions"] == ["campaigns.work", "prices.edit"]
 
 
 def test_head_answers_same_and_different(client, head):
@@ -270,6 +271,8 @@ def test_head_answers_same_and_different(client, head):
     assert client.get("/api/v1/me").json()["actions"] == [
         "agent.review",
         "agent.stop",
+        "campaigns.approve",
+        "campaigns.work",
         "chat.all",
         "chat.numbers",
         "chat.work",

@@ -37,6 +37,12 @@ class Client(models.Model):
     # Номер компании, на который пишет клиент. Клиент привязан к номеру, а не к менеджеру.
     channel_number = models.CharField("номер компании", max_length=20, blank=True)
     onec_ref = models.CharField("ссылка 1С", max_length=36, blank=True, db_index=True)
+    # Согласие на рассылку в WhatsApp. Слово «стоп» клиента снимает его.
+    mailing_consent = models.BooleanField("согласие на рассылку", default=False)
+    mailing_consent_at = models.DateTimeField(null=True, blank=True)
+    mailing_consent_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

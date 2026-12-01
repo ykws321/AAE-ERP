@@ -13,7 +13,7 @@ import segno
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models import F, Max, Q
+from django.db.models import Exists, F, Max, OuterRef, Q
 from django.dispatch import Signal
 from django.utils import timezone
 
@@ -786,6 +786,7 @@ def _stop(dialog: Dialog, *, by=None, request=None) -> None:
     if created:
         record("chat.client_stopped", actor=by, request=request, obj=dialog,
                data={"by": "employee" if by else "client"})  # fmt: skip
+    clients.drop_consent(dialog.client_id)  # «стоп» снимает согласие на рассылку
 
 
 def set_stop(user, dialog_id: int, stop: bool, *, request=None) -> Dialog:
@@ -2035,3 +2036,90 @@ def report_messages(start, end) -> list[dict]:
         }
         for row in rows
     ]
+
+
+# ---------- Рассылки (раздел «Кампании») ----------
+
+
+def mailing_channels() -> list[dict]:
+    """Номера для рассылки: режим «чтение и отправка». Правила рассылки номера (D-062)."""
+    rows = Channel.objects.filter(mode=Channel.Mode.SEND).order_by("title")
+    return [
+        {
+            "id": row.pk,
+            "title": row.title,
+            "known_limit": row.mailing_known_limit,
+            "pause_from": row.mailing_pause_from,
+            "pause_to": row.mailing_pause_to,
+            "hours_from": row.hours_from,
+            "hours_to": row.hours_to,
+            "days": row.send_days,
+            "paused": row.paused_at is not None,
+            "working": row.state == Channel.State.WORKING,
+        }
+        for row in rows
+    ]
+
+
+def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
+    """Клиент → диалог номера для рассылки. Только клиенты, которые писали компании.
+
+    Личный диалог, клиент без входящих сообщений и «стоп» в рассылку не идут (limits.md, п. 3)."""
+    wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
+    rows = (
+        Dialog.objects.filter(channel_id=channel_id, client_id__in=list(client_ids),
+                              is_personal=False)
+        .filter(Exists(wrote)).order_by("client_id", "-last_at", "-id")
+    )  # fmt: skip
+    found = {}
+    for dialog in rows.select_related("channel"):
+        if dialog.client_id in found or openers.stopped(dialog):
+            continue
+        found[dialog.client_id] = dialog.pk
+    return found
+
+
+def send_mailing(dialog_id: int, text: str) -> int:
+    """Сообщение рассылки встаёт в очередь номера. Запрет («стоп», пауза номера) — ApiProblem."""
+    dialog = Dialog.objects.select_related("channel").filter(pk=dialog_id).first()
+    if dialog is None:
+        raise ApiProblem(404, "not_found")
+    if dialog.channel.mode != Channel.Mode.SEND:
+        raise ApiProblem(409, "mirror_mode")
+    # Клиент ждёт ответа: ответ менеджера важнее рекламы. Рассылка ждёт.
+    if not openers.is_opener(dialog, timezone.now()):
+        raise ApiProblem(409, "client_waiting")
+    with transaction.atomic():
+        message = _queue(_outgoing(None, dialog, text, opener=True))
+    return message.pk
+
+
+def replied_after(pairs) -> set[int]:
+    """Диалоги, где клиент написал после рассылки. pairs — (диалог, время рассылки).
+
+    1 запрос на всю кампанию: последнее входящее каждого диалога сравнивается с его рассылкой."""
+    since = dict(pairs)
+    if not since:
+        return set()
+    last = (
+        Message.objects.filter(dialog_id__in=list(since), direction=Message.Direction.IN,
+                               sent_at__gt=min(since.values()))
+        .values("dialog_id").annotate(last=Max("sent_at")).order_by()
+    )  # fmt: skip
+    return {row["dialog_id"] for row in last if row["last"] > since[row["dialog_id"]]}
+
+
+def stopped_since(pairs) -> set[int]:
+    """Диалоги, где собеседник написал «стоп» после рассылки: отписка."""
+    since = dict(pairs)
+    if not since:
+        return set()
+    contacts = {}
+    for dialog in Dialog.objects.filter(pk__in=list(since)):
+        contacts.setdefault(openers.contact(dialog), []).append(dialog.pk)
+    found = set()
+    for contact, moment in Stop.objects.filter(contact__in=list(contacts)).values_list(
+        "contact", "created_at"
+    ):
+        found.update(pk for pk in contacts[contact] if moment > since[pk])
+    return found

@@ -769,3 +769,16 @@ def rhythm_counts() -> dict[str, int]:
     rows = Rhythm.objects.values("status").annotate(n=Count("id")).order_by()
     found = {row["status"]: row["n"] for row in rows}
     return {status: found.get(status, 0) for status in funnels.RHYTHM_STATUSES}
+
+
+def rhythm_clients(statuses) -> set[int]:
+    """Клиенты с нужным статусом ритма: «Под риском и уснувшие», «Потерянные»."""
+    rows = Rhythm.objects.filter(status__in=list(statuses))
+    return set(rows.values_list("client_id", flat=True))
+
+
+def stale_leads(days: int) -> set[int]:
+    """Клиенты с открытой сделкой «Новый клиент» старше N дней: лид без заказа."""
+    since = timezone.now() - timedelta(days=days)
+    rows = Deal.objects.filter(funnel="new_client", result=Deal.Result.OPEN, created_at__lt=since)
+    return set(rows.values_list("client_id", flat=True))

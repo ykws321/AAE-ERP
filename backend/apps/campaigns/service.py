@@ -1,0 +1,498 @@
+"""Раздел «Кампании» (S40): рассылка WhatsApp по сегменту (вкладка «Кампании и рассылки»).
+
+Правила рассылок:
+1. Сообщение получает клиент с записанным согласием, который сам писал компании (limits.md, п. 3).
+2. Каждое сообщение даёт способ отказаться: слово «стоп». «Стоп» снимает согласие.
+3. Клиент получает не больше 1 сообщения рассылки за 7 дней.
+4. Рассылка идёт в часы и дни номера и не раньше 9:00 и не позже 20:00.
+5. Ответ клиенту важнее рекламы: клиент ждёт ответа — его сообщение рассылки ждёт.
+6. Рассылку больше чем на 100 контактов утверждает РОП.
+7. Сегмент от 200 контактов: 10% — контрольная группа без сообщения. 2 варианта текста —
+   только в сегменте от 200 контактов.
+8. Лимит номера «номера с перепиской в день» и пауза между сообщениями (D-062).
+"""
+
+import random
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+
+from django.db import transaction
+from django.db.models import Count, Q
+from django.utils import timezone
+
+from apps.accounts.permissions import has_action
+from apps.audit.service import record
+from apps.channels import service as channels
+from apps.clients import service as clients
+from apps.deals import service as deals
+from apps.jobs import service as jobs
+from apps.orders import service as orders
+from config.errors import ApiProblem
+
+from .models import Campaign, Recipient
+
+SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city")
+APPROVAL_FROM = 100  # больше 100 контактов — решение РОП
+CONTROL_FROM = 200  # от 200 контактов — контрольная группа 10%
+CONTROL_SHARE = 10
+WEEK = timedelta(days=7)
+RESULT_DAYS = 14
+# Реклама не идёт раньше 9:00 и позже 20:00 по времени клиента.
+EARLIEST, LATEST = time(9, 0), time(20, 0)
+MAX_NAME, MAX_TEXT = 120, 1000
+STOP_LINE = "\n\nНе хотите получать рассылку — ответьте «стоп»."
+SEND_JOB = "campaigns.send"
+
+
+def _need(user, action: str):
+    if not has_action(user, action):
+        raise ApiProblem(403, "forbidden")
+
+
+def _rows():
+    """Кампании с числом отправленных сообщений: 1 запрос на список."""
+    return Campaign.objects.select_related("channel", "created_by", "approved_by").annotate(
+        sent_count=Count("recipients", filter=Q(recipients__state=Recipient.State.SENT))
+    )
+
+
+def _get(campaign_id: int, *, lock=False) -> Campaign:
+    rows = Campaign.objects.select_related("channel", "created_by", "approved_by")
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    found = rows.filter(pk=campaign_id).first()
+    if found is None:
+        raise ApiProblem(404, "not_found")
+    return found
+
+
+# ---------- Сегмент ----------
+
+
+def segment_clients(segment: str, city: str = "") -> set[int]:
+    """Клиенты сегмента до правил рассылки."""
+    if segment == "risk":
+        return deals.rhythm_clients(("risk", "high", "sleeping"))
+    if segment == "lost":
+        return deals.rhythm_clients(("lost",))
+    if segment == "debtors":
+        return orders.overdue_clients()
+    if segment == "active":
+        return orders.buyers(60)
+    if segment == "leads":
+        return deals.stale_leads(3)
+    if segment == "city":
+        return clients.in_city(city)
+    return None  # «Все клиенты с согласием»
+
+
+def audience(segment: str, city: str, channel_id: int) -> dict:
+    """Кому уйдёт рассылка: сегмент → согласие → диалог номера, где клиент писал сам."""
+    if segment not in SEGMENTS:
+        raise ApiProblem(422, "bad_segment")
+    if segment == "city" and not city.strip():
+        raise ApiProblem(422, "city_required")
+    base = segment_clients(segment, city)
+    agreed = clients.consenting(base)
+    dialogs = channels.mailing_dialogs(channel_id, agreed)
+    total = len(agreed) if base is None else len(base)
+    return {
+        "segment": total,
+        "no_consent": 0 if base is None else len(base) - len(agreed),
+        "no_dialog": len(agreed) - len(dialogs),
+        "dialogs": dialogs,
+    }
+
+
+def _control(size: int) -> int:
+    return size * CONTROL_SHARE // 100 if size >= CONTROL_FROM else 0
+
+
+def preview(user, data: dict) -> dict:
+    _need(user, "campaigns.work")
+    channel = _channel(data.get("channel_id"))
+    found = audience(str(data.get("segment") or ""), str(data.get("city") or ""), channel["id"])
+    size = len(found["dialogs"])
+    control = _control(size)
+    return {
+        "segment": found["segment"],
+        "no_consent": found["no_consent"],
+        "no_dialog": found["no_dialog"],
+        "recipients": size - control,
+        "control": control,
+        "approval": size - control > APPROVAL_FROM,
+        "ab": size >= CONTROL_FROM,
+    }
+
+
+def _channel(channel_id) -> dict:
+    found = next((row for row in channels.mailing_channels() if row["id"] == channel_id), None)
+    if found is None:
+        raise ApiProblem(422, "bad_channel")
+    return found
+
+
+def _fields(data: dict) -> dict:
+    name = " ".join(str(data.get("name") or "").split())[:MAX_NAME]
+    text = str(data.get("text") or "").strip()
+    text_b = str(data.get("text_b") or "").strip()
+    if not name:
+        raise ApiProblem(422, "campaign_name_required")
+    if not text:
+        raise ApiProblem(422, "text_required")
+    if len(text) > MAX_TEXT or len(text_b) > MAX_TEXT:
+        raise ApiProblem(422, "too_long")
+    segment = str(data.get("segment") or "")
+    if segment not in SEGMENTS:
+        raise ApiProblem(422, "bad_segment")
+    city = " ".join(str(data.get("city") or "").split()) if segment == "city" else ""
+    if segment == "city" and not city:
+        raise ApiProblem(422, "city_required")
+    _channel(data.get("channel_id"))
+    return {"name": name, "text": text, "text_b": text_b, "segment": segment, "city": city,
+            "channel_id": data.get("channel_id")}  # fmt: skip
+
+
+def save(user, data: dict, campaign_id: int | None = None, *, request=None) -> Campaign:
+    """Черновик кампании: создать или изменить. Запущенную кампанию изменить нельзя."""
+    _need(user, "campaigns.work")
+    fields = _fields(data)
+    with transaction.atomic():
+        if campaign_id is None:
+            campaign = Campaign.objects.create(created_by=user, **fields)
+        else:
+            campaign = _get(campaign_id, lock=True)
+            if campaign.status != Campaign.Status.DRAFT:
+                raise ApiProblem(409, "campaign_stage")
+            for name, value in fields.items():
+                setattr(campaign, name, value)
+            campaign.save()
+    record("campaigns.saved", actor=user, request=request, obj=campaign,
+           data={"segment": campaign.segment})  # fmt: skip
+    return campaign
+
+
+def launch(user, campaign_id: int, *, request=None) -> Campaign:
+    """Запуск: список получателей фиксируется. Больше 100 контактов — ждёт РОП."""
+    _need(user, "campaigns.work")
+    now = timezone.now()
+    with transaction.atomic():
+        campaign = _get(campaign_id, lock=True)
+        if campaign.status != Campaign.Status.DRAFT:
+            raise ApiProblem(409, "campaign_stage")
+        found = audience(campaign.segment, campaign.city, campaign.channel_id)["dialogs"]
+        if not found:
+            raise ApiProblem(409, "no_recipients")
+        # 2 варианта текста сравнивают в сегменте от 200 контактов: на малом сегменте разница —
+        # случайность.
+        if campaign.text_b and len(found) < CONTROL_FROM:
+            raise ApiProblem(409, "ab_small")
+        people = sorted(found)
+        control = set(random.Random(campaign.pk).sample(people, _control(len(people))))
+        rows, turn = [], 0
+        for client_id in people:
+            variant = "a"
+            if client_id not in control:
+                variant = "b" if campaign.text_b and turn % 2 else "a"
+                turn += 1
+            rows.append(
+                Recipient(
+                    campaign=campaign, client_id=client_id, dialog_id=found[client_id],
+                    variant=variant, control=client_id in control, due_at=now,
+                )
+            )  # fmt: skip
+        Recipient.objects.bulk_create(rows)
+        campaign.size, campaign.control_size = len(people) - len(control), len(control)
+        if campaign.size > APPROVAL_FROM and not has_action(user, "campaigns.approve"):
+            campaign.status = Campaign.Status.APPROVAL
+        else:
+            campaign.status = Campaign.Status.RUNNING
+            campaign.started_at = now
+            if campaign.size > APPROVAL_FROM:
+                campaign.approved_by, campaign.approved_at = user, now
+        campaign.save()
+    record("campaigns.launched", actor=user, request=request, obj=campaign,
+           data={"size": campaign.size, "control": campaign.control_size,
+                 "status": campaign.status})  # fmt: skip
+    return campaign
+
+
+def approve(user, campaign_id: int, *, request=None) -> Campaign:
+    _need(user, "campaigns.approve")
+    with transaction.atomic():
+        campaign = _get(campaign_id, lock=True)
+        if campaign.status != Campaign.Status.APPROVAL:
+            raise ApiProblem(409, "campaign_stage")
+        now = timezone.now()
+        campaign.status, campaign.started_at = Campaign.Status.RUNNING, now
+        campaign.approved_by, campaign.approved_at = user, now
+        campaign.save()
+    record("campaigns.approved", actor=user, request=request, obj=campaign)
+    return campaign
+
+
+def stop(user, campaign_id: int, *, request=None) -> Campaign:
+    """Стоп: несланные сообщения не уйдут. Уже отправленные остаются в диалогах."""
+    _need(user, "campaigns.work")
+    with transaction.atomic():
+        campaign = _get(campaign_id, lock=True)
+        if campaign.status not in (Campaign.Status.APPROVAL, Campaign.Status.RUNNING):
+            raise ApiProblem(409, "campaign_stage")
+        campaign.status, campaign.finished_at = Campaign.Status.STOPPED, timezone.now()
+        campaign.save()
+        campaign.recipients.filter(state=Recipient.State.PENDING).update(
+            state=Recipient.State.SKIPPED, reason="stopped"
+        )
+    record("campaigns.stopped", actor=user, request=request, obj=campaign)
+    return campaign
+
+
+# ---------- Отправка ----------
+
+
+def _in_hours(rules: dict, now: datetime) -> bool:
+    local = timezone.localtime(now)
+    if str(local.isoweekday()) not in rules["days"]:
+        return False
+    opens = max(rules["hours_from"], EARLIEST)
+    closes = min(rules["hours_to"], LATEST)
+    return opens <= local.time() < closes
+
+
+def _pause(rules: dict, last: Recipient) -> timedelta:
+    """Пауза номера между сообщениями рассылки: от и до, своя для каждого сообщения."""
+    spread = max(rules["pause_to"] - rules["pause_from"], 0)
+    return timedelta(minutes=rules["pause_from"] + (last.pk % (spread + 1)))
+
+
+def _skip(row: Recipient, reason: str):
+    row.state, row.reason = Recipient.State.SKIPPED, reason
+    row.save(update_fields=["state", "reason"])
+
+
+def send_next(campaign: Campaign, now: datetime) -> str:
+    """1 сообщение кампании, если правила номера позволяют. Ответ — что произошло."""
+    rules = _channel(campaign.channel_id)
+    if rules["paused"] or not rules["working"]:
+        return "channel_off"
+    if not _in_hours(rules, now):
+        return "hours"
+    lane = Recipient.objects.filter(campaign__channel_id=campaign.channel_id,
+                                    state=Recipient.State.SENT)  # fmt: skip
+    last = lane.order_by("-sent_at", "-id").first()
+    if last and now < last.sent_at + _pause(rules, last):
+        return "pause"
+    today = timezone.localtime(now).date()
+    if lane.filter(sent_at__date=today).count() >= rules["known_limit"]:
+        return "limit"
+    waiting = campaign.recipients.filter(state=Recipient.State.PENDING, control=False)
+    row = waiting.filter(due_at__lte=now).order_by("due_at", "id").first()
+    if row is None:
+        if not waiting.exists():
+            campaign.status, campaign.finished_at = Campaign.Status.DONE, now
+            campaign.save(update_fields=["status", "finished_at"])
+            record("campaigns.done", obj=campaign, data={"size": campaign.size})
+            return "done"
+        return "later"
+    if not clients.consenting({row.client_id}):
+        _skip(row, "no_consent")
+        return "skipped"
+    if Recipient.objects.filter(client_id=row.client_id, state=Recipient.State.SENT,
+                                sent_at__gte=now - WEEK).exists():  # fmt: skip
+        row.due_at = now + timedelta(days=1)  # 1 рекламное сообщение в неделю
+        row.save(update_fields=["due_at"])
+        return "week"
+    text = campaign.text_b if row.variant == "b" and campaign.text_b else campaign.text
+    try:
+        message_id = channels.send_mailing(row.dialog_id, text + STOP_LINE)
+    except ApiProblem as problem:
+        if problem.code == "client_waiting":
+            row.due_at = now + timedelta(hours=3)
+            row.save(update_fields=["due_at"])
+            return "waiting"
+        if problem.code == "number_paused":
+            return "channel_off"
+        _skip(row, problem.code)
+        return "skipped"
+    row.state, row.message_id, row.sent_at = Recipient.State.SENT, message_id, now
+    row.save(update_fields=["state", "message_id", "sent_at"])
+    return "sent"
+
+
+@jobs.handler(SEND_JOB, every=60)
+def _send_job(payload: dict) -> None:
+    send_round()
+
+
+def send_round(now: datetime | None = None) -> list[str]:
+    """Раз в минуту: по 1 сообщению на номер от каждой идущей кампании."""
+    now = now or timezone.now()
+    done = []
+    for campaign in Campaign.objects.filter(status=Campaign.Status.RUNNING).order_by("id"):
+        with transaction.atomic():
+            locked = Campaign.objects.select_for_update().get(pk=campaign.pk)
+            if locked.status == Campaign.Status.RUNNING:
+                done.append(send_next(locked, now))
+    return done
+
+
+# ---------- Списки и результат ----------
+
+
+def _share(part: int, whole: int) -> Decimal | None:
+    return (Decimal(part) * 100 / Decimal(whole)).quantize(Decimal("0.1")) if whole else None
+
+
+def _measure(sent: list, states: dict, replied: set, bought: dict) -> dict:
+    """Метрики группы отправленных: доставка, прочтение, ответ, конверсия, выручка.
+
+    База конверсии и выручки на сообщение — доставленные (вкладка «Кампании и рассылки»)."""
+    delivered = [row for row in sent if states.get(row.message_id) in ("delivered", "read")]
+    read = [row for row in delivered if states.get(row.message_id) == "read"]
+    base = len(delivered) or len(sent)
+    buyers = {row.client_id for row in sent if row.client_id in bought}
+    revenue = sum((bought[client] for client in buyers), Decimal(0))
+    return {
+        "sent": len(sent),
+        "delivered": _share(len(delivered), len(sent)),
+        "read": _share(len(read), len(delivered)),
+        "replied": _share(sum(1 for row in delivered if row.dialog_id in replied), len(delivered)),
+        "conversion": _share(len(buyers), base),
+        "revenue": revenue,
+        "revenue_per_message": (revenue / base).quantize(Decimal("0.01")) if base else None,
+        "base": base,
+    }
+
+
+def _bought(since: dict) -> dict[int, Decimal]:
+    """Клиент → сумма заказов за 14 дней после его момента (сообщения или старта кампании)."""
+    if not since:
+        return {}
+    window = timedelta(days=RESULT_DAYS)
+    found = {}
+    for client_id, moment, total in orders.orders_between(
+        since, min(since.values()), max(since.values()) + window
+    ):
+        if since[client_id] < moment <= since[client_id] + window:
+            found[client_id] = found.get(client_id, Decimal(0)) + (total or Decimal(0))
+    return found
+
+
+def results(campaign: Campaign) -> dict:
+    """Метрики кампании: доставка, прочтение, ответ, заказы за 14 дней, отписка, чистый эффект."""
+    rows = list(campaign.recipients.all())
+    sent = [row for row in rows if row.state == Recipient.State.SENT]
+    states = channels.message_states([row.message_id for row in sent])
+    pairs = [(row.dialog_id, row.sent_at) for row in sent]
+    replied = channels.replied_after(pairs)
+    stopped = channels.stopped_since(pairs)
+    bought = _bought({row.client_id: row.sent_at for row in sent})
+    total = _measure(sent, states, replied, bought)
+    control = [row for row in rows if row.control]
+    control_bought = {}
+    if control and campaign.started_at:
+        control_bought = _bought({row.client_id: campaign.started_at for row in control})
+    control_conversion = _share(len(control_bought), len(control))
+    effect = None
+    if total["conversion"] is not None and control_conversion is not None:
+        effect = total["conversion"] - control_conversion
+    variants = []
+    if campaign.text_b:
+        for variant in ("a", "b"):
+            part = _measure([row for row in sent if row.variant == variant], states, replied,
+                            bought)  # fmt: skip
+            part.pop("base")
+            variants.append({"variant": variant, **part})
+    base = total.pop("base")
+    return {
+        "recipients": campaign.size,
+        "control": campaign.control_size,
+        "pending": sum(
+            1 for row in rows if row.state == Recipient.State.PENDING and not row.control
+        ),
+        "skipped": sum(1 for row in rows if row.state == Recipient.State.SKIPPED),
+        **total,
+        "unsubscribed": _share(sum(1 for row in sent if row.dialog_id in stopped), base),
+        "control_conversion": control_conversion,
+        "effect": effect,
+        "variants": variants,
+    }
+
+
+def out(campaign: Campaign, user, *, full=False) -> dict:
+    data = {
+        "id": campaign.pk,
+        "name": campaign.name,
+        "segment": campaign.segment,
+        "city": campaign.city,
+        "channel_id": campaign.channel_id,
+        "channel": campaign.channel.title,
+        "text": campaign.text,
+        "text_b": campaign.text_b,
+        "status": campaign.status,
+        "size": campaign.size,
+        "control_size": campaign.control_size,
+        "sent": _sent(campaign),
+        "created_by": _person(campaign.created_by),
+        "created_at": campaign.created_at,
+        "approved_by": _person(campaign.approved_by),
+        "started_at": campaign.started_at,
+        "finished_at": campaign.finished_at,
+        "actions": _actions(user, campaign),
+    }
+    if full:
+        data["results"] = results(campaign)
+    return data
+
+
+def _sent(campaign: Campaign) -> int:
+    counted = getattr(campaign, "sent_count", None)
+    if counted is not None:
+        return counted
+    return campaign.recipients.filter(state=Recipient.State.SENT).count()
+
+
+def _person(user) -> str:
+    return (user.get_full_name() or user.email) if user else ""
+
+
+def _actions(user, campaign: Campaign) -> list[str]:
+    can = []
+    work = has_action(user, "campaigns.work")
+    if work and campaign.status == Campaign.Status.DRAFT:
+        can += ["edit", "launch"]
+    if has_action(user, "campaigns.approve") and campaign.status == Campaign.Status.APPROVAL:
+        can.append("approve")
+    if work and campaign.status in (Campaign.Status.APPROVAL, Campaign.Status.RUNNING):
+        can.append("stop")
+    return can
+
+
+def listing(user, status: str = "") -> dict:
+    rows = _rows()
+    counts = {name: 0 for name in Campaign.Status.values}
+    for row in Campaign.objects.values("status").annotate(total=Count("id")).order_by():
+        counts[row["status"]] = row["total"]
+    if status:
+        if status not in Campaign.Status.values:
+            raise ApiProblem(422, "bad_status")
+        rows = rows.filter(status=status)
+    return {"items": [out(row, user) for row in rows[:100]], "counts": counts}
+
+
+def get(user, campaign_id: int) -> dict:
+    return out(_get(campaign_id), user, full=True)
+
+
+def setup(user) -> dict:
+    return {
+        "segments": list(SEGMENTS),
+        "channels": [
+            {"id": row["id"], "title": row["title"]} for row in channels.mailing_channels()
+        ],  # fmt: skip
+        "can_work": has_action(user, "campaigns.work"),
+        "can_approve": has_action(user, "campaigns.approve"),
+        "approval_from": APPROVAL_FROM,
+        "control_from": CONTROL_FROM,
+        "stop_line": STOP_LINE.strip(),
+    }

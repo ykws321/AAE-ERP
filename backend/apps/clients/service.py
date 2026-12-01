@@ -615,3 +615,47 @@ def _merge(client: Client, parsed: dict, phones: list[dict], *, where: str) -> b
     if changed:
         client.save(update_fields=[*dict.fromkeys(changed), "updated_at"])
     return _add_contacts(client, phones) or bool(changed)
+
+
+# ---------- Согласие на рассылку ----------
+
+
+def set_consent(client_id: int, consent: bool, *, actor, request=None) -> Client:
+    """Сотрудник записывает согласие клиента на рассылку или снимает его."""
+    with transaction.atomic():
+        client = Client.objects.select_for_update().filter(pk=client_id).first()
+        if client is None:
+            raise ApiProblem(404, "not_found")
+        if client.mailing_consent == consent:
+            return client
+        client.mailing_consent = consent
+        client.mailing_consent_at = timezone.now() if consent else None
+        client.mailing_consent_by = actor if consent else None
+        client.save(update_fields=["mailing_consent", "mailing_consent_at", "mailing_consent_by"])
+    record("clients.consent_changed", actor=actor, request=request, obj=client,
+           data={"consent": consent})  # fmt: skip
+    return client
+
+
+def drop_consent(client_id: int | None) -> None:
+    """Клиент написал «стоп»: согласие на рассылку снято."""
+    if client_id is None:
+        return
+    changed = Client.objects.filter(pk=client_id, mailing_consent=True).update(
+        mailing_consent=False, mailing_consent_at=None, mailing_consent_by=None
+    )
+    if changed:
+        record("clients.consent_dropped", obj=Client(pk=client_id), data={"by": "stop"})
+
+
+def consenting(client_ids) -> set[int]:
+    """Клиенты с согласием на рассылку из списка. None — все клиенты с согласием."""
+    rows = Client.objects.filter(mailing_consent=True)
+    if client_ids is not None:
+        rows = rows.filter(pk__in=list(client_ids))
+    return set(rows.values_list("pk", flat=True))
+
+
+def in_city(city: str) -> set[int]:
+    """Клиенты города: сегмент «Регион». Регистр не важен."""
+    return set(Client.objects.filter(city__iexact=city.strip()).values_list("pk", flat=True))

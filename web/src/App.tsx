@@ -29,6 +29,7 @@ import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
 import Reports from "./sections/Reports";
+import Campaigns from "./sections/Campaigns";
 import Stock from "./sections/Stock";
 import CatalogQueue from "./sections/CatalogQueue";
 import Chat from "./sections/Chat";
@@ -363,6 +364,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             {section === "audit" && <Audit />}
             {section === "stock" && <Stock me={me} />}
             {section === "reports" && <Reports />}
+            {section === "campaigns" && <Campaigns />}
             {section && !BUILT.includes(section) && (
               <>
                 <h1>{t.menu[section] ?? section}</h1>
@@ -442,4 +444,5 @@ const BUILT = [
   "audit",
   "stock",
   "reports",
+  "campaigns",
 ];
