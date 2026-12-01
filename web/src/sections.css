@@ -3756,3 +3756,71 @@ p.order-debt {
     flex: none;
   }
 }
+
+/* Ритм и воронка «Возврат клиента» (S24): сигналы, результат, настройки воронок. */
+.signal-list {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0 0 12px;
+  list-style: none;
+}
+.signal-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+.outcome-form .switch {
+  flex-wrap: wrap;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.settings-funnel {
+  margin-bottom: 16px;
+}
+.settings-funnel h4 {
+  margin: 0 0 8px;
+  font-size: var(--t-m);
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 88px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.settings-row.rhythm-row {
+  grid-template-columns: minmax(0, 1fr) 96px;
+}
+.settings-row span {
+  display: grid;
+  min-width: 0;
+}
+.settings-row small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.settings-row input,
+.settings-row select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.settings-row input {
+  text-align: right;
+}
+@media (max-width: 860px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

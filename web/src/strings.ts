@@ -17,6 +17,9 @@ export const t = {
   sectionInWork: "Раздел в разработке.",
   noSections: "Для этой роли пока нет разделов.",
   errors: {
+    // Ритм и воронка «Возврат клиента» (S24).
+    bad_outcome: "Выберите результат сигнала.",
+    bad_setting: "Значение вне допустимых пределов. Проверьте поле.",
     // Раздел «Заказы» (S09).
     order_blocked: "Заказ не уходит: в проверке есть запрет. Исправьте строки заказа.",
     bad_quantity:
@@ -440,6 +443,7 @@ export const t = {
     growth: "Развитие клиента",
     complaint: "Рекламация",
     export: "Экспорт",
+    return: "Возврат клиента",
   } as Record<string, string>,
   dealStages: {
     new_client_new: "Новый лид",
@@ -467,6 +471,8 @@ export const t = {
     export_documents: "Документы",
     export_shipment: "Отгрузка",
     export_confirmation: "Подтверждение",
+    return_signal: "Сигнал",
+    return_waiting: "Ждём заказ",
   } as Record<string, string>,
   dealTasks: {
     new_client_new: "Ответить клиенту",
@@ -494,6 +500,8 @@ export const t = {
     export_documents: "Подготовить накладную, счёт и СНТ",
     export_shipment: "Передать груз перевозчику",
     export_confirmation: "Получить документы о получении товара",
+    return_signal: "Связаться с клиентом и выяснить причину",
+    return_waiting: "Проверить, что клиент сделал заказ",
   } as Record<string, string>,
   dealReasons: {
     price: "Цена",
@@ -529,6 +537,8 @@ export const t = {
     reassigned: "Сделка передана",
     task_added: "Задача поставлена",
     task_done: "Задача сделана",
+    outcome: "Результат сигнала",
+    settings_changed: "Настройки воронок изменены",
   } as Record<string, string>,
   deals: {
     newLead: "Новый лид",
@@ -1018,7 +1028,73 @@ export const t = {
     "channels.transcribe": "Расшифровка голосового",
     "jobs.prune": "Чистка очереди заданий",
     "orders.reserve": "Снятие резерва заказов через 3 дня",
+    "deals.rhythm": "Ритм клиентов и сигналы возврата",
     "pricelists.hints": "Подбор рубрик прайса с ИИ",
+  } as Record<string, string>,
+  // Ритм заказов и воронка «Возврат клиента» (S24, D-073).
+  rhythmStatus: {
+    active: "Активный",
+    risk: "Под риском",
+    high: "Высокий риск",
+    sleeping: "Уснувший",
+    lost: "Потерянный",
+  } as Record<string, string>,
+  rhythmSignals: {
+    rhythm: (item: { days?: number; threshold?: number }) =>
+      `Нет заказа ${item.days ?? 0} дн. при пороге ${item.threshold ?? 0} дн.`,
+    drop: (item: { usual?: string; now?: string }) =>
+      `Сумма 3 последних заказов упала: обычно ${item.usual ?? "0"}, сейчас ${item.now ?? "0"}.`,
+    group: (item: { groups?: string[] }) =>
+      `Клиент перестал брать: ${(item.groups ?? []).join(", ")}.`,
+  } as Record<
+    string,
+    (item: {
+      days?: number;
+      threshold?: number;
+      usual?: string;
+      now?: string;
+      groups?: string[];
+    }) => string
+  >,
+  dealOutcomes: {
+    will_order: "Заказ будет",
+    postpone: "Отложить до даты",
+    left: "Клиент ушёл",
+  } as Record<string, string>,
+  rhythm: {
+    days: (days: number, threshold: number) => `${days} дн. без заказа, порог ${threshold} дн.`,
+    signals: "Сигналы",
+    outcomeHint: "Закройте сигнал 1 из 3 результатов. Без результата сигнал не закрывается.",
+    outcomeDate: "Дата",
+    willOrderHint: "Когда клиент закажет. Система закроет сигнал, когда заказ придёт.",
+    postponeHint: "До какой даты отложить. Задача вернётся в этот день.",
+    leftHint: "Причина ухода нужна РОП и отчёту.",
+    save: "Сохранить результат",
+    dueToday: "Ждём заказ по ритму",
+    atRisk: "Клиенты под риском",
+    expected: (day: string) => `ждём заказ ${day}`,
+  },
+  funnelSettings: {
+    open: "Настройки воронок",
+    title: "Настройки воронок",
+    hint: "Сроки этапов и параметры ритма. Новое значение действует для новых задач. Журнал хранит каждое изменение.",
+    stages: "Сроки этапов",
+    minutes: "Срок",
+    noDeadline: "без срока",
+    units: { minutes: "мин", hours: "ч", days: "дн." } as Record<string, string>,
+    rhythm: "Ритм клиента",
+    defaultValue: (value: string) => `по умолчанию ${value}`,
+    readOnly: "Настройки меняет РОП или директор.",
+    saved: "Настройки сохранены.",
+  },
+  rhythmFields: {
+    factor: "Порог = ритм × множитель",
+    min_days: "Порог не меньше, дней",
+    max_days: "Порог не больше, дней",
+    new_days: "Порог клиента с 1–2 заказами, дней",
+    lost_days: "Клиент потерян через, дней",
+    window: "Ритм по последним заказам, штук",
+    drop_percent: "Падение суммы, %",
   } as Record<string, string>,
   // Раздел «Заказы» (S09, D-072): воронка 2 «Заказ».
   orders: {
@@ -1113,6 +1189,8 @@ export const t = {
     debtHint: "Отгружено и не оплачено. Долг из 1С система прочитает позже.",
     overdue: (count: number, sum: string) => `Просрочено заказов: ${count}, на ${sum}`,
     lastOrders: "Последние заказы",
+    rhythmLine: (interval: number | null, expected: string) =>
+      interval ? `Ритм: каждые ${interval} дн., ждём заказ ${expected}` : `Ждём заказ ${expected}`,
     inCard: "Заказы",
     // Карточка заказа
     steps: "Этапы заказа",

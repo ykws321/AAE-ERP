@@ -144,7 +144,8 @@ def test_routes_need_the_sales_role(client, staff):
 def test_meta_lists_funnels_and_people(client, staff):
     login(client, staff["manager"])
     meta = client.get(f"{DEALS}/meta").json()
-    assert [f["code"] for f in meta["funnels"]] == ["new_client", "growth", "complaint", "export"]
+    codes = [f["code"] for f in meta["funnels"]]
+    assert codes == ["new_client", "growth", "complaint", "export", "return"]
     first = meta["funnels"][0]["stages"]
     assert [(s["code"], s["minutes"]) for s in first][:3] == [
         ("new", 15),

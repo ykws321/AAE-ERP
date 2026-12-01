@@ -120,6 +120,8 @@ export type Merge = {
 
 export type DealsMeta = {
   funnels: { code: string; stages: { code: string; minutes: number | null }[] }[];
+  // Сделки этих воронок создаёт только система: «Возврат клиента».
+  system_funnels: string[];
   facts: string[];
   reasons: string[];
   sources: string[];
@@ -168,6 +170,33 @@ export type DealFull = Deal & {
   events: DealEvent[];
 };
 
+export type RhythmSignal = {
+  code: string;
+  status?: string;
+  days?: number;
+  threshold?: number;
+  usual?: string;
+  now?: string;
+  groups?: string[];
+};
+
+// Ритм заказов клиента (S24).
+export type RhythmRow = {
+  client_id: number;
+  client: string;
+  city: string;
+  orders: number;
+  last_order_on: string;
+  interval_days: number | null;
+  threshold_days: number;
+  expected_on: string;
+  days: number;
+  ratio: string;
+  status: string;
+  signals: RhythmSignal[];
+  owner: string;
+};
+
 export type Day = {
   overdue: TaskItem[];
   today: TaskItem[];
@@ -175,6 +204,15 @@ export type Day = {
   leads: Deal[];
   idle: Deal[];
   open: number;
+  due: RhythmRow[];
+  risk: RhythmRow[];
+};
+
+export type FunnelSettings = {
+  stages: { funnel: string; stage: string; default: number | null; minutes: number | null }[];
+  rhythm: Record<string, string | number>;
+  rhythm_default: Record<string, string | number>;
+  can_edit: boolean;
 };
 
 export type Board = {
@@ -826,6 +864,7 @@ export interface ClientOrders {
     packs: string | null;
     quantity: string;
   }[];
+  rhythm: Omit<RhythmRow, "client_id" | "client" | "city" | "owner"> | null;
   can_terms: boolean;
   can_order: boolean;
 }

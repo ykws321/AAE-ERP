@@ -105,3 +105,53 @@ class Task(models.Model):
 
     def __str__(self):
         return self.title or self.kind
+
+
+class Rhythm(models.Model):
+    """Ритм заказов клиента (S24): обычный интервал между заказами и порог сигнала.
+
+    Строку пересчитывает система по истории заказов. Человек её не правит.
+    """
+
+    client = models.OneToOneField(Client, on_delete=models.CASCADE, related_name="rhythm")
+    orders = models.PositiveIntegerField()
+    last_order_on = models.DateField()
+    # Медиана интервалов в днях. У клиента с 1 заказом интервала нет.
+    interval_days = models.PositiveIntegerField(null=True, blank=True)
+    threshold_days = models.PositiveIntegerField()
+    expected_on = models.DateField()
+    days = models.PositiveIntegerField()
+    ratio = models.DecimalField(max_digits=7, decimal_places=2)
+    status = models.CharField(max_length=10, db_index=True)
+    # Сигналы, кроме ритма: падение суммы, ушедшая группа товара.
+    signals = models.JSONField(default=list, blank=True)
+    # Менеджер последнего заказа: ему идёт сделка «Возврат клиента».
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "ритм клиента"
+        verbose_name_plural = "ритмы клиентов"
+
+    def __str__(self):
+        return f"ритм {self.client_id}"
+
+
+class Setting(models.Model):
+    """Настройка воронок без программиста: срок этапа, параметры ритма. Журнал хранит правку."""
+
+    key = models.CharField(max_length=80, unique=True)
+    value = models.JSONField(null=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "настройка воронок"
+        verbose_name_plural = "настройки воронок"
+
+    def __str__(self):
+        return self.key

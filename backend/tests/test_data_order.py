@@ -279,6 +279,7 @@ def test_head_answers_same_and_different(client, head):
         "clients.pairs",
         "deals.all",
         "deals.approve",
+        "deals.settings",
         "deals.work",
         "orders.all",
         "orders.approve",

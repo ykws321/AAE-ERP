@@ -97,6 +97,18 @@ class FrequentOut(Schema):
     quantity: Decimal | None
 
 
+class RhythmOut(Schema):
+    orders: int
+    last_order_on: date
+    interval_days: int | None
+    threshold_days: int
+    expected_on: date
+    days: int
+    ratio: Decimal
+    status: str
+    signals: list[dict]
+
+
 class ClientOrdersOut(Schema):
     client_id: int
     client_name: str
@@ -106,6 +118,7 @@ class ClientOrdersOut(Schema):
     overdue_orders: int
     orders: list[RowOut]
     frequent: list[FrequentOut]
+    rhythm: RhythmOut | None
     can_terms: bool
     can_order: bool
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { stageName, useDealsMeta } from "../deals";
@@ -8,6 +9,7 @@ import { t } from "../strings";
 import type { Board, Deal } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
+import FunnelSettings from "./FunnelSettings";
 
 // Карточка сделки в списке этапа и в списках дня.
 export function DealCard({
@@ -73,6 +75,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
+  const [settings, setSettings] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -107,7 +110,19 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
         </select>
         {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
         {board && <span className="count num">{t.deals.closed30(board.won, board.lost)}</span>}
+        <button className="ghost with-icon" type="button" onClick={() => setSettings(true)}>
+          <SlidersHorizontal aria-hidden="true" />
+          {t.funnelSettings.open}
+        </button>
       </div>
+      {settings && (
+        <FunnelSettings
+          onClose={() => {
+            setSettings(false);
+            setTurn((value) => value + 1);
+          }}
+        />
+      )}
       {error && <ErrorLine text={error} />}
       {!board && !error && <p className="muted">{t.loading}</p>}
       {board && (

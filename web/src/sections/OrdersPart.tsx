@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatMoment } from "../format";
+import { formatDate, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
@@ -82,6 +82,19 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
             </button>
           )}
         </div>
+      )}
+      {data.rhythm && (
+        <p className="order-debt">
+          <span>
+            {o.rhythmLine(data.rhythm.interval_days, formatDate(data.rhythm.expected_on))}
+          </span>
+          <span
+            className={data.rhythm.status === "active" ? "badge" : "badge status-refused"}
+            title={t.rhythm.days(data.rhythm.days, data.rhythm.threshold_days)}
+          >
+            {t.rhythmStatus[data.rhythm.status]}
+          </span>
+        </p>
       )}
       <p className="order-debt">
         <span title={o.debtHint}>

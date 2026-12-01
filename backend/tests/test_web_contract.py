@@ -189,3 +189,11 @@ def test_orders_texts_match_the_server():
     actions = re.search(r"^    actions: \{\n(.*?)^    \}", STRINGS, re.S | re.M).group(1)
     labels = set(re.findall(r"^      (\w+):", actions, re.M))
     assert set(orders.ACTIONS) - {"edit"} <= labels | {"approve"}
+
+
+def test_rhythm_texts_match_the_server():
+    """Ритм и воронка «Возврат клиента» (S24): статусы, сигналы, результаты, поля настроек."""
+    assert keys_of("rhythmStatus") == set(funnels.RHYTHM_STATUSES)
+    assert keys_of("rhythmSignals") == set(funnels.SIGNALS)
+    assert keys_of("dealOutcomes") == set(funnels.OUTCOMES)
+    assert keys_of("rhythmFields") == set(funnels.RHYTHM)

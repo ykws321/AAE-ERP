@@ -520,6 +520,8 @@ def submit(user, order_id: int, *, request=None) -> Order:
     record("orders.submitted", actor=user, request=request, obj=order,
            data={"stage": order.stage, "checks": [item["code"] for item in found],
                  "total": str(order.total)})  # fmt: skip
+    if order.stage == Stage.RESERVE:
+        deals.order_placed(order.client_id)
     return order
 
 
@@ -541,6 +543,8 @@ def decide(user, order_id: int, *, approve: bool, note: str = "", request=None) 
     action = "orders.approved" if approve else "orders.rejected"
     record(action, actor=user, request=request, obj=order,
            data={"checks": [item["code"] for item in order.checks]})  # fmt: skip
+    if approve:
+        deals.order_placed(order.client_id)
     return order
 
 
@@ -780,6 +784,7 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
            data={"stage": order.stage, "due_on": str(order.due_on or "")})  # fmt: skip
     if order.stage == Stage.CLOSED:
         _closed(order, user, request)
+    deals.refresh_rhythm(order.client_id)  # отгрузка — покупка: ритм клиента новый
     return order
 
 
@@ -931,6 +936,7 @@ def client_summary(user, client_id: int) -> dict:
         **debt(client.pk),
         "orders": [row_out(row) for row in last],
         "frequent": frequent(client.pk),
+        "rhythm": deals.rhythm_view(client.pk),
         "can_terms": has_action(user, "orders.terms"),
         "can_order": has_action(user, "orders.work"),
     }
@@ -977,6 +983,35 @@ def frequent(client_id: int) -> list[dict]:
             }
         )
     return result
+
+
+def purchases(client_id: int) -> list[dict]:
+    """История покупок клиента для ритма: отгруженные заказы системы. История 1С придёт в S06."""
+    rows = list(
+        Order.objects.filter(client_id=client_id, shipped_at__isnull=False)
+        .exclude(stage=Stage.CANCELLED)
+        .prefetch_related("lines")
+        .order_by("shipped_at", "id")
+    )
+    ids = {line.product_id for order in rows for line in order.lines.all()}
+    groups = catalog.groups_of(ids)
+    return [
+        {
+            "day": timezone.localtime(order.shipped_at).date(),
+            "total": order.total,
+            "groups": frozenset(
+                groups[line.product_id] for line in order.lines.all() if groups.get(line.product_id)
+            ),
+            "owner_id": order.owner_id,
+        }
+        for order in rows
+    ]
+
+
+def purchase_clients() -> list[int]:
+    """Клиенты, у которых есть отгруженный заказ."""
+    rows = Order.objects.filter(shipped_at__isnull=False).exclude(stage=Stage.CANCELLED)
+    return sorted(set(rows.values_list("client_id", flat=True)))
 
 
 # ---------- Поиск товара и клиента для формы ----------

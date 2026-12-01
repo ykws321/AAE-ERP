@@ -1,6 +1,7 @@
 """Маршруты сделок. Сделки живут в разделе «Клиенты»; экран «Мой день» читает их списки."""
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from django.utils import timezone
 from ninja import Query, Router, Schema
@@ -31,6 +32,7 @@ class FunnelOut(Schema):
 
 class MetaOut(Schema):
     funnels: list[FunnelOut]
+    system_funnels: list[str]
     facts: list[str]
     reasons: list[str]
     sources: list[str]
@@ -84,6 +86,22 @@ class DealFull(DealOut):
     events: list[EventOut]
 
 
+class RhythmOut(Schema):
+    client_id: int
+    client: str
+    city: str
+    orders: int
+    last_order_on: date
+    interval_days: int | None
+    threshold_days: int
+    expected_on: date
+    days: int
+    ratio: Decimal
+    status: str
+    signals: list[dict]
+    owner: str
+
+
 class DayOut(Schema):
     overdue: list[TaskOut]
     today: list[TaskOut]
@@ -91,6 +109,40 @@ class DayOut(Schema):
     leads: list[DealOut]
     idle: list[DealOut]
     open: int
+    due: list[RhythmOut]
+    risk: list[RhythmOut]
+
+
+class StageSettingOut(Schema):
+    funnel: str
+    stage: str
+    default: int | None
+    minutes: int | None
+
+
+class SettingsOut(Schema):
+    stages: list[StageSettingOut]
+    rhythm: dict
+    rhythm_default: dict
+    can_edit: bool
+
+
+class StageSettingIn(Schema):
+    funnel: str
+    stage: str
+    minutes: int | None = None
+
+
+class SettingsIn(Schema):
+    stages: list[StageSettingIn] = []
+    rhythm: dict = {}
+
+
+class OutcomeIn(Schema):
+    outcome: str
+    on: str | None = None
+    reason: str = ""
+    note: str = ""
 
 
 class ColumnOut(Schema):
@@ -204,11 +256,16 @@ def _full(deal) -> dict:
 @require_action("deals.work")
 def meta(request):
     """Воронки, причины отказа, источники и сотрудники для форм."""
+    table = service.stage_table()
     return {
         "funnels": [
-            {"code": code, "stages": [{"code": s, "minutes": m} for s, m in order]}
+            {
+                "code": code,
+                "stages": [{"code": stage, "minutes": table[(code, stage)]} for stage, _ in order],
+            }
             for code, order in funnels.FUNNELS.items()
         ],
+        "system_funnels": list(funnels.SYSTEM_FUNNELS),
         "facts": list(funnels.FACTS),
         "reasons": list(funnels.LOST_REASONS),
         "sources": list(funnels.SOURCES),
@@ -226,6 +283,7 @@ def my_day(request, scope: str = Query("mine", pattern="^(mine|all)$")):
     day = service.my_day(request.user, scope)
     return {
         **day,
+        **service.rhythm_lists(request.user, scope),
         "overdue": [_task(task) for task in day["overdue"]],
         "today": [_task(task) for task in day["today"]],
         "leads": [_deal(deal) for deal in day["leads"]],
@@ -246,6 +304,21 @@ def board(request, funnel: str = "new_client", scope: str = Query("mine", patter
             for column in data["stages"]
         ],
     }
+
+
+@router.get("/settings", response=SettingsOut)
+@require_section("clients")
+@require_action("deals.work")
+def read_settings(request):
+    """Сроки этапов и параметры ритма. Править может РОП, директор, владелец платформы."""
+    return service.settings_view(request.user)
+
+
+@router.post("/settings", response=SettingsOut)
+@require_section("clients")
+@require_action("deals.settings")
+def change_settings(request, body: SettingsIn):
+    return service.set_settings(request.user, body.model_dump(), request=request)
 
 
 @router.get("/client/{client_id}", response=list[DealOut])
@@ -308,6 +381,16 @@ def lost(request, deal_id: int, body: LostIn):
 @require_action("deals.work")
 def won(request, deal_id: int):
     return _full(service.close_won(request.user, deal_id, request=request))
+
+
+@router.post("/{deal_id}/outcome", response=DealFull)
+@require_section("clients")
+@require_action("deals.work")
+def outcome(request, deal_id: int, body: OutcomeIn):
+    """Результат сигнала «Возврат клиента»: заказ будет, отложить, клиент ушёл."""
+    deal = service.return_outcome(request.user, deal_id, body.outcome, on=body.on,
+                                  reason=body.reason, note=body.note, request=request)  # fmt: skip
+    return _full(service.get_deal(request.user, deal.pk))
 
 
 @router.post("/{deal_id}/owner", response=DealFull)
