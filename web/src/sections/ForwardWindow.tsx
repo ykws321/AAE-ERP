@@ -1,0 +1,138 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Search } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { formatPhone } from "../format";
+import { problemText, useDebounced } from "../hooks";
+import { MAX_FORWARD_DIALOGS } from "../messages";
+import { errorText, t } from "../strings";
+import type { ChatDialog, ForwardResult } from "../types";
+import { Modal } from "../ui";
+
+const API = "/api/v1/chat";
+
+function title(dialog: ChatDialog): string {
+  return dialog.title || formatPhone(dialog.phone) || dialog.channel;
+}
+
+// Окно «Переслать» (S29): поиск диалога, до 5 диалогов, итог по каждому диалогу.
+export default function ForwardWindow(props: {
+  messages: number[];
+  onClose: (sent: boolean) => void;
+}) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text);
+  const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
+  const [picked, setPicked] = useState<ChatDialog[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<ForwardResult[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getJson<{ items: ChatDialog[] }>(`${API}/dialogs`, { q: query })
+      .then((data) => active && setDialogs(data.items.filter((row) => !row.is_personal)))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  function toggle(dialog: ChatDialog) {
+    if (picked.some((row) => row.id === dialog.id)) {
+      setPicked(picked.filter((row) => row.id !== dialog.id));
+      setError("");
+    } else if (picked.length >= MAX_FORWARD_DIALOGS) {
+      setError(t.chat.forwardLimit);
+    } else {
+      setPicked([...picked, dialog]);
+      setError("");
+    }
+  }
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const rows = await postJson<ForwardResult[]>(`${API}/messages/forward`, {
+        messages: props.messages,
+        dialogs: picked.map((row) => row.id),
+      });
+      setResult(rows);
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const names = new Map([...(dialogs ?? []), ...picked].map((row) => [row.id, title(row)]));
+  // Список: сначала выбранные, потом найденные.
+  const rows = [
+    ...picked,
+    ...(dialogs ?? []).filter((row) => !picked.some((item) => item.id === row.id)),
+  ];
+  return (
+    <Modal title={t.chat.forwardTitle} onClose={() => props.onClose(result !== null)}>
+      {result ? (
+        <div className="form">
+          <p role="status">{t.chat.forwardDone(result.filter((row) => row.sent > 0).length)}</p>
+          {result
+            .filter((row) => row.error)
+            .map((row) => (
+              <p key={row.dialog} className="form-hint msg-problem">
+                {t.chat.forwardFailed(names.get(row.dialog) ?? "", errorText(row.error))}
+              </p>
+            ))}
+          <div className="actions">
+            <button className="primary" type="button" onClick={() => props.onClose(true)}>
+              {t.close}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className="form" onSubmit={(event) => void send(event)}>
+          <p className="form-hint">{t.chat.forwardHint(props.messages.length)}</p>
+          <label className="search">
+            <Search aria-hidden="true" />
+            <input
+              type="search"
+              value={text}
+              placeholder={t.chat.search}
+              aria-label={t.search}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+          {!dialogs && !error && <p className="muted">{t.loading}</p>}
+          <fieldset className="checks forward-list" aria-label={t.chat.dialogs}>
+            {rows.map((dialog) => (
+              <label key={dialog.id}>
+                <input
+                  type="checkbox"
+                  checked={picked.some((row) => row.id === dialog.id)}
+                  onChange={() => toggle(dialog)}
+                />
+                {title(dialog)}
+                <small>{[dialog.client, dialog.channel].filter(Boolean).join(" · ")}</small>
+              </label>
+            ))}
+          </fieldset>
+          {error && (
+            <p className="form-hint msg-problem" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <button className="ghost" type="button" onClick={() => props.onClose(false)}>
+              {t.chat.cancel}
+            </button>
+            <button className="primary" type="submit" disabled={busy || picked.length === 0}>
+              {t.chat.forwardGo}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}

@@ -73,6 +73,8 @@ class FakeGateway:
         self.fail = set()
         self.media = (b"file-bytes", "image/jpeg", "")
         self.next_id = "OUT-1"
+        self.quotes = []  # цитата каждого отправленного сообщения или None
+        self.actions = []  # реакции, правки и удаления у всех
 
     def _check(self, name, status=0):
         if name in self.fail:
@@ -113,29 +115,48 @@ class FakeGateway:
     def logout(self, code):
         self._check("logout")
 
-    def send_voice(self, code, chat_id, data, *, recording_ms=0):
+    def send_voice(self, code, chat_id, data, *, recording_ms=0, quoted=None):
         self._check_send()
         self.calls.append("voice")
         self.sent.append((code, chat_id, "voice", data))
         self.typing.append(recording_ms)
+        self.quotes.append(quoted)
         return self.next_id
+
+    def send_reaction(self, code, chat_id, remote_id, from_me, emoji):
+        self._check("action", 400)
+        self._check("action_down")
+        self.actions.append(("react", code, chat_id, remote_id, from_me, emoji))
+
+    def edit_text(self, code, chat_id, remote_id, text):
+        self._check("action", 400)
+        self._check("action_down")
+        self.actions.append(("edit", code, chat_id, remote_id, text))
+
+    def delete_for_all(self, code, chat_id, remote_id):
+        self._check("action", 400)
+        self._check("action_down")
+        self.actions.append(("delete", code, chat_id, remote_id))
 
     def mark_read(self, code, chat_id, remote_ids):
         self._check("read", 500)
         self.read.append((code, chat_id, remote_ids))
         self.calls.append("read")
 
-    def send_text(self, code, chat_id, text, *, typing_ms=0):
+    def send_text(self, code, chat_id, text, *, typing_ms=0, quoted=None):
         self._check_send()
         self.calls.append("send")
         self.sent.append((code, chat_id, text))
         self.typing.append(typing_ms)
+        self.quotes.append(quoted)
         return self.next_id
 
-    def send_media(self, code, chat_id, *, kind, mime, name, data, caption="", typing_ms=0):
+    def send_media(self, code, chat_id, *, kind, mime, name, data, caption="", typing_ms=0,
+                   quoted=None):  # fmt: skip
         self._check_send()
         self.sent.append((code, chat_id, kind, mime, name, data, caption))
         self.typing.append(typing_ms)
+        self.quotes.append(quoted)
         return self.next_id
 
     def download(self, code, raw, *, voice=False):
@@ -148,7 +169,8 @@ class FakeGateway:
 def gw(monkeypatch):
     fake = FakeGateway()
     names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download",
-             "mark_read", "set_hook", "send_voice")  # fmt: skip
+             "mark_read", "set_hook", "send_voice", "send_reaction", "edit_text",
+             "delete_for_all")  # fmt: skip
     for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
@@ -532,7 +554,7 @@ def test_parse_reads_a_part_of_the_history():
     # Живое сообщение историей не считается.
     _, live = gateway.parse(upsert("wa1", "L-1"))
     assert "history" not in live[0]
-    assert gateway.HOOK_EVENTS[-1] == "MESSAGES_SET" and gateway.SETTINGS["syncFullHistory"]
+    assert "MESSAGES_SET" in gateway.HOOK_EVENTS and gateway.SETTINGS["syncFullHistory"]
 
 
 def test_history_fills_dialogs_without_leads_and_without_the_agent(client, staff, gw):
@@ -867,7 +889,7 @@ def test_reply_from_the_system_needs_send_mode(client, staff, gw, monkeypatch):
     gw.next_id = "OUT-2"
     second = post_json(client, url, {"text": "Прайс отправлю"}).json()
 
-    def early_echo(code, chat_id, text, *, typing_ms=0):
+    def early_echo(code, chat_id, text, *, typing_ms=0, quoted=None):
         hook(client, upsert(channel.code, "OUT-2", from_me=True))
         seen = {"keyId": "OUT-2", "remoteJid": JID, "fromMe": True, "status": "READ"}
         hook(client, {"event": "messages.update", "instance": channel.code, "data": seen})
@@ -3033,7 +3055,7 @@ def test_employee_sends_a_voice_message(client, staff, gw, settings, monkeypatch
     # Сервер читает запись не дальше предела: большой файл не занимает память целиком.
     seen, real_send = [], service.send_voice
 
-    def spy(user, dialog_id, *, data, request=None):
+    def spy(user, dialog_id, *, data, reply_to=None, request=None):
         seen.append(len(data))
         return real_send(user, dialog_id, data=data, request=request)
 
@@ -3075,7 +3097,7 @@ def test_employee_sends_a_voice_message(client, staff, gw, settings, monkeypatch
     # Шлюз прислал копию голосового раньше ответа на запрос: копия и её файл уходят.
     real, ids = gw.send_voice, iter(range(2, 100))
 
-    def echo_first(code, chat_id, data, *, recording_ms=0):
+    def echo_first(code, chat_id, data, *, recording_ms=0, quoted=None):
         gw.next_id = f"V-{next(ids)}"
         audio = media_message("audioMessage", ptt=True, mimetype="audio/ogg; codecs=opus")
         hook(client, upsert(code, gw.next_id, from_me=True, message=audio, stamp=1764600000))

@@ -252,6 +252,28 @@ class Message(models.Model):
     # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
     call_state = models.CharField(max_length=10, choices=CallState.choices, blank=True)
     call_video = models.BooleanField(default=False)
+    # Ответ на сообщение: цитата сверху пузыря (S29).
+    reply_to = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Реакции: собеседник и компания ставят по 1 реакции, как в WhatsApp.
+    reactions = models.JSONField(default=dict, blank=True)
+    # Правка текста: система хранит первый текст. Правку видит лента.
+    original_text = models.TextField(blank=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
+    # Удаление у всех: client — удалил собеседник, company — удалила компания. Текст остаётся в
+    # системе: история переписки не теряется (limits.md, пункт 1).
+    deleted = models.CharField(max_length=10, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    # Закреплено: отметка диалога для всех сотрудников. Избранное: у каждого сотрудника своё.
+    # Обе отметки система не шлёт в WhatsApp.
+    pinned_at = models.DateTimeField(null=True, blank=True)
+    pinned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    starred_by = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+")
+    # Пересланное сообщение: метка «Переслано» в ленте.
+    forwarded = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

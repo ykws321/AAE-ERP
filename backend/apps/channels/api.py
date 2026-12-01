@@ -145,6 +145,18 @@ class MediaOut(Schema):
     size: int
 
 
+class QuoteOut(Schema):
+    """Короткий вид сообщения: цитата ответа, закреплённое и избранное."""
+
+    id: int
+    direction: str
+    kind: str
+    text: str
+    author: str
+    sent_at: datetime
+    deleted: str
+
+
 class MessageOut(Schema):
     id: int
     direction: str
@@ -166,6 +178,16 @@ class MessageOut(Schema):
     # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
     call_state: str
     call_video: bool
+    # Действия S29: цитата ответа, реакции {"client": "👍", "company": "❤️"}, правка,
+    # удаление у всех (client или company), закрепление, избранное человека, пересылка.
+    quote: QuoteOut | None
+    reactions: dict[str, str]
+    edited: bool
+    original_text: str
+    deleted: str
+    pinned: bool
+    starred: bool
+    forwarded: bool
 
 
 class ComposeOut(Schema):
@@ -183,6 +205,9 @@ class FeedOut(Schema):
     stopped: bool
     compose: ComposeOut
     items: list[MessageOut]
+    # Закреплённые сообщения диалога и избранное человека: новые сверху.
+    pinned: list[QuoteOut]
+    starred: list[QuoteOut]
 
 
 class DoneOut(Schema):
@@ -197,6 +222,11 @@ class DialogFilter(Schema):
 
 class TextIn(Schema):
     text: str = Field(max_length=20000)
+
+
+class SendIn(TextIn):
+    # Ответ на сообщение этого диалога: цитата над ответом.
+    reply_to: int | None = None
 
 
 class PersonalIn(Schema):
@@ -283,7 +313,20 @@ def _dialog(dialog) -> dict:
     }
 
 
-def _message(message, busy=()) -> dict:
+def _quote(message) -> dict:
+    # У голосового нет текста: цитата берёт расшифровку.
+    return {
+        "id": message.pk,
+        "direction": message.direction,
+        "kind": message.kind,
+        "text": (message.text or message.transcript)[:160],
+        "author": _name(message.author),
+        "sent_at": message.sent_at,
+        "deleted": message.deleted,
+    }
+
+
+def _message(message, busy=(), starred=()) -> dict:
     due = message.due_at if message.status == "queued" else None
     media = None
     if message.media_path:
@@ -311,7 +354,20 @@ def _message(message, busy=()) -> dict:
         "held": due is not None and due > timezone.now() + HELD,
         "call_state": message.call_state,
         "call_video": message.call_video,
+        "quote": _quote(message.reply_to) if message.reply_to_id and message.reply_to else None,
+        "reactions": {side: str(emoji) for side, emoji in (message.reactions or {}).items()},
+        "edited": message.edited_at is not None,
+        "original_text": message.original_text,
+        "deleted": message.deleted,
+        "pinned": message.pinned_at is not None,
+        "starred": message.pk in starred,
+        "forwarded": message.forwarded,
     }
+
+
+def _one(request, message) -> dict:
+    """Ответ действия: сообщение с отметкой избранного этого человека."""
+    return _message(message, starred=service.starred_ids(request.user, [message]))
 
 
 @router.get("/channels", response=ChannelsOut)
@@ -439,13 +495,17 @@ def reach(request, body: ReachIn):
 def feed(request, dialog_id: int, before: int | None = None):
     dialog, rows = service.messages(request.user, dialog_id, before=before)
     busy = service.transcribing(rows)
+    pinned, starred = service.marked(request.user, dialog)
+    mine = service.starred_ids(request.user, rows)
     return {
         "dialog": _dialog(dialog),
         "can_send": service.can_send(dialog),
         "can_transcribe": service.transcribe.is_on(),
         "stopped": openers.stopped(dialog),
         "compose": openers.state(dialog, timezone.now()),
-        "items": [_message(row, busy) for row in rows],
+        "items": [_message(row, busy, mine) for row in rows],
+        "pinned": [_quote(row) for row in pinned],
+        "starred": [_quote(row) for row in starred],
     }
 
 
@@ -487,29 +547,35 @@ def stop(request, dialog_id: int, body: StopIn):
 @router.post("/dialogs/{dialog_id}/send", response=MessageOut)
 @require_section("chat")
 @require_action("chat.work")
-def send(request, dialog_id: int, body: TextIn):
+def send(request, dialog_id: int, body: SendIn):
     """Сообщение идёт в очередь номера. Ответ: сообщение в состоянии «в очереди»."""
-    return _message(service.send(request.user, dialog_id, body.text, request=request))
+    sent = service.send(request.user, dialog_id, body.text, reply_to=body.reply_to,
+                        request=request)  # fmt: skip
+    return _message(sent)
 
 
 @router.post("/dialogs/{dialog_id}/send-file", response=MessageOut)
 @require_section("chat")
 @require_action("chat.work")
-def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[str] = ""):
+def send_file(request, dialog_id: int, file: File[UploadedFile], caption: Form[str] = "",
+              reply_to: Form[int | None] = None):  # fmt: skip
     """Файл из системы. Сервер читает не больше предела: большой файл получает отказ."""
     data = file.read(service.MAX_UPLOAD + 1)
     sent = service.send_file(request.user, dialog_id, name=file.name or "", data=data,
-                             caption=caption, request=request)  # fmt: skip
+                             caption=caption, reply_to=reply_to, request=request)  # fmt: skip
     return _message(sent)
 
 
 @router.post("/dialogs/{dialog_id}/send-voice", response=MessageOut)
 @require_section("chat")
 @require_action("chat.work")
-def send_voice(request, dialog_id: int, file: File[UploadedFile]):
+def send_voice(request, dialog_id: int, file: File[UploadedFile],
+               reply_to: Form[int | None] = None):  # fmt: skip
     """Голосовое из системы. Сервер читает не больше предела: длинная запись получает отказ."""
     data = file.read(service.MAX_VOICE + 1)
-    return _message(service.send_voice(request.user, dialog_id, data=data, request=request))
+    sent = service.send_voice(request.user, dialog_id, data=data, reply_to=reply_to,
+                              request=request)  # fmt: skip
+    return _message(sent)
 
 
 @router.post("/messages/{message_id}/cancel", response=DoneOut)
@@ -526,7 +592,82 @@ def cancel_message(request, message_id: int):
 @require_action("chat.work")
 def retry_message(request, message_id: int):
     """Ставит в очередь снова сообщение с ошибкой или без подтверждения."""
-    return _message(service.retry_message(request.user, message_id, request=request))
+    return _one(request, service.retry_message(request.user, message_id, request=request))
+
+
+class ReactIn(Schema):
+    # Пустая строка снимает реакцию компании.
+    emoji: str = Field("", max_length=32)
+
+
+class OnIn(Schema):
+    on: bool
+
+
+class ForwardIn(Schema):
+    messages: list[int] = Field(max_length=service.MAX_FORWARD_MESSAGES)
+    dialogs: list[int] = Field(max_length=service.MAX_FORWARD_DIALOGS)
+
+
+class ForwardOut(Schema):
+    dialog: int
+    sent: int
+    error: str
+
+
+@router.post("/messages/{message_id}/react", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def react(request, message_id: int, body: ReactIn):
+    """Реакция компании. Она уходит в WhatsApp сразу, без очереди номера."""
+    return _one(request, service.react(request.user, message_id, body.emoji, request=request))
+
+
+@router.post("/messages/{message_id}/edit", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def edit_message(request, message_id: int, body: TextIn):
+    """Правка текста компании у собеседника: 15 минут после отправки."""
+    edited = service.edit_message(request.user, message_id, body.text, request=request)
+    return _one(request, edited)
+
+
+@router.post("/messages/{message_id}/delete", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def delete_message(request, message_id: int):
+    """Удаление у всех: собеседник не видит сообщение. В системе оно остаётся с меткой."""
+    return _one(request, service.delete_for_all(request.user, message_id, request=request))
+
+
+@router.post("/messages/{message_id}/pin", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def pin_message(request, message_id: int, body: OnIn):
+    return _one(request, service.pin_message(request.user, message_id, body.on, request=request))
+
+
+@router.post("/messages/{message_id}/star", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def star_message(request, message_id: int, body: OnIn):
+    return _one(request, service.star_message(request.user, message_id, body.on, request=request))
+
+
+@router.post("/messages/{message_id}/to-note", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def message_to_note(request, message_id: int):
+    """Текст сообщения в заметку клиента. Маршрут проверяет и право править клиента."""
+    return _one(request, service.message_to_note(request.user, message_id, request=request))
+
+
+@router.post("/messages/forward", response=list[ForwardOut])
+@require_section("chat")
+@require_action("chat.work")
+def forward(request, body: ForwardIn):
+    """Пересылка сообщений в диалоги: каждое встаёт в очередь номера своего диалога."""
+    return service.forward(request.user, body.messages, body.dialogs, request=request)
 
 
 @router.post("/messages/{message_id}/transcribe", response=MessageOut)
@@ -534,7 +675,7 @@ def retry_message(request, message_id: int):
 @require_action("chat.work")
 def transcribe_message(request, message_id: int):
     """Расшифровка голосового сообщения. Работает служба в сети компании."""
-    return _message(service.transcribe_message(request.user, message_id, request=request))
+    return _one(request, service.transcribe_message(request.user, message_id, request=request))
 
 
 @router.get("/media/{message_id}")

@@ -260,7 +260,30 @@ export type ChatMessage = {
   // Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
   call_state: string;
   call_video: boolean;
+  // Действия S29: цитата ответа, реакции сторон, правка, удаление у всех и отметки.
+  quote: ChatQuote | null;
+  reactions: { client?: string; company?: string };
+  edited: boolean;
+  original_text: string;
+  deleted: "" | "client" | "company";
+  pinned: boolean;
+  starred: boolean;
+  forwarded: boolean;
 };
+
+// Короткий вид сообщения: цитата ответа, закреплённое и избранное.
+export type ChatQuote = {
+  id: number;
+  direction: "in" | "out";
+  kind: string;
+  text: string;
+  author: string;
+  sent_at: string;
+  deleted: string;
+};
+
+// Итог пересылки по каждому диалогу: сколько встало в очередь и код отказа.
+export type ForwardResult = { dialog: number; sent: number; error: string };
 
 // Подсказка для поля ввода: человек пишет первым? Тогда запрет: «стоп» или пауза номера.
 export type ChatCompose = {
@@ -276,6 +299,9 @@ export type ChatFeed = {
   stopped: boolean;
   compose: ChatCompose;
   items: ChatMessage[];
+  // Закреплённые сообщения диалога и избранное человека: новые сверху.
+  pinned: ChatQuote[];
+  starred: ChatQuote[];
 };
 
 export type SecretRow = {

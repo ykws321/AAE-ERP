@@ -4,6 +4,7 @@ import hashlib
 import io
 import mimetypes
 import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -69,6 +70,18 @@ TEMPO = {
     "typing_cps": (2, 20),
     "typing_max": (0, 25),
 }
+# Номер сообщения, которое ещё не ушло в WhatsApp: настоящий номер шлюз даёт после отправки.
+LOCAL = "local-"
+# Действия с сообщением (S29). Сроки как в WhatsApp: правка 15 минут, удаление у всех 2 дня.
+EDIT_WINDOW = timedelta(minutes=15)
+DELETE_WINDOW = timedelta(days=2)
+MAX_PINS = 3  # закреплённых сообщений в диалоге: 4-е снимает самое старое
+MAX_EMOJI = 16
+MAX_FORWARD_MESSAGES = 20
+MAX_FORWARD_DIALOGS = 5
+MAX_STARRED = 50  # избранных сообщений в ответе ленты
+MEDIA_KINDS = ("image", "video", "voice", "audio", "file")
+
 MAX_UPLOAD = 16 * 1024 * 1024
 # Голосовое из системы: запись браузера. Вид записи система узнаёт по первым байтам файла.
 MAX_VOICE = 5 * 1024 * 1024
@@ -569,6 +582,8 @@ def handle(body: dict) -> list[str]:
             done.append("ack")
         elif event["type"] == "call":
             done.append(_store_call(channel, event))
+        elif event["type"] in ("reaction", "edited", "deleted"):
+            done.append(_change(channel, event))
         elif event["type"] == "history":
             stored = sum(
                 1
@@ -646,6 +661,43 @@ def _store_call(channel: Channel, event: dict) -> str:
     return "stored"
 
 
+def _change(channel: Channel, event: dict) -> str:
+    """Реакция, правка или удаление у всех от шлюза. Сообщения нет в системе — событие мимо."""
+    with transaction.atomic():
+        rows = Message.objects.select_for_update().filter(dialog__channel=channel)
+        message = rows.filter(
+            dialog__chat_id=event["chat_id"], remote_id=event["remote_id"]
+        ).first()
+        if message is None or message.dialog.is_personal:
+            return "unknown_message"
+        if event["type"] == "reaction":
+            side = "company" if event["from_me"] else "client"
+            reactions = dict(message.reactions)
+            if event["emoji"]:
+                reactions[side] = event["emoji"]
+            else:
+                reactions.pop(side, None)
+            message.reactions = reactions
+            message.save(update_fields=["reactions"])
+            return "reaction"
+        if event["type"] == "edited":
+            text = event["text"][:MAX_TEXT]
+            if not text or text == message.text:
+                return "edited"
+            if not message.edited_at:
+                message.original_text = message.text
+            message.text, message.edited_at = text, timezone.now()
+            message.save(update_fields=["text", "original_text", "edited_at"])
+            _retext_dialog(message)
+            return "edited"
+        # Удаление у всех: текст остаётся в системе, лента показывает метку.
+        if not message.deleted:
+            message.deleted = "company" if event["from_me"] else "client"
+            message.deleted_at = timezone.now()
+            message.save(update_fields=["deleted", "deleted_at"])
+        return "deleted"
+
+
 def _store(channel: Channel, event: dict) -> str:
     chat_id, remote_id, from_me = event["chat_id"], event["remote_id"], event["from_me"]
     known = _find_dialog(channel, chat_id, event["phone"])
@@ -679,7 +731,11 @@ def _store(channel: Channel, event: dict) -> str:
             # Сообщение истории сотрудник уже видел в телефоне: отметку «прочитано» система
             # не шлёт.
             seen = Message.Status.READ if history else Message.Status.RECEIVED
+            quoted = event.get("reply_to") or ""
+            reply_to = dialog.messages.filter(remote_id=quoted).first() if quoted else None
             message = Message.objects.create(
+                reply_to=reply_to,
+                forwarded=bool(event.get("forwarded")),
                 dialog=dialog,
                 remote_id=remote_id,
                 direction=Message.Direction.OUT if from_me else Message.Direction.IN,
@@ -774,7 +830,7 @@ def get_dialog(user, dialog_id: int, *, lock=False) -> Dialog:
 def messages(user, dialog_id: int, *, before: int | None = None) -> tuple[Dialog, list[Message]]:
     """Последние сообщения диалога: старые сверху. before — id, раньше которого читать."""
     dialog = get_dialog(user, dialog_id)
-    rows = dialog.messages.select_related("author")
+    rows = dialog.messages.select_related("author", "reply_to__author")
     if before:
         rows = rows.filter(id__lt=before)
     page = list(rows.order_by("-sent_at", "-id")[:PAGE])
@@ -1194,16 +1250,35 @@ def can_send(dialog: Dialog) -> bool:
     )
 
 
-def _open_for_reply(user, dialog_id: int) -> Dialog:
-    """Диалог, в который сотрудник может ответить из системы. Иначе ошибка с причиной."""
-    dialog = get_dialog(user, dialog_id)
+def _check_open(dialog: Dialog) -> None:
+    """Система может писать в диалог: он не личный, номер в режиме «отправка» и подключён."""
     if dialog.is_personal:
         raise ApiProblem(409, "personal_dialog")
     if dialog.channel.mode != Channel.Mode.SEND:
         raise ApiProblem(409, "mirror_mode")
     if dialog.channel.state != Channel.State.WORKING:
         raise ApiProblem(409, "channel_offline")
+
+
+def _open_for_reply(user, dialog_id: int) -> Dialog:
+    """Диалог, в который сотрудник может ответить из системы. Иначе ошибка с причиной."""
+    dialog = get_dialog(user, dialog_id)
+    _check_open(dialog)
     return dialog
+
+
+def _reply_target(dialog: Dialog, reply_to: int | None) -> Message | None:
+    """Сообщение, на которое отвечает сотрудник: из этого диалога и уже в WhatsApp."""
+    if not reply_to:
+        return None
+    target = dialog.messages.filter(pk=reply_to).first()
+    if target is None:
+        raise ApiProblem(404, "not_found")
+    if target.kind == Message.Kind.CALL:
+        raise ApiProblem(409, "cannot_reply")
+    if target.remote_id.startswith(LOCAL):
+        raise ApiProblem(409, "message_not_sent")
+    return target
 
 
 def typing_seconds(channel: Channel, text: str) -> float:
@@ -1272,7 +1347,7 @@ def _outgoing(user, dialog: Dialog, text: str, origin=Message.Origin.SYSTEM, **f
     now = timezone.now()
     message = Message.objects.create(
         dialog=dialog,
-        remote_id=f"local-{uuid.uuid4().hex}",  # номер в канале сообщение получит после отправки
+        remote_id=f"{LOCAL}{uuid.uuid4().hex}",  # номер в канале сообщение получит после отправки
         direction=Message.Direction.OUT,
         origin=origin,
         text=text,
@@ -1296,15 +1371,19 @@ def _post(user, dialog: Dialog, text: str, **fields) -> Message:
         return _queue(_outgoing(user, dialog, text, opener=opener, **fields))
 
 
-def send(user, dialog_id: int, text: str, *, request=None) -> Message:
-    """Ответ из системы: сообщение идёт в очередь номера. Номер в режиме «зеркало» только читает."""
+def send(user, dialog_id: int, text: str, *, reply_to: int | None = None,
+         request=None) -> Message:  # fmt: skip
+    """Ответ из системы: сообщение идёт в очередь номера. Номер в режиме «зеркало» только читает.
+
+    reply_to — сообщение этого диалога: собеседник увидит его цитатой над ответом.
+    """
     text = str(text or "").strip()
     if not text:
         raise ApiProblem(422, "text_required")
     if len(text) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
     dialog = _open_for_reply(user, dialog_id)
-    message = _post(user, dialog, text)
+    message = _post(user, dialog, text, reply_to=_reply_target(dialog, reply_to))
     # Журнал хранит факт отправки без текста: текст лежит в ленте диалога.
     record("chat.message_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk})  # fmt: skip
@@ -1312,7 +1391,7 @@ def send(user, dialog_id: int, text: str, *, request=None) -> Message:
 
 
 def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = "",
-              request=None) -> Message:  # fmt: skip
+              reply_to: int | None = None, request=None) -> Message:  # fmt: skip
     """Файл из системы: фото, документ, видео или аудио. Вид файла система берёт по расширению."""
     caption = str(caption or "").strip()
     if len(caption) > MAX_TEXT:
@@ -1326,10 +1405,11 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
     if len(data) > MAX_UPLOAD:
         raise ApiProblem(422, "file_too_big")
     dialog = _open_for_reply(user, dialog_id)
+    target = _reply_target(dialog, reply_to)
     kind = mime.split("/")[0] if mime.split("/")[0] in ("image", "video", "audio") else "file"
     stored = _store_file(dialog.channel, data, mime, name)
     try:
-        message = _post(user, dialog, caption, kind=kind, **stored)
+        message = _post(user, dialog, caption, kind=kind, reply_to=target, **stored)
     except ApiProblem:
         _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
         raise
@@ -1339,7 +1419,8 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
     return message
 
 
-def send_voice(user, dialog_id: int, *, data: bytes, request=None) -> Message:
+def send_voice(user, dialog_id: int, *, data: bytes, reply_to: int | None = None,
+               request=None) -> Message:  # fmt: skip
     """Голосовое из системы: запись с микрофона браузера. Шлюз переведёт её в голосовое WhatsApp.
 
     Голосовое проходит те же правила, что и текст: очередь номера, «стоп» и пауза номера.
@@ -1353,9 +1434,10 @@ def send_voice(user, dialog_id: int, *, data: bytes, request=None) -> Message:
     if found is None:
         raise ApiProblem(422, "voice_format")
     dialog = _open_for_reply(user, dialog_id)
+    target = _reply_target(dialog, reply_to)
     stored = _store_file(dialog.channel, data, *found)
     try:
-        message = _post(user, dialog, "", kind=Message.Kind.VOICE, **stored)
+        message = _post(user, dialog, "", kind=Message.Kind.VOICE, reply_to=target, **stored)
     except ApiProblem:
         _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
         raise
@@ -1419,6 +1501,280 @@ def retry_message(user, message_id: int, *, request=None) -> Message:
     return message
 
 
+# --- Действия с сообщением (S29) --------------------------------------------------------------
+
+
+def _seen_message(user, message_id: int) -> Message:
+    """Сообщение в диалоге, который человек видит. Личный диалог система не трогает."""
+    message = (
+        Message.objects.select_related("dialog__channel", "dialog__client")
+        .filter(pk=message_id, dialog__channel__in=visible_channels(user))
+        .first()
+    )
+    if message is None:
+        raise ApiProblem(404, "not_found")
+    if message.dialog.is_personal:
+        raise ApiProblem(409, "personal_dialog")
+    return message
+
+
+def _in_whatsapp(message: Message) -> None:
+    """Действие в WhatsApp: сообщение уже там. Звонок и сообщение из очереди — нет."""
+    if message.kind == Message.Kind.CALL:
+        raise ApiProblem(409, "cannot_act_on_call")
+    if message.remote_id.startswith(LOCAL):
+        raise ApiProblem(409, "message_not_sent")
+
+
+def _ask_gateway(action) -> None:
+    """Действие в шлюзе прямо в запросе. Отказ шлюза — ошибка API, состояние в системе прежнее."""
+    try:
+        action()
+    except gateway.GatewayError as problem:
+        if problem.status:
+            raise ApiProblem(502, "action_refused") from None
+        raise ApiProblem(502, "gateway_down") from None
+
+
+def _retext_dialog(message: Message) -> None:
+    """Правка последнего сообщения меняет строку диалога в списке."""
+    Dialog.objects.filter(pk=message.dialog_id, last_at=message.sent_at).update(
+        last_text=message.text[:160]
+    )
+
+
+def _good_emoji(emoji: str) -> bool:
+    """Реакция — эмодзи: символы, без букв и пробелов. Пустая строка снимает реакцию."""
+    if not emoji:
+        return True
+    if len(emoji) > MAX_EMOJI:
+        return False
+    kinds = [unicodedata.category(char) for char in emoji]
+    letters = any(kind[0] in "LZC" and kind != "Cf" for kind in kinds)
+    # So — знак эмодзи, Me — рамка цифры-эмодзи (1️⃣).
+    return not letters and any(kind in ("So", "Me") for kind in kinds)
+
+
+def react(user, message_id: int, emoji: str, *, request=None) -> Message:
+    """Реакция компании на сообщение. Реакция уходит в WhatsApp. Пустая снимает прошлую."""
+    emoji = str(emoji or "").strip()
+    if not _good_emoji(emoji):
+        raise ApiProblem(422, "bad_reaction")
+    message = _seen_message(user, message_id)
+    _check_open(message.dialog)
+    _in_whatsapp(message)
+    dialog, out = message.dialog, message.direction == Message.Direction.OUT
+    _ask_gateway(lambda: gateway.send_reaction(
+        dialog.channel.code, dialog.chat_id, message.remote_id, out, emoji
+    ))  # fmt: skip
+    with transaction.atomic():
+        # Событие шлюза о реакции могло прийти раньше ответа: система читает строку заново.
+        message = Message.objects.select_for_update().get(pk=message.pk)
+        reactions = dict(message.reactions)
+        if emoji:
+            reactions["company"] = emoji
+        else:
+            reactions.pop("company", None)
+        message.reactions = reactions
+        message.save(update_fields=["reactions"])
+    record("chat.message_reacted", actor=user, request=request, obj=dialog,
+           data={"message": message.pk, "reaction": emoji})  # fmt: skip
+    return message
+
+
+def edit_message(user, message_id: int, text: str, *, request=None) -> Message:
+    """Правка текста компании у собеседника. Первый текст система хранит (limits.md, п. 1)."""
+    text = str(text or "").strip()
+    if not text:
+        raise ApiProblem(422, "text_required")
+    if len(text) > MAX_TEXT:
+        raise ApiProblem(422, "too_long")
+    message = _seen_message(user, message_id)
+    _check_open(message.dialog)
+    if message.direction != Message.Direction.OUT or message.kind != Message.Kind.TEXT:
+        raise ApiProblem(409, "cannot_edit")
+    if message.deleted:
+        raise ApiProblem(409, "message_deleted")
+    _in_whatsapp(message)
+    if timezone.now() - message.sent_at > EDIT_WINDOW:
+        raise ApiProblem(409, "edit_too_late")
+    if text == message.text:
+        return message
+    dialog = message.dialog
+    _ask_gateway(lambda: gateway.edit_text(
+        dialog.channel.code, dialog.chat_id, message.remote_id, text
+    ))  # fmt: skip
+    with transaction.atomic():
+        message = Message.objects.select_for_update().get(pk=message.pk)
+        if message.text != text:
+            if not message.edited_at:
+                message.original_text = message.text
+            message.text = text
+        message.edited_at = message.edited_at or timezone.now()
+        message.save(update_fields=["text", "original_text", "edited_at"])
+    _retext_dialog(message)
+    # Журнал хранит факт правки без текста: оба текста лежат в сообщении.
+    record("chat.message_edited", actor=user, request=request, obj=dialog,
+           data={"message": message.pk})  # fmt: skip
+    return message
+
+
+def delete_for_all(user, message_id: int, *, request=None) -> Message:
+    """Удаление сообщения компании у собеседника. В системе текст остаётся с меткой."""
+    message = _seen_message(user, message_id)
+    _check_open(message.dialog)
+    if message.direction != Message.Direction.OUT:
+        raise ApiProblem(409, "cannot_delete")
+    _in_whatsapp(message)
+    if message.deleted:
+        return message
+    if timezone.now() - message.sent_at > DELETE_WINDOW:
+        raise ApiProblem(409, "delete_too_late")
+    dialog = message.dialog
+    _ask_gateway(lambda: gateway.delete_for_all(
+        dialog.channel.code, dialog.chat_id, message.remote_id
+    ))  # fmt: skip
+    with transaction.atomic():
+        message = Message.objects.select_for_update().get(pk=message.pk)
+        if not message.deleted:
+            message.deleted, message.deleted_at = "company", timezone.now()
+            message.save(update_fields=["deleted", "deleted_at"])
+    record("chat.message_deleted", actor=user, request=request, obj=dialog,
+           data={"message": message.pk})  # fmt: skip
+    return message
+
+
+def pin_message(user, message_id: int, on: bool, *, request=None) -> Message:
+    """Закрепляет сообщение в диалоге для всех сотрудников. В диалоге не больше 3 закреплённых."""
+    message = _seen_message(user, message_id)
+    if message.kind == Message.Kind.CALL:
+        raise ApiProblem(409, "cannot_act_on_call")
+    with transaction.atomic():
+        # Замок диалога: 2 сотрудника закрепляют разом — предел 3 держится.
+        Dialog.objects.select_for_update().filter(pk=message.dialog_id).first()
+        message = Message.objects.select_for_update().get(pk=message.pk)
+        if on and message.pinned_at is None:
+            pinned = list(
+                Message.objects.filter(dialog_id=message.dialog_id, pinned_at__isnull=False)
+                .order_by("pinned_at", "id")
+                .values_list("pk", flat=True)
+            )
+            extra = pinned[: max(0, len(pinned) - MAX_PINS + 1)]
+            Message.objects.filter(pk__in=extra).update(pinned_at=None, pinned_by=None)
+            message.pinned_at, message.pinned_by = timezone.now(), user
+        elif not on:
+            message.pinned_at, message.pinned_by = None, None
+        message.save(update_fields=["pinned_at", "pinned_by"])
+    record("chat.message_pinned", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk, "on": on})  # fmt: skip
+    return message
+
+
+def star_message(user, message_id: int, on: bool, *, request=None) -> Message:
+    """Избранное: своя отметка сотрудника. Другие сотрудники её не видят."""
+    message = _seen_message(user, message_id)
+    if on:
+        message.starred_by.add(user)
+    else:
+        message.starred_by.remove(user)
+    record("chat.message_starred", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk, "on": on})  # fmt: skip
+    return message
+
+
+def starred_ids(user, messages: list[Message]) -> set[int]:
+    """Какие из этих сообщений человек отметил в избранном."""
+    rows = Message.starred_by.through.objects.filter(
+        user=user, message_id__in=[row.pk for row in messages]
+    )
+    return set(rows.values_list("message_id", flat=True))
+
+
+def marked(user, dialog: Dialog) -> tuple[list[Message], list[Message]]:
+    """Закреплённые сообщения диалога и избранное человека в нём: новые сверху."""
+    rows = dialog.messages.select_related("author")
+    pinned = list(rows.filter(pinned_at__isnull=False).order_by("-pinned_at", "-id")[:MAX_PINS])
+    starred = list(rows.filter(starred_by=user).order_by("-sent_at", "-id")[:MAX_STARRED])
+    return pinned, starred
+
+
+def message_to_note(user, message_id: int, *, request=None) -> Message:
+    """Текст сообщения идёт в конец заметки клиента с датой. Нужно право править клиента."""
+    if not has_action(user, "clients.edit"):
+        raise ApiProblem(403, "forbidden")
+    message = _seen_message(user, message_id)
+    if message.dialog.client_id is None:
+        raise ApiProblem(409, "no_client")
+    text = (message.text or message.transcript).strip()
+    if not text:
+        raise ApiProblem(422, "text_required")
+    stamp = timezone.localtime(message.sent_at).strftime("%d.%m.%Y %H:%M")
+    clients.append_note(message.dialog.client_id, f"{stamp} {text}", actor=user, request=request)
+    return message
+
+
+def _forward_one(user, dialog: Dialog, row: Message) -> Message:
+    """Копия сообщения в другой диалог. Файл система копирует: у копии своя ссылка на файл."""
+    if not row.media_path:
+        return _post(user, dialog, row.text, forwarded=True)
+    try:
+        data = (Path(settings.MEDIA_ROOT) / row.media_path).read_bytes()
+    except OSError:
+        raise ApiProblem(409, "no_file") from None
+    stored = _store_file(dialog.channel, data, row.media_mime, row.media_name)
+    try:
+        return _post(user, dialog, row.text, kind=row.kind, forwarded=True,
+                     transcript=row.transcript, **stored)  # fmt: skip
+    except ApiProblem:
+        _drop_file(stored["media_path"])  # правила не пустили сообщение: файл не нужен
+        raise
+
+
+def forward(user, message_ids: list, dialog_ids: list, *, request=None) -> list[dict]:
+    """Пересылка сообщений в диалоги. Все проверки до первой отправки.
+
+    Ответ по каждому диалогу: сколько сообщений встало в очередь и код отказа правил.
+    """
+    ids = list(dict.fromkeys(int(item) for item in message_ids))
+    targets = list(dict.fromkeys(int(item) for item in dialog_ids))
+    if not 0 < len(ids) <= MAX_FORWARD_MESSAGES or not 0 < len(targets) <= MAX_FORWARD_DIALOGS:
+        raise ApiProblem(422, "bad_forward")
+    rows = list(
+        Message.objects.select_related("dialog")
+        .filter(pk__in=ids, dialog__channel__in=visible_channels(user))
+        .order_by("sent_at", "id")
+    )
+    if len(rows) != len(ids):
+        raise ApiProblem(404, "not_found")
+    for row in rows:
+        if row.dialog.is_personal:
+            raise ApiProblem(409, "personal_dialog")
+        if row.deleted:
+            raise ApiProblem(409, "message_deleted")
+        empty = not row.text and not row.media_path
+        lost = row.kind in MEDIA_KINDS and not row.media_path  # файл не забран из шлюза
+        if row.kind == Message.Kind.CALL or empty or lost:
+            raise ApiProblem(409, "cannot_forward")
+        if row.media_path and not (Path(settings.MEDIA_ROOT) / row.media_path).is_file():
+            raise ApiProblem(409, "no_file")
+    dialogs = [_open_for_reply(user, dialog_id) for dialog_id in targets]
+    results = []
+    for dialog in dialogs:
+        sent, code = 0, ""
+        for row in rows:
+            try:
+                _forward_one(user, dialog, row)
+            except ApiProblem as problem:
+                code = problem.code  # «стоп» или пауза номера: остальное в этот диалог не идёт
+                break
+            sent += 1
+        results.append({"dialog": dialog.pk, "sent": sent, "error": code})
+    record("chat.messages_forwarded", actor=user, request=request,
+           data={"messages": ids, "dialogs": targets,
+                 "sent": sum(item["sent"] for item in results)})  # fmt: skip
+    return results
+
+
 def _fail_message(message_id, code: str, *, unsure: bool = False) -> None:
     """Сообщение не ушло: «ошибка» с причиной. unsure: оно могло уйти — «не подтверждено»."""
     status = Message.Status.UNSURE if unsure else Message.Status.FAILED
@@ -1460,7 +1816,9 @@ def _mark_seen(dialog: Dialog) -> None:
 def _send_job(payload: dict) -> None:
     """Отправка 1 сообщения из очереди номера: «печатает…», потом сообщение."""
     message = (
-        Message.objects.select_related("dialog__channel").filter(pk=payload.get("message")).first()
+        Message.objects.select_related("dialog__channel", "reply_to")
+        .filter(pk=payload.get("message"))
+        .first()
     )
     if message is None:
         return  # сообщение отменили
@@ -1499,19 +1857,24 @@ def _send_job(payload: dict) -> None:
     if not claimed:
         return  # сотрудник отменил сообщение в эту секунду
     typing_ms = int(show_seconds(channel, message) * 1000)
+    quoted, target = None, message.reply_to
+    if target is not None and not target.remote_id.startswith(LOCAL):
+        out = target.direction == Message.Direction.OUT
+        quoted = gateway.quote(dialog.chat_id, target.remote_id, out, target.text)
     try:
         if message.kind == Message.Kind.VOICE:
             remote_id = gateway.send_voice(
-                channel.code, dialog.chat_id, data, recording_ms=typing_ms
+                channel.code, dialog.chat_id, data, recording_ms=typing_ms, quoted=quoted
             )
         elif message.media_path:
             remote_id = gateway.send_media(
                 channel.code, dialog.chat_id, kind=message.kind, mime=message.media_mime,
                 name=message.media_name, data=data, caption=message.text, typing_ms=typing_ms,
+                quoted=quoted,
             )  # fmt: skip
         else:
             remote_id = gateway.send_text(
-                channel.code, dialog.chat_id, message.text, typing_ms=typing_ms
+                channel.code, dialog.chat_id, message.text, typing_ms=typing_ms, quoted=quoted
             )
     except gateway.GatewayError as problem:
         if problem.reachout:
