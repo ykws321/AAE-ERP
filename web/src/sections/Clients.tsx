@@ -10,6 +10,7 @@ import { Empty, ErrorLine, Modal } from "../ui";
 import { stageName } from "../deals";
 import ClientForm from "./ClientForm";
 import DealWindow from "./DealWindow";
+import WriteButton from "./WriteButton";
 import Funnel from "./Funnel";
 import LeadForm from "./LeadForm";
 import ImportWizard from "./ImportWizard";
@@ -301,6 +302,8 @@ function ClientCard(props: {
   onClose: () => void;
 }) {
   const { client, onClose } = props;
+  // Написать клиенту может тот, кто ведёт диалоги.
+  const canWrite = props.me.menu.includes("chat") && props.me.actions.includes("chat.work");
   const [editing, setEditing] = useState(false);
   const [merges, setMerges] = useState<Merge[]>([]);
   const [busy, setBusy] = useState(false);
@@ -437,6 +440,9 @@ function ClientCard(props: {
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
+                {canWrite && contact.kind !== "landline" && (
+                  <WriteButton clientId={client.id} contactId={contact.id} />
+                )}
               </li>
             ))}
           </ul>

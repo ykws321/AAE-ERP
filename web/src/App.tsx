@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ChartColumn,
@@ -20,6 +20,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, fetchSetup, login, logout } from "./api";
 import type { Me } from "./api";
+import { OpenDialog } from "./nav";
 import Access from "./sections/Access";
 import CatalogQueue from "./sections/CatalogQueue";
 import Chat from "./sections/Chat";
@@ -171,6 +172,12 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const [me, setMe] = useState(first);
   const [profile, setProfile] = useState(false);
   const [section, setSection] = useState(me.menu[0] ?? "");
+  // Диалог, который раздел «Сообщения» открывает сразу: сотрудник нажал «Написать» в карточке.
+  const [chatStart, setChatStart] = useState<number | null>(null);
+  const openDialog = useCallback((dialogId: number) => {
+    setChatStart(dialogId);
+    setSection("chat");
+  }, []);
   const [error, setError] = useState("");
   const nav = useRef<HTMLElement>(null);
 
@@ -244,7 +251,10 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                 type="button"
                 key={key}
                 aria-current={key === section ? "page" : undefined}
-                onClick={() => setSection(key)}
+                onClick={() => {
+                  setChatStart(null);
+                  setSection(key);
+                }}
               >
                 <Icon aria-hidden="true" />
                 {t.menu[key] ?? key}
@@ -265,28 +275,38 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           {exit}
         </div>
       </aside>
-      <main className="page surface" key={section}>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        {section === "clients" && <Clients me={me} />}
-        {section === "products" && <Products />}
-        {section === "access" && <Access />}
-        {section === "catalog_queue" && <CatalogQueue />}
-        {section === "my_day" && <MyDay me={me} />}
-        {section === "chat" && <Chat me={me} />}
-        {section === "console" && <Console />}
-        {section &&
-          !["clients", "products", "access", "catalog_queue", "my_day", "chat", "console"].includes(section) && (
-            <>
-              <h1>{t.menu[section] ?? section}</h1>
-              <p>{t.sectionInWork}</p>
-            </>
+      <OpenDialog.Provider value={openDialog}>
+        <main className="page surface" key={section}>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
           )}
-        {!section && <p>{t.noSections}</p>}
-      </main>
+          {section === "clients" && <Clients me={me} />}
+          {section === "products" && <Products />}
+          {section === "access" && <Access />}
+          {section === "catalog_queue" && <CatalogQueue />}
+          {section === "my_day" && <MyDay me={me} />}
+          {section === "chat" && <Chat me={me} startWith={chatStart} />}
+          {section === "console" && <Console />}
+          {section &&
+            ![
+              "clients",
+              "products",
+              "access",
+              "catalog_queue",
+              "my_day",
+              "chat",
+              "console",
+            ].includes(section) && (
+              <>
+                <h1>{t.menu[section] ?? section}</h1>
+                <p>{t.sectionInWork}</p>
+              </>
+            )}
+          {!section && <p>{t.noSections}</p>}
+        </main>
+      </OpenDialog.Provider>
       {profile && (
         <Profile
           me={me}

@@ -2760,3 +2760,159 @@ def test_low_reply_share_pauses_the_number(client, staff, gw, clock):
     assert check() == {channel.pk: "", other.pk: ""} and share(other) == 0
     Channel.objects.filter(pk=other.pk).update(mode="send")
     assert check() == {channel.pk: "", other.pk: "low_replies"}
+
+
+# --- Сообщение клиенту из карточки -------------------------------------------------
+
+
+def test_employee_writes_to_a_client_from_the_card(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    other = make_channel(staff, owner="m2", title="Второй номер")
+    Channel.objects.filter(pk=other.pk).update(
+        mode="send", state="working", linked_at=clock.now - timedelta(days=30)
+    )
+    card = Client.objects.create(name="ТОО Наурыз", name_key="наурыз")
+    main = Contact.objects.create(client=card, phone="+77013334455", name="Данияр", is_primary=True)
+    desk = Contact.objects.create(client=card, phone="+77272334455", kind="landline")
+    second = Contact.objects.create(client=card, phone="+77015556677")
+    office = Client.objects.create(name="ИП Городской", name_key="городской")
+    Contact.objects.create(client=office, phone="+77172445566", kind="landline", is_primary=True)
+    empty = Client.objects.create(name="ИП Без телефона", name_key="без телефона")
+
+    def reach(**body):
+        answer = post_json(client, f"{CHAT}/dialogs", body)
+        return answer.status_code, answer.json()
+
+    # Телефон система берёт из карточки: главный мобильный контакт. Номер — номер сотрудника.
+    status, data = reach(client_id=card.pk)
+    assert (status, data["created"]) == (200, True)
+    dialog = Dialog.objects.get(pk=data["dialog_id"])
+    assert (dialog.channel, dialog.chat_id, dialog.phone) == (
+        channel, "77013334455@s.whatsapp.net", "+77013334455",
+    )  # fmt: skip
+    assert (dialog.title, dialog.client) == ("Данияр", card)
+    log = AuditLog.objects.get(action="chat.dialog_started")
+    assert log.data == {"client": card.pk, "channel": channel.code} and log.actor == staff["m1"]
+    assert log.object_id == str(dialog.pk)
+    # Повтор открывает тот же диалог: записи в журнале нет.
+    assert reach(client_id=card.pk) == (200, {"dialog_id": dialog.pk, "created": False})
+    assert reach(client_id=card.pk, contact_id=main.pk)[1]["dialog_id"] == dialog.pk
+    assert AuditLog.objects.filter(action="chat.dialog_started").count() == 1
+
+    # Первое сообщение новому контакту — сообщение первым: оно входит в дневной лимит номера.
+    assert compose(client, dialog) == {
+        "opener": True, "blocked": "", "at": None, "left": 20, "limit": 20,
+    }  # fmt: skip
+    sent = write(client, dialog, TEXT_A)
+    assert sent.status_code == 200 and Message.objects.get(pk=sent.json()["id"]).opener is True
+    assert client.get(f"{CHAT}/channels").json()["items"][0]["openers_today"] == 1
+    assert jobs.work_once() is True
+    assert gw.sent == [(channel.code, "77013334455@s.whatsapp.net", TEXT_A)]
+    # Ответ клиента приходит в этот же диалог.
+    stamp = int(clock.now.timestamp()) + 60
+    hook(client, upsert(channel.code, "IN-CARD", dialog.chat_id, stamp=stamp))
+    assert Dialog.objects.filter(phone="+77013334455").count() == 1
+    assert dialog.messages.filter(direction="in").count() == 1
+
+    # Другой мобильный контакт карточки — другой собеседник. Подписи нет: имя берём у клиента.
+    status, data = reach(client_id=card.pk, contact_id=second.pk)
+    assert (status, data["created"]) == (200, True)
+    assert Dialog.objects.get(pk=data["dialog_id"]).title == "ТОО Наурыз"
+    # Городской телефон, чужой контакт и карточка без мобильного телефона.
+    assert reach(client_id=card.pk, contact_id=desk.pk) == (422, {"error": "no_mobile_phone"})
+    assert reach(client_id=office.pk, contact_id=main.pk) == (404, {"error": "not_found"})
+    assert reach(client_id=office.pk) == (422, {"error": "no_mobile_phone"})
+    assert reach(client_id=empty.pk) == (422, {"error": "no_mobile_phone"})
+    assert reach(client_id=999999) == (404, {"error": "not_found"})
+    # Телефон в карточке записан не по форме «+7…»: имя собеседника из него не построить.
+    Contact.objects.create(client=empty, phone="8 701 000 11 22")
+    assert reach(client_id=empty.pk) == (422, {"error": "no_mobile_phone"})
+
+    # С клиентом переписываются с номера, которого сотрудник не видит: новый контакт не нужен.
+    login(client, staff["m2"])
+    assert reach(client_id=card.pk) == (409, {"error": "other_number"})
+    assert reach(client_id=card.pk, channel_id=other.pk) == (409, {"error": "other_number"})
+    assert Dialog.objects.filter(channel=other).count() == 0
+    # Руководитель видит все номера: система открывает ему старый диалог.
+    login(client, staff["head"])
+    assert reach(client_id=card.pk, channel_id=other.pk) == (
+        200, {"dialog_id": dialog.pk, "created": False},
+    )  # fmt: skip
+    # Диалог с этим телефоном под другим именем в канале — тот же собеседник.
+    Dialog.objects.filter(pk=dialog.pk).update(chat_id="998877@lid")
+    assert reach(client_id=card.pk)[1] == {"dialog_id": dialog.pk, "created": False}
+    Dialog.objects.filter(pk=dialog.pk).update(chat_id="77013334455@s.whatsapp.net", phone="")
+    assert reach(client_id=card.pk)[1] == {"dialog_id": dialog.pk, "created": False}
+    Dialog.objects.filter(pk=dialog.pk).update(phone="+77013334455")
+    # Клиент есть в диалогах 2 номеров: система открывает тот, где писали позже.
+    late = Dialog.objects.create(
+        channel=other,
+        chat_id=dialog.chat_id,
+        phone=dialog.phone,
+        last_at=clock.now + timedelta(days=1),
+    )
+    assert reach(client_id=card.pk)[1]["dialog_id"] == late.pk
+    Dialog.objects.filter(pk=late.pk).update(last_at=None)
+    assert reach(client_id=card.pk)[1]["dialog_id"] == dialog.pk
+    late.delete()
+    # Личный диалог сотрудника система не открывает.
+    Dialog.objects.filter(pk=dialog.pk).update(is_personal=True)
+    assert reach(client_id=card.pk) == (409, {"error": "personal_dialog"})
+    Dialog.objects.filter(pk=dialog.pk).update(is_personal=False)
+
+
+def test_new_contact_goes_from_a_sending_number_of_the_employee(
+    client, staff, gw, clock, monkeypatch
+):
+    channel = sending_number(client, staff, clock)
+    other = make_channel(staff, owner="m2", title="Второй номер")
+    Channel.objects.filter(pk=other.pk).update(mode="send", state="working")
+    card = Client.objects.create(name="ИП Айгуль", name_key="айгуль")
+    Contact.objects.create(client=card, phone="+77019998877", is_primary=True)
+
+    def reach(**body):
+        answer = post_json(client, f"{CHAT}/dialogs", {"client_id": card.pk, **body})
+        return answer.status_code, answer.json()
+
+    # Раздел «Сообщения» закрыт: маршрут не отвечает.
+    login(client, staff["tech"])
+    assert reach()[0] == 403
+    # Сотрудник видит 2 номера с отправкой: система просит выбрать номер.
+    login(client, staff["head"])
+    assert reach() == (409, {"error": "choose_number"})
+    assert Dialog.objects.count() == 0
+    # Чужой номер и номер «только чтение» для нового контакта не подходят.
+    login(client, staff["m1"])
+    assert reach(channel_id=other.pk) == (404, {"error": "not_found"})
+    Channel.objects.filter(pk=channel.pk).update(mode="mirror")
+    assert reach(channel_id=channel.pk) == (404, {"error": "not_found"})
+    assert reach() == (409, {"error": "no_sending_number"})
+    Channel.objects.filter(pk=channel.pk).update(mode="send", kind="instagram")
+    assert reach() == (409, {"error": "no_sending_number"})  # новый контакт — только WhatsApp
+    Channel.objects.filter(pk=channel.pk).update(kind="whatsapp")
+    assert Dialog.objects.count() == 0
+    # Руководитель называет номер: новый контакт идёт с него.
+    login(client, staff["head"])
+    status, data = reach(channel_id=other.pk)
+    assert (status, data["created"]) == (200, True)
+    assert Dialog.objects.get(pk=data["dialog_id"]).channel == other
+    log = AuditLog.objects.get(action="chat.dialog_started")
+    assert log.data == {"client": card.pk, "channel": other.code} and log.actor == staff["head"]
+
+    # 2 сотрудника нажали «Написать» в одну секунду: диалог 1, запись в журнале 1.
+    twin = Client.objects.create(name="ИП Близнец", name_key="близнец")
+    Contact.objects.create(client=twin, phone="+77015550000", is_primary=True)
+    real = service._reach_channel
+
+    def other_request_was_first(user, channel_id):
+        found = real(user, channel_id)
+        Dialog.objects.create(
+            channel=found, chat_id="77015550000@s.whatsapp.net", phone="+77015550000"
+        )
+        return found
+
+    monkeypatch.setattr(service, "_reach_channel", other_request_was_first)
+    answer = post_json(client, f"{CHAT}/dialogs", {"client_id": twin.pk, "channel_id": other.pk})
+    assert (answer.status_code, answer.json()["created"]) == (200, False)
+    assert Dialog.objects.filter(phone="+77015550000").count() == 1
+    assert AuditLog.objects.filter(action="chat.dialog_started").count() == 1

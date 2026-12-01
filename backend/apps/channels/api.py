@@ -200,6 +200,19 @@ class StopIn(Schema):
     stopped: bool
 
 
+class ReachIn(Schema):
+    """Сообщение клиенту из карточки: клиент, его контакт и номер компании для нового контакта."""
+
+    client_id: int
+    contact_id: int | None = None
+    channel_id: int | None = None
+
+
+class ReachOut(Schema):
+    dialog_id: int
+    created: bool
+
+
 class HookOut(Schema):
     done: list[str]
 
@@ -391,6 +404,21 @@ def dialogs(request, filters: Query[DialogFilter]):
         request.user, channel_id=filters.channel_id, query=filters.q, offset=filters.offset
     )
     return {"items": [_dialog(row) for row in rows], "total": total}
+
+
+@router.post("/dialogs", response=ReachOut)
+@require_section("chat")
+@require_action("chat.work")
+def reach(request, body: ReachIn):
+    """Диалог с клиентом из карточки: старый диалог или новый контакт на номере сотрудника."""
+    dialog, created = service.reach(
+        request.user,
+        body.client_id,
+        contact_id=body.contact_id,
+        channel_id=body.channel_id,
+        request=request,
+    )
+    return {"dialog_id": dialog.pk, "created": created}
 
 
 @router.get("/dialogs/{dialog_id}/messages", response=FeedOut)

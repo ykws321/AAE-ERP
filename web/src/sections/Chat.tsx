@@ -458,14 +458,14 @@ function Feed(props: {
 }
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
-export default function Chat({ me }: { me: Me }) {
+export default function Chat({ me, startWith }: { me: Me; startWith?: number | null }) {
   const [view, setView] = useState<"dialogs" | "numbers">("dialogs");
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [channel, setChannel] = useState("");
   const [text, setText] = useState("");
   const query = useDebounced(text);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(startWith ?? null);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);

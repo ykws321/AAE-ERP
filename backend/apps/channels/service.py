@@ -44,6 +44,8 @@ HOLD = "channels.hold"
 SEEN_BATCH = 50
 # Фоновое задание: раз в час номер с низкой долей ответов встаёт на паузу.
 SHARE = "channels.reply_share"
+# Телефон из карточки клиента: «+77011234567». Из него система строит имя собеседника в WhatsApp.
+CARD_PHONE = re.compile(r"\+(\d{10,15})")
 # Паузу по этим причинам ставит человек. Остальные причины ставит система.
 HAND_PAUSES = (Channel.Pause.COMPLAINT, Channel.Pause.MANUAL)
 # Границы темпа номера: от и до.
@@ -746,6 +748,64 @@ def reply_after(message: Message) -> Message | None:
         .order_by("sent_at", "id")
         .first()
     )
+
+
+def _reach_channel(user, channel_id: int | None) -> Channel:
+    """Номер для нового контакта: номер сотрудника с отправкой из системы."""
+    options = visible_channels(user).filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+    if channel_id is not None:
+        channel = options.filter(pk=channel_id).first()
+        if channel is None:
+            raise ApiProblem(404, "not_found")
+        return channel
+    found = list(options.order_by("id")[:2])
+    if not found:
+        raise ApiProblem(409, "no_sending_number")
+    if len(found) > 1:
+        raise ApiProblem(409, "choose_number")
+    return found[0]
+
+
+def reach(user, client_id: int, *, contact_id=None, channel_id=None, request=None):
+    """Диалог для сообщения клиенту из карточки. Отдаёт диалог и признак «новый контакт».
+
+    Телефон система берёт только из карточки клиента. С клиентом уже переписывались —
+    сообщение идёт в тот диалог и с того номера. Иначе система создаёт новый контакт
+    на номере сотрудника: первое сообщение пройдёт правила сообщений первым.
+    """
+    client, contact = clients.mobile_contact(client_id, contact_id)
+    digits = CARD_PHONE.fullmatch(contact.phone)
+    if digits is None:
+        raise ApiProblem(422, "no_mobile_phone")
+    chat_id = f"{digits.group(1)}@s.whatsapp.net"
+    known = Dialog.objects.filter(Q(phone=contact.phone) | Q(chat_id=chat_id))
+    mine = (
+        known.filter(channel__in=visible_channels(user))
+        .select_related("channel", "client")
+        .order_by(F("last_at").desc(nulls_last=True), "-id")
+        .first()
+    )
+    if mine is not None:
+        if mine.is_personal:
+            raise ApiProblem(409, "personal_dialog")
+        return mine, False
+    if known.exists():
+        raise ApiProblem(409, "other_number")
+    channel = _reach_channel(user, channel_id)
+    dialog, created = Dialog.objects.get_or_create(
+        channel=channel,
+        chat_id=chat_id,
+        defaults={
+            "phone": contact.phone,
+            "title": (contact.name or client.name)[:120],
+            "client": client,
+        },
+    )
+    if created:
+        # Журнал называет, кто начал контакт: первое сообщение идёт клиенту из карточки.
+        record("chat.dialog_started", actor=user, request=request, obj=dialog,
+               data={"client": client.pk, "channel": channel.code})  # fmt: skip
+    return dialog, created
 
 
 def mark_read(user, dialog_id: int) -> Dialog:
