@@ -8,6 +8,7 @@ import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { DealFull } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
+import WriteButton from "./WriteButton";
 
 const DEALS = "/api/v1/deals";
 
@@ -106,6 +107,9 @@ export default function DealWindow(props: {
         <span className="badge">{t.dealFunnels[deal.funnel] ?? deal.funnel}</span>
         {deal.source && <span className="badge">{t.dealSources[deal.source] ?? deal.source}</span>}
         <span>{[deal.city, deal.title].filter(Boolean).join(" · ")}</span>
+        {me.menu.includes("chat") && me.actions.includes("chat.work") && (
+          <WriteButton clientId={deal.client_id} />
+        )}
       </p>
       {!open && (
         <p className={deal.result === "won" ? "ok-line" : "error-line"} role="status">
@@ -127,7 +131,9 @@ export default function DealWindow(props: {
             <li key={item.code}>
               <button
                 type="button"
-                className={at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"}
+                className={
+                  at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"
+                }
                 aria-current={at === index ? "step" : undefined}
                 disabled={busy || !open || at === index}
                 onClick={() => void send("/stage", { stage: item.code })}

@@ -92,6 +92,20 @@ def get_client(client_id: int) -> Client:
     return client
 
 
+def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Client, Contact]:
+    """Мобильный телефон клиента для сообщения: названный контакт или первый в карточке."""
+    client = get_client(client_id)
+    contacts = list(client.contacts.all())
+    if contact_id is not None:
+        contacts = [contact for contact in contacts if contact.pk == contact_id]
+        if not contacts:
+            raise ApiProblem(404, "not_found")
+    mobile = [contact for contact in contacts if contact.kind == Contact.Kind.MOBILE]
+    if not mobile:
+        raise ApiProblem(422, "no_mobile_phone")
+    return client, mobile[0]
+
+
 # --- Карточка: создание и правка ------------------------------------------------
 
 
