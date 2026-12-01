@@ -192,6 +192,7 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
     do_login(client)
     assert client.get("/api/v1/me").json()["actions"] == [
         "chat.work",
+        "claims.create",
         "clients.edit",
         "clients.pairs",
         "deals.work",
@@ -278,6 +279,9 @@ def test_head_answers_same_and_different(client, head):
         "chat.all",
         "chat.numbers",
         "chat.work",
+        "claims.all",
+        "claims.create",
+        "claims.decide",
         "clients.edit",
         "clients.import",
         "clients.merge",

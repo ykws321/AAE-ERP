@@ -481,6 +481,22 @@ def file_kind(mime: str) -> str:
     return group if group in ("image", "video", "audio") else "file"
 
 
+def check_upload(name: str, data: bytes, *, images_only: bool = False) -> tuple[str, str]:
+    """Файл от сотрудника: имя без пути и тип по расширению. Пустой и большой файл — ошибка.
+
+    images_only: только фото (претензия). Другие виды — ответ attachment_type.
+    """
+    name = Path(str(name or "")).name[:255]
+    mime = UPLOADS.get(Path(name).suffix.lower())
+    if mime is None or (images_only and not mime.startswith("image/")):
+        raise ApiProblem(422, "attachment_type")
+    if not data:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_UPLOAD:
+        raise ApiProblem(422, "file_too_big")
+    return name, mime
+
+
 def _store_file(channel: Channel, data: bytes, mime: str, name: str) -> dict:
     """Кладёт файл в папку MEDIA_ROOT. Имя файла на диске — хеш его содержимого."""
     extension = mimetypes.guess_extension(mime) or Path(name).suffix or ".bin"
@@ -1435,17 +1451,11 @@ def send_file(user, dialog_id: int, *, name: str, data: bytes, caption: str = ""
               reply_to: int | None = None, library_id: int | None = None,
               request=None) -> Message:  # fmt: skip
     """Файл из системы: фото, документ, видео или аудио. Вид файла система берёт по расширению."""
+    # Проверка файла общая: окно сообщений, база документов, документы заказа, фото претензии.
     caption = str(caption or "").strip()
     if len(caption) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
-    name = Path(str(name or "")).name[:255]
-    mime = UPLOADS.get(Path(name).suffix.lower())
-    if mime is None:
-        raise ApiProblem(422, "attachment_type")
-    if not data:
-        raise ApiProblem(422, "file_required")
-    if len(data) > MAX_UPLOAD:
-        raise ApiProblem(422, "file_too_big")
+    name, mime = check_upload(name, data)
     dialog = _open_for_reply(user, dialog_id)
     target = _reply_target(dialog, reply_to)
     kind = file_kind(mime)

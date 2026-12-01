@@ -1843,7 +1843,8 @@ p.qr-done {
 }
 .badge.run-blocked,
 .badge.run-failed,
-.badge.review-critical {
+.badge.review-critical,
+.badge.late {
   color: var(--danger);
   background: var(--danger-soft);
 }
@@ -2970,9 +2971,46 @@ fieldset.plain {
   flex-wrap: wrap;
   gap: 6px;
 }
-/* Состояние заявки на образцы в карточке: метка по ширине текста. */
+/* Состояние заявки на образцы и претензии в карточке: метка по ширине текста. */
 .order-card > .badge {
   justify-self: start;
+}
+/* Данные претензии (S45): название слева, значение справа; на телефоне — друг под другом. */
+.claim-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+.claim-facts dt {
+  color: var(--ink-2);
+}
+.claim-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 860px) {
+  .claim-facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .claim-facts dd {
+    margin-bottom: 8px;
+  }
+}
+/* Фото претензии: плитка квадратов, фото открывается в новой вкладке. */
+.claim-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.claim-photos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
 }
 /* Товары заявки на образцы (S44): название слева, количество справа. */
 .sample-lines {

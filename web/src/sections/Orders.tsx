@@ -87,8 +87,12 @@ export function OrderCard({ row, onOpen }: { row: OrderRow; onOpen: () => void }
   );
 }
 
-// Выбор клиента для нового заказа.
-function ClientPick(props: { onPick: (clientId: number) => void; onClose: () => void }) {
+// Выбор клиента для нового заказа или новой претензии (S45).
+export function ClientPick(props: {
+  title?: string;
+  onPick: (clientId: number) => void;
+  onClose: () => void;
+}) {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [found, setFound] = useState<{ id: number; name: string; city: string }[] | null>(null);
@@ -108,7 +112,7 @@ function ClientPick(props: { onPick: (clientId: number) => void; onClose: () => 
 
   const shown = query.length >= 2 ? found : null;
   return (
-    <Modal title={o.pickClient} onClose={props.onClose}>
+    <Modal title={props.title ?? o.pickClient} onClose={props.onClose}>
       <label className="search wide-search">
         <Search aria-hidden="true" />
         <input

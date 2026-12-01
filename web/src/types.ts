@@ -1067,3 +1067,30 @@ export type SamplePage = {
   counts: Record<string, number>;
   total: number;
 };
+
+// Претензия (S45): этап — этап сделки воронки «Рекламация». Цен нет: её видит склад.
+export type Claim = {
+  id: number;
+  status: "accepted" | "check" | "decision" | "execution" | "closed";
+  client: { id: number; name: string };
+  deal_id: number;
+  owner: string;
+  order_id: number | null;
+  product: { id: number; name: string } | null;
+  batch: string;
+  problem: string;
+  photos: { id: number; name: string }[];
+  check_note: string;
+  checked_at: string | null;
+  decision: string;
+  source: string;
+  decision_note: string;
+  decided_at: string | null;
+  execution_note: string;
+  executed_at: string | null;
+  created_at: string;
+  due_at: string;
+  late: boolean;
+};
+
+export type ClaimPage = { items: Claim[]; counts: Record<string, number>; total: number };

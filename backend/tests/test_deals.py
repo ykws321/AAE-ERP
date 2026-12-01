@@ -90,10 +90,10 @@ def test_lead_with_a_known_phone_goes_to_the_old_card(client, staff):
     again = new_lead(client)
     assert (again.status_code, again.json()) == (409, {"error": "deal_exists"})
     # Сделка в другой воронке этому не мешает. Клиента называет client_id.
-    other = post_json(client, DEALS, {"client_id": card.id, "funnel": "complaint"})
-    assert (other.status_code, other.json()["stage"]) == (200, "accepted")
+    other = post_json(client, DEALS, {"client_id": card.id, "funnel": "growth"})
+    assert (other.status_code, other.json()["stage"]) == (200, "idea")
     assert [d["funnel"] for d in client.get(f"{DEALS}/client/{card.id}").json()] == [
-        "complaint",
+        "growth",
         "new_client",
     ]
 
@@ -348,7 +348,7 @@ def test_merge_moves_the_deal_and_undo_returns_it(client, staff):
     kept = Client.objects.create(name="Колос", name_key="колос", city="Алматы")
     gone = Client.objects.create(name="ИП Колос", name_key="колос", city="Алматы")
     deal = post_json(client, DEALS, {"client_id": gone.id}).json()
-    own = post_json(client, DEALS, {"client_id": kept.id, "funnel": "complaint"}).json()
+    own = post_json(client, DEALS, {"client_id": kept.id, "funnel": "growth"}).json()
     dedup.merge(kept, gone)
     assert Deal.objects.get(pk=deal["id"]).client_id == kept.id
     dedup.undo(MergeRecord.objects.get().id)

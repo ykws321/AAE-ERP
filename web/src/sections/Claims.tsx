@@ -1,0 +1,546 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { Plus, Search } from "lucide-react";
+import { getJson, postJson, upload } from "../api";
+import type { Me } from "../api";
+import { formatDate, formatMoment } from "../format";
+import { problemText, useDebounced } from "../hooks";
+import { useViews } from "../nav";
+import { t } from "../strings";
+import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
+import { Empty, ErrorLine, Modal, NoteLine, TextField } from "../ui";
+import type { Note } from "../ui";
+import { ClientPick } from "./Orders";
+
+const API = "/api/v1/claims";
+const c = t.claims;
+const VIEWS = ["accepted", "check", "decision", "execution", "closed"] as const;
+type View = (typeof VIEWS)[number];
+// Этап, где претензия ждёт человека: число цветное у того, кто её двигает.
+const WAITING: Record<string, string> = {
+  accepted: "claims.create",
+  check: "claims.check",
+  decision: "claims.decide",
+  execution: "claims.execute",
+};
+
+function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
+  return (
+    <button className="deal-card order-card" type="button" onClick={onOpen}>
+      <span className="order-card-top">
+        <b>{row.client.name}</b>
+        <span className="num">{c.title(row.id)}</span>
+      </span>
+      <span className="badge">{c.status[row.status]}</span>
+      {row.late && <span className="badge late">{c.late}</span>}
+      <small>{[row.product?.name, row.batch, row.problem].filter(Boolean).join(" · ")}</small>
+      <small>
+        {[row.owner, `${c.due}: ${formatMoment(row.due_at)}`].filter(Boolean).join(" · ")}
+      </small>
+    </button>
+  );
+}
+
+// Поиск товара для претензии: 1 товар, выбор из каталога.
+function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product | null) => void }) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [found, setFound] = useState<Product[]>([]);
+
+  useEffect(() => {
+    if (!query) return;
+    let active = true;
+    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
+      .then((page) => active && setFound(page.items))
+      .catch(() => active && setFound([]));
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  return (
+    <div className="field">
+      {c.product}
+      <b>{props.value?.name ?? c.noProduct}</b>
+      <label className="search">
+        <Search aria-hidden="true" />
+        <input
+          type="search"
+          value={text}
+          placeholder={c.findProduct}
+          aria-label={c.findProduct}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      {query && (
+        <div className="product-picks">
+          {found.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              className="ghost with-icon"
+              onClick={() => {
+                props.onPick(row);
+                setText("");
+              }}
+            >
+              <Plus aria-hidden="true" />
+              {row.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Данные претензии: заказ клиента, товар, партия, что не так. Новая претензия и правка.
+function ClaimFacts(props: {
+  clientId: number;
+  claim: Claim | null;
+  busy: boolean;
+  onSave: (body: Record<string, unknown>) => void;
+}) {
+  const [orders, setOrders] = useState<OrderList | null>(null);
+  const [order, setOrder] = useState<string>(String(props.claim?.order_id ?? ""));
+  const [product, setProduct] = useState<Claim["product"]>(props.claim?.product ?? null);
+  const [batch, setBatch] = useState(props.claim?.batch ?? "");
+  const [problem, setProblem] = useState(props.claim?.problem ?? "");
+
+  useEffect(() => {
+    let active = true;
+    getJson<OrderList>("/api/v1/orders/list", { client_id: props.clientId })
+      .then((page) => active && setOrders(page))
+      .catch(() => active && setOrders(null));
+    return () => {
+      active = false;
+    };
+  }, [props.clientId]);
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    props.onSave({
+      order_id: order ? Number(order) : null,
+      product_id: product?.id ?? null,
+      batch,
+      problem,
+    });
+  }
+
+  return (
+    <form className="form" onSubmit={save}>
+      <div className="pair">
+        <label className="field">
+          {c.order}
+          <select value={order} onChange={(event) => setOrder(event.target.value)}>
+            <option value="">{c.noOrder}</option>
+            {(orders?.items ?? []).map((row) => (
+              <option key={row.id} value={row.id}>
+                {c.orderOption(row.id, formatDate(row.created_at))}
+              </option>
+            ))}
+          </select>
+        </label>
+        <TextField label={c.batch} value={batch} onChange={setBatch} />
+      </div>
+      <ProductChoice
+        value={product}
+        onPick={(row) => setProduct(row && { id: row.id, name: row.name })}
+      />
+      <label className="field">
+        {c.problem}
+        <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
+      </label>
+      <div className="actions">
+        <button className="primary" type="submit" disabled={props.busy}>
+          {props.claim ? c.save : c.create}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// Окно претензии: данные, фото и шаг этапа по правам сотрудника.
+function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolean) => void }) {
+  const can = (action: string) => props.me.actions.includes(action);
+  const [item, setItem] = useState<Claim | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState<Note>(null);
+  const [changed, setChanged] = useState(false);
+  const [text, setText] = useState("");
+  const [decision, setDecision] = useState("");
+  const [source, setSource] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    getJson<Claim>(`${API}/${props.claimId}`)
+      .then((data) => active && setItem(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.claimId]);
+
+  async function run(work: () => Promise<Claim>, done: string) {
+    setBusy(true);
+    setError("");
+    setNote(null);
+    try {
+      setItem(await work());
+      setChanged(true);
+      setText("");
+      setNote({ ok: true, text: done });
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const path = (end = "") => `${API}/${props.claimId}${end}`;
+  // Фото добавляет отдел продаж, пока претензия принята или на проверке.
+  const canAddPhoto =
+    item !== null &&
+    (item.status === "accepted" || item.status === "check") &&
+    can("claims.create");
+  const step = (end: string, body: object, done: string) =>
+    void run(() => postJson<Claim>(path(end), body), done);
+
+  return (
+    <Modal title={item ? c.title(item.id) : c.add} onClose={() => props.onClose(changed)} wide>
+      {error && <ErrorLine text={error} />}
+      {!item && !error && <p className="muted">{t.loading}</p>}
+      {item && (
+        <>
+          <section className="card-part">
+            <p>
+              <b>{item.client.name}</b> · <span className="badge">{c.status[item.status]}</span>{" "}
+              {item.late && <span className="badge late">{c.late}</span>}
+            </p>
+            <p className="muted num">
+              {[
+                `${c.owner}: ${item.owner}`,
+                `${c.created}: ${formatMoment(item.created_at)}`,
+                item.status !== "closed" ? `${c.due}: ${formatMoment(item.due_at)}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </section>
+          {item.status === "accepted" && can("claims.create") ? (
+            <section className="card-part">
+              <ClaimFacts
+                clientId={item.client.id}
+                claim={item}
+                busy={busy}
+                onSave={(body) => step("", body, t.saved)}
+              />
+            </section>
+          ) : (
+            <section className="card-part">
+              <dl className="claim-facts">
+                <dt>{c.order}</dt>
+                <dd className="num">{item.order_id ? `№ ${item.order_id}` : c.noOrder}</dd>
+                <dt>{c.product}</dt>
+                <dd>{item.product?.name ?? c.noProduct}</dd>
+                <dt>{c.batch}</dt>
+                <dd>{item.batch || "—"}</dd>
+                <dt>{c.problem}</dt>
+                <dd>{item.problem || "—"}</dd>
+              </dl>
+            </section>
+          )}
+          {(item.photos.length > 0 || canAddPhoto) && (
+            <section className="card-part">
+              <h3>{c.photos}</h3>
+              {item.photos.length > 0 && (
+                <div className="claim-photos">
+                  {item.photos.map((photo) => (
+                    <a
+                      key={photo.id}
+                      href={path(`/photos/${photo.id}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <img src={path(`/photos/${photo.id}`)} alt={photo.name} loading="lazy" />
+                    </a>
+                  ))}
+                </div>
+              )}
+              {canAddPhoto && (
+                <>
+                  <p className="form-hint">{c.photoHint}</p>
+                  <input
+                    ref={file}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    hidden
+                    onChange={(event) => {
+                      const picked = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!picked) return;
+                      void run(() => upload<Claim>(path("/photos"), picked), t.saved);
+                    }}
+                  />
+                  <div className="actions">
+                    <button
+                      className="ghost with-icon"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => file.current?.click()}
+                    >
+                      <Plus aria-hidden="true" />
+                      {c.addPhoto}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+          {item.status === "accepted" && can("claims.create") && (
+            <div className="actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => step("/to-check", {}, c.status.check)}
+              >
+                {c.toCheck}
+              </button>
+            </div>
+          )}
+          {item.check_note && (
+            <section className="card-part">
+              <h3>{c.check}</h3>
+              <p>{item.check_note}</p>
+            </section>
+          )}
+          {item.status === "check" && can("claims.check") && (
+            <section className="card-part">
+              <form
+                className="form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  step("/checked", { note: text }, c.status.decision);
+                }}
+              >
+                <label className="field">
+                  {c.checkHint}
+                  <textarea
+                    rows={3}
+                    value={text}
+                    onChange={(event) => setText(event.target.value)}
+                  />
+                </label>
+                <div className="actions">
+                  <button className="primary" type="submit" disabled={busy}>
+                    {c.checked}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+          {item.decision && (
+            <section className="card-part">
+              <h3>{c.decision}</h3>
+              <p>
+                <b>{c.decisions[item.decision]}</b> · {c.sources[item.source]}
+              </p>
+              {item.decision_note && <p>{item.decision_note}</p>}
+            </section>
+          )}
+          {item.status === "decision" && can("claims.decide") && (
+            <section className="card-part">
+              <form
+                className="form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  step("/decide", { decision, source, note: text }, t.saved);
+                }}
+              >
+                <div className="pair">
+                  <fieldset className="checks">
+                    <legend>{c.decision}</legend>
+                    {Object.entries(c.decisions).map(([key, label]) => (
+                      <label key={key}>
+                        <input
+                          type="radio"
+                          name="claim-decision"
+                          checked={decision === key}
+                          onChange={() => setDecision(key)}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <fieldset className="checks">
+                    <legend>{c.source}</legend>
+                    {Object.entries(c.sources).map(([key, label]) => (
+                      <label key={key}>
+                        <input
+                          type="radio"
+                          name="claim-source"
+                          checked={source === key}
+                          onChange={() => setSource(key)}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </fieldset>
+                </div>
+                <TextField label={c.decisionNote} value={text} onChange={setText} />
+                <div className="actions">
+                  <button className="primary" type="submit" disabled={busy}>
+                    {c.decide}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+          {item.execution_note && (
+            <section className="card-part">
+              <h3>{c.execution}</h3>
+              <p>{item.execution_note}</p>
+            </section>
+          )}
+          {item.status === "execution" && can("claims.execute") && (
+            <section className="card-part">
+              <form
+                className="form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  step("/executed", { note: text }, c.status.closed);
+                }}
+              >
+                <TextField label={c.executionHint} value={text} onChange={setText} />
+                <div className="actions">
+                  <button className="primary" type="submit" disabled={busy}>
+                    {c.executed}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+          <NoteLine note={note} />
+        </>
+      )}
+    </Modal>
+  );
+}
+
+// Новая претензия: клиент, затем данные. После приёма окно претензии открывается для фото.
+function NewClaim(props: { onDone: (claim: Claim | null) => void }) {
+  const [clientId, setClientId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if (clientId === null) {
+    return (
+      <ClientPick title={c.pickClient} onPick={setClientId} onClose={() => props.onDone(null)} />
+    );
+  }
+  return (
+    <Modal title={c.add} onClose={() => props.onDone(null)} wide sticky>
+      <ClaimFacts
+        clientId={clientId}
+        claim={null}
+        busy={busy}
+        onSave={(body) => {
+          setBusy(true);
+          setError("");
+          postJson<Claim>(API, { client_id: clientId, ...body })
+            .then(props.onDone)
+            .catch((problem) => setError(problemText(problem)))
+            .finally(() => setBusy(false));
+        }}
+      />
+      {error && <ErrorLine text={error} />}
+    </Modal>
+  );
+}
+
+// Раздел «Претензии»: этапы воронки 5. Технолог, склад и бухгалтерия видят все претензии.
+export default function Claims({ me }: { me: Me }) {
+  const [view, setView] = useState<View>("accepted");
+  const [data, setData] = useState<ClaimPage | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const ask = useRef(0);
+
+  useViews(
+    VIEWS.map((key) => ({
+      key,
+      label: c.views[key],
+      count: data ? data.counts[key] : null,
+      alarm: Boolean(WAITING[key] && me.actions.includes(WAITING[key])),
+    })),
+    view,
+    (key) => setView(key as View),
+  );
+
+  const load = useCallback(() => getJson<ClaimPage>(API, { view }), [view]);
+
+  // Ответ старого запроса не перекрывает новый: номер запроса растёт.
+  useEffect(() => {
+    const mine = ++ask.current;
+    load()
+      .then((page) => {
+        if (mine !== ask.current) return;
+        setData(page);
+        setError("");
+      })
+      .catch((problem) => mine === ask.current && setError(problemText(problem)));
+  }, [load, turn]);
+
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.claims}</h1>
+        {me.actions.includes("claims.create") && (
+          <button className="primary with-icon" type="button" onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            {c.add}
+          </button>
+        )}
+      </div>
+      <p className="muted hint-line">{c.hints[view]}</p>
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && data.items.length === 0 && <Empty title={c.empty[view]} />}
+      {data && data.items.length > 0 && (
+        <div className="order-attention">
+          {data.items.map((row) => (
+            <ClaimCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
+          ))}
+        </div>
+      )}
+      {adding && (
+        <NewClaim
+          onDone={(claim) => {
+            setAdding(false);
+            if (claim) {
+              setView("accepted");
+              setTurn((value) => value + 1);
+              setOpen(claim.id);
+            }
+          }}
+        />
+      )}
+      {open !== null && (
+        <ClaimWindow
+          key={open}
+          me={me}
+          claimId={open}
+          onClose={(changed) => {
+            setOpen(null);
+            if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}

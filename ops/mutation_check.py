@@ -449,6 +449,47 @@ MUTATIONS = [
         "    ).update(state=Task.State.CANCELLED, done_at=timezone.now())",
     ),
     ("apps/deals/service.py", '        raise ApiProblem(422, "sample_funnel")', "        pass"),
+    # S45 претензии.
+    (
+        "apps/claims/service.py",
+        'return rows if has_action(user, "claims.all") else rows.filter(deal__owner=user)',
+        "return rows",
+    ),
+    (
+        "apps/claims/service.py",
+        "            if order.client_id != client_id:",
+        "            if False:",
+    ),
+    ("apps/claims/service.py", '    if not facts.get("problem"):', "    if False:"),
+    ("apps/claims/service.py", "or not (item.order_id or item.product_id)", ""),
+    (
+        "apps/claims/service.py",
+        "            if item.photos.count() >= MAX_PHOTOS:",
+        "            if False:",
+    ),
+    ("apps/claims/service.py", "images_only=True", "images_only=False"),
+    (
+        "apps/claims/service.py",
+        "        if decision == Claim.Decision.REFUSE:",
+        "        if False:",
+    ),
+    ("apps/claims/service.py", "    if source not in Claim.Source.values:", "    if False:"),
+    ("apps/claims/service.py", "        if moment.weekday() < 5:", "        if True:"),
+    ("apps/claims/service.py", '    _need(user, "claims.check")', "    pass"),
+    ("apps/claims/service.py", '    _need(user, "claims.decide")', "    pass"),
+    ("apps/claims/service.py", '    _need(user, "claims.execute")', "    pass"),
+    ("apps/claims/service.py", '        _stage(item, "check")', "        pass"),
+    ("apps/claims/service.py", '        _stage(item, "accepted")\n        facts', "        facts"),
+    (
+        "apps/claims/service.py",
+        '"late": status != "closed" and due < timezone.now()',
+        '"late": False',
+    ),
+    (
+        "apps/deals/service.py",
+        "        _not_claim(deal)\n        deal.lost_reason",
+        "        deal.lost_reason",
+    ),
 ]
 
 

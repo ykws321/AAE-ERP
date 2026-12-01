@@ -51,14 +51,7 @@ def _store(data: bytes, mime: str, name: str) -> dict:
 def upload(*, name: str, data: bytes, title: str = "", kind: str = "other", actor,
            request=None) -> LibraryFile:  # fmt: skip
     """Новый файл базы. Вид файла и предел размера — те же, что у файла из окна сообщений."""
-    name = Path(str(name or "")).name[:255]
-    mime = channels.UPLOADS.get(Path(name).suffix.lower())
-    if mime is None:
-        raise ApiProblem(422, "attachment_type")
-    if not data:
-        raise ApiProblem(422, "file_required")
-    if len(data) > channels.MAX_UPLOAD:
-        raise ApiProblem(422, "file_too_big")
+    name, mime = channels.check_upload(name, data)
     if kind not in LibraryFile.Kind.values:
         raise ApiProblem(422, "bad_file_kind")
     title = _clean_title(title) or _clean_title(Path(name).stem) or name

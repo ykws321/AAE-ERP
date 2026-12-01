@@ -257,6 +257,12 @@ def _close(deal: Deal, result: str):
     deal.tasks.filter(state=Task.State.OPEN).update(state=Task.State.CANCELLED, done_at=now)
 
 
+def _not_claim(deal: Deal):
+    """Претензию закрывает решение в разделе «Претензии», а не кнопка сделки."""
+    if deal.funnel == funnels.CLAIM_FUNNEL:
+        raise ApiProblem(409, "claim_deal")
+
+
 def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None) -> Deal:
     """Отказ. Система требует причину из списка."""
     if reason not in funnels.LOST_REASONS:
@@ -267,6 +273,7 @@ def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None)
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
+        _not_claim(deal)
         deal.lost_reason, deal.lost_note = reason, note
         _close(deal, Deal.Result.LOST)
         deal.save()
@@ -280,11 +287,45 @@ def close_won(user, deal_id: int, *, request=None) -> Deal:
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
+        _not_claim(deal)
         if deal.stage != funnels.stages(deal.funnel)[-1]:
             raise ApiProblem(422, "bad_stage")
         _close(deal, Deal.Result.WON)
         deal.save()
     record("deals.won", actor=user, request=request, obj=deal, data={"funnel": deal.funnel})
+    return deal
+
+
+def open_claim(client, *, owner, actor, request=None) -> Deal:
+    """Сделка воронки «Рекламация» для новой претензии: этап «Принята», задача этапа."""
+    deal = Deal(client=client, funnel=funnels.CLAIM_FUNNEL, owner=owner, created_by=actor)
+    _enter_new(deal, actor)
+    data = {"funnel": deal.funnel, "client": client.pk, "owner": owner.pk, "source": ""}
+    record("deals.created", actor=actor, request=request, obj=deal, data=data)
+    return deal
+
+
+def claim_stage(deal_id: int, stage: str, *, actor, request=None) -> Deal:
+    """Претензия прошла шаг: сделка на следующем этапе воронки «Рекламация»."""
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().get(pk=deal_id)
+        _open(deal)
+        before = deal.stage
+        _enter(deal, stage, actor=actor)
+        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+    record("deals.stage_changed", actor=actor, request=request, obj=deal,
+           data={"from": before, "to": stage, "by": "claims"})  # fmt: skip
+    return deal
+
+
+def claim_closed(deal_id: int, *, actor, request=None) -> Deal:
+    """Решение по претензии исполнено или претензия отклонена: сделка закрыта с успехом."""
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().get(pk=deal_id)
+        _open(deal)
+        _close(deal, Deal.Result.WON)
+        deal.save()
+    record("deals.won", actor=actor, request=request, obj=deal, data={"funnel": deal.funnel})
     return deal
 
 

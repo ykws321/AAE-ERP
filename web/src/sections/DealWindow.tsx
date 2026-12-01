@@ -96,6 +96,8 @@ export default function DealWindow(props: {
   const stages = meta?.funnels.find((item) => item.code === deal.funnel)?.stages ?? [];
   const index = stages.findIndex((item) => item.code === deal.stage);
   const open = deal.result === "open";
+  // Этап сделки системной воронки меняет система: сигнал ритма или шаг претензии.
+  const system = meta?.system_funnels.includes(deal.funnel) ?? true;
   const last = index === stages.length - 1;
   const dirty = (meta?.facts ?? []).some(
     (name) => (facts[name] ?? "") !== (deal.facts[name] ?? ""),
@@ -128,6 +130,7 @@ export default function DealWindow(props: {
       {deal.funnel === "return" && (
         <ReturnPart deal={deal} busy={busy} reasons={meta?.reasons ?? []} onSend={send} />
       )}
+      {deal.funnel === "complaint" && <p className="form-hint">{t.claims.inDeal}</p>}
       <section className="card-part">
         <h3>{t.deals.stage}</h3>
         <ol className="stage-steps">
@@ -139,7 +142,7 @@ export default function DealWindow(props: {
                   at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"
                 }
                 aria-current={at === index ? "step" : undefined}
-                disabled={busy || !open || at === index || deal.funnel === "return"}
+                disabled={busy || !open || at === index || system}
                 onClick={() => void send("/stage", { stage: item.code })}
               >
                 {stageName(deal.funnel, item.code)}
@@ -155,7 +158,7 @@ export default function DealWindow(props: {
                   ? t.deals.overdue
                   : t.deals.due(formatMoment(deal.due_at))
                 : "",
-              deal.funnel === "return" ? "" : t.deals.stageHint,
+              system ? "" : t.deals.stageHint,
             ]
               .filter(Boolean)
               .join(". ")}
@@ -272,7 +275,7 @@ export default function DealWindow(props: {
         )}
       </section>
 
-      {open && (
+      {open && deal.funnel !== "complaint" && (
         <section className="card-part">
           <div className="deal-ends">
             {last && (

@@ -76,6 +76,7 @@ def test_manager_reads_clients_but_cannot_import(client, make_user):
     assert ImportBatch.objects.count() == 0
     assert client.get("/api/v1/me").json()["actions"] == [
         "chat.work",
+        "claims.create",
         "clients.edit",
         "clients.pairs",
         "deals.work",
@@ -96,6 +97,9 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "chat.all",
         "chat.numbers",
         "chat.work",
+        "claims.all",
+        "claims.create",
+        "claims.decide",
         "clients.edit",
         "clients.import",
         "clients.merge",

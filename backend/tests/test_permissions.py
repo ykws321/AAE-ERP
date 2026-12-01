@@ -179,9 +179,12 @@ def test_every_route_names_its_section():
                     action = getattr(operation.view_func, "action", None)
                     wanted = "samples.issue" if full.startswith("/stock/samples") else "orders.ship"
                     assert action == wanted, f"{full} must require {wanted}"
-                # Раздел «Образцы»: каждый маршрут в своём разделе, право проверяет модуль.
+                # Разделы «Образцы» и «Претензии»: каждый маршрут в своём разделе, право
+                # действия проверяет модуль.
                 if full.startswith("/samples"):
                     assert operation.view_func.section == "samples", f"{full} is not in samples"
+                if full.startswith("/claims"):
+                    assert operation.view_func.section == "claims", f"{full} is not in claims"
                 # Состояние резервных копий видит только раздел «Консоль платформы».
                 if full == "/console/backup":
                     assert operation.view_func.section == "console", f"{full} is not in console"
