@@ -728,6 +728,10 @@ export interface OrderRow {
   // Складу цены не приходят: null.
   total: string | null;
   lines: number | null;
+  // Строки «товара нет» и отметка склада «собран».
+  missing: number;
+  packed: boolean;
+  shipped: boolean;
   created_at: string;
   due_on: string | null;
   reserved_until: string | null;
@@ -769,6 +773,10 @@ export interface OrderLine {
   price: string | null;
   manual: boolean;
   amount: string | null;
+  // Склад: товара нет.
+  missing: boolean;
+  missing_note: string;
+  missing_at: string | null;
 }
 
 export interface OrderFile {
@@ -812,6 +820,8 @@ export interface Order extends OrderRow {
   paid_by: string;
   shipped_at: string | null;
   shipped_by: string;
+  packed_at: string | null;
+  packed_by: string;
   ship_note: string;
   closed_at: string | null;
   cancel_reason: string;
@@ -836,6 +846,12 @@ export interface AuditRow {
   object_id: string;
   data: Record<string, unknown>;
   ip: string | null;
+}
+
+// Очередь раздела «Склад» и числа его представлений.
+export interface StockQueue {
+  items: OrderRow[];
+  counts: Record<string, number>;
 }
 
 // Числа представлений раздела «Заказы».

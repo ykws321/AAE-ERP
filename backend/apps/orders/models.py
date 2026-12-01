@@ -102,6 +102,11 @@ class Order(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     ship_note = models.CharField(max_length=500, blank=True)
+    # Склад собрал заказ. «Не собран» очищает отметку.
+    packed_at = models.DateTimeField(null=True, blank=True)
+    packed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     # Срок оплаты по отсрочке: дата отгрузки + дни отсрочки.
     due_on = models.DateField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
@@ -146,6 +151,13 @@ class Line(models.Model):
     price = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
     manual = models.BooleanField(default=False)
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    # Склад: товара нет. Менеджер меняет строку или отменяет заказ.
+    missing = models.BooleanField(default=False)
+    missing_note = models.CharField(max_length=200, blank=True)
+    missing_at = models.DateTimeField(null=True, blank=True)
+    missing_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
 
     class Meta:
         ordering = ["position", "id"]

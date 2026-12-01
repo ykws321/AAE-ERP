@@ -16,7 +16,7 @@ const API = "/api/v1/orders";
 const o = t.orders;
 type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
-const ALARMS = ["overdue", "reserve_released", "returned"];
+const ALARMS = ["overdue", "reserve_released", "returned", "missing"];
 
 // Отметки заказа: повод, резерв, срок оплаты, возврат от РОП.
 export function OrderMarks({ row }: { row: OrderRow }) {
@@ -31,6 +31,10 @@ export function OrderMarks({ row }: { row: OrderRow }) {
         </span>
       )}
       {row.returned && !row.reason && <span className="badge status-refused">{o.returned}</span>}
+      {row.missing > 0 && row.reason !== "missing" && (
+        <span className="badge status-refused">{o.missingCount(row.missing)}</span>
+      )}
+      {row.packed && !row.shipped && <span className="badge stage-closed">{o.packedMark}</span>}
       {row.reserve_released && <span className="badge status-refused">{o.reserveReleased}</span>}
       {row.due_on && row.stage === "payment" && (
         <span className={late ? "badge status-refused num" : "badge num"}>

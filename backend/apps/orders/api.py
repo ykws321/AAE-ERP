@@ -46,6 +46,10 @@ class RowOut(Schema):
     deferral_days: int
     total: Decimal | None
     lines: int | None
+    # Строки «товара нет» и отметка склада «собран».
+    missing: int
+    packed: bool
+    shipped: bool
     created_at: datetime
     due_on: date | None
     reserved_until: datetime | None
@@ -145,6 +149,9 @@ class LineOut(Schema):
     price: Decimal | None
     manual: bool
     amount: Decimal | None
+    missing: bool
+    missing_note: str
+    missing_at: datetime | None
 
 
 class FileOut(Schema):
@@ -184,6 +191,8 @@ class OrderOut(RowOut):
     paid_by: str
     shipped_at: datetime | None
     shipped_by: str
+    packed_at: datetime | None
+    packed_by: str
     ship_note: str
     closed_at: datetime | None
     cancel_reason: str
@@ -233,6 +242,16 @@ class SendIn(Schema):
 
 
 class ShipIn(Schema):
+    note: str = ""
+
+
+class PackIn(Schema):
+    packed: bool = True
+
+
+class MissingIn(Schema):
+    line_id: int
+    missing: bool = True
     note: str = ""
 
 
@@ -431,6 +450,23 @@ def paid(request, order_id: int):
 @require_action("orders.ship")
 def shipped(request, order_id: int, body: ShipIn):
     order = service.mark_shipped(request.user, order_id, note=body.note, request=request)
+    return _out(request, order)
+
+
+@router.post("/{order_id}/packed", response=OrderOut)
+@require_section("orders")
+@require_action("orders.ship")
+def packed(request, order_id: int, body: PackIn):
+    order = service.pack(request.user, order_id, packed=body.packed, request=request)
+    return _out(request, order)
+
+
+@router.post("/{order_id}/missing", response=OrderOut)
+@require_section("orders")
+@require_action("orders.ship")
+def missing(request, order_id: int, body: MissingIn):
+    order = service.mark_missing(request.user, order_id, body.line_id, missing=body.missing,
+                                 note=body.note, request=request)  # fmt: skip
     return _out(request, order)
 
 
