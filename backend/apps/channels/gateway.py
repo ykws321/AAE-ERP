@@ -8,7 +8,9 @@ webhook.controller.ts, createJid.ts).
 Событие системы — словарь с ключом type:
 - state: состояние номера (state, phone);
 - ack: статус доставки (remote_id, status);
-- message: сообщение (remote_id, chat_id, phone, from_me, sent_at, name, text, kind, media).
+- message: сообщение (remote_id, chat_id, phone, from_me, sent_at, name, text, kind, media);
+- call: шаг звонка собеседника (remote_id, chat_id, phone, state, video, sent_at). Поля звонка:
+  тип WACallEvent библиотеки Baileys (Types/Call.ts), шлюз шлёт его без изменений.
 """
 
 import base64
@@ -20,10 +22,11 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 
 from django.conf import settings
 
-HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE"]
+HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION_UPDATE", "CALL"]
 TIMEOUT = 30
 # Отметка «прочитано» идёт перед отправкой: она не держит сообщение долго.
 READ_TIMEOUT = 10
@@ -64,6 +67,10 @@ MEDIA = {
     "documentMessage": "file",
 }
 
+
+# Шаг звонка в шлюзе → итог звонка в системе. Другой шаг значит: звонок идёт.
+CALL_STATES = {"timeout": "missed", "reject": "declined", "accept": "answered",
+               "terminate": "ended"}  # fmt: skip
 
 # Ответы шлюза, после которых сообщение точно не ушло: ошибка в запросе, ключе или номере.
 REFUSED = (400, 401, 403, 404, 422)
@@ -157,6 +164,11 @@ def hook_config() -> dict:
     }
 
 
+def set_hook(code: str) -> None:
+    """Задаёт номеру вебхук: адрес, ключ и список событий. Повтор запроса ничего не ломает."""
+    _call("POST", _path("/webhook/set/{code}", code), hook_config(), timeout=READ_TIMEOUT)
+
+
 def start(code: str) -> str:
     """Создаёт номер в шлюзе, задаёт вебхук и начинает подключение. Отдаёт состояние."""
     try:
@@ -178,7 +190,7 @@ def start(code: str) -> str:
     except GatewayError as problem:
         if problem.status not in (403, 409):  # номер с этим кодом уже есть в шлюзе
             raise
-    _call("POST", _path("/webhook/set/{code}", code), hook_config())
+    set_hook(code)
     # Этот запрос начинает вход номера. Шлюз отвечает на него QR-кодом или состоянием.
     _call("GET", _path("/instance/connect/{code}", code))
     return state(code)
@@ -302,6 +314,41 @@ def _size(value) -> int:
         return 0
 
 
+def _stamp(value) -> int:
+    """Время события в секундах. Шлюз шлёт число секунд или текст ISO. Иначе 0."""
+    if isinstance(value, str):
+        try:
+            moment = datetime.fromisoformat(value)
+        except ValueError:
+            return 0
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        return max(int(moment.timestamp()), 0)
+    return _size(value)
+
+
+def _call_event(data: dict) -> dict | None:
+    """Шаг звонка собеседника. Групповой звонок система не берёт."""
+    chat_id, call_id = str(data.get("chatId") or data.get("from") or ""), str(data.get("id") or "")
+    if not call_id or data.get("isGroup") or not PERSON.match(chat_id):
+        return None
+    state = CALL_STATES.get(str(data.get("status")), "ringing")
+    if state == "ringing" and data.get("offline"):
+        state = "ended"  # номер был не на связи: шаг пришёл позже, звонок уже не идёт
+    return {
+        "type": "call",
+        "remote_id": f"call-{call_id}"[:160],
+        "chat_id": chat_id,
+        # Адрес вида …@lid скрывает телефон. Шлюз кладёт телефон звонящего в соседнее поле.
+        "phone": _phone(chat_id)
+        or _phone(str(data.get("callerPn") or ""))
+        or _phone(str(data.get("from") or "")),
+        "state": state,
+        "video": bool(data.get("isVideo")),
+        "sent_at": _stamp(data.get("date")),
+    }
+
+
 def _content(message: dict) -> tuple[str, dict, bool]:
     """Вид и тело сообщения без обёрток. Третье значение: сообщение «посмотреть 1 раз»."""
     once = False
@@ -387,6 +434,10 @@ def parse(body: dict) -> tuple[str, list[dict]]:
                 events.append({"type": "ack", "remote_id": remote_id, "status": status})
         elif kind in ("messages.upsert", "send.message"):
             event = _message(row)
+            if event:
+                events.append(event)
+        elif kind == "call":
+            event = _call_event(row)
             if event:
                 events.append(event)
     return code, events

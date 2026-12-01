@@ -101,6 +101,10 @@ def test_channel_codes_have_labels():
     assert keys_of("chatStatus") == set(Message.Status.values)
     assert keys_of("chatPauses") == set(Channel.Pause.values)
     assert keys_of("chatOrigins") == set(Message.Origin.values)
+    assert keys_of("messageKinds") == set(Message.Kind.values)
+    # Звонок и видеозвонок носят 1 набор итогов.
+    assert keys_of("calls") == set(Message.CallState.values)
+    assert keys_of("videoCalls") == set(Message.CallState.values)
 
 
 def test_every_key_of_the_console_has_a_label_and_a_hint():

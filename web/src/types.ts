@@ -234,6 +234,8 @@ export type ChatDialog = {
   unread: number;
   last_at: string | null;
   last_text: string;
+  // Вид последнего сообщения: строка списка называет его, когда текста нет.
+  last_kind: string;
 };
 
 export type ChatMessage = {
@@ -252,6 +254,9 @@ export type ChatMessage = {
   fail: string;
   due_at: string | null;
   held: boolean;
+  // Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
+  call_state: string;
+  call_video: boolean;
 };
 
 // Подсказка для поля ввода: человек пишет первым? Причина отказа, время отправки и остаток.

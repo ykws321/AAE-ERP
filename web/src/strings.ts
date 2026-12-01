@@ -94,6 +94,7 @@ export const t = {
     bad_rule: "Выберите правило для новых лидов.",
     bad_mode: "Выберите режим номера.",
     gateway_down: "Шлюз WhatsApp не отвечает. Повторите через минуту.",
+    gateway_error: "Шлюз WhatsApp ответил ошибкой. Проверьте ключ шлюза и контейнер шлюза.",
     qr_not_ready: "QR-код ещё не готов.",
     text_required: "Напишите текст сообщения.",
     personal_dialog: "Это личный диалог. Система не хранит его текст.",
@@ -610,6 +611,7 @@ export const t = {
     "channels.hold": "Отложенное сообщение первым",
     "channels.reply_share": "Проверка доли ответов",
     "channels.send": "Отправка сообщения",
+    "channels.state": "Проверка состояния номеров",
     "channels.transcribe": "Расшифровка голосового",
     "jobs.prune": "Чистка очереди заданий",
   } as Record<string, string>,
@@ -652,6 +654,32 @@ export const t = {
     read: "прочитано",
     failed: "не отправлено",
     unsure: "не подтверждено",
+  } as Record<string, string>,
+  // Вид сообщения без текста: строка списка диалогов.
+  messageKinds: {
+    text: "",
+    image: "Фото",
+    video: "Видео",
+    voice: "Голосовое сообщение",
+    audio: "Аудио",
+    file: "Файл",
+    call: "Звонок",
+    other: "Сообщение",
+  } as Record<string, string>,
+  // Звонок собеседника в ленте: итог звонка.
+  calls: {
+    ringing: "Звонок",
+    ended: "Звонок завершён",
+    missed: "Пропущенный звонок",
+    answered: "Принятый звонок",
+    declined: "Отклонённый звонок",
+  } as Record<string, string>,
+  videoCalls: {
+    ringing: "Видеозвонок",
+    ended: "Видеозвонок завершён",
+    missed: "Пропущенный видеозвонок",
+    answered: "Принятый видеозвонок",
+    declined: "Отклонённый видеозвонок",
   } as Record<string, string>,
   chatOrigins: {
     client: "",
@@ -739,6 +767,7 @@ export const t = {
     photo: "Фото",
     mediaLost: "Файл не получен. Откройте сообщение в телефоне.",
     other: "Сообщение этого вида откройте в телефоне.",
+    callEnded: "Система не знает, ответили ли на звонок с телефона.",
     size: (bytes: number) =>
       bytes >= 1048576
         ? `${(bytes / 1048576).toFixed(1).replace(".", ",")} МБ`
@@ -826,4 +855,15 @@ export const t = {
 
 export function errorText(code: string): string {
   return t.errors[code] ?? t.errors.server_error;
+}
+
+// Строка диалога в списке: текст последнего сообщения. Нет текста — вид сообщения.
+export function lastLine(text: string, kind: string): string {
+  return text || (t.messageKinds[kind] ?? "");
+}
+
+// Строка звонка в ленте: итог звонка. Неизвестный итог — просто «Звонок».
+export function callText(state: string, video: boolean): string {
+  const names = video ? t.videoCalls : t.calls;
+  return names[state] ?? names.ringing;
 }

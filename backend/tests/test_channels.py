@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -62,6 +64,9 @@ class FakeGateway:
         self.typing = []  # «печатает…» перед каждым сообщением, миллисекунды
         self.read = []  # отметки «прочитано»: номер, собеседник, номера сообщений
         self.starts = 0  # сколько раз система запускала сессию номера
+        self.states = {}  # состояние по коду номера; иначе state_now
+        self.asked = []  # номера, состояние которых система читала
+        self.hooks = []  # номера, которым система задала вебхук
         self.calls = []  # порядок запросов к шлюзу: «read» и «send»
         self.downloads = []
         self.fail = set()
@@ -87,8 +92,14 @@ class FakeGateway:
         return self.state_now
 
     def state(self, code):
+        self.asked.append(code)
         self._check("state")
-        return self.state_now
+        self._check(f"state:{code}", 404)
+        return self.states.get(code, self.state_now)
+
+    def set_hook(self, code):
+        self._check(f"hook:{code}", 500)
+        self.hooks.append(code)
 
     def qr_text(self, code):
         self._check("qr", 409)
@@ -129,7 +140,7 @@ class FakeGateway:
 def gw(monkeypatch):
     fake = FakeGateway()
     names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download",
-             "mark_read")  # fmt: skip
+             "mark_read", "set_hook")  # fmt: skip
     for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
@@ -1091,6 +1102,7 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     assert Message.objects.get(pk=data["id"]).status == "sent"
     dialog.refresh_from_db()
     assert dialog.last_text == "Прайс на декабрь" and dialog.unread == 0
+    assert dialog.last_kind == "file"  # строка списка называет вид, когда подписи нет
     log = AuditLog.objects.get(action="chat.file_sent")
     assert log.data == {"message": data["id"], "kind": "file", "size": len(body)}
 
@@ -1324,6 +1336,7 @@ def test_worker_process_knows_the_handlers():
     )  # fmt: skip
     assert run.returncode == 0, run.stderr[-300:]
     assert "'channels.transcribe'" in run.stdout and "'jobs.prune'" in run.stdout
+    assert "'channels.state'" in run.stdout
 
 
 def test_transcriber_request(monkeypatch, settings, db):
@@ -1689,6 +1702,12 @@ def test_gateway_requests(monkeypatch, settings):
     assert config["url"] == settings.GATEWAY_HOOK_URL and config["base64"] is False
     assert config["headers"]["Authorization"] == f"Bearer {KEY}"
     assert config["events"] == gateway.HOOK_EVENTS and config["enabled"] is True
+    # Вебхук система задаёт и отдельно, по расписанию: запрос короткий, шлюз она долго не ждёт.
+    gateway.set_hook("wa2")
+    assert http.requests[-1][:3] == ("POST", "/webhook/set/wa2", gateway.hook_config())
+    assert http.timeout == gateway.READ_TIMEOUT and len(http.requests) == 5
+    with pytest.raises(gateway.GatewayError):
+        gateway.set_hook("wa3")
 
     assert gateway.state("wa2") == "new" and gateway.state("wa3") == "failed"
     assert gateway.qr_text("wa1") == "2@abc"
@@ -2916,3 +2935,372 @@ def test_new_contact_goes_from_a_sending_number_of_the_employee(
     assert (answer.status_code, answer.json()["created"]) == (200, False)
     assert Dialog.objects.filter(phone="+77015550000").count() == 1
     assert AuditLog.objects.filter(action="chat.dialog_started").count() == 1
+
+
+# --- Звонки ------------------------------------------------------------------------
+
+CALL_AT = datetime(2026, 12, 1, 5, tzinfo=UTC)
+LID = "55555@lid"
+
+
+def call(code, call_id, status="offer", jid=JID, *, pn="", **more):
+    """Событие шлюза о звонке. Шлюз шлёт его на каждый шаг звонка."""
+    data = {"chatId": jid, "from": jid, "id": call_id, "date": "2026-12-01T05:00:00.000Z",
+            "status": status, "offline": False, **more}  # fmt: skip
+    if pn:
+        data["callerPn"] = pn
+    return {"event": "call", "instance": code, "data": data, "apikey": "token-of-the-instance"}
+
+
+def test_parse_reads_a_call():
+    assert "CALL" in gateway.HOOK_EVENTS
+    body = call("wa1", "C1", jid=LID, pn="77011112233:5@s.whatsapp.net", isVideo=True)
+    assert gateway.parse(body) == ("wa1", [{
+        "type": "call", "remote_id": "call-C1", "chat_id": LID, "phone": "+77011112233",
+        "state": "ringing", "video": True, "sent_at": int(CALL_AT.timestamp()),
+    }])  # fmt: skip
+
+    def one(status="offer", jid=JID, **more):
+        events = gateway.parse(call("wa1", "C2", status, jid, **more))[1]
+        return events[0] if events else None
+
+    states = {"offer": "ringing", "ringing": "ringing", "preaccept": "ringing",
+              "transport": "ringing", "relaylatency": "ringing", "new-step": "ringing",
+              "timeout": "missed", "reject": "declined", "accept": "answered",
+              "terminate": "ended"}  # fmt: skip
+    assert {status: one(status)["state"] for status in states} == states
+    # Номер был не на связи: шаг звонка пришёл позже. Звонок уже не идёт.
+    assert (
+        one(offline=True)["state"] == "ended" and one("timeout", offline=True)["state"] == "missed"
+    )
+    assert one("accept", offline=True)["state"] == "answered"
+    plain = one()
+    assert (plain["chat_id"], plain["phone"], plain["video"]) == (JID, "+77011112233", False)
+    # Скрытый адрес без телефона звонящего: телефона нет.
+    assert one(jid=LID)["phone"] == ""
+    hidden = call("wa1", "C3", jid=LID)
+    hidden["data"]["from"] = JID
+    seen = gateway.parse(hidden)[1][0]
+    assert (seen["chat_id"], seen["phone"]) == (LID, "+77011112233")
+    del hidden["data"]["chatId"]
+    assert gateway.parse(hidden)[1][0]["chat_id"] == JID
+    # Адрес чата с телефоном, адрес звонящего скрытый: телефон система берёт из адреса чата.
+    mixed = call("wa1", "C5")
+    mixed["data"]["from"] = LID
+    assert gateway.parse(mixed)[1][0]["phone"] == "+77011112233"
+    # Время: текст ISO без зоны (это UTC, а не время сервера: Django держит Asia/Almaty),
+    # число секунд, мусор.
+    assert one(date="2026-12-01T05:00:00")["sent_at"] == int(CALL_AT.timestamp())
+    assert one(date=1764500000)["sent_at"] == 1764500000
+    assert one(date="вчера")["sent_at"] == 0 and one(date=None)["sent_at"] == 0
+    assert one(date={"x": 1})["sent_at"] == 0 and one(date="1960-01-01T00:00:00Z")["sent_at"] == 0
+    # Групповой звонок и событие без номера звонка система не берёт.
+    assert one(isGroup=True) is None and one(jid="1203630-1@g.us") is None
+    assert gateway.parse(call("wa1", ""))[1] == []
+    upper = call("wa1", "C4")
+    upper["event"] = "CALL"
+    assert gateway.parse(upper)[1][0]["remote_id"] == "call-C4"
+    long_id = gateway.parse(call("wa1", "C" * 300))[1][0]["remote_id"]
+    assert len(long_id) == 160 and long_id.startswith("call-C")
+
+
+def test_client_call_enters_the_dialog(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+
+    def step(call_id, status="offer", **more):
+        return hook(client, call(channel.code, call_id, status, **more)).json()["done"]
+
+    def row(call_id):
+        message = Message.objects.get(remote_id=f"call-{call_id}")
+        return message.call_state, message.call_video
+
+    # Новый собеседник позвонил: система делает диалог и лид, как после сообщения.
+    assert step("C1") == ["stored"]
+    dialog = Dialog.objects.get()
+    assert (dialog.chat_id, dialog.phone, dialog.unread) == (JID, "+77011112233", 1)
+    assert (dialog.last_kind, dialog.last_text, dialog.last_at) == ("call", "", CALL_AT)
+    message = Message.objects.get()
+    assert (message.direction, message.origin, message.kind) == ("in", "client", "call")
+    assert (message.status, message.text, message.sent_at) == ("received", "", CALL_AT)
+    assert row("C1") == ("ringing", False)
+    assert dialog.client == Client.objects.get() and Deal.objects.get().owner == staff["m1"]
+    assert Task.objects.get().assignee == staff["m1"]
+
+    # Никто не ответил: звонок пропущен. Повтор события и конец звонка итог не меняют.
+    assert step("C1", "timeout") == ["updated"]
+    assert step("C1", "timeout") == ["duplicate"]
+    assert step("C1", "terminate") == ["duplicate"]
+    assert step("C1") == ["duplicate"] and step("C1", "accept") == ["duplicate"]
+    dialog.refresh_from_db()
+    assert row("C1") == ("missed", False) and (Message.objects.count(), dialog.unread) == (1, 1)
+
+    # Принятый звонок: конец разговора итог не меняет.
+    assert step("C2", isVideo=True) == ["stored"] and row("C2") == ("ringing", True)
+    assert step("C2", "accept", isVideo=True) == ["updated"]
+    assert step("C2", "terminate") == ["duplicate"] and step("C2", "timeout") == ["duplicate"]
+    assert row("C2") == ("answered", True)
+    # Звонок кончился без ответа и без отказа: система не знает, говорили ли с телефона.
+    step("C3")
+    assert step("C3", "terminate") == ["updated"] and row("C3") == ("ended", False)
+    assert step("C3", "ringing") == ["duplicate"] and row("C3") == ("ended", False)
+    assert step("C3", "timeout") == ["updated"] and row("C3") == ("missed", False)
+    # Номер был не на связи: первый шаг пришёл позже. Точный итог приходит следом.
+    assert step("C4", offline=True) == ["stored"] and row("C4") == ("ended", False)
+    assert step("C4", "reject", isVideo=True) == ["updated"] and row("C4") == ("declined", True)
+    assert step("C4", "accept") == ["duplicate"] and row("C4") == ("declined", True)
+    # Система увидела звонок с отказа: начало звонка шлюз не прислал.
+    assert step("C5", "reject") == ["stored"] and row("C5") == ("declined", False)
+    # Признак видеозвонка шлюз назвал позже: итог тот же, признак система берёт.
+    assert step("C5", "terminate", isVideo=True) == ["updated"]
+    assert step("C5", "terminate", isVideo=True) == ["duplicate"]
+    assert row("C5") == ("declined", True)
+    dialog.refresh_from_db()
+    assert (Message.objects.count(), dialog.unread, Dialog.objects.count()) == (5, 5, 1)
+    assert Client.objects.count() == 1 and Deal.objects.count() == 1
+
+    # Лента показывает звонок и его итог. Сообщение без звонка итога не имеет.
+    hook(client, upsert(channel.code, "IN-1", stamp=int(CALL_AT.timestamp()) + 60))
+    login(client, staff["m1"])
+    feed = client.get(f"{CHAT}/dialogs/{dialog.pk}/messages").json()
+    assert [(item["kind"], item["call_state"], item["call_video"]) for item in feed["items"]] == [
+        ("call", "missed", False), ("call", "answered", True), ("call", "missed", False),
+        ("call", "declined", True), ("call", "declined", True), ("text", "", False),
+    ]  # fmt: skip
+    assert (feed["dialog"]["last_kind"], feed["dialog"]["last_text"]) == ("text", "Здравствуйте")
+    # Звонок раньше последнего сообщения строку списка не меняет.
+    earlier = call(channel.code, "C6", date="2026-12-01T04:00:00.000Z")
+    assert hook(client, earlier).json() == {"done": ["stored"]}
+    dialog.refresh_from_db()
+    assert (dialog.last_kind, dialog.last_text) == ("text", "Здравствуйте")
+    assert Message.objects.get(remote_id="call-C6").sent_at == CALL_AT - timedelta(hours=1)
+    # Звонок в ту же секунду, что и сообщение: строка списка называет звонок.
+    same = call(channel.code, "C8", date=(CALL_AT + timedelta(seconds=60)).isoformat())
+    hook(client, same)
+    dialog.refresh_from_db()
+    assert (dialog.last_kind, dialog.last_text) == ("call", "")
+    listed = client.get(f"{CHAT}/dialogs").json()["items"][0]
+    assert (listed["id"], listed["last_kind"], listed["last_text"]) == (dialog.pk, "call", "")
+    # Событие без времени: время звонка — время события.
+    before = timezone.now()
+    hook(client, call(channel.code, "C7", date=None))
+    assert before <= Message.objects.get(remote_id="call-C7").sent_at <= timezone.now()
+
+
+def test_call_is_a_contact_but_not_a_message(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    stamp = int(clock.now.timestamp())
+    at = clock.now.isoformat()
+
+    # Человек позвонил компании сам: ответ ему не «сообщение первым».
+    hook(client, call(channel.code, "C1", "timeout", date=at))
+    dialog = Dialog.objects.get()
+    assert compose(client, dialog)["opener"] is False
+    # Звонок не ждёт ответа агента: агент отвечает на сообщения.
+    assert service.awaiting(dialog) is None
+    hook(client, upsert(channel.code, "IN-1", stamp=stamp + 60))
+    hook(
+        client,
+        call(channel.code, "C2", "timeout", date=(clock.now + timedelta(minutes=2)).isoformat()),
+    )
+    assert service.awaiting(dialog).remote_id == "IN-1"
+    assert [row.kind for row in service.history(dialog)] == ["call", "text", "call"]
+
+    # Отметку «прочитано» система ставит сообщениям. У звонка её нет.
+    clock.step(minutes=5)
+    assert write(client, dialog, "Здравствуйте, вы звонили").status_code == 200
+    assert jobs.work_once() is True
+    assert gw.read == [(channel.code, JID, ["IN-1"])]
+    kinds = {row.kind: row.status for row in Message.objects.filter(direction="in")}
+    assert kinds == {"call": "received", "text": "read"}
+    assert Message.objects.get(direction="out").opener is False
+    dialog.refresh_from_db()
+    assert (dialog.last_kind, dialog.last_text) == ("text", "Здравствуйте, вы звонили")
+    # Компания ответила последней: новый звонок ответа агента не ждёт.
+    hook(client, call(channel.code, "C3", date=(clock.now + timedelta(minutes=1)).isoformat()))
+    assert service.awaiting(dialog) is None
+
+    # Личный диалог сотрудника: звонок система не хранит.
+    post_json(client, f"{CHAT}/dialogs/{dialog.pk}/personal", {"personal": True})
+    assert hook(client, call(channel.code, "C4", date=at)).json() == {"done": ["personal"]}
+    dialog.refresh_from_db()
+    assert Message.objects.count() == 0 and (dialog.last_kind, dialog.unread) == ("text", 0)
+    # Звонок с телефона самого номера — не звонок клиента.
+    Channel.objects.filter(pk=channel.pk).update(phone="+77019998877")
+    own = call(channel.code, "C5", jid="77019998877@s.whatsapp.net", date=at)
+    assert hook(client, own).json() == {"done": ["own"]}
+    assert Dialog.objects.count() == 1 and Message.objects.count() == 0
+    assert hook(client, call("no-such-number", "C6")).json() == {"done": ["unknown_channel"]}
+    # Собеседник сам задаёт номера сообщений: номер «как у звонка» систему не ломает.
+    hook(client, upsert(channel.code, "call-C7", "77015556677@s.whatsapp.net"))
+    fake = call(channel.code, "C7", "timeout", "77015556677@s.whatsapp.net", date=at)
+    assert hook(client, fake).json() == {"done": ["duplicate"]}
+    odd = Message.objects.get(remote_id="call-C7")
+    assert (odd.kind, odd.call_state) == ("text", "")
+
+
+def test_one_person_keeps_one_dialog_under_two_addresses(client, staff, gw, monkeypatch):
+    channel = make_channel(staff, owner="m1")
+    other = make_channel(staff, owner="m2", title="Второй номер")
+
+    def message(remote_id, jid, alt="", code=channel.code, **more):
+        body = upsert(code, remote_id, jid, **more)
+        if alt:
+            body["data"]["key"]["remoteJidAlt"] = alt
+        return hook(client, body).json()["done"]
+
+    # WhatsApp даёт 1 человеку 2 адреса: с телефоном и скрытый. Диалог у человека 1.
+    assert message("IN-1", JID) == ["stored"]
+    assert message("IN-2", LID, JID, stamp=1764500060) == ["stored"]
+    assert message("IN-2", LID, JID) == ["duplicate"]
+    assert hook(client, call(channel.code, "C1", jid=LID, pn=JID)).json() == {"done": ["stored"]}
+    dialog = Dialog.objects.get()
+    assert (dialog.chat_id, dialog.phone, dialog.messages.count()) == (JID, "+77011112233", 3)
+    assert Client.objects.count() == 1 and Deal.objects.count() == 1
+
+    # Скрытый адрес без телефона: система не знает человека. Это другой диалог без карточки.
+    assert message("IN-3", "66666@lid", name="Данияр") == ["stored"]
+    hidden = Dialog.objects.get(chat_id="66666@lid")
+    assert (hidden.phone, hidden.client) == ("", None)
+    # 2 скрытых адреса без телефона — 2 человека. Звонок с такого адреса — звонок клиента.
+    assert message("IN-3b", "88888@lid") == ["stored"]
+    assert hook(client, call(channel.code, "C3", jid="99999@lid")).json() == {"done": ["stored"]}
+    assert Dialog.objects.filter(channel=channel, phone="").count() == 3
+    assert Client.objects.count() == 1
+    # Шлюз назвал телефон позже: диалог получает телефон и карточку.
+    assert message("IN-4", "66666@lid", "77015556677@s.whatsapp.net", name="Данияр") == ["stored"]
+    hidden.refresh_from_db()
+    assert hidden.phone == "+77015556677" and hidden.client.name == "Данияр"
+    # Телефон звонящего шлюз назвал на втором шаге звонка: то же самое, лид 1.
+    late_pn = call(channel.code, "C3", "timeout", "99999@lid", pn="77018889900@s.whatsapp.net")
+    assert hook(client, late_pn).json() == {"done": ["updated"]}
+    assert hook(client, late_pn).json() == {"done": ["duplicate"]}
+    caller = Dialog.objects.get(chat_id="99999@lid")
+    assert caller.phone == "+77018889900" and caller.client.name == "+77018889900"
+    assert Deal.objects.filter(client=caller.client).count() == 1
+    assert (Dialog.objects.count(), Client.objects.count(), Deal.objects.count()) == (4, 3, 3)
+    # Телефон диалога система не меняет: шлюз назвал этому адресу другой телефон.
+    assert message("IN-5", "66666@lid", "77010000000@s.whatsapp.net") == ["stored"]
+    hidden.refresh_from_db()
+    assert hidden.phone == "+77015556677" and Dialog.objects.count() == 4
+    # Старые данные: у 1 телефона 2 диалога. Новый адрес человека идёт в первый из них.
+    late = Dialog.objects.create(channel=channel, chat_id="old-copy@lid", phone="+77011112233")
+    assert message("IN-5b", "44444@lid", JID) == ["stored"]
+    assert late.messages.count() == 0 and dialog.messages.filter(remote_id="IN-5b").exists()
+    late.delete()
+    # Диалог с тем же человеком на другом номере компании — свой.
+    assert message("IN-6", LID, JID, code=other.code) == ["stored"]
+    assert Dialog.objects.filter(channel=other).get().chat_id == LID
+
+    # Личный диалог остаётся личным под любым адресом человека.
+    login(client, staff["m1"])
+    post_json(client, f"{CHAT}/dialogs/{dialog.pk}/personal", {"personal": True})
+    assert message("IN-7", LID, JID) == ["personal"]
+    # Файл личного диалога система из шлюза не забирает.
+    assert message("IN-7b", LID, JID, message=media_message()) == ["personal"]
+    assert gw.downloads == []
+    assert hook(client, call(channel.code, "C2", jid=LID, pn=JID)).json() == {"done": ["personal"]}
+    assert dialog.messages.count() == 0 and Dialog.objects.count() == 5
+
+    # 2 события нового человека пришли в 1 секунду: первое создало диалог, второе нашло его.
+    real, seen = service._find_dialog, []
+
+    def first_look_is_empty(number, chat_id, phone, *, lock=False):
+        seen.append(lock)
+        if len(seen) == 1:  # взгляд до транзакции: диалога ещё нет
+            return None
+        if len(seen) == 2:  # взгляд в транзакции: диалога нет, второе событие создаёт его
+            Dialog.objects.create(channel=number, chat_id="77017770000@s.whatsapp.net",
+                                  phone="+77017770000")  # fmt: skip
+            return None
+        return real(number, chat_id, phone, lock=lock)
+
+    monkeypatch.setattr(service, "_find_dialog", first_look_is_empty)
+    with CaptureQueriesContext(connection) as queries:
+        assert message("IN-8", "77777@lid", "77017770000@s.whatsapp.net") == ["stored"]
+    assert seen == [False, True, True]
+    lock = f"pg_advisory_xact_lock({service.DIALOG_LOCK}, {channel.pk})"
+    assert [lock in row["sql"] for row in queries].count(True) == 1
+    assert any("FOR UPDATE" in row["sql"] and "channels_dialog" in row["sql"] for row in queries)
+    twin = Dialog.objects.get(phone="+77017770000")
+    assert twin.messages.get().remote_id == "IN-8"
+    # Знакомый человек: замок номера системе не нужен.
+    monkeypatch.setattr(service, "_find_dialog", real)
+    with CaptureQueriesContext(connection) as queries:
+        assert message("IN-9", "77777@lid", "77017770000@s.whatsapp.net") == ["stored"]
+    assert not [row for row in queries if lock in row["sql"]]
+    assert any("FOR UPDATE" in row["sql"] and "channels_dialog" in row["sql"] for row in queries)
+
+
+# --- Состояние номера по расписанию -------------------------------------------------
+
+
+def test_system_reads_the_state_of_numbers_by_schedule(client, staff, gw):
+    working = make_channel(staff, owner="m1")
+    waiting = make_channel(staff, owner="m2", title="Второй номер")
+    make_channel(staff, owner="m1", title="Не запущен")
+    mail = make_channel(staff, owner="m1", title="Почта")
+    Channel.objects.filter(pk=working.pk).update(state="working", phone="+77010000009")
+    Channel.objects.filter(pk=waiting.pk).update(state="qr")
+    Channel.objects.filter(pk=mail.pk).update(state="working", kind="email")
+    states, hooks, asked = gw.states, gw.hooks, gw.asked
+    states.update({working.code: "working", waiting.code: "working"})
+    job = jobs.HANDLERS["channels.state"]
+    assert job.every == 300
+
+    def run(error=""):
+        asked.clear(), hooks.clear()
+        if error:  # задание закрыто с ошибкой: её видит консоль платформы
+            with pytest.raises(jobs.Failed) as problem:
+                job.run({})
+            assert problem.value.code == error
+        else:
+            job.run({})
+        rows = Channel.objects.order_by("id")
+        return [row.state for row in rows]
+
+    # Система читает только запущенные номера WhatsApp. Сессию номера она не запускает.
+    assert run() == ["working", "working", "new", "working"]
+    assert asked == [working.code, waiting.code] and hooks == [working.code, waiting.code]
+    waiting.refresh_from_db(), working.refresh_from_db()
+    assert waiting.phone == "+77010000001" and waiting.linked_at is not None
+    assert working.phone == "+77010000009"  # телефон номера система уже знает
+    log = AuditLog.objects.get(action="chat.channel_state")
+    assert log.object_id == str(waiting.pk) and log.data == {"state": "working"}
+    run()
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == 1
+    assert gw.starts == 0
+
+    # Номер потерял связь, пока система не слышала шлюз: состояние приходит по расписанию.
+    states[working.code] = "stopped"
+    assert run()[0] == "stopped" and hooks == [waiting.code]
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == 2
+    # Телефон номера система спрашивает только у подключённого номера.
+    Channel.objects.filter(pk=working.pk).update(phone="")
+    states[working.code] = "qr"
+    assert run()[0] == "qr" and hooks == [working.code, waiting.code]
+    assert Channel.objects.get(pk=working.pk).phone == ""
+    # Шлюз отклонил запрос по 1 номеру: система читает остальные.
+    states[working.code] = "working"
+    gw.fail = {f"state:{working.code}"}
+    Channel.objects.filter(pk=waiting.pk).update(state="qr")
+    assert run("gateway_error")[:2] == ["qr", "working"] and asked == [working.code, waiting.code]
+    gw.fail = {f"hook:{working.code}"}
+    assert run("gateway_error")[:2] == ["working", "working"] and hooks == [waiting.code]
+    gw.fail = set()
+    assert run()[:2] == ["working", "working"]  # ошибка прошла: задание снова зелёное
+    # Шлюз не отвечает: система не ждёт его по каждому номеру.
+    gw.fail = {"state"}
+    Channel.objects.filter(pk=waiting.pk).update(state="qr")
+    assert run("gateway_down")[:2] == ["working", "qr"] and asked == [working.code]
+    assert gw.starts == 0
+
+    # Кнопка «Обновить» читает состояние тем же путём: запись в журнале есть.
+    gw.fail = set()
+    login(client, staff["head"])
+    count = AuditLog.objects.filter(action="chat.channel_state").count()
+    answer = post_json(client, f"{CHAT}/channels/{waiting.pk}/refresh")
+    assert (answer.status_code, answer.json()["state"]) == (200, "working")
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == count + 1
+    gw.fail = {"state"}
+    answer = post_json(client, f"{CHAT}/channels/{waiting.pk}/refresh")
+    assert (answer.status_code, answer.json()) == (502, {"error": "gateway_down"})
