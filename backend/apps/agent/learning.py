@@ -163,11 +163,13 @@ def learn_dialog(dialog_id: int) -> int:
         # Подпись файла идёт в список файлов, а не в текст ответа.
         texts = (row.text.strip() for row in rows if row.kind == "text")
         answer = _cap(mask("\n".join(filter(None, texts)), names))
+        # Файл из базы файлов помнит свой номер: агент видит, какой файл базы шлют менеджеры.
         files = [
-            {"kind": row.kind, "name": mask(row.media_name or row.text, names)[:80]}
+            {"kind": row.kind, "name": mask(row.media_name or row.text, names)[:80],
+             **({"library": row.library_file_id} if row.library_file_id else {})}
             for row in rows
             if row.kind != "text"
-        ]
+        ]  # fmt: skip
         if not answer and not files:
             continue
         draft = (
@@ -220,6 +222,11 @@ def similar(said: str, *, dialog_id: int | None = None) -> list[Example]:
     return [item[3] for item in scored[:EXAMPLES]]
 
 
+def _file_name(item: dict) -> str:
+    name = f"{prompt.KINDS.get(item.get('kind'), 'файл')} «{item.get('name', '')}»"
+    return f"{name}, файл базы №{item['library']}" if item.get("library") else name
+
+
 def examples_text(rows: list[Example]) -> list[str]:
     """Случаи для запроса к модели: слова клиента, ответ менеджера, файлы ответа."""
     out = []
@@ -231,8 +238,7 @@ def examples_text(rows: list[Example]) -> list[str]:
         else:
             lines.append(f"Менеджер: {row.answer or '[без текста]'}")
         if row.files:
-            names = ", ".join(f"{prompt.KINDS.get(item['kind'], 'файл')} «{item['name']}»"
-                              for item in row.files)  # fmt: skip
+            names = ", ".join(_file_name(item) for item in row.files)
             lines.append(f"Файлы ответа: {names}")
         lines.append("Итог: клиент ответил" if row.worked else "Итог: клиент не ответил")
         out.append("\n".join(lines))

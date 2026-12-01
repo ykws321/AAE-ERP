@@ -745,6 +745,12 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
             <dd>{run.note}</dd>
           </>
         )}
+        {run.files.length > 0 && (
+          <>
+            <dt>{p.files}</dt>
+            <dd>{run.files.map((file) => `«${file.title}»`).join(", ")}</dd>
+          </>
+        )}
         {run.function === "learn" && (
           <>
             <dt>{p.human}</dt>

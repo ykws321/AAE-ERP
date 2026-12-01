@@ -121,9 +121,10 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
             raise ApiProblem(409, "ai_key_missing")
         if runner.calls_today() >= policy.daily_limit:
             raise ApiProblem(429, "agent_limit")
+        offered = runner.offer_files(said)
         try:
             answer = llm.complete(
-                prompt.system(policy.intro, lessons=learning.lessons_for("")),
+                prompt.system(policy.intro, lessons=learning.lessons_for(""), files=bool(offered)),
                 prompt.user(
                     dialog=dialog,
                     messages=channels.history(dialog),
@@ -132,6 +133,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
                     previous=old.text if old is not None and instruction else "",
                     examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
                     profile=profiles.prompt_lines(dialog.client_id),
+                    files=prompt.file_lines(offered),
                 ),
                 model=policy.model,
                 key=key,
@@ -151,6 +153,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
             draft.status, draft.reason = Draft.Status.HANDOFF, "unsafe"
         else:
             draft.status, draft.text = Draft.Status.READY, text[: channels.MAX_TEXT]
+            draft.files = runner.chosen_files(answer.text, offered)
     with transaction.atomic():
         dialog.drafts.filter(status__in=LIVE).update(status=Draft.Status.DROPPED)
         draft.save()

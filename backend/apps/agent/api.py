@@ -35,6 +35,13 @@ class PolicyIn(Schema):
     daily_limit: int | None = None
 
 
+class FileRef(Schema):
+    """Файл базы в ответе агента: номер и название (S30)."""
+
+    id: int
+    title: str
+
+
 class DraftOut(Schema):
     id: int
     status: str
@@ -42,6 +49,7 @@ class DraftOut(Schema):
     text: str
     note: str
     instruction: str
+    files: list[FileRef]
     message_id: int
     created_at: datetime
 
@@ -204,6 +212,8 @@ class RunOut(Schema):
     # Урок из комментария разбора: состояние и текст. Урока нет — пустые строки.
     lesson_state: str
     lesson_text: str
+    # Файлы базы, которые агент приложил (режим «сам») или предложил.
+    files: list[FileRef]
     created_at: datetime
 
 
@@ -270,6 +280,7 @@ def _run(run) -> dict:
         "delivery": run.sent.status if run.sent_id else "cancelled" if run.status == "sent" else "",
         "lesson_state": lesson.state if lesson else "",
         "lesson_text": lesson.text if lesson else "",
+        "files": run.files or [],
         "created_at": run.created_at,
     }
 

@@ -10,6 +10,8 @@ from ninja.files import UploadedFile
 from ninja.security import HttpBearer
 
 from apps.accounts.permissions import has_action, require_action, require_section
+from apps.library import service as library
+from apps.library.api import FilePage, file_out
 from config.errors import ApiProblem
 
 from . import gateway, openers, service
@@ -196,6 +198,8 @@ class MessageOut(Schema):
     forwarded: bool
     # Сообщение вида «контакт»: карточки контактов. У других сообщений список пуст.
     contacts: list[ContactCardOut]
+    # Файл из базы файлов (S30): номер файла базы.
+    library_id: int | None
 
 
 class ComposeOut(Schema):
@@ -375,6 +379,7 @@ def _message(message, busy=(), starred=()) -> dict:
             for row in (message.card or {}).get("contacts") or []
             if isinstance(row, dict)
         ],
+        "library_id": message.library_file_id,
     }
 
 
@@ -604,6 +609,45 @@ def send_contact(request, dialog_id: int, body: ContactIn):
     """Карточка контакта: имя и мобильный телефон. Встаёт в очередь номера."""
     sent = service.send_contact(request.user, dialog_id, name=body.name, phone=body.phone,
                                 company=body.company, request=request)  # fmt: skip
+    return _message(sent)
+
+
+class LibrarySendIn(Schema):
+    file_id: int
+    caption: str = Field("", max_length=20000)
+    reply_to: int | None = None
+
+
+@router.get("/library", response=FilePage)
+@require_section("chat")
+@require_action("chat.work")
+def library_files(request, q: str = "", kind: str = "", offset: int = 0):
+    """База файлов для окна сообщений: только файлы не из архива."""
+    rows, total = library.search(q, kind, offset=max(offset, 0))
+    return {"total": total, "items": [file_out(row) for row in rows]}
+
+
+@router.get("/library/{file_id}/file")
+@require_section("chat")
+@require_action("chat.work")
+def library_file(request, file_id: int):
+    """Просмотр файла базы в окне выбора. Архивный файл окно сообщений не открывает."""
+    item, _ = library.for_send(file_id)
+    inline = item.mime in INLINE
+    return FileResponse(library.file_path(item).open("rb"), as_attachment=not inline,
+                        filename=item.name, content_type=item.mime)  # fmt: skip
+
+
+@router.post("/dialogs/{dialog_id}/send-library", response=MessageOut)
+@require_section("chat")
+@require_action("chat.work")
+def send_library(request, dialog_id: int, body: LibrarySendIn):
+    """Файл из базы: копия файла идёт в диалог через очередь номера."""
+    item, data = library.for_send(body.file_id)
+    sent = service.send_file(request.user, dialog_id, name=item.name, data=data,
+                             caption=body.caption, reply_to=body.reply_to, library_id=item.pk,
+                             request=request)  # fmt: skip
+    library.note_sent(item.pk)
     return _message(sent)
 
 

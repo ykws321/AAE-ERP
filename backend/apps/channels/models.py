@@ -277,6 +277,8 @@ class Message(models.Model):
     forwarded = models.BooleanField(default=False)
     # Карточка контакта: имя, телефон и компания. Есть только у сообщения вида «контакт».
     card = models.JSONField(default=dict, blank=True)
+    # Файл из базы файлов (S30): номер файла базы. Агент учится, какой файл шлют менеджеры.
+    library_file_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

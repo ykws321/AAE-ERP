@@ -2816,3 +2816,154 @@ video.msg-media {
   font-weight: 600;
   text-align: right;
 }
+/* Раздел «Документы»: база файлов CRM (S30). Список — плотная поверхность с данными. */
+.primary.with-icon {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.primary.with-icon svg {
+  width: 18px;
+  height: 18px;
+}
+a.ghost {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+a.ghost svg {
+  width: 18px;
+  height: 18px;
+}
+.badge.bad {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+fieldset.plain {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.library-upload {
+  justify-content: flex-start;
+}
+.library-notice {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--accent-soft);
+  border-radius: var(--r-s);
+}
+.library-notice p {
+  margin: 0;
+}
+.file-list {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.file-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.file-row:hover,
+.file-row:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.file-row > svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+}
+.file-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.file-main b,
+.file-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-main small,
+.file-side small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.file-side {
+  display: grid;
+  flex: none;
+  gap: 4px;
+  justify-items: end;
+}
+.file-products {
+  display: grid;
+  gap: 8px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.chips li {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 6px 4px 12px;
+  font-size: var(--t-s);
+  background: var(--accent-soft);
+  border-radius: var(--r-pill);
+}
+.chips button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-pill);
+}
+.chips svg {
+  width: 14px;
+  height: 14px;
+}
+.product-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 860px) {
+  .file-row {
+    flex-wrap: wrap;
+  }
+  .file-side {
+    flex-basis: 100%;
+    justify-items: start;
+    padding-left: 34px;
+  }
+}

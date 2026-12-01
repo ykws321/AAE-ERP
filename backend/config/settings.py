@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "apps.deals",
     "apps.channels",
     "apps.vault",
+    "apps.library",
     "apps.agent",
     "apps.jobs",
 ]

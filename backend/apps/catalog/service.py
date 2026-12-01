@@ -279,6 +279,11 @@ def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[d
     return result
 
 
+def known_ids(ids) -> set[int]:
+    """Номера товаров из списка, которые есть в базе."""
+    return set(Product.objects.filter(pk__in=list(ids)).values_list("pk", flat=True))
+
+
 def price_types() -> list[PriceType]:
     return list(PriceType.objects.filter(is_active=True))
 

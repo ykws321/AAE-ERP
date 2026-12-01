@@ -65,6 +65,8 @@ class Draft(models.Model):
     instruction = models.CharField("правка менеджера", max_length=500, blank=True)
     # Ответ, который сотрудник отправил на самом деле. Нужен для обучения агента.
     final_text = models.TextField(blank=True)
+    # Файлы базы, которые агент предлагает приложить: [{"id": 12, "title": "Прайс"}] (S30).
+    files = models.JSONField(default=list, blank=True)
     edited = models.BooleanField(default=False)
     asked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -174,6 +176,8 @@ class Run(models.Model):
     )
     # Ответ человека на то же сообщение клиента: с ним система сравнивает ответ в стол.
     human_text = models.TextField(blank=True)
+    # Файлы базы, которые агент приложил или предложил: [{"id": 12, "title": "Прайс"}] (S30).
+    files = models.JSONField(default=list, blank=True)
     review = models.CharField(max_length=10, choices=Review.choices, blank=True)
     review_note = models.CharField(max_length=300, blank=True)
     reviewed_by = models.ForeignKey(

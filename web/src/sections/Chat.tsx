@@ -870,6 +870,13 @@ function Feed(props: {
           waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
           canSend={feed.can_send}
           onUse={setText}
+          onAttach={(files) =>
+            void act(async () => {
+              for (const file of files) {
+                await postJson(`${API}/dialogs/${dialogId}/send-library`, { file_id: file.id });
+              }
+            })
+          }
         />
       )}
       {/* Лимитов переписки нет (D-062): строка видна, только если первым писать нельзя. */}

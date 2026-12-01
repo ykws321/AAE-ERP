@@ -75,6 +75,8 @@ ACTIONS: dict[str, set[str]] = {
     "deals.all": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # «РОП утвердил условия»: переход к первому заказу.
     "deals.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
+    "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
     # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
     "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Диалоги всех номеров.

@@ -17,6 +17,7 @@ from apps.catalog import service as products
 from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.library import service as library
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
@@ -32,6 +33,8 @@ PRICE_WORDS = re.compile(
     re.I,
 )
 LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
+MAX_FILES = 3  # файлов базы в 1 ответе агента
+OFFER = 12  # файлов базы в запросе к модели
 # Ответ агента ушёл клиенту или менеджеру: столько раз агент писал в диалоге по запуску.
 SPOKE = (Run.Status.SENT, Run.Status.DRAFT)
 
@@ -116,8 +119,21 @@ def pause(launch: Launch, reason: str, *, actor=None, request=None) -> bool:
     return bool(changed)
 
 
+def offer_files(said: str) -> list:
+    """Файлы базы для запроса к модели: подходящие к словам клиента выше, потом частые и новые."""
+    key = learning.words(said)
+
+    def score(item) -> int:
+        text = " ".join([item.title, item.note, *(row.name for row in item.products.all())])
+        return len(key & learning.words(text))
+
+    # Сортировка устойчивая: при равном счёте остаётся порядок базы (частые и новые выше).
+    return sorted(library.candidates(), key=lambda item: -score(item))[:OFFER]
+
+
 def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool):
-    """1 запрос к модели. Отдаёт ответ модели и цены каталога, которые агенту можно назвать."""
+    """1 запрос к модели. Отдаёт ответ модели, цены каталога, которые агенту можно назвать,
+    и файлы базы, которые агенту можно приложить."""
     found = None
     allowed = ()
     said = message.text or message.transcript
@@ -125,9 +141,15 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
         prices = policy.prices_on and skill == "price"
         found = products.match_products(said, prices=prices)
         allowed = tuple(value for card in found for value in card.get("цены", {}).values())
+    offered = offer_files(said)
     answer = llm.complete(
         prompt.system(
-            intro, skill=skill, send=send, prices=bool(allowed), lessons=learning.lessons_for(skill)
+            intro,
+            skill=skill,
+            send=send,
+            prices=bool(allowed),
+            lessons=learning.lessons_for(skill),
+            files=bool(offered),
         ),
         prompt.user(
             dialog=dialog,
@@ -138,21 +160,60 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             products=found,
             examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
             profile=profiles.prompt_lines(dialog.client_id),
+            files=prompt.file_lines(offered),
         ),  # fmt: skip
         model=policy.model,
         key=vault.get("ai_key"),
     )
-    return answer, allowed
+    return answer, allowed, offered
 
 
-def parse_answer(text: str) -> tuple[str, str, str]:
-    """Ответ модели: действие, текст клиенту, сводка менеджеру. Не JSON — это текст ответа."""
+def _answer_json(text: str) -> dict | None:
     found = re.search(r"\{.*\}", text, re.S)
     try:
         data = json.loads(found.group()) if found else None
     except ValueError:
-        data = None
-    if not isinstance(data, dict):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def chosen_files(text: str, offered: list) -> list[dict]:
+    """Файлы, которые приложил агент: номера только из списка базы в запросе, не больше 3."""
+    data = _answer_json(text)
+    picked = data.get("files") if data else None
+    if not isinstance(picked, list):
+        return []
+    allowed = {item.pk: item.title for item in offered}
+    out: list[dict] = []
+    for value in picked:
+        # Номер — число или строка из цифр. true в JSON даёт строку «True»: такой номер не берётся.
+        number = int(value) if isinstance(value, (int, str)) and str(value).isdigit() else None
+        if number in allowed and all(item["id"] != number for item in out):
+            out.append({"id": number, "title": allowed[number]})
+        if len(out) == MAX_FILES:
+            break
+    return out
+
+
+def send_files(dialog_id: int, files: list[dict]) -> tuple[list[dict], str]:
+    """Режим «сам»: файлы базы идут клиенту после текста. Отдаёт ушедшие файлы и код отказа."""
+    sent, code = [], ""
+    for item in files:
+        try:
+            row, data = library.for_send(item["id"])
+            channels.send_agent_file(dialog_id, name=row.name, data=data, library_id=row.pk)
+        except ApiProblem as problem:
+            code = code or problem.code  # файл ушёл в архив или потерян: остальные идут
+            continue
+        library.note_sent(row.pk)
+        sent.append(item)
+    return sent, code
+
+
+def parse_answer(text: str) -> tuple[str, str, str]:
+    """Ответ модели: действие, текст клиенту, сводка менеджеру. Не JSON — это текст ответа."""
+    data = _answer_json(text)
+    if data is None:
         return "draft", text.strip(), ""
     action = "handoff" if data.get("action") == "handoff" else "draft"
     return action, str(data.get("text") or "").strip(), str(data.get("note") or "").strip()
@@ -193,7 +254,7 @@ def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
     """Действие по функции запуска: ответ в стол, черновик менеджеру или ответ клиенту."""
     run = Run(launch=launch, skill=launch.skill, function=launch.function, dialog=dialog,
               message=message, model=result["model"], text=result["text"], note=result["note"],
-              reason=result["reason"])  # fmt: skip
+              reason=result["reason"], files=result["files"])  # fmt: skip
     if result["first"]:  # стоимость запроса пишем в 1 запись, а не в каждую
         run.tokens_in, run.tokens_out = result["tokens_in"], result["tokens_out"]
     blocked, handoff = result["blocked"], result["handoff"]
@@ -201,7 +262,7 @@ def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
         run.status = Run.Status.BLOCKED if blocked else Run.Status.SHADOW
     elif launch.function == Launch.Function.DRAFT:
         draft = Draft(dialog=dialog, message=message, note=result["note"][:500],
-                      model=result["model"])  # fmt: skip
+                      model=result["model"], files=result["files"])  # fmt: skip
         if handoff or blocked:
             # Окно черновика знает причины передачи. Отказ контролёра там зовётся «unsafe».
             reason = "unsafe" if blocked else result["reason"] or "model"
@@ -223,6 +284,9 @@ def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
             run.status = Run.Status.SENT
         except ApiProblem as problem:
             run.status, run.reason = Run.Status.FAILED, problem.code
+        if run.status == Run.Status.SENT and result["files"]:
+            run.files, missed = send_files(dialog.pk, result["files"])
+            run.reason = run.reason or missed
         if launch.skill == "complaint":
             channels.hand_to_human(dialog)
             deals.agent_task(dialog.client_id, f"Жалоба клиента: {result['note']}"[:200],
@@ -309,7 +373,8 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
         and launch.runs.filter(dialog=dialog, status__in=SPOKE).count() >= launch.max_messages
     }
     result = {"model": "", "text": "", "note": "", "reason": reason, "blocked": False,
-              "handoff": bool(reason), "tokens_in": 0, "tokens_out": 0, "first": True}  # fmt: skip
+              "handoff": bool(reason), "tokens_in": 0, "tokens_out": 0, "first": True,
+              "files": []}  # fmt: skip
     needs_model = not reason and any(launch.pk not in over for launch in launches)
     if needs_model:
         if not vault.get("ai_key") or calls_today() >= policy.daily_limit:
@@ -322,7 +387,7 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
         send = any(launch.function == Launch.Function.AUTO for launch in launches)
         intro = next((launch.intro for launch in launches if launch.intro), policy.intro)
         try:
-            answer, allowed = _generate(dialog, message, skill, policy, intro, send)
+            answer, allowed, offered = _generate(dialog, message, skill, policy, intro, send)
         except llm.LlmError as problem:
             for launch in launches:
                 Run.objects.create(launch=launch, skill=skill, function=launch.function,
@@ -339,10 +404,11 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
             result.update(blocked=True, reason=verdict, text=text[: channels.MAX_TEXT])
         else:
             result["text"] = text[: channels.MAX_TEXT]
+            result["files"] = chosen_files(answer.text, offered)
     for launch in launches:
         own = dict(result)
         if launch.pk in over:
-            own.update(handoff=True, reason="max_messages", text="", blocked=False)
+            own.update(handoff=True, reason="max_messages", text="", blocked=False, files=[])
         _act(launch, dialog, message, policy, own)
         result["first"] = False
         if launch.volume and _dialogs(launch) >= launch.volume:
