@@ -1,0 +1,148 @@
+// Сквозная проба в настоящем браузере (T04): каждая роль входит, видит своё меню,
+// открывает каждый раздел и каждый вид раздела, выходит. Ошибка браузера или ответ
+// сервера 403 и 5xx в разрешённом разделе — провал. Пользователей создаёт ops/e2e_users.py.
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { t } from "../src/strings";
+import { freshCode, knownSecret, remember, stepNow, codeAt } from "./totp";
+
+const PASSWORD = process.env.E2E_PASSWORD ?? "Probe-E2e-2026";
+// Порядок важен: владелец платформы первым настраивает код, дальше его вход идёт с шагом кода.
+const ROLES = [
+  "platform_owner",
+  "director",
+  "sales_head",
+  "team_lead",
+  "manager",
+  "marketer",
+  "technologist",
+  "accountant",
+  "storekeeper",
+  "catalog_keeper",
+];
+
+type Me = { email: string; menu: string[]; second_factor_setup: boolean };
+
+function email(role: string) {
+  return `e2e-${role.replace("_", "-")}@example.kz`;
+}
+
+function phone(page: Page) {
+  return (page.viewportSize()?.width ?? 1440) < 861;
+}
+
+// Ошибки страницы и сервера за время пробы. 401 на /me до входа — обычный ответ экрана входа.
+function watch(page: Page) {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+      problems.push(`console: ${message.text()}`);
+    }
+  });
+  page.on("response", (response) => {
+    const path = new URL(response.url()).pathname;
+    if (!path.startsWith("/api/")) return;
+    const status = response.status();
+    if (status === 401 && path === "/api/v1/me") return;
+    if (status === 403 || status >= 500) {
+      problems.push(`${status} ${response.request().method()} ${path}`);
+    }
+  });
+  return problems;
+}
+
+async function login(page: Page, role: string) {
+  await page.goto("/");
+  await page.locator("input[type=email]").fill(email(role));
+  await page.locator("input[type=password]").fill(PASSWORD);
+  await page.locator("button[type=submit]").click();
+  await expect(page.locator(".shell, .code-input, .code-gate").first()).toBeVisible();
+  if (await page.locator(".code-gate").isVisible()) {
+    // Первая настройка кода: ключ под QR-кодом, код из приложения.
+    await page.getByRole("button", { name: t.secondFactor.showQr }).click();
+    await expect(page.locator(".code-qr")).toBeVisible();
+    const secret = (await page.locator(".code-secret").innerText()).replace(/\s/g, "");
+    const step = stepNow();
+    remember(email(role), secret, step);
+    await page.locator(".code-input").fill(codeAt(secret, step));
+    await page.getByRole("button", { name: t.secondFactor.confirm }).click();
+  } else if (await page.locator(".code-input").isVisible()) {
+    expect(knownSecret(email(role)), "ключ кода из первой настройки").toBeTruthy();
+    await page.locator(".code-input").fill(await freshCode(email(role)));
+    await page.locator("button[type=submit]").click();
+  }
+  await expect(page.locator(".shell")).toBeVisible();
+}
+
+async function menuTitles(page: Page): Promise<string[]> {
+  const titles = (selector: string) =>
+    page.locator(selector).evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+  if (!phone(page)) return (await titles(".rail .nav button[title]")) as string[];
+  const tabs = (await titles(".tabbar button[title]")) as string[];
+  const more = page.locator(".tabbar button[aria-haspopup]");
+  if (!(await more.count())) return tabs;
+  await more.click();
+  const rest = (await titles(".more-grid button[title]")) as string[];
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".more-grid")).toHaveCount(0);
+  return [...tabs, ...rest];
+}
+
+async function openSection(page: Page, label: string) {
+  if (!phone(page)) {
+    await page.locator(`.rail .nav button[title="${label}"]`).click();
+  } else {
+    const tab = page.locator(`.tabbar button[title="${label}"]`);
+    if (await tab.count()) {
+      await tab.click();
+    } else {
+      await page.locator(".tabbar button[aria-haspopup]").click();
+      await page.locator(`.more-grid button[title="${label}"]`).click();
+    }
+  }
+  await expect(page.locator("main.page")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  // Каждый раздел меню — готовый экран, а не заглушка «Раздел в разработке».
+  await expect(page.getByText(t.sectionInWork)).toHaveCount(0);
+  await expect(page.locator("main.page [role=alert]")).toHaveCount(0);
+}
+
+// Виды раздела (сохранённые фильтры): каждый открывается без ошибки.
+async function openViews(page: Page) {
+  const views = page.locator(phone(page) ? ".view-chips button" : ".view-list button");
+  const count = await views.count();
+  for (let index = 0; index < count; index += 1) {
+    await views.nth(index).click();
+    await page.waitForLoadState("networkidle");
+  }
+}
+
+async function logout(page: Page) {
+  if (phone(page)) {
+    await page.locator(`.topbar button[title="${t.logout}"]`).click();
+  } else {
+    await page.locator(`.rail button[title="${t.logout}"]`).click();
+  }
+  await expect(page.locator("input[type=email]")).toBeVisible();
+  expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+}
+
+for (const role of ROLES) {
+  test(`${role}: вход, меню, все разделы и виды, выход`, async ({ page }) => {
+    const problems = watch(page);
+    await login(page, role);
+    const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
+    expect(me.second_factor_setup).toBe(false);
+    expect(me.menu.length).toBeGreaterThan(0);
+    const labels = me.menu.map((code) => t.menu[code]);
+    expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
+    expect(await menuTitles(page)).toEqual(labels);
+    for (const label of labels) {
+      await openSection(page, label);
+      await openViews(page);
+    }
+    await logout(page);
+    expect(problems).toEqual([]);
+  });
+}

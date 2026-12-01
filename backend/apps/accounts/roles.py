@@ -72,7 +72,8 @@ MENU: dict[str, list[str]] = {
         "audit",
     ],
     Role.MARKETER: ["campaigns", "clients", "prices", "reports"],
-    Role.TECHNOLOGIST: ["products", "prices", "documents", "chat"],
+    # Технолог по вкладке: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
+    Role.TECHNOLOGIST: ["products", "prices", "documents"],
     Role.ACCOUNTANT: ["orders", "documents", "reports"],
     Role.STOREKEEPER: ["stock", "orders"],
     Role.CATALOG_KEEPER: ["products", "prices", "catalog_queue", "documents"],
