@@ -106,3 +106,49 @@ class Sending(models.Model):
 
     def __str__(self):
         return f"{self.title} → {self.client_name}"
+
+
+class RubricHint(models.Model):
+    """Подсказка модели ИИ: каким индустриям подходит рубрика 1С. Решает человек.
+
+    Принятая подсказка добавляет рубрику в индустрии. Решённую рубрику новый подбор не трогает.
+    """
+
+    class State(models.TextChoices):
+        NEW = "new", "ждёт решения"
+        ACCEPTED = "accepted", "принята"
+        DECLINED = "declined", "отклонена"
+
+    group = models.CharField("рубрика 1С", max_length=255, unique=True)
+    industries = models.JSONField(default=list)
+    why = models.CharField(max_length=300, blank=True)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.NEW)
+    made_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["group"]
+        verbose_name = "подсказка по рубрике"
+        verbose_name_plural = "подсказки по рубрикам"
+
+    def __str__(self):
+        return self.group
+
+
+class HintRun(models.Model):
+    """Последний подбор рубрик моделью ИИ: 1 строка. Экран показывает время и ошибку."""
+
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=60, blank=True)
+    made = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "подбор рубрик"
+        verbose_name_plural = "подбор рубрик"
+
+    def __str__(self):
+        return f"подбор {self.started_at}"

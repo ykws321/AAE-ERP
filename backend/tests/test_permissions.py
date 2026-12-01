@@ -143,7 +143,7 @@ def test_every_route_names_its_section():
                         wanted = "prices.send"
                     elif full.startswith("/prices/history"):
                         wanted = "prices.history"
-                    elif full.startswith("/prices/industries"):
+                    elif full.startswith(("/prices/industries", "/prices/hints")):
                         wanted = "prices.edit"
                     assert action == wanted, f"{full} must require {wanted}"
                 # Состояние резервных копий видит только раздел «Консоль платформы».

@@ -17,6 +17,7 @@ import {
   Reply,
   Send,
   Smile,
+  Tags,
   Trash,
   Video,
   X,
@@ -29,6 +30,7 @@ import type { Recorded } from "../voice";
 import type { LibraryFile } from "../types";
 import ContactWindow from "./ContactWindow";
 import LibraryWindow from "./LibraryWindow";
+import PriceListWindow from "./PriceListWindow";
 import PriceWindow from "./PriceWindow";
 
 const API = "/api/v1/chat";
@@ -52,12 +54,14 @@ export default function Composer(props: {
   onCancelEdit: () => void;
   // Раздел «Товары» есть у роли: «+» показывает «Каталог и прайс».
   canPrice: boolean;
+  // Есть раздел «Прайс» и право отправки: «+» показывает «Прайс-лист файлом».
+  canPriceList: boolean;
 }) {
   const { dialogId, text, setText, act, reply, editing } = props;
   const [files, setFiles] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
-  const [win, setWin] = useState<"" | "contact" | "price" | "library">("");
+  const [win, setWin] = useState<"" | "contact" | "price" | "library" | "pricelist">("");
   const field = useRef<HTMLTextAreaElement>(null);
   const pickers = useRef<Record<Pick, HTMLInputElement | null>>({
     doc: null,
@@ -248,6 +252,15 @@ export default function Composer(props: {
       )}
       {win === "price" && <PriceWindow onInsert={addBlock} onClose={() => setWin("")} />}
       {win === "library" && <LibraryWindow onSend={sendLibrary} onClose={() => setWin("")} />}
+      {win === "pricelist" && (
+        <PriceListWindow
+          dialogId={dialogId}
+          onClose={(sent) => {
+            setWin("");
+            if (sent) act(async () => undefined); // лента читает новое сообщение
+          }}
+        />
+      )}
     </>
   );
   return (
@@ -368,6 +381,20 @@ export default function Composer(props: {
               >
                 <BookOpen aria-hidden="true" />
                 {t.chat.pickPrice}
+              </button>
+            )}
+            {props.canPriceList && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={props.blocked}
+                onClick={() => {
+                  setMenu("");
+                  setWin("pricelist");
+                }}
+              >
+                <Tags aria-hidden="true" />
+                {t.chat.pickPriceList}
               </button>
             )}
           </div>

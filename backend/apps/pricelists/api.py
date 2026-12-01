@@ -160,6 +160,28 @@ class HistoryOut(Schema):
     items: list[SendingOut]
 
 
+class HintOut(Schema):
+    group: str
+    count: int
+    industries: list[int]
+    why: str
+
+
+class HintsOut(Schema):
+    running: bool
+    started_at: datetime | None
+    finished_at: datetime | None
+    error: str
+    made: int
+    items: list[HintOut]
+
+
+class HintIn(Schema):
+    group: str
+    accept: bool
+    industries: list[int] | None = None
+
+
 class HistoryFilter(Schema):
     client_id: int | None = None
     mine: bool = False
@@ -278,6 +300,31 @@ def change_industry(request, industry_id: int, body: IndustryIn):
 def archive_industry(request, industry_id: int):
     service.archive_industry(request.user, industry_id, request=request)
     return service.setup(request.user)
+
+
+@router.get("/hints", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def hints(request):
+    """Подсказки модели ИИ: каким индустриям подходит рубрика 1С."""
+    return service.hints_view()
+
+
+@router.post("/hints/run", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def run_hints(request):
+    return service.start_hints(request.user, request=request)
+
+
+@router.post("/hints/decide", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def decide_hint(request, body: HintIn):
+    return service.decide_hint(
+        request.user, group=body.group, accept=body.accept, industries=body.industries,
+        request=request,
+    )  # fmt: skip
 
 
 @router.post("/send", response=SendingOut)

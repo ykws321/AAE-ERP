@@ -1,6 +1,7 @@
 """Раздел «Прайс» (S34, D-069): индустрии, сборка прайса, файл, отправка клиенту, история."""
 
 import io
+import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -411,7 +412,8 @@ def test_manager_sends_a_price_to_a_client_and_sees_the_history(client, people, 
     sweets = Industry.objects.create(name="Проба кондитеры", keywords="кондитер")
     found = client.get(f"{API}/clients?q=Проба конд").json()
     assert found[0]["id"] == cafe.pk
-    assert found[0]["industries"] == [sweets.pk]  # по полю «Деятельность»
+    # По полю «Деятельность». Стартовые индустрии миграции тоже могут подойти.
+    assert sweets.pk in found[0]["industries"]
 
     body = {
         "title": "Прайс для кондитеров",
@@ -488,3 +490,84 @@ def test_failed_send_keeps_no_file_and_no_history(client, people, kinds, shop, t
     assert answer.status_code >= 400  # номер в режиме «зеркало»: отправки нет
     assert Sending.objects.count() == 0 and Message.objects.filter(kind="file").count() == 0
     assert not list((Path(settings.MEDIA_ROOT) / "pricelists").rglob("*.*"))
+
+
+# --- Подсказка ИИ по рубрикам ----------------------------------------------------------------
+
+
+def test_model_suggests_industries_for_rubrics_and_people_decide(client, people, shop, trade,
+                                                                 monkeypatch):  # fmt: skip
+    from apps.agent import llm
+    from apps.agent.models import LearnCall
+    from apps.jobs.models import Job
+    from apps.pricelists.models import HintRun, RubricHint
+    from apps.vault import service as vault
+
+    from . import test_agent_launch as agent
+
+    fake = agent.FakeModel()
+    monkeypatch.setattr(llm, "complete", fake)
+    Industry.objects.exclude(pk__in=[row.pk for row in trade.values()]).delete()
+    RubricHint.objects.create(group="Проба Бакалея", state="declined")  # решённая рубрика
+    chat.login(client, people["keeper"])
+    run = post_json(client, f"{API}/hints/run")
+    assert run.status_code == 200 and run.json()["running"] is True
+    assert post_json(client, f"{API}/hints/run").json()["running"] is True
+    assert Job.objects.filter(kind="pricelists.hints").count() == 1  # второй подбор не ставится
+
+    # Нет ключа модели: подбор закрывается с кодом, экран его показывает.
+    assert jobs.work_once() is True
+    view = client.get(f"{API}/hints").json()
+    assert (view["running"], view["error"]) == (False, "ai_key_missing")
+
+    vault.set_value("ai_key", agent.KEY, actor=people["head"])
+    post_json(client, f"{API}/hints/run")
+    order = sorted(trade.values(), key=lambda row: row.name)  # номера индустрий в запросе
+    numbers = {row.pk: index for index, row in enumerate(order, 1)}
+    fake.answer = json.dumps({"rubrics": [
+        {"n": 1, "industries": [numbers[trade["sweet"].pk]], "why": "Глазурь для тортов"},
+        {"n": "R2", "industries": [numbers[trade["bake"].pk], 99, "1"], "why": "Начинки"},
+        {"n": 7, "industries": [1]},
+        "мусор",
+    ]})  # fmt: skip
+    assert jobs.work_once() is True
+    asked = fake.calls[-1]
+    assert asked["key"] == agent.KEY and agent.KEY not in asked["user"]
+    assert "R1. Проба Глазури: Проба глазурь белая; Проба глазурь тёмная (5кг)" in asked["user"]
+    assert "Проба Бакалея" not in asked["user"]  # решённая рубрика в запрос не идёт
+    assert "Проба соль" not in asked["user"]
+    view = client.get(f"{API}/hints").json()
+    assert (view["error"], view["made"]) == ("", 2)
+    assert [(row["group"], row["industries"], row["count"]) for row in view["items"]] == [
+        ("Проба Глазури", [trade["sweet"].pk], 2),
+        ("Проба Начинки", [trade["bake"].pk], 1),
+    ]
+    assert LearnCall.objects.filter(kind="rubrics").count() == 1  # расход учтён
+
+    taken = post_json(client, f"{API}/hints/decide", {
+        "group": "Проба Начинки", "accept": True,
+        "industries": [trade["bake"].pk, trade["spice"].pk]})  # fmt: skip
+    assert [row["group"] for row in taken.json()["items"]] == ["Проба Глазури"]
+    trade["spice"].refresh_from_db()
+    assert "Проба Начинки" in trade["spice"].groups
+    assert post_json(client, f"{API}/hints/decide", {"group": "Проба Начинки",
+                                                     "accept": True}).json() == {
+        "error": "not_found"
+    }  # fmt: skip
+    assert post_json(client, f"{API}/hints/decide", {"group": "Проба Глазури", "accept": True,
+                                                     "industries": []}).json() == {
+        "error": "industry_required"
+    }  # fmt: skip
+    post_json(client, f"{API}/hints/decide", {"group": "Проба Глазури", "accept": False})
+    assert client.get(f"{API}/hints").json()["items"] == []
+    trade["sweet"].refresh_from_db()
+    assert trade["sweet"].groups == ["Проба Глазури"]  # отказ рубрику не трогает
+
+    fake.error = "auth"
+    RubricHint.objects.filter(group="Проба Специи").delete()
+    post_json(client, f"{API}/hints/run")
+    assert jobs.work_once() is True
+    assert client.get(f"{API}/hints").json()["error"] == "ai_key_rejected"
+    assert HintRun.objects.count() == 1
+    chat.login(client, people["manager"])
+    assert client.get(f"{API}/hints").status_code == 403

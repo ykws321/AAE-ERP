@@ -660,3 +660,19 @@ export interface PriceProduct {
   name: string;
   group: string;
 }
+
+export interface PriceHint {
+  group: string;
+  count: number;
+  industries: number[];
+  why: string;
+}
+
+export interface PriceHints {
+  running: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string;
+  made: number;
+  items: PriceHint[];
+}

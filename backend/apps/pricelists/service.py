@@ -20,14 +20,16 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
+from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
+from apps.jobs import service as jobs
 from config.errors import ApiProblem
 
 from . import render
-from .models import Industry, PriceList, Sending
+from .models import HintRun, Industry, PriceList, RubricHint, Sending
 
 COLUMNS = ("code", "article", "pack", "unit", "period")
 SORTS = ("group", "name")
@@ -658,3 +660,169 @@ def sending_file(sending_id: int) -> tuple[Path, str, str]:
     if not path.is_file():
         raise ApiProblem(404, "no_file")
     return path, row.name, render.MIME[row.fmt]
+
+
+# ---------- Подсказка ИИ по рубрикам ----------
+
+HINTS_JOB = "pricelists.hints"
+HINT_BATCH = 40
+HINT_SAMPLES = 8
+HINTS_SYSTEM = (
+    "Ты помогаешь отделу продаж оптовой компании пищевых ингредиентов. "
+    "Для каждой рубрики каталога выбери индустрии клиентов из списка, которым подходят "
+    "товары рубрики. Бери номера индустрий только из списка. Рубрика не подходит никому — "
+    "пустой список. Ответ — только JSON: "
+    '{"rubrics": [{"n": номер рубрики, "industries": [номера индустрий], '
+    '"why": "1 короткая фраза"}]}'
+)
+
+
+def _hint_rows() -> tuple[list[tuple[str, list[str]]], list[Industry]]:
+    """Рубрики без решения и до 8 названий товаров каждой. Индустрии — живые."""
+    decided = set(
+        RubricHint.objects.exclude(state=RubricHint.State.NEW).values_list("group", flat=True)
+    )
+    samples: dict[str, list[str]] = {}
+    for product in catalog.price_products():
+        group = product["group"]
+        if not group or group in decided:
+            continue
+        names = samples.setdefault(group, [])
+        if len(names) < HINT_SAMPLES:
+            names.append(product["name"])
+    return sorted(samples.items()), list(Industry.objects.filter(archived_at=None))
+
+
+def _hint_number(value) -> int | None:
+    """Номер рубрики из ответа модели: 12 или «R12»."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        digits = value.strip().upper().removeprefix("R")
+        return int(digits) if digits.isdigit() else None
+    return None
+
+
+def _hint_prompt(groups: list[tuple[str, list[str]]], industries: list[Industry]) -> str:
+    lines = ["# Индустрии"]
+    lines += [f"{number}. {industry.name}" for number, industry in enumerate(industries, 1)]
+    lines.append("")
+    lines.append("# Рубрики")
+    for number, (group, names) in enumerate(groups, 1):
+        lines.append(f"R{number}. {group}: " + "; ".join(names))
+    return "\n".join(lines)
+
+
+def start_hints(user, *, request=None) -> dict:
+    """Ставит подбор рубрик моделью ИИ. Подбор уже идёт — второй не ставится."""
+    jobs.enqueue(HINTS_JOB, {}, key=HINTS_JOB)
+    HintRun.objects.update_or_create(
+        pk=1, defaults={"started_at": timezone.now(), "finished_at": None, "error": "", "made": 0}
+    )
+    record("prices.hints_started", actor=user, request=request)
+    return hints_view()
+
+
+def _hints_failed(payload: dict, code: str) -> None:
+    HintRun.objects.update_or_create(
+        pk=1, defaults={"finished_at": timezone.now(), "error": code[:60]}
+    )
+
+
+@jobs.handler(HINTS_JOB, attempts=3, failed=_hints_failed)
+def _hints_job(payload: dict) -> None:
+    """Модель предлагает индустрии каждой рубрике без решения. Решает человек на экране."""
+    groups, industries = _hint_rows()
+    made = 0
+    if industries:
+        for start in range(0, len(groups), HINT_BATCH):
+            part = groups[start : start + HINT_BATCH]
+            data = agent.ask_json("rubrics", HINTS_SYSTEM, _hint_prompt(part, industries),
+                                  max_tokens=2500)  # fmt: skip
+            rows = data.get("rubrics")
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                number = _hint_number(row.get("n"))
+                if number is None:
+                    continue
+                if not 1 <= number <= len(part):
+                    continue
+                picked = row.get("industries")
+                chosen = []
+                for item in picked if isinstance(picked, list) else []:
+                    if isinstance(item, int) and not isinstance(item, bool):
+                        if 1 <= item <= len(industries):
+                            chosen.append(industries[item - 1].pk)
+                why = " ".join(str(row.get("why") or "").split())[:300]
+                RubricHint.objects.update_or_create(
+                    group=part[number - 1][0],
+                    defaults={"industries": sorted(set(chosen)), "why": why,
+                              "state": RubricHint.State.NEW},
+                )  # fmt: skip
+                made += 1
+    HintRun.objects.update_or_create(
+        pk=1, defaults={"finished_at": timezone.now(), "error": "", "made": made}
+    )
+
+
+def hints_view() -> dict:
+    """Подсказки, которые ждут решения, и состояние последнего подбора."""
+    run = HintRun.objects.filter(pk=1).first()
+    counts: dict[str, int] = {}
+    for product in catalog.price_products():
+        counts[product["group"]] = counts.get(product["group"], 0) + 1
+    live = set(Industry.objects.filter(archived_at=None).values_list("pk", flat=True))
+    items = [
+        {
+            "group": hint.group,
+            "count": counts.get(hint.group, 0),
+            "industries": [pk for pk in hint.industries if pk in live],
+            "why": hint.why,
+        }
+        for hint in RubricHint.objects.filter(state=RubricHint.State.NEW)
+        if hint.group in counts
+    ]
+    return {
+        "running": bool(jobs.alive_keys([HINTS_JOB])),
+        "started_at": run.started_at if run else None,
+        "finished_at": run.finished_at if run else None,
+        "error": run.error if run else "",
+        "made": run.made if run else 0,
+        "items": items,
+    }
+
+
+def decide_hint(user, *, group: str, accept: bool, industries=None, request=None) -> dict:
+    """Решение по подсказке. «Принять» добавляет рубрику в выбранные индустрии."""
+    with transaction.atomic():
+        hint = (
+            RubricHint.objects.select_for_update()
+            .filter(group=group, state=RubricHint.State.NEW)
+            .first()
+        )
+        if hint is None:
+            raise ApiProblem(404, "not_found")
+        chosen = []
+        if accept:
+            chosen = _ids(industries if industries is not None else hint.industries,
+                          MAX_INDUSTRIES, "too_many_industries")  # fmt: skip
+            if not chosen:
+                raise ApiProblem(422, "industry_required")
+            rows = list(Industry.objects.select_for_update().filter(pk__in=chosen,
+                                                                    archived_at=None))  # fmt: skip
+            if len(rows) != len(chosen):
+                raise ApiProblem(422, "industry_not_found")
+            for industry in rows:
+                if group not in industry.groups:
+                    industry.groups = sorted([*industry.groups, group])
+                    industry.updated_by = user
+                    industry.save(update_fields=["groups", "updated_by", "updated_at"])
+        hint.state = RubricHint.State.ACCEPTED if accept else RubricHint.State.DECLINED
+        hint.decided_by, hint.decided_at = user, timezone.now()
+        hint.save(update_fields=["state", "decided_by", "decided_at"])
+    record("prices.hint_accepted" if accept else "prices.hint_declined", actor=user,
+           request=request, data={"industries": chosen})  # fmt: skip
+    return hints_view()

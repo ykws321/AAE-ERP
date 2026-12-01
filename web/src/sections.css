@@ -3183,6 +3183,33 @@ p.price-summary {
 .price-industry textarea {
   width: 100%;
 }
+.price-hints {
+  margin-top: 24px;
+}
+.price-hint-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.price-hint {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.price-hint > div:first-child {
+  display: grid;
+}
+.price-hint small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.price-hint .actions {
+  padding-top: 0;
+}
 .price-extra {
   display: grid;
   gap: 12px;

@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
+import { formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
-import type { PriceIndustry, PriceProduct, PriceSetup } from "../types";
+import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
 
 const API = "/api/v1/prices";
@@ -238,10 +239,130 @@ function IndustryEditor(props: {
   );
 }
 
+// Карточка подсказки: человек снимает лишние индустрии и решает.
+function HintCard(props: {
+  hint: PriceHint;
+  industries: PriceIndustry[];
+  onDecide: (accept: boolean, industries: number[]) => void;
+}) {
+  const [chosen, setChosen] = useState<number[]>(props.hint.industries);
+  return (
+    <li className="price-hint">
+      <div>
+        <b>{props.hint.group}</b>
+        <small className="num">
+          {[p.hintCount(props.hint.count), props.hint.why].filter(Boolean).join(" · ")}
+        </small>
+      </div>
+      <div className="price-pills">
+        {props.industries.map((industry) => (
+          <button
+            key={industry.id}
+            type="button"
+            className="price-chip"
+            aria-pressed={chosen.includes(industry.id)}
+            onClick={() => setChosen((current) => toggleId(current, industry.id))}
+          >
+            {industry.name}
+          </button>
+        ))}
+      </div>
+      <div className="actions">
+        <button className="ghost" type="button" onClick={() => props.onDecide(false, [])}>
+          {p.decline}
+        </button>
+        <button
+          className="primary"
+          type="button"
+          disabled={chosen.length === 0}
+          onClick={() => props.onDecide(true, chosen)}
+        >
+          {p.accept}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+// Подсказка ИИ по рубрикам 1С. Пока подбор идёт, блок спрашивает состояние каждые 5 секунд.
+function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
+  const [view, setView] = useState<PriceHints | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      getJson<PriceHints>(`${API}/hints`)
+        .then((data) => active && setView(data))
+        .catch((problem) => active && setError(problemText(problem)));
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function act(path: string, body: object = {}) {
+    try {
+      setView(await postJson<PriceHints>(`${API}/hints/${path}`, body));
+      setError("");
+      if (path === "decide") props.onChanged();
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+  }
+
+  return (
+    <section className="console-block price-hints">
+      <h2>{p.hints}</h2>
+      <p className="muted">{p.hintsHint}</p>
+      <div className="toolbar">
+        <button
+          className="primary"
+          type="button"
+          disabled={!view || view.running}
+          onClick={() => void act("run")}
+        >
+          {p.hintsRun}
+        </button>
+        {view?.running && <span className="muted">{p.hintsRunning}</span>}
+        {view && !view.running && view.finished_at && !view.error && (
+          <span className="muted num">
+            {p.hintsDone(formatMoment(view.finished_at), view.made)}
+          </span>
+        )}
+      </div>
+      {view && !view.running && view.error && (
+        <ErrorLine text={p.hintsFailed(t.errors[view.error] ?? view.error)} />
+      )}
+      {error && <ErrorLine text={error} />}
+      {view && !view.running && view.items.length === 0 && view.finished_at && !view.error && (
+        <p className="muted">{p.hintsEmpty}</p>
+      )}
+      {view && view.items.length > 0 && (
+        <ul className="price-hint-list">
+          {view.items.map((hint) => (
+            <HintCard
+              key={hint.group}
+              hint={hint}
+              industries={props.setup.industries}
+              onDecide={(accept, industries) =>
+                void act("decide", { group: hint.group, accept, industries })
+              }
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 // Вкладка «Индустрии»: какие товары подходят какой индустрии и какие индустрии смежные.
 export default function PriceIndustries(props: {
   setup: PriceSetup;
   onChanged: (setup: PriceSetup) => void;
+  onReload: () => void;
 }) {
   const [open, setOpen] = useState<PriceIndustry | "new" | null>(null);
   const names = Object.fromEntries(props.setup.industries.map((row) => [row.id, row.name]));
@@ -289,6 +410,7 @@ export default function PriceIndustries(props: {
           </li>
         ))}
       </ul>
+      {props.setup.can_edit && <Hints setup={props.setup} onChanged={props.onReload} />}
       {open && (
         <IndustryEditor
           setup={props.setup}

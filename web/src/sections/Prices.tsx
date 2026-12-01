@@ -657,7 +657,11 @@ export default function Prices({ me }: { me: Me }) {
       )}
       {setup && tab === "history" && <PriceHistory me={me} />}
       {setup && tab === "industries" && (
-        <PriceIndustries setup={setup} onChanged={(data) => setSetup(data)} />
+        <PriceIndustries
+          setup={setup}
+          onChanged={(data) => setSetup(data)}
+          onReload={() => setRound((value) => value + 1)}
+        />
       )}
     </>
   );
