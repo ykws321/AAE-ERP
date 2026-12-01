@@ -396,6 +396,24 @@ MUTATIONS = [
         '"SECOND_FACTOR_ROLES", "director,platform_owner"',
         '"SECOND_FACTOR_ROLES", "platform_owner"',
     ),
+    # T17 строки загрузок клиентов старше 30 дней.
+    (
+        "apps/clients/service.py",
+        "timedelta(days=IMPORT_ROWS_DAYS)",
+        "timedelta(days=IMPORT_ROWS_DAYS + 1)",
+    ),
+    (
+        "apps/clients/service.py",
+        "timedelta(days=IMPORT_ROWS_DAYS)",
+        "timedelta(days=IMPORT_ROWS_DAYS - 1)",
+    ),
+    ("apps/clients/service.py", " or batch.rows_pruned_at is not None:", ":"),
+    ("apps/clients/service.py", "), rows_pruned_at=None\n", ")\n"),
+    (
+        "apps/clients/service.py",
+        "    if batches:\n        record(",
+        "    if True:\n        record(",
+    ),
 ]
 
 

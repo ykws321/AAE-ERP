@@ -368,3 +368,50 @@ def test_client_card_and_unknown_client(client, head):
         "2024-06-06",
     )
     assert client.get(f"{URL}/999999").json() == {"error": "not_found"}
+
+
+def test_import_rows_older_than_30_days_are_deleted(client, head, django_assert_max_num_queries):
+    """Строки загрузки — копия файла с именами и телефонами: через 30 дней их нет (T17)."""
+    from datetime import timedelta
+
+    from django.core.management import call_command
+    from django.utils import timezone
+
+    from apps.clients.models import ClientAlias, ImportRow
+    from apps.jobs import service as jobs
+
+    done_id = upload(client).json()["id"]
+    commit(client, done_id)
+    open_id = upload(client).json()["id"]
+    fresh_id = upload(client).json()["id"]
+    rows = ImportRow.objects.filter(batch_id=open_id).count()
+    assert rows > 0
+    aliases = ClientAlias.objects.count()
+    old = timezone.now() - timedelta(days=30, hours=1)  # чуть старше 30 дней: удаляются
+    ImportBatch.objects.filter(id__in=[done_id, open_id]).update(created_at=old)
+    edge = timezone.now() - timedelta(days=30, minutes=-1)  # 29 дней 23 часа 59 минут: остаются
+    ImportBatch.objects.filter(id=fresh_id).update(created_at=edge)
+
+    assert service.prune_import_rows() == {"batches": 2, "rows": 2 * rows}
+    assert not ImportRow.objects.filter(batch_id__in=[done_id, open_id]).exists()
+    assert ImportRow.objects.filter(batch_id=fresh_id).count() == rows
+    kept = ImportBatch.objects.get(id=done_id)
+    assert kept.rows_pruned_at is not None and kept.stats and kept.file_name == "clients.xlsx"
+    # Клиенты и отпечатки строк остаются: дубли следующего файла находятся как раньше.
+    assert Client.objects.count() == 4 and ClientAlias.objects.count() == aliases
+    log = AuditLog.objects.get(action="clients.import_rows_pruned")
+    assert (log.actor, log.data) == (None, {"batches": 2, "rows": 2 * rows})
+
+    # Незаконченную загрузку без строк закончить нельзя: файл загружают заново.
+    again = commit(client, open_id)
+    assert (again.status_code, again.json()) == (409, {"error": "import_closed"})
+    change = post_json(client, f"{IMPORTS}/{open_id}/mapping", {"mapping": {"name": 1}})
+    assert change.json() == {"error": "import_closed"}
+    assert Client.objects.count() == 4
+
+    # Второй проход не трогает очищенные загрузки (1 запрос) и журнал не пишет.
+    with django_assert_max_num_queries(1):
+        assert service.prune_import_rows() == {"batches": 0, "rows": 0}
+    call_command("prune_import_rows")  # команда сервера зовёт то же правило
+    assert AuditLog.objects.filter(action="clients.import_rows_pruned").count() == 1
+    assert jobs.HANDLERS["clients.prune_import_rows"].every == 24 * 3600
