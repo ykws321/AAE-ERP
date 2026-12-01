@@ -509,8 +509,12 @@ function AutoEditor(props: {
   const [enabled, setEnabled] = useState(row.enabled);
   const [text, setText] = useState(row.text);
   const [channel, setChannel] = useState<number | null>(row.channel_id);
-  // Пример данных заказа считается 1 раз при открытии окна.
-  const [sample] = useState(() => sampleValues(new Date()));
+  // Пример данных заказа считается 1 раз при открытии окна. Поле не этого сообщения
+  // остаётся в примере как есть: «{срок}» у «Заказ собран».
+  const [sample] = useState(() => {
+    const values = sampleValues(new Date());
+    return Object.fromEntries(row.fields.map((name) => [name, values[name] ?? ""]));
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
