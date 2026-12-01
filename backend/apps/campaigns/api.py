@@ -1,0 +1,162 @@
+"""Раздел «Кампании» (S40): рассылка WhatsApp по сегменту."""
+
+from datetime import datetime
+from decimal import Decimal
+
+from ninja import Router, Schema
+
+from apps.accounts.permissions import require_action, require_section
+
+from . import service
+
+router = Router(tags=["campaigns"])
+
+
+class SetupOut(Schema):
+    segments: list[str]
+    channels: list[dict]
+    can_work: bool
+    can_approve: bool
+    approval_from: int
+    control_from: int
+    stop_line: str
+
+
+class CampaignIn(Schema):
+    name: str = ""
+    segment: str = ""
+    city: str = ""
+    channel_id: int | None = None
+    text: str = ""
+    text_b: str = ""
+
+
+class PreviewOut(Schema):
+    segment: int
+    no_consent: int
+    no_dialog: int
+    recipients: int
+    control: int
+    approval: bool
+    ab: bool
+
+
+class VariantOut(Schema):
+    variant: str
+    sent: int
+    delivered: Decimal | None
+    read: Decimal | None
+    replied: Decimal | None
+    conversion: Decimal | None
+    revenue: Decimal
+    revenue_per_message: Decimal | None
+
+
+class ResultsOut(Schema):
+    recipients: int
+    control: int
+    pending: int
+    sent: int
+    skipped: int
+    delivered: Decimal | None
+    read: Decimal | None
+    replied: Decimal | None
+    conversion: Decimal | None
+    revenue: Decimal
+    revenue_per_message: Decimal | None
+    unsubscribed: Decimal | None
+    control_conversion: Decimal | None
+    effect: Decimal | None
+    variants: list[VariantOut]
+
+
+class CampaignOut(Schema):
+    id: int
+    name: str
+    segment: str
+    city: str
+    channel_id: int
+    channel: str
+    text: str
+    text_b: str
+    status: str
+    size: int
+    control_size: int
+    sent: int
+    created_by: str
+    created_at: datetime
+    approved_by: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    actions: list[str]
+    results: ResultsOut | None = None
+
+
+class ListOut(Schema):
+    items: list[CampaignOut]
+    counts: dict[str, int]
+
+
+@router.get("/setup", response=SetupOut)
+@require_section("campaigns")
+def setup(request):
+    return service.setup(request.user)
+
+
+@router.get("", response=ListOut)
+@require_section("campaigns")
+def listing(request, status: str = ""):
+    return service.listing(request.user, status)
+
+
+@router.post("/preview", response=PreviewOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def preview(request, body: CampaignIn):
+    return service.preview(request.user, body.dict())
+
+
+@router.post("", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def create(request, body: CampaignIn):
+    campaign = service.save(request.user, body.dict(), request=request)
+    return service.out(campaign, request.user, full=True)
+
+
+@router.get("/{campaign_id}", response=CampaignOut)
+@require_section("campaigns")
+def get(request, campaign_id: int):
+    return service.get(request.user, campaign_id)
+
+
+@router.post("/{campaign_id}", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def change(request, campaign_id: int, body: CampaignIn):
+    campaign = service.save(request.user, body.dict(), campaign_id, request=request)
+    return service.out(campaign, request.user, full=True)
+
+
+@router.post("/{campaign_id}/launch", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def launch(request, campaign_id: int):
+    return service.out(service.launch(request.user, campaign_id, request=request), request.user,
+                       full=True)  # fmt: skip
+
+
+@router.post("/{campaign_id}/approve", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.approve")
+def approve(request, campaign_id: int):
+    return service.out(service.approve(request.user, campaign_id, request=request), request.user,
+                       full=True)  # fmt: skip
+
+
+@router.post("/{campaign_id}/stop", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def stop(request, campaign_id: int):
+    return service.out(service.stop(request.user, campaign_id, request=request), request.user,
+                       full=True)  # fmt: skip

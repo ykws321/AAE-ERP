@@ -70,6 +70,21 @@ class CheckOrderTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(count, len(GOOD))
 
+    def test_stale_mutation_is_a_problem(self):
+        self.write("ops/README.md", "# ops\n")
+        self.write("backend/README.md", "# backend\n")
+        self.write("backend/apps/x.py", "def f(a):\n    if a:\n        return 1\n")
+        self.write(
+            "ops/mutation_check.py",
+            'MUTATIONS = [\n    ("apps/x.py", "    if a:", "    if False:"),\n'
+            '    ("apps/x.py", "    if a"\n     ":", "    if True:"),\n]\n',
+        )
+        self.assertEqual(self.problems(), [])
+        self.write("backend/apps/x.py", "def f(a):\n    if a and 1:\n        return 1\n")
+        self.assert_problem("ops/mutation_check.py: порча не находит текст: apps/x.py: '    if a:'")
+        self.write("ops/mutation_check.py", 'MUTATIONS = [("apps/y.py", "x", "y")]\n')
+        self.assert_problem("порча не находит текст: apps/y.py")
+
     def test_missing_required_file(self):
         (self.root / "NOW.md").unlink()
         self.assert_problem("NOW.md: обязательный файл не найден")

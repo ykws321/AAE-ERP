@@ -4210,3 +4210,133 @@ p.stock-note {
     font-size: var(--t-l);
   }
 }
+
+/* Раздел «Кампании» (S40): капсулы этапов, прогресс отправки, сообщение как в WhatsApp.
+   Черновик и остановка — нейтральные, ждёт РОП — предупреждение, идёт — акцент, завершена — успех. */
+.badge.campaign-approval {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: transparent;
+}
+.badge.campaign-running {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.badge.campaign-done {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: transparent;
+}
+.campaign-card {
+  gap: 6px;
+}
+/* Капсула этапа не сжимается: длинное название переносится, этап читается целиком. */
+.campaign-card .order-card-top .badge {
+  flex: none;
+}
+.campaign-progress {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: var(--r-pill);
+}
+.campaign-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+.campaign-message {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 var(--gap);
+}
+.campaign-message figcaption {
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.campaign-message .msg {
+  justify-self: start;
+  max-width: min(100%, 520px);
+}
+.campaign-message .msg p {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.campaign-message .msg .campaign-stop {
+  margin-top: 8px;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.campaign-audience {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.campaign-audience h3 {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.campaign-audience p {
+  margin: 0;
+}
+.campaign-funnel {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.campaign-funnel div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.campaign-funnel dt {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.campaign-funnel dd {
+  margin: 0;
+  font-size: var(--t-l);
+  font-weight: 700;
+}
+.campaign-funnel .campaign-total dd {
+  color: var(--accent);
+}
+.campaign-actions {
+  margin-bottom: var(--gap);
+}
+.campaign-results h2 {
+  margin-top: 0;
+}
+.campaign-variants {
+  margin: var(--gap) 0 0;
+  font-size: var(--t-m);
+}
+.consent-part .switch {
+  margin-top: 4px;
+}
+.consent-part p {
+  margin: 0;
+}
+.consent-part .form-hint {
+  margin-top: 6px;
+}
+
+@media (max-width: 860px) {
+  .campaign-funnel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .campaign-funnel .campaign-total {
+    grid-column: 1 / -1;
+  }
+}

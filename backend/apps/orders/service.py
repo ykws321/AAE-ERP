@@ -18,7 +18,7 @@
 import hashlib
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -1377,3 +1377,33 @@ def clients_ordered(start, end) -> set[int]:
         created_at__date__gte=start, created_at__date__lte=end
     )
     return set(rows.values_list("client_id", flat=True))
+
+
+# ---------- Сегменты кампаний ----------
+
+
+def overdue_clients() -> set[int]:
+    """Должники: отгружено, не оплачено, срок оплаты прошёл."""
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+        shipped_at__isnull=False, paid_at=None, due_on__lt=timezone.localdate()
+    )
+    return set(rows.values_list("client_id", flat=True))
+
+
+def buyers(days: int) -> set[int]:
+    """Клиенты с отгрузкой за последние дни: «Активные»."""
+    since = timezone.now() - timedelta(days=days)
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(shipped_at__gte=since)
+    return set(rows.values_list("client_id", flat=True))
+
+
+def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decimal]]:
+    """Заказы клиентов, созданные после since и не позже until, кроме отменённых.
+
+    Ответ — (клиент, время заказа, сумма). Окно рассылки каждого клиента считает раздел «Кампании».
+    """
+    return list(
+        Order.objects.exclude(stage=Stage.CANCELLED)
+        .filter(client_id__in=list(client_ids), created_at__gt=since, created_at__lte=until)
+        .values_list("client_id", "created_at", "total")
+    )

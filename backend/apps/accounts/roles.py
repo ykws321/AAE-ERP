@@ -79,6 +79,9 @@ ACTIONS: dict[str, set[str]] = {
     "deals.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Настройка воронок без программиста: сроки этапов и параметры ритма (S24).
     "deals.settings": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Раздел «Кампании» (S40): маркетолог готовит и запускает, РОП утверждает от 100 контактов.
+    "campaigns.work": {Role.MARKETER, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    "campaigns.approve": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
     "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
     # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.

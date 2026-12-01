@@ -134,3 +134,14 @@ def test_manager_has_no_journal(client, make_user):
     make_user(role=Role.MANAGER)
     do_login(client)
     assert client.get(f"{URL}/actors").status_code == 403
+
+
+def test_journal_pages_back_by_id(client, make_user):
+    make_user(role=Role.PLATFORM_OWNER)
+    for number in range(3):
+        record("test.event", data={"n": number})
+    do_login(client)
+    page = client.get("/api/v1/audit", {"limit": 2, "groups": "test"}).json()
+    assert [row["data"]["n"] for row in page] == [2, 1]
+    older = client.get("/api/v1/audit", {"limit": 2, "groups": "test", "before": page[-1]["id"]})
+    assert [row["data"]["n"] for row in older.json()] == [0]

@@ -39,6 +39,8 @@ class ClientOut(Schema):
     next_step: str
     task_status: str
     created_at: datetime
+    mailing_consent: bool
+    mailing_consent_at: datetime | None
     contacts: list[ContactOut]
 
 
@@ -305,6 +307,19 @@ def list_merges(request, client_id: int):
         }
         for entry in dedup.list_merges(client_id)
     ]
+
+
+class ConsentIn(Schema):
+    consent: bool
+
+
+@router.post("/{client_id}/consent", response=ClientOut)
+@require_section("clients")
+@require_action("clients.edit")
+def set_consent(request, client_id: int, body: ConsentIn):
+    """Согласие клиента на рассылку: сотрудник записывает его или снимает."""
+    service.set_consent(client_id, body.consent, actor=request.user, request=request)
+    return _client(service.get_client(client_id))
 
 
 @router.post("/{client_id}", response=ClientOut)

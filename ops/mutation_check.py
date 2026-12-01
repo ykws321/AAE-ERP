@@ -30,7 +30,7 @@ MUTATIONS = [
     ("apps/accounts/permissions.py", "if section not in menu_for(request.user.role):", "if False:"),
     ("apps/accounts/permissions.py", "        wrapper.section = section\n", ""),
     ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
-    ("apps/audit/api.py", "rows.filter(id__lt=before)", "rows"),
+    ("apps/audit/api.py", "rows.filter(id__lt=filters.before)", "rows"),
     ("apps/audit/admin.py", "return False", "return True"),
     ("config/settings.py", "DEBUG = APP_ENV == \"dev\"", "DEBUG = True"),
     # Заказы (S09): менеджер видит свои заказы, склад — без цен, отступление ждёт РОП.
@@ -83,6 +83,54 @@ MUTATIONS = [
     ("apps/reports/metrics.py", 'HUMAN = ("phone", "system")', 'HUMAN = ("phone", "system", "agent")'),
     ("apps/reports/service.py", '"debts": {Role.DIRECTOR,', '"debts": {Role.SALES_HEAD, Role.DIRECTOR,'),
     ("apps/reports/service.py", "    if start > end or", "    if False or"),
+    # Кампании (S40): согласие, клиент сам писал, «стоп», часы, неделя, РОП, контроль, результат.
+    ("apps/campaigns/service.py", "    if not clients.consenting({row.client_id}):", "    if False:"),
+    ("apps/campaigns/service.py", "sent_at__gte=now - WEEK", "sent_at__gte=now"),
+    ("apps/campaigns/service.py", "opens <= local.time() < closes", "opens <= local.time() <= closes"),
+    ("apps/campaigns/service.py", 'max(rules["hours_from"], EARLIEST)', 'rules["hours_from"]'),
+    ("apps/campaigns/service.py", 'min(rules["hours_to"], LATEST)', 'rules["hours_to"]'),
+    ("apps/campaigns/service.py", "if last and now < last.sent_at + _pause(rules, last):", "if False:"),
+    ("apps/campaigns/service.py", '>= rules["known_limit"]:', '> rules["known_limit"]:'),
+    ("apps/campaigns/service.py", "size >= CONTROL_FROM else 0", "size > CONTROL_FROM else 0"),
+    (
+        "apps/campaigns/service.py",
+        'if campaign.size > APPROVAL_FROM and not has_action(user, "campaigns.approve"):',
+        "if False:",
+    ),
+    ("apps/campaigns/service.py", "if campaign.text_b and len(found) < CONTROL_FROM:", "if False:"),
+    (
+        "apps/campaigns/service.py",
+        "waiting = campaign.recipients.filter(state=Recipient.State.PENDING, control=False)",
+        "waiting = campaign.recipients.filter(state=Recipient.State.PENDING)",
+    ),
+    (
+        "apps/campaigns/service.py",
+        "if since[client_id] < moment <= since[client_id] + window:",
+        "if True:",
+    ),
+    ("apps/campaigns/service.py", '("risk", "high", "sleeping")', '("risk", "sleeping")'),
+    ("apps/orders/service.py", "due_on__lt=timezone.localdate()", "due_on__lte=timezone.localdate()"),
+    (
+        "apps/orders/service.py",
+        "rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(shipped_at__gte=since)",
+        "rows = Order.objects.filter(shipped_at__gte=since)",
+    ),
+    ("apps/deals/service.py", "result=Deal.Result.OPEN, created_at__lt=since)", "result=Deal.Result.OPEN)"),
+    (
+        "apps/orders/service.py",
+        "        Order.objects.exclude(stage=Stage.CANCELLED)\n"
+        "        .filter(client_id__in=list(client_ids), created_at__gt=since",
+        "        Order.objects.filter(client_id__in=list(client_ids), created_at__gt=since",
+    ),
+    ("apps/channels/service.py", ".filter(Exists(wrote))", ""),
+    (
+        "apps/channels/service.py",
+        "if dialog.client_id in found or openers.stopped(dialog):",
+        "if dialog.client_id in found:",
+    ),
+    ("apps/channels/service.py", "    clients.drop_consent(dialog.client_id)", "    pass"),
+    ("apps/channels/service.py", 'if row["last"] > since[row["dialog_id"]]', ""),
+    ("apps/channels/service.py", "if moment > since[pk]", ""),
 ]
 
 

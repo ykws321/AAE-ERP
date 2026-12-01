@@ -26,6 +26,8 @@ export type Client = {
   next_contact_on: string | null;
   next_step: string;
   task_status: string;
+  mailing_consent: boolean;
+  mailing_consent_at: string | null;
   contacts: Contact[];
 };
 
@@ -934,3 +936,77 @@ export interface ClientOrders {
   can_terms: boolean;
   can_order: boolean;
 }
+
+// Раздел «Кампании» (S40).
+export type CampaignSetup = {
+  segments: string[];
+  channels: { id: number; title: string }[];
+  can_work: boolean;
+  can_approve: boolean;
+  approval_from: number;
+  control_from: number;
+  stop_line: string;
+};
+
+export type CampaignPreview = {
+  segment: number;
+  no_consent: number;
+  no_dialog: number;
+  recipients: number;
+  control: number;
+  approval: boolean;
+  ab: boolean;
+};
+
+export type CampaignVariant = {
+  variant: string;
+  sent: number;
+  delivered: string | null;
+  read: string | null;
+  replied: string | null;
+  conversion: string | null;
+  revenue: string;
+  revenue_per_message: string | null;
+};
+
+export type CampaignResults = {
+  recipients: number;
+  control: number;
+  pending: number;
+  sent: number;
+  skipped: number;
+  delivered: string | null;
+  read: string | null;
+  replied: string | null;
+  conversion: string | null;
+  revenue: string;
+  revenue_per_message: string | null;
+  unsubscribed: string | null;
+  control_conversion: string | null;
+  effect: string | null;
+  variants: CampaignVariant[];
+};
+
+export type Campaign = {
+  id: number;
+  name: string;
+  segment: string;
+  city: string;
+  channel_id: number;
+  channel: string;
+  text: string;
+  text_b: string;
+  status: string;
+  size: number;
+  control_size: number;
+  sent: number;
+  created_by: string;
+  created_at: string;
+  approved_by: string;
+  started_at: string | null;
+  finished_at: string | null;
+  actions: string[];
+  results?: CampaignResults | null;
+};
+
+export type CampaignList = { items: Campaign[]; counts: Record<string, number> };

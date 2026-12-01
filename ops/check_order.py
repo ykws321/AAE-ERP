@@ -5,6 +5,7 @@
 Скрипт использует только стандартную библиотеку Python.
 """
 
+import ast
 import csv
 import re
 import sys
@@ -173,6 +174,23 @@ def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
             problems.append(f"{relative}: переход меняет all, width, height, top или left; используй transform и opacity")
 
 
+def check_mutations(root: Path, problems: list[str]) -> None:
+    """Каждая порча из ops/mutation_check.py находит свой текст в коде.
+
+    Код изменился, а порча осталась: она больше ничего не портит, и дыра в тестах не видна."""
+    script = root / "ops" / "mutation_check.py"
+    if not script.is_file():
+        return
+    rows = []
+    for node in ast.walk(ast.parse(script.read_text("utf-8"))):
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "MUTATIONS":
+            rows = ast.literal_eval(node.value)
+    for path, old, _new in rows:
+        target = root / "backend" / path
+        if not target.is_file() or old not in target.read_text("utf-8"):
+            problems.append(f"ops/mutation_check.py: порча не находит текст: {path}: {old[:50]!r}")
+
+
 def check(root: Path) -> tuple[list[str], int]:
     """Возвращает список нарушений и число проверенных файлов."""
     problems: list[str] = []
@@ -207,6 +225,7 @@ def check(root: Path) -> tuple[list[str], int]:
         check_decisions(root, problems)
     if "registry/risks.csv" not in missing:
         check_risks(root, problems)
+    check_mutations(root, problems)
     return problems, len(files)
 
 
