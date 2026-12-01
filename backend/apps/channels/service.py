@@ -25,7 +25,7 @@ from apps.vault import service as vault
 from config.errors import ApiProblem
 
 from . import gateway, openers, transcribe
-from .models import Channel, Dialog, Member, Message, VoicePolicy
+from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 
 User = get_user_model()
 PAGE = 50
@@ -40,6 +40,8 @@ OFFLINE_PAUSE = 30  # секунд до повтора, когда номер н
 OFFLINE_PATIENCE = timedelta(minutes=10)
 # Фоновое задание: отложенное сообщение первым ждёт своё время вне очереди номера.
 HOLD = "channels.hold"
+# Перед ответом система отмечает прочитанными не больше стольких сообщений собеседника.
+SEEN_BATCH = 50
 # Границы темпа номера: от и до.
 TEMPO = {
     "gap_seconds": (5, 600),
@@ -465,8 +467,34 @@ def _store(channel: Channel, event: dict) -> str:
     if verdict:
         _drop_file(media.get("media_path", ""))
         return verdict
+    if not from_me and openers.is_stop(text):
+        _stop(dialog)
     _ask_transcript(message)
     return "stored"
+
+
+def _stop(dialog: Dialog, *, by=None, request=None) -> None:
+    """Запись «не писать первым»: слово «стоп» собеседника или отметка сотрудника."""
+    _, created = Stop.objects.get_or_create(
+        contact=openers.contact(dialog), defaults={"dialog": dialog, "by": by}
+    )
+    if created:
+        record("chat.client_stopped", actor=by, request=request, obj=dialog,
+               data={"by": "employee" if by else "client"})  # fmt: skip
+
+
+def set_stop(user, dialog_id: int, stop: bool, *, request=None) -> Dialog:
+    """Отметка «клиент просил не писать первым». Ставит сотрудник диалога, снимает руководитель."""
+    dialog = get_dialog(user, dialog_id)
+    if stop:
+        _stop(dialog, by=user, request=request)
+        return dialog
+    if not has_action(user, "chat.numbers"):
+        raise ApiProblem(403, "forbidden")
+    gone, _ = Stop.objects.filter(contact=openers.contact(dialog)).delete()
+    if gone:
+        record("chat.stop_lifted", actor=user, request=request, obj=dialog)
+    return dialog
 
 
 # --- Диалоги и сообщения ---------------------------------------------------------
@@ -895,6 +923,26 @@ def _send_failed(payload: dict, code: str) -> None:
     _fail_message(payload.get("message"), code, unsure=pending)
 
 
+def _mark_seen(dialog: Dialog) -> None:
+    """Перед ответом система отмечает сообщения собеседника прочитанными.
+
+    Собеседник видит: сообщение прочли, потом «печатает…», потом ответ. Отказ шлюза
+    отправке не мешает: отметку система поставит со следующим сообщением.
+    """
+    rows = list(
+        dialog.messages.filter(direction=Message.Direction.IN, status=Message.Status.RECEIVED)
+        .order_by("-sent_at", "-id")
+        .values_list("pk", "remote_id")[:SEEN_BATCH]
+    )
+    if not rows:
+        return
+    try:
+        gateway.mark_read(dialog.channel.code, dialog.chat_id, [remote for _, remote in rows])
+    except gateway.GatewayError:
+        return
+    Message.objects.filter(pk__in=[pk for pk, _ in rows]).update(status=Message.Status.READ)
+
+
 @jobs.handler(HOLD, attempts=3)
 def _hold_job(payload: dict) -> None:
     """Время отложенного сообщения пришло: оно встаёт в очередь номера."""
@@ -939,6 +987,9 @@ def _send_job(payload: dict) -> None:
     now = timezone.now()
     if channel.mode != Channel.Mode.SEND:
         raise jobs.Failed("mirror_mode")
+    # Клиент написал «стоп», пока сообщение первым ждало своё время.
+    if message.opener and openers.stopped(dialog):
+        raise jobs.Failed("client_stopped")
     if channel.state != Channel.State.WORKING:
         if now - (message.due_at or message.sent_at) > OFFLINE_PATIENCE:
             raise jobs.Failed("channel_offline")
@@ -954,6 +1005,7 @@ def _send_job(payload: dict) -> None:
             data = (Path(settings.MEDIA_ROOT) / message.media_path).read_bytes()
         except OSError:
             raise jobs.Failed("no_file") from None
+    _mark_seen(dialog)
     claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
         status=Message.Status.PENDING
     )

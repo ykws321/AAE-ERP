@@ -258,6 +258,8 @@ export type ChatFeed = {
   dialog: ChatDialog;
   can_send: boolean;
   can_transcribe: boolean;
+  // Собеседник просил не писать ему первым.
+  stopped: boolean;
   compose: ChatCompose;
   items: ChatMessage[];
 };

@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from config.errors import ApiProblem
 
-from .models import Channel, Dialog, Message
+from .models import Channel, Dialog, Message, Stop
 
 # Клиент написал — компания отвечает. Окно ответа открыто 24 часа после первого ответа.
 REPLY_WINDOW = timedelta(hours=24)
@@ -28,6 +28,8 @@ LIMIT_HEAD, LIMIT_TOP = 20, 30
 PAUSE_MINUTES = (1, 60)
 MAX_HOURS = timedelta(hours=8)
 DAYS = "1234567"
+# Слово отказа: собеседник пишет его — компания больше не пишет ему первой.
+STOP_WORDS = ("стоп", "stop")
 
 
 def is_opener(dialog: Dialog, now: datetime) -> bool:
@@ -115,8 +117,25 @@ def number_block(channel: Channel, start: datetime, skip=None) -> str:
     return ""
 
 
+def is_stop(text: str) -> bool:
+    """Всё сообщение — слово отказа. Регистр, пробелы и знаки не важны."""
+    return "".join(sign for sign in text.casefold() if sign.isalnum()) in STOP_WORDS
+
+
+def contact(dialog: Dialog) -> str:
+    """Собеседник для записи отказа: телефон, а без телефона — имя в канале."""
+    return dialog.phone or dialog.chat_id
+
+
+def stopped(dialog: Dialog) -> bool:
+    """Собеседник просил не писать ему первым."""
+    return Stop.objects.filter(contact=contact(dialog)).exists()
+
+
 def dialog_block(dialog: Dialog, now: datetime, skip=None) -> str:
-    """Второе сообщение первым идёт после ответа клиента или через 30 дней."""
+    """Клиент просил не писать. Второе сообщение первым идёт после ответа или через 30 дней."""
+    if stopped(dialog):
+        return "client_stopped"
     last = (
         dialog.messages.filter(opener=True)
         .exclude(status=Message.Status.FAILED)

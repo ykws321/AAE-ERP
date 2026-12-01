@@ -223,6 +223,31 @@ class Message(models.Model):
         return self.remote_id
 
 
+class Stop(models.Model):
+    """Собеседник попросил не писать ему первым: слово «стоп» или просьба сотруднику.
+
+    Запись действует на всех номерах компании. Ответы на его сообщения идут как обычно.
+    """
+
+    # Телефон собеседника. У диалога без телефона — его имя в канале.
+    contact = models.CharField("собеседник", max_length=80, unique=True)
+    dialog = models.ForeignKey(
+        Dialog, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Пусто: слово «стоп» написал сам собеседник.
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "отказ от сообщений первым"
+        verbose_name_plural = "отказы от сообщений первым"
+
+    def __str__(self):
+        return self.contact
+
+
 class VoicePolicy(models.Model):
     """Настройка расшифровки голосовых. В таблице 1 строка: её меняет владелец платформы."""
 

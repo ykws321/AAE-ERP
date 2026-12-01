@@ -16,7 +16,7 @@ from django.utils.dateparse import parse_datetime
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.channels import gateway, service
-from apps.channels.models import Channel, Dialog, Member, Message
+from apps.channels.models import Channel, Dialog, Member, Message, Stop
 from apps.clients.models import Client, Contact
 from apps.deals import service as deals
 from apps.deals.models import Deal, Task
@@ -60,6 +60,8 @@ class FakeGateway:
         self.state_now = "qr"
         self.sent = []
         self.typing = []  # «печатает…» перед каждым сообщением, миллисекунды
+        self.read = []  # отметки «прочитано»: номер, собеседник, номера сообщений
+        self.calls = []  # порядок запросов к шлюзу: «read» и «send»
         self.downloads = []
         self.fail = set()
         self.media = (b"file-bytes", "image/jpeg", "")
@@ -95,8 +97,14 @@ class FakeGateway:
     def logout(self, code):
         self._check("logout")
 
+    def mark_read(self, code, chat_id, remote_ids):
+        self._check("read", 500)
+        self.read.append((code, chat_id, remote_ids))
+        self.calls.append("read")
+
     def send_text(self, code, chat_id, text, *, typing_ms=0):
         self._check_send()
+        self.calls.append("send")
         self.sent.append((code, chat_id, text))
         self.typing.append(typing_ms)
         return self.next_id
@@ -116,7 +124,8 @@ class FakeGateway:
 @pytest.fixture
 def gw(monkeypatch):
     fake = FakeGateway()
-    names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download")
+    names = ("start", "state", "qr_text", "me", "logout", "send_text", "send_media", "download",
+             "mark_read")  # fmt: skip
     for name in names:
         monkeypatch.setattr(service.gateway, name, getattr(fake, name))
     return fake
@@ -1770,6 +1779,15 @@ def test_gateway_says_if_a_message_could_go(monkeypatch, settings):
     gateway.send_media("wa1", JID, kind="image", mime="image/png", name="a.png", data=b"x",
                        caption="Фото", typing_ms=800)  # fmt: skip
     assert http.requests[-1][2]["delay"] == 800 and http.timeout == gateway.TIMEOUT + 0.8
+    # Отметка «прочитано»: сообщения собеседника, короткая граница ожидания.
+    http.answers["/chat/markMessageAsRead/wa1"] = {"message": "Read messages", "read": "success"}
+    gateway.mark_read("wa1", JID, ["IN-2", "IN-1"])
+    assert http.requests[-1][1:3] == (
+        "/chat/markMessageAsRead/wa1",
+        {"readMessages": [{"remoteJid": JID, "fromMe": False, "id": "IN-2"},
+                          {"remoteJid": JID, "fromMe": False, "id": "IN-1"}]},
+    )  # fmt: skip
+    assert http.timeout == gateway.READ_TIMEOUT == 10
 
 
 def URLError():
@@ -1825,7 +1843,7 @@ def old_dialog(client, clock, channel, number):
     stamp = int((clock.now - timedelta(days=60)).timestamp())
     hook(client, upsert(channel.code, f"OLD-IN-{number}", jid, stamp=stamp))
     hook(client, upsert(channel.code, f"OLD-OUT-{number}", jid, from_me=True, stamp=stamp + 60))
-    return Dialog.objects.get(chat_id=jid)
+    return Dialog.objects.get(channel=channel, chat_id=jid)
 
 
 def write(client, dialog, text):
@@ -2337,3 +2355,137 @@ def test_head_sets_the_rules_of_openers(client, staff, gw):
     # Руководитель не трогает лимит выше 20, пока шлёт его без правки.
     assert post_json(client, url, {"opener_limit": 30, "title": "Номер склада"}).status_code == 200
     bad({"opener_limit": 25}, "forbidden", 403)
+
+
+def test_client_says_stop(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    a, b, c = (old_dialog(client, clock, channel, number) for number in (1, 2, 3))
+    other = make_channel(staff, owner="m2", title="Второй номер")
+    Channel.objects.filter(pk=other.pk).update(
+        mode="send", state="working", linked_at=clock.now - timedelta(days=30)
+    )
+    same_person = old_dialog(client, clock, other, 1)  # тот же телефон на другом номере
+
+    def said(dialog, remote_id, text, *, from_me=False):
+        body = upsert(dialog.channel.code, remote_id, dialog.chat_id, from_me=from_me,
+                      message={"conversation": text}, stamp=int(clock.now.timestamp()))  # fmt: skip
+        hook(client, body)
+        return Stop.objects.filter(contact=dialog.phone).exists()
+
+    # Слово в составе фразы и слово сотрудника с телефона отказом не считаются.
+    assert said(a, "IN-A1", "Стоп, а какая цена на муку?") is False
+    assert said(a, "PH-A1", "Стоп", from_me=True) is False
+    assert not AuditLog.objects.filter(action="chat.client_stopped").exists()
+    # Всё сообщение — слово «стоп»: регистр, пробелы и знаки не важны.
+    assert said(a, "IN-A2", "  СТОП!!! ") is True
+    stop = Stop.objects.get()
+    assert (stop.contact, stop.dialog, stop.by) == (a.phone, a, None)
+    log = AuditLog.objects.get(action="chat.client_stopped")
+    assert (log.data, log.actor) == ({"by": "client"}, None)
+    assert said(a, "IN-A3", "стоп") is True  # повтор: записи и строки журнала нет
+    assert Stop.objects.count() == 1
+    assert AuditLog.objects.filter(action="chat.client_stopped").count() == 1
+    assert said(old_dialog(client, clock, channel, 4), "IN-D1", "Stop.") is True  # и по-английски
+
+    # Клиент написал сам: ответ ему идёт как обычно.
+    feed = client.get(f"{CHAT}/dialogs/{a.pk}/messages").json()
+    assert (feed["stopped"], feed["compose"]["opener"]) == (True, False)
+    clock.step(minutes=1)
+    assert write(client, a, "Хорошо, больше не пишем.").status_code == 200
+    assert jobs.work_once() is True
+    # Первой компания ему больше не пишет: ни с этого номера, ни с другого.
+    clock.step(days=2)  # пятница
+    login(client, staff["m1"])
+    assert compose(client, a)["blocked"] == "client_stopped"
+    refused(client, a, "client_stopped")
+    login(client, staff["m2"])
+    assert compose(client, same_person)["blocked"] == "client_stopped"
+    refused(client, same_person, "client_stopped")
+
+    # Клиент написал «стоп», пока сообщение первым ждало своё время: оно не уходит.
+    login(client, staff["m1"])
+    assert write(client, b, TEXT_B).status_code == 200  # занимает время: следующее ждёт паузу
+    held = write(client, c, TEXT_C).json()
+    assert held["held"] is True
+    assert said(c, "IN-C1", "Стоп") is True
+    assert jobs.work_once() is True and jobs.work_once() is False  # сообщение для b ушло
+    clock.step(minutes=2)
+    assert jobs.work_once() is True and jobs.work_once() is True  # отложенное: в очередь и отказ
+    row = Message.objects.get(pk=held["id"])
+    assert (row.status, row.fail_code) == ("failed", "client_stopped")
+    assert [sent[2] for sent in gw.sent] == ["Хорошо, больше не пишем.", TEXT_B]
+
+
+def test_employee_marks_and_head_lifts_the_stop(client, staff, gw, clock):
+    channel = sending_number(client, staff, clock)
+    a = old_dialog(client, clock, channel, 1)
+    hook(client, upsert(channel.code, "LID-1", "123456789@lid", stamp=int(clock.now.timestamp())))
+    no_phone = Dialog.objects.get(chat_id="123456789@lid")
+    url = f"{CHAT}/dialogs/{a.pk}/stop"
+
+    login(client, staff["m2"])
+    assert post_json(client, url, {"stopped": True}).status_code == 404  # чужой номер
+    login(client, staff["m1"])
+    # Клиент попросил по телефону: сотрудник ставит отметку.
+    assert post_json(client, url, {"stopped": True}).json() == {"done": True}
+    stop = Stop.objects.get()
+    assert (stop.contact, stop.dialog, stop.by) == (a.phone, a, staff["m1"])
+    log = AuditLog.objects.get(action="chat.client_stopped")
+    assert (log.data, log.actor) == ({"by": "employee"}, staff["m1"])
+    assert post_json(client, url, {"stopped": True}).json() == {"done": True}  # повтор: без записи
+    assert AuditLog.objects.filter(action="chat.client_stopped").count() == 1
+    feed = client.get(f"{CHAT}/dialogs/{a.pk}/messages").json()
+    assert (feed["stopped"], feed["compose"]["blocked"]) == (True, "client_stopped")
+    # У диалога без телефона запись идёт по имени собеседника в канале.
+    assert (
+        post_json(client, f"{CHAT}/dialogs/{no_phone.pk}/stop", {"stopped": True}).status_code
+        == 200
+    )
+    assert Stop.objects.filter(contact="123456789@lid").exists()
+
+    # Отметку снимает руководитель.
+    answer = post_json(client, url, {"stopped": False})
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+    assert Stop.objects.count() == 2
+    login(client, staff["head"])
+    assert post_json(client, url, {"stopped": False}).json() == {"done": True}
+    assert list(Stop.objects.values_list("contact", flat=True)) == ["123456789@lid"]
+    log = AuditLog.objects.get(action="chat.stop_lifted")
+    assert log.actor == staff["head"] and log.object_id == str(a.pk)
+    assert post_json(client, url, {"stopped": False}).json() == {"done": True}
+    assert AuditLog.objects.filter(action="chat.stop_lifted").count() == 1
+    feed = client.get(f"{CHAT}/dialogs/{a.pk}/messages").json()
+    assert (feed["stopped"], feed["compose"]["blocked"]) == (False, "")
+
+
+def test_system_marks_the_dialog_read_before_it_answers(client, staff, gw, monkeypatch):
+    channel, dialog, url = open_dialog(client, staff)
+    hook(client, upsert(channel.code, "IN-2", stamp=1764500100))
+    hook(client, upsert(channel.code, "PH-1", from_me=True, stamp=1764499000))
+
+    def statuses():
+        rows = Message.objects.filter(direction="in").order_by("sent_at")
+        return [row.status for row in rows]
+
+    # Шлюз отклонил отметку: сообщение всё равно уходит. Отметка идёт со следующим сообщением.
+    gw.fail = {"read"}
+    post_json(client, url, {"text": "Добрый день"})
+    assert jobs.work_once() is True
+    assert (gw.calls, gw.read, statuses()) == (["send"], [], ["received", "received"])
+    # Собеседник видит: сообщения прочли, потом пришёл ответ. Отметка — только на его сообщениях.
+    gw.fail = set()
+    monkeypatch.setattr(service, "SEEN_BATCH", 1)
+    post_json(client, url, {"text": "Прайс отправлю"})
+    assert jobs.work_once(later()) is True
+    assert gw.calls == ["send", "read", "send"]
+    assert gw.read == [(channel.code, JID, ["IN-2"])]  # не больше 1 сообщения за раз: новое
+    assert statuses() == ["received", "read"]
+    monkeypatch.setattr(service, "SEEN_BATCH", 50)
+    post_json(client, url, {"text": "Спасибо"})
+    assert jobs.work_once(later()) is True
+    assert gw.read[-1] == (channel.code, JID, ["IN-1"]) and statuses() == ["read", "read"]
+    # Новых сообщений собеседника нет: отметки нет.
+    post_json(client, url, {"text": "До связи"})
+    assert jobs.work_once(later()) is True
+    assert len(gw.read) == 2 and gw.calls[-2:] == ["send", "send"]
+    assert Message.objects.get(remote_id="PH-1").status == "sent"

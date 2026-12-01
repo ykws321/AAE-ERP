@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ArrowLeft, Lock, LockOpen, Paperclip, Search, Send, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Lock,
+  LockOpen,
+  MessageSquareOff,
+  Paperclip,
+  Search,
+  Send,
+  X,
+} from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
@@ -154,9 +163,15 @@ function Bubble(props: { message: ChatMessage; canTranscribe: boolean; onChange:
   );
 }
 
+function stopLabel(stopped: boolean, canLift: boolean): string {
+  if (!stopped) return t.chat.stopSet;
+  return canLift ? t.chat.stopLift : t.chat.stopKept;
+}
+
 function Feed(props: {
   dialogId: number;
   draftsOn: boolean;
+  canLiftStop: boolean;
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
@@ -265,6 +280,12 @@ function Feed(props: {
     });
   }
 
+  // «Не писать первым»: отметку ставит сотрудник диалога, снимает руководитель.
+  function toggleStop(stopped: boolean) {
+    if (!window.confirm(stopped ? t.chat.stopLiftAsk : t.chat.stopAsk)) return;
+    void act(() => postJson(`${API}/dialogs/${dialogId}/stop`, { stopped: !stopped }));
+  }
+
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -294,11 +315,25 @@ function Feed(props: {
                   formatPhone(dialog.phone),
                   dialog.client_id ? clientLabel(dialog) : t.chat.noCard,
                   dialog.channel,
+                  feed?.stopped ? t.chat.stopBadge : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </small>
             </div>
+            {feed && !dialog.is_personal && (
+              <button
+                className="icon-button"
+                type="button"
+                aria-pressed={feed.stopped}
+                aria-label={stopLabel(feed.stopped, props.canLiftStop)}
+                title={stopLabel(feed.stopped, props.canLiftStop)}
+                disabled={busy || (feed.stopped && !props.canLiftStop)}
+                onClick={() => toggleStop(feed.stopped)}
+              >
+                <MessageSquareOff aria-hidden="true" />
+              </button>
+            )}
             <button
               className="icon-button"
               type="button"
@@ -572,6 +607,7 @@ export default function Chat({ me }: { me: Me }) {
               key={open}
               dialogId={open}
               draftsOn={draftsOn}
+              canLiftStop={me.actions.includes("chat.numbers")}
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}
