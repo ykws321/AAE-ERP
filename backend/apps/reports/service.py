@@ -272,6 +272,13 @@ def _marketing(start, end) -> dict:
     }
 
 
+def grade_clients(grade: str, days: int) -> set[int]:
+    """Клиенты класса ABC по сумме отгрузок за N дней до сегодня: сегмент «Класс A» кампаний."""
+    end = timezone.localdate()
+    shipped = orders.shipped_between(end - timedelta(days=days - 1), end)
+    return {row["client_id"] for row in m.abc(shipped) if row["grade"] == grade}
+
+
 def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
     if name not in PANELS:
         raise ApiProblem(404, "not_found")

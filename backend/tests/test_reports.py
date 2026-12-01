@@ -44,6 +44,10 @@ def test_abc_grades_by_cumulative_share():
     ]
     assert m.top10_share(grades) == Decimal("100.0")
     assert m.abc([]) == [] and m.top10_share([]) is None
+    # Отгрузка на 0 ₸ (образцы): накопленная доля уже 100% — класс C, панель не падает.
+    free = [{"client_id": 1, "client": "Проба 1", "total": Decimal("10")},
+            {"client_id": 2, "client": "Проба 2", "total": Decimal("0")}]  # fmt: skip
+    assert [row["grade"] for row in m.abc(free)] == ["A", "C"]
 
 
 def test_first_reply_counts_only_people_and_the_first_waiting_message():

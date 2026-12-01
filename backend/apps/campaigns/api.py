@@ -15,6 +15,7 @@ router = Router(tags=["campaigns"])
 class SetupOut(Schema):
     segments: list[str]
     channels: list[dict]
+    groups: list[str]
     can_work: bool
     can_approve: bool
     approval_from: int
@@ -26,6 +27,9 @@ class CampaignIn(Schema):
     name: str = ""
     segment: str = ""
     city: str = ""
+    product_id: int | None = None
+    group: str = ""
+    group_without: str = ""
     channel_id: int | None = None
     text: str = ""
     text_b: str = ""
@@ -75,6 +79,10 @@ class CampaignOut(Schema):
     name: str
     segment: str
     city: str
+    product_id: int | None
+    product: str
+    group: str
+    group_without: str
     channel_id: int
     channel: str
     text: str
@@ -149,6 +157,20 @@ def preview(request, body: CampaignIn):
 def create(request, body: CampaignIn):
     campaign = service.save(request.user, body.dict(), request=request)
     return service.out(campaign, request.user, full=True)
+
+
+class ProductOut(Schema):
+    id: int
+    name: str
+    code: str
+
+
+@router.get("/products", response=list[ProductOut])
+@require_section("campaigns")
+@require_action("campaigns.work")
+def products(request, q: str = ""):
+    """Товар для сегментов «Покупатели товара» и «Лист ожидания»."""
+    return service.products(q)
 
 
 @router.get("/auto", response=AutoListOut)

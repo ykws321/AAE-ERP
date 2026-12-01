@@ -941,6 +941,7 @@ export interface ClientOrders {
 export type CampaignSetup = {
   segments: string[];
   channels: { id: number; title: string }[];
+  groups: string[];
   can_work: boolean;
   can_approve: boolean;
   approval_from: number;
@@ -992,6 +993,10 @@ export type Campaign = {
   name: string;
   segment: string;
   city: string;
+  product_id: number | null;
+  product: string;
+  group: string;
+  group_without: string;
   channel_id: number;
   channel: string;
   text: string;

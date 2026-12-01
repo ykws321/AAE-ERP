@@ -154,6 +154,18 @@ MUTATIONS = [
     ("apps/campaigns/service.py", "        if enabled and not row.enabled:\n", "        if enabled:\n"),
     ("apps/channels/service.py", "    if wait_answer and not openers.is_opener(", "    if not openers.is_opener("),
     ("apps/channels/service.py", "        if not openers.stopped(dialog):\n            return dialog.pk", "        return dialog.pk"),
+    # Сегменты (S41): лист ожидания, покупатели товара, класс A, «белое пятно», проверки.
+    ("apps/orders/service.py", "Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))", "Line.objects.filter(missing=True)"),
+    ("apps/orders/service.py", "    if product_id is not None:\n        rows = rows.filter(product_id=product_id)", "    if False:\n        rows = rows.filter(product_id=product_id)"),
+    ("apps/orders/service.py", "product_id__in=list(product_ids), missing=False,", "product_id__in=list(product_ids),"),
+    ("apps/orders/service.py", "                               order__shipped_at__gte=since).exclude(", "                               ).exclude("),
+    ("apps/orders/service.py", "        order__stage=Stage.CANCELLED\n    )  # fmt: skip\n    return set(rows.values_list(\"order__client_id\"", "        order__stage=\"none\"\n    )  # fmt: skip\n    return set(rows.values_list(\"order__client_id\""),
+    ("apps/reports/service.py", 'for row in m.abc(shipped) if row["grade"] == grade}', "for row in m.abc(shipped)}"),
+    ("apps/reports/metrics.py", "if before < limit), ABC_LIMITS[-1][0])", "if before < limit))"),
+    ("apps/campaigns/service.py", "        return have - without", "        return have"),
+    ("apps/campaigns/service.py", '        if target["group"] == target["group_without"]:', "        if False:"),
+    ("apps/campaigns/service.py", '    if segment == "product" and target["product_id"] is None:', "    if False:"),
+    ("apps/campaigns/service.py", '        if not catalog.known_ids({data["product_id"]}):', "        if False:"),
 ]
 
 

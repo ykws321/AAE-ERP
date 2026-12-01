@@ -42,7 +42,7 @@ function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
         <b>{row.name}</b>
         <StatusMark status={row.status} />
       </span>
-      <small>{[segmentText(row.segment, row.city), row.channel].join(" · ")}</small>
+      <small>{[segmentText(row), row.channel].join(" · ")}</small>
       {started && (
         <>
           <span className="campaign-progress" aria-hidden="true">
@@ -77,6 +77,74 @@ function MessagePreview({
   );
 }
 
+type Picked = { id: number; name: string };
+
+// Товар сегмента: поиск по названию, коду или артикулу. optional: «Любой товар» — без выбора.
+function ProductPick(props: {
+  value: Picked | null;
+  optional: boolean;
+  onChange: (value: Picked | null) => void;
+}) {
+  const [text, setText] = useState("");
+  const query = useDebounced(text.trim());
+  const [found, setFound] = useState<{ key: string; rows: Picked[] }>({ key: "", rows: [] });
+
+  useEffect(() => {
+    if (query.length < 2) return;
+    let active = true;
+    getJson<Picked[]>(`${API}/products`, { q: query })
+      .then((rows) => active && setFound({ key: query, rows }))
+      .catch(() => active && setFound({ key: query, rows: [] }));
+    return () => {
+      active = false;
+    };
+  }, [query]);
+
+  if (props.value) {
+    return (
+      <div className="field">
+        {c.product}
+        <span className="campaign-product">
+          <b>{props.value.name}</b>
+          <button className="link" type="button" onClick={() => props.onChange(null)}>
+            {c.productChange}
+          </button>
+        </span>
+      </div>
+    );
+  }
+  const shown = query.length >= 2 && found.key === query ? found.rows : null;
+  return (
+    <div className="field">
+      <label className="field">
+        {props.optional ? `${c.product} · ${c.productAny}` : c.product}
+        <input
+          type="search"
+          value={text}
+          placeholder={c.productSearch}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      {shown && shown.length === 0 && <span className="form-hint">{c.productNone}</span>}
+      {shown && shown.length > 0 && (
+        <ul className="campaign-picks">
+          {shown.map((row) => (
+            <li key={row.id}>
+              <button
+                className="link"
+                type="button"
+                onClick={() => props.onChange({ id: row.id, name: row.name })}
+              >
+                {row.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // Новая кампания и правка черновика. Получатели считаются при каждой смене сегмента и номера.
 function CampaignEditor(props: {
   setup: CampaignSetup;
@@ -92,6 +160,12 @@ function CampaignEditor(props: {
   );
   const [text, setText] = useState(start?.text ?? "");
   const [textB, setTextB] = useState(start?.text_b ?? "");
+  const [product, setProduct] = useState<Picked | null>(
+    start?.product_id ? { id: start.product_id, name: start.product } : null,
+  );
+  const groups = props.setup.groups;
+  const [group, setGroup] = useState(start?.group || groups[0] || "");
+  const [groupWithout, setGroupWithout] = useState(start?.group_without || groups[1] || "");
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -99,23 +173,47 @@ function CampaignEditor(props: {
   const place = useDebounced(city.trim());
   const ask = useRef(0);
 
+  const productId = product?.id ?? null;
+  // Сегмент без нужного выбора ещё не считается: город, товар или 2 разные группы.
+  const waiting =
+    (segment === "city" && !place) ||
+    (segment === "product" && productId === null) ||
+    (segment === "white_spot" && (!group || !groupWithout || group === groupWithout));
+
   useEffect(() => {
-    if (!channel || (segment === "city" && !place)) return;
+    if (!channel || waiting) return;
     const mine = ++ask.current;
-    postJson<CampaignPreview>(`${API}/preview`, { segment, city: place, channel_id: channel })
+    const target = {
+      segment,
+      city: place,
+      product_id: productId,
+      group,
+      group_without: groupWithout,
+    };
+    postJson<CampaignPreview>(`${API}/preview`, { ...target, channel_id: channel })
       .then((answer) => {
         if (mine !== ask.current) return;
         setPreview(answer);
         setPreviewError("");
       })
       .catch((problem) => mine === ask.current && setPreviewError(problemText(problem)));
-  }, [segment, place, channel]);
+  }, [segment, place, channel, productId, group, groupWithout, waiting]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
-    const body = { name, segment, city, channel_id: channel, text, text_b: textB };
+    const body = {
+      name,
+      segment,
+      city,
+      product_id: productId,
+      group,
+      group_without: groupWithout,
+      channel_id: channel,
+      text,
+      text_b: textB,
+    };
     try {
       const saved = await postJson<Campaign>(start ? `${API}/${start.id}` : API, body);
       props.onClose(saved);
@@ -125,7 +223,6 @@ function CampaignEditor(props: {
     }
   }
 
-  const waiting = segment === "city" && !place;
   const shown = waiting ? null : preview;
   return (
     <Modal title={start ? c.editTitle : c.newTitle} wide sticky onClose={() => props.onClose(null)}>
@@ -155,6 +252,40 @@ function CampaignEditor(props: {
         </div>
         {segment === "city" && (
           <TextField label={c.city} required value={city} onChange={setCity} />
+        )}
+        {c.segmentHints[segment] && <p className="form-hint">{c.segmentHints[segment]}</p>}
+        {(segment === "product" || segment === "waitlist") && (
+          <ProductPick value={product} optional={segment === "waitlist"} onChange={setProduct} />
+        )}
+        {segment === "white_spot" && (
+          <div className="pair">
+            <label className="field">
+              {c.groupHave}
+              <select value={group} onChange={(event) => setGroup(event.target.value)}>
+                {groups.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              {c.groupWithout}
+              <select
+                value={groupWithout}
+                onChange={(event) => setGroupWithout(event.target.value)}
+              >
+                {groups.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        {segment === "white_spot" && group && group === groupWithout && (
+          <p className="error">{t.errors.same_group}</p>
         )}
         <section className="campaign-audience" aria-live="polite">
           <h3>{c.audience}</h3>
@@ -385,7 +516,7 @@ function CampaignWindow(props: {
               </div>
               <div>
                 <dt>{labels.segment}</dt>
-                <dd>{segmentText(row.segment, row.city)}</dd>
+                <dd>{segmentText(row)}</dd>
               </div>
               <div>
                 <dt>{labels.channel}</dt>

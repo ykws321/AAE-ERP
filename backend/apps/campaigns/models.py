@@ -15,6 +15,13 @@ class Campaign(models.Model):
     name = models.CharField("название", max_length=120)
     segment = models.CharField("сегмент", max_length=20)
     city = models.CharField("город сегмента", max_length=120, blank=True)
+    # Товар сегментов «Покупатели товара» и «Лист ожидания».
+    product = models.ForeignKey(
+        "catalog.Product", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # «Белое пятно»: клиент берёт группу group и не берёт group_without.
+    group = models.CharField("группа товара", max_length=255, blank=True)
+    group_without = models.CharField("группа, которой нет", max_length=255, blank=True)
     channel = models.ForeignKey("channels.Channel", on_delete=models.PROTECT, related_name="+")
     text = models.TextField("текст")
     # Второй вариант текста: половина сегмента получает его.

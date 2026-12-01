@@ -148,7 +148,7 @@ def test_segments_pick_clients_by_rhythm_debt_orders_and_leads(people, line):
         Deal.objects.filter(pk=deal.pk).update(created_at=now - timedelta(days=age))
 
     def picked(segment):
-        found = service.segment_clients(segment)
+        found = service.segment_clients(service._target({"segment": segment}))
         return {name for name, client in named.items() if client.pk in found}
 
     assert picked("risk") == {"риск", "высокий", "уснул"}
@@ -156,7 +156,84 @@ def test_segments_pick_clients_by_rhythm_debt_orders_and_leads(people, line):
     assert picked("debtors") == {"должник"}
     assert picked("active") == {"должник", "оплатил", "активный"}
     assert picked("leads") == {"лид"}
-    assert service.segment_clients("all") is None  # все клиенты с согласием
+    assert service.segment_clients(service._target({"segment": "all"})) is None
+
+
+def test_segments_by_products_class_and_waitlist(client, people, line):
+    from apps.catalog.models import Product
+    from apps.orders.models import Line
+
+    now = timezone.now()
+
+    def product(name, group):
+        return Product.objects.create(onec_ref=f"ref-{name}", code=name[:5], name=name,
+                                      name_key=name.lower(), group_name=group,
+                                      synced_at=now)  # fmt: skip
+
+    glaze = product("Проба глазурь", "Глазурь")
+    filling, cream = product("Проба начинка", "Начинки"), product("Проба крем", "Начинки")
+    named = {name: person(line, f"Проба {name}") for name in
+             ("крупный", "средний", "мелкий", "старый", "ждёт", "ждёт крем")}  # fmt: skip
+
+    def shipped(name, total, items, days=10, missing=False, stage="closed"):
+        # Строка «товара нет» не даёт отгрузить заказ (S38): у такого заказа нет отгрузки.
+        moment = now - timedelta(days=days)
+        made = Order.objects.create(client=named[name], owner=people["manager"], stage=stage,
+                                    stage_at=now, total=Decimal(total),
+                                    shipped_at=None if missing else moment)  # fmt: skip
+        for position, item in enumerate(items, 1):
+            Line.objects.create(order=made, position=position, product=item, name=item.name,
+                                quantity=Decimal(1), missing=missing,
+                                missing_at=moment if missing else None)  # fmt: skip
+
+    shipped("крупный", "800", [glaze, filling])  # 80% суммы года — класс A
+    shipped("средний", "150", [filling])
+    shipped("мелкий", "50", [cream])
+    shipped("старый", "5000", [glaze], days=400)  # больше года: не в счёт
+    shipped("средний", "1", [glaze], stage="cancelled")  # отмена: не покупка
+    shipped("ждёт", "0", [glaze], missing=True, days=5)
+    shipped("ждёт крем", "0", [cream], missing=True, days=100)  # больше 90 дней
+    # Строка «товара нет» в отгруженном заказе — не покупка этого товара.
+    odd = Order.objects.create(client=named["мелкий"], owner=people["manager"], stage="closed",
+                               stage_at=now, shipped_at=now - timedelta(days=3))  # fmt: skip
+    Line.objects.create(order=odd, position=1, product=glaze, name=glaze.name,
+                        quantity=Decimal(1), missing=True)  # fmt: skip
+
+    def picked(**target):
+        found = service.segment_clients(service._target(target))
+        return {name for name, row in named.items() if row.pk in found}
+
+    assert picked(segment="class_a") == {"крупный"}
+    assert picked(segment="product", product_id=glaze.pk) == {"крупный"}
+    assert picked(segment="waitlist") == {"ждёт"}
+    assert picked(segment="waitlist", product_id=cream.pk) == set()
+    assert picked(segment="white_spot", group="Начинки", group_without="Глазурь") == {
+        "средний",
+        "мелкий",
+    }
+    login(client, people["marketer"])
+    assert client.get(f"{URL}/setup").json()["groups"] == ["Глазурь", "Начинки"]
+    assert client.get(f"{URL}/products", {"q": "глазурь"}).json() == [
+        {"id": glaze.pk, "name": "Проба глазурь", "code": "Проба"}
+    ]
+    assert client.get(f"{URL}/products", {"q": "г"}).json() == []
+    for extra, code in (
+        ({"segment": "product"}, "product_required"),
+        ({"segment": "product", "product_id": 999999}, "segment_product"),
+        ({"segment": "white_spot", "group": "Начинки"}, "group_required"),
+        ({"segment": "white_spot", "group": "Начинки", "group_without": "Нет такой"},
+         "group_required"),
+        ({"segment": "white_spot", "group": "Начинки", "group_without": "Начинки"}, "same_group"),
+    ):  # fmt: skip
+        assert post_json(client, f"{URL}/preview", body(line, **extra)).json() == {"error": code}
+    made = post_json(client, URL, body(line, segment="white_spot", group="Начинки",
+                                       group_without="Глазурь")).json()  # fmt: skip
+    assert (made["group"], made["group_without"], made["product"]) == ("Начинки", "Глазурь", "")
+    made = post_json(client, URL, body(line, segment="product", product_id=glaze.pk,
+                                       group="Начинки")).json()  # fmt: skip
+    assert (made["product"], made["group"]) == ("Проба глазурь", "")  # лишнее поле не хранится
+    started = post_json(client, f"{URL}/{made['id']}/launch").json()
+    assert started["size"] == 1
 
 
 def test_draft_needs_a_name_and_a_text(client, people, line):
