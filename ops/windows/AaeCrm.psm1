@@ -169,6 +169,61 @@ function Invoke-Native {
     if ($code -ne 0) { throw "$Program $($Arguments -join ' ') завершился с кодом $code" }
 }
 
+function Get-ConnectorEnv {
+    # Настройки коннектора 1С из data\connector.env (T15): адрес и ключ CRM, адрес OData 1С.
+    # Кавычки вокруг значения снимаются. Имя и пароль 1С берутся из переменных пользователя.
+    param([string]$Path)
+    $values = Read-EnvFile -Path $Path
+    $result = [ordered]@{}
+    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL')) {
+        if ($values.Contains($name) -and $values[$name]) { $result[$name] = $values[$name].Trim('"') }
+    }
+    return $result
+}
+
+function Get-ConnectorArguments {
+    # Аргументы py для коннектора: версия Python, сценарий, файл состояния, режим изменений.
+    param([string]$Root, [switch]$Changes)
+    $list = @('-3.12', "`"$(Join-Path $Root 'connector-1c\agent.py')`"", '--state',
+        "`"$(Join-Path $Root 'data\connector-state.json')`"")
+    if ($Changes) { $list += '--changes' }
+    return ,$list
+}
+
+function Test-LogTooBig {
+    # Журнал коннектора больше предела: его пора перенести в .1 (старый .1 заменяется).
+    param([string]$Path, [long]$Limit = 1MB)
+    return [bool]((Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).Length -gt $Limit))
+}
+
+function Get-ConnectorTasks {
+    # Задания планировщика для коннектора 1С (T15): изменения каждые 15 минут, ночное чтение в 20:00.
+    param([string]$Script)
+    $common = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`""
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    $every = New-ScheduledTaskTrigger -Daily -At '00:00'
+    $every.Repetition = (New-ScheduledTaskTrigger -Once -At '00:00' `
+        -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+    return @(
+        [pscustomobject]@{
+            Name = 'AAE CRM 1С изменения'
+            Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$common -Changes"
+            Trigger = $every
+            Settings = $settings
+            Description = 'Коннектор 1С: изменения товаров, контрагентов и цен каждые 15 минут'
+        },
+        [pscustomobject]@{
+            Name = 'AAE CRM 1С ночью'
+            Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $common
+            Trigger = New-ScheduledTaskTrigger -Daily -At '20:00'
+            Settings = $settings
+            Description = 'Коннектор 1С: документы за окно, полное чтение раз в 7 дней'
+        }
+    )
+}
+
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
-    Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native
+    Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
+    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks

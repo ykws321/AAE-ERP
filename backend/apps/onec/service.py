@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from datetime import date, timedelta
 
 from django.db import connection, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.audit.service import record
@@ -110,6 +111,8 @@ def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict])
             changed, ["payload", "content_hash", "seen_run", "gone", "fetched_at"]
         )
         RawRecord.objects.filter(pk__in=seen).update(seen_run=run)
+        if fresh or changed:
+            SyncRun.objects.filter(run=run).update(changes=F("changes") + len(fresh) + len(changed))
     return counts
 
 
@@ -154,14 +157,21 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windo
                 .exclude(seen_run=run)
                 .update(gone=True)
             )
-        stats = {
-            "gone": gone,
-            "raw": RawRecord.objects.filter(gone=False).count(),
-            **apply(payloads),
-        }
+        stats = {"gone": gone, "raw": RawRecord.objects.filter(gone=False).count()}
+        # Прогон ничего не изменил и таблицы не отстают: сборка не нужна (T15, чтение каждые
+        # 15 минут). Иначе сборка, и все прогоны до неё считаются собранными.
+        behind = SyncRun.objects.filter(changes__gt=F("built_changes")).exists()
+        if gone == 0 and not behind:
+            stats["skipped"] = True
+        else:
+            stats.update(apply(payloads))
+            SyncRun.objects.filter(changes__gt=F("built_changes")).update(
+                built_changes=F("changes")
+            )
         sync.stats = stats
         sync.finished_at = timezone.now()
-        sync.save()
+        # Только эти поля: счётчики изменений меняет запрос выше и ingest.
+        sync.save(update_fields=["stats", "finished_at"])
     record("onec.sync_finished", request=request, obj=sync, data={"connector": token.name, **stats})
     return stats
 

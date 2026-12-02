@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -278,6 +279,151 @@ class MainTest(unittest.TestCase):
         env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
         code, _, err = self.run_main(["--replay", self.folder.name], env=env)
         self.assertEqual((code, "нет страниц" in err), (1, True))
+
+
+class ChangeOneC(FakeOneC):
+    """1С в памяти с $select и $filter «Ref_Key eq guid'…' or …»."""
+
+    def get_json(self, path):
+        self.paths.append(path)
+        name, _, query = path.partition("?")
+        pairs = {key: agent.urllib.parse.unquote(value)
+                 for key, value in (pair.split("=", 1) for pair in query.split("&"))}  # fmt: skip
+        rows = self.tables.get(agent.urllib.parse.unquote(name), [])
+        if "$filter" in pairs:
+            wanted = set(re.findall(r"guid'([^']+)'", pairs["$filter"]))
+            rows = [row for row in rows if row["Ref_Key"] in wanted]
+        if "$select" in pairs:
+            fields = pairs["$select"].split(",")
+            rows = [{field: row[field] for field in fields if field in row} for row in rows]
+        skip, top = int(pairs.get("$skip", 0)), int(pairs.get("$top", len(rows) + 1))
+        return {"value": rows[skip : skip + top]}, self.seconds
+
+
+def guid(n):
+    return f"00000000-0000-0000-0000-{n:012d}"
+
+
+def items(count, version="v1"):
+    return [{"Ref_Key": guid(n), "DataVersion": version, "Description": f"Товар {n}"}
+            for n in range(count)]  # fmt: skip
+
+
+class ChangesTest(unittest.TestCase):
+    PRICES = "InformationRegister_ЦеныНоменклатуры_RecordType/SliceLast()"
+
+    def read(self, onec, versions):
+        pages = []
+        found = agent.read_changes(onec, lambda entity, records, since: pages.append(
+            (entity, [record["key"] for record in records], since)), versions,
+            sleep=lambda s: None, log=lambda t: None)  # fmt: skip
+        return found, pages
+
+    def test_keys_filter_takes_only_guids(self):
+        self.assertEqual(agent.keys_filter([guid(1), guid(2)]),
+                         f"Ref_Key eq guid'{guid(1)}' or Ref_Key eq guid'{guid(2)}'")  # fmt: skip
+        for bad in ("x' or 1 eq 1 or Ref_Key eq guid'", "A" + guid(1)[1:], ""):
+            with self.assertRaises(agent.Stop):
+                agent.keys_filter([guid(1), bad])
+
+    def test_only_changed_and_new_records_are_fetched(self):
+        products = items(45)
+        products[3]["DataVersion"] = "v2"  # изменён в 1С
+        products[30]["DataVersion"] = "v2"
+        onec = ChangeOneC({"Catalog_Номенклатура": products,
+                           self.PRICES: [{"Организация_Key": "o", "Номенклатура_Key":
+                                                        guid(3), "ТипЦен_Key": "t"}]})  # fmt: skip
+        known = {row["Ref_Key"]: "v1" for row in items(44)}  # 45-й товар — новый
+        found, pages = self.read(onec, {"Catalog_Номенклатура": known,
+                                        "Catalog_Контрагенты": {}})  # fmt: skip
+        goods_pages = [keys for entity, keys, _ in pages if entity == "Catalog_Номенклатура"]
+        self.assertEqual(goods_pages, [[guid(3), guid(30), guid(44)]])
+        self.assertEqual(found["Catalog_Номенклатура"][guid(3)], "v2")
+        self.assertEqual(len(found["Catalog_Номенклатура"]), 45)
+        self.assertEqual(found["Catalog_Контрагенты"], {})
+        # Срез цен — целиком, без окна; ничего не помечено как прочитанное целиком.
+        self.assertEqual([page for page in pages if page[0] == agent.CHANGE_PRICES],
+                         [(agent.CHANGE_PRICES, [f"o|{guid(3)}|t"], "")])  # fmt: skip
+        fetch = [path for path in onec.paths if "%24filter" in path or "$filter" in path]
+        self.assertEqual(len(fetch), 1)
+        self.assertTrue(all(path.isascii() for path in onec.paths))
+
+    def test_unknown_versions_or_many_changes_read_the_whole_table(self):
+        products = items(agent.CHANGE_LIMIT + 1, "v2")
+        onec = ChangeOneC({"Catalog_Номенклатура": products})
+        known = {row["Ref_Key"]: "v1" for row in products}
+        _, pages = self.read(onec, {"Catalog_Номенклатура": known})
+        whole = [keys for entity, keys, _ in pages if entity == "Catalog_Номенклатура"]
+        self.assertEqual(sum(len(keys) for keys in whole), agent.CHANGE_LIMIT + 1)
+        self.assertFalse(any("guid" in agent.urllib.parse.unquote(path) for path in onec.paths))
+        # Ровно CHANGE_LIMIT изменений — ещё по ключам.
+        known[guid(0)] = "v2"
+        onec.paths.clear()
+        _, pages = self.read(onec, {"Catalog_Номенклатура": known})
+        whole = [keys for entity, keys, _ in pages if entity == "Catalog_Номенклатура"]
+        self.assertEqual(sum(len(keys) for keys in whole), agent.CHANGE_LIMIT)
+        batches = [path for path in onec.paths if "guid" in agent.urllib.parse.unquote(path)]
+        self.assertEqual(len(batches), agent.CHANGE_LIMIT // agent.BATCH)
+
+    def test_slow_batch_stops_the_read(self):
+        onec = ChangeOneC({"Catalog_Номенклатура": items(3, "v2")}, seconds=0.1)
+        known = {guid(n): "v1" for n in range(3)}
+        original = onec.get_json
+
+        def slow(path):
+            data, seconds = original(path)
+            return data, (9.0 if "guid" in agent.urllib.parse.unquote(path) else seconds)
+
+        onec.get_json = slow
+        with self.assertRaises(agent.Stop):
+            self.read(onec, {"Catalog_Номенклатура": known})
+
+
+class ChangesMainTest(unittest.TestCase):
+    setUp = MainTest.setUp
+    run_main = MainTest.run_main
+
+    def test_changes_need_the_first_full_read(self):
+        code, _, err = self.run_main(["--changes"], env={**self.env, "CRM_URL": "http://crm.test",
+                                                         "CRM_TOKEN": "k"})  # fmt: skip
+        self.assertEqual((code, "Сначала полное чтение" in err), (1, True))
+        self.assertEqual(self.onec.paths, [])
+        code, _, err = self.run_main(["--changes", "--dump", self.dump])
+        self.assertEqual((code, "--dump" in err), (1, True))
+
+    def test_full_read_keeps_versions_and_changes_send_no_complete(self):
+        self.onec = ChangeOneC({"Catalog_Номенклатура": items(3)})
+        self.assertEqual(self.run_main(["--dump", self.dump])[0], 0)
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertEqual(
+            state["versions"]["Catalog_Номенклатура"], {guid(n): "v1" for n in range(3)}
+        )
+        self.onec.tables["Catalog_Номенклатура"][1]["DataVersion"] = "v2"
+        calls = []
+
+        class FakeCrm:
+            def __init__(self, url, token):
+                pass
+
+            def post(self, path, body):
+                calls.append((path, body))
+                return {}
+
+        env = {**self.env, "CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        with mock.patch.object(agent, "Crm", FakeCrm):
+            # Днём через 7 дней: обычный запуск ждал бы вечера для документов.
+            code, out, _ = self.run_main(["--changes"], env=env, now="2026-12-09 11:00")
+        self.assertEqual(code, 0)
+        self.assertNotIn("полное чтение пройдёт", out)  # документы этот режим не читает
+        sent = [(body["entity"], [record["key"] for record in body["records"]])
+                for path, body in calls if path == "ingest"]  # fmt: skip
+        self.assertEqual(sent, [("Catalog_Номенклатура", [guid(1)])])
+        self.assertEqual(calls[-1], ("finish", {"run": calls[0][1]["run"], "complete": [],
+                                                "windows": {}}))  # fmt: skip
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertEqual(state["versions"]["Catalog_Номенклатура"][guid(1)], "v2")
+        self.assertEqual(state["last_changes"], calls[0][1]["run"])
+        self.assertNotIn("crm-key", out)
 
 
 if __name__ == "__main__":
