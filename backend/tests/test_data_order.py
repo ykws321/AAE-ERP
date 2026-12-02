@@ -298,6 +298,7 @@ def test_head_answers_same_and_different(client, head):
         "prices.edit",
         "prices.history",
         "prices.send",
+        "reports.export",
         "samples.all",
         "samples.request",
         "samples.result",

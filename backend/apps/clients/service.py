@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, Exists, OuterRef, Q, When
 from django.utils import timezone
 
 from apps.audit.service import record
@@ -14,7 +14,15 @@ from config.errors import ApiProblem
 from config.text import ascii_digits, number_text
 
 from . import dedup, importer
-from .models import Client, ClientAlias, Contact, ImportBatch, ImportRow, MergeRecord
+from .models import (
+    Client,
+    ClientAlias,
+    ClientPair,
+    Contact,
+    ImportBatch,
+    ImportRow,
+    MergeRecord,
+)
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 SAMPLE_ROWS = 50
@@ -699,3 +707,29 @@ def consenting(client_ids) -> set[int]:
 def in_city(city: str) -> set[int]:
     """Клиенты города: сегмент «Регион». Регистр не важен."""
     return set(Client.objects.filter(city__iexact=city.strip()).values_list("pk", flat=True))
+
+
+# Поля карточки для панели «Качество данных» (S50, D-093). Полная карточка — телефон, город и
+# деятельность: без них клиента нельзя найти по номеру и взять в сегмент кампании.
+CARD_FIELDS = ("phone", "city", "activity", "bin", "contact_person", "address", "email",
+               "onec_ref")  # fmt: skip
+FULL_CARD = ("phone", "city", "activity")
+
+
+def card_quality() -> dict:
+    """Заполнение карточек: всего клиентов, заполнено по полям, полные карточки, открытые
+    вопросы «похожие клиенты»."""
+    rows = Client.objects.all()
+    with_phone = Q(Exists(Contact.objects.filter(client=OuterRef("pk"))))
+    have = {"phone": with_phone}
+    for field in CARD_FIELDS[1:]:
+        have[field] = ~Q(**{field: ""})
+    full = Q()
+    for field in FULL_CARD:
+        full &= have[field]
+    return {
+        "total": rows.count(),
+        "fields": {field: rows.filter(have[field]).count() for field in CARD_FIELDS},
+        "full": rows.filter(full).count(),
+        "pairs_open": ClientPair.objects.filter(status=ClientPair.Status.OPEN).count(),
+    }

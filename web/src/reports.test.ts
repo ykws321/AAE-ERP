@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatMetric, periodOf } from "./reports";
+import { cellText, fileLabels, formatMetric, itemLabel, periodOf } from "./reports";
+import type { ReportPanel } from "./types";
 
 const NBSP = " ";
 
@@ -23,8 +24,80 @@ describe("число метрики", () => {
     expect(formatMetric("minutes", "12.5")).toBe("12,5 мин");
   });
 
+  it("пишет часы, дату и состояние обмена", () => {
+    expect(formatMetric("hours", "1.5")).toBe("1,5 ч");
+    expect(formatMetric("date", "2026-05-14")).toBe("14.05.2026");
+    expect(formatMetric("state", "late")).toBe("Давно");
+    expect(formatMetric("state", "unknown")).toBe("unknown");
+  });
+
   it("пустое значение даёт прочерк", () => {
     expect(formatMetric("money", null)).toBe("—");
     expect(formatMetric("percent", undefined)).toBe("—");
+  });
+});
+
+describe("подписи панели", () => {
+  it("называют коды в ячейках и полосах", () => {
+    expect(cellText("group", "text", "")).toBe("Без группы");
+    expect(cellText("group", "text", "Мак")).toBe("Мак");
+    expect(cellText("field", "text", "bin")).toBe("БИН или ИИН");
+    expect(cellText("owner", "text", "")).toBe("Без менеджера");
+    expect(cellText("shipped_sum", "money", "10.00")).toBe(`10${NBSP}₸`);
+    expect(itemLabel("groups", "_other")).toBe("Другие группы");
+    expect(itemLabel("debt_ages", "0_30")).toBe("0–30 дней");
+  });
+
+  it("файл получает подписи экрана, только если текст отличается от значения", () => {
+    const data: ReportPanel = {
+      panel: "products",
+      start: "2026-11-01",
+      end: "2026-11-30",
+      docs: "with",
+      tiles: [{ key: "lost_sum", kind: "money", value: "10.00" }],
+      bars: [
+        {
+          key: "groups",
+          kind: "money",
+          items: [
+            { key: "Мак", value: "5" },
+            { key: "_other", value: "5" },
+          ],
+        },
+      ],
+      tables: [
+        {
+          key: "groups",
+          columns: [
+            { key: "group", kind: "text" },
+            { key: "share", kind: "percent" },
+          ],
+          rows: [{ group: "" }, { group: "Мак" }],
+        },
+      ],
+    };
+    expect(fileLabels(data, "Товары", true, "with")).toEqual({
+      title: "Товары",
+      period: "Период",
+      docs: "Режим документов: С документами",
+      lost_sum: "Упущенный спрос",
+      "bar:groups": "Продажи по группам товара",
+      "item:groups:_other": "Другие группы",
+      "table:groups": "По группам товара",
+      group: "Группа",
+      share: "Доля",
+      "value:group:": "Без группы",
+    });
+    expect(
+      fileLabels(
+        { ...data, tiles: [{ key: "exchange", kind: "state", value: "ok" }] },
+        "Качество данных",
+        false,
+        "",
+      ),
+    ).toMatchObject({
+      period: "На дату",
+      "value:exchange:ok": "В порядке",
+    });
   });
 });

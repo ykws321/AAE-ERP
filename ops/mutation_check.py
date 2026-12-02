@@ -542,6 +542,25 @@ MUTATIONS = [
         "    if message.kind == Message.Kind.CALL:",
     ),
     ("apps/channels/mail.py", "address == own_address.lower() or _robot(message)", "False"),
+    # Отчёты (S50): права панелей и выгрузки, скидка ниже прайса, текст «=» в Excel, журнал.
+    (
+        "apps/reports/service.py",
+        '"quality": {Role.PLATFORM_OWNER},',
+        '"quality": {Role.SALES_HEAD},',
+    ),
+    (
+        "apps/accounts/roles.py",
+        '"reports.export": {Role.SALES_HEAD,',
+        '"reports.export": {Role.MANAGER, Role.SALES_HEAD,',
+    ),
+    ("apps/reports/metrics.py", 'if row["price"] < row["list_price"]:', "if True:"),
+    ("apps/reports/export.py", '    cell.data_type = "s"\n', ""),
+    (
+        "apps/reports/service.py",
+        '    record("reports.exported",',
+        '    (lambda *args, **kwargs: None)("reports.exported",',
+    ),
+    ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
 ]
 
 

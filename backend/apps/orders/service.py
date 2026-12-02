@@ -1354,6 +1354,70 @@ def first_shipments(*, docs: str = "") -> dict[int, object]:
     return {row["client_id"]: timezone.localtime(row["first"]).date() for row in rows}
 
 
+def _line_row(line: Line) -> dict:
+    order = line.order
+    return {
+        "order_id": order.pk,
+        "owner_id": order.owner_id,
+        "owner": _person(order.owner),
+        "client_id": order.client_id,
+        "product_id": line.product_id,
+        "product": line.name,
+        "group": line.product.group_name,
+        "quantity": line.quantity,
+        "list_price": line.list_price,
+        "price": line.price,
+        "amount": line.amount,
+    }
+
+
+def _report_lines(docs: str):
+    rows = Line.objects.select_related("order", "order__owner", "product")
+    return rows.filter(order__docs=docs) if docs else rows
+
+
+def shipped_lines(start, end, *, docs: str = "") -> list[dict]:
+    """Строки отгрузок за период (S50): товар, группа, цена прайса, цена заказа, сумма.
+
+    Заказ со строкой «Товара нет» склад не отгружает (missing_lines): такая строка — только
+    упущенный спрос."""
+    rows = (
+        _report_lines(docs)
+        .exclude(order__stage=Stage.CANCELLED)
+        .filter(order__shipped_at__date__gte=start, order__shipped_at__date__lte=end)
+    )
+    return [_line_row(line) for line in rows.order_by("order__shipped_at", "order_id", "position")]
+
+
+def missing_between(start, end, *, docs: str = "") -> list[dict]:
+    """Упущенный спрос за период: строки, которые склад отметил «Товара нет».
+
+    Отменённый заказ остаётся: клиент мог отказаться от заказа именно из-за нехватки."""
+    rows = _report_lines(docs).filter(
+        missing=True, missing_at__date__gte=start, missing_at__date__lte=end
+    )
+    return [_line_row(line) for line in rows.order_by("missing_at", "id")]
+
+
+def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
+    """Последняя отгрузка каждого товара, проданного с start по end: название, группа, день."""
+    rows = (
+        _report_lines(docs).exclude(order__stage=Stage.CANCELLED)
+        .filter(order__shipped_at__date__gte=start,
+                order__shipped_at__date__lte=end)
+        .values("product_id", "product__name", "product__group_name")
+        .annotate(last=Max("order__shipped_at")).order_by()
+    )  # fmt: skip
+    return {
+        row["product_id"]: {
+            "product": row["product__name"],
+            "group": row["product__group_name"],
+            "last": timezone.localtime(row["last"]).date(),
+        }
+        for row in rows
+    }
+
+
 def clients_ordered(start, end) -> set[int]:
     """Клиенты с заказом, созданным за период (кроме отменённых): «диалоги с заказом»."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(

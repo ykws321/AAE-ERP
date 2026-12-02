@@ -917,7 +917,9 @@ export interface AuditRow {
 export interface ReportSetup {
   panels: string[];
   docs_panels: string[];
+  undated_panels: string[];
   today: string;
+  export: boolean;
 }
 
 export interface ReportBar {

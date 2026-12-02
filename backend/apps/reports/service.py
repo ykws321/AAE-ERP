@@ -7,12 +7,19 @@ from decimal import Decimal
 from django.utils import timezone
 
 from apps.accounts.models import Role
+from apps.accounts.permissions import has_action
+from apps.audit.service import record
+from apps.catalog import service as catalog
 from apps.channels import service as channels
+from apps.clients import service as clients
 from apps.deals import funnels
 from apps.deals import service as deals
+from apps.onec import service as onec
 from apps.orders import service as orders
+from apps.printing import service as printing
 from config.errors import ApiProblem
 
+from . import export as report_file
 from . import metrics as m
 
 # Панель → роли (вкладка «Отчёты и прогнозы»). Владелец платформы видит все панели.
@@ -24,9 +31,25 @@ PANELS = {
     "clients": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "chat": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "marketing": {Role.MARKETER, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # S50: «Компания» — директор; «Товары» — РОП (он ведёт и закуп); «Качество данных» —
+    # администратор системы, то есть владелец платформы.
+    "company": {Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "products": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "quality": {Role.PLATFORM_OWNER},
 }
 # Фильтр «режим документов» есть у панелей с заказами.
-DOCS_PANELS = ("sales", "debts", "clients")
+DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
+# Панели на сегодня: период на них не влияет.
+UNDATED_PANELS = ("debts", "quality")
+TOP_CLIENTS = 10
+TOP_PRODUCTS = 10
+TOP_LOST = 20
+TOP_STILL = 30
+GROUP_BARS = 12
+OTHER = "_other"
+# Товар без движения: продажи за год до конца периода, но без отгрузок за 90 дней.
+STILL_DAYS = 90
+YEAR_DAYS = 365
 DOCS = ("", "with", "without")
 MAX_DAYS = 731
 ACTIVE_DAYS = 30
@@ -38,7 +61,9 @@ def panels_of(user) -> list[str]:
 
 def setup(user) -> dict:
     today = timezone.localdate()
-    return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS), "today": today}
+    return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS),
+            "undated_panels": list(UNDATED_PANELS), "today": today,
+            "export": has_action(user, "reports.export")}  # fmt: skip
 
 
 def headline(user) -> list[dict]:
@@ -327,6 +352,181 @@ def _mine(user, start, end) -> dict:
     }
 
 
+def _month_forecast(today, docs) -> Decimal | None:
+    shipped = orders.shipped_between(today.replace(day=1), today, docs=docs)
+    return m.month_forecast(m.shipped_sum(shipped), today)
+
+
+def _company(start, end, docs) -> dict:
+    """Компания (директор): выручка, прогноз месяца, главные клиенты и товары, долги."""
+    today = timezone.localdate()
+    shipped = orders.shipped_between(start, end, docs=docs)
+    window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
+    lines = orders.shipped_lines(start, end, docs=docs)
+    debts = orders.open_debts(docs=docs)
+    grades = m.abc(shipped)
+    groups = m.by_group(lines)
+    return {
+        "tiles": [
+            _tile("shipped_sum", m.shipped_sum(shipped)),
+            _tile("shipped_orders", len(shipped)),
+            _tile("avg_check", m.avg_check(shipped)),
+            _tile(
+                "new_clients", m.new_clients(shipped, orders.first_shipments(docs=docs), start, end)
+            ),
+            _tile("active_base", m.active_base(window)),
+            _tile("forecast", _month_forecast(today, docs)),
+            _tile("debt", m.shipped_sum(debts)),
+            _tile("overdue", m.overdue(debts, today)),
+            _tile("top10_share", m.top10_share(grades)),
+        ],  # fmt: skip
+        "tables": [
+            {
+                "key": "top",
+                "columns": _columns("client", "grade", "shipped_sum", "share"),
+                "rows": [
+                    {
+                        "client": row["client"],
+                        "grade": row["grade"],
+                        "shipped_sum": row["sum"],
+                        "share": row["share"],
+                    }
+                    for row in grades[:TOP_CLIENTS]
+                ],
+            },
+            {
+                "key": "products",
+                "columns": _columns("product", "group", "shipped_sum", "share", "buyers"),
+                "rows": m.top_products(lines, TOP_PRODUCTS),
+            },
+        ],  # fmt: skip
+        "bars": [_group_bars(groups)],
+    }
+
+
+def _group_bars(groups) -> dict:
+    items = [{"key": row["group"], "value": row["shipped_sum"]} for row in groups]
+    return {"key": "groups", "kind": "money", "items": m.fold(items, GROUP_BARS, OTHER)}
+
+
+def _products(start, end, docs) -> dict:
+    """Товары (РОП и закуп): продажи по группам, скидки, упущенный спрос, товары без движения."""
+    lines = orders.shipped_lines(start, end, docs=docs)
+    missing = orders.missing_between(start, end, docs=docs)
+    last = orders.last_shipments(end - timedelta(days=YEAR_DAYS - 1), end, docs=docs)
+    groups = m.by_group(lines)
+    given = m.discount(lines)
+    lost = m.lost(missing)
+    still = m.still(last, end, STILL_DAYS)
+    by_owner = defaultdict(list)
+    names = {}
+    for row in lines:
+        by_owner[row["owner_id"]].append(row)
+        names[row["owner_id"]] = row["owner"]
+    discounts = [{"owner": names[owner], **m.discount(part)} for owner, part in by_owner.items()]
+    discounts = [row for row in discounts if row["discount_lines"]]
+    discounts.sort(key=lambda row: (-row["discount_sum"], row["owner"]))
+    return {
+        "tiles": [
+            _tile("shipped_sum", sum((row["amount"] or Decimal(0) for row in lines), Decimal(0))),
+            _tile("discount_sum", given["discount_sum"]),
+            _tile("discount_share", given["discount_share"]),
+            _tile("lost_sum", lost["lost_sum"]),
+            _tile("lost_lines", lost["lost_lines"]),
+            _tile("lost_clients", lost["lost_clients"]),
+            _tile("still_products", len(still)),
+        ],
+        "tables": [
+            {
+                "key": "groups",
+                "columns": _columns("group", "shipped_sum", "share", "products_sold", "buyers"),
+                "rows": groups,
+            },
+            {
+                "key": "lost",
+                "columns": _columns("product", "group", "lost_clients", "lost_lines", "lost_sum"),
+                "rows": m.lost_by_product(missing, TOP_LOST),
+            },
+            {
+                "key": "discounts",
+                "columns": _columns("owner", "discount_lines", "discount_sum", "discount_share"),
+                "rows": discounts,
+            },
+            {
+                "key": "still",
+                "columns": _columns("product", "group", "last_shipped"),
+                "rows": still[:TOP_STILL],
+            },
+        ],
+        "bars": [_group_bars(groups)],
+    }
+
+
+def _quality() -> dict:
+    """Качество данных (администратор): карточки клиентов, справочник товаров, обмен с 1С."""
+    cards = clients.card_quality()
+    goods = catalog.quality()
+    exchange = onec.exchange_state()
+    hours = m.hours_since(exchange["at"], timezone.now())
+    return {
+        "tiles": [
+            _tile("clients_total", cards["total"]),
+            _tile("cards_full", m.percent(cards["full"], cards["total"])),
+            _tile("pairs_open", cards["pairs_open"]),
+            _tile("products_total", goods["products"]),
+            _tile("extra_codes", goods["extra_codes"]),
+            _tile("no_pack", goods["no_pack"]),
+            _tile("no_group", goods["no_group"]),
+            _tile("no_price", goods["no_price"]),
+            _tile("exchange", exchange["state"]),
+            _tile("exchange_hours", hours),
+        ],
+        "tables": [
+            {
+                "key": "fields",
+                "columns": _columns("field", "filled", "share"),
+                "rows": [
+                    {"field": field, "filled": count, "share": m.percent(count, cards["total"])}
+                    for field, count in cards["fields"].items()
+                ],
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
+MAX_LABELS = 1000
+MAX_LABEL_KEY = 300
+MAX_LABEL = 300
+
+
+def _labels(raw) -> dict[str, str]:
+    """Подписи файла от веб-приложения: ключ JSON → строка, с пределом числа и длины."""
+    if len(raw) > MAX_LABELS:
+        raise ApiProblem(422, "bad_labels")
+    for key, value in raw.items():
+        if not isinstance(value, str) or len(key) > MAX_LABEL_KEY or len(value) > MAX_LABEL:
+            raise ApiProblem(422, "bad_labels")
+    return raw
+
+
+def export(
+    user, name: str, *, start=None, end=None, docs: str = "", labels=None, request=None
+) -> tuple[bytes, str]:
+    """Панель в Excel (S50). Право reports.export проверяет маршрут API.
+
+    Журнал хранит панель, период, режим документов и число строк, не данные."""
+    clean = _labels(labels or {})
+    data = panel(user, name, start=start, end=end, docs=docs)
+    rows = sum(len(table["rows"]) for table in data["tables"])
+    body = report_file.build(data, clean, dated=name not in UNDATED_PANELS)
+    record("reports.exported", actor=user, request=request,
+           data={"panel": name, "start": str(data["start"]), "end": str(data["end"]),
+                 "docs": data["docs"], "rows": rows})  # fmt: skip
+    title = printing.safe_name(clean.get("title", ""), name)
+    return body, f"{title} {data['end']:%d.%m.%Y}.xlsx"
+
+
 def grade_clients(grade: str, days: int) -> set[int]:
     """Клиенты класса ABC по сумме отгрузок за N дней до сегодня: сегмент «Класс A» кампаний."""
     end = timezone.localdate()
@@ -353,6 +553,12 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _clients(start, end, docs)
     elif name == "chat":
         data = _chat(start, end)
+    elif name == "company":
+        data = _company(start, end, docs)
+    elif name == "products":
+        data = _products(start, end, docs)
+    elif name == "quality":
+        data = _quality()
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}
