@@ -52,7 +52,7 @@ def is_stop(text: str) -> bool:
 
 
 def contact(dialog: Dialog) -> str:
-    """Собеседник для записи отказа: телефон, а без телефона — имя в канале."""
+    """Собеседник для записи отказа: телефон, а без телефона — адрес в канале (почта)."""
     return dialog.phone or dialog.chat_id
 
 

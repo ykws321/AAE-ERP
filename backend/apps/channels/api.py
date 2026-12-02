@@ -67,6 +67,15 @@ class ChannelOut(Schema):
     history_progress: int | None
     history_count: int
     history_done_at: datetime | None
+    # Почтовый ящик (S25): адрес и серверы. Пароль система не отдаёт: только «задан».
+    mail_address: str
+    imap_host: str
+    imap_port: int
+    smtp_host: str
+    smtp_port: int
+    mail_login: str
+    mail_password_set: bool
+    mail_error: str
 
 
 class AlertOut(Schema):
@@ -93,9 +102,19 @@ class ChannelsOut(Schema):
 
 class ChannelIn(Schema):
     title: str = Field(max_length=200)
+    # Вид канала: номер WhatsApp или почтовый ящик (S25).
+    kind: str = Field("whatsapp", max_length=20)
     owner_id: int | None = None
     member_ids: list[int] = []
     lead_rule: str | None = None
+    # Почтовый ящик (S25). Пароль система пишет шифром и никому не отдаёт.
+    mail_address: str | None = Field(None, max_length=254)
+    imap_host: str | None = Field(None, max_length=253)
+    imap_port: int | None = None
+    smtp_host: str | None = Field(None, max_length=253)
+    smtp_port: int | None = None
+    mail_login: str | None = Field(None, max_length=254)
+    mail_password: str | None = Field(None, max_length=200)
 
 
 class ChannelPatch(Schema):
@@ -115,12 +134,24 @@ class ChannelPatch(Schema):
     hours_from: str | None = Field(None, max_length=8)
     hours_to: str | None = Field(None, max_length=8)
     send_days: str | None = Field(None, max_length=7)
+    # Почтовый ящик (S25). Пароль система пишет шифром и никому не отдаёт.
+    mail_address: str | None = Field(None, max_length=254)
+    imap_host: str | None = Field(None, max_length=253)
+    imap_port: int | None = None
+    smtp_host: str | None = Field(None, max_length=253)
+    smtp_port: int | None = None
+    mail_login: str | None = Field(None, max_length=254)
+    mail_password: str | None = Field(None, max_length=200)
 
 
 class DialogOut(Schema):
     id: int
     channel_id: int
     channel: str
+    # Вид канала: у ящика почты нет голосовых, реакций и правки (S25).
+    channel_kind: str
+    # Адрес отправителя письма. У диалога WhatsApp пусто: его адрес — телефон.
+    address: str
     title: str
     phone: str
     client_id: int | None
@@ -172,6 +203,8 @@ class MessageOut(Schema):
     direction: str
     origin: str
     kind: str
+    # Тема письма (S25). У сообщения WhatsApp пусто.
+    subject: str
     text: str
     status: str
     author: str
@@ -306,6 +339,14 @@ def _channel(channel: Channel) -> dict:
         "history_progress": channel.history_progress,
         "history_count": channel.history_count,
         "history_done_at": channel.history_done_at,
+        "mail_address": channel.mail_address,
+        "imap_host": channel.imap_host,
+        "imap_port": channel.imap_port,
+        "smtp_host": channel.smtp_host,
+        "smtp_port": channel.smtp_port,
+        "mail_login": channel.mail_login,
+        "mail_password_set": bool(channel.mail_secret),
+        "mail_error": channel.mail_error,
     }
 
 
@@ -314,6 +355,8 @@ def _dialog(dialog) -> dict:
         "id": dialog.pk,
         "channel_id": dialog.channel_id,
         "channel": dialog.channel.title,
+        "channel_kind": dialog.channel.kind,
+        "address": dialog.chat_id if dialog.channel.kind == Channel.Kind.EMAIL else "",
         "title": dialog.title,
         "phone": dialog.phone,
         "client_id": dialog.client_id,
@@ -355,6 +398,7 @@ def _message(message, busy=(), starred=()) -> dict:
         "direction": message.direction,
         "origin": message.origin,
         "kind": message.kind,
+        "subject": message.subject,
         "text": message.text,
         "status": message.status,
         "author": _name(message.author),
