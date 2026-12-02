@@ -82,6 +82,14 @@ CHANGE_ENTITIES = ("Catalog_Номенклатура", "Catalog_Контраге
 CHANGE_PRICES = "InformationRegister_ЦеныНоменклатуры"
 BATCH = 20
 CHANGE_LIMIT = 100
+# Остатки товаров (S03, D-112): регистр бухгалтерии «Типовой», счета товаров и материалов.
+# Субконто 1 — номенклатура, субконто 2 — склад. Склады и остатки читаются целиком каждый
+# прогон, и в режиме изменений тоже: остаток меняется за день. Остатки — 1 запрос (тестовая
+# база: 3 007 строк за 0,6 с). Строка пропала из среза — остаток стал нулём.
+WAREHOUSES = ("Catalog_Склады", "Catalog_Склады", ["Ref_Key"],
+              ["Ref_Key", "DeletionMark", "Code", "Description"], None)  # fmt: skip
+STOCK = "AccountingRegister_Типовой_Остатки"
+STOCK_ACCOUNTS = ("1310", "1320", "1330")
 GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -94,10 +102,74 @@ def in_work_hours(now: datetime) -> bool:
     return span is not None and span[0] <= now.hour * 60 + now.minute < span[1]
 
 
-def odata_path(path: str, query: dict) -> str:
+def odata_path(path: str, query: dict, safe: str = "/()") -> str:
     """Адрес OData только из знаков ASCII: русские имена идут в виде %D0%…, пробел — %20."""
     tail = urllib.parse.urlencode(query, safe="$,", quote_via=urllib.parse.quote)
-    return urllib.parse.quote(path, safe="/()") + "?" + tail
+    return urllib.parse.quote(path, safe=safe) + "?" + tail
+
+
+def stock_path(accounts: list[str]) -> str:
+    """Адрес среза остатков по счетам. Ключ счёта — GUID; кавычка в условии удвоена."""
+    for key in accounts:
+        if not GUID.match(key):
+            raise Stop(f"Ключ счёта 1С не похож на GUID: {key[:40]}")
+    condition = " or ".join(f"Account_Key eq guid''{key}''" for key in accounts)
+    path = f"AccountingRegister_Типовой/Balance(AccountCondition='{condition}')"
+    return odata_path(path, {"$format": "json"}, safe="/()'=")
+
+
+def stock_records(rows: list[dict]) -> list[dict]:
+    """Строки среза → записи «товар|склад|счёт». Строки с тем же ключом (партии) складываются."""
+    out: dict[str, dict] = {}
+    for item in rows:
+        if not str(item.get("ExtDimension1_Type", "")).endswith("Catalog_Номенклатура"):
+            continue
+        store = item.get("ExtDimension2", "")
+        if not str(item.get("ExtDimension2_Type", "")).endswith("Catalog_Склады"):
+            store = ""
+        key = f"{item['ExtDimension1']}|{store}|{item['Account_Key']}"
+        record = out.setdefault(key, {"Account_Key": item["Account_Key"],
+                                      "Номенклатура_Key": item["ExtDimension1"], "Склад_Key": store,
+                                      "Количество": 0, "Сумма": 0})  # fmt: skip
+        record["Количество"] = round(record["Количество"] + (item.get("КоличествоBalance") or 0), 3)
+        record["Сумма"] = round(record["Сумма"] + (item.get("СуммаBalance") or 0), 2)
+    return [{"key": key, "data": data} for key, data in out.items()]
+
+
+def read_stock(get_json, sink, *, sleep=None, log=print) -> list[str]:
+    """Склады и остатки товаров целиком. Отдаёт сущности, прочитанные целиком.
+
+    В плане счетов нет счетов товаров — остатки не читаются, журнал называет причину."""
+    sleep = sleep or time.sleep
+    entity, path, key_fields, fields, _ = WAREHOUSES
+    for records in read_entity(get_json, path, key_fields, fields, sleep=sleep, log=log):
+        sink(entity, records, "")
+    done = [entity]
+    sleep(PAUSE_SECONDS)
+    codes = " or ".join(f"Code eq '{code}'" for code in STOCK_ACCOUNTS)
+    data, _ = get_json(
+        odata_path(
+            "ChartOfAccounts_Типовой",
+            {"$format": "json", "$select": "Ref_Key,Code", "$filter": codes},
+        )
+    )
+    accounts = sorted(row["Ref_Key"] for row in data.get("value", []))
+    if not accounts:
+        log(
+            f"  Остатки: в плане счетов 1С нет счетов {', '.join(STOCK_ACCOUNTS)}."
+            " Остатки не прочитаны."
+        )
+        return done
+    data, seconds = get_json(stock_path(accounts))
+    if seconds > SLOW_SECONDS:
+        raise Stop(
+            f"1С ответила за {seconds:.1f} с. Предел {SLOW_SECONDS:.0f} с. Чтение остановлено."
+        )
+    records = stock_records(data.get("value", []))
+    log(f"  {STOCK}: записи {len(records)}, {seconds:.2f} с")
+    for start in range(0, len(records), PAGE):
+        sink(STOCK, records[start : start + PAGE], "")
+    return [*done, STOCK]
 
 
 def page_path(path: str, fields: list[str], order: list[str], skip: int, where: str = "") -> str:
@@ -133,13 +205,16 @@ def strip(item: dict) -> dict:
 
 
 class Http:
-    """1 соединение с сервером. Умеет Basic и Bearer, держит cookie сеанса 1С."""
+    """1 соединение с сервером. Умеет Basic и Bearer, держит cookie сеанса 1С.
 
-    def __init__(self, base_url: str, headers: dict, timeout: float = 60):
+    side — имя стороны в тексте ошибки: 1С и CRM могут жить на 1 ПК с адресом localhost."""
+
+    def __init__(self, base_url: str, headers: dict, side: str, timeout: float = 60):
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise Stop(f"Плохой адрес: {base_url}")
+            raise Stop(f"Плохой адрес {side}: {base_url}")
         self.parts, self.headers, self.timeout = parts, dict(headers), timeout
+        self.side = side
         self.connection = None
 
     def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict, bytes]:
@@ -164,7 +239,9 @@ class Http:
             except (OSError, http.client.HTTPException) as problem:
                 self.close()
                 if attempt == 2:
-                    raise Stop(f"Нет связи с {self.parts.hostname}: {problem}") from problem
+                    raise Stop(
+                        f"Нет связи с {self.side} ({self.parts.hostname}): {problem}"
+                    ) from problem
                 time.sleep(1)
         raise AssertionError("unreachable")
 
@@ -206,7 +283,7 @@ class OneC:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         # IBSession: start просит 1С держать 1 сеанс на все запросы коннектора.
         self.http = Http(url, {"Authorization": "Basic " + token, "Accept": "application/json",
-                               "IBSession": "start"})  # fmt: skip
+                               "IBSession": "start"}, "1С")  # fmt: skip
 
     def get_json(self, path: str) -> tuple[dict, float]:
         started = time.monotonic()
@@ -254,7 +331,9 @@ def read_entity(get_json, path, key_fields, fields, *, where="", sleep=None, log
 
 class Crm:
     def __init__(self, url: str, token: str):
-        self.http = Http(url, {"Authorization": "Bearer " + token, "Accept": "application/json"})
+        self.http = Http(
+            url, {"Authorization": "Bearer " + token, "Accept": "application/json"}, "CRM"
+        )
 
     def post(self, path: str, body: dict) -> dict:
         status, _, raw = self.http.request("POST", "/api/v1/onec/" + path, body)
@@ -288,6 +367,7 @@ def run_read(onec, sink, *, full=None, today=None, sleep=None, log=print):
         else:
             done.append(entity)
         sleep(PAUSE_SECONDS)
+    done += read_stock(onec.get_json, sink, sleep=sleep, log=log)
     return done, windows
 
 
@@ -434,9 +514,11 @@ def main(argv=None, *, now=None) -> int:
             meter = onec
             try:
                 if args.changes:
-                    # Только изменения: ничего не читается целиком, CRM не ищет пропавшие записи.
-                    done, windows = [], {}
+                    # Изменения: справочники по версиям, срез цен. Целиком — только склады и
+                    # остатки: CRM ищет пропавшие записи только у них.
+                    windows = {}
                     seen_versions = read_changes(onec, sink, state.get("versions") or {})
+                    done = read_stock(onec.get_json, sink)
                 else:
                     done, windows = run_read(onec, sink, full=full, today=moment.date())
             finally:

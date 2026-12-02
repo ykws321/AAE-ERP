@@ -341,3 +341,43 @@ def test_manager_searches_products(client, make_user, key):
     assert names("сахар") == []
     assert client.get(PRODUCTS, {"limit": 0}).json() == {"error": "bad_request"}
     assert len(client.get(PRODUCTS, {"limit": 1, "offset": 1}).json()["items"]) == 1
+
+
+# Склады и остатки товаров (S03, D-112): срез читается целиком, пропавшая строка — остаток 0.
+def test_stock_snapshot_marks_a_sold_out_line_gone(client, key):
+    stock = "AccountingRegister_Типовой_Остатки"
+
+    def snapshot(run, lines):
+        records = [{"key": f"{ref}|wh-1|acc-1330",
+                    "data": {"Номенклатура_Key": ref, "Склад_Key": "wh-1",
+                             "Account_Key": "acc-1330", "Количество": quantity,
+                             "Сумма": quantity * 10}}
+                   for ref, quantity in lines]  # fmt: skip
+        warehouses = [{"key": "wh-1", "data": {"Ref_Key": "wh-1", "Description": "Основной"}}]
+        for entity, items in (("Catalog_Склады", warehouses), (stock, records)):
+            answer = send(client, key, INGEST, {"run": run, "entity": entity, "records": items})
+            assert answer.status_code == 200, answer.content
+        answer = send(client, key, FINISH, {"run": run, "complete": ["Catalog_Склады", stock]})
+        assert answer.status_code == 200, answer.content
+        return answer.json()
+
+    snapshot(RUN, [("good-1", 5), ("good-2", 3)])
+    later = snapshot(RUN.replace("aaaa", "abab"), [("good-1", 4)])
+    assert later["gone"] == 1
+    rows = {row.key: row for row in RawRecord.objects.filter(entity=stock)}
+    assert rows["good-1|wh-1|acc-1330"].payload["Количество"] == 4
+    assert rows["good-2|wh-1|acc-1330"].gone
+
+
+def test_every_entity_of_the_connector_is_accepted():
+    """Коннектор 1С и сервер знают одни сущности: новая сущность коннектора без сервера — 422."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "connector-1c" / "agent.py"
+    spec = importlib.util.spec_from_file_location("connector_agent", path)
+    agent = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(agent)
+    sent = {entity for entity, *_ in agent.ENTITIES} | {agent.WAREHOUSES[0], agent.STOCK}
+    assert sent <= service.ENTITIES
+    assert {entity for entity, *_, day in agent.ENTITIES if day} == set(service.WINDOW_FIELDS)

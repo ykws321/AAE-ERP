@@ -26,7 +26,7 @@ class FakeOneC:
         name, _, query = path.partition("?")
         pairs = dict(pair.split("=", 1) for pair in query.split("&"))
         rows = self.tables.get(agent.urllib.parse.unquote(name), [])
-        skip, top = int(pairs.get("$skip", 0)), int(pairs["$top"])
+        skip, top = int(pairs.get("$skip", 0)), int(pairs.get("$top", len(rows) + 1))
         return {"value": rows[skip : skip + top]}, self.seconds
 
     def close(self):
@@ -56,7 +56,8 @@ class AddressTest(unittest.TestCase):
     def test_every_entity_path_is_ascii(self):
         onec = FakeOneC({})
         agent.run_read(onec, lambda *page: None, sleep=lambda s: None, log=lambda t: None)
-        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES))
+        # Сущности, склады и план счетов; счетов товаров нет — среза остатков нет (S03).
+        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES) + 2)
         self.assertTrue(all(path.isascii() for path in onec.paths))
 
     def test_window_reads_documents_from_a_day(self):
@@ -67,7 +68,9 @@ class AddressTest(unittest.TestCase):
         )  # fmt: skip
         dated = [entity for entity, *_, day in agent.ENTITIES if day]
         self.assertEqual(windows, {entity: "2026-10-01" for entity in dated})  # 62 дня назад
-        self.assertEqual(done, [entity for entity, *_, day in agent.ENTITIES if not day])
+        self.assertEqual(
+            done, [*(entity for entity, *_, day in agent.ENTITIES if not day), "Catalog_Склады"]
+        )
         sales = [path for path in onec.paths if path.startswith("Document_%D0%A0")][0]
         self.assertIn("$filter=Date%20ge%20datetime%272026-10-01T00%3A00%3A00%27", sales)
         catalog = [path for path in onec.paths if path.startswith("Catalog_%D0%9D")][0]
@@ -110,12 +113,13 @@ class ReadTest(unittest.TestCase):
 
     def test_first_request_may_be_slow(self):
         onec = FakeOneC({})
-        answers = iter([9.0] + [0.1] * 10)
+        answers = iter([9.0] + [0.1] * 20)
         real = onec.get_json
         onec.get_json = lambda path: (real(path)[0], next(answers))
         done, windows = agent.run_read(onec, lambda *page: None, sleep=lambda s: None,
                                        log=lambda t: None)  # fmt: skip
-        self.assertEqual((done, windows), ([entity for entity, *_ in agent.ENTITIES], {}))
+        everything = [*(entity for entity, *_ in agent.ENTITIES), "Catalog_Склады"]
+        self.assertEqual((done, windows), (everything, {}))
 
     def test_register_key_joins_its_fields(self):
         item = {"Организация_Key": "o", "Номенклатура_Key": "n", "ТипЦен_Key": "t", "Цена": 1}
@@ -125,6 +129,104 @@ class ReadTest(unittest.TestCase):
         sale = {"Recorder": "r1", "LineNumber": 2, "Сумма": 5}
         self.assertEqual(agent.record_key(sale, prices["AccumulationRegister_РеализацияТМЗ"]),
                          "r1|2")  # fmt: skip
+
+
+class LinkTest(unittest.TestCase):
+    """T28: 1С и CRM на 1 ПК, адрес у обоих localhost. Текст ошибки называет сторону."""
+
+    def closed_port(self):
+        import socket
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def stop_text(self, make):
+        with mock.patch.object(agent.time, "sleep"), self.assertRaises(agent.Stop) as caught:
+            make(f"http://127.0.0.1:{self.closed_port()}")
+        return str(caught.exception)
+
+    def test_onec_down_names_1c(self):
+        text = self.stop_text(lambda url: agent.OneC(url, "u", "p").get_json("x"))
+        self.assertTrue(text.startswith("Нет связи с 1С (127.0.0.1)"), text)
+
+    def test_crm_down_names_crm(self):
+        text = self.stop_text(lambda url: agent.Crm(url, "t").post("x", {}))
+        self.assertTrue(text.startswith("Нет связи с CRM (127.0.0.1)"), text)
+
+
+ACCOUNT = "e2dc403b-aa9b-11e8-b48e-7446a0a7d5c0"
+
+
+def balance(product, store, quantity, amount, *, kind="Catalog_Номенклатура", account=ACCOUNT):
+    return {"Account_Key": account, "ExtDimension1": product,
+            "ExtDimension1_Type": f"StandardODATA.{kind}", "ExtDimension2": store,
+            "ExtDimension2_Type": "StandardODATA.Catalog_Склады",
+            "КоличествоBalance": quantity, "СуммаBalance": amount}  # fmt: skip
+
+
+class StockOneC(FakeOneC):
+    """1С в памяти со срезом остатков регистра «Типовой» (S03)."""
+
+    def __init__(self, rows, accounts=(ACCOUNT,), seconds=0.1):
+        super().__init__({"ChartOfAccounts_Типовой": [{"Ref_Key": key, "Code": "1330"}
+                                                      for key in accounts],
+                          "Catalog_Склады": [{"Ref_Key": "s1", "Description": "Склад"}]},
+                         seconds)  # fmt: skip
+        self.rows = rows
+
+    def get_json(self, path):
+        name = agent.urllib.parse.unquote(path.partition("?")[0])
+        if name.startswith("AccountingRegister_Типовой/Balance("):
+            self.paths.append(path)
+            return {"value": self.rows}, self.seconds
+        return super().get_json(path)
+
+
+class StockTest(unittest.TestCase):
+    """Склады и остатки товаров (S03, D-112)."""
+
+    def read(self, onec):
+        pages, lines = [], []
+        done = agent.read_stock(onec.get_json, lambda *page: pages.append(page),
+                                sleep=lambda s: None, log=lines.append)  # fmt: skip
+        return done, pages, lines
+
+    def test_path_is_ascii_and_the_condition_doubles_quotes(self):
+        path = agent.stock_path([ACCOUNT])
+        self.assertTrue(path.isascii())
+        self.assertIn(f"Balance(AccountCondition='Account_Key%20eq%20guid''{ACCOUNT}''')?", path)
+        with self.assertRaises(agent.Stop):
+            agent.stock_path(["1330' or 1 eq 1"])
+
+    def test_parties_are_summed_and_other_subconto_skipped(self):
+        records = agent.stock_records([
+            balance("p1", "s1", 2.5, 100), balance("p1", "s1", 1, 50.5), balance("p2", "s1", 3, 9),
+            balance("x", "s1", 7, 7, kind="Catalog_Контрагенты"),
+        ])  # fmt: skip
+        self.assertEqual(
+            [(r["key"], r["data"]["Количество"], r["data"]["Сумма"]) for r in records],
+            [(f"p1|s1|{ACCOUNT}", 3.5, 150.5), (f"p2|s1|{ACCOUNT}", 3, 9)],
+        )
+
+    def test_warehouses_and_stock_are_read_whole_in_pages(self):
+        rows = [balance(f"p{n}", "s1", 1, 10) for n in range(1201)]
+        done, pages, lines = self.read(StockOneC(rows))
+        self.assertEqual(done, ["Catalog_Склады", agent.STOCK])
+        stock = [len(records) for entity, records, _ in pages if entity == agent.STOCK]
+        self.assertEqual(stock, [500, 500, 201])
+        self.assertIn(f"  {agent.STOCK}: записи 1201, 0.10 с", lines)
+
+    def test_no_stock_accounts_is_said_and_stock_is_not_complete(self):
+        done, pages, lines = self.read(StockOneC([balance("p1", "s1", 1, 1)], accounts=()))
+        self.assertEqual(done, ["Catalog_Склады"])
+        self.assertFalse(any(entity == agent.STOCK for entity, *_ in pages))
+        self.assertTrue(any("нет счетов 1310, 1320, 1330" in line for line in lines))
+
+    def test_slow_stock_answer_stops_the_read(self):
+        with self.assertRaises(agent.Stop) as caught:
+            self.read(StockOneC([], seconds=6.0))
+        self.assertIn("Чтение остановлено", str(caught.exception))
 
 
 class WorkHoursTest(unittest.TestCase):
@@ -201,7 +303,8 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.run_main(["--dump", self.dump], now="2026-12-02 19:00")[0], 0)
         state = json.loads(Path(self.state).read_text(encoding="utf-8"))
         self.assertEqual(state["full_on"], dict.fromkeys(dated, "2026-12-02"))
-        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        self.assertFalse(any("$filter" in path for path in self.onec.paths
+                             if not path.startswith("ChartOfAccounts_")))  # fmt: skip
         for day in ("2026-12-03 11:00", "2026-12-08 19:00"):  # днём и вечером через 6 дней
             self.onec.paths.clear()
             self.run_main(["--dump", self.dump], now=day)
@@ -210,7 +313,8 @@ class MainTest(unittest.TestCase):
         # Через 7 дней вечером — снова целиком: правка старого документа не теряется.
         self.onec.paths.clear()
         self.run_main(["--dump", self.dump], now="2026-12-09 19:00")
-        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        self.assertFalse(any("$filter" in path for path in self.onec.paths
+                             if not path.startswith("ChartOfAccounts_")))  # fmt: skip
         state = json.loads(Path(self.state).read_text(encoding="utf-8"))
         self.assertEqual(state["full_on"], dict.fromkeys(dated, "2026-12-09"))
 
@@ -218,7 +322,8 @@ class MainTest(unittest.TestCase):
         old = {"full_read_done": True, "full": ["Document_РеализацияТоваровУслуг"]}
         Path(self.state).write_text(json.dumps(old), encoding="utf-8")
         self.run_main(["--dump", self.dump], now="2026-12-02 19:00")
-        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        self.assertFalse(any("$filter" in path for path in self.onec.paths
+                             if not path.startswith("ChartOfAccounts_")))  # fmt: skip
         state = json.loads(Path(self.state).read_text(encoding="utf-8"))
         self.assertNotIn("full", state)
 
@@ -396,7 +501,7 @@ class ChangesMainTest(unittest.TestCase):
         code, _, err = self.run_main(["--changes", "--dump", self.dump])
         self.assertEqual((code, "--dump" in err), (1, True))
 
-    def test_full_read_keeps_versions_and_changes_send_no_complete(self):
+    def test_full_read_keeps_versions_and_changes_complete_only_stock(self):
         self.onec = ChangeOneC({"Catalog_Номенклатура": items(3)})
         self.assertEqual(self.run_main(["--dump", self.dump])[0], 0)
         state = json.loads(Path(self.state).read_text(encoding="utf-8"))
@@ -426,8 +531,9 @@ class ChangesMainTest(unittest.TestCase):
         self.assertEqual(sent, [("Catalog_Номенклатура", [guid(1)])])
         finish = calls[-1][1]
         self.assertEqual(calls[-1][0], "finish")
+        # Целиком в режиме изменений — только склады (и остатки, если есть счета товаров).
         self.assertEqual((finish["run"], finish["complete"], finish["windows"]),
-                         (calls[0][1]["run"], [], {}))  # fmt: skip
+                         (calls[0][1]["run"], ["Catalog_Склады"], {}))  # fmt: skip
         # Нагрузка на 1С за прогон (S63): каждый запрос посчитан, время — из ответов 1С.
         self.assertEqual(finish["read"], {
             "mode": "changes", "requests": len(self.onec.paths) - before,
