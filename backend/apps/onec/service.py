@@ -16,6 +16,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.audit.service import record
+from apps.catalog import service as catalog
 from config.errors import ApiProblem
 
 from .models import ConnectorToken, RawRecord, SyncRun
@@ -316,7 +317,16 @@ def overview(now=None) -> dict:
             }
             for token in ConnectorToken.objects.order_by("-is_active", "name")
         ],
+        # Склады 1С и их режим документов (S35, D-113).
+        "warehouses": catalog.warehouses(),
     }
+
+
+def set_warehouse_docs(*, warehouse_id: int, docs: str, request) -> None:
+    """Режим документов склада 1С. Журнал пишет склад и новый режим."""
+    row = catalog.set_warehouse_docs(warehouse_id, docs)
+    record("onec.warehouse_docs", request=request, obj=row,
+           data={"name": row.name, "docs": row.docs})  # fmt: skip
 
 
 def issue_for_console(*, name: str, request) -> str:

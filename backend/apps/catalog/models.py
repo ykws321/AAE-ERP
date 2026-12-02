@@ -140,6 +140,29 @@ class PriceLink(models.Model):
         return self.name_key
 
 
+class Warehouse(models.Model):
+    """Склад 1С (S35, D-113). Режим документов задаёт владелец платформы: заказ берёт остаток
+    только складов своего режима (решение 7 проекта: 1 заказ не смешивает режимы)."""
+
+    class Docs(models.TextChoices):
+        UNSET = "", "не задан"
+        WITH = "with", "с документами"
+        WITHOUT = "without", "без документов"
+
+    onec_ref = models.CharField(max_length=36, unique=True)
+    name = models.CharField("склад", max_length=255, blank=True)
+    docs = models.CharField("режим документов", max_length=10, choices=Docs.choices, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        verbose_name = "склад"
+        verbose_name_plural = "склады"
+
+    def __str__(self):
+        return self.name
+
+
 class StockLine(models.Model):
     """Остаток товара на складе 1С (S35): срез счетов 1310–1330 из сырого слоя (S03, D-112)."""
 

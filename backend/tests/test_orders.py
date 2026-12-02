@@ -714,10 +714,14 @@ def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, pe
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from apps.catalog.models import StockLine
+    from apps.catalog.models import StockLine, Warehouse
     from apps.onec.models import ConnectorToken, SyncRun
 
     # Срез 1С: 60 кг глазури на 2 складах; копия товара (2-й код 1С) лежит на 3-м складе.
+    # 4-й склад — «без документов»: заказ «с документами» его остаток не берёт.
+    for ref, docs in (("w1", "with"), ("w2", "with"), ("w3", "with"), ("w4", "without")):
+        Warehouse.objects.create(onec_ref=ref, name=ref, docs=docs)
+    StockLine.objects.create(product=shop["glaze"], warehouse_ref="w4", quantity=Decimal("100"))
     copy = item("Проба глазурь копия", "P-1-2", duplicate_of=shop["glaze"])
     StockLine.objects.create(product=shop["glaze"], warehouse_ref="w1", warehouse="Основной",
                              quantity=Decimal("40"))  # fmt: skip
@@ -761,6 +765,21 @@ def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, pe
                                                      "packs": "1"}]}).json()  # fmt: skip
     assert order["lines_items"][0]["free"] == "60.000" and codes(order) == []
 
+    # Заказ «без документов» видит только склад своего режима; резерв «с документами» ему не мешает.
+    other = new_order(client, cafe)
+    order = change(client, other["id"], {"docs": "without", "lines": [
+        {"product_id": shop["glaze"].pk, "packs": "1"}]}).json()  # fmt: skip
+    assert order["docs"] == "without"
+    assert (order["lines_items"][0]["stock"], order["lines_items"][0]["free"]) == (
+        "100.000",
+        "100.000",
+    )
+
+    # Складам не задан режим документов — остаток не считается, проверка говорит об этом.
+    Warehouse.objects.update(docs="")
+    order = change(client, other["id"], {"note": "проба"}).json()
+    assert codes(order) == ["stock_no_modes"] and order["lines_items"][0]["stock"] is None
+
     # Без среза остатков — только факт «склад подтвердит», как раньше.
     StockLine.objects.all().delete()
     third = new_order(client, cafe)
@@ -772,7 +791,7 @@ def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, pe
 
 def test_stock_lines_are_built_from_the_raw_snapshot(db, shop):
     from apps.catalog import service as catalog
-    from apps.catalog.models import StockLine
+    from apps.catalog.models import StockLine, Warehouse
 
     data = {
         "Catalog_Склады": [{"Ref_Key": "w1", "Description": "Основной"}],
@@ -784,8 +803,15 @@ def test_stock_lines_are_built_from_the_raw_snapshot(db, shop):
         ],
     }
     assert catalog._rebuild_stock(lambda entity: data.get(entity, [])) == 1
+    store = Warehouse.objects.get()
+    assert (store.onec_ref, store.name, store.docs) == ("w1", "Основной", "")
+    assert catalog.stock_state() == "no_modes"
+    store.docs = "with"
+    store.save()
+    catalog._rebuild_stock(lambda entity: data.get(entity, []))  # режим человека не сбрасывается
+    assert Warehouse.objects.get().docs == "with" and catalog.stock_state() == "ready"
     row = StockLine.objects.get()
     assert (row.product_id, row.warehouse, row.quantity) == (shop["glaze"].pk, "Основной",
                                                              Decimal("32.500"))  # fmt: skip
-    assert catalog.stock_of([shop["glaze"].pk, shop["salt"].pk]) == {
+    assert catalog.stock_of([shop["glaze"].pk, shop["salt"].pk], "with") == {
         shop["glaze"].pk: Decimal("32.500"), shop["salt"].pk: Decimal(0)}  # fmt: skip

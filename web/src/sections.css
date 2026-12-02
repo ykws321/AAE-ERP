@@ -596,7 +596,8 @@ p.ok-line {
 }
 .search input,
 .toolbar select,
-.columns select {
+.columns select,
+.keys select {
   width: 100%;
   min-height: 44px;
   padding: 0 14px;
@@ -609,7 +610,8 @@ p.ok-line {
 .search input {
   padding-left: 42px;
 }
-.toolbar select {
+.toolbar select,
+.keys select {
   width: auto;
   max-width: 100%;
 }

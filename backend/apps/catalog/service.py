@@ -15,7 +15,16 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from .models import Price, PriceLink, PriceRow, PriceSheet, PriceType, Product, StockLine
+from .models import (
+    Price,
+    PriceLink,
+    PriceRow,
+    PriceSheet,
+    PriceType,
+    Product,
+    StockLine,
+    Warehouse,
+)
 
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
@@ -337,10 +346,23 @@ def price_products() -> list[dict]:
 
 
 def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
-    """Остатки по товару и складу из среза 1С (S35). Счета 1310–1330 складываются.
+    """Склады и остатки по товару и складу из среза 1С (S35). Счета 1310–1330 складываются.
 
-    Товар 1С без записи в системе пропускается. Таблица строится заново: срез 1С полный."""
-    names = {item["Ref_Key"]: item.get("Description", "") for item in payloads(WAREHOUSES)}
+    Склад 1С без записи — новая запись без режима документов. Режим, заданный человеком,
+    сборка не меняет. Товар 1С без записи в системе пропускается. Остатки строятся заново."""
+    known = {row.onec_ref: row for row in Warehouse.objects.all()}
+    seen = set()
+    for item in payloads(WAREHOUSES):
+        ref, name = item["Ref_Key"], (item.get("Description") or "")[:255]
+        active = not item.get("DeletionMark", False)
+        seen.add(ref)
+        row = known.get(ref)
+        if row is None:
+            known[ref] = Warehouse.objects.create(onec_ref=ref, name=name, is_active=active)
+        elif (row.name, row.is_active) != (name, active):
+            row.name, row.is_active = name, active
+            row.save(update_fields=["name", "is_active"])
+    Warehouse.objects.exclude(onec_ref__in=seen).update(is_active=False)
     products = dict(Product.objects.values_list("onec_ref", "id"))
     total: dict[tuple[int, str], Decimal] = {}
     for item in payloads(STOCK):
@@ -349,6 +371,7 @@ def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
             continue
         key = (product_id, item.get("Склад_Key", "") or "")
         total[key] = total.get(key, Decimal(0)) + Decimal(str(item.get("Количество") or 0))
+    names = {ref: row.name for ref, row in known.items()}
     StockLine.objects.all().delete()
     StockLine.objects.bulk_create(
         [
@@ -356,7 +379,7 @@ def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
                 product_id=product_id,
                 warehouse_ref=store,
                 quantity=quantity,
-                warehouse=names.get(store, "")[:255],
+                warehouse=names.get(store, ""),
             )  # fmt: skip
             for (product_id, store), quantity in total.items()
             if quantity
@@ -366,21 +389,57 @@ def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
     return StockLine.objects.count()
 
 
-def stock_of(ids) -> dict[int, Decimal]:
-    """Остаток 1С главных товаров по всем складам: главная запись и её копии (S35).
-
-    Товара нет в срезе — 0. Среза остатков нет совсем — пустой словарь."""
-    ids = list(ids)
+def stock_state() -> str:
+    """Готовность остатков (S35): «none» — среза нет; «no_modes» — складам не задан режим
+    документов; «ready» — остаток считается."""
     if not StockLine.objects.exists():
-        return {}
+        return "none"
+    if not Warehouse.objects.exclude(docs="").exists():
+        return "no_modes"
+    return "ready"
+
+
+def stock_of(ids, docs: str) -> dict[int, Decimal]:
+    """Остаток 1С главных товаров на складах режима docs: главная запись и её копии (S35).
+
+    1 заказ не смешивает режимы документов (решение 7 проекта). Товара нет в срезе — 0."""
+    ids = list(ids)
     out = dict.fromkeys(ids, Decimal(0))
-    rows = StockLine.objects.filter(Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids))
+    stores = Warehouse.objects.filter(docs=docs).values_list("onec_ref", flat=True)
+    rows = StockLine.objects.filter(
+        Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), warehouse_ref__in=stores
+    )
     for product_id, main_id, quantity in rows.values_list(
         "product_id", "product__duplicate_of_id", "quantity"
     ):
         key = product_id if product_id in out else main_id
         out[key] += quantity
     return out
+
+
+def warehouses() -> list[dict]:
+    """Склады 1С для консоли: имя, режим документов, число строк остатка."""
+    counts = dict(
+        StockLine.objects.values("warehouse_ref")
+        .annotate(n=Count("id"))
+        .values_list("warehouse_ref", "n")
+    )
+    return [
+        {"id": row.pk, "name": row.name, "docs": row.docs, "lines": counts.get(row.onec_ref, 0)}
+        for row in Warehouse.objects.filter(is_active=True)
+    ]
+
+
+def set_warehouse_docs(warehouse_id: int, docs: str) -> Warehouse:
+    """Режим документов склада. Неизвестный склад — 404, неизвестный режим — 422."""
+    if docs not in Warehouse.Docs.values:
+        raise ApiProblem(422, "bad_docs")
+    row = Warehouse.objects.filter(pk=warehouse_id, is_active=True).first()
+    if row is None:
+        raise ApiProblem(404, "not_found")
+    row.docs = docs
+    row.save(update_fields=["docs"])
+    return row
 
 
 def lock_products(ids) -> None:

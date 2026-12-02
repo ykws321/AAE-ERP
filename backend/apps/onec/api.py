@@ -115,6 +115,17 @@ class TokenOut(Schema):
     last_seen_at: datetime | None
 
 
+class WarehouseOut(Schema):
+    id: int
+    name: str
+    docs: str
+    lines: int
+
+
+class WarehouseIn(Schema):
+    docs: Literal["", "with", "without"]
+
+
 class OverviewOut(Schema):
     state: str
     at: datetime | None
@@ -124,6 +135,7 @@ class OverviewOut(Schema):
     week: LoadOut
     runs: list[RunOut]
     tokens: list[TokenOut]
+    warehouses: list[WarehouseOut]
 
 
 class TokenIn(Schema):
@@ -158,4 +170,13 @@ def issue(request, body: TokenIn):
 @require_action("console.onec")
 def switch_off(request, token_id: int):
     service.switch_off(token_id=token_id, request=request)
+    return service.overview()
+
+
+@console_router.post("/onec/warehouses/{warehouse_id}", response=OverviewOut)
+@require_section("console")
+@require_action("console.onec")
+def warehouse_docs(request, warehouse_id: int, body: WarehouseIn):
+    """Режим документов склада 1С: заказ берёт остаток только складов своего режима (S35)."""
+    service.set_warehouse_docs(warehouse_id=warehouse_id, docs=body.docs, request=request)
     return service.overview()

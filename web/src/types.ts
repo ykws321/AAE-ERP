@@ -674,6 +674,15 @@ export interface OnecOverview {
   week: OnecLoad;
   runs: OnecRun[];
   tokens: OnecToken[];
+  // Склады 1С и режим документов (S35).
+  warehouses: OnecWarehouse[];
+}
+
+export interface OnecWarehouse {
+  id: number;
+  name: string;
+  docs: "" | "with" | "without";
+  lines: number;
 }
 
 export interface BackupState {

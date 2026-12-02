@@ -81,6 +81,8 @@ CHECKS = {
     "stock_unknown": "info",
     # Товара не хватает: остаток 1С минус резерв других заказов меньше строки (S35, D-113).
     "stock_short": "approval",
+    # Складам 1С не задан режим документов: остаток не считается (S35, D-113).
+    "stock_no_modes": "info",
 }
 CANCEL_REASONS = ("client_refused", "no_product", "price", "duplicate", "mistake", "other")
 DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
@@ -413,14 +415,17 @@ def run_checks(order: Order) -> list[dict]:
                       "sum": str(owed["overdue"])})  # fmt: skip
     if lines:
         # Остаток 1С (S03) минус резерв других заказов (S35). Среза нет — склад подтвердит сборку.
-        view = stock_view(lines, exclude=order.pk)
+        state = catalog.stock_state()
+        view = stock_view(lines, order.docs, exclude=order.pk) if state == "ready" else {}
         need: dict[int, Decimal] = {}
         for line in lines:
             need[line.product_id] = need.get(line.product_id, Decimal(0)) + line.quantity
         short = sum(1 for product_id, quantity in need.items()
                     if view and quantity > view[product_id][1])  # fmt: skip
-        if not view:
+        if state == "none":
             found.append({"code": "stock_unknown"})
+        elif state == "no_modes":
+            found.append({"code": "stock_no_modes"})
         elif short:
             found.append({"code": "stock_short", "lines": short})
     for item in found:
@@ -428,11 +433,15 @@ def run_checks(order: Order) -> list[dict]:
     return found
 
 
-def _reserved(product_ids, *, exclude: int | None = None) -> dict[int, Decimal]:
-    """Резерв CRM по товарам: строки заказов в резерве и дальше, ещё не отгруженных (S35)."""
+def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int, Decimal]:
+    """Резерв CRM по товарам: строки заказов режима docs в резерве и дальше, ещё не
+    отгруженных (S35). Заказ другого режима документов берёт остаток других складов."""
     rows = (
         Line.objects.filter(
-            product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
+            product_id__in=list(product_ids),
+            order__stage__in=HELD,
+            order__shipped_at=None,
+            order__docs=docs,
         )
         .exclude(order_id=exclude)
         .values("product_id")
@@ -441,15 +450,18 @@ def _reserved(product_ids, *, exclude: int | None = None) -> dict[int, Decimal]:
     return {row["product_id"]: row["total"] for row in rows}
 
 
-def stock_view(lines, *, exclude: int | None = None) -> dict[int, tuple[Decimal, Decimal]]:
+def stock_view(
+    lines, docs: str, *, exclude: int | None = None
+) -> dict[int, tuple[Decimal, Decimal]]:
     """Остаток 1С и свободный остаток по товарам строк: {товар: (остаток, свободно)}.
 
-    Свободно = остаток 1С минус резерв других заказов. Среза остатков нет — пустой словарь."""
-    ids = {line.product_id for line in lines}
-    stock = catalog.stock_of(ids)
-    if not stock:
+    Остаток — только склады режима документов заказа. Свободно = остаток минус резерв других
+    заказов того же режима. Остатки не готовы (catalog.stock_state) — пустой словарь."""
+    if catalog.stock_state() != "ready":
         return {}
-    held = _reserved(ids, exclude=exclude)
+    ids = {line.product_id for line in lines}
+    stock = catalog.stock_of(ids, docs)
+    held = _reserved(ids, docs, exclude=exclude)
     return {pid: (stock[pid], stock[pid] - held.get(pid, Decimal(0))) for pid in ids}
 
 
@@ -1269,7 +1281,9 @@ def view(user, order: Order) -> dict:
     found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
     prices = sees_prices(user)
     lines = list(order.lines.all())
-    stock = stock_view(lines, exclude=order.pk) if lines and not order.shipped_at else {}
+    stock = (
+        stock_view(lines, order.docs, exclude=order.pk) if lines and not order.shipped_at else {}
+    )
     return {
         **row_out(order, prices=prices),
         "client_city": order.client.city,
