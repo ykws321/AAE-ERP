@@ -154,6 +154,9 @@ class LineOut(Schema):
     missing: bool
     missing_note: str
     missing_at: datetime | None
+    # Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
+    stock: Decimal | None = None
+    free: Decimal | None = None
 
 
 class FileOut(Schema):
@@ -201,6 +204,8 @@ class OrderOut(RowOut):
     cancel_note: str
     repeat_of: int | None
     lines_items: list[LineOut]
+    # Время среза остатков 1С: конец последнего прогона коннектора (S35).
+    stock_at: datetime | None = None
     files: list[FileOut]
     history: list[HistoryOut]
     terms: TermsOut | None

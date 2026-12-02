@@ -138,3 +138,24 @@ class PriceLink(models.Model):
 
     def __str__(self):
         return self.name_key
+
+
+class StockLine(models.Model):
+    """Остаток товара на складе 1С (S35): срез счетов 1310–1330 из сырого слоя (S03, D-112)."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="stock")
+    warehouse_ref = models.CharField(max_length=36, blank=True)
+    warehouse = models.CharField("склад", max_length=255, blank=True)
+    quantity = models.DecimalField("остаток", max_digits=16, decimal_places=3)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "warehouse_ref"], name="catalog_stockline_uniq"
+            )
+        ]
+        verbose_name = "остаток"
+        verbose_name_plural = "остатки"
+
+    def __str__(self):
+        return f"{self.product_id} {self.warehouse} {self.quantity}"

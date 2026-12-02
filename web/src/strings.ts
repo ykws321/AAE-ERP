@@ -1581,6 +1581,12 @@ export const t = {
     base: "Единицы",
     unitLabel: (unit: string) => unit || "ед.",
     packLabel: (label: string) => `упаковка ${label}`,
+    // Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
+    stock: (stock: string, free: string, unit: string) => {
+      const tail = unit ? ` ${unit}` : "";
+      return `Остаток 1С: ${stock}${tail}, свободно ${free}${tail}`;
+    },
+    stockAt: (moment: string) => `Остатки 1С на ${moment}`,
     equals: (quantity: string, unit: string) => `= ${quantity} ${unit}`.trim(),
     packsLine: (packs: string, label: string, quantity: string, unit: string) =>
       `${packs} × ${label} = ${quantity} ${unit}`.trim(),
@@ -1747,7 +1753,9 @@ export const t = {
       `У клиента просрочена оплата: заказов ${item.orders ?? 0} на ${item.sum ?? "0"}.`,
     docs_always: () => "Клиенту документы нужны всегда, а заказ без документов.",
     stock_unknown: () =>
-      "Остаток склада 1С заказ пока не проверяет. Склад подтвердит товар при сборке.",
+      "Остатков 1С в системе пока нет: коннектор их не присылал. Склад подтвердит товар при сборке.",
+    stock_short: (item: { lines?: number }) =>
+      `Товара не хватает: строк ${item.lines ?? 0}. Свободный остаток 1С меньше заказа. Решает РОП.`,
   } as Record<
     string,
     (item: {

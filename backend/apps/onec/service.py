@@ -48,6 +48,12 @@ WINDOW_FIELDS = {
 }
 
 
+def last_read_at():
+    """Конец последнего прогона коннектора: время среза остатков 1С (S35). Прогонов нет — None."""
+    row = SyncRun.objects.exclude(finished_at=None).order_by("-finished_at").first()
+    return row.finished_at if row else None
+
+
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 

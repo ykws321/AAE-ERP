@@ -13,6 +13,7 @@ import {
   plainNumber,
   stepState,
   stepsOf,
+  stockText,
 } from "./orders";
 import type { DraftLine } from "./orders";
 import type { Order, OrderProduct } from "./types";
@@ -194,5 +195,20 @@ describe("строка проверки заказа", () => {
 
   it("неизвестный код показывает сам код", () => {
     expect(checkText({ code: "new_rule", level: "info" })).toBe("new_rule");
+  });
+});
+
+describe("остаток 1С под строкой заказа (S35)", () => {
+  it("остаток и свободный остаток; свободно меньше нуля — 0; нет среза — ничего", () => {
+    expect(stockText({ stock: "60.000", free: "8.000" }, "кг")).toBe(
+      "Остаток 1С: 60 кг, свободно 8 кг",
+    );
+    expect(stockText({ stock: "1250.500", free: "-3.000" }, "кг")).toBe(
+      "Остаток 1С: 1\u00a0250,5 кг, свободно 0 кг",
+    );
+    // Товар без единицы: без лишнего пробела.
+    expect(stockText({ stock: "6.000", free: "4.000" }, "")).toBe("Остаток 1С: 6, свободно 4");
+    expect(stockText({ stock: null, free: null }, "кг")).toBeNull();
+    expect(stockText(undefined, "кг")).toBeNull();
   });
 });

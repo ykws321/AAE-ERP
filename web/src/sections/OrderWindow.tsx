@@ -40,6 +40,7 @@ import {
   plainNumber,
   stepState,
   stepsOf,
+  stockText,
 } from "../orders";
 import type { DraftLine } from "../orders";
 import { t } from "../strings";
@@ -389,6 +390,9 @@ function DraftEditor(props: {
         </div>
       )}
 
+      {order.stock_at && lines.length > 0 && (
+        <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>
+      )}
       {lines.length === 0 ? (
         <p className="muted">{o.noLines}</p>
       ) : (
@@ -396,6 +400,10 @@ function DraftEditor(props: {
           {lines.map((row, index) => {
             const base = baseQuantity(row);
             const amount = lineAmount(row);
+            const stock = stockText(
+              order.lines_items.find((item) => item.product_id === row.product_id),
+              row.unit,
+            );
             return (
               <li key={row.product_id} className="order-line">
                 <span className="order-line-name">
@@ -405,6 +413,7 @@ function DraftEditor(props: {
                       .filter(Boolean)
                       .join(" · ")}
                   </small>
+                  {stock && <small className="order-line-stock num">{stock}</small>}
                 </span>
                 <span className="order-line-qty">
                   {row.pack_base && (
@@ -535,12 +544,16 @@ function Lines(props: {
   return (
     <section className="card-part">
       <h3>{o.lines}</h3>
+      {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
           <li key={row.id} className={row.missing ? "order-line missing" : "order-line"}>
             <span className="order-line-name">
               <b>{row.name}</b>
               <small className="num">{row.code}</small>
+              {stockText(row, row.unit) && (
+                <small className="order-line-stock num">{stockText(row, row.unit)}</small>
+              )}
               {row.missing && (
                 <span className="order-line-missing">
                   <span className="badge status-refused">{o.missingMark}</span>

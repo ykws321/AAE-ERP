@@ -161,7 +161,7 @@ def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, peo
     assert [line["quantity"] for line in lines] == ["52.000", "2.500", "1.500"]
     assert [line["amount"] for line in lines] == ["52000.00", "251.25", "6000.00"]
     assert order["total"] == "58251.25" and order["note"] == "Привезти утром"
-    assert codes(order) == ["stock_unknown"]  # только факт: остаток 1С не читается
+    assert codes(order) == ["stock_unknown"]  # только факт: среза остатков 1С нет
 
     sent = post_json(client, f"{API}/{order['id']}/submit").json()
     assert sent["stage"] == "reserve"
@@ -704,3 +704,88 @@ def test_order_views_count_waiting_mine_and_all(client, people, kinds, shop, caf
     assert client.get(f"{API}/counts").json() == {"attention": 0, "mine": 0, "all": 3}
     chat.login(client, people["marketer"])
     assert client.get(f"{API}/counts").status_code == 403
+
+
+# ---------- Остаток 1С и резерв (S35, D-113) ----------
+
+
+def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, people, kinds, shop,
+                                                                      cafe):  # fmt: skip
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.catalog.models import StockLine
+    from apps.onec.models import ConnectorToken, SyncRun
+
+    # Срез 1С: 60 кг глазури на 2 складах; копия товара (2-й код 1С) лежит на 3-м складе.
+    copy = item("Проба глазурь копия", "P-1-2", duplicate_of=shop["glaze"])
+    StockLine.objects.create(product=shop["glaze"], warehouse_ref="w1", warehouse="Основной",
+                             quantity=Decimal("40"))  # fmt: skip
+    StockLine.objects.create(product=shop["glaze"], warehouse_ref="w2", warehouse="Цех",
+                             quantity=Decimal("10"))  # fmt: skip
+    StockLine.objects.create(product=copy, warehouse_ref="w3", quantity=Decimal("10"))
+    token = ConnectorToken.objects.create(name="pc", token_hash="x" * 64)
+    read = SyncRun.objects.create(run="r1", token=token, finished_at=timezone.now())
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    first = new_order(client, cafe)
+    order = change(client, first["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                    "packs": "4"}]}).json()  # fmt: skip
+    line = order["lines_items"][0]
+    assert (line["stock"], line["free"]) == ("60.000", "60.000")
+    assert order["stock_at"] is not None and codes(order) == []
+    seen = timezone.datetime.fromisoformat(order["stock_at"])  # JSON: время до миллисекунд
+    assert abs(seen - read.finished_at) < timedelta(milliseconds=1)
+    with CaptureQueriesContext(connection) as queries:
+        assert post_json(client, f"{API}/{first['id']}/submit").json()["stage"] == "reserve"
+    # Отправка запирает строки товаров заказа: 2-я отправка ждёт конца 1-й транзакции.
+    assert any("FOR UPDATE" in q["sql"] and "catalog_product" in q["sql"] for q in queries)
+
+    # 2-й заказ: 52 кг в резерве 1-го заказа, свободно 8 кг, нужно 13 кг — решает РОП.
+    second = new_order(client, cafe)
+    order = change(client, second["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                     "packs": "1"}]}).json()  # fmt: skip
+    line = order["lines_items"][0]
+    assert (line["stock"], line["free"]) == ("60.000", "8.000")
+    assert codes(order) == ["stock_short"] and order["checks"][0]["lines"] == 1
+    assert order["checks"][0]["level"] == "approval"
+    assert post_json(client, f"{API}/{second['id']}/submit").json()["stage"] == "check"
+    # Свой резерв заказ не вычитает: у 1-го заказа свободно 60 кг (2-й на проверке, не в резерве).
+    mine = client.get(f"{API}/{first['id']}").json()["lines_items"][0]
+    assert (mine["stock"], mine["free"]) == ("60.000", "60.000")
+
+    # Отгруженный заказ (отсрочка: этап «Оплата») резерв больше не держит.
+    Order.objects.filter(pk=first["id"]).update(stage="payment", shipped_at=timezone.now())
+    fourth = new_order(client, cafe)
+    order = change(client, fourth["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                     "packs": "1"}]}).json()  # fmt: skip
+    assert order["lines_items"][0]["free"] == "60.000" and codes(order) == []
+
+    # Без среза остатков — только факт «склад подтвердит», как раньше.
+    StockLine.objects.all().delete()
+    third = new_order(client, cafe)
+    order = change(client, third["id"], {"lines": [{"product_id": shop["salt"].pk,
+                                                    "quantity": "1"}]}).json()  # fmt: skip
+    assert codes(order) == ["stock_unknown"]
+    assert order["lines_items"][0]["stock"] is None and order["stock_at"] is None
+
+
+def test_stock_lines_are_built_from_the_raw_snapshot(db, shop):
+    from apps.catalog import service as catalog
+    from apps.catalog.models import StockLine
+
+    data = {
+        "Catalog_Склады": [{"Ref_Key": "w1", "Description": "Основной"}],
+        "AccountingRegister_Типовой_Остатки": [
+            {"Номенклатура_Key": "ref-P-1", "Склад_Key": "w1", "Количество": 30},
+            {"Номенклатура_Key": "ref-P-1", "Склад_Key": "w1", "Количество": 2.5},  # счёт 1310
+            {"Номенклатура_Key": "ref-P-2", "Склад_Key": "w1", "Количество": 0},
+            {"Номенклатура_Key": "нет-в-системе", "Склад_Key": "w1", "Количество": 9},
+        ],
+    }
+    assert catalog._rebuild_stock(lambda entity: data.get(entity, [])) == 1
+    row = StockLine.objects.get()
+    assert (row.product_id, row.warehouse, row.quantity) == (shop["glaze"].pk, "Основной",
+                                                             Decimal("32.500"))  # fmt: skip
+    assert catalog.stock_of([shop["glaze"].pk, shop["salt"].pk]) == {
+        shop["glaze"].pk: Decimal("32.500"), shop["salt"].pk: Decimal(0)}  # fmt: skip

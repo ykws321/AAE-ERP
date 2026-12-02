@@ -32,6 +32,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.onec import service as onec
 from config import files
 from config.errors import ApiProblem
 from config.text import number_text
@@ -78,6 +79,8 @@ CHECKS = {
     "overdue": "approval",
     "docs_always": "approval",
     "stock_unknown": "info",
+    # Товара не хватает: остаток 1С минус резерв других заказов меньше строки (S35, D-113).
+    "stock_short": "approval",
 }
 CANCEL_REASONS = ("client_refused", "no_product", "price", "duplicate", "mistake", "other")
 DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
@@ -409,11 +412,45 @@ def run_checks(order: Order) -> list[dict]:
         found.append({"code": "overdue", "orders": owed["overdue_orders"],
                       "sum": str(owed["overdue"])})  # fmt: skip
     if lines:
-        # Остатки склада система прочитает в срезе S03. До него склад подтверждает сборку.
-        found.append({"code": "stock_unknown"})
+        # Остаток 1С (S03) минус резерв других заказов (S35). Среза нет — склад подтвердит сборку.
+        view = stock_view(lines, exclude=order.pk)
+        need: dict[int, Decimal] = {}
+        for line in lines:
+            need[line.product_id] = need.get(line.product_id, Decimal(0)) + line.quantity
+        short = sum(1 for product_id, quantity in need.items()
+                    if view and quantity > view[product_id][1])  # fmt: skip
+        if not view:
+            found.append({"code": "stock_unknown"})
+        elif short:
+            found.append({"code": "stock_short", "lines": short})
     for item in found:
         item["level"] = CHECKS[item["code"]]
     return found
+
+
+def _reserved(product_ids, *, exclude: int | None = None) -> dict[int, Decimal]:
+    """Резерв CRM по товарам: строки заказов в резерве и дальше, ещё не отгруженных (S35)."""
+    rows = (
+        Line.objects.filter(
+            product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
+        )
+        .exclude(order_id=exclude)
+        .values("product_id")
+        .annotate(total=Sum("quantity"))
+    )
+    return {row["product_id"]: row["total"] for row in rows}
+
+
+def stock_view(lines, *, exclude: int | None = None) -> dict[int, tuple[Decimal, Decimal]]:
+    """Остаток 1С и свободный остаток по товарам строк: {товар: (остаток, свободно)}.
+
+    Свободно = остаток 1С минус резерв других заказов. Среза остатков нет — пустой словарь."""
+    ids = {line.product_id for line in lines}
+    stock = catalog.stock_of(ids)
+    if not stock:
+        return {}
+    held = _reserved(ids, exclude=exclude)
+    return {pid: (stock[pid], stock[pid] - held.get(pid, Decimal(0))) for pid in ids}
 
 
 def _levels(found: list[dict]) -> set[str]:
@@ -513,6 +550,8 @@ def submit(user, order_id: int, *, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
         _stage(order, Stage.DRAFT)
+        # Замок товаров заказа до конца транзакции: 2 заказа не берут 1 остаток дважды (S35).
+        catalog.lock_products(order.lines.values_list("product_id", flat=True))
         found = run_checks(order)
         levels = _levels(found)
         if "block" in levels:
@@ -1198,7 +1237,8 @@ def allowed(user, order: Order) -> list[str]:
     return [action for action in ACTIONS if action in can]
 
 
-def _line_out(line: Line, *, prices: bool = True) -> dict:
+def _line_out(line: Line, *, prices: bool = True, stock=None) -> dict:
+    held = (stock or {}).get(line.product_id)
     return {
         "id": line.pk,
         "position": line.position,
@@ -1217,6 +1257,9 @@ def _line_out(line: Line, *, prices: bool = True) -> dict:
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
+        # Остаток 1С и свободный остаток (S35). Среза остатков нет — None.
+        "stock": held[0] if held else None,
+        "free": held[1] if held else None,
     }
 
 
@@ -1225,6 +1268,8 @@ def view(user, order: Order) -> dict:
     states = channels.message_states([item.message_id for item in files])
     found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
     prices = sees_prices(user)
+    lines = list(order.lines.all())
+    stock = stock_view(lines, exclude=order.pk) if lines and not order.shipped_at else {}
     return {
         **row_out(order, prices=prices),
         "client_city": order.client.city,
@@ -1252,7 +1297,8 @@ def view(user, order: Order) -> dict:
         "cancel_reason": order.cancel_reason,
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
-        "lines_items": [_line_out(line, prices=prices) for line in order.lines.all()],
+        "lines_items": [_line_out(line, prices=prices, stock=stock) for line in lines],
+        "stock_at": onec.last_read_at() if stock else None,
         "files": [
             {
                 "id": item.pk,

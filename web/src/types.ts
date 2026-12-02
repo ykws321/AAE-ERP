@@ -944,6 +944,9 @@ export interface OrderLine {
   missing: boolean;
   missing_note: string;
   missing_at: string | null;
+  // Остаток 1С и свободный остаток в базовой единице (S35). Среза остатков нет — null.
+  stock: string | null;
+  free: string | null;
 }
 
 export interface OrderFile {
@@ -995,6 +998,8 @@ export interface Order extends OrderRow {
   cancel_note: string;
   repeat_of: number | null;
   lines_items: OrderLine[];
+  // Время среза остатков 1С (S35).
+  stock_at: string | null;
   files: OrderFile[];
   history: { action: string; actor: string; at: string }[];
   terms: OrderTerms | null;

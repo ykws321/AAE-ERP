@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from .models import Price, PriceLink, PriceRow, PriceSheet, PriceType, Product
+from .models import Price, PriceLink, PriceRow, PriceSheet, PriceType, Product, StockLine
 
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
@@ -23,6 +23,9 @@ CURRENCIES = "Catalog_Валюты"
 PRICE_TYPES = "Catalog_ТипыЦенНоменклатуры"
 PRODUCTS = "Catalog_Номенклатура"
 PRICES = "InformationRegister_ЦеныНоменклатуры"
+# Склады и остатки 1С (S03, D-112): срез счетов 1310–1330, ключ «товар|склад|счёт».
+WAREHOUSES = "Catalog_Склады"
+STOCK = "AccountingRegister_Типовой_Остатки"
 PRODUCT_FIELDS = [
     "code", "name", "name_key", "article", "unit", "group_name", "is_service", "pack_size",
     "pack_unit", "pack_from_price", "is_active",
@@ -162,8 +165,10 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
     Price.objects.bulk_update(moved, ["value", "currency", "period"], batch_size=500)
     Price.objects.filter(id__in=[row.id for row in known.values()]).delete()
     groups = group_duplicates()
+    stock_lines = _rebuild_stock(payloads)
     return {
         **groups,
+        "stock_lines": stock_lines,
         "products": len(live),
         "products_new": len(fresh),
         "products_changed": len(changed),
@@ -329,6 +334,58 @@ def price_products() -> list[dict]:
         }
         for product in rows
     ]
+
+
+def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
+    """Остатки по товару и складу из среза 1С (S35). Счета 1310–1330 складываются.
+
+    Товар 1С без записи в системе пропускается. Таблица строится заново: срез 1С полный."""
+    names = {item["Ref_Key"]: item.get("Description", "") for item in payloads(WAREHOUSES)}
+    products = dict(Product.objects.values_list("onec_ref", "id"))
+    total: dict[tuple[int, str], Decimal] = {}
+    for item in payloads(STOCK):
+        product_id = products.get(item.get("Номенклатура_Key", ""))
+        if product_id is None:
+            continue
+        key = (product_id, item.get("Склад_Key", "") or "")
+        total[key] = total.get(key, Decimal(0)) + Decimal(str(item.get("Количество") or 0))
+    StockLine.objects.all().delete()
+    StockLine.objects.bulk_create(
+        [
+            StockLine(
+                product_id=product_id,
+                warehouse_ref=store,
+                quantity=quantity,
+                warehouse=names.get(store, "")[:255],
+            )  # fmt: skip
+            for (product_id, store), quantity in total.items()
+            if quantity
+        ],
+        batch_size=500,
+    )
+    return StockLine.objects.count()
+
+
+def stock_of(ids) -> dict[int, Decimal]:
+    """Остаток 1С главных товаров по всем складам: главная запись и её копии (S35).
+
+    Товара нет в срезе — 0. Среза остатков нет совсем — пустой словарь."""
+    ids = list(ids)
+    if not StockLine.objects.exists():
+        return {}
+    out = dict.fromkeys(ids, Decimal(0))
+    rows = StockLine.objects.filter(Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids))
+    for product_id, main_id, quantity in rows.values_list(
+        "product_id", "product__duplicate_of_id", "quantity"
+    ):
+        key = product_id if product_id in out else main_id
+        out[key] += quantity
+    return out
+
+
+def lock_products(ids) -> None:
+    """Замок строк товаров до конца транзакции (S35). Порядок по номеру: без взаимной блокировки."""
+    list(Product.objects.select_for_update().filter(pk__in=list(ids)).order_by("pk").values("pk"))
 
 
 def order_products(ids) -> dict[int, Product]:
