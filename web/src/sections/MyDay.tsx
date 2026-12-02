@@ -219,7 +219,7 @@ export default function MyDay({ me }: { me: Me }) {
       {sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
       {role && <DayTiles day={role} />}
       <div className="day-grid">
-        {role && <DayBlocks day={role} />}
+        {role && <DayBlocks day={role} onChanged={reload} />}
         {seesOrders && orders.length > 0 && (
           <section className="day-block">
             <h2>

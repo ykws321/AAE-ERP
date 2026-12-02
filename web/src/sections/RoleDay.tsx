@@ -1,9 +1,13 @@
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
+import { getJson, postJson } from "../api";
+import { useDealsMeta } from "../deals";
 import { formatMoment } from "../format";
+import { problemText } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
-import type { RoleDay } from "../types";
+import type { RoleDay, WorkOf } from "../types";
+import { ErrorLine, Modal } from "../ui";
 
 const r = t.roleDay;
 
@@ -167,8 +171,95 @@ function Dialogs({
   );
 }
 
+// Передача работы сотрудника (S48): окно показывает, что уйдёт, и спрашивает кому.
+function TransferWindow({ from, onClose }: { from: number; onClose: (moved: boolean) => void }) {
+  const meta = useDealsMeta();
+  const [work, setWork] = useState<WorkOf | null>(null);
+  const [to, setTo] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<WorkOf>(`/api/v1/deals/work/${from}`)
+      .then((data) => active && setWork(data))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [from]);
+
+  async function send() {
+    setBusy(true);
+    setError("");
+    try {
+      const moved = await postJson<WorkOf>(`/api/v1/deals/work/${from}/transfer`, {
+        to_id: Number(to),
+      });
+      setDone(r.transferDone(moved.deals, moved.tasks, moved.orders));
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const empty = work !== null && work.deals + work.tasks + work.rhythm + work.orders === 0;
+  const people = (meta?.people ?? []).filter((person) => person.id !== from);
+  return (
+    <Modal title={r.transferTitle(work?.name ?? "")} onClose={() => onClose(done !== "")}>
+      {!work && !error && <p className="muted">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {work && (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          {!done && (
+            <p className="num">
+              {r.transferWhat(work.deals, work.tasks, work.rhythm, work.orders)}
+            </p>
+          )}
+          {empty && <p className="muted">{r.transferNothing}</p>}
+          {!empty && !done && (
+            <>
+              <p className="muted">{r.transferHint}</p>
+              <label className="field">
+                {r.transferTo}
+                <select value={to} onChange={(event) => setTo(event.target.value)}>
+                  <option value="" />
+                  {people.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="actions">
+                <button className="primary" type="submit" disabled={busy || to === ""}>
+                  {r.transferDo}
+                </button>
+              </div>
+            </>
+          )}
+          {done && (
+            <p className="ok-line num" role="status">
+              {done}
+            </p>
+          )}
+        </form>
+      )}
+    </Modal>
+  );
+}
+
 // Нагрузка менеджеров: руководитель группы и РОП видят, кому передать работу.
-function Load({ rows }: { rows: NonNullable<RoleDay["load"]> }) {
+function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChanged: () => void }) {
+  const [from, setFrom] = useState<number | null>(null);
   return (
     <section className="day-block">
       <h2>{r.load}</h2>
@@ -187,7 +278,17 @@ function Load({ rows }: { rows: NonNullable<RoleDay["load"]> }) {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.user_id}>
-                  <td>{row.name}</td>
+                  <td>
+                    <div className="day-load-name">
+                      <span>
+                        {row.name}
+                        {!row.active && <small className="late"> {r.loadOff}</small>}
+                      </span>
+                      <button className="link" type="button" onClick={() => setFrom(row.user_id)}>
+                        {r.transfer}
+                      </button>
+                    </div>
+                  </td>
                   <td className="num">{row.open}</td>
                   <td className={row.overdue > 0 ? "num late" : "num"}>{row.overdue}</td>
                   <td className="num">{row.today}</td>
@@ -196,6 +297,15 @@ function Load({ rows }: { rows: NonNullable<RoleDay["load"]> }) {
             </tbody>
           </table>
         </div>
+      )}
+      {from !== null && (
+        <TransferWindow
+          from={from}
+          onClose={(moved) => {
+            setFrom(null);
+            if (moved) onChanged();
+          }}
+        />
       )}
     </section>
   );
@@ -225,11 +335,11 @@ function Missing({ rows, days }: { rows: NonNullable<RoleDay["missing"]>; days: 
 }
 
 // Блоки роли в сетке «Мой день». Блок есть, только если сервер его прислал.
-export function DayBlocks({ day }: { day: RoleDay }) {
+export function DayBlocks({ day, onChanged }: { day: RoleDay; onChanged: () => void }) {
   return (
     <>
       {day.dialogs && <Dialogs dialogs={day.dialogs} drafts={day.drafts ?? 0} />}
-      {day.load && <Load rows={day.load} />}
+      {day.load && <Load rows={day.load} onChanged={onChanged} />}
       {day.missing && <Missing rows={day.missing} days={day.missing_days ?? 0} />}
     </>
   );

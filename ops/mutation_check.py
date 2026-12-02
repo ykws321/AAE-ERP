@@ -513,6 +513,18 @@ MUTATIONS = [
         '    if sales and has_action(user, "deals.all"):',
         '    if has_action(user, "deals.all"):',
     ),
+    # Передача работы (S48): только руководитель, только активному сотруднику продаж.
+    (
+        "apps/deals/service.py",
+        '    if not has_action(user, "deals.all"):\n'
+        '        raise ApiProblem(403, "forbidden")\n    target',
+        "    target",
+    ),
+    (
+        "apps/deals/service.py",
+        "target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()",
+        "target = User.objects.filter(pk=to_id).first()",
+    ),
 ]
 
 

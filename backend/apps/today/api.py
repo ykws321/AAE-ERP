@@ -29,6 +29,8 @@ class Dialogs(Schema):
 class LoadRow(Schema):
     user_id: int
     name: str
+    # Сотрудник отключён или сменил роль: его работу нужно передать (S48).
+    active: bool
     open: int
     overdue: int
     today: int

@@ -224,11 +224,30 @@ export type RoleDay = {
     items: { dialog_id: number; name: string; since: string; late: boolean }[];
   } | null;
   drafts: number | null;
-  load: { user_id: number; name: string; open: number; overdue: number; today: number }[] | null;
+  load:
+    | {
+        user_id: number;
+        name: string;
+        active: boolean;
+        open: number;
+        overdue: number;
+        today: number;
+      }[]
+    | null;
   approvals: { campaigns: number | null; claims: { count: number; late: number } | null } | null;
   agent: { sent: number; handoffs: number; drafts: number } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;
+};
+
+// Передача работы сотрудника (S48): что уйдёт новому сотруднику.
+export type WorkOf = {
+  user_id: number;
+  name: string;
+  deals: number;
+  tasks: number;
+  rhythm: number;
+  orders: number;
 };
 
 export type FunnelSettings = {

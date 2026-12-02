@@ -216,7 +216,9 @@ def test_every_route_names_its_section():
                 # Сделки: каждый маршрут называет действие. Маркетолог видит клиентов, но не сделки.
                 if full.startswith("/deals"):
                     action = getattr(operation.view_func, "action", None)
-                    wanted = "deals.all" if full.endswith("/owner") else "deals.work"
+                    # Передача сделки и всей работы сотрудника — право руководителя (S48).
+                    lead = full.endswith("/owner") or full.startswith("/deals/work")
+                    wanted = "deals.all" if lead else "deals.work"
                     # Настройку воронок меняет РОП (S24). Читать её может отдел продаж.
                     if full == "/deals/settings" and "POST" in operation.methods:
                         wanted = "deals.settings"

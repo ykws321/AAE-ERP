@@ -1440,6 +1440,18 @@ def missing_top(days: int, limit: int = 5) -> list[dict]:
              "clients": row["clients"], "lines": row["lines"]} for row in rows]  # fmt: skip
 
 
+def open_of(owner_id: int):
+    """Открытые заказы сотрудника: всё, что не закрыто и не отменено."""
+    return Order.objects.filter(owner_id=owner_id).exclude(
+        stage__in=(Stage.CLOSED, Stage.CANCELLED)
+    )
+
+
+def transfer_open(owner_id: int, to_id: int) -> int:
+    """Передача работы (S48): открытые заказы сотрудника переходят другому. Число заказов."""
+    return open_of(owner_id).update(owner_id=to_id)
+
+
 def missing_clients(days: int, product_id: int | None = None) -> set[int]:
     """Лист ожидания: клиенты, чью строку склад отметил «Товара нет» за N дней."""
     rows = _missing_lines(days)
