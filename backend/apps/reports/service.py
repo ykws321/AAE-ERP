@@ -584,6 +584,11 @@ def _person_plan(facts, owner) -> dict:
     }
 
 
+def _plan_target(goals) -> Decimal:
+    """Цель отгрузок месяца: сумма целей людей."""
+    return sum((goal.get("shipped_sum") or 0 for goal in goals["people"].values()), Decimal(0))
+
+
 def _plan(end) -> dict:
     """Выполнение плана месяца: по людям и по группам товара, каждый день."""
     facts = _month_facts(end)
@@ -599,7 +604,7 @@ def _plan(end) -> dict:
             "bonus": part["bonus"]["total"]})  # fmt: skip
     rows.sort(key=lambda row: (-(row["plan_sum"] or 0), -row["shipped_sum"], row["owner"]))
     fact = m.shipped_sum(facts["shipped"])
-    target = sum((goal.get("shipped_sum") or 0 for goal in goals["people"].values()), Decimal(0))
+    target = _plan_target(goals)
     sold = {row["group"]: row["shipped_sum"] for row in m.by_group(facts["lines"])}
     groups = [{"group": group, "plan_sum": value, "shipped_sum": sold.get(group, Decimal(0)),
                "completion": m.completion(sold.get(group, Decimal(0)), value)}
@@ -850,15 +855,26 @@ def export(
 
 
 def morning(day) -> dict:
-    """5 главных чисел за день для утренней сводки (S55): отгрузки, заказы, лиды, новые
-    клиенты и просроченный долг на сегодня. Числа — из каталога метрик."""
+    """Числа утренней сводки за день (S55, S56): отгрузки, оплаты, лиды, новые клиенты,
+    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога."""
     shipped = orders.shipped_between(day, day)
+    paid = orders.paid_between(day, day)
+    facts = _month_facts(day)
+    target = _plan_target(facts["targets"])
+    fact = m.shipped_sum(facts["shipped"])
     return {
         "shipped_sum": m.shipped_sum(shipped),
         "shipped_orders": len(shipped),
+        "paid_sum": m.shipped_sum(paid),
+        "paid_orders": len(paid),
         "leads": len(m.leads(deals.report_leads(day, day), day, day)),
         "new_clients": m.new_clients(shipped, orders.first_shipments(), day, day),
+        "dialogs": len(channels.new_dialogs(day, day)),
         "overdue": m.overdue(orders.open_debts(), timezone.localdate()),
+        "plan_status": facts["targets"]["status"],
+        "plan_sum": target or None,
+        "plan_fact": fact,
+        "plan_completion": m.completion(fact, target),
     }
 
 

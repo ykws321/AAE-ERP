@@ -1523,6 +1523,39 @@ p.qr-done {
   display: flex;
   gap: 8px;
 }
+/* Утренняя сводка (S56): числа получателя — строка меток под именем, на всю ширину строки. */
+.console-block h3 {
+  margin: 8px 0 0;
+  font-size: var(--t-m);
+}
+.metric-picks,
+.keys li > .metric-picks {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.summary-channel {
+  max-width: 360px;
+  margin-top: 6px;
+}
+.summary-add {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 12px 0;
+}
+.summary-numbers {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.summary-add > button {
+  justify-self: start;
+}
 
 @media (max-width: 860px) {
   .chat {

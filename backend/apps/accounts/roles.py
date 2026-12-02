@@ -250,8 +250,9 @@ ACTIONS: dict[str, set[str]] = {
     "plans.edit": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "plans.approve": {Role.DIRECTOR, Role.PLATFORM_OWNER},
     "plans.rules": {Role.DIRECTOR, Role.PLATFORM_OWNER},
-    # Сводка в Telegram выключена (D-098); включает только владелец платформы.
-    "console.telegram": {Role.PLATFORM_OWNER},
+    # Утренняя сводка в Telegram и WhatsApp выключена (D-098, D-100). Получателей, их наборы
+    # чисел и переключатели ведёт только владелец платформы.
+    "console.summary": {Role.PLATFORM_OWNER},
 }
 
 

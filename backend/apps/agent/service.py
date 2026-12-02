@@ -101,6 +101,8 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     dialog = channels.get_dialog(user, dialog_id)
     if dialog.is_personal:
         raise ApiProblem(409, "personal_dialog")
+    if dialog.is_staff:
+        raise ApiProblem(409, "staff_dialog")  # сводка сотруднику: черновик ответа не нужен
     message = channels.awaiting(dialog)
     if message is None:
         raise ApiProblem(409, "nothing_to_answer")

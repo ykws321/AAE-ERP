@@ -12,10 +12,22 @@ console = Router(tags=["telegram"])
 account = Router(tags=["telegram"])
 
 
+class ChatOut(Schema):
+    id: int
+    name: str
+    morning: bool
+    metrics: list[str]
+
+
 class StateOut(Schema):
     on: bool
     token_set: bool
     bot_name: str
+    links: list[ChatOut]
+
+
+class MetricsIn(Schema):
+    metrics: list[str]
 
 
 class OnIn(Schema):
@@ -42,9 +54,16 @@ def state(request):
 
 @console.post("/state", response=StateOut)
 @require_section("console")
-@require_action("console.telegram")
+@require_action("console.summary")
 def set_state(request, body: OnIn):
     return service.set_on(request.user, body.on, request=request)
+
+
+@console.post("/links/{link_id}/metrics", response=StateOut)
+@require_section("console")
+@require_action("console.summary")
+def set_metrics(request, link_id: int, body: MetricsIn):
+    return service.set_metrics(request.user, link_id, body.metrics, request=request)
 
 
 @account.get("", response=OwnOut)

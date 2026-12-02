@@ -4,6 +4,8 @@
 from django.conf import settings
 from django.db import models
 
+from apps.summary.models import all_metrics
+
 
 class Switch(models.Model):
     """1 строка: сводка включена, имя бота, номер следующего обновления Telegram."""
@@ -34,6 +36,8 @@ class Link(models.Model):
     code_until = models.DateTimeField(null=True, blank=True)
     linked_at = models.DateTimeField(null=True, blank=True)
     morning = models.BooleanField(default=True)
+    # Набор чисел сводки (S56, D-100). Его задаёт владелец платформы в консоли.
+    metrics = models.JSONField(default=all_metrics)
     sent_on = models.DateField(null=True, blank=True)
 
     class Meta:

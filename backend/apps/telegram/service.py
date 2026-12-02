@@ -3,7 +3,7 @@
 
 import hashlib
 import secrets
-from datetime import time, timedelta
+from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -11,8 +11,8 @@ from django.utils import timezone
 from apps.accounts.models import Role
 from apps.audit.service import record
 from apps.jobs import service as jobs
-from apps.printing import service as printing
 from apps.reports import service as reports
+from apps.summary import service as summary
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
@@ -23,10 +23,8 @@ TOKEN = "telegram_bot_token"
 # Сводку получают руководители: РОП, директор, владелец платформы.
 ROLES = (Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER)
 CODE_MINUTES = 15
-MORNING = time(8, 0)
 POLL = "telegram.updates"
 SEND = "telegram.morning"
-WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
 # Тексты сообщений бота. Это не текст экрана: сообщение уходит в Telegram.
 TEXTS = {
     "linked": "CRM AlmatyAgroExport: Telegram привязан. Утренняя сводка придёт в 8:00.",
@@ -48,9 +46,27 @@ def is_on() -> bool:
 
 
 def state() -> dict:
-    """Состояние для консоли: включено ли, задан ли токен, имя бота. Значение токена не идёт."""
+    """Состояние для консоли: включено ли, задан ли токен, имя бота и привязанные чаты с их
+    наборами чисел. Значение токена и номер чата не идут."""
     switch = _switch()
-    return {"on": switch.on, "token_set": bool(vault.get(TOKEN)), "bot_name": switch.bot_name}
+    links = Link.objects.select_related("user").exclude(chat_id="").order_by("user__email")
+    return {
+        "on": switch.on,
+        "token_set": bool(vault.get(TOKEN)),
+        "bot_name": switch.bot_name,
+        "links": [{"id": link.pk, "name": link.user.get_full_name() or link.user.email,
+                   "morning": link.morning, "metrics": link.metrics} for link in links],
+    }  # fmt: skip
+
+
+def set_metrics(user, link_id: int, metrics, *, request=None) -> dict:
+    """Владелец платформы выбирает, какие числа сводки получает этот чат."""
+    metrics = summary.clean_metrics(metrics)
+    if not Link.objects.filter(pk=link_id).exclude(chat_id="").update(metrics=metrics):
+        raise ApiProblem(404, "not_found")
+    record("telegram.metrics", actor=user, request=request,
+           data={"link": link_id, "metrics": metrics})  # fmt: skip
+    return state()
 
 
 def set_on(user, on: bool, *, request=None) -> dict:
@@ -173,36 +189,24 @@ def poll(payload: dict | None = None) -> None:
         switch.save(update_fields=["offset", "updated_at"])
 
 
-def summary_text(day) -> str:
-    """Текст сводки за день: 5 главных чисел."""
-    numbers = reports.morning(day)
-    return "\n".join([
-        f"Сводка за {day:%d.%m.%Y}, {WEEKDAYS[day.weekday()]}",
-        f"Отгружено: {printing.money(numbers['shipped_sum'], 'KZT')}, "
-        f"заказов: {numbers['shipped_orders']}",
-        f"Новые лиды: {numbers['leads']}",
-        f"Новые клиенты: {numbers['new_clients']}",
-        f"Просрочено долга на утро: {printing.money(numbers['overdue'], 'KZT')}",
-        "Подробно — «Отчёты» в CRM.",
-    ])  # fmt: skip
-
-
 @jobs.handler(SEND, every=300)
 def morning(payload: dict | None = None) -> None:
-    """Сводка за вчера в 8:00 тем, кто привязал Telegram. 1 сводка в день каждому."""
+    """Сводка за вчера в 8:00 тем, кто привязал Telegram. 1 сводка в день каждому, со своим
+    набором чисел. Числа считаются 1 раз на проход."""
     token = vault.get(TOKEN)
     now = timezone.localtime()
-    if not is_on() or not token or now.time() < MORNING:
+    if not is_on() or not token or now.time() < summary.MORNING:
         return
     today = now.date()
+    day = today - timedelta(days=1)
     links = Link.objects.select_related("user").exclude(chat_id="").filter(morning=True)
-    text = None
+    numbers = None
     for link in links.exclude(sent_on=today):
         if not link.user.is_active or link.user.role not in ROLES:
             continue
-        text = text or summary_text(today - timedelta(days=1))
+        numbers = reports.morning(day) if numbers is None else numbers
         try:
-            _send(token, link.chat_id, text)
+            _send(token, link.chat_id, summary.text(day, link.metrics, numbers))
         except bot.BotError as problem:
             if problem.kind == "blocked":  # человек закрыл бота: чат больше не наш
                 link.chat_id = ""

@@ -673,8 +673,8 @@ def _link_client(dialog: Dialog, channel: Channel, name: str, *, create: bool = 
     """
     if channel.kind == Channel.Kind.EMAIL:
         return _link_mail_client(dialog, channel, name)
-    if not dialog.phone:
-        return
+    if not dialog.phone or dialog.is_staff:
+        return  # служебный диалог сотрудника: карточки клиента и лида нет (D-100)
     try:
         client = clients.find_by_phone(dialog.phone)
         if client is None and not create:
@@ -1018,7 +1018,8 @@ ANSWER_NORM_MINUTES = 120
 
 
 def unanswered(user, *, limit: int = 5) -> dict:
-    """Диалоги, где последнее сообщение — от клиента: он ждёт ответа. Личные диалоги не в счёт.
+    """Диалоги, где последнее сообщение — от клиента: он ждёт ответа. Личные и служебные диалоги
+    не в счёт.
 
     Звонок, история чатов до входа номера и ответ, который не ушёл, не меняют ожидание.
     late — сколько из них ждут дольше нормы. items — самые старые, для экрана дня.
@@ -1030,7 +1031,7 @@ def unanswered(user, *, limit: int = 5) -> dict:
         .order_by("-sent_at", "-id")
     )
     rows = (
-        Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False)
+        Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False, is_staff=False)
         .annotate(
             last_direction=Subquery(last.values("direction")[:1]),
             last_sent=Subquery(last.values("sent_at")[:1]),
@@ -1285,11 +1286,13 @@ def human_replied(dialog: Dialog, since: datetime) -> bool:
 def agent_may_answer(dialog: Dialog, now: datetime) -> str:
     """Причина, по которой агент молчит в диалоге. Пусто — агент может ответить.
 
-    Агент молчит: диалог личный, диалог ведёт человек, клиент написал «стоп»,
+    Агент молчит: диалог личный или служебный, диалог ведёт человек, клиент написал «стоп»,
     человек ответил клиенту за последние 12 часов.
     """
     if dialog.is_personal:
         return "personal"
+    if dialog.is_staff:
+        return "staff"
     if dialog.human_only:
         return "human_only"
     if openers.stopped(dialog):
@@ -1353,20 +1356,21 @@ GONE = Message.GONE
 
 
 def study_total(channel_id: int) -> int:
-    """Число диалогов номера, которые агент изучает."""
-    return Dialog.objects.filter(channel_id=channel_id, is_personal=False).count()
+    """Число диалогов номера, которые агент изучает: без личных и служебных."""
+    return Dialog.objects.filter(channel_id=channel_id, is_personal=False, is_staff=False).count()
 
 
 def study_dialogs(channel_id: int, after: int, limit: int) -> list[int]:
-    """Номера диалогов номера после after по возрастанию: без личных диалогов."""
-    rows = Dialog.objects.filter(channel_id=channel_id, is_personal=False, pk__gt=after)
+    """Номера диалогов номера после after по возрастанию: без личных и служебных диалогов."""
+    rows = Dialog.objects.filter(channel_id=channel_id, is_personal=False, is_staff=False,
+                                 pk__gt=after)  # fmt: skip
     return list(rows.order_by("pk").values_list("pk", flat=True)[:limit])
 
 
 def study_dialog(dialog_id: int) -> tuple[Dialog | None, list[Message]]:
     """Диалог и все его сообщения по порядку. Личного или удалённого диалога нет: (None, [])."""
     dialog = Dialog.objects.select_related("client").filter(pk=dialog_id).first()
-    if dialog is None or dialog.is_personal:
+    if dialog is None or dialog.is_personal or dialog.is_staff:
         return None, []
     return dialog, list(dialog.messages.order_by("sent_at", "id"))
 
@@ -1395,7 +1399,7 @@ def client_messages(client_id: int, limit: int) -> list[Message]:
     """
     rows = (
         Message.objects.select_related("dialog__channel")
-        .filter(dialog__client_id=client_id, dialog__is_personal=False)
+        .filter(dialog__client_id=client_id, dialog__is_personal=False, dialog__is_staff=False)
         .exclude(kind=Message.Kind.CALL)
         .order_by("-sent_at", "-id")[:limit]
     )
@@ -2293,20 +2297,21 @@ def media_file(user, message_id: int) -> tuple[Path, Message]:
 
 
 def new_dialogs(start, end) -> set[int]:
-    """Новые обращения за период (S54): диалоги номеров, созданные за период."""
+    """Новые обращения за период (S54): диалоги номеров, созданные за период.
+    Служебные диалоги сводки — не обращения (D-100)."""
     rows = Dialog.objects.filter(created_at__date__gte=start, created_at__date__lte=end,
-                                 is_personal=False)  # fmt: skip
+                                 is_personal=False, is_staff=False)  # fmt: skip
     return set(rows.values_list("pk", flat=True))
 
 
 def report_messages(start, end) -> list[dict]:
     """Сообщения номеров за период по порядку времени: для времени первого ответа.
 
-    Личные диалоги сотрудника в отчёт не входят."""
+    Личные и служебные диалоги в отчёт не входят."""
     # Исходящее сообщение в отчёт идёт, только когда ушло: из очереди оно может не уйти.
     rows = (
         Message.objects.filter(sent_at__date__gte=start, sent_at__date__lte=end,
-                               dialog__is_personal=False)
+                               dialog__is_personal=False, dialog__is_staff=False)
         .filter(Q(direction=Message.Direction.IN) | Q(status__in=Message.GONE))
         .select_related("dialog__channel__owner", "dialog__client", "author")
         .order_by("dialog_id", "sent_at", "id")
@@ -2368,7 +2373,7 @@ def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
     rows = (
         Dialog.objects.filter(channel_id=channel_id, client_id__in=list(client_ids),
-                              is_personal=False)
+                              is_personal=False, is_staff=False)
         .filter(Exists(wrote)).order_by("client_id", "-last_at", "-id")
     )  # fmt: skip
     found = {}
@@ -2397,6 +2402,44 @@ def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True) -> int:
     return message.pk
 
 
+# ---------- Утренняя сводка сотрудникам (S56, D-100) ----------
+
+
+def staff_channels() -> list[dict]:
+    """Номера WhatsApp, с которых может уйти сводка сотрудникам: режим «чтение и отправка»."""
+    rows = Channel.objects.filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+    return [
+        {"id": row.pk, "title": row.title, "working": row.state == Channel.State.WORKING}
+        for row in rows.order_by("title", "id")
+    ]
+
+
+def send_staff(channel_id: int, phone: str, title: str, text: str) -> int:
+    """Сводка сотруднику с номера компании: служебный диалог и обычная очередь номера.
+
+    Диалог служебный: нет карточки клиента, лида и ответа агента. «Стоп» сотрудника и пауза
+    номера останавливают сводку, как любое первое сообщение. Отказ — ApiProblem, в ленте
+    сообщения нет."""
+    digits = CARD_PHONE.fullmatch(phone or "")
+    if digits is None:
+        raise ApiProblem(422, "bad_phone")
+    channel = Channel.objects.filter(pk=channel_id, kind=Channel.Kind.WHATSAPP).first()
+    if channel is None:
+        raise ApiProblem(404, "not_found")
+    with transaction.atomic():
+        dialog, _ = _open_dialog(channel, f"{digits.group(1)}@s.whatsapp.net", phone,
+                                 title=title[:120])  # fmt: skip
+        dialog.channel = channel
+        _check_open(dialog)
+        if not dialog.is_staff:
+            # Новый диалог или сотрудник уже писал на номер: диалог становится служебным.
+            Dialog.objects.filter(pk=dialog.pk).update(is_staff=True, human_only=True)
+            dialog.is_staff = dialog.human_only = True
+        opener = openers.is_opener(dialog, timezone.now())
+        message = _queue(_outgoing(None, dialog, text, opener=opener))
+    return message.pk
+
+
 def dialog_channel(dialog_id: int) -> int | None:
     return Dialog.objects.filter(pk=dialog_id).values_list("channel_id", flat=True).first()
 
@@ -2406,7 +2449,7 @@ def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
 
     channel_id пусто — номер, где клиент писал последним. «Стоп» — диалога нет."""
     wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
-    rows = Dialog.objects.filter(client_id=client_id, is_personal=False,
+    rows = Dialog.objects.filter(client_id=client_id, is_personal=False, is_staff=False,
                                  channel__mode=Channel.Mode.SEND).filter(Exists(wrote))  # fmt: skip
     if channel_id is not None:
         rows = rows.filter(channel_id=channel_id)

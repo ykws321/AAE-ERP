@@ -2,70 +2,11 @@ import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { TelegramOwn, TelegramState } from "../types";
-import { ErrorLine, NoteLine } from "../ui";
+import type { TelegramOwn } from "../types";
+import { NoteLine } from "../ui";
 import type { Note } from "../ui";
 
 const g = t.telegram;
-
-// Консоль: утренняя сводка в Telegram. Компания Telegram не использует: выключено (D-098).
-export function TelegramBlock({ turn }: { turn: number }) {
-  const [state, setState] = useState<TelegramState | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    getJson<TelegramState>("/api/v1/telegram/state")
-      .then((data) => active && setState(data))
-      .catch((problem) => active && setError(problemText(problem)));
-    return () => {
-      active = false;
-    };
-  }, [turn]);
-
-  async function flip() {
-    if (!state) return;
-    setBusy(true);
-    try {
-      setState(await postJson<TelegramState>("/api/v1/telegram/state", { on: !state.on }));
-      setError("");
-    } catch (problem) {
-      setError(problemText(problem));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="console-block">
-      <h2>{g.block}</h2>
-      <p className="muted">{g.blockHint}</p>
-      {error && <ErrorLine text={error} />}
-      {state && (
-        <ul className="keys">
-          <li>
-            <div>
-              <b>{g.morning}</b>
-              <small>{state.token_set ? g.tokenSet(state.bot_name) : g.noToken}</small>
-            </div>
-            <span className={`badge ${state.on ? "state-working" : ""}`}>
-              {state.on ? g.on : g.off}
-            </span>
-            <button
-              className="ghost compact"
-              type="button"
-              disabled={busy || (!state.on && !state.token_set)}
-              onClick={flip}
-            >
-              {state.on ? g.turnOff : g.turnOn}
-            </button>
-          </li>
-        </ul>
-      )}
-    </section>
-  );
-}
 
 // Профиль: свой чат Telegram. Блок виден, только если сводка компании включена.
 export function TelegramPart() {

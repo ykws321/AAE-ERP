@@ -15,7 +15,7 @@ import type {
   VoiceState,
 } from "../types";
 import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
-import { TelegramBlock } from "./TelegramParts";
+import { SummaryBlock } from "./SummaryBlock";
 
 const API = "/api/v1/console/secrets";
 type Rows = { items: SecretRow[] };
@@ -646,7 +646,7 @@ export default function Console() {
       <LoginsBlock />
       <JobsBlock />
       <BackupBlock />
-      <TelegramBlock turn={keysTurn} />
+      <SummaryBlock turn={keysTurn} />
       <section className="console-block">
         <h2>{t.console.channels}</h2>
         <p className="muted">{t.console.channelsHint}</p>

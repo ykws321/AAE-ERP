@@ -333,6 +333,7 @@ export type ChatDialog = {
   client_id: number | null;
   client: string;
   is_personal: boolean;
+  is_staff: boolean;
   // «Ведёт человек»: агент не отвечает в диалоге.
   human_only: boolean;
   unread: number;
@@ -923,10 +924,41 @@ export interface ReportSetup {
   plan_rules: boolean;
 }
 
+export interface TelegramChat {
+  id: number;
+  name: string;
+  morning: boolean;
+  metrics: string[];
+}
+
 export interface TelegramState {
   on: boolean;
   token_set: boolean;
   bot_name: string;
+  links: TelegramChat[];
+}
+
+// Утренняя сводка в WhatsApp (S56): получатели — сотрудники, у каждого свой набор чисел.
+export interface SummaryRecipient {
+  id: number;
+  user_id: number;
+  name: string;
+  active: boolean;
+  phone: string;
+  metrics: string[];
+  sent_on: string | null;
+  status: string;
+  error: string;
+}
+
+export interface SummaryState {
+  on: boolean;
+  channel_id: number | null;
+  channels: { id: number; title: string; working: boolean }[];
+  people: { id: number; name: string }[];
+  metrics: string[];
+  max: number;
+  recipients: SummaryRecipient[];
 }
 
 export interface TelegramOwn {

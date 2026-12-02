@@ -649,10 +649,14 @@ function Feed(props: {
               <small className="num">
                 {[
                   formatPhone(dialog.phone) || dialog.address,
-                  dialog.client_id ? clientLabel(dialog) : t.chat.noCard,
+                  dialog.is_staff
+                    ? t.chat.staffBadge
+                    : dialog.client_id
+                      ? clientLabel(dialog)
+                      : t.chat.noCard,
                   dialog.channel,
                   feed?.stopped ? t.chat.stopBadge : "",
-                  dialog.human_only ? t.chat.humanBadge : "",
+                  dialog.human_only && !dialog.is_staff ? t.chat.humanBadge : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -703,7 +707,7 @@ function Feed(props: {
                   <span className="chat-tool-label">{t.chat.toolStop}</span>
                 </button>
               )}
-              {!dialog.is_personal && (
+              {!dialog.is_personal && !dialog.is_staff && (
                 <button
                   className="icon-button"
                   type="button"
@@ -872,21 +876,26 @@ function Feed(props: {
           }}
         />
       )}
-      {props.draftsOn && feed && dialog && !dialog.is_personal && !selecting && (
-        <DraftPanel
-          dialogId={dialogId}
-          waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
-          canSend={feed.can_send}
-          onUse={setText}
-          onAttach={(files) =>
-            void act(async () => {
-              for (const file of files) {
-                await postJson(`${API}/dialogs/${dialogId}/send-library`, { file_id: file.id });
-              }
-            })
-          }
-        />
-      )}
+      {props.draftsOn &&
+        feed &&
+        dialog &&
+        !dialog.is_personal &&
+        !dialog.is_staff &&
+        !selecting && (
+          <DraftPanel
+            dialogId={dialogId}
+            waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
+            canSend={feed.can_send}
+            onUse={setText}
+            onAttach={(files) =>
+              void act(async () => {
+                for (const file of files) {
+                  await postJson(`${API}/dialogs/${dialogId}/send-library`, { file_id: file.id });
+                }
+              })
+            }
+          />
+        )}
       {/* Лимитов переписки нет (D-062): строка видна, только если первым писать нельзя. */}
       {feed && dialog && feed.can_send && feed.compose.blocked && (
         <p className="chat-opener blocked">{errorText(feed.compose.blocked)}</p>

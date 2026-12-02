@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.audit.models import AuditLog
 from apps.clients.models import Client
 from apps.orders.models import Order
+from apps.summary.models import METRICS
 from apps.telegram import bot, service
 from apps.telegram.models import Link, Switch
 from apps.vault import service as vault
@@ -83,7 +84,8 @@ def test_off_by_default_does_nothing(client, staff, fake, monkeypatch):  # noqa:
 
 def test_owner_switches_it_on(client, staff, fake):  # noqa: F811
     chat.login(client, staff["boss"])
-    assert client.get(CONSOLE).json() == {"on": False, "token_set": False, "bot_name": ""}
+    assert client.get(CONSOLE).json() == {"on": False, "token_set": False, "bot_name": "",
+                                          "links": []}  # fmt: skip
     assert post(client, CONSOLE, {"on": True}).json() == {"error": "telegram_no_token"}
     vault.set_value(service.TOKEN, "123:probe", actor=staff["boss"])
     assert post(client, CONSOLE, {"on": True}).json()["on"] is True
@@ -189,6 +191,34 @@ def test_morning_summary_once_a_day(client, staff, fake, monkeypatch):  # noqa: 
     service.morning({})
     assert set(Link.objects.filter(user__in=(staff["head"], staff["director"]))
                .values_list("chat_id", flat=True)) == {""}  # бот закрыт — чата нет  # fmt: skip
+
+
+def test_owner_picks_numbers_per_chat(client, staff, fake, monkeypatch):  # noqa: F811
+    turn_on(staff)
+    head = Link.objects.create(user=staff["head"], chat_id="1")
+    Link.objects.create(user=staff["director"], chat_id="")  # не привязан: в консоли его нет
+    chat.login(client, staff["boss"])
+    links = client.get(CONSOLE).json()["links"]
+    assert links == [{"id": head.pk, "name": "head@example.kz", "morning": True,
+                      "metrics": list(METRICS)}]  # fmt: skip
+    path = f"/api/v1/telegram/links/{head.pk}/metrics"
+    assert post(client, path, {"metrics": ["salary"]}).json() == {"error": "bad_metrics"}
+    assert post(client, path, {"metrics": ["leads", "overdue"]}).json()["links"][0]["metrics"] == [
+        "leads", "overdue"]  # fmt: skip
+    other = Link.objects.get(user=staff["director"])
+    assert post(client, f"/api/v1/telegram/links/{other.pk}/metrics",
+                {"metrics": ["leads"]}).json() == {"error": "not_found"}  # fmt: skip
+    assert AuditLog.objects.filter(action="telegram.metrics").count() == 1
+    chat.login(client, staff["head"])
+    assert post(client, path, {"metrics": ["leads"]}).json() == {"error": "forbidden"}
+
+    monkeypatch.setattr(timezone, "now", lambda: timezone.make_aware(datetime(2026, 12, 2, 8, 5)))
+    service.morning({})
+    assert fake.sent()[0][1].splitlines()[1:] == [
+        "Новые лиды: 0",
+        "Просрочено долга на утро: 0\u00a0₸",
+        "Подробно — «Отчёты» в CRM.",
+    ]
 
 
 def test_down_telegram_retries_later(staff, fake, monkeypatch):  # noqa: F811

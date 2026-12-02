@@ -493,8 +493,8 @@ MUTATIONS = [
     # Экран дня (S46): менеджер видит только свои номера, блоки руководителя — по праву.
     (
         "apps/channels/service.py",
-        "Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False)",
-        "Dialog.objects.filter(is_personal=False)",
+        "channel__in=visible_channels(user), is_personal=False, is_staff=False)",
+        "is_personal=False, is_staff=False)",
     ),
     (
         "apps/agent/service.py",
@@ -569,8 +569,61 @@ MUTATIONS = [
     ),
     (
         "apps/telegram/service.py",
-        "    if not is_on() or not token or now.time() < MORNING:",
-        "    if not token or now.time() < MORNING:",
+        "    if not is_on() or not token or now.time() < summary.MORNING:",
+        "    if not token or now.time() < summary.MORNING:",
+    ),
+    # Сводка в WhatsApp (S56, D-100): выключена, до 5 сотрудников, свой набор чисел,
+    # служебный диалог без лида и агента.
+    (
+        "apps/summary/models.py",
+        "    on = models.BooleanField(default=False)",
+        "    on = models.BooleanField(default=True)",
+    ),
+    (
+        "apps/summary/service.py",
+        "    if not switch.on or switch.channel_id is None or now.time() < MORNING:",
+        "    if switch.channel_id is None or now.time() < MORNING:",
+    ),
+    (
+        "apps/summary/service.py",
+        "        if Recipient.objects.count() >= MAX_RECIPIENTS:",
+        "        if Recipient.objects.count() > MAX_RECIPIENTS:",
+    ),
+    (
+        "apps/summary/service.py",
+        "    if clients.find_by_phone(phone) is not None:",
+        "    if False:",
+    ),
+    (
+        "apps/summary/service.py",
+        "    rows = [LINES[key](numbers) for key in METRICS if key in metrics]",
+        "    rows = [LINES[key](numbers) for key in METRICS]",
+    ),
+    (
+        "apps/telegram/service.py",
+        "            _send(token, link.chat_id, summary.text(day, link.metrics, numbers))",
+        "            _send(token, link.chat_id, summary.text(day, list(METRICS), numbers))",
+    ),
+    (
+        "apps/channels/service.py",
+        "            Dialog.objects.filter(pk=dialog.pk).update(is_staff=True, human_only=True)",
+        "            pass",
+    ),
+    (
+        "apps/channels/service.py",
+        "    if not dialog.phone or dialog.is_staff:",
+        "    if not dialog.phone:",
+    ),
+    ("apps/channels/service.py", '    if dialog.is_staff:\n        return "staff"\n', ""),
+    (
+        "apps/channels/service.py",
+        "        dialog.channel = channel\n        _check_open(dialog)\n",
+        "        dialog.channel = channel\n",
+    ),
+    (
+        "apps/agent/service.py",
+        '    if dialog.is_staff:\n        raise ApiProblem(409, "staff_dialog")',
+        "",
     ),
     # Агенты (S54): быстрый ответ за 5 минут, контрольная группа возврата клиентов.
     (
