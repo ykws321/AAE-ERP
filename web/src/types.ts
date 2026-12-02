@@ -1255,6 +1255,8 @@ export interface ClientOrders {
   debt: string;
   overdue: string;
   overdue_orders: number;
+  // Лимит минус долг; условий нет — null (A-035).
+  free_limit: string | null;
   orders: OrderRow[];
   frequent: {
     product_id: number;

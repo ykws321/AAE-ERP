@@ -172,6 +172,19 @@ def test_panels_follow_roles_and_count_the_system_data(client, staff, gw, settin
     assert (tiles["debt"], tiles["debt_orders"]) == ("1800.00", 3)
     ages = {item["key"]: item["value"] for item in debts["bars"][0]["items"]}
     assert ages["90_plus"] == "300.00"  # отгрузка 95+ дней назад
+    # Долг и просрочка по клиентам и по менеджерам на 1 экране (A-032): сумма клиентов = долг.
+    assert [table["key"] for table in debts["tables"]] == ["managers", "clients"]
+    by_client = debts["tables"][1]["rows"]
+    assert sum(Decimal(row["debt"]) for row in by_client) == Decimal(tiles["debt"])
+    assert sum(row["debt_orders"] for row in by_client) == tiles["debt_orders"]
+    assert [row["debt"] for row in by_client] == sorted(
+        (row["debt"] for row in by_client), key=Decimal, reverse=True
+    )
+    assert {"client", "owner", "debt", "overdue"} <= set(by_client[0])
+    # Суммы по срокам долга — деньги: экран пишет «331 500 ₸», а не «331500.00».
+    for table in debts["tables"]:
+        kinds = {column["key"]: column["kind"] for column in table["columns"]}
+        assert {kinds[f"age_{age}"] for age in m.DEBT_AGES} == {"money"}, table["key"]
     assert get(client, "nope").json() == {"error": "not_found"}
     assert get(client, "sales", docs="grey").json() == {"error": "bad_docs"}
     assert get(client, "sales", day_from="2026-12-01", day_to="2026-11-01").json() == {

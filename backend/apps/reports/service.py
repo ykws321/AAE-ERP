@@ -126,7 +126,11 @@ def _tile(key, value) -> dict:
 
 
 def _columns(*keys) -> list[dict]:
-    return [{"key": key, "kind": m.CATALOG.get(key, "text")} for key in keys]
+    # Сумма долга по сроку (age_0_30 и др.) — деньги, как сам долг.
+    return [
+        {"key": key, "kind": "money" if key.startswith("age_") else m.CATALOG.get(key, "text")}
+        for key in keys
+    ]
 
 
 def _history(start, end, docs) -> list[dict]:
@@ -236,6 +240,18 @@ def _debts(docs) -> dict:
                      "debt": m.shipped_sum(part), "overdue": m.overdue(part, today),
                      **{f"age_{age}": value for age, value in ages.items()}})  # fmt: skip
     rows.sort(key=lambda row: (-row["debt"], row["owner"]))
+    # Долг и просрочка по клиентам (A-032): тот же расчёт, что у менеджеров.
+    by_client = defaultdict(list)
+    for row in debts:
+        by_client[row["client_id"]].append(row)
+    clients = []
+    for part in by_client.values():
+        ages = m.debt_ages(part, today)
+        clients.append({"client": part[0]["client"], "owner": part[0]["owner"] or "",
+                        "debt_orders": len(part), "debt": m.shipped_sum(part),
+                        "overdue": m.overdue(part, today),
+                        **{f"age_{age}": value for age, value in ages.items()}})  # fmt: skip
+    clients.sort(key=lambda row: (-row["debt"], row["client"]))
     ages = m.debt_ages(debts, today)
     return {
         "tiles": [
@@ -254,7 +270,19 @@ def _debts(docs) -> dict:
                     *(f"age_{age}" for age in m.DEBT_AGES),
                 ),
                 "rows": rows,
-            }
+            },
+            {
+                "key": "clients",
+                "columns": _columns(
+                    "client",
+                    "owner",
+                    "debt_orders",
+                    "debt",
+                    "overdue",
+                    *(f"age_{age}" for age in m.DEBT_AGES),
+                ),
+                "rows": clients,
+            },
         ],  # fmt: skip
         "bars": [
             {

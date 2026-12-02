@@ -127,6 +127,8 @@ class ClientOrdersOut(Schema):
     debt: Decimal
     overdue: Decimal
     overdue_orders: int
+    # Лимит минус долг; условий клиента нет — None (A-035).
+    free_limit: Decimal | None
     orders: list[RowOut]
     frequent: list[FrequentOut]
     rhythm: RhythmOut | None
