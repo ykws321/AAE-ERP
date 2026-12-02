@@ -15,6 +15,7 @@ export type Kind =
   | "datetime"
   | "state"
   | "plan"
+  | "qty"
   | "text";
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
@@ -53,7 +54,16 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
   if (kind === "plan") return t.reports.planStatus[text] ?? text;
+  if (kind === "qty") return quantity(text);
   return text;
+}
+
+// Количество товара: «18.250» → «18,25», «20.000» → «20». Разряды — как у счёта.
+function quantity(text: string): string {
+  const [whole, part = ""] = text.split(".");
+  const tail = part.replace(/0+$/, "");
+  const grouped = formatCount(Number(whole));
+  return tail ? `${grouped},${tail}` : grouped;
 }
 
 // Подпись столбца или плитки: сначала подпись столбца, затем подпись метрики каталога.
@@ -86,6 +96,7 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "part") return t.reports.bonusParts[String(value)] ?? String(value);
   if (column === "skill") return t.agentSkills[String(value)] ?? String(value);
   if (column === "xyz") return value ? String(value) : "—";
+  if (column === "signal") return t.reports.signals[String(value)] ?? String(value);
   return null;
 }
 

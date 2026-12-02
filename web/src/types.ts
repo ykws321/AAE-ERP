@@ -924,6 +924,13 @@ export interface ReportSetup {
   plan_rules: boolean;
 }
 
+export interface ForecastAnalysis {
+  text: string;
+  day: string | null;
+  made_at: string | null;
+  made_by: string;
+}
+
 export interface TelegramChat {
   id: number;
   name: string;

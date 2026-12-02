@@ -1,6 +1,6 @@
 """Раздел «Отчёты»: панели по ролям, период и режим документов."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from django.http import HttpResponse
@@ -44,6 +44,26 @@ class PanelOut(Schema):
 @require_section("reports")
 def setup(request):
     return service.setup(request.user)
+
+
+class AnalysisOut(Schema):
+    text: str
+    day: date | None
+    made_at: datetime | None
+    made_by: str
+
+
+@router.get("/forecast/analysis", response=AnalysisOut)
+@require_section("reports")
+def analysis(request):
+    """Разбор ИИ по прогнозу компании за сегодня (S57)."""
+    return service.analysis(request.user)
+
+
+@router.post("/forecast/analysis", response=AnalysisOut)
+@require_section("reports")
+def make_analysis(request):
+    return service.make_analysis(request.user, request=request)
 
 
 class FileIn(Schema):

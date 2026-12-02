@@ -1361,6 +1361,7 @@ def _line_row(line: Line) -> dict:
         "owner_id": order.owner_id,
         "owner": _person(order.owner),
         "client_id": order.client_id,
+        "shipped_on": timezone.localtime(order.shipped_at).date() if order.shipped_at else None,
         "product_id": line.product_id,
         "product": line.name,
         "group": line.product.group_name,

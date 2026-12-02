@@ -1523,6 +1523,33 @@ p.qr-done {
   display: flex;
   gap: 8px;
 }
+/* Разбор ИИ по прогнозу (S57): текст модели с абзацами, плотная поверхность. */
+.analysis {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  margin: 8px 0 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+.analysis-head h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.analysis-text {
+  max-width: 80ch;
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
 /* Утренняя сводка (S56): числа получателя — строка меток под именем, на всю ширину строки. */
 .console-block h3 {
   margin: 8px 0 0;

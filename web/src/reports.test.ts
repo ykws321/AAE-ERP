@@ -111,3 +111,17 @@ describe("подписи панели", () => {
     });
   });
 });
+
+describe("forecast cells", () => {
+  it("shows a quantity without trailing zeros", () => {
+    expect(formatMetric("qty", "18.250")).toBe("18,25");
+    expect(formatMetric("qty", "20.000")).toBe("20");
+    expect(formatMetric("qty", "106")).toBe("106");
+    expect(formatMetric("qty", null)).toBe("—");
+  });
+
+  it("names the demand signal", () => {
+    expect(cellText("signal", "text", "stopped")).toBe("Стоп");
+    expect(cellText("signal", "text", "up")).toBe("Растёт");
+  });
+});
