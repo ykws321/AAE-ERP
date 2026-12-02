@@ -26,6 +26,9 @@ PRODUCT_FIELDS = [
     "pack_unit", "is_active",
 ]  # fmt: skip
 PACK = re.compile(r"\(\s*(\d+(?:[.,]\d+)?)\s*(кг|гр|г|л|мл|шт)\.?\s*\)\s*$", re.I)
+# Вес или объём в любом месте названия (T16): «Глазурь 25 кг», «мешок 25 кг», «6х1кг».
+# Единица — отдельное слово; «г/л» — концентрация, не фасовка.
+WEIGHT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(кг|kg|гр|г|мл|л)\.?(?!\w)(?!\s*/)", re.I)
 
 
 def name_key(name: str) -> str:
@@ -34,16 +37,22 @@ def name_key(name: str) -> str:
 
 
 def parse_pack(name: str) -> tuple[Decimal | None, str]:
-    """Фасовка из конца названия: «Глазурь (25кг)» даёт 25 и «кг»."""
-    match = PACK.search(name)
+    """Фасовка из названия: «Глазурь (25кг)» даёт 25 и «кг».
+
+    Скобка в конце названия — фасовка, в том числе в штуках. Иначе фасовка — последний вес
+    или объём в названии: «Глазурь белая 25 кг», «Сахар (25кг) новый», «Мак ведро 5 кг».
+    """
+    match = PACK.search(name) or next(reversed(list(WEIGHT.finditer(name))), None)
     if not match:
         return None, ""
     try:
         size = Decimal(match.group(1).replace(",", "."))
     except InvalidOperation:
         return None, ""
+    if size <= 0:
+        return None, ""
     unit = match.group(2).lower()
-    return size, "г" if unit == "гр" else unit
+    return size, {"гр": "г", "kg": "кг"}.get(unit, unit)
 
 
 @transaction.atomic
