@@ -24,7 +24,8 @@ class Client(models.Model):
     contact_person = models.CharField("контактное лицо", max_length=255, blank=True)
     bin = models.CharField("БИН или ИИН", max_length=12, blank=True, db_index=True)
     address = models.CharField("адрес", max_length=255, blank=True)
-    email = models.CharField("почта", max_length=120, blank=True)
+    # Почта до 254 знаков: письмо в ящик компании находит карточку по адресу (S25).
+    email = models.CharField("почта", max_length=254, blank=True)
     site = models.CharField("сайт", max_length=200, blank=True)
     note = models.TextField("заметка", blank=True)
     manager_name = models.CharField("исполнитель из файла", max_length=120, blank=True)

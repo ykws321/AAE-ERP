@@ -135,6 +135,12 @@ def find_by_phone(text: str, city: str = "") -> Client | None:
     return contact.client if contact else None
 
 
+def find_by_email(address: str) -> Client | None:
+    """Клиент с этой почтой (S25): письмо в ящик компании находит карточку."""
+    address = " ".join(str(address or "").split()).lower()
+    return Client.objects.filter(email=address).order_by("id").first() if address else None
+
+
 # Поля, которые человек правит руками. Статус задачи и статус из файла приходят из Excel.
 EDITABLE = (
     "name", "city", "activity", "status", "contact_person", "bin", "address", "email", "site",

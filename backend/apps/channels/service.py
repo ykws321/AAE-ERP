@@ -26,7 +26,7 @@ from apps.vault import service as vault
 from config.errors import ApiProblem
 from config.text import ascii_digits
 
-from . import gateway, openers, transcribe
+from . import gateway, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 
 User = get_user_model()
@@ -50,6 +50,10 @@ OFFLINE_PATIENCE = timedelta(minutes=10)
 SEEN_BATCH = 50
 # Фоновое задание: раз в 5 минут система читает состояние номеров из шлюза.
 STATE = "channels.state"
+# Почтовый ящик (S25): чтение «Входящих» раз в 2 минуты.
+MAIL = "channels.mail"
+MAIL_EVERY = 120
+MAIL_FIELDS = ("mail_address", "imap_host", "imap_port", "smtp_host", "smtp_port", "mail_login")
 # Номер есть в шлюзе: система держит его вебхук в порядке.
 IN_GATEWAY = (Channel.State.QR, Channel.State.WORKING)
 DIALOG_LOCK = 7304  # номер замка базы на время записи нового диалога номера
@@ -197,19 +201,77 @@ def create_channel(data: dict, *, actor, request=None) -> Channel:
     rule = data.get("lead_rule") or (Channel.LeadRule.OWNER if owner else Channel.LeadRule.MANUAL)
     if rule not in Channel.LeadRule.values:
         raise ApiProblem(422, "bad_rule")
+    kind = data.get("kind") or Channel.Kind.WHATSAPP
+    if kind not in (Channel.Kind.WHATSAPP, Channel.Kind.EMAIL):
+        raise ApiProblem(422, "bad_kind")
     with transaction.atomic():
-        channel = Channel(title=title, owner=owner, lead_rule=rule, created_by=actor,
+        channel = Channel(title=title, owner=owner, lead_rule=rule, created_by=actor, kind=kind,
                           code=f"new-{uuid.uuid4().hex[:16]}")  # fmt: skip
+        if kind == Channel.Kind.EMAIL:
+            _set_mailbox(channel, data, required=True)
         _check_rule(channel, members)
         channel.save()
         # Код номера = имя номера в шлюзе. База не выдаёт 1 id дважды: коды не повторяются.
-        channel.code = f"wa{channel.pk}"
+        channel.code = f"{'mail' if kind == Channel.Kind.EMAIL else 'wa'}{channel.pk}"
         channel.save(update_fields=["code"])
         _set_members(channel, members)
     record("chat.channel_created", actor=actor, request=request, obj=channel,
-           data={"code": channel.code, "owner": owner.pk if owner else None,
+           data={"code": channel.code, "kind": kind, "owner": owner.pk if owner else None,
                  "members": [user.pk for user in members], "lead_rule": rule})  # fmt: skip
     return channel
+
+
+def _set_mailbox(channel: Channel, data: dict, *, required: bool = False) -> dict:
+    """Адрес, серверы и вход ящика. Пароль система хранит шифром и никому не отдаёт.
+
+    Отдаёт изменённые поля без пароля: их пишет журнал. Смена настроек — чтение заново
+    с конца «Входящих» после следующего подключения.
+    """
+    done = {}
+    for name in MAIL_FIELDS:
+        if name not in data or data[name] is None:
+            continue
+        value = data[name]
+        if name.endswith("_port"):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+                raise ApiProblem(422, "bad_mailbox")
+        else:
+            value = str(value).strip()[:254]
+            if name == "mail_address":
+                value = value.lower()
+            good = mail.valid_address(value) if name == "mail_address" else (
+                mail.valid_host(value) if name.endswith("_host") else bool(value)
+            )  # fmt: skip
+            if value and not good:
+                raise ApiProblem(422, "bad_mailbox")
+        if value != getattr(channel, name):
+            setattr(channel, name, value)
+            done[name] = value
+    password = data.get("mail_password")
+    if password:
+        channel.mail_secret = vault.seal(str(password))
+        done["mail_password"] = True  # журнал пишет факт смены, а не пароль
+    if not channel.mail_login and channel.mail_address:
+        channel.mail_login = channel.mail_address
+    if required and not (channel.mail_address and channel.imap_host and channel.smtp_host):
+        raise ApiProblem(422, "bad_mailbox")
+    if done:
+        channel.mail_uid = channel.mail_uidvalidity = 0
+        if channel.state == Channel.State.WORKING:
+            channel.state, channel.state_at = Channel.State.STOPPED, timezone.now()
+    return done
+
+
+def _mail_settings(channel: Channel) -> tuple[dict, str]:
+    """Настройки ящика для модуля mail и пароль. Пароля нет — ящик не подключить."""
+    password = vault.unseal(channel.mail_secret) if channel.mail_secret else None
+    if not password:
+        raise mail.MailError("mail_no_password")
+    settings_ = {"address": channel.mail_address, "imap_host": channel.imap_host,
+                 "imap_port": channel.imap_port, "smtp_host": channel.smtp_host,
+                 "smtp_port": channel.smtp_port,
+                 "login": channel.mail_login or channel.mail_address}  # fmt: skip
+    return settings_, password
 
 
 def _set_mailing_rules(channel: Channel, changes: dict, actor) -> dict:
@@ -287,6 +349,8 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
         if typing is not None and bool(typing) != channel.typing_on:
             channel.typing_on = done["typing_on"] = bool(typing)
         done.update(_set_mailing_rules(channel, changes, actor))
+        if channel.kind == Channel.Kind.EMAIL:
+            done.update(_set_mailbox(channel, changes, required=True))
         if done:
             _check_rule(channel, members)
             channel.save()
@@ -296,8 +360,32 @@ def update_channel(channel_id: int, changes: dict, *, actor, request=None) -> Ch
     return channel
 
 
+def _connect_mailbox(channel: Channel, *, actor, request=None) -> Channel:
+    """Подключение ящика: вход в IMAP и SMTP. Старые письма система не читает: чтение идёт
+    с последнего письма «Входящих» на момент подключения."""
+    try:
+        settings_, password = _mail_settings(channel)
+        place = mail.check(settings_, password)
+    except mail.MailError as problem:
+        Channel.objects.filter(pk=channel.pk).update(mail_error=problem.code)
+        channel.mail_error = problem.code
+        _set_state(channel, Channel.State.FAILED)
+        record("chat.channel_started", actor=actor, request=request, obj=channel,
+               data={"state": channel.state, "error": problem.code})  # fmt: skip
+        return channel
+    channel.mail_uid, channel.mail_uidvalidity = place["uid"], place["uidvalidity"]
+    channel.mail_error = ""
+    channel.save(update_fields=["mail_uid", "mail_uidvalidity", "mail_error"])
+    _set_state(channel, Channel.State.WORKING)
+    record("chat.channel_started", actor=actor, request=request, obj=channel,
+           data={"state": channel.state})  # fmt: skip
+    return channel
+
+
 def connect(channel: Channel, *, actor, request=None) -> Channel:
     """Запускает сессию номера в шлюзе. После этого шлюз отдаёт QR-код."""
+    if channel.kind == Channel.Kind.EMAIL:
+        return _connect_mailbox(channel, actor=actor, request=request)
     try:
         state = gateway.start(channel.code)
     except gateway.GatewayError:
@@ -323,7 +411,9 @@ def _read_state(channel: Channel) -> None:
 
 
 def refresh(channel: Channel) -> Channel:
-    """Кнопка «Обновить»: состояние номера из шлюза."""
+    """Кнопка «Обновить»: состояние номера из шлюза. У ящика состояние ведёт чтение почты."""
+    if channel.kind == Channel.Kind.EMAIL:
+        return channel
     try:
         _read_state(channel)
     except gateway.GatewayError:
@@ -354,8 +444,65 @@ def _state_job(payload: dict) -> None:
         raise jobs.Failed("gateway_error")  # консоль платформы покажет ошибку задания
 
 
+def _mail_events(mailbox: dict) -> list[dict]:
+    """1 письмо — 1 сообщение текста и по 1 сообщению на каждое вложение."""
+    stamp = int(mailbox["sent_at"].timestamp())
+    base = {"chat_id": mailbox["address"], "phone": "", "from_me": False, "name": mailbox["name"],
+            "media": {}, "sent_at": stamp, "subject": mailbox["subject"]}  # fmt: skip
+    events = []
+    if mailbox["text"] or not mailbox["files"]:
+        events.append({**base, "remote_id": mailbox["message_id"], "kind": "text",
+                       "text": mailbox["text"]})  # fmt: skip
+    for number, item in enumerate(mailbox["files"], start=1):
+        events.append({**base, "remote_id": f"{mailbox['message_id']}#{number}",
+                       "kind": file_kind(item["mime"]), "text": "", "file": item})  # fmt: skip
+    return events
+
+
+def _read_mailbox(channel: Channel) -> int:
+    """1 проход по «Входящим» ящика. Место чтения система сдвигает только после записи писем."""
+    settings_, password = _mail_settings(channel)
+    found = mail.fetch(settings_, password, after=channel.mail_uid,
+                       validity=channel.mail_uidvalidity)  # fmt: skip
+    stored = 0
+    for mailbox in found["mails"]:
+        for event in _mail_events(mailbox):
+            item = event.pop("file", None)
+            if item is not None:
+                lost = {"media_mime": item["mime"], "media_name": item["name"], "media_error": True}
+                event["stored_media"] = lost if item["lost"] else _store_file(
+                    channel, item["data"], item["mime"], item["name"]
+                )  # fmt: skip
+            stored += _store(channel, event) == "stored"
+    Channel.objects.filter(pk=channel.pk).update(
+        mail_uid=found["uid"], mail_uidvalidity=found["uidvalidity"], mail_error=""
+    )
+    return stored
+
+
+@jobs.handler(MAIL, every=MAIL_EVERY)
+def _mail_job(payload: dict) -> None:
+    """Раз в 2 минуты: новые письма подключённых ящиков. Ошибка 1 ящика не держит другие."""
+    failed = False
+    boxes = Channel.objects.filter(kind=Channel.Kind.EMAIL, state=Channel.State.WORKING)
+    for channel in boxes.order_by("id"):
+        try:
+            _read_mailbox(channel)
+        except mail.MailError as problem:
+            failed = True
+            Channel.objects.filter(pk=channel.pk).update(mail_error=problem.code)
+            if not problem.retry and _set_state(channel, Channel.State.FAILED):
+                # Пароль сменили или ящик закрыт: чтение остановлено до нового подключения.
+                record("chat.channel_state", obj=channel,
+                       data={"state": channel.state, "error": problem.code})  # fmt: skip
+    if failed:
+        raise jobs.Failed("mail_error")  # консоль платформы покажет ошибку задания
+
+
 def qr(channel: Channel) -> bytes:
     """Картинка QR-кода для входа номера. Номер уже подключён или не запущен — ошибка."""
+    if channel.kind == Channel.Kind.EMAIL:
+        raise ApiProblem(422, "not_in_mail")
     try:
         text = gateway.qr_text(channel.code)
     except gateway.GatewayError as problem:
@@ -372,6 +519,9 @@ def disconnect(channel: Channel, *, actor, request=None) -> Channel:
     was = channel.state
     # Состояние меняем до запроса: событие шлюза о выходе не станет сигналом риска.
     _set_state(channel, Channel.State.STOPPED)
+    if channel.kind == Channel.Kind.EMAIL:
+        record("chat.channel_stopped", actor=actor, request=request, obj=channel)
+        return channel  # ящик: система просто перестаёт читать почту
     try:
         gateway.logout(channel.code)
     except gateway.GatewayError:
@@ -521,6 +671,8 @@ def _link_client(dialog: Dialog, channel: Channel, name: str, *, create: bool = 
 
     create=False: история чатов. Диалог получает только уже известного клиента (D-061).
     """
+    if channel.kind == Channel.Kind.EMAIL:
+        return _link_mail_client(dialog, channel, name)
     if not dialog.phone:
         return
     try:
@@ -540,6 +692,20 @@ def _link_client(dialog: Dialog, channel: Channel, name: str, *, create: bool = 
             deals.open_lead(client, owner=_lead_owner(channel), source=channel.kind)
     except ApiProblem:
         return  # система не разобрала номер: диалог остаётся без карточки
+    dialog.client = client
+
+
+def _link_mail_client(dialog: Dialog, channel: Channel, name: str) -> None:
+    """Письмо в ящик: клиент по почте. Новый отправитель — лид по правилу ящика (D-039)."""
+    client = clients.find_by_email(dialog.chat_id)
+    if client is None:
+        card = {"name": name or dialog.chat_id, "email": dialog.chat_id}
+        try:
+            client = clients.create_client(card, actor=None)
+        except ApiProblem:
+            # Имя отправителя без букв: карточка получает адрес вместо имени.
+            client = clients.create_client({**card, "name": dialog.chat_id}, actor=None)
+        deals.open_lead(client, owner=_lead_owner(channel), source=channel.kind)
     dialog.client = client
 
 
@@ -734,7 +900,9 @@ def _store(channel: Channel, event: dict) -> str:
     media = {}
     # Файл система забирает до блокировки диалога: шлюз отвечает долго.
     # Файлы истории система не забирает: их тысячи, агенту для обучения нужен текст.
-    if event["media"] and not history:
+    if event.get("stored_media"):
+        media = event["stored_media"]  # файл письма уже лежит в папке MEDIA_ROOT
+    elif event["media"] and not history:
         media = _save_media(channel, event["media"], voice=event["kind"] == "voice")
     sent_at, text = _moment(event["sent_at"]), event["text"][:MAX_TEXT]
     with transaction.atomic():
@@ -766,6 +934,7 @@ def _store(channel: Channel, event: dict) -> str:
                 direction=Message.Direction.OUT if from_me else Message.Direction.IN,
                 origin=Message.Origin.PHONE if from_me else Message.Origin.CLIENT,
                 kind=event["kind"],
+                subject=(event.get("subject") or "")[:255],
                 text=text,
                 status=Message.Status.SENT if from_me else seen,
                 sent_at=sent_at,
@@ -833,6 +1002,9 @@ def dialogs(user, *, channel_id: int | None = None, query: str = "", offset: int
     if text:
         digits = ascii_digits(text)
         found = Q(title__icontains=text) | Q(client__name__icontains=text)
+        if "@" in text:
+            # Письмо в ящик: диалог ищется по адресу отправителя (S25).
+            found |= Q(chat_id__icontains=text, channel__kind=Channel.Kind.EMAIL)
         if len(digits) >= 3:
             found |= Q(phone__contains=digits)
         rows = rows.filter(found)
@@ -1382,7 +1554,7 @@ def _reply_target(dialog: Dialog, reply_to: int | None) -> Message | None:
 
 def typing_seconds(channel: Channel, text: str) -> float:
     """Сколько секунд собеседник видит «печатает…» перед сообщением с таким текстом."""
-    if not channel.typing_on or not text:
+    if not channel.typing_on or not text or channel.kind == Channel.Kind.EMAIL:
         return 0.0
     return round(min(len(text) / channel.typing_cps, channel.typing_max), 1)
 
@@ -1530,6 +1702,7 @@ def send_voice(user, dialog_id: int, *, data: bytes, reply_to: int | None = None
     if found is None:
         raise ApiProblem(422, "voice_format")
     dialog = _open_for_reply(user, dialog_id)
+    _messenger_only(dialog)
     target = _reply_target(dialog, reply_to)
     stored = _store_file(dialog.channel, data, *found)
     try:
@@ -1556,6 +1729,7 @@ def send_contact(user, dialog_id: int, *, name: str, phone: str, company: str = 
         raise ApiProblem(422, "too_long")
     number = clients.mobile_number(phone)
     dialog = _open_for_reply(user, dialog_id)
+    _messenger_only(dialog)
     card = {"contacts": [{"name": name, "phone": number, "company": company}]}
     message = _post(user, dialog, "", kind=Message.Kind.CONTACT, card=card)
     # Имя и телефон в журнал не идут: они лежат в сообщении.
@@ -1650,8 +1824,15 @@ def _seen_message(user, message_id: int) -> Message:
     return message
 
 
+def _messenger_only(dialog: Dialog) -> None:
+    """Реакция, правка, удаление у всех, голосовое и карточка контакта есть только в WhatsApp."""
+    if dialog.channel.kind == Channel.Kind.EMAIL:
+        raise ApiProblem(422, "not_in_mail")
+
+
 def _in_whatsapp(message: Message) -> None:
     """Действие в WhatsApp: сообщение уже там. Звонок и сообщение из очереди — нет."""
+    _messenger_only(message.dialog)
     if message.kind == Message.Kind.CALL:
         raise ApiProblem(409, "cannot_act_on_call")
     if message.remote_id.startswith(LOCAL):
@@ -1947,6 +2128,46 @@ def _mark_seen(dialog: Dialog) -> None:
     Message.objects.filter(pk__in=[pk for pk, _ in rows]).update(status=Message.Status.READ)
 
 
+def _send_mail(message: Message, dialog: Dialog, channel: Channel, data: bytes) -> None:
+    """Письмо из очереди ящика: ответ отправителю с темой «Re:» и ссылкой на его письмо."""
+    claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
+        status=Message.Status.PENDING
+    )
+    if not claimed:
+        return  # сотрудник отменил сообщение в эту секунду
+    asked = (
+        dialog.messages.filter(direction=Message.Direction.IN)
+        .exclude(remote_id__contains="#")
+        .order_by("-sent_at", "-id")
+        .first()
+    )
+    subject = message.subject or mail.reply_subject(asked.subject if asked else "")
+    files = [(message.media_name, message.media_mime, data)] if message.media_path else []
+    try:
+        settings_, password = _mail_settings(channel)
+        letter = mail.compose(settings_, title=channel.title, to=dialog.chat_id,
+                              name=dialog.title, subject=subject or channel.title,
+                              text=message.text, reply_to=asked.remote_id if asked else "",
+                              files=files)  # fmt: skip
+        remote_id = mail.send(settings_, password, letter)
+    except mail.MailError as problem:
+        if problem.code == "mail_unsure":
+            # Связь оборвалась посреди письма: повтор дал бы клиенту 2 письма.
+            return _fail_message(message.pk, "send_unsure", unsure=True)
+        Message.objects.filter(pk=message.pk).update(status=Message.Status.QUEUED)
+        if problem.retry:
+            raise jobs.Retry(problem.code) from None
+        raise jobs.Failed(problem.code) from None
+    sent_at = timezone.now()
+    with transaction.atomic():
+        Message.objects.filter(pk=message.pk).update(
+            remote_id=remote_id[:160], subject=subject or channel.title,
+            status=Message.Status.SENT, sent_at=sent_at, fail_code="",
+        )  # fmt: skip
+        Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
+        Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
+
+
 @jobs.handler(SEND, attempts=3, failed=_send_failed)
 def _send_job(payload: dict) -> None:
     """Отправка 1 сообщения из очереди номера: «печатает…», потом сообщение."""
@@ -1985,6 +2206,8 @@ def _send_job(payload: dict) -> None:
             data = (Path(settings.MEDIA_ROOT) / message.media_path).read_bytes()
         except OSError:
             raise jobs.Failed("no_file") from None
+    if channel.kind == Channel.Kind.EMAIL:
+        return _send_mail(message, dialog, channel, data)
     _mark_seen(dialog)
     claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
         status=Message.Status.PENDING
@@ -2095,8 +2318,12 @@ def report_messages(start, end) -> list[dict]:
 
 
 def mailing_channels() -> list[dict]:
-    """Номера для рассылки: режим «чтение и отправка». Правила рассылки номера (D-062)."""
-    rows = Channel.objects.filter(mode=Channel.Mode.SEND).order_by("title")
+    """Номера для рассылки: WhatsApp в режиме «чтение и отправка». Правила рассылки (D-062).
+
+    Ящик почты рассылку не делает (S25): он только отвечает на письма.
+    """
+    rows = Channel.objects.filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+    rows = rows.order_by("title")
     return [
         {
             "id": row.pk,

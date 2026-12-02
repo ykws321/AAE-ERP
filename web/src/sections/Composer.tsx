@@ -56,6 +56,8 @@ export default function Composer(props: {
   canPrice: boolean;
   // Есть раздел «Прайс» и право отправки: «+» показывает «Прайс-лист файлом».
   canPriceList: boolean;
+  // Ящик почты (S25): нет голосовых и карточек контакта.
+  mail?: boolean;
 }) {
   const { dialogId, text, setText, act, reply, editing } = props;
   const [files, setFiles] = useState<File[]>([]);
@@ -358,18 +360,20 @@ export default function Composer(props: {
               <Library aria-hidden="true" />
               {t.chat.pickLibrary}
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={props.blocked}
-              onClick={() => {
-                setMenu("");
-                setWin("contact");
-              }}
-            >
-              <Contact aria-hidden="true" />
-              {t.chat.pickContact}
-            </button>
+            {!props.mail && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={props.blocked}
+                onClick={() => {
+                  setMenu("");
+                  setWin("contact");
+                }}
+              >
+                <Contact aria-hidden="true" />
+                {t.chat.pickContact}
+              </button>
+            )}
             {props.canPrice && (
               <button
                 type="button"
@@ -550,7 +554,7 @@ export default function Composer(props: {
                 </button>
               )}
             </div>
-            {hasContent || !canRecord() ? (
+            {hasContent || !canRecord() || props.mail ? (
               <button
                 className="composer-go"
                 type="submit"

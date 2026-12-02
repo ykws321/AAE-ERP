@@ -302,6 +302,15 @@ export type ChatChannel = {
   history_progress: number | null;
   history_count: number;
   history_done_at: string | null;
+  // Почтовый ящик (S25). Пароль сервер не отдаёт: только признак «задан».
+  mail_address: string;
+  imap_host: string;
+  imap_port: number;
+  smtp_host: string;
+  smtp_port: number;
+  mail_login: string;
+  mail_password_set: boolean;
+  mail_error: string;
 };
 
 // Номер на паузе: строка для экрана «Мой день».
@@ -314,6 +323,10 @@ export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: 
 export type ChatDialog = {
   id: number;
   channel_id: number;
+  // Вид канала: «email» — ящик почты без голосовых, реакций и правки (S25).
+  channel_kind: string;
+  // Адрес отправителя письма. У диалога WhatsApp пусто.
+  address: string;
   channel: string;
   title: string;
   phone: string;
@@ -334,6 +347,8 @@ export type ChatMessage = {
   direction: "in" | "out";
   origin: string;
   kind: string;
+  // Тема письма (S25). У сообщения WhatsApp пусто.
+  subject: string;
   text: string;
   status: string;
   author: string;

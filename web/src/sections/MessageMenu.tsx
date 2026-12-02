@@ -28,6 +28,8 @@ export default function MessageMenu(props: {
   message: ChatMessage;
   canSend: boolean;
   canNote: boolean;
+  // Ящик почты (S25): нет реакций, правки и удаления у всех.
+  mail?: boolean;
   up: boolean;
   onReact: (emoji: string) => void;
   onAction: (action: MenuAction) => void;
@@ -62,6 +64,7 @@ export default function MessageMenu(props: {
   }, []);
 
   const sendable = canSend && canReply(message);
+  const messenger = !props.mail;
   const items: [MenuAction, typeof Reply, string, boolean][] = [
     ["reply", Reply, t.chat.reply, sendable],
     ["copy", Copy, t.chat.copy, Boolean(plainText(message))],
@@ -73,10 +76,10 @@ export default function MessageMenu(props: {
       message.kind !== "call",
     ],
     ["star", message.starred ? StarOff : Star, message.starred ? t.chat.unstar : t.chat.star, true],
-    ["edit", Pencil, t.chat.edit, canSend && canEdit(message, now)],
+    ["edit", Pencil, t.chat.edit, messenger && canSend && canEdit(message, now)],
     ["note", NotebookPen, t.chat.toNote, props.canNote && Boolean(plainText(message))],
     ["select", SquareCheck, t.chat.select, message.kind !== "call"],
-    ["delete", Trash2, t.chat.deleteAll, canSend && canDeleteForAll(message, now)],
+    ["delete", Trash2, t.chat.deleteAll, messenger && canSend && canDeleteForAll(message, now)],
   ];
 
   return (
@@ -86,7 +89,7 @@ export default function MessageMenu(props: {
       role="menu"
       aria-label={t.chat.actions}
     >
-      {sendable && (
+      {sendable && messenger && (
         <div className="msg-react" role="group" aria-label={t.chat.reactions}>
           {REACTIONS.map((emoji) => (
             <button
@@ -113,7 +116,7 @@ export default function MessageMenu(props: {
           </button>
         </div>
       )}
-      {sendable && more && (
+      {sendable && messenger && more && (
         <div className="msg-react-grid" role="group" aria-label={t.chat.moreReactions}>
           {EMOJI.map((emoji) => (
             <button
