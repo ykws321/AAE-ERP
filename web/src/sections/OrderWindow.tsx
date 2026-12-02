@@ -3,6 +3,7 @@ import {
   Ban,
   Check,
   ClipboardCheck,
+  CloudOff,
   Copy,
   FileDown,
   FileUp,
@@ -22,6 +23,8 @@ import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
+import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox } from "../outbox";
+import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
   checkText,
   addLine,
@@ -52,6 +55,22 @@ import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/orders";
 const o = t.orders;
+const box = t.stock.outbox;
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+// Текст отметки склада для очереди без связи (S64).
+function markLabel(order: Order, path: MarkPath, body: MarkBody): string {
+  if (path === "/packed") return box.packed(body.packed !== false);
+  const line = order.lines_items.find((item) => item.id === body.line_id);
+  return box.missing(line?.position ?? "?", body.missing !== false);
+}
 
 // Шаги воронки: пройдено, сейчас, впереди. Отменённый заказ показывает 1 метку.
 function Steps({ order }: { order: Order }) {
@@ -590,6 +609,32 @@ export default function OrderWindow(props: {
     flushRef.current = flush;
   }, []);
   const onSaved = useCallback((saved: Order) => setOrder(saved), []);
+  // Отметки склада этого заказа, которые ждут связи (S64).
+  const [pending, setPending] = useState<Mark[]>([]);
+  const [reload, setReload] = useState(0);
+  const waited = useRef(0);
+
+  useEffect(() => {
+    const store = storage();
+    if (!store) return;
+    const update = () => {
+      const marks = pendingFor(readBox(store), props.orderId);
+      // Очередь заказа ушла на сервер: окно читает заказ заново.
+      if (waited.current > 0 && marks.length === 0) {
+        setNotice("");
+        setReload((value) => value + 1);
+      }
+      waited.current = marks.length;
+      setPending(marks);
+    };
+    update();
+    window.addEventListener(OUTBOX_EVENT, update);
+    window.addEventListener("storage", update);
+    return () => {
+      window.removeEventListener(OUTBOX_EVENT, update);
+      window.removeEventListener("storage", update);
+    };
+  }, [props.orderId]);
 
   useEffect(() => {
     let active = true;
@@ -604,16 +649,30 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId]);
+  }, [props.orderId, reload]);
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       setOrder(await postJson<Order>(`${API}/${props.orderId}${path}`, body));
       setDialog(null);
     } catch (problem) {
-      setError(problemText(problem));
+      const store = storage();
+      // Нет связи на складе: «Собран» и «Товара нет» ждут связи в очереди браузера (S64).
+      if (order && store && isNoLink(problem) && QUEUED.includes(path)) {
+        const mark = { path: path as MarkPath, body: body as MarkBody };
+        queue(store, {
+          order: props.orderId,
+          ...mark,
+          label: markLabel(order, mark.path, mark.body),
+        });
+        setDialog(null);
+        setNotice(box.queued);
+      } else {
+        setError(problemText(problem));
+      }
     } finally {
       setBusy(false);
     }
@@ -698,6 +757,12 @@ export default function OrderWindow(props: {
             <div className="order-work">
               <Steps order={order} />
               {notice && <p className="muted">{notice}</p>}
+              {pending.length > 0 && (
+                <p className="order-note outbox-here" role="status">
+                  <CloudOff aria-hidden="true" />
+                  <b>{box.pendingHere}:</b> {pending.map((mark) => mark.label).join("; ")}
+                </p>
+              )}
               {order.approval_note && (
                 <p className="order-note" role="note">
                   <b>{o.approvalNote}:</b> {order.approval_note}

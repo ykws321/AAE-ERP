@@ -3675,6 +3675,9 @@ a.ghost.with-icon {
 .rows.orders .row {
   grid-template-columns: 64px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) 108px;
 }
+.rows.orders .row-number {
+  display: none;
+}
 .rows.orders .row b + .deal-marks {
   margin-top: 4px;
 }
@@ -4173,6 +4176,11 @@ p.order-debt {
   }
   .rows.orders .row > span:nth-child(1) {
     display: none;
+  }
+  .rows.orders .row-number {
+    display: block;
+    font-size: var(--t-s);
+    color: var(--ink-2);
   }
   .rows.orders .row > span:nth-child(2) {
     grid-column: 1;
@@ -5130,4 +5138,52 @@ button.day-tile:hover {
   .price-card-head {
     flex-direction: column;
   }
+}
+
+/* ---------- Склад без связи (S64) ---------- */
+/* Строка состояния очереди отметок: плотная поверхность, цвет предупреждения, не стекло. */
+.outbox {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.outbox p {
+  margin: 0;
+}
+.outbox-wait,
+p.outbox-here {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.outbox-wait {
+  padding: 8px 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: var(--r-s);
+}
+.outbox-sent {
+  padding: 8px 12px;
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-radius: var(--r-s);
+}
+.outbox-rejected {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 8px 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--r-s);
+}
+.outbox svg,
+p.outbox-here svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+p.order-note.outbox-here {
+  margin: 0 0 12px;
+  border-left-color: var(--warn);
 }

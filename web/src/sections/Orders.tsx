@@ -161,6 +161,8 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
           <span>
             <b>{row.client_name}</b>
             <OrderMarks row={row} />
+            {/* Номер заказа на телефоне: столбца «№» там нет. */}
+            <small className="row-number">{o.title(row.id)}</small>
           </span>
           <span>
             <StageMark stage={row.stage} deferral={row.deferral_days} />
