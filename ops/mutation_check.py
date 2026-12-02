@@ -685,6 +685,27 @@ MUTATIONS = [
         '    control = [row for row in returns if row["client_id"] not in spoke]',
         "    control = returns",
     ),
+    # Сверка с прайсом (T16, D-106): ключ без фасовки, 2 цены, решение человека, фасовка.
+    (
+        "apps/catalog/service.py",
+        '    return name_key(WEIGHT.sub(" ", NUMBER_BRACKET.sub(" ", name)))',
+        "    return name_key(name)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    return numbers[0], numbers[-1], False",
+        "    return numbers[-1], numbers[0], False",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    link = links.get(row.name_key)",
+        "    link = None",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        from_price = size is None and product.pk in packs",
+        "        from_price = product.pk in packs",
+    ),
     # Сетки бонусов (S59, D-105): ступени нового клиента, личная ставка, черновик, срок сетки.
     (
         "apps/reports/bonus.py",

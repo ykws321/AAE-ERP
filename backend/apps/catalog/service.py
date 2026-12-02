@@ -1,5 +1,7 @@
 """Товары и цены: сборка из сырого слоя 1С и поиск. Другие модули зовут только этот файл."""
 
+import difflib
+import io
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -7,13 +9,13 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Exists, Max, OuterRef, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from .models import Price, PriceType, Product
+from .models import Price, PriceLink, PriceRow, PriceSheet, PriceType, Product
 
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
@@ -23,7 +25,7 @@ PRODUCTS = "Catalog_Номенклатура"
 PRICES = "InformationRegister_ЦеныНоменклатуры"
 PRODUCT_FIELDS = [
     "code", "name", "name_key", "article", "unit", "group_name", "is_service", "pack_size",
-    "pack_unit", "is_active",
+    "pack_unit", "pack_from_price", "is_active",
 ]  # fmt: skip
 PACK = re.compile(r"\(\s*(\d+(?:[.,]\d+)?)\s*(кг|гр|г|л|мл|шт)\.?\s*\)\s*$", re.I)
 # Вес или объём в любом месте названия (T16): «Глазурь 25 кг», «мешок 25 кг», «6х1кг».
@@ -83,12 +85,17 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
         item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
     }
     products = {row.onec_ref: row for row in Product.objects.all()}
+    packs = _price_packs()
     fresh, changed, live = [], [], set()
     for item in items:
         if item.get("IsFolder"):
             continue
         name = " ".join(item.get("Description", "").split())
         size, pack_unit = parse_pack(name)
+        known = products.get(item["Ref_Key"])
+        from_price = size is None and known is not None and known.pk in packs
+        if from_price:
+            size, pack_unit = packs[known.pk]
         values = {
             "code": item.get("Code", "").strip()[:20],
             "name": name[:255],
@@ -99,6 +106,7 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
             "is_service": bool(item.get("Услуга", False)),
             "pack_size": size,
             "pack_unit": pack_unit,
+            "pack_from_price": from_price,
             "is_active": not item.get("DeletionMark", False),
         }
         live.add(item["Ref_Key"])
@@ -400,3 +408,267 @@ def ids_by_ref() -> dict[str, int]:
     """Код 1С товара → номер главной записи товара (S58): строки продаж 1С идут на 1 товар."""
     rows = Product.objects.values_list("onec_ref", "pk", "duplicate_of_id")
     return {ref: main or pk for ref, pk, main in rows}
+
+
+# --- Сверка с прайсом Excel (T16, D-106) -----------------------------------------------------
+
+# Пределы те же, что у загрузки клиентов: тексты ошибок общие.
+MAX_PRICE_BYTES = 10 * 1024 * 1024
+MAX_PRICE_ROWS = 20000
+CLOSE = 0.6
+CANDIDATES = 5
+# Скобка с числом в названии — фасовка или размер: «(25кг)», «(1,5кг/12кг)», «(13кг)».
+NUMBER_BRACKET = re.compile(r"\([^)]*\d[^)]*\)")
+
+
+def match_key(name: str) -> str:
+    """Ключ сверки названий: без фасовки, веса и знаков. «Конфитюр "Вишня" (6 кг)» и «Конфитюр
+    Вишня 6кг» дают 1 ключ."""
+    return name_key(WEIGHT.sub(" ", NUMBER_BRACKET.sub(" ", name)))
+
+
+def _text(value) -> str:
+    return " ".join(str(value).split()) if value is not None else ""
+
+
+def _price_columns(cells: list[str]) -> dict | None:
+    """Заголовок прайса: колонки «Наименование» и «Цена», по возможности «№»."""
+    lowered = [cell.lower() for cell in cells]
+    name = next((i for i, cell in enumerate(lowered) if cell.startswith("наименование")), None)
+    price = next((i for i, cell in enumerate(lowered) if cell.startswith("цена")), None)
+    if name is None or price is None:
+        return None
+    number = next((i for i, cell in enumerate(lowered) if cell in ("№", "n", "no", "#")), None)
+    return {"name": name, "price": price, "number": number}
+
+
+def _prices(value) -> tuple[Decimal | None, Decimal | None, bool]:
+    """Цена строки: число — 1 цена; «1295/1380» — без документов и с документами; пусто — нет
+    цены. Иное — плохая цена (третье значение)."""
+    if value is None or _text(value) == "":
+        return None, None, False
+    if isinstance(value, bool):
+        return None, None, True
+    if isinstance(value, int | float | Decimal):
+        parts = [str(value)]
+    else:
+        parts = [part.replace(" ", "").replace(",", ".") for part in str(value).split("/")]
+    try:
+        numbers = [Decimal(part).quantize(Decimal("0.01")) for part in parts if part]
+    except InvalidOperation:
+        return None, None, True
+    if not 1 <= len(numbers) <= 2 or any(not n.is_finite() or n < 0 for n in numbers):
+        return None, None, True
+    return numbers[0], numbers[-1], False
+
+
+def _at(values, index):
+    return values[index] if index is not None and index < len(values) else None
+
+
+def read_price_sheet(data: bytes) -> list[dict]:
+    """Строки прайса Excel: группа (строка без товара), название, цены, фасовка из названия."""
+    from openpyxl import load_workbook
+
+    try:
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as problem:  # любой сбой чтения значит плохой файл
+        raise ApiProblem(422, "bad_file") from problem
+    found, header = [], False
+    for sheet in book.worksheets:
+        columns, group = None, ""
+        for values in sheet.iter_rows(values_only=True):
+            cells = [_text(value) for value in values]
+            if columns is None:
+                columns = _price_columns(cells)
+                header = header or columns is not None
+                continue
+            name = _text(_at(values, columns["name"]))
+            number = _text(_at(values, columns["number"]))
+            price, price_docs, bad = _prices(_at(values, columns["price"]))
+            item = name and (number.replace(".", "", 1).isdigit() or price is not None or bad)
+            if not item:
+                text = next((cell for cell in cells if cell), "")
+                group = text[:255] if text else group
+                continue
+            size, unit = parse_pack(name)
+            found.append({"group": group, "name": name[:255], "price": price,
+                          "price_docs": price_docs, "bad_price": bad, "pack_size": size,
+                          "pack_unit": unit})  # fmt: skip
+            if len(found) > MAX_PRICE_ROWS:
+                raise ApiProblem(422, "too_many_rows")
+    if not header:
+        raise ApiProblem(422, "price_no_header")
+    if not found:
+        raise ApiProblem(422, "empty_file")
+    return found
+
+
+def _candidates() -> tuple[dict[str, list[Product]], list[str]]:
+    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    by_key: dict[str, list[Product]] = defaultdict(list)
+    for product in rows.order_by("name_key", "id"):
+        by_key[match_key(product.name)].append(product)
+    return by_key, list(by_key)
+
+
+def _match(row: PriceRow, by_key, keys, links) -> None:
+    """Товар строки: решение человека; иначе 1 товар с тем же ключом (при 2 и более — с той
+    же фасовкой); иначе вопрос с похожими товарами."""
+    link = links.get(row.name_key)
+    if link is not None:
+        row.product_id = link.product_id
+        row.status = PriceRow.Status.LINKED if link.product_id else PriceRow.Status.ABSENT
+        return
+    key = match_key(row.name)
+    same = by_key.get(key, [])
+    if len(same) > 1 and row.pack_size:
+        same = [p for p in same if (p.pack_size, p.pack_unit) == (row.pack_size, row.pack_unit)]
+    if len(same) == 1:
+        row.product, row.status = same[0], PriceRow.Status.AUTO
+        return
+    close = same or [product for near in difflib.get_close_matches(key, keys, n=CANDIDATES,
+                                                                  cutoff=CLOSE)
+                     for product in by_key[near]]  # fmt: skip
+    row.product, row.status = None, PriceRow.Status.QUESTION
+    row.candidates = [product.pk for product in close[:CANDIDATES]]
+
+
+def _price_packs() -> dict[int, tuple[Decimal, str]]:
+    """Фасовка из прайса для товаров, связанных со строками с фасовкой в названии. Товар у
+    строки есть только при связи системы или человека."""
+    rows = PriceRow.objects.filter(product__isnull=False, pack_size__isnull=False)
+    return {row.product_id: (row.pack_size, row.pack_unit) for row in rows.order_by("position")}
+
+
+def _refresh_packs() -> int:
+    """Фасовка товара без веса в названии — из связанной строки прайса. Связь снята —
+    фасовка из прайса уходит."""
+    packs = _price_packs()
+    changed = []
+    for product in Product.objects.filter(Q(pack_from_price=True) | Q(pk__in=list(packs))):
+        size, unit = parse_pack(product.name)
+        from_price = size is None and product.pk in packs
+        if from_price:
+            size, unit = packs[product.pk]
+        if (product.pack_size, product.pack_unit, product.pack_from_price) != (
+            size,
+            unit,
+            from_price,
+        ):
+            product.pack_size, product.pack_unit, product.pack_from_price = size, unit, from_price
+            changed.append(product)
+    Product.objects.bulk_update(changed, ["pack_size", "pack_unit", "pack_from_price"])
+    return len(changed)
+
+
+def load_price_sheet(*, data: bytes, file_name: str, user, request=None) -> dict:
+    """Новый прайс Excel: строки заменяют прошлый прайс, система связывает их с товарами 1С.
+    Решения человека по строкам остаются (PriceLink)."""
+    if len(data) > MAX_PRICE_BYTES:
+        raise ApiProblem(413, "file_too_large")
+    if not file_name.lower().endswith(".xlsx"):
+        raise ApiProblem(422, "price_xlsx_only")
+    parsed = read_price_sheet(data)
+    by_key, keys = _candidates()
+    links = {link.name_key: link for link in PriceLink.objects.all()}
+    with transaction.atomic():
+        PriceSheet.objects.all().delete()
+        sheet = PriceSheet.objects.create(file_name=file_name[:255], uploaded_by=user)
+        rows = []
+        for position, item in enumerate(parsed, start=1):
+            row = PriceRow(sheet=sheet, position=position, group=item["group"], name=item["name"],
+                           name_key=name_key(item["name"])[:255], price=item["price"],
+                           price_docs=item["price_docs"], pack_size=item["pack_size"],
+                           pack_unit=item["pack_unit"])  # fmt: skip
+            _match(row, by_key, keys, links)
+            rows.append(row)
+        PriceRow.objects.bulk_create(rows)
+        packs = _refresh_packs()
+    counts = _price_counts()
+    record("catalog.price_sheet_loaded", actor=user, request=request, obj=sheet,
+           data={"file": sheet.file_name, "packs": packs, **counts})  # fmt: skip
+    return price_check()
+
+
+def _pack_text(size, unit) -> str:
+    return f"{size.normalize():f} {unit}".strip() if size else ""
+
+
+def _product_out(product: Product) -> dict:
+    prices = [{"type": price.price_type.name, "value": price.value}
+              for price in product.prices.all() if price.price_type.is_active]  # fmt: skip
+    return {"id": product.pk, "name": product.name, "code": product.code,
+            "pack": _pack_text(product.pack_size, product.pack_unit),
+            "pack_from_price": product.pack_from_price, "prices": prices}  # fmt: skip
+
+
+def _price_counts() -> dict:
+    rows = PriceRow.objects.all()
+    by_status = dict(rows.values_list("status").annotate(n=Count("id")).order_by())
+    mains = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    total = mains.count()
+    packed = mains.exclude(pack_size=None).count()
+    return {"rows": rows.count(),
+            **{status: by_status.get(status, 0) for status in PriceRow.Status.values},
+            "no_price": rows.filter(price=None).count(),
+            "two_prices": rows.exclude(price=None).exclude(price=F("price_docs")).count(),
+            "packs_from_price": mains.filter(pack_from_price=True).count(),
+            "pack_share": round(packed * 100 / total, 1) if total else None}  # fmt: skip
+
+
+def price_check(status: str = "") -> dict:
+    """Сверка с прайсом: файл, счёт строк по состояниям, строки с товаром или кандидатами."""
+    sheet = PriceSheet.objects.select_related("uploaded_by").first()
+    rows = PriceRow.objects.select_related("product").prefetch_related(
+        "product__prices__price_type"
+    )
+    if status:
+        if status not in PriceRow.Status.values:
+            raise ApiProblem(422, "bad_status")
+        rows = rows.filter(status=status)
+    rows = list(rows)
+    ids = {pk for row in rows for pk in row.candidates}
+    near = {product.pk: product for product in Product.objects.filter(pk__in=ids)
+            .prefetch_related("prices__price_type")}  # fmt: skip
+    who = sheet.uploaded_by if sheet else None
+    return {
+        "sheet": {"file_name": sheet.file_name, "uploaded_at": sheet.uploaded_at,
+                  "uploaded_by": (who.get_full_name() or who.email) if who else ""}
+        if sheet else None,
+        "counts": _price_counts(),
+        "rows": [{"id": row.pk, "position": row.position, "group": row.group, "name": row.name,
+                  "price": row.price, "price_docs": row.price_docs,
+                  "pack": _pack_text(row.pack_size, row.pack_unit), "status": row.status,
+                  "product": _product_out(row.product) if row.product else None,
+                  "candidates": [_product_out(near[pk]) for pk in row.candidates if pk in near]}
+                 for row in rows],
+    }  # fmt: skip
+
+
+def decide_price_row(*, row_id: int, product_id: int | None, user, request=None) -> dict:
+    """Человек связывает строку прайса с товаром 1С или отвечает «нет в 1С» (product_id пуст).
+    Решение хранится по названию строки и переживает новый прайс."""
+    with transaction.atomic():
+        row = PriceRow.objects.select_for_update().filter(pk=row_id).first()
+        if row is None:
+            raise ApiProblem(404, "not_found")
+        product = None
+        if product_id is not None:
+            product = Product.objects.filter(pk=product_id, is_active=True, is_service=False,
+                                             duplicate_of=None).first()  # fmt: skip
+            if product is None:
+                raise ApiProblem(422, "bad_product")
+        PriceLink.objects.update_or_create(
+            name_key=row.name_key, defaults={"product": product, "decided_by": user}
+        )
+        PriceRow.objects.filter(name_key=row.name_key).update(
+            product=product,
+            candidates=[],
+            status=PriceRow.Status.LINKED if product else PriceRow.Status.ABSENT,
+        )
+        _refresh_packs()
+    record("catalog.price_row_decided", actor=user, request=request, obj=row,
+           data={"product": product.pk if product else None})  # fmt: skip
+    row.refresh_from_db()
+    return next(item for item in price_check()["rows"] if item["id"] == row.pk)
