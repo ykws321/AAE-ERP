@@ -561,6 +561,18 @@ MUTATIONS = [
         '    (lambda *args, **kwargs: None)("reports.exported",',
     ),
     ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
+    # План и бонус (S53): правка ждёт директора, порог бонуса, права на план.
+    ("apps/plans/service.py", "        plan.status = Plan.Status.APPROVAL\n", ""),
+    (
+        "apps/reports/metrics.py",
+        "gated = bool(threshold) and (done is None or done < threshold)",
+        "gated = False",
+    ),
+    (
+        "apps/accounts/roles.py",
+        '"plans.approve": {Role.DIRECTOR, Role.PLATFORM_OWNER},',
+        '"plans.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},',
+    ),
     # Работа с клиентами (S52): ответ человека, не принятый звонок.
     ("apps/reports/metrics.py", 'and row["origin"] in HUMAN', ""),
     ("apps/reports/metrics.py", 'CALL_LOST = ("missed", "declined")', 'CALL_LOST = ("missed",)'),

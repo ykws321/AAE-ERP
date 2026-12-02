@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from apps.accounts import service as accounts
 from apps.accounts.models import Role
 from apps.accounts.permissions import has_action
 from apps.audit.service import record
@@ -16,6 +17,7 @@ from apps.deals import funnels
 from apps.deals import service as deals
 from apps.onec import service as onec
 from apps.orders import service as orders
+from apps.plans import service as plans
 from apps.printing import service as printing
 from config.errors import ApiProblem
 
@@ -38,6 +40,8 @@ PANELS = {
     "quality": {Role.PLATFORM_OWNER},
     # S52: «Работа с клиентами» — отработанные клиенты и звонки (ответы отделов: первый набор).
     "work": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # S53: выполнение плана месяца и бонус по людям.
+    "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 # Фильтр «режим документов» есть у панелей с заказами.
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
@@ -65,7 +69,8 @@ def setup(user) -> dict:
     today = timezone.localdate()
     return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS),
             "undated_panels": list(UNDATED_PANELS), "today": today,
-            "export": has_action(user, "reports.export")}  # fmt: skip
+            "export": has_action(user, "reports.export"),
+            "plan_rules": has_action(user, "plans.rules")}  # fmt: skip
 
 
 def headline(user) -> list[dict]:
@@ -133,9 +138,8 @@ def _sales(start, end, docs) -> dict:
     for row in shipped:
         by_owner[row["owner_id"]]["orders"].append(row)
         names[row["owner_id"]] = row["owner"]
-        # Новый клиент — у менеджера первой отгрузки клиента.
-        if row["shipped_on"] == firsts.get(row["client_id"]):
-            by_owner[row["owner_id"]]["new"].add(row["client_id"])
+    for owner, found_new in m.new_by_owner(shipped, firsts).items():
+        by_owner[owner]["new"] = found_new
     for row in found:
         by_owner[row["owner_id"]]["deals"].append(row)
         names.setdefault(row["owner_id"], row["owner"])
@@ -395,6 +399,8 @@ def _mine(user, start, end) -> dict:
     found = own(deals.report_leads(start, end))
     debts = own(orders.open_debts())
     done, rang = _work_parts(start, end)
+    facts = _month_facts(end)
+    mine = _person_plan(facts, user.pk)
     return {
         "tiles": [
             _tile("shipped_sum", m.shipped_sum(shipped)),
@@ -407,8 +413,17 @@ def _mine(user, start, end) -> dict:
             _tile("overdue", m.overdue(debts, today)),
             _tile("clients_worked", len(done[user.pk]["clients"])),
             _tile("calls_not_returned", rang["people"][user.pk]["calls_not_returned"]),
+            _tile("plan_sum", mine["plan_sum"]),
+            _tile("completion", mine["completion"]),
+            _tile("bonus", mine["bonus"]["total"]),
         ],
-        "tables": [],
+        "tables": [
+            {
+                "key": "bonus",
+                "columns": _columns("part", "base", "rate", "new_count", "amount"),
+                "rows": _bonus_rows(mine, facts["rule"]),
+            }
+        ],
         "bars": [],
     }
 
@@ -524,6 +539,114 @@ def _products(start, end, docs) -> dict:
 
 
 TOP_NOT_RETURNED = 30
+
+
+def _month_facts(end) -> dict:
+    """Факт месяца конца периода по день конца периода, но не позже сегодня: отгрузки,
+    новые клиенты, оплаты, строки по группам. Цели плана и правила бонуса."""
+    month = end.replace(day=1)
+    until = min(end, timezone.localdate())
+    shipped = orders.shipped_between(month, until) if until >= month else []
+    lines = orders.shipped_lines(month, until) if until >= month else []
+    paid = orders.paid_between(month, until) if until >= month else []
+    return {"month": month, "until": until, "shipped": shipped, "lines": lines, "paid": paid,
+            "new": m.new_by_owner(shipped, orders.first_shipments()),
+            "targets": plans.targets(month), "rule": plans.bonus_rule()}  # fmt: skip
+
+
+def _person_plan(facts, owner) -> dict:
+    """План, факт и бонус 1 человека за месяц."""
+    goal = facts["targets"]["people"].get(owner, {})
+    own = [row for row in facts["shipped"] if row["owner_id"] == owner]
+    fact = m.shipped_sum(own)
+    paid = m.shipped_sum([row for row in facts["paid"] if row["owner_id"] == owner])
+    new = len(facts["new"].get(owner, ()))
+    done = m.completion(fact, goal.get("shipped_sum"))
+    return {
+        "plan_sum": goal.get("shipped_sum"),
+        "shipped_sum": fact,
+        "completion": done,
+        "forecast": m.month_forecast(fact, facts["until"]),
+        "plan_new": goal.get("new_clients"),
+        "new_clients": new,
+        "paid": paid,
+        "bonus": m.bonus(facts["rule"], fact, paid, new, done),
+    }
+
+
+def _plan(end) -> dict:
+    """Выполнение плана месяца: по людям и по группам товара, каждый день."""
+    facts = _month_facts(end)
+    goals = facts["targets"]
+    owners = set(goals["people"]) | {row["owner_id"] for row in facts["shipped"]}
+    names = {row["owner_id"]: row["owner"] for row in facts["shipped"]}
+    names.update({row["id"]: row["name"] for row in accounts.sellers(owners)})
+    rows = []
+    for owner in owners:
+        part = _person_plan(facts, owner)
+        rows.append({"owner": names.get(owner, ""), **{key: part[key] for key in (
+            "plan_sum", "shipped_sum", "completion", "forecast", "plan_new", "new_clients")},
+            "bonus": part["bonus"]["total"]})  # fmt: skip
+    rows.sort(key=lambda row: (-(row["plan_sum"] or 0), -row["shipped_sum"], row["owner"]))
+    fact = m.shipped_sum(facts["shipped"])
+    target = sum((goal.get("shipped_sum") or 0 for goal in goals["people"].values()), Decimal(0))
+    sold = {row["group"]: row["shipped_sum"] for row in m.by_group(facts["lines"])}
+    groups = [{"group": group, "plan_sum": value, "shipped_sum": sold.get(group, Decimal(0)),
+               "completion": m.completion(sold.get(group, Decimal(0)), value)}
+              for group, value in sorted(goals["groups"].items())]  # fmt: skip
+    return {
+        "tiles": [
+            _tile("plan_status", goals["status"]),
+            _tile("plan_sum", target or None),
+            _tile("shipped_sum", fact),
+            _tile("completion", m.completion(fact, target)),
+            _tile("elapsed", m.elapsed(facts["month"], facts["until"])),
+            _tile("forecast", m.month_forecast(fact, facts["until"])),
+            _tile(
+                "plan_new",
+                sum((goal.get("new_clients") or 0 for goal in goals["people"].values()), Decimal(0))
+                or None,
+            ),
+            _tile("new_clients", sum(len(found) for found in facts["new"].values())),
+        ],  # fmt: skip
+        "tables": [
+            {
+                "key": "plan_people",
+                "columns": _columns(
+                    "owner",
+                    "plan_sum",
+                    "shipped_sum",
+                    "completion",
+                    "forecast",
+                    "plan_new",
+                    "new_clients",
+                    "bonus",
+                ),
+                "rows": rows,
+            },
+            {
+                "key": "plan_groups",
+                "columns": _columns("group", "plan_sum", "shipped_sum", "completion"),
+                "rows": groups,
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
+def _bonus_rows(part, rule) -> list[dict]:
+    """Расчёт бонуса для менеджера: строка на каждую часть правила и итог."""
+    found = part["bonus"]
+    return [
+        {"part": "bonus_sum", "base": part["shipped_sum"], "rate": rule["sum_percent"],
+         "new_count": None, "amount": found["bonus_sum"]},
+        {"part": "bonus_paid", "base": part["paid"], "rate": rule["paid_percent"],
+         "new_count": None, "amount": found["bonus_paid"]},
+        {"part": "bonus_new", "base": rule["new_client_amount"], "rate": None,
+         "new_count": part["new_clients"], "amount": found["bonus_new"]},
+        {"part": "bonus_gated" if found["gated"] else "bonus_total", "base": None,
+         "rate": rule["threshold_percent"] or None, "new_count": None, "amount": found["total"]},
+    ]  # fmt: skip
 
 
 def _work_parts(start, end):
@@ -686,6 +809,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _quality()
     elif name == "work":
         data = _work(start, end)
+    elif name == "plan":
+        data = _plan(end)
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}

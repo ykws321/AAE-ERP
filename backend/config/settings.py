@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     "apps.campaigns",
     "apps.samples",
     "apps.claims",
+    "apps.plans",
     "apps.agent",
     "apps.jobs",
 ]

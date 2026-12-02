@@ -79,3 +79,12 @@ export function clockOptions(current: string): string[] {
   );
   return grid.includes(current) ? grid : [...grid, current].sort();
 }
+
+// «ноябрь 2026 г.» из «2026-11-01».
+export function monthName(month: string): string {
+  const [year, number] = month.split("-").map(Number);
+  return new Date(year, number - 1, 1).toLocaleDateString("ru-RU", {
+    month: "long",
+    year: "numeric",
+  });
+}

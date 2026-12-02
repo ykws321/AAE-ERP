@@ -244,6 +244,10 @@ ACTIONS: dict[str, set[str]] = {
     # Выгрузка списков в Excel — право высокого риска (вкладка «Роли и экраны»). Менеджер
     # и руководитель группы списки не выгружают (S50, D-093).
     "reports.export": {Role.SALES_HEAD, Role.DIRECTOR, Role.ACCOUNTANT, Role.PLATFORM_OWNER},
+    # План месяца ставит РОП, утверждает директор; правила бонуса — директор (S53, D-096).
+    "plans.edit": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    "plans.approve": {Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "plans.rules": {Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 
 

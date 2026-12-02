@@ -4024,6 +4024,28 @@ p.order-debt {
 .settings-row.rhythm-row {
   grid-template-columns: minmax(0, 1fr) 96px;
 }
+/* План месяца (S53): сумма в 9 цифр видна целиком. */
+.settings-row.plan-row {
+  grid-template-columns: minmax(0, 1fr) 132px 88px;
+}
+.settings-row.plan-head {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.plan-add {
+  width: 100%;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 10px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.settings-row.plan-group {
+  grid-template-columns: minmax(0, 1fr) 132px;
+}
 .settings-row span {
   display: grid;
   min-width: 0;

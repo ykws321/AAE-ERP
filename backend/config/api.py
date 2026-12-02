@@ -101,6 +101,7 @@ from apps.jobs.api import router as jobs_router  # noqa: E402
 from apps.library.api import router as library_router  # noqa: E402
 from apps.onec.api import router as onec_router  # noqa: E402
 from apps.orders.api import router as orders_router  # noqa: E402
+from apps.plans.api import router as plans_router  # noqa: E402
 from apps.pricelists.api import router as prices_router  # noqa: E402
 from apps.reports.api import router as reports_router  # noqa: E402
 from apps.samples.api import router as samples_router  # noqa: E402
@@ -114,6 +115,7 @@ api.add_router("/audit", audit_router)
 api.add_router("/stock", stock_router)
 api.add_router("/samples", samples_router)
 api.add_router("/claims", claims_router)
+api.add_router("/plans", plans_router)
 api.add_router("/today", today_router)
 api.add_router("/reports", reports_router)
 api.add_router("/campaigns", campaigns_router)
