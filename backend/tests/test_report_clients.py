@@ -140,8 +140,14 @@ def test_sales_and_clients_panels_count_new_gone_and_reply_time(client, staff, g
                                     (34, "system", m2)):  # fmt: skip
         direction = "in" if origin == "client" else "out"
         sent = at(date(2026, 11, 10), 10) + timedelta(minutes=minutes)
+        status = "received" if direction == "in" else "sent"
         Message.objects.create(dialog=dialog, direction=direction, origin=origin, author=author,
-                               text="Проба", remote_id=f"R{minutes}", sent_at=sent)  # fmt: skip
+                               text="Проба", remote_id=f"R{minutes}", sent_at=sent,
+                               status=status)  # fmt: skip
+    # Сообщение из системы с ошибкой не ушло клиенту: это не ответ.
+    Message.objects.create(dialog=dialog, direction="out", origin="system", author=m1,
+                           text="Проба", remote_id="R-failed", status="failed",
+                           sent_at=at(date(2026, 11, 10), 10) + timedelta(minutes=31))  # fmt: skip
     period = {"day_from": "2026-11-01", "day_to": "2026-11-30"}
     chat.login(client, staff["head"])
     sales = client.get(f"{URL}/sales", period).json()
@@ -167,3 +173,14 @@ def test_sales_and_clients_panels_count_new_gone_and_reply_time(client, staff, g
     assert [(item["cohort"], item["cohort_size"]) for item in cohorts] == [
         ("2026-11", 1), ("2026-10", 1), ("2026-05", 1)]  # fmt: skip
     assert cohorts[1]["month_1"] == "100.0"  # пекарня купила в ноябре снова
+
+
+def test_long_period_sees_clients_lost_at_its_start(client, staff, gw):  # noqa: F811
+    """Период почти 2 года: последняя отгрузка ушедшего клиента раньше 2 лет до конца."""
+    shop = Client.objects.create(name="Проба магазин", name_key="проба магазин")
+    start = date(2025, 1, 1)
+    ship(shop, staff["m2"], start + timedelta(days=5) - timedelta(days=180))  # ушёл 6 января
+    chat.login(client, staff["head"])
+    period = {"day_from": str(start), "day_to": "2026-11-30"}
+    assert tiles(client.get(f"{URL}/clients", period).json())["churned"] == 1
+    assert tiles(client.get(f"{URL}/sales", period).json())["churned"] == 1

@@ -369,3 +369,15 @@ def sellers(extra_ids=()) -> list[dict]:
     rows = User.objects.filter(Q(is_active=True, role__in=SELLER_ROLES) | Q(pk__in=list(extra_ids)))
     return [{"id": user.pk, "name": user.get_full_name() or user.email}
             for user in rows.distinct().order_by("first_name", "email")]  # fmt: skip
+
+
+def staff() -> list[dict]:
+    """Сотрудники, кто сейчас работает: люди, без учётной записи агента. Номер и имя (S56)."""
+    rows = User.objects.filter(is_active=True).exclude(role=Role.AGENT)
+    return [{"id": user.pk, "name": user.get_full_name() or user.email}
+            for user in rows.order_by("first_name", "email")]  # fmt: skip
+
+
+def is_staff_member(user_id) -> bool:
+    """Человек — работающий сотрудник, не агент."""
+    return User.objects.filter(pk=user_id, is_active=True).exclude(role=Role.AGENT).exists()

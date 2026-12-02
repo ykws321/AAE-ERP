@@ -24,6 +24,7 @@ NAMES = (
     "meta_app_secret",
     "meta_page_token",
     "cloudflare_tunnel_token",
+    "telegram_bot_token",
 )
 MAX_LENGTH = 4000
 

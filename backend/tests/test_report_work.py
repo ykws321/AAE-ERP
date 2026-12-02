@@ -65,7 +65,8 @@ def test_calls_count_lost_calls_and_callbacks():
     ]
     found = m.calls(messages)
     one = found["people"][1]
-    assert (one["calls_in"], one["calls_out"], one["calls_missed"]) == (5, 1, 4)
+    # Исходящий звонок — ответ человека, но не входящий звонок.
+    assert (one["calls_in"], one["calls_missed"]) == (5, 4) and "calls_out" not in one
     assert one["calls_not_returned"] == 2
     assert found["people"][2]["calls_in"] == 1 and found["people"][2]["calls_missed"] == 0
     assert [row["client"] for row in found["not_returned"]] == ["Проба 2", "Проба 5"]
@@ -94,6 +95,7 @@ def test_work_panel_and_own_numbers(client, staff, gw):  # noqa: F811
     for dialog, direction, origin, kind, state, author, minutes in plan:
         Message.objects.create(dialog=dialog, direction=direction, origin=origin, kind=kind,
                                call_state=state, author=author, remote_id=f"W{minutes}",
+                               status="received" if direction == "in" else "sent",
                                sent_at=at(DAY) + timedelta(minutes=minutes))  # fmt: skip
     deal = Deal.objects.create(client=bakery, funnel="new_client", stage="contact",
                                owner=staff["m1"], stage_at=at(DAY))  # fmt: skip

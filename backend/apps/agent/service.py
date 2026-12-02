@@ -101,6 +101,8 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
     dialog = channels.get_dialog(user, dialog_id)
     if dialog.is_personal:
         raise ApiProblem(409, "personal_dialog")
+    if dialog.is_staff:
+        raise ApiProblem(409, "staff_dialog")  # сводка сотруднику: черновик ответа не нужен
     message = channels.awaiting(dialog)
     if message is None:
         raise ApiProblem(409, "nothing_to_answer")
@@ -419,10 +421,14 @@ def report_runs(start, end) -> list[dict]:
         .exclude(function=Launch.Function.LEARN)
         .select_related("dialog__channel", "message", "sent").order_by("created_at", "id")
     )  # fmt: skip
+    gone = channels.GONE
     return [
         {
             "skill": run.skill,
-            "status": run.status,
+            # «Ответил» — только когда сообщение ушло: из очереди оно ещё может не уйти.
+            "status": run.status
+            if run.status != Run.Status.SENT or (run.sent and run.sent.status in gone)
+            else "unconfirmed",
             "reason": run.reason,
             "review": run.review,
             "dialog_id": run.dialog_id,
@@ -430,7 +436,7 @@ def report_runs(start, end) -> list[dict]:
             "channel_id": run.dialog.channel_id,
             "channel": run.dialog.channel.title,
             "asked_at": run.message.sent_at,
-            "replied_at": run.sent.sent_at if run.sent else None,
+            "replied_at": run.sent.sent_at if run.sent and run.sent.status in gone else None,
             "tokens": run.tokens_in + run.tokens_out,
         }
         for run in rows

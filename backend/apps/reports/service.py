@@ -119,9 +119,16 @@ def _columns(*keys) -> list[dict]:
     return [{"key": key, "kind": m.CATALOG.get(key, "text")} for key in keys]
 
 
-def _history(end, docs) -> list[dict]:
-    """Отгрузки за 2 года до конца периода: отток, XYZ, ценность и когорты."""
-    return orders.shipped_between(end - timedelta(days=MAX_DAYS - 1), end, docs=docs)
+def _history(start, end, docs) -> list[dict]:
+    """Отгрузки для оттока, XYZ, ценности и когорт: 2 года до конца периода, но не позже
+    начала периода минус срок «потерянного» и окно активной базы.
+
+    Клиент, ушедший в начале длинного периода, сделал последнюю отгрузку за срок ритма
+    до начала периода: она должна попасть в выборку."""
+    lost_days = deals.rhythm_config()["lost_days"]
+    since = min(end - timedelta(days=MAX_DAYS - 1), start - timedelta(days=lost_days),
+                start - timedelta(days=ACTIVE_DAYS))  # fmt: skip
+    return orders.shipped_between(since, end, docs=docs)
 
 
 def _churned(history, start, end) -> dict[int, dict]:
@@ -133,7 +140,7 @@ def _sales(start, end, docs) -> dict:
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
     firsts = orders.first_shipments(docs=docs)
     found = deals.report_leads(start, end)
-    gone = _churned(_history(end, docs), start, end)
+    gone = _churned(_history(start, end, docs), start, end)
     replies = m.first_replies(channels.report_messages(start, end))
     by_owner = defaultdict(lambda: {"orders": [], "deals": [], "new": set(), "gone": 0,
                                     "replies": []})  # fmt: skip
@@ -252,7 +259,7 @@ def _debts(docs) -> dict:
 def _clients(start, end, docs) -> dict:
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
-    history = _history(end, docs)
+    history = _history(start, end, docs)
     before = [row for row in history
               if start - timedelta(days=ACTIVE_DAYS) <= row["shipped_on"] < start]  # fmt: skip
     gone = _churned(history, start, end)
@@ -573,8 +580,13 @@ def _person_plan(facts, owner) -> dict:
         "plan_new": goal.get("new_clients"),
         "new_clients": new,
         "paid": paid,
-        "bonus": m.bonus(facts["rule"], fact, paid, new, done),
+        "bonus": m.bonus(facts["rule"], fact, paid, new, goal.get("shipped_sum")),
     }
+
+
+def _plan_target(goals) -> Decimal:
+    """Цель отгрузок месяца: сумма целей людей."""
+    return sum((goal.get("shipped_sum") or 0 for goal in goals["people"].values()), Decimal(0))
 
 
 def _plan(end) -> dict:
@@ -592,7 +604,7 @@ def _plan(end) -> dict:
             "bonus": part["bonus"]["total"]})  # fmt: skip
     rows.sort(key=lambda row: (-(row["plan_sum"] or 0), -row["shipped_sum"], row["owner"]))
     fact = m.shipped_sum(facts["shipped"])
-    target = sum((goal.get("shipped_sum") or 0 for goal in goals["people"].values()), Decimal(0))
+    target = _plan_target(goals)
     sold = {row["group"]: row["shipped_sum"] for row in m.by_group(facts["lines"])}
     groups = [{"group": group, "plan_sum": value, "shipped_sum": sold.get(group, Decimal(0)),
                "completion": m.completion(sold.get(group, Decimal(0)), value)}
@@ -669,7 +681,7 @@ def _work(start, end) -> dict:
                      "clients_worked": len(part["clients"]),
                      "messages_out": part["messages_out"], "tasks_done": part["tasks_done"],
                      "orders_created": part["orders_created"],
-                     **{key: call[key] for key in ("calls_in", "calls_out", "calls_missed",
+                     **{key: call[key] for key in ("calls_in", "calls_missed",
                                                    "calls_not_returned")}})  # fmt: skip
     rows.sort(key=lambda row: (-row["clients_worked"], row["owner"]))
 
@@ -683,7 +695,6 @@ def _work(start, end) -> dict:
             _tile("messages_out", total("messages_out")),
             _tile("tasks_done", total("tasks_done")),
             _tile("calls_in", total("calls_in")),
-            _tile("calls_out", total("calls_out")),
             _tile("calls_missed", total("calls_missed")),
             _tile("calls_not_returned", total("calls_not_returned")),
         ],
@@ -697,7 +708,6 @@ def _work(start, end) -> dict:
                     "tasks_done",
                     "orders_created",
                     "calls_in",
-                    "calls_out",
                     "calls_missed",
                     "calls_not_returned",
                 ),
@@ -842,6 +852,30 @@ def export(
                  "docs": data["docs"], "rows": rows})  # fmt: skip
     title = printing.safe_name(clean.get("title", ""), name)
     return body, f"{title} {data['end']:%d.%m.%Y}.xlsx"
+
+
+def morning(day) -> dict:
+    """Числа утренней сводки за день (S55, S56): отгрузки, оплаты, лиды, новые клиенты,
+    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога."""
+    shipped = orders.shipped_between(day, day)
+    paid = orders.paid_between(day, day)
+    facts = _month_facts(day)
+    target = _plan_target(facts["targets"])
+    fact = m.shipped_sum(facts["shipped"])
+    return {
+        "shipped_sum": m.shipped_sum(shipped),
+        "shipped_orders": len(shipped),
+        "paid_sum": m.shipped_sum(paid),
+        "paid_orders": len(paid),
+        "leads": len(m.leads(deals.report_leads(day, day), day, day)),
+        "new_clients": m.new_clients(shipped, orders.first_shipments(), day, day),
+        "dialogs": len(channels.new_dialogs(day, day)),
+        "overdue": m.overdue(orders.open_debts(), timezone.localdate()),
+        "plan_status": facts["targets"]["status"],
+        "plan_sum": target or None,
+        "plan_fact": fact,
+        "plan_completion": m.completion(fact, target),
+    }
 
 
 def grade_clients(grade: str, days: int) -> set[int]:

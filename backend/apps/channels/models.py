@@ -171,6 +171,9 @@ class Dialog(models.Model):
     is_personal = models.BooleanField(default=False)
     # Диалог ведёт человек: агент не отвечает. Метку ставит агент при передаче или сотрудник.
     human_only = models.BooleanField(default=False)
+    # Служебный диалог: утренняя сводка сотруднику (S56, D-100). Нет карточки, лида и агента,
+    # отчёты его не считают.
+    is_staff = models.BooleanField(default=False)
     unread = models.PositiveIntegerField(default=0)
     last_at = models.DateTimeField(null=True, blank=True, db_index=True)
     last_text = models.CharField(max_length=160, blank=True)

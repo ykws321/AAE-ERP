@@ -1,0 +1,34 @@
+# Установка на офисный ПК (T20) на настоящем Windows (D-101). Минута Windows стоит 2 минуты
+# Linux: прогон идёт, только когда меняются файлы установки или этот файл.
+name: windows
+
+on:
+  pull_request:
+    paths:
+      - "ops/windows/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Тесты функций и план установки.
+  # Windows PowerShell 5.1 стоит на ПК офиса по умолчанию, PowerShell 7 — у владельца.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Тесты в PowerShell 7
+        shell: pwsh
+        run: ./ops/windows/tests.ps1
+      - name: Тесты в Windows PowerShell 5.1
+        shell: powershell
+        run: ./ops/windows/tests.ps1
+      - name: План установки без изменений
+        shell: powershell
+        run: ./ops/windows/install.ps1 -Plan

@@ -245,9 +245,14 @@ ACTIONS: dict[str, set[str]] = {
     # и руководитель группы списки не выгружают (S50, D-093).
     "reports.export": {Role.SALES_HEAD, Role.DIRECTOR, Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     # План месяца ставит РОП, утверждает директор; правила бонуса — директор (S53, D-096).
+    # Цели всех продавцов видит руководитель; менеджер видит свой план в «Мои показатели».
+    "plans.view": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "plans.edit": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "plans.approve": {Role.DIRECTOR, Role.PLATFORM_OWNER},
     "plans.rules": {Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Утренняя сводка в Telegram и WhatsApp выключена (D-098, D-100). Получателей, их наборы
+    # чисел и переключатели ведёт только владелец платформы.
+    "console.summary": {Role.PLATFORM_OWNER},
 }
 
 

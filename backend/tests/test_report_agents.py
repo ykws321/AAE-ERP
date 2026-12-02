@@ -100,12 +100,18 @@ def test_agents_panel(client, staff, gw):  # noqa: F811
     def message(dialog, minutes, origin="client", direction="in"):
         return Message.objects.create(dialog=dialog, direction=direction, origin=origin,
                                       text="Проба", remote_id=f"A{dialog.pk}-{minutes}",
+                                      status="received" if direction == "in" else "sent",
                                       sent_at=at(DAY) + timedelta(minutes=minutes))  # fmt: skip
 
     asked = message(first, 0)
     reply = message(first, 3, "agent", "out")
     Run.objects.create(skill="first_reply", function="auto", status="sent", dialog=first,
                        message=asked, sent=reply, tokens_in=300, tokens_out=100)  # fmt: skip
+    # Ответ агента стоит в очереди: клиент его ещё не получил — это не «ответил сам».
+    waiting = message(first, 1, "agent", "out")
+    Message.objects.filter(pk=waiting.pk).update(status="queued")
+    Run.objects.create(skill="first_reply", function="auto", status="sent", dialog=first,
+                       message=asked, sent=waiting)  # fmt: skip
     other = message(second, 0)
     for status, edited in (("used", False), ("used", True), ("ready", False)):
         draft = Draft.objects.create(dialog=second, message=other, status=status, edited=edited)

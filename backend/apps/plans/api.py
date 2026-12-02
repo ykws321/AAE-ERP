@@ -68,6 +68,7 @@ def save_rule(request, body: RuleIO):
 
 @router.get("/{month}", response=PlanOut)
 @require_section("reports")
+@require_action("plans.view")
 def plan(request, month: str):
     return service.plan_view(request.user, _month(month))
 

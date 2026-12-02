@@ -1,10 +1,15 @@
-# Проверки на каждый коммит и каждый запрос на слияние.
+# Проверки на каждый запрос на слияние (D-101). Слияние в main идёт только после зелёного
+# прогона ветки с последним main: второй прогон на main не нужен. Ручной запуск — кнопка
+# «Run workflow». Новый коммит ветки останавливает старый прогон: минуты не тратятся зря.
 name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -21,22 +26,6 @@ jobs:
       - run: python -m unittest discover -s connector-1c/tests
       - run: python -m unittest discover -s transcriber/tests
       - run: python ops/check_order.py
-
-  # Установка на офисный ПК (T20): тесты функций и план установки на настоящем Windows.
-  # Windows PowerShell 5.1 стоит на ПК офиса по умолчанию, PowerShell 7 — у владельца.
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Тесты в PowerShell 7
-        shell: pwsh
-        run: ./ops/windows/tests.ps1
-      - name: Тесты в Windows PowerShell 5.1
-        shell: powershell
-        run: ./ops/windows/tests.ps1
-      - name: План установки без изменений
-        shell: powershell
-        run: ./ops/windows/install.ps1 -Plan
 
   backend:
     runs-on: ubuntu-latest

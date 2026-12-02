@@ -157,6 +157,8 @@ class DialogOut(Schema):
     client_id: int | None
     client: str
     is_personal: bool
+    # Служебный диалог: утренняя сводка сотруднику (D-100). Агента, лида и черновиков нет.
+    is_staff: bool
     # Диалог ведёт человек: агент не отвечает.
     human_only: bool
     unread: int
@@ -362,6 +364,7 @@ def _dialog(dialog) -> dict:
         "client_id": dialog.client_id,
         "client": dialog.client.name if dialog.client else "",
         "is_personal": dialog.is_personal,
+        "is_staff": dialog.is_staff,
         "human_only": dialog.human_only,
         "unread": dialog.unread,
         "last_at": dialog.last_at,

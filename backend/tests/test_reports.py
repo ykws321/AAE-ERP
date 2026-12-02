@@ -184,7 +184,7 @@ def test_chat_panel_measures_first_reply(client, staff, gw):  # noqa: F811
     dialog = channel.dialogs.get()
     Message.objects.filter(dialog=dialog).update(sent_at=at(DAY, 10))
     Message.objects.create(dialog=dialog, direction="out", origin="phone", text="Здравствуйте",
-                           sent_at=at(DAY, 10) + timedelta(minutes=12))  # fmt: skip
+                           status="sent", sent_at=at(DAY, 10) + timedelta(minutes=12))  # fmt: skip
     chat.login(client, staff["head"])
     data = get(client, "chat", day_from="2026-11-01", day_to="2026-11-30").json()
     tiles = {tile["key"]: tile["value"] for tile in data["tiles"]}

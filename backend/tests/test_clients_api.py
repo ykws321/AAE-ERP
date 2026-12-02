@@ -113,6 +113,7 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "orders.terms",
         "orders.work",
         "plans.edit",
+        "plans.view",
         "prices.discount",
         "prices.edit",
         "prices.history",
