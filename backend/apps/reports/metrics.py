@@ -68,6 +68,16 @@ CATALOG = {
     "month_2": "percent",
     "month_3": "percent",
     "month_6": "percent",
+    # Работа с клиентами (S52): отработанные клиенты и звонки WhatsApp.
+    "clients_worked": "count",
+    "messages_out": "count",
+    "tasks_done": "count",
+    "orders_created": "count",
+    "calls_in": "count",
+    "calls_out": "count",
+    "calls_missed": "count",
+    "calls_not_returned": "count",
+    "missed_at": "datetime",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -79,6 +89,8 @@ XYZ_MONTHS = 6
 # Удержание когорты: доля клиентов с отгрузкой через N месяцев после первой.
 COHORT_MONTHS = (1, 2, 3, 6)
 COHORTS = 12
+# Звонок не принят: пропущен или отклонён. «Завершён» мог быть принят с телефона.
+CALL_LOST = ("missed", "declined")
 # Ответ человека: сотрудник с телефона или из системы. Агент — отдельная панель.
 HUMAN = ("phone", "system")
 
@@ -395,6 +407,66 @@ def cohorts(orders, firsts: dict, end: date) -> list[dict]:
             row[f"month_{n}"] = percent(kept, len(members)) if index + n <= done else None
         found.append(row)
     return found
+
+
+def _human_out(row) -> bool:
+    return row["direction"] == "out" and row["origin"] in HUMAN
+
+
+def worked(messages, tasks, created) -> dict:
+    """Отработанные клиенты сотрудника: клиенты, которым он написал или позвонил, по которым
+    сделал задачу или создал заказ. Сотрудник → множество клиентов, имя и счётчики.
+
+    Без сотрудника работы нет: задачу закрыла система, у номера нет ответственного."""
+    found = defaultdict(lambda: {"clients": set(), "messages_out": 0, "tasks_done": 0,
+                                 "orders_created": 0, "name": ""})  # fmt: skip
+    for row in messages:
+        if _human_out(row) and row["client_id"] and row["author_id"]:
+            part = found[row["author_id"]]
+            part["clients"].add(row["client_id"])
+            part["messages_out"] += row["kind"] != "call"
+            part["name"] = part["name"] or row["author"]
+    for key, rows in (("tasks_done", tasks), ("orders_created", created)):
+        for row in rows:
+            if row["person_id"] is None:
+                continue
+            part = found[row["person_id"]]
+            part["clients"].add(row["client_id"])
+            part[key] += 1
+            part["name"] = part["name"] or row["person"]
+    return found
+
+
+def calls(messages) -> dict:
+    """Звонки WhatsApp по сотрудникам: входящие, исходящие, не принятые, без обратной связи.
+
+    Входящий звонок сотрудника — звонок на номер, где он ответственный. «Не перезвонили» —
+    не принятый звонок, после которого в диалоге нет ответа человека до конца периода."""
+    found = defaultdict(lambda: {"calls_in": 0, "calls_out": 0, "calls_missed": 0,
+                                 "calls_not_returned": 0, "name": ""})  # fmt: skip
+    waiting = {}
+    lost = []
+    for row in messages:
+        dialog = row["dialog_id"]
+        if _human_out(row):
+            waiting.pop(dialog, None)
+        if row["kind"] != "call":
+            continue
+        part = found[row["author_id"]]
+        part["name"] = part["name"] or row["author"]
+        if row["direction"] == "out":
+            part["calls_out"] += 1
+            continue
+        part["calls_in"] += 1
+        if row["call_state"] in CALL_LOST:
+            part["calls_missed"] += 1
+            waiting.setdefault(dialog, row)
+    for row in waiting.values():
+        found[row["author_id"]]["calls_not_returned"] += 1
+        lost.append({"client": row["title"], "channel": row["channel"],
+                     "owner": row["author"], "missed_at": row["sent_at"]})  # fmt: skip
+    lost.sort(key=lambda row: row["missed_at"])
+    return {"people": found, "not_returned": lost}
 
 
 def first_replies(messages) -> list[dict]:

@@ -1,11 +1,20 @@
 // Раздел «Отчёты» (S39): период панели и вид числа метрики.
-import { formatCount, formatMoney } from "./format";
+import { formatCount, formatMoney, formatStamp } from "./format";
 import { money } from "./orders";
 import { t } from "./strings";
 import type { ReportPanel } from "./types";
 
 export type Kind =
-  "money" | "count" | "percent" | "days" | "minutes" | "hours" | "date" | "state" | "text";
+  | "money"
+  | "count"
+  | "percent"
+  | "days"
+  | "minutes"
+  | "hours"
+  | "date"
+  | "datetime"
+  | "state"
+  | "text";
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
 
@@ -40,6 +49,7 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "minutes") return t.reports.minutes(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "hours") return t.reports.hours(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "date") return text.split("-").reverse().join(".");
+  if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
   return text;
 }

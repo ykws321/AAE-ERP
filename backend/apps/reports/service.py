@@ -36,6 +36,8 @@ PANELS = {
     "company": {Role.DIRECTOR, Role.PLATFORM_OWNER},
     "products": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "quality": {Role.PLATFORM_OWNER},
+    # S52: «Работа с клиентами» — отработанные клиенты и звонки (ответы отделов: первый набор).
+    "work": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 # Фильтр «режим документов» есть у панелей с заказами.
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
@@ -392,6 +394,7 @@ def _mine(user, start, end) -> dict:
     window = own(orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end))
     found = own(deals.report_leads(start, end))
     debts = own(orders.open_debts())
+    done, rang = _work_parts(start, end)
     return {
         "tiles": [
             _tile("shipped_sum", m.shipped_sum(shipped)),
@@ -402,6 +405,8 @@ def _mine(user, start, end) -> dict:
             _tile("conversion", m.conversion(found, start, end)),
             _tile("debt", m.shipped_sum(debts)),
             _tile("overdue", m.overdue(debts, today)),
+            _tile("clients_worked", len(done[user.pk]["clients"])),
+            _tile("calls_not_returned", rang["people"][user.pk]["calls_not_returned"]),
         ],
         "tables": [],
         "bars": [],
@@ -518,6 +523,70 @@ def _products(start, end, docs) -> dict:
     }
 
 
+TOP_NOT_RETURNED = 30
+
+
+def _work_parts(start, end):
+    messages = channels.report_messages(start, end)
+    done = m.worked(messages, deals.report_tasks(start, end), orders.created_between(start, end))
+    return done, m.calls(messages)
+
+
+def _work(start, end) -> dict:
+    """Работа с клиентами: отработанные клиенты и звонки WhatsApp по сотрудникам."""
+    done, rang = _work_parts(start, end)
+    people = rang["people"]
+    rows = []
+    for person in set(done) | set(people):
+        part, call = done[person], people[person]
+        rows.append({"owner": part["name"] or call["name"],
+                     "clients_worked": len(part["clients"]),
+                     "messages_out": part["messages_out"], "tasks_done": part["tasks_done"],
+                     "orders_created": part["orders_created"],
+                     **{key: call[key] for key in ("calls_in", "calls_out", "calls_missed",
+                                                   "calls_not_returned")}})  # fmt: skip
+    rows.sort(key=lambda row: (-row["clients_worked"], row["owner"]))
+
+    def total(key):
+        return sum(row[key] for row in rows)
+
+    worked_all = set().union(*(part["clients"] for part in done.values()))
+    return {
+        "tiles": [
+            _tile("clients_worked", len(worked_all)),
+            _tile("messages_out", total("messages_out")),
+            _tile("tasks_done", total("tasks_done")),
+            _tile("calls_in", total("calls_in")),
+            _tile("calls_out", total("calls_out")),
+            _tile("calls_missed", total("calls_missed")),
+            _tile("calls_not_returned", total("calls_not_returned")),
+        ],
+        "tables": [
+            {
+                "key": "managers",
+                "columns": _columns(
+                    "owner",
+                    "clients_worked",
+                    "messages_out",
+                    "tasks_done",
+                    "orders_created",
+                    "calls_in",
+                    "calls_out",
+                    "calls_missed",
+                    "calls_not_returned",
+                ),
+                "rows": rows,
+            },
+            {
+                "key": "not_returned",
+                "columns": _columns("client", "channel", "owner", "missed_at"),
+                "rows": rang["not_returned"][:TOP_NOT_RETURNED],
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
 def _quality() -> dict:
     """Качество данных (администратор): карточки клиентов, справочник товаров, обмен с 1С."""
     cards = clients.card_quality()
@@ -615,6 +684,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _products(start, end, docs)
     elif name == "quality":
         data = _quality()
+    elif name == "work":
+        data = _work(start, end)
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}

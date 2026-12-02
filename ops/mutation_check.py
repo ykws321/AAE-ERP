@@ -561,6 +561,9 @@ MUTATIONS = [
         '    (lambda *args, **kwargs: None)("reports.exported",',
     ),
     ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
+    # Работа с клиентами (S52): ответ человека, не принятый звонок.
+    ("apps/reports/metrics.py", 'and row["origin"] in HUMAN', ""),
+    ("apps/reports/metrics.py", 'CALL_LOST = ("missed", "declined")', 'CALL_LOST = ("missed",)'),
     # Клиенты (S51): граница оттока по сроку ритма, граница XYZ, автор ответа.
     ("apps/reports/metrics.py", 'if start <= row["shipped_on"] + gap <= end}', "if True}"),
     ("apps/reports/metrics.py", 'if spread <= limit), "Z")', 'if spread < limit), "Z")'),
