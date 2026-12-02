@@ -7,6 +7,7 @@
 - коннектор только читает 1С.
 
 Запуск:  python agent.py                  читает 1С и шлёт записи в CRM
+         python agent.py --changes        только изменения справочников и срез цен (T15)
          python agent.py --dump ПАПКА     читает 1С и пишет страницы в папку
          python agent.py --replay ПАПКА   шлёт в CRM страницы из папки
 Настройки берутся из окружения: ONEC_ODATA_URL, ONEC_USER, ONEC_PASSWORD, CRM_URL, CRM_TOKEN.
@@ -18,6 +19,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -73,6 +75,16 @@ FULL_EVERY_DAYS = 7
 WORK_HOURS = {day: (8 * 60 + 30, 17 * 60 + 30) for day in range(5)} | {5: (9 * 60, 13 * 60)}
 
 
+# Изменения (T15, D-108): справочник с DataVersion читается в 2 шага — ключи с версиями, потом
+# только изменённые записи по BATCH ключей. Срез цен — целиком: 2 лёгкие страницы.
+# Изменённых записей больше CHANGE_LIMIT — дешевле прочитать справочник страницами целиком.
+CHANGE_ENTITIES = ("Catalog_Номенклатура", "Catalog_Контрагенты")
+CHANGE_PRICES = "InformationRegister_ЦеныНоменклатуры"
+BATCH = 20
+CHANGE_LIMIT = 100
+GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
 class Stop(Exception):
     """Коннектор остановил работу. Текст — причина для человека."""
 
@@ -101,6 +113,14 @@ def page_path(path: str, fields: list[str], order: list[str], skip: int, where: 
 def window_filter(field: str, since: date) -> str:
     """Условие окна: записи с даты since. Время 1С — без пояса, как в базе."""
     return f"{field} ge datetime'{since.isoformat()}T00:00:00'"
+
+
+def keys_filter(keys: list[str]) -> str:
+    """Условие «ключ из списка». Ключ 1С — GUID: другое значение в адрес не идёт."""
+    for key in keys:
+        if not GUID.match(key):
+            raise Stop(f"Ключ 1С не похож на GUID: {key[:40]}")
+    return " or ".join(f"Ref_Key eq guid'{key}'" for key in keys)
 
 
 def record_key(item: dict, key_fields: list[str]) -> str:
@@ -187,8 +207,9 @@ class OneC:
         self.http.close()
 
 
-def read_entity(get_json, path, key_fields, fields, *, where="", sleep=time.sleep, log=print):
+def read_entity(get_json, path, key_fields, fields, *, where="", sleep=None, log=print):
     """Отдаёт страницы записей сущности. Медленный ответ 1С останавливает чтение."""
+    sleep = sleep or time.sleep  # пауза читается при вызове: тест подменяет time.sleep
     skip = 0
     while True:
         data, seconds = get_json(page_path(path, fields, key_fields, skip, where))
@@ -219,11 +240,12 @@ class Crm:
         return json.loads(raw)
 
 
-def run_read(onec, sink, *, full=None, today=None, sleep=time.sleep, log=print):
+def run_read(onec, sink, *, full=None, today=None, sleep=None, log=print):
     """Читает все сущности и отдаёт страницы в sink(entity, records, since).
 
     full — сущности с полем даты, которые читаются целиком; остальные такие сущности читаются
     за окно WINDOW_DAYS. None — все целиком. Отдаёт (прочитано целиком, окна по сущностям)."""
+    sleep = sleep or time.sleep
     # Первый запрос будит сеанс 1С. Его время не входит в предел.
     warm_up = odata_path("Catalog_Валюты", {"$format": "json", "$top": "1", "$select": "Ref_Key"})
     _, seconds = onec.get_json(warm_up)
@@ -244,6 +266,55 @@ def run_read(onec, sink, *, full=None, today=None, sleep=time.sleep, log=print):
     return done, windows
 
 
+def _spec(entity: str):
+    for name, path, key_fields, fields, _ in ENTITIES:
+        if name == entity:
+            return path, key_fields, fields
+    raise KeyError(entity)
+
+
+def read_changes(onec, sink, versions: dict, *, sleep=None, log=print) -> dict:
+    """Изменения справочников с DataVersion и срез цен (T15). versions — версии прошлого
+    чтения: {сущность: {ключ: версия}}. Отдаёт версии этого чтения."""
+    sleep = sleep or time.sleep
+    warm_up = odata_path("Catalog_Валюты", {"$format": "json", "$top": "1", "$select": "Ref_Key"})
+    _, seconds = onec.get_json(warm_up)
+    log(f"1С отвечает. Первый запрос: {seconds:.1f} с")
+    found = {}
+    for entity in CHANGE_ENTITIES:
+        path, key_fields, fields = _spec(entity)
+        now = {}
+        for records in read_entity(onec.get_json, path, key_fields, ["Ref_Key", "DataVersion"],
+                                   sleep=sleep, log=log):  # fmt: skip
+            now.update((record["key"], record["data"].get("DataVersion", "")) for record in records)
+        known = versions.get(entity)
+        changed = None if known is None else sorted(k for k, v in now.items() if known.get(k) != v)
+        if changed is None or len(changed) > CHANGE_LIMIT:
+            log(f"  {entity}: читаю целиком")
+            for records in read_entity(onec.get_json, path, key_fields, fields, sleep=sleep,
+                                       log=log):  # fmt: skip
+                sink(entity, records, "")
+        else:
+            log(f"  {entity}: изменено {len(changed)}")
+            for start in range(0, len(changed), BATCH):
+                query = {"$format": "json", "$select": ",".join(fields),
+                         "$filter": keys_filter(changed[start : start + BATCH])}  # fmt: skip
+                data, seconds = onec.get_json(odata_path(path, query))
+                if seconds > SLOW_SECONDS:
+                    raise Stop(f"1С ответила за {seconds:.1f} с. Чтение остановлено.")
+                items = data.get("value", [])
+                if items:
+                    sink(entity, [{"key": record_key(item, key_fields), "data": strip(item)}
+                                  for item in items], "")  # fmt: skip
+                sleep(PAUSE_SECONDS)
+        found[entity] = now
+        sleep(PAUSE_SECONDS)
+    path, key_fields, fields = _spec(CHANGE_PRICES)
+    for records in read_entity(onec.get_json, path, key_fields, fields, sleep=sleep, log=log):
+        sink(CHANGE_PRICES, records, "")
+    return found
+
+
 def main(argv=None, *, now=None) -> int:
     parser = argparse.ArgumentParser(description="Коннектор 1С → CRM")
     parser.add_argument("--dump", metavar="ПАПКА", help="писать страницы в папку, а не в CRM")
@@ -253,6 +324,11 @@ def main(argv=None, *, now=None) -> int:
         action="store_true",
         help="разрешить первое полное чтение в рабочее время (тестовая база)",
     )
+    parser.add_argument(
+        "--changes",
+        action="store_true",
+        help="только изменения товаров и контрагентов и срез цен: запуск каждые 15 минут",
+    )
     parser.add_argument("--state", default="connector-state.json", help="файл состояния")
     args = parser.parse_args(argv)
     env = os.environ
@@ -260,6 +336,10 @@ def main(argv=None, *, now=None) -> int:
     state_path = Path(args.state)
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     try:
+        if args.changes and (args.dump or args.replay):
+            raise Stop("Ключ --changes не работает с --dump и --replay.")
+        if args.changes and not state.get("full_read_done"):
+            raise Stop("Сначала полное чтение: запуск без --changes вне рабочего времени.")
         crm = None
         if not args.dump:
             if not env.get("CRM_URL") or not env.get("CRM_TOKEN"):
@@ -267,8 +347,14 @@ def main(argv=None, *, now=None) -> int:
             crm = Crm(env["CRM_URL"], env["CRM_TOKEN"])
         totals: dict[str, int] = {}
 
+        seen_versions: dict[str, dict] = {}
+
         def send(entity, records):
             totals[entity] = totals.get(entity, 0) + len(records)
+            if entity in CHANGE_ENTITIES:
+                seen_versions.setdefault(entity, {}).update(
+                    (record["key"], record["data"].get("DataVersion", "")) for record in records
+                )
             if crm is not None:
                 crm.post("ingest", {"run": run, "entity": entity, "records": records})
 
@@ -314,17 +400,27 @@ def main(argv=None, *, now=None) -> int:
                      if day > edge}  # fmt: skip
             pending = [entity for entity in dated if entity not in fresh]
             full = pending if args.allow_work_hours or not in_work_hours(moment) else []
-            for entity in sorted(set(pending) - set(full)):
+            for entity in sorted(set(pending) - set(full)) if not args.changes else []:
                 print(f"{entity}: полное чтение пройдёт вне рабочего времени; сейчас — окно.")
             onec = OneC(env["ONEC_ODATA_URL"], env["ONEC_USER"], env.get("ONEC_PASSWORD", ""))
             try:
-                done, windows = run_read(onec, sink, full=full, today=moment.date())
+                if args.changes:
+                    # Только изменения: ничего не читается целиком, CRM не ищет пропавшие записи.
+                    done, windows = [], {}
+                    seen_versions = read_changes(onec, sink, state.get("versions") or {})
+                else:
+                    done, windows = run_read(onec, sink, full=full, today=moment.date())
             finally:
                 onec.close()
         print("Прочитано:", ", ".join(f"{name} — {count}" for name, count in totals.items()))
         if crm is not None:
             print("CRM:", crm.post("finish", {"run": run, "complete": done, "windows": windows}))
-        if not args.replay:
+        if args.changes:
+            state["versions"] = {**(state.get("versions") or {}), **seen_versions}
+            state["last_changes"] = run
+            state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        elif not args.replay:
+            state["versions"] = {**(state.get("versions") or {}), **seen_versions}
             state["full_read_done"] = True
             today = moment.date().isoformat()
             state["full_on"] = {**fresh, **{entity: today for entity in done if entity in dated}}

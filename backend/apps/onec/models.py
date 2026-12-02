@@ -49,6 +49,10 @@ class SyncRun(models.Model):
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     stats = models.JSONField(default=dict)
+    # Новые и изменённые записи прогона (T15) и их число на момент последней сборки таблиц.
+    # changes > built_changes у любого прогона — таблицы отстают от сырого слоя.
+    changes = models.PositiveIntegerField(default=0)
+    built_changes = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["-id"]

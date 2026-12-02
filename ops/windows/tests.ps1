@@ -115,6 +115,45 @@ Check 'программа: строка в потоке ошибок при вы
     $stopped
 }
 
+Check 'коннектор: из connector.env — только адрес и ключ CRM и адрес 1С, без кавычек' {
+    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.env'
+    Set-Content -LiteralPath $path -Encoding UTF8 -Value @('# ключ', 'CRM_URL="http://localhost:8080"',
+        'CRM_TOKEN=abc', 'ONEC_PASSWORD=не отсюда', 'ONEC_ODATA_URL=')
+    $values = Get-ConnectorEnv -Path $path
+    Remove-Item -LiteralPath $path
+    ($values.Keys -join ',') -ceq 'CRM_URL,CRM_TOKEN' -and $values['CRM_URL'] -ceq 'http://localhost:8080' -and
+        (Get-ConnectorEnv -Path $path).Count -eq 0
+}
+
+Check 'коннектор: аргументы py, режим изменений — только с ключом' {
+    $plain = Get-ConnectorArguments -Root 'C:\CRM'
+    $changes = Get-ConnectorArguments -Root 'C:\CRM' -Changes
+    ($plain -join ' ') -ceq '-3.12 "C:\CRM\connector-1c\agent.py" --state "C:\CRM\data\connector-state.json"' -and
+        $changes[-1] -ceq '--changes' -and $changes.Count -eq 5
+}
+
+Check 'коннектор: журнал больше предела переносится, меньше — нет' {
+    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.log'
+    Set-Content -LiteralPath $path -Value ('x' * 20) -NoNewline
+    $small = Test-LogTooBig -Path $path -Limit 20
+    $big = Test-LogTooBig -Path $path -Limit 19
+    Remove-Item -LiteralPath $path
+    (-not $small) -and $big -and -not (Test-LogTooBig -Path $path)
+}
+
+if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
+    Check 'коннектор: задания — изменения каждые 15 минут весь день, ночное чтение в 20:00' {
+        $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'
+        $every, $night = $tasks
+        # Начало задания Windows хранит в UTC («…T15:00:00Z» при +05): сравниваем местное время.
+        $tasks.Count -eq 2 -and $every.Trigger.Repetition.Interval -ceq 'PT15M' -and
+            $every.Trigger.Repetition.Duration -ceq 'P1D' -and $every.Action.Arguments -cmatch ' -Changes$' -and
+            $night.Action.Arguments -cnotmatch 'Changes' -and
+            [DateTimeOffset]::Parse($night.Trigger.StartBoundary).ToLocalTime().TimeOfDay -eq '20:00:00' -and
+            $every.Settings.MultipleInstances -ceq 'IgnoreNew'
+    }
+}
+
 Check 'все сценарии читаются без ошибок разбора' {
     $bad = 0
     foreach ($file in Get-ChildItem -Path $PSScriptRoot -Include '*.ps1', '*.psm1' -Recurse) {

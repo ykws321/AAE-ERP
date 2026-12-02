@@ -215,8 +215,9 @@ def test_rebuild_command_changes_nothing_when_the_raw_layer_is_empty(db):
 def test_second_run_changes_nothing_and_third_run_follows_1c(client, key):
     load(client, key)
     stamp = Product.objects.get(onec_ref="p-1").synced_at
+    # Ничего не изменилось и таблицы не отстают: сборка не нужна (T15).
     again = load(client, key, run=RUN.replace("aaaa", "bbbb")).json()
-    assert (again["products_new"], again["products_changed"], again["gone"]) == (0, 0, 0)
+    assert again == {"gone": 0, "raw": 13, "skipped": True}
     assert Product.objects.get(onec_ref="p-1").synced_at == stamp
     # В 1С цену подняли, товар 2 убрали, товар 1 назвали по-новому.
     changed = {
@@ -236,13 +237,40 @@ def test_second_run_changes_nothing_and_third_run_follows_1c(client, key):
     assert list(glaze.prices.values_list("value", flat=True)) == [Decimal("3300.00")]
     assert Product.objects.get(onec_ref="p-2").is_active is False  # товар не удаляем
     assert Price.objects.count() == 1
+    # Прогон с изменениями собран: следующий такой же прогон сборку пропускает.
+    assert load(client, key, changed, run=RUN.replace("aaaa", "adad")).json()["skipped"] is True
+
+
+def test_run_without_finish_makes_the_next_unchanged_run_build(client, key):
+    """Прогон упал до finish: его изменения в сыром слое, таблицы старые. Следующий прогон
+    без изменений всё равно собирает таблицы (T15)."""
+    load(client, key)
+    renamed = {"Catalog_Номенклатура": [good("p-1", "Глазурь белая новая (25кг)", "00000000001")]}
+    for entity, items in renamed.items():
+        records = [{"key": item["Ref_Key"], "data": item} for item in items]
+        send(client, key, INGEST, {"run": RUN.replace("aaaa", "eeee"), "entity": entity,
+                                   "records": records})  # fmt: skip
+    crashed = SyncRun.objects.get(run=RUN.replace("aaaa", "eeee"))
+    assert (crashed.changes, crashed.built_changes, crashed.finished_at) == (1, 0, None)
+    stats = load(client, key, renamed, run=RUN.replace("aaaa", "ffff"), complete=[]).json()
+    assert "skipped" not in stats and stats["products_changed"] == 1
+    assert Product.objects.get(onec_ref="p-1").name == "Глазурь белая новая (25кг)"
+    assert SyncRun.objects.get(pk=crashed.pk).built_changes == 1
+    # Теперь таблицы не отстают: тот же прогон без изменений сборку пропускает.
+    again = load(client, key, renamed, run=RUN.replace("aaaa", "abab"), complete=[]).json()
+    assert again["skipped"] is True
+    # Пропажа записи — тоже изменение: сборка идёт.
+    currency = {"Catalog_Валюты": DATA["Catalog_Валюты"]}
+    gone = load(client, key, currency, run=RUN.replace("aaaa", "acac"),
+                complete=["Catalog_Номенклатура"]).json()  # fmt: skip
+    assert gone["gone"] == 5 and "skipped" not in gone
 
 
 def test_partial_run_does_not_hide_records(client, key):
     load(client, key)
     part = {"Catalog_Номенклатура": DATA["Catalog_Номенклатура"][:2]}
     stats = load(client, key, part, run=RUN.replace("aaaa", "dddd"), complete=[]).json()
-    assert (stats["gone"], stats["products_hidden"]) == (0, 0)
+    assert (stats["gone"], stats["skipped"]) == (0, True)
     assert Product.objects.filter(is_active=True).count() == 3
 
 

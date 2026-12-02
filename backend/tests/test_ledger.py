@@ -160,7 +160,7 @@ def test_finish_builds_sales_returns_and_purchases(client, key):  # noqa: F811
 def test_repeat_run_writes_nothing_and_changes_follow_1c(client, key):  # noqa: F811
     full(client, key)
     again = load(client, key, {**DATA, **BOOK}, run=RUN.replace("aaaa", "bbbb")).json()
-    assert (again["ledger_written"], again["ledger_bought"]) == (0, 0)
+    assert again["skipped"] is True  # 1С не изменилась: сборка не нужна (T15)
     # В 1С поправили строку sale-2, удалили sale-1, контрагент 2 пропал из справочника.
     changed = {**BOOK, SALES: [BOOK[SALES][1]],
                LINES: [tmz("sale-2", 1, "p-1", 1, 6720, 720, 3500, "2026-11-12")],

@@ -788,6 +788,13 @@ MUTATIONS = [
         '    return {"items": service.cards(), "can_edit": has_action(user, "prices.edit")}',
         '    return {"items": service.cards(), "can_edit": True}',
     ),
+    # Обмен с 1С по расписанию (T15): пропуск сборки только без изменений и без отставания.
+    ("apps/onec/service.py", "        if gone == 0 and not behind:", "        if gone == 0:"),
+    (
+        "apps/onec/service.py",
+        '        sync.save(update_fields=["stats", "finished_at"])',
+        "        sync.save()",
+    ),
 ]
 
 
