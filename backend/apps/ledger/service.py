@@ -1,0 +1,252 @@
+"""Продажи, возвраты и закупки 1С (S58, D-103): строит таблицы из сырого слоя и отдаёт отчётам
+выручку, себестоимость и маржу. В 1С модуль не пишет.
+
+Выручка строки = «Сумма» регистра «Реализация ТМЗ» минус «НДС» регистра. Проба на тестовой базе
+02.12.2026: при цене с НДС регистр хранит сумму с НДС (11 200) и НДС отдельно (1 200).
+Себестоимость — «Стоимость» того же регистра: её считает 1С при проведении.
+"""
+
+import hashlib
+import json
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db import transaction
+from django.db.models import Sum
+
+from apps.catalog import service as catalog
+from apps.clients import service as clients
+
+from .models import Counterparty, Purchase, PurchaseLine, Sale, SaleLine
+
+PARTIES = "Catalog_Контрагенты"
+SALES = "Document_РеализацияТоваровУслуг"
+SALE_LINES = "AccumulationRegister_РеализацияТМЗ"
+RETURNS = "Document_ВозвратТоваровОтПокупателя"
+PURCHASES = "Document_ПоступлениеТоваровУслуг"
+EMPTY = "00000000-0000-0000-0000-000000000000"
+CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
+CHUNK = 5000
+GRAM = Decimal("0.001")
+
+
+def _money(value) -> Decimal:
+    return Decimal(str(value or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _qty(value) -> Decimal:
+    return Decimal(str(value or 0)).quantize(GRAM, rounding=ROUND_HALF_UP)
+
+
+def _day(text: str) -> date:
+    return date.fromisoformat(str(text)[:10])
+
+
+def _live(item: dict) -> bool:
+    """Документ считается: проведён и не помечен на удаление."""
+    return bool(item.get("Posted")) and not item.get("DeletionMark")
+
+
+def _net(line: dict, included: bool) -> Decimal:
+    """Сумма строки документа без НДС: цена с НДС — НДС внутри суммы, иначе сверху."""
+    total = _money(line.get("Сумма"))
+    return total - _money(line.get("СуммаНДС")) if included else total
+
+
+def _digest(head: dict, lines: list[dict]) -> str:
+    text = json.dumps([head, lines], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _parties(payloads) -> dict[str, int]:
+    """Контрагенты 1С и связь с клиентом CRM по БИН или ИИН. Пропавший — неактивный."""
+    bins = clients.ids_by_bin()
+    known = {row.onec_ref: row for row in Counterparty.objects.all()}
+    live = set()
+    for item in payloads(PARTIES):
+        if item.get("IsFolder"):
+            continue
+        ref = item["Ref_Key"]
+        code = str(item.get("ИдентификационныйКодЛичности") or "").strip()[:12]
+        values = {"name": str(item.get("Description") or "")[:255], "bin": code,
+                  "client_id": bins.get(code) if code else None,
+                  "is_active": not item.get("DeletionMark")}  # fmt: skip
+        row = known.get(ref)
+        if row is None:
+            known[ref] = Counterparty.objects.create(onec_ref=ref, **values)
+        elif any(getattr(row, name) != value for name, value in values.items()):
+            Counterparty.objects.filter(pk=row.pk).update(**values)
+        live.add(ref)
+    Counterparty.objects.exclude(onec_ref__in=live).update(is_active=False)
+    return {ref: row.pk for ref, row in known.items()}
+
+
+def _line_number(record: dict) -> int:
+    return int(record["LineNumber"])
+
+
+def _sales(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
+    """Реализации: шапка проведённого документа и строки регистра «Реализация ТМЗ»."""
+    heads = {item["Ref_Key"]: item for item in payloads(SALES) if _live(item)}
+    found: dict[str, tuple[dict, list[dict]]] = {}
+    lines = defaultdict(list)
+    for record in payloads(SALE_LINES):
+        if record.get("Active", True) and record.get("Recorder") in heads:
+            lines[record["Recorder"]].append(record)
+    for ref, item in heads.items():
+        rows = [{"line": int(record["LineNumber"]), "product_ref": record["Номенклатура_Key"],
+                 "product_id": products.get(record["Номенклатура_Key"]),
+                 "quantity": _qty(record.get("Количество")),
+                 "revenue": _money(record.get("Сумма")) - _money(record.get("НДС")),
+                 "vat": _money(record.get("НДС")), "cost": _money(record.get("Стоимость"))}
+                for record in sorted(lines[ref], key=_line_number)]  # fmt: skip
+        found[ref] = (_head(item, Sale.Kind.SALE, parties), rows)
+    return found
+
+
+def _returns(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
+    """Возвраты от покупателя: строки документа со знаком минус, себестоимость — из строки."""
+    found = {}
+    for item in payloads(RETURNS):
+        if not _live(item):
+            continue
+        included = bool(item.get("СуммаВключаетНДС"))
+        rows = [{"line": int(line["LineNumber"]),
+                 "product_ref": line.get("Номенклатура_Key") or EMPTY,
+                 "product_id": products.get(line.get("Номенклатура_Key")),
+                 "quantity": -_qty(line.get("Количество")), "revenue": -_net(line, included),
+                 "vat": -_money(line.get("СуммаНДС")), "cost": -_money(line.get("Себестоимость"))}
+                for line in item.get("Товары") or []]  # fmt: skip
+        found[item["Ref_Key"]] = (_head(item, Sale.Kind.RETURN, parties), rows)
+    return found
+
+
+def _head(item: dict, kind: str, parties: dict) -> dict:
+    return {"kind": kind, "number": str(item.get("Number") or "")[:40], "day": _day(item["Date"]),
+            "counterparty_id": parties.get(item.get("Контрагент_Key")),
+            "total": _money(item.get("СуммаДокумента"))}  # fmt: skip
+
+
+def _store(model, line_model, owner: str, docs: dict) -> int:
+    """Пишет документы и строки: новый или изменённый документ — строки заново, пропавший —
+    удаляется. Отдаёт число записанных документов."""
+    known = {row.onec_ref: row for row in model.objects.only("pk", "onec_ref", "digest")}
+    written = 0
+    for ref, (head, rows) in docs.items():
+        digest = _digest(head, rows)
+        row = known.get(ref)
+        if row is not None and row.digest == digest:
+            continue
+        if row is None:
+            row = model.objects.create(onec_ref=ref, digest=digest, **head)
+        else:
+            model.objects.filter(pk=row.pk).update(digest=digest, **head)
+            line_model.objects.filter(**{owner: row.pk}).delete()
+        line_model.objects.bulk_create([line_model(**{owner: row.pk}, **line) for line in rows])
+        written += 1
+    gone = [known[ref].pk for ref in set(known) - set(docs)]
+    for start in range(0, len(gone), CHUNK):  # куски: у запроса базы есть предел параметров
+        model.objects.filter(pk__in=gone[start : start + CHUNK]).delete()
+    return written
+
+
+def _purchases(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
+    """Поступления от поставщиков: цена закупки без НДС за единицу."""
+    found = {}
+    for item in payloads(PURCHASES):
+        if not _live(item):
+            continue
+        included = bool(item.get("СуммаВключаетНДС"))
+        rows = []
+        for line in item.get("Товары") or []:
+            quantity, amount = _qty(line.get("Количество")), _net(line, included)
+            rows.append({"line": int(line["LineNumber"]),
+                         "product_ref": line.get("Номенклатура_Key") or EMPTY,
+                         "product_id": products.get(line.get("Номенклатура_Key")),
+                         "quantity": quantity, "amount": amount,
+                         "price": _money(amount / quantity) if quantity else ZERO})  # fmt: skip
+        head = _head(item, "", parties)
+        head.pop("kind")
+        head["supplier_id"] = head.pop("counterparty_id")
+        found[item["Ref_Key"]] = (head, rows)
+    return found
+
+
+def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
+    """Строит контрагентов, продажи, возвраты и закупки из сырого слоя. Повтор не меняет
+    таблиц: документ с тем же отпечатком не пишется заново."""
+    with transaction.atomic():
+        parties = _parties(payloads)
+        products = catalog.ids_by_ref()
+        sales = {**_sales(payloads, parties, products), **_returns(payloads, parties, products)}
+        written = _store(Sale, SaleLine, "sale_id", sales)
+        bought = _store(Purchase, PurchaseLine, "purchase_id",
+                        _purchases(payloads, parties, products))  # fmt: skip
+    return {"ledger_sales": len(sales), "ledger_written": written,
+            "ledger_purchases": Purchase.objects.count(), "ledger_bought": bought}  # fmt: skip
+
+
+# ---------- Чтение для отчётов ----------
+
+
+def sales_lines(start, end) -> list[dict]:
+    """Строки продаж и возвратов 1С за период по дням: товар, группа, клиент, выручка без НДС,
+    себестоимость. Возврат — со знаком минус."""
+    rows = (
+        SaleLine.objects.filter(sale__day__gte=start, sale__day__lte=end)
+        .select_related("sale__counterparty__client", "product")
+        .order_by("sale__day", "sale_id", "line")
+    )
+    found = []
+    for row in rows:
+        party = row.sale.counterparty
+        name = party.name if party else ""
+        if party and party.client:
+            name = party.client.name
+        found.append({
+            "day": row.sale.day,
+            "kind": row.sale.kind,
+            "client_id": party.client_id if party else None,
+            "client": name,
+            "party_id": party.pk if party else None,
+            "product_id": row.product_id,
+            "product": row.product.name if row.product else "",
+            "group": row.product.group_name if row.product else "",
+            "quantity": row.quantity,
+            "revenue": row.revenue,
+            "cost": row.cost,
+        })  # fmt: skip
+    return found
+
+
+def last_purchases() -> dict[int, dict]:
+    """Последняя закупка товара: цена без НДС за единицу, поставщик, день (S58)."""
+    rows = (
+        PurchaseLine.objects.exclude(product=None)
+        .select_related("purchase__supplier")
+        .order_by("product_id", "-purchase__day", "-purchase_id", "-line")
+    )
+    found: dict[int, dict] = {}
+    for row in rows:
+        if row.product_id in found:
+            continue
+        supplier = row.purchase.supplier
+        found[row.product_id] = {"price": row.price, "day": row.purchase.day,
+                                 "supplier": supplier.name if supplier else ""}  # fmt: skip
+    return found
+
+
+def bought_between(start, end) -> Decimal:
+    """Закупки за период без НДС: сумма строк проведённых поступлений 1С."""
+    total = PurchaseLine.objects.filter(purchase__day__gte=start, purchase__day__lte=end).aggregate(
+        total=Sum("amount")
+    )["total"]
+    return total or ZERO
+
+
+def has_sales() -> bool:
+    """Продажи 1С уже прочитаны: до первого чтения панели не показывают нули маржи."""
+    return Sale.objects.exists()

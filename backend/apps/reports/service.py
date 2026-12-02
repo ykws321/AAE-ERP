@@ -16,6 +16,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import funnels
 from apps.deals import service as deals
+from apps.ledger import service as ledger
 from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.plans import service as plans
@@ -91,13 +92,14 @@ def headline(user) -> list[dict]:
     tiles = []
     if "sales" in panels:
         start = today.replace(day=1)
-        shipped = m.shipped_sum(orders.shipped_between(start, today))
+        outlook = orders.shipped_between(fc.outlook_start(today), today)
+        shipped = m.shipped_sum([row for row in outlook if row["shipped_on"] >= start])
         before = (start - timedelta(days=1)).replace(day=1)
         last_day = before + timedelta(days=min(today.day, (start - before).days) - 1)
         tiles += [
             _tile("shipped_sum", shipped),
             _tile("month_before", m.shipped_sum(orders.shipped_between(before, last_day))),
-            _tile("forecast", m.month_forecast(shipped, today)),
+            _tile("forecast", fc.month_forecast(fc.by_day(outlook), today)),
         ]
     debts = orders.open_debts()
     return tiles + [
@@ -443,14 +445,44 @@ def _mine(user, start, end) -> dict:
     }
 
 
-def _month_forecast(today, docs) -> Decimal | None:
-    shipped = orders.shipped_between(today.replace(day=1), today, docs=docs)
-    return m.month_forecast(m.shipped_sum(shipped), today)
+def _month_forecast(today, docs) -> Decimal:
+    return fc.month_forecast(fc.by_day(orders.shipped_between(fc.outlook_start(today), today,
+                                                              docs=docs)), today)  # fmt: skip
+
+
+TOP_MARGIN = 30
+TOP_LOW_MARGIN = 10
+MARGIN_COLUMNS = ("revenue_1c", "cost_1c", "margin_1c", "margin_share")
+
+
+def _margin_lines(start, end, docs) -> list[dict] | None:
+    """Строки продаж 1С для маржи (S58, D-103). 1С ведёт продажи «с документами»: при фильтре
+    «без документов» маржи 1С нет. До первого чтения продаж 1С маржи тоже нет: нет нулей."""
+    if docs == "without" or not ledger.has_sales():
+        return None
+    return ledger.sales_lines(start, end)
+
+
+def _margin_tiles(sold, start, end) -> list[dict]:
+    if sold is None:
+        return []
+    found = m.margin(sold)
+    return [_tile(key, found[key]) for key in MARGIN_COLUMNS] + [
+        _tile("bought_1c", ledger.bought_between(start, end))
+    ]
+
+
+def _margin_table(key, sold, field, rows) -> list[dict]:
+    if sold is None:
+        return []
+    first = ("product", "group", "sold_qty") if field == "product" else (field,)
+    return [{"key": key, "columns": _columns(*first, *MARGIN_COLUMNS), "rows": rows}]
 
 
 def _company(start, end, docs) -> dict:
-    """Компания (директор): выручка, прогноз месяца, главные клиенты и товары, долги."""
+    """Компания (директор): выручка, прогноз месяца, главные клиенты и товары, долги, маржа 1С."""
     today = timezone.localdate()
+    sold = _margin_lines(start, end, docs)
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
     lines = orders.shipped_lines(start, end, docs=docs)
@@ -470,6 +502,7 @@ def _company(start, end, docs) -> dict:
             _tile("debt", m.shipped_sum(debts)),
             _tile("overdue", m.overdue(debts, today)),
             _tile("top10_share", m.top10_share(grades)),
+            *_margin_tiles(sold, start, end),
         ],  # fmt: skip
         "tables": [
             {
@@ -490,6 +523,10 @@ def _company(start, end, docs) -> dict:
                 "columns": _columns("product", "group", "shipped_sum", "share", "buyers"),
                 "rows": m.top_products(lines, TOP_PRODUCTS),
             },
+            *_margin_table("margin_groups", sold, "group", m.margin_by(sold or [], "group")),
+            *_margin_table(
+                "margin_clients", sold, "client", m.margin_by(sold or [], "client")[:TOP_CLIENTS]
+            ),
         ],  # fmt: skip
         "bars": [_group_bars(groups)],
     }
@@ -501,8 +538,11 @@ def _group_bars(groups) -> dict:
 
 
 def _products(start, end, docs) -> dict:
-    """Товары (РОП и закуп): продажи по группам, скидки, упущенный спрос, товары без движения."""
+    """Товары (РОП и закуп): продажи по группам, скидки, упущенный спрос, товары без движения,
+    маржа 1С по товарам."""
     lines = orders.shipped_lines(start, end, docs=docs)
+    sold = _margin_lines(start, end, docs)
+    by_product = m.margin_by(sold or [], "product")
     missing = orders.missing_between(start, end, docs=docs)
     last = orders.last_shipments(end - timedelta(days=YEAR_DAYS - 1), end, docs=docs)
     groups = m.by_group(lines)
@@ -526,6 +566,7 @@ def _products(start, end, docs) -> dict:
             _tile("lost_lines", lost["lost_lines"]),
             _tile("lost_clients", lost["lost_clients"]),
             _tile("still_products", len(still)),
+            *_margin_tiles(sold, start, end),
         ],
         "tables": [
             {
@@ -548,6 +589,8 @@ def _products(start, end, docs) -> dict:
                 "columns": _columns("product", "group", "last_shipped"),
                 "rows": still[:TOP_STILL],
             },
+            *_margin_table("margin_products", sold, "product", by_product[:TOP_MARGIN]),
+            *_margin_table("margin_low", sold, "product", m.low_margin(by_product, TOP_LOW_MARGIN)),
         ],
         "bars": [_group_bars(groups)],
     }
@@ -564,7 +607,9 @@ def _month_facts(end) -> dict:
     shipped = orders.shipped_between(month, until) if until >= month else []
     lines = orders.shipped_lines(month, until) if until >= month else []
     paid = orders.paid_between(month, until) if until >= month else []
+    outlook = orders.shipped_between(fc.outlook_start(until), until)
     return {"month": month, "until": until, "shipped": shipped, "lines": lines, "paid": paid,
+            "outlook": outlook,
             "new": m.new_by_owner(shipped, orders.first_shipments()),
             "targets": plans.targets(month), "rule": plans.bonus_rule()}  # fmt: skip
 
@@ -581,7 +626,9 @@ def _person_plan(facts, owner) -> dict:
         "plan_sum": goal.get("shipped_sum"),
         "shipped_sum": fact,
         "completion": done,
-        "forecast": m.month_forecast(fact, facts["until"]),
+        "forecast": fc.month_forecast(
+            fc.by_day([row for row in facts["outlook"] if row["owner_id"] == owner]), facts["until"]
+        ),  # fmt: skip
         "plan_new": goal.get("new_clients"),
         "new_clients": new,
         "paid": paid,
@@ -621,7 +668,7 @@ def _plan(end) -> dict:
             _tile("shipped_sum", fact),
             _tile("completion", m.completion(fact, target)),
             _tile("elapsed", m.elapsed(facts["month"], facts["until"])),
-            _tile("forecast", m.month_forecast(fact, facts["until"])),
+            _tile("forecast", fc.month_forecast(fc.by_day(facts["outlook"]), facts["until"])),
             _tile(
                 "plan_new",
                 sum((goal.get("new_clients") or 0 for goal in goals["people"].values()), Decimal(0))
@@ -892,7 +939,7 @@ def _forecast() -> dict:
     expected = fc.expected(deals.expected_rhythms(today, last), fc.checks(history))
     return {
         "tiles": [
-            _tile("month_forecast", fc.month_forecast(days, today, first)),
+            _tile("forecast", fc.month_forecast(days, today)),
             _tile("forecast_error", fc.error(days, end)),
             _tile("expected_orders", len(expected)),
             _tile(
@@ -927,8 +974,14 @@ def _forecast() -> dict:
 
 
 def _purchase() -> dict:
-    """Закуп по прогнозу спроса: количество на 4–12 недель, к заказу с запасом, рост и падение."""
+    """Закуп по прогнозу спроса: количество на 4–12 недель, к заказу с запасом, рост и падение,
+    последняя закупка 1С: цена без НДС, поставщик, день."""
     rows = _demand(timezone.localdate())
+    bought = ledger.last_purchases()
+    for row in rows:
+        last = bought.get(row["product_id"], {})
+        row.update(last_price=last.get("price"), supplier=last.get("supplier", ""),
+                   last_day=last.get("day"))  # fmt: skip
     count = defaultdict(int)
     for row in rows:
         count[row["signal"]] += 1
@@ -956,6 +1009,9 @@ def _purchase() -> dict:
                     "order_qty",
                     "trend",
                     "signal",
+                    "last_price",
+                    "supplier",
+                    "last_day",
                 ),  # fmt: skip
                 "rows": rows[:TOP_PURCHASE],
             },
@@ -985,8 +1041,15 @@ def analysis(user) -> dict:
                          .filter(day=timezone.localdate()).first())  # fmt: skip
 
 
-def _analysis_prompt(data: dict, buy: dict) -> str:
-    """Числа для модели: плитки, горизонты, группы, товары с ростом и падением. Без клиентов."""
+def _margin_recent() -> list[dict]:
+    """Строки продаж 1С за 12 недель по вчера — для разбора ИИ. Нет продаж 1С — пусто."""
+    end = timezone.localdate() - timedelta(days=1)
+    return _margin_lines(end - timedelta(days=7 * fc.DEMAND_WEEKS - 1), end, "") or []
+
+
+def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
+    """Числа для модели: плитки, горизонты, группы, товары с ростом и падением, маржа 1С по
+    группам и товарам. Без клиентов."""
     tiles = {tile["key"]: tile["value"] for tile in data["tiles"] + buy["tiles"]}
     tables = {table["key"]: table["rows"] for table in data["tables"] + buy["tables"]}
     lines = [f"Сегодня {timezone.localdate():%d.%m.%Y}. Валюта — тенге."]
@@ -1003,6 +1066,13 @@ def _analysis_prompt(data: dict, buy: dict) -> str:
                   for row in tables[key][:15]]  # fmt: skip
     lines.append("К закупу на срок поставки и 4 недели запаса (товар: количество):")
     lines += [f"- {row['product']}: {row['order_qty']}" for row in tables["purchase"][:20]]
+    if sold:
+        lines.append("Маржа 1С за 12 недель по группам (выручка без НДС, маржа, доля маржи %):")
+        lines += [f"- {row['group'] or 'без группы'}: {row['revenue_1c']}, {row['margin_1c']}, "
+                  f"{row['margin_share']}" for row in m.margin_by(sold, "group")]  # fmt: skip
+        lines.append("Самая низкая доля маржи 1С (товар: доля %):")
+        low = m.low_margin(m.margin_by(sold, "product"), TOP_LOW_MARGIN)
+        lines += [f"- {row['product']}: {row['margin_share']}" for row in low]
     return "\n".join(lines)
 
 
@@ -1010,7 +1080,8 @@ def make_analysis(user, *, request=None) -> dict:
     """Разбор ИИ по кнопке: прогноз и закуп уходят модели числами, ответ хранится 1 день."""
     _need_forecast(user)
     text = agent.ask_text(ANALYSIS_KIND, ANALYSIS_SYSTEM,
-                          _analysis_prompt(_forecast(), _purchase()), max_tokens=1500)  # fmt: skip
+                          _analysis_prompt(_forecast(), _purchase(), _margin_recent()),
+                          max_tokens=1500)  # fmt: skip
     row, _ = Analysis.objects.update_or_create(
         day=timezone.localdate(), defaults={"text": text, "made_by": user}
     )

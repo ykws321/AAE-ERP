@@ -54,9 +54,25 @@ class AddressTest(unittest.TestCase):
 
     def test_every_entity_path_is_ascii(self):
         onec = FakeOneC({})
-        agent.run_read(onec, lambda entity, records: None, sleep=lambda s: None, log=lambda t: None)
+        agent.run_read(onec, lambda *page: None, sleep=lambda s: None, log=lambda t: None)
         self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES))
         self.assertTrue(all(path.isascii() for path in onec.paths))
+
+    def test_window_reads_documents_from_a_day(self):
+        onec, pages = FakeOneC({}), []
+        done, windows = agent.run_read(
+            onec, lambda *page: pages.append(page), full=[], today=agent.date(2026, 12, 2),
+            sleep=lambda s: None, log=lambda t: None,
+        )  # fmt: skip
+        dated = [entity for entity, *_, day in agent.ENTITIES if day]
+        self.assertEqual(windows, {entity: "2026-10-01" for entity in dated})  # 62 дня назад
+        self.assertEqual(done, [entity for entity, *_, day in agent.ENTITIES if not day])
+        sales = [path for path in onec.paths if path.startswith("Document_%D0%A0")][0]
+        self.assertIn("$filter=Date%20ge%20datetime%272026-10-01T00%3A00%3A00%27", sales)
+        catalog = [path for path in onec.paths if path.startswith("Catalog_%D0%9D")][0]
+        self.assertNotIn("$filter", catalog)
+        self.assertEqual(agent.window_filter("Period", agent.date(2026, 1, 5)),
+                         "Period ge datetime'2026-01-05T00:00:00'")  # fmt: skip
 
 
 class ReadTest(unittest.TestCase):
@@ -96,12 +112,18 @@ class ReadTest(unittest.TestCase):
         answers = iter([9.0] + [0.1] * 10)
         real = onec.get_json
         onec.get_json = lambda path: (real(path)[0], next(answers))
-        done = agent.run_read(onec, lambda e, r: None, sleep=lambda s: None, log=lambda t: None)
-        self.assertEqual(done, [entity for entity, *_ in agent.ENTITIES])
+        done, windows = agent.run_read(onec, lambda *page: None, sleep=lambda s: None,
+                                       log=lambda t: None)  # fmt: skip
+        self.assertEqual((done, windows), ([entity for entity, *_ in agent.ENTITIES], {}))
 
     def test_register_key_joins_its_fields(self):
         item = {"Организация_Key": "o", "Номенклатура_Key": "n", "ТипЦен_Key": "t", "Цена": 1}
-        self.assertEqual(agent.record_key(item, agent.ENTITIES[-1][2]), "o|n|t")
+        prices = dict((entity, keys) for entity, _, keys, *_ in agent.ENTITIES)
+        self.assertEqual(agent.record_key(item, prices["InformationRegister_ЦеныНоменклатуры"]),
+                         "o|n|t")  # fmt: skip
+        sale = {"Recorder": "r1", "LineNumber": 2, "Сумма": 5}
+        self.assertEqual(agent.record_key(sale, prices["AccumulationRegister_РеализацияТМЗ"]),
+                         "r1|2")  # fmt: skip
 
 
 class WorkHoursTest(unittest.TestCase):
@@ -164,6 +186,62 @@ class MainTest(unittest.TestCase):
         # Первое чтение сделано: следующее чтение идёт и в рабочее время.
         self.assertEqual(self.run_main(["--dump", self.dump], now="2026-12-01 11:00")[0], 0)
 
+    def test_documents_read_in_full_once_and_in_the_evening(self):
+        dated = [entity for entity, *_, day in agent.ENTITIES if day]
+        Path(self.state).write_text(json.dumps({"full_read_done": True}), encoding="utf-8")
+        code, out, _ = self.run_main(["--dump", self.dump], now="2026-12-02 11:00")
+        self.assertEqual(code, 0)
+        self.assertIn("полное чтение пройдёт вне рабочего времени", out)
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertEqual(state["full_on"], {})  # днём — только окно
+        self.assertTrue(all("$filter" in path for path in self.onec.paths
+                            if path.startswith("Document_")))  # fmt: skip
+        self.onec.paths.clear()
+        self.assertEqual(self.run_main(["--dump", self.dump], now="2026-12-02 19:00")[0], 0)
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertEqual(state["full_on"], dict.fromkeys(dated, "2026-12-02"))
+        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        for day in ("2026-12-03 11:00", "2026-12-08 19:00"):  # днём и вечером через 6 дней
+            self.onec.paths.clear()
+            self.run_main(["--dump", self.dump], now=day)
+            self.assertTrue(all("$filter" in path for path in self.onec.paths
+                                if path.startswith("Document_")), day)  # fmt: skip
+        # Через 7 дней вечером — снова целиком: правка старого документа не теряется.
+        self.onec.paths.clear()
+        self.run_main(["--dump", self.dump], now="2026-12-09 19:00")
+        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertEqual(state["full_on"], dict.fromkeys(dated, "2026-12-09"))
+
+    def test_old_state_list_reads_documents_in_full_again(self):
+        old = {"full_read_done": True, "full": ["Document_РеализацияТоваровУслуг"]}
+        Path(self.state).write_text(json.dumps(old), encoding="utf-8")
+        self.run_main(["--dump", self.dump], now="2026-12-02 19:00")
+        self.assertFalse(any("$filter" in path for path in self.onec.paths))
+        state = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertNotIn("full", state)
+
+    def test_replay_keeps_the_window_of_a_page(self):
+        Path(self.state).write_text(json.dumps({"full_read_done": True}), encoding="utf-8")
+        self.onec.tables["Document_РеализацияТоваровУслуг"] = [{"Ref_Key": "d1"}]
+        self.run_main(["--dump", self.dump], now="2026-12-02 11:00")
+        calls = []
+
+        class FakeCrm:
+            def __init__(self, url, token):
+                pass
+
+            def post(self, path, body):
+                calls.append((path, body))
+                return {}
+
+        env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        with mock.patch.object(agent, "Crm", FakeCrm):
+            self.run_main(["--replay", self.dump], env=env)
+        finish = calls[-1][1]
+        self.assertEqual(finish["windows"], {"Document_РеализацияТоваровУслуг": "2026-10-01"})
+        self.assertNotIn("Document_РеализацияТоваровУслуг", finish["complete"])
+
     def test_missing_settings_stop_the_run(self):
         code, _, err = self.run_main(["--dump", self.dump], env={})
         self.assertEqual((code, "ONEC_ODATA_URL" in err), (1, True))
@@ -189,9 +267,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], ["init", "ingest", "ingest", "finish"])
         run = calls[1][1]["run"]
         self.assertRegex(run, r"^\d{8}-\d{6}-[0-9a-f]{8}$")
-        self.assertEqual(
-            calls[3][1], {"run": run, "complete": ["Catalog_Валюты", "Catalog_Номенклатура"]}
-        )
+        complete = [entity for entity, *_ in agent.ENTITIES]
+        self.assertEqual(calls[3][1]["windows"], {})
+        self.assertEqual(calls[3][1]["run"], run)
+        self.assertEqual(calls[3][1]["complete"], ["Catalog_Валюты", "Catalog_Номенклатура"])
+        self.assertLess(set(calls[3][1]["complete"]), set(complete))
         self.assertNotIn("crm-key", out)
 
     def test_replay_of_an_empty_folder_stops(self):

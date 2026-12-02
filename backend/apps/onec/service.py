@@ -8,7 +8,7 @@ import hashlib
 import json
 import secrets
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -27,6 +27,19 @@ ENTITIES = {
     "Catalog_ТипыЦенНоменклатуры",
     "Catalog_Номенклатура",
     "InformationRegister_ЦеныНоменклатуры",
+    # Продажи, возвраты и закупки (S58, D-103).
+    "Catalog_Контрагенты",
+    "Document_РеализацияТоваровУслуг",
+    "AccumulationRegister_РеализацияТМЗ",
+    "Document_ВозвратТоваровОтПокупателя",
+    "Document_ПоступлениеТоваровУслуг",
+}
+# Поле даты сущности, которую коннектор читает за окно: запись за окном не пропала.
+WINDOW_FIELDS = {
+    "Document_РеализацияТоваровУслуг": "Date",
+    "AccumulationRegister_РеализацияТМЗ": "Period",
+    "Document_ВозвратТоваровОтПокупателя": "Date",
+    "Document_ПоступлениеТоваровУслуг": "Date",
 }
 
 
@@ -100,15 +113,29 @@ def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict])
     return counts
 
 
-def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, request=None) -> dict:
+def _window_day(value: str) -> str:
+    """День начала окна: «ГГГГ-ММ-ДД». Иначе bad_window."""
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError):
+        raise ApiProblem(422, "bad_window") from None
+
+
+def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windows=None,
+           request=None) -> dict:  # fmt: skip
     """Закрывает прогон: помечает пропавшие записи и строит таблицы системы.
 
     complete — сущности, которые коннектор прочитал целиком. Только для них запись,
-    которой нет в прогоне, считается пропавшей. apply — функция модуля, который
-    строит свои таблицы из сырого слоя. Она получает функцию чтения payloads.
+    которой нет в прогоне, считается пропавшей. windows — сущности, прочитанные за окно:
+    пропавшей считается только запись с датой внутри окна (S58). apply — функция модуля,
+    который строит свои таблицы из сырого слоя. Она получает функцию чтения payloads.
     """
+    windows = windows or {}
     if any(entity not in ENTITIES for entity in complete):
         raise ApiProblem(422, "unknown_entity")
+    if any(entity not in WINDOW_FIELDS for entity in windows):
+        raise ApiProblem(422, "unknown_entity")
+    days = {entity: _window_day(value) for entity, value in windows.items()}
     with transaction.atomic():
         _lock_build()
         sync, _ = SyncRun.objects.select_for_update().get_or_create(
@@ -119,6 +146,14 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, reque
             .exclude(seen_run=run)
             .update(gone=True)
         )
+        for entity, day in days.items():
+            # Дата 1С — строка «ГГГГ-ММ-ДДTчч:мм:сс»: строки этого вида сравниваются как даты.
+            field = f"payload__{WINDOW_FIELDS[entity]}__gte"
+            gone += (
+                RawRecord.objects.filter(entity=entity, gone=False, **{field: day})
+                .exclude(seen_run=run)
+                .update(gone=True)
+            )
         stats = {
             "gone": gone,
             "raw": RawRecord.objects.filter(gone=False).count(),

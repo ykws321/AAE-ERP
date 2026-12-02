@@ -46,6 +46,10 @@ describe("подписи панели", () => {
     expect(cellText("group", "text", "Мак")).toBe("Мак");
     expect(cellText("field", "text", "bin")).toBe("БИН или ИИН");
     expect(cellText("owner", "text", "")).toBe("Без менеджера");
+    // S58: строка продажи 1С без товара в справочнике и закупка без поставщика.
+    expect(cellText("product", "text", "")).toBe("Нет в справочнике товаров");
+    expect(cellText("product", "text", "Мак")).toBe("Мак");
+    expect(cellText("supplier", "text", "")).toBe("—");
     expect(cellText("shipped_sum", "money", "10.00")).toBe(`10${NBSP}₸`);
     expect(itemLabel("groups", "_other")).toBe("Другие группы");
     expect(cellText("cohort", "text", "2026-05")).toBe("05.2026");

@@ -394,3 +394,9 @@ def quality() -> dict:
         "no_group": mains.filter(group_name="").count(),
         "no_price": mains.exclude(Exists(priced)).count(),
     }
+
+
+def ids_by_ref() -> dict[str, int]:
+    """Код 1С товара → номер главной записи товара (S58): строки продаж 1С идут на 1 товар."""
+    rows = Product.objects.values_list("onec_ref", "pk", "duplicate_of_id")
+    return {ref: main or pk for ref, pk, main in rows}

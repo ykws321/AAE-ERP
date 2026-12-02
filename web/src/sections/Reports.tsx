@@ -247,6 +247,9 @@ export default function Reports() {
       {panel === "agents" && <p className="muted">{r.agentsHint}</p>}
       {panel === "forecast" && <p className="muted">{r.forecastHint}</p>}
       {panel === "purchase" && <p className="muted">{r.purchaseHint}</p>}
+      {shown?.tiles.some((tile) => tile.key === "margin_1c") && (
+        <p className="muted">{r.marginHint}</p>
+      )}
       {dialog === "plan" && shown && (
         <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
       )}

@@ -5,6 +5,7 @@ from ninja.security import HttpBearer
 from pydantic import Field
 
 from apps.catalog import service as catalog
+from apps.ledger import service as ledger
 
 from . import service
 
@@ -30,6 +31,8 @@ class IngestIn(Schema):
 class FinishIn(Schema):
     run: str = Field(min_length=8, max_length=40, pattern=r"^[\w-]+$")
     complete: list[str]
+    # Сущность, прочитанная за окно, и первый день окна (S58).
+    windows: dict[str, str] = {}
 
 
 @router.post("/ingest", auth=ConnectorAuth())
@@ -45,11 +48,17 @@ def ingest(request, body: IngestIn):
 
 @router.post("/finish", auth=ConnectorAuth())
 def finish(request, body: FinishIn):
-    """Конец прогона: система строит товары и цены из сырого слоя."""
+    """Конец прогона: система строит товары, цены, продажи и закупки из сырого слоя."""
     return service.finish(
         token=request.auth,
         run=body.run,
         complete=body.complete,
-        apply=catalog.rebuild,
+        windows=body.windows,
+        apply=build,
         request=request,
     )
+
+
+def build(payloads) -> dict:
+    """Таблицы из сырого слоя: сначала каталог (товары нужны строкам), потом продажи 1С."""
+    return {**catalog.rebuild(payloads), **ledger.rebuild(payloads)}

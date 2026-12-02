@@ -1,0 +1,274 @@
+"""Продажи, возвраты и закупки 1С (S58, D-103): окно чтения, таблицы, маржа в отчётах."""
+
+from datetime import date
+from decimal import Decimal
+
+from django.utils import timezone
+
+from apps.catalog import service as catalog
+from apps.catalog.models import Product
+from apps.clients import service as clients
+from apps.clients.models import Client
+from apps.ledger import service as ledger
+from apps.ledger.models import Counterparty, Purchase, Sale, SaleLine
+from apps.onec.models import RawRecord
+from apps.reports import metrics as m
+
+from . import test_channels as chat
+from .test_channels import gateway_settings, gw, staff  # noqa: F401
+from .test_onec import DATA, FINISH, INGEST, RUN, key, send  # noqa: F401
+from .test_onec import KEYS as ONEC_KEYS
+
+URL = "/api/v1/reports"
+PERIOD = {"day_from": "2026-11-01", "day_to": "2026-11-30"}
+CAFE_BIN = "123456789012"
+SALES, LINES = "Document_РеализацияТоваровУслуг", "AccumulationRegister_РеализацияТМЗ"
+RETURNS, PURCHASES = "Document_ВозвратТоваровОтПокупателя", "Document_ПоступлениеТоваровУслуг"
+PARTIES = "Catalog_Контрагенты"
+KEYS = {**ONEC_KEYS, LINES: ("Recorder", "LineNumber")}
+
+
+def party(ref, name, code="", **extra):
+    return {"Ref_Key": ref, "Description": name, "IsFolder": False, "DeletionMark": False,
+            "ИдентификационныйКодЛичности": code, **extra}  # fmt: skip
+
+
+def doc(ref, day, who, total, *, posted=True, deleted=False, included=True, goods=None):
+    item = {"Ref_Key": ref, "Number": ref.upper(), "Date": f"{day}T12:00:00", "Posted": posted,
+            "DeletionMark": deleted, "Контрагент_Key": who, "СуммаДокумента": total,
+            "СуммаВключаетНДС": included}  # fmt: skip
+    if goods is not None:
+        item["Товары"] = goods
+    return item
+
+
+def tmz(sale, line, good, quantity, amount, vat, cost, day, active=True):
+    """Строка регистра «Реализация ТМЗ»: сумма с НДС, НДС и себестоимость (проба 02.12.2026)."""
+    return {"Recorder": sale, "Recorder_Type": f"StandardODATA.{SALES}",
+            "Period": f"{day}T12:00:00", "LineNumber": str(line), "Active": active,
+            "Номенклатура_Key": good, "Количество": quantity, "Сумма": amount, "НДС": vat,
+            "Стоимость": cost}  # fmt: skip
+
+
+def goods_line(line, good, quantity, amount, vat, **extra):
+    return {"LineNumber": str(line), "Номенклатура_Key": good, "Количество": quantity,
+            "Сумма": amount, "СуммаНДС": vat, **extra}  # fmt: skip
+
+
+BOOK = {
+    PARTIES: [
+        party("party-1", "ТОО Кафе", CAFE_BIN),
+        party("party-2", "ИП Пекарь"),
+        party("party-3", "ТОО Поставщик"),
+        {"Ref_Key": "folder-1", "Description": "Покупатели", "IsFolder": True},
+    ],
+    SALES: [
+        doc("sale-1", "2026-11-10", "party-1", 14200),
+        doc("sale-2", "2026-11-12", "party-2", 5600),
+        doc("sale-3", "2026-11-11", "party-2", 999, posted=False),  # не проведена
+        doc("sale-4", "2026-11-11", "party-2", 999, deleted=True),  # помечена на удаление
+    ],
+    LINES: [
+        tmz("sale-1", 1, "p-1", 2, 11200, 1200, 7000, "2026-11-10"),
+        tmz("sale-1", 2, "p-2", 1, 3000, 0, 2500, "2026-11-10"),
+        tmz("sale-1", 3, "p-2", 9, 9000, 0, 9000, "2026-11-10", active=False),
+        tmz("sale-2", 1, "p-1", 1, 5600, 600, 3500, "2026-11-12"),
+        tmz("sale-3", 1, "p-1", 1, 999, 0, 1, "2026-11-11"),
+        tmz("sale-4", 1, "p-1", 1, 999, 0, 1, "2026-11-11"),
+    ],
+    RETURNS: [
+        doc(
+            "return-1",
+            "2026-11-15",
+            "party-1",
+            5600,
+            goods=[goods_line(1, "p-1", 1, 5600, 600, Себестоимость=3500)],
+        ),  # fmt: skip
+    ],
+    PURCHASES: [
+        doc(
+            "buy-1",
+            "2026-11-01",
+            "party-3",
+            33600,
+            included=False,
+            goods=[goods_line(1, "p-1", 10, 30000, 3600)],
+        ),
+        doc(
+            "buy-2",
+            "2026-11-20",
+            "party-3",
+            21280,
+            goods=[goods_line(1, "p-1", 5, 16800, 1800), goods_line(2, "p-2", 2, 4480, 480)],
+        ),
+    ],  # fmt: skip
+}
+
+
+def load(client, key, data, run=RUN, complete=None, windows=None):  # noqa: F811
+    for entity, items in data.items():
+        fields = KEYS.get(entity, ("Ref_Key",))
+        records = [{"key": "|".join(item[name] for name in fields), "data": item} for item in items]
+        answer = send(client, key, INGEST, {"run": run, "entity": entity, "records": records})
+        assert answer.status_code == 200, answer.content
+    body = {"run": run, "complete": list(data) if complete is None else complete}
+    if windows is not None:
+        body["windows"] = windows
+    return send(client, key, FINISH, body)
+
+
+def full(client, key, run=RUN):  # noqa: F811
+    cafe = Client.objects.get_or_create(name="Проба кафе", name_key="проба кафе", bin=CAFE_BIN)
+    answer = load(client, key, {**DATA, **BOOK}, run=run)
+    assert answer.status_code == 200, answer.content
+    return cafe[0], answer.json()
+
+
+def test_finish_builds_sales_returns_and_purchases(client, key):  # noqa: F811
+    cafe, stats = full(client, key)
+    assert (stats["ledger_sales"], stats["ledger_written"]) == (3, 3)  # 2 продажи и возврат
+    assert (stats["ledger_purchases"], stats["ledger_bought"]) == (2, 2)
+    assert Counterparty.objects.get(onec_ref="party-1").client == cafe  # связь по БИН
+    assert Counterparty.objects.get(onec_ref="party-2").client is None
+    assert not Counterparty.objects.filter(onec_ref="folder-1").exists()
+    glaze = Product.objects.get(onec_ref="p-1")
+    rows = SaleLine.objects.order_by("sale__day", "line")
+    found = [(row.sale.number, row.line, row.product_id, row.quantity, row.revenue, row.vat,
+              row.cost) for row in rows]  # fmt: skip
+    vanilla = Product.objects.get(onec_ref="p-2").pk
+    assert found == [
+        ("SALE-1", 1, glaze.pk, Decimal("2.000"), Decimal("10000.00"), Decimal("1200.00"),
+         Decimal("7000.00")),
+        ("SALE-1", 2, vanilla, Decimal("1.000"), Decimal("3000.00"), Decimal("0.00"),
+         Decimal("2500.00")),
+        ("SALE-2", 1, glaze.pk, Decimal("1.000"), Decimal("5000.00"), Decimal("600.00"),
+         Decimal("3500.00")),
+        ("RETURN-1", 1, glaze.pk, Decimal("-1.000"), Decimal("-5000.00"), Decimal("-600.00"),
+         Decimal("-3500.00")),
+    ]  # fmt: skip
+    assert Sale.objects.get(onec_ref="return-1").kind == Sale.Kind.RETURN
+    last = ledger.last_purchases()
+    assert last[glaze.pk] == {"price": Decimal("3000.00"), "day": date(2026, 11, 20),
+                              "supplier": "ТОО Поставщик"}  # fmt: skip
+    assert last[vanilla]["price"] == Decimal("2000.00")
+    # Без НДС: 30 000 сверху НДС, 15 000 и 4 000 — НДС внутри суммы.
+    assert ledger.bought_between(date(2026, 11, 1), date(2026, 11, 30)) == Decimal("49000.00")
+    assert ledger.bought_between(date(2026, 11, 2), date(2026, 11, 19)) == Decimal("0.00")
+    assert Purchase.objects.get(onec_ref="buy-1").supplier.name == "ТОО Поставщик"
+
+
+def test_repeat_run_writes_nothing_and_changes_follow_1c(client, key):  # noqa: F811
+    full(client, key)
+    again = load(client, key, {**DATA, **BOOK}, run=RUN.replace("aaaa", "bbbb")).json()
+    assert (again["ledger_written"], again["ledger_bought"]) == (0, 0)
+    # В 1С поправили строку sale-2, удалили sale-1, контрагент 2 пропал из справочника.
+    changed = {**BOOK, SALES: [BOOK[SALES][1]],
+               LINES: [tmz("sale-2", 1, "p-1", 1, 6720, 720, 3500, "2026-11-12")],
+               PARTIES: BOOK[PARTIES][:1] + BOOK[PARTIES][2:]}  # fmt: skip
+    stats = load(client, key, changed, run=RUN.replace("aaaa", "cccc")).json()
+    assert (stats["ledger_sales"], stats["ledger_written"]) == (2, 1)
+    assert not Sale.objects.filter(onec_ref="sale-1").exists()
+    assert SaleLine.objects.get(sale__onec_ref="sale-2").revenue == Decimal("6000.00")
+    assert Counterparty.objects.get(onec_ref="party-2").is_active is False
+
+
+def test_window_marks_gone_only_inside_the_window(client, key):  # noqa: F811
+    full(client, key)
+    window = {SALES: "2026-11-11", LINES: "2026-11-11"}
+    part = {SALES: [BOOK[SALES][1]], LINES: [BOOK[LINES][3]]}
+    stats = load(client, key, part, run=RUN.replace("aaaa", "dddd"), complete=[],
+                 windows=window).json()  # fmt: skip
+    # sale-3 и sale-4 в окне не пришли: пропали. sale-1 за окном (10 ноября) остаётся.
+    assert stats["gone"] == 4
+    assert set(Sale.objects.values_list("onec_ref", flat=True)) == {"sale-1", "sale-2",
+                                                                     "return-1"}  # fmt: skip
+    empty = load(client, key, {SALES: [], LINES: []}, run=RUN.replace("aaaa", "eeee"),
+                 complete=[], windows=window).json()  # fmt: skip
+    assert empty["gone"] == 2  # шапка и строка sale-2
+    assert set(Sale.objects.values_list("onec_ref", flat=True)) == {"sale-1", "return-1"}
+    assert RawRecord.objects.filter(entity=SALES, key="sale-1", gone=False).exists()
+
+
+def test_finish_refuses_a_bad_window(client, key):  # noqa: F811
+    for windows, code in (({SALES: "12.11.2026"}, "bad_window"), ({SALES: ""}, "bad_window"),
+                          ({"Catalog_Валюты": "2026-11-01"}, "unknown_entity")):  # fmt: skip
+        answer = send(client, key, FINISH, {"run": RUN, "complete": [], "windows": windows})
+        assert (answer.status_code, answer.json()) == (422, {"error": code}), windows
+    assert not Sale.objects.exists()
+
+
+def test_ids_by_bin_and_by_ref_pick_the_main_record(db):
+    first = Client.objects.create(name="Кафе 1", name_key="кафе 1", bin=CAFE_BIN)
+    Client.objects.create(name="Кафе 2", name_key="кафе 2", bin=CAFE_BIN)  # дубль БИН
+    Client.objects.create(name="Без БИН", name_key="без бин")
+    assert clients.ids_by_bin() == {CAFE_BIN: first.pk}
+    now = timezone.now()
+    main = Product.objects.create(onec_ref="r-1", code="1", name="А", name_key="а", synced_at=now)
+    twin = Product.objects.create(onec_ref="r-2", code="2", name="А", name_key="а", synced_at=now,
+                                  duplicate_of=main)  # fmt: skip
+    assert catalog.ids_by_ref() == {"r-1": main.pk, "r-2": main.pk}
+    assert twin.pk != main.pk
+
+
+def test_margin_by_group_client_and_product():
+    rows = [{"client_id": 1, "party_id": 10, "client": "Кафе", "product_id": 1, "product": "А",
+             "group": "Мак", "quantity": Decimal(2), "revenue": Decimal(1000),
+             "cost": Decimal(600)},
+            {"client_id": None, "party_id": 11, "client": "ИП", "product_id": 2, "product": "Б",
+             "group": "", "quantity": Decimal(1), "revenue": Decimal(500), "cost": Decimal(550)},
+            {"client_id": None, "party_id": 12, "client": "ИП 2", "product_id": 1, "product": "А",
+             "group": "Мак", "quantity": Decimal(-1), "revenue": Decimal(-500),
+             "cost": Decimal(-300)}]  # fmt: skip
+    assert m.margin(rows) == {"revenue_1c": Decimal(1000), "cost_1c": Decimal(850),
+                              "margin_1c": Decimal(150),
+                              "margin_share": Decimal("15.0")}  # fmt: skip
+    assert [(row["group"], row["margin_1c"]) for row in m.margin_by(rows, "group")] == [
+        ("Мак", Decimal(200)), ("", Decimal(-50))]  # fmt: skip
+    # Контрагенты без карточки — разные строки, хотя у обоих нет клиента CRM: маржа −50 и −200.
+    assert [row["client"] for row in m.margin_by(rows, "client")] == ["Кафе", "ИП", "ИП 2"]
+    products = m.margin_by(rows, "product")
+    assert [(row["product"], row["sold_qty"], row["margin_share"]) for row in products] == [
+        ("А", Decimal(1), Decimal("40.0")), ("Б", Decimal(1), Decimal("-10.0"))]  # fmt: skip
+    assert [row["product"] for row in m.low_margin(products, 10)] == ["Б", "А"]
+    assert m.low_margin([{**products[0], "revenue_1c": Decimal(0)}], 10) == []
+    assert m.margin([])["margin_share"] is None
+    # Только возврат за период: −7 952 ÷ −63 400 не доля маржи.
+    assert m.margin([rows[2]]) == {"revenue_1c": Decimal(-500), "cost_1c": Decimal(-300),
+                                   "margin_1c": Decimal(-200), "margin_share": None}  # fmt: skip
+    # 2 контрагента 1С с 1 БИН ведут к 1 клиенту CRM: 1 строка.
+    twins = [rows[0], {**rows[0], "party_id": 13}]
+    assert [(row["client"], row["margin_1c"]) for row in m.margin_by(twins, "client")] == [
+        ("Кафе", Decimal(800))]  # fmt: skip
+
+
+def test_reports_show_margin_from_1c(client, key, staff, monkeypatch):  # noqa: F811
+    chat.login(client, staff["director"])
+    before = client.get(f"{URL}/company", PERIOD).json()
+    assert "margin_1c" not in {tile["key"] for tile in before["tiles"]}  # 1С ещё не читали
+    full(client, key)
+    monkeypatch.setattr(timezone, "now", lambda: timezone.make_aware(
+        timezone.datetime(2026, 11, 25, 12, 0)))  # fmt: skip
+    data = client.get(f"{URL}/company", PERIOD).json()
+    found = {tile["key"]: tile["value"] for tile in data["tiles"]}
+    money = ("revenue_1c", "cost_1c", "margin_1c", "margin_share", "bought_1c")
+    assert tuple(found[name] for name in money) == (
+        "13000.00", "9500.00", "3500.00", "26.9", "49000.00")  # fmt: skip
+    tables = {table["key"]: table["rows"] for table in data["tables"]}
+    assert [(row["client"], row["margin_1c"]) for row in tables["margin_clients"]] == [
+        ("Проба кафе", "2000.00"), ("ИП Пекарь", "1500.00")]  # fmt: skip
+    assert len(tables["margin_groups"]) == 1
+    without = client.get(f"{URL}/company", {**PERIOD, "docs": "without"}).json()
+    assert "margin_1c" not in {tile["key"] for tile in without["tiles"]}
+    assert "margin_groups" not in {table["key"] for table in without["tables"]}
+    goods = client.get(f"{URL}/products", PERIOD).json()
+    tables = {table["key"]: table["rows"] for table in goods["tables"]}
+    assert [(row["product"], row["sold_qty"], row["margin_1c"], row["margin_share"])
+            for row in tables["margin_products"]] == [
+        ("Глазурь белая (25кг)", "2.000", "3000.00", "30.0"),
+        ("Ванилин кристалл", "1.000", "500.00", "16.7")]  # fmt: skip
+    low = [row["product"] for row in tables["margin_low"]]
+    assert low == ["Ванилин кристалл", "Глазурь белая (25кг)"]
+    october = client.get(f"{URL}/company", {"day_from": "2026-10-01", "day_to": "2026-10-31"})
+    empty = {tile["key"]: tile["value"] for tile in october.json()["tiles"]}
+    assert (empty["revenue_1c"], empty["cost_1c"], empty["margin_1c"], empty["margin_share"]) == (
+        "0.00", "0.00", "0.00", None)  # fmt: skip

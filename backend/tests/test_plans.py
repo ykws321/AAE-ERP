@@ -228,4 +228,5 @@ def test_plan_panel_and_own_bonus(client, staff, monkeypatch):  # noqa: F811
     chat.login(client, staff["head"])
     tiles = {tile["key"]: tile["value"]
              for tile in client.get("/api/v1/reports/plan", period).json()["tiles"]}  # fmt: skip
-    assert (tiles["elapsed"], tiles["forecast"]) == ("50.0", "2200.00")
+    # Прогноз: факт 1100 + 1200 за 8 недель по 14 ноября / 56 дней × 15 оставшихся дней.
+    assert (tiles["elapsed"], tiles["forecast"]) == ("50.0", "1421.43")

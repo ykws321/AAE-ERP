@@ -22,29 +22,53 @@ import sys
 import time
 import urllib.parse
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 PAGE = 500
 PAUSE_SECONDS = 0.3
 SLOW_SECONDS = 5.0
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
-# Сущность в CRM, путь OData, поля ключа, поля чтения. Пустой список полей = все поля.
+# Сущность в CRM, путь OData, поля ключа, поля чтения, поле даты. Пустой список полей = все поля.
+# Поле даты (S58): документы и регистр продаж растут каждый день. Обычное чтение берёт записи за
+# WINDOW_DAYS до сегодня. Первое чтение такой сущности — полное и идёт вне рабочего времени.
+DOC_FIELDS = ["Ref_Key", "DataVersion", "Number", "Date", "Posted", "DeletionMark",
+              "Контрагент_Key", "Склад_Key", "Ответственный_Key", "ВидОперации", "СуммаДокумента",
+              "СуммаВключаетНДС"]  # fmt: skip
 ENTITIES = [
     ("Catalog_КлассификаторЕдиницИзмерения", "Catalog_КлассификаторЕдиницИзмерения",
-     ["Ref_Key"], ["Ref_Key", "Code", "Description", "DeletionMark"]),
-    ("Catalog_Валюты", "Catalog_Валюты", ["Ref_Key"], ["Ref_Key", "Code", "Description"]),
+     ["Ref_Key"], ["Ref_Key", "Code", "Description", "DeletionMark"], None),
+    ("Catalog_Валюты", "Catalog_Валюты", ["Ref_Key"], ["Ref_Key", "Code", "Description"], None),
     ("Catalog_ТипыЦенНоменклатуры", "Catalog_ТипыЦенНоменклатуры", ["Ref_Key"],
-     ["Ref_Key", "DeletionMark", "Code", "Description", "ВалютаЦены_Key", "ЦенаВключаетНДС"]),
+     ["Ref_Key", "DeletionMark", "Code", "Description", "ВалютаЦены_Key", "ЦенаВключаетНДС"],
+     None),
     ("Catalog_Номенклатура", "Catalog_Номенклатура", ["Ref_Key"],
      ["Ref_Key", "DataVersion", "DeletionMark", "Parent_Key", "IsFolder", "Code", "Description",
-      "Артикул", "БазоваяЕдиницаИзмерения_Key", "НаименованиеПолное", "Услуга", "ВесНетто"]),
+      "Артикул", "БазоваяЕдиницаИзмерения_Key", "НаименованиеПолное", "Услуга", "ВесНетто"], None),
     ("InformationRegister_ЦеныНоменклатуры",
      "InformationRegister_ЦеныНоменклатуры_RecordType/SliceLast()",
      ["Организация_Key", "Номенклатура_Key", "ТипЦен_Key"],
      ["Period", "Active", "Организация_Key", "Номенклатура_Key", "ТипЦен_Key", "Валюта_Key",
-      "Цена"]),
+      "Цена"], None),
+    # Продажи, возвраты и закупки (S58, D-103): выручка, себестоимость и цена закупки из 1С.
+    ("Catalog_Контрагенты", "Catalog_Контрагенты", ["Ref_Key"],
+     ["Ref_Key", "DataVersion", "DeletionMark", "IsFolder", "Code", "Description",
+      "ИдентификационныйКодЛичности"], None),
+    ("Document_РеализацияТоваровУслуг", "Document_РеализацияТоваровУслуг", ["Ref_Key"],
+     DOC_FIELDS, "Date"),
+    ("AccumulationRegister_РеализацияТМЗ", "AccumulationRegister_РеализацияТМЗ_RecordType",
+     ["Recorder", "LineNumber"],
+     ["Recorder", "Recorder_Type", "Period", "LineNumber", "Active", "Номенклатура_Key",
+      "Склад_Key", "Сумма", "НДС", "Стоимость", "Количество"], "Period"),
+    ("Document_ВозвратТоваровОтПокупателя", "Document_ВозвратТоваровОтПокупателя", ["Ref_Key"],
+     [*DOC_FIELDS, "Товары"], "Date"),
+    ("Document_ПоступлениеТоваровУслуг", "Document_ПоступлениеТоваровУслуг", ["Ref_Key"],
+     [*DOC_FIELDS, "Товары"], "Date"),
 ]  # fmt: skip
+WINDOW_DAYS = 62
+# Полное чтение документов повторяется раз в 7 дней вне рабочего времени: правка старого
+# документа в 1С (перепроведение прошлого месяца) не теряется за окном.
+FULL_EVERY_DAYS = 7
 # Рабочее время офиса: день недели (0 = понедельник) -> начало и конец в минутах.
 WORK_HOURS = {day: (8 * 60 + 30, 17 * 60 + 30) for day in range(5)} | {5: (9 * 60, 13 * 60)}
 
@@ -59,16 +83,24 @@ def in_work_hours(now: datetime) -> bool:
 
 
 def odata_path(path: str, query: dict) -> str:
-    """Адрес OData только из знаков ASCII: русские имена идут в виде %D0%…"""
-    return urllib.parse.quote(path, safe="/()") + "?" + urllib.parse.urlencode(query, safe="$,")
+    """Адрес OData только из знаков ASCII: русские имена идут в виде %D0%…, пробел — %20."""
+    tail = urllib.parse.urlencode(query, safe="$,", quote_via=urllib.parse.quote)
+    return urllib.parse.quote(path, safe="/()") + "?" + tail
 
 
-def page_path(path: str, fields: list[str], order: list[str], skip: int) -> str:
+def page_path(path: str, fields: list[str], order: list[str], skip: int, where: str = "") -> str:
     """Адрес 1 страницы OData. Порядок по ключу делает страницы устойчивыми."""
     query = {"$format": "json", "$top": str(PAGE), "$skip": str(skip), "$orderby": ",".join(order)}
     if fields:
         query["$select"] = ",".join(fields)
+    if where:
+        query["$filter"] = where
     return odata_path(path, query)
+
+
+def window_filter(field: str, since: date) -> str:
+    """Условие окна: записи с даты since. Время 1С — без пояса, как в базе."""
+    return f"{field} ge datetime'{since.isoformat()}T00:00:00'"
 
 
 def record_key(item: dict, key_fields: list[str]) -> str:
@@ -155,11 +187,11 @@ class OneC:
         self.http.close()
 
 
-def read_entity(get_json, path, key_fields, fields, *, sleep=time.sleep, log=print):
+def read_entity(get_json, path, key_fields, fields, *, where="", sleep=time.sleep, log=print):
     """Отдаёт страницы записей сущности. Медленный ответ 1С останавливает чтение."""
     skip = 0
     while True:
-        data, seconds = get_json(page_path(path, fields, key_fields, skip))
+        data, seconds = get_json(page_path(path, fields, key_fields, skip, where))
         if seconds > SLOW_SECONDS:
             raise Stop(
                 f"1С ответила за {seconds:.1f} с. Предел {SLOW_SECONDS:.0f} с. Чтение остановлено."
@@ -187,19 +219,29 @@ class Crm:
         return json.loads(raw)
 
 
-def run_read(onec, sink, *, sleep=time.sleep, log=print) -> list[str]:
-    """Читает все сущности и отдаёт страницы в sink(entity, records)."""
+def run_read(onec, sink, *, full=None, today=None, sleep=time.sleep, log=print):
+    """Читает все сущности и отдаёт страницы в sink(entity, records, since).
+
+    full — сущности с полем даты, которые читаются целиком; остальные такие сущности читаются
+    за окно WINDOW_DAYS. None — все целиком. Отдаёт (прочитано целиком, окна по сущностям)."""
     # Первый запрос будит сеанс 1С. Его время не входит в предел.
     warm_up = odata_path("Catalog_Валюты", {"$format": "json", "$top": "1", "$select": "Ref_Key"})
     _, seconds = onec.get_json(warm_up)
     log(f"1С отвечает. Первый запрос: {seconds:.1f} с")
-    done = []
-    for entity, path, key_fields, fields in ENTITIES:
-        for records in read_entity(onec.get_json, path, key_fields, fields, sleep=sleep, log=log):
-            sink(entity, records)
-        done.append(entity)
+    since = (today or date.today()) - timedelta(days=WINDOW_DAYS)
+    done, windows = [], {}
+    for entity, path, key_fields, fields, day_field in ENTITIES:
+        windowed = day_field is not None and full is not None and entity not in full
+        where = window_filter(day_field, since) if windowed else ""
+        for records in read_entity(onec.get_json, path, key_fields, fields, where=where,
+                                   sleep=sleep, log=log):  # fmt: skip
+            sink(entity, records, since.isoformat() if windowed else "")
+        if windowed:
+            windows[entity] = since.isoformat()
+        else:
+            done.append(entity)
         sleep(PAUSE_SECONDS)
-    return done
+    return done, windows
 
 
 def main(argv=None, *, now=None) -> int:
@@ -230,15 +272,18 @@ def main(argv=None, *, now=None) -> int:
             if crm is not None:
                 crm.post("ingest", {"run": run, "entity": entity, "records": records})
 
+        dated = [entity for entity, *_, day_field in ENTITIES if day_field]
         if args.replay:
             files = sorted(Path(args.replay).glob("*.json"))
             if not files:
                 raise Stop(f"В папке {args.replay} нет страниц.")
-            done = []
+            done, windows = [], {}
             for file in files:
                 page = json.loads(file.read_text(encoding="utf-8"))
                 send(page["entity"], page["records"])
-                if page["entity"] not in done:
+                if page.get("since"):
+                    windows[page["entity"]] = page["since"]
+                elif page["entity"] not in done:
                     done.append(page["entity"])
         else:
             if not env.get("ONEC_ODATA_URL") or not env.get("ONEC_USER"):
@@ -250,27 +295,40 @@ def main(argv=None, *, now=None) -> int:
                 )
             counter = [0]
 
-            def sink(entity, records):
+            def sink(entity, records, since=""):
                 if args.dump:
                     counter[0] += 1
                     folder = Path(args.dump)
                     folder.mkdir(parents=True, exist_ok=True)
-                    page = {"entity": entity, "records": records}
+                    page = {"entity": entity, "records": records, "since": since}
                     (folder / f"{counter[0]:05d}.json").write_text(
                         json.dumps(page, ensure_ascii=False), encoding="utf-8"
                     )
                 send(entity, records)
 
+            # Полное чтение документов и регистра продаж — вне рабочего времени, раз в 7 дней.
+            # В остальное время эти сущности читаются только за окно.
+            moment = now or datetime.now()
+            edge = (moment.date() - timedelta(days=FULL_EVERY_DAYS)).isoformat()
+            fresh = {entity: day for entity, day in (state.get("full_on") or {}).items()
+                     if day > edge}  # fmt: skip
+            pending = [entity for entity in dated if entity not in fresh]
+            full = pending if args.allow_work_hours or not in_work_hours(moment) else []
+            for entity in sorted(set(pending) - set(full)):
+                print(f"{entity}: полное чтение пройдёт вне рабочего времени; сейчас — окно.")
             onec = OneC(env["ONEC_ODATA_URL"], env["ONEC_USER"], env.get("ONEC_PASSWORD", ""))
             try:
-                done = run_read(onec, sink)
+                done, windows = run_read(onec, sink, full=full, today=moment.date())
             finally:
                 onec.close()
         print("Прочитано:", ", ".join(f"{name} — {count}" for name, count in totals.items()))
         if crm is not None:
-            print("CRM:", crm.post("finish", {"run": run, "complete": done}))
+            print("CRM:", crm.post("finish", {"run": run, "complete": done, "windows": windows}))
         if not args.replay:
             state["full_read_done"] = True
+            today = moment.date().isoformat()
+            state["full_on"] = {**fresh, **{entity: today for entity in done if entity in dated}}
+            state.pop("full", None)  # список прошлой версии: без дат, читается заново
             state["last_run"] = run
             state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         return 0

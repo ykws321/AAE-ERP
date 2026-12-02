@@ -572,6 +572,38 @@ MUTATIONS = [
         "    if not is_on() or not token or now.time() < summary.MORNING:",
         "    if not token or now.time() < summary.MORNING:",
     ),
+    # Маржа 1С (S58, D-103): выручка без НДС, проведённый документ, окно, связь по БИН.
+    # Прогноз месяца (D-104): база по вчера.
+    (
+        "apps/ledger/service.py",
+        '                 "revenue": _money(record.get("Сумма")) - _money(record.get("НДС")),',
+        '                 "revenue": _money(record.get("Сумма")),',
+    ),
+    (
+        "apps/ledger/service.py",
+        '    return bool(item.get("Posted")) and not item.get("DeletionMark")',
+        '    return bool(item.get("Posted"))',
+    ),
+    (
+        "apps/onec/service.py",
+        "                RawRecord.objects.filter(entity=entity, gone=False, **{field: day})",
+        "                RawRecord.objects.filter(entity=entity, gone=False)",
+    ),
+    (
+        "apps/ledger/service.py",
+        '                  "client_id": bins.get(code) if code else None,',
+        '                  "client_id": None,',
+    ),
+    (
+        "apps/reports/service.py",
+        '    if docs == "without" or not ledger.has_sales():',
+        "    if not ledger.has_sales():",
+    ),
+    (
+        "apps/reports/forecast.py",
+        "    weeks = week_sums(days, today - timedelta(days=1), BASE_WEEKS)",
+        "    weeks = week_sums(days, today, BASE_WEEKS)",
+    ),
     # Прогноз и закуп (S57, D-102): сезон от года, закуп вверх до целого, окно ритма, права.
     ("apps/reports/forecast.py", "    if len(per_month) < 12:\n        return {}\n", ""),
     (

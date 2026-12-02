@@ -10,7 +10,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median, pstdev
 
-# Метрика → вид числа на экране: money, count, percent, days, minutes.
+# Метрика → вид числа на экране: money, count, percent, days, minutes, hours, date, datetime,
+# qty, text, state, plan.
 CATALOG = {
     "shipped_sum": "money",
     "shipped_orders": "count",
@@ -108,7 +109,6 @@ CATALOG = {
     "forecast_sum": "money",
     "forecast_low": "money",
     "forecast_high": "money",
-    "month_forecast": "money",
     "forecast_error": "percent",
     "expected_orders": "count",
     "expected_sum": "money",
@@ -128,6 +128,15 @@ CATALOG = {
     "products_down": "count",
     "products_new": "count",
     "products_stopped": "count",
+    # Маржа по продажам 1С (S58, D-103): выручка без НДС, себестоимость 1С, закупки.
+    "revenue_1c": "money",
+    "cost_1c": "money",
+    "margin_1c": "money",
+    "margin_share": "percent",
+    "bought_1c": "money",
+    "sold_qty": "qty",
+    "last_price": "money",
+    "last_day": "date",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -161,20 +170,8 @@ def percent(part, whole):
 
 
 def shipped_sum(orders) -> Decimal:
-    """Выручка системы: сумма отгруженных заказов. Выручка 1С придёт с историей продаж."""
+    """Выручка системы: сумма отгруженных заказов. Выручку 1С без НДС считает margin()."""
     return sum((row["total"] or Decimal(0) for row in orders), Decimal(0))
-
-
-# Прогноз месяца по темпу 1–6 дней неустойчив: число появляется с 7-го числа.
-FORECAST_FROM_DAY = 7
-
-
-def month_forecast(shipped: Decimal, today: date) -> Decimal | None:
-    """Прогноз месяца по темпу: отгружено с 1-го числа ÷ прошедшие дни × дни месяца."""
-    if today.day < FORECAST_FROM_DAY:
-        return None
-    days = calendar.monthrange(today.year, today.month)[1]
-    return _round(shipped * days / today.day, "0.01")
 
 
 def avg_check(orders):
@@ -350,6 +347,49 @@ def still(last: dict, end: date, days: int) -> list[dict]:
     found = [{"product": row["product"], "group": row["group"], "last_shipped": row["last"]}
              for row in last.values() if row["last"] < edge]  # fmt: skip
     return sorted(found, key=lambda row: (row["last_shipped"], row["product"]))
+
+
+def margin(lines) -> dict:
+    """Маржа 1С (S58, D-103): выручка без НДС − себестоимость 1С; доля — маржа ÷ выручка.
+
+    Возврат идёт со знаком минус: он уменьшает и выручку, и себестоимость. Выручка 0 или меньше
+    (за период только возвраты) — доли нет: деление на минус дало бы ложную долю."""
+    revenue = sum((row["revenue"] for row in lines), Decimal("0.00"))
+    cost = sum((row["cost"] for row in lines), Decimal("0.00"))
+    return {"revenue_1c": revenue, "cost_1c": cost, "margin_1c": revenue - cost,
+            "margin_share": percent(revenue - cost, revenue) if revenue > 0 else None}  # fmt: skip
+
+
+def _margin_key(row: dict, field: str):
+    if field == "client":  # карточка CRM, а без неё — контрагент 1С
+        if row["client_id"]:
+            return ("client", row["client_id"]), {"client": row["client"]}
+        return ("party", row["party_id"]), {"client": row["client"]}
+    if field == "product":
+        return row["product_id"], {"product": row["product"], "group": row["group"]}
+    return row["group"] or "", {"group": row["group"] or ""}
+
+
+def margin_by(lines, field: str) -> list[dict]:
+    """Маржа 1С по группе, клиенту или товару. Больше маржа — выше. У товара — и количество."""
+    parts: dict = defaultdict(list)
+    labels = {}
+    for row in lines:
+        key, labels[key] = _margin_key(row, field)
+        parts[key].append(row)
+    found = []
+    for key, part in parts.items():
+        sold = {"sold_qty": sum((row["quantity"] for row in part), Decimal(0))}
+        found.append({**labels[key], **(sold if field == "product" else {}), **margin(part)})
+    found.sort(key=lambda row: (-row["margin_1c"], row[field]))
+    return found
+
+
+def low_margin(rows: list[dict], limit: int) -> list[dict]:
+    """Товары с самой низкой долей маржи: сначала убыток. Товар без выручки — вне списка."""
+    found = [row for row in rows if row["revenue_1c"] > 0]
+    found.sort(key=lambda row: (row["margin_share"], row["product"]))
+    return found[:limit]
 
 
 def hours_since(moment, now):

@@ -294,9 +294,9 @@ def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, ma
 
     login(client, staff["director"])
     day = client.get(TODAY).json()
-    # Прогноз: 1500 за 10 дней марта × 31 день.
+    # Прогноз: факт 1500 + 3100 за 8 недель по 9 марта / 56 дней × 21 оставшийся день.
     assert money(day) == {"shipped_sum": "1500.00", "month_before": "700.00",
-                          "forecast": "4650.00", "debt": "1400.00", "overdue": "500.00",
+                          "forecast": "2662.50", "debt": "1400.00", "overdue": "500.00",
                           "debt_orders": 2}  # fmt: skip
     assert (day["sales"], day["risk"]) == (False, 3)
     assert day["approvals"] == {"campaigns": None, "claims": {"count": 0, "late": 0}}
@@ -304,11 +304,14 @@ def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, ma
     assert (day["dialogs"], day["drafts"], day["load"], day["exchange"]) == (None,) * 4
 
 
-def test_forecast_starts_on_day_seven(client, staff, monkeypatch):
+def test_forecast_from_first_day_without_today_in_base(client, staff, monkeypatch):
     cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
     shipped(cafe, staff["m1"], "600", date(2026, 3, 1), paid=True)
+    shipped(cafe, staff["m1"], "280", date(2026, 3, 6), paid=True)
     login(client, staff["director"])
-    for day, forecast in ((6, None), (7, "2657.14")):
+    # 1 марта: прогноз уже есть, база пустая — только факт. 6 марта: факт 880, а база по вчера
+    # без неполного сегодня — 600 / 56 дней × 25 оставшихся дней.
+    for day, forecast in ((1, "600.00"), (6, "1147.86")):
         moment = timezone.make_aware(datetime(2026, 3, day, 12, 0))
         monkeypatch.setattr(timezone, "now", lambda moment=moment: moment)
         assert money(client.get(TODAY).json())["forecast"] == forecast, day

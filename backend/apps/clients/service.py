@@ -733,3 +733,12 @@ def card_quality() -> dict:
         "full": rows.filter(full).count(),
         "pairs_open": ClientPair.objects.filter(status=ClientPair.Status.OPEN).count(),
     }
+
+
+def ids_by_bin() -> dict[str, int]:
+    """БИН или ИИН → клиент CRM (S58): контрагент 1С находит свою карточку. Пустой БИН — нет."""
+    rows = Client.objects.exclude(bin="").order_by("pk").values_list("bin", "pk")
+    found: dict[str, int] = {}
+    for bin_code, pk in rows:
+        found.setdefault(bin_code, pk)
+    return found
