@@ -47,7 +47,7 @@ import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
 import SecondFactorGate, { CodeField } from "./sections/SecondFactor";
 import SetupForm from "./sections/Setup";
-import { errorText, t } from "./strings";
+import { errorText, sectionName, sectionShort, t } from "./strings";
 import "./App.css";
 import "./sections.css";
 import { Modal, PasswordField } from "./ui";
@@ -303,17 +303,22 @@ function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chip
   );
 }
 
-function SectionButton(props: { code: string; current: boolean; onPick: (code: string) => void }) {
+function SectionButton(props: {
+  code: string;
+  role: string;
+  current: boolean;
+  onPick: (code: string) => void;
+}) {
   const Icon = ICONS[props.code] ?? ListChecks;
   return (
     <button
       type="button"
       aria-current={props.current ? "page" : undefined}
-      title={t.menu[props.code] ?? props.code}
+      title={sectionName(props.code, props.role)}
       onClick={() => props.onPick(props.code)}
     >
       <Icon aria-hidden="true" />
-      <span>{t.menuShort[props.code] ?? t.menu[props.code] ?? props.code}</span>
+      <span>{sectionShort(props.code, props.role)}</span>
     </button>
   );
 }
@@ -383,7 +388,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         </span>
         <nav className="nav" aria-label={t.navLabel}>
           {me.menu.map((code) => (
-            <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+            <SectionButton
+              key={code}
+              code={code}
+              role={me.role}
+              current={code === section}
+              onPick={pick}
+            />
           ))}
         </nav>
         <div className="who">
@@ -409,7 +420,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       </aside>
       {views && (
         <aside className="views" aria-label={t.shell.views}>
-          <p className="views-title">{t.menu[section] ?? section}</p>
+          <p className="views-title">{sectionName(section, me.role)}</p>
           <ViewList views={views} kind="column" />
         </aside>
       )}
@@ -446,7 +457,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               {section === "claims" && <Claims me={me} />}
               {section && !BUILT.includes(section) && (
                 <>
-                  <h1>{t.menu[section] ?? section}</h1>
+                  <h1>{sectionName(section, me.role)}</h1>
                   <p>{t.sectionInWork}</p>
                 </>
               )}
@@ -457,7 +468,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       </OpenDialog.Provider>
       <nav className="tabbar glass" aria-label={t.navLabel}>
         {tabs.map((code) => (
-          <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+          <SectionButton
+            key={code}
+            code={code}
+            role={me.role}
+            current={code === section}
+            onPick={pick}
+          />
         ))}
         {rest.length > 0 && (
           <button
@@ -475,7 +492,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
           <nav className="more-grid" aria-label={t.navLabel}>
             {rest.map((code) => (
-              <SectionButton key={code} code={code} current={code === section} onPick={pick} />
+              <SectionButton
+                key={code}
+                code={code}
+                role={me.role}
+                current={code === section}
+                onPick={pick}
+              />
             ))}
           </nav>
           <div className="more-who">

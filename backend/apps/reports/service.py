@@ -41,6 +41,32 @@ def setup(user) -> dict:
     return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS), "today": today}
 
 
+def headline(user) -> list[dict]:
+    """Числа главного экрана (S47): долги для панели «Долги»; отгрузки месяца, тот же
+    период прошлого месяца и прогноз — если у роли есть и панель «Продажи»."""
+    panels = panels_of(user)
+    if "debts" not in panels:
+        return []
+    today = timezone.localdate()
+    tiles = []
+    if "sales" in panels:
+        start = today.replace(day=1)
+        shipped = m.shipped_sum(orders.shipped_between(start, today))
+        before = (start - timedelta(days=1)).replace(day=1)
+        last_day = before + timedelta(days=min(today.day, (start - before).days) - 1)
+        tiles += [
+            _tile("shipped_sum", shipped),
+            _tile("month_before", m.shipped_sum(orders.shipped_between(before, last_day))),
+            _tile("forecast", m.month_forecast(shipped, today)),
+        ]
+    debts = orders.open_debts()
+    return tiles + [
+        _tile("debt", m.shipped_sum(debts)),
+        _tile("overdue", m.overdue(debts, today)),
+        _tile("debt_orders", len(debts)),
+    ]
+
+
 def _period(start: date | None, end: date | None) -> tuple[date, date]:
     today = timezone.localdate()
     end = end or today

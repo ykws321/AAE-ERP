@@ -3,7 +3,7 @@
 // сервера 403 и 5xx в разрешённом разделе — провал. Пользователей создаёт ops/e2e_users.py.
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { t } from "../src/strings";
+import { sectionName, t } from "../src/strings";
 import { freshCode, knownSecret, remember, stepNow, codeAt } from "./totp";
 
 const PASSWORD = process.env.E2E_PASSWORD ?? "Probe-E2e-2026";
@@ -21,7 +21,7 @@ const ROLES = [
   "catalog_keeper",
 ];
 
-type Me = { email: string; menu: string[]; second_factor_setup: boolean };
+type Me = { email: string; role: string; menu: string[]; second_factor_setup: boolean };
 
 function email(role: string) {
   return `e2e-${role.replace("_", "-")}@example.kz`;
@@ -135,7 +135,7 @@ for (const role of ROLES) {
     const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
     expect(me.second_factor_setup).toBe(false);
     expect(me.menu.length).toBeGreaterThan(0);
-    const labels = me.menu.map((code) => t.menu[code]);
+    const labels = me.menu.map((code) => sectionName(code, me.role));
     expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
     expect(await menuTitles(page)).toEqual(labels);
     for (const label of labels) {

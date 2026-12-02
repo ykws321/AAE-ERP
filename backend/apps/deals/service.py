@@ -826,6 +826,11 @@ def rhythm_out(row: Rhythm) -> dict:
     }
 
 
+def risk_count() -> int:
+    """Клиенты компании под риском по ритму: для плитки руководителя (S47)."""
+    return Rhythm.objects.filter(status__in=SIGNAL_STATUSES).count()
+
+
 def rhythm_lists(user, scope: str = "mine") -> dict:
     """«Мой день»: кто должен заказать сегодня по ритму и кто под риском."""
     rows = Rhythm.objects.select_related("client", "owner")

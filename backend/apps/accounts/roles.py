@@ -69,7 +69,9 @@ MENU: dict[str, list[str]] = {
         "documents",
         "audit",
     ],  # fmt: skip
+    # Главный экран директора — «Компания», бухгалтера — «Документы и оплаты» (S47).
     Role.DIRECTOR: [
+        "my_day",
         "reports",
         "clients",
         "orders",
@@ -85,7 +87,7 @@ MENU: dict[str, list[str]] = {
     # Главный экран — «Образцы и претензии» (S44).
     Role.TECHNOLOGIST: ["samples", "claims", "products", "prices", "documents"],
     # Претензии (S45): бухгалтерия оформляет возврат в 1С, склад проверяет партию.
-    Role.ACCOUNTANT: ["orders", "claims", "documents", "reports"],
+    Role.ACCOUNTANT: ["my_day", "orders", "claims", "documents", "reports"],
     Role.STOREKEEPER: ["stock", "orders", "claims"],
     Role.CATALOG_KEEPER: ["products", "prices", "catalog_queue", "documents"],
     Role.PLATFORM_OWNER: list(ALL_SECTIONS),

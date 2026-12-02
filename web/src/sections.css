@@ -4494,9 +4494,11 @@ p.stock-note {
 .stat-tiles.day-tiles {
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
 }
-/* Подпись сверху, число и пометка снизу: числа плиток 1 ряда стоят на 1 линии. */
+/* Подпись в 2 строки, под ней число, пометка внизу: числа плиток 1 ряда на 1 линии. */
+.day-tile {
+  grid-template-rows: auto auto 1fr;
+}
 button.day-tile {
-  grid-template-rows: 1fr auto auto;
   width: 100%;
   font: inherit;
   color: var(--ink);
@@ -4507,9 +4509,11 @@ button.day-tile:hover {
   border-color: var(--accent);
 }
 .day-tile span {
-  align-self: start;
+  min-height: 2.8em;
+  line-height: 1.4;
 }
 .day-tile small {
+  align-self: end;
   min-height: 1.4em;
   font-size: var(--t-s);
   color: var(--ink-2);

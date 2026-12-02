@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callText, lastLine, t } from "./strings";
+import { callText, lastLine, sectionName, sectionShort, t } from "./strings";
 
 describe("размер файла в ленте диалога", () => {
   it("пишет малый файл в КБ и округляет вверх", () => {
@@ -77,5 +77,20 @@ describe("экран дня по роли", () => {
   it("пишет норму ответа в часах, если она делится на 60", () => {
     expect(t.roleDay.dialogsLate(3, 120)).toBe("Ждут дольше 2 ч: 3.");
     expect(t.roleDay.dialogsLate(1, 90)).toBe("Ждут дольше 90 мин: 1.");
+  });
+});
+
+describe("главный экран роли", () => {
+  it("зовёт раздел my_day по роли из вкладки «Роли и экраны»", () => {
+    expect(sectionName("my_day", "manager")).toBe("Мой день");
+    expect(sectionName("my_day", "sales_head")).toBe("Отдел сегодня");
+    expect(sectionName("my_day", "director")).toBe("Компания");
+    expect(sectionShort("my_day", "accountant")).toBe("Оплаты");
+    expect(sectionShort("my_day", "platform_owner")).toBe("Мой день");
+  });
+
+  it("не меняет подпись других разделов", () => {
+    expect(sectionName("orders", "director")).toBe("Заказы");
+    expect(sectionShort("catalog_queue", "accountant")).toBe("Справочник");
   });
 });

@@ -1,6 +1,7 @@
 """Блоки экрана дня по роли: раздел «Мой день»."""
 
 from datetime import datetime
+from typing import Any
 
 from ninja import Router, Schema
 
@@ -56,7 +57,17 @@ class MissingRow(Schema):
     lines: int
 
 
+class Exchange(Schema):
+    state: str
+    at: datetime | None
+
+
 class DayOut(Schema):
+    sales: bool
+    # Плитки в виде панели «Отчёты»: key, kind, value (деньги приходят строкой).
+    money: list[dict[str, Any]] | None = None
+    exchange: Exchange | None = None
+    risk: int | None = None
     dialogs: Dialogs | None = None
     drafts: int | None = None
     load: list[LoadRow] | None = None

@@ -1,6 +1,6 @@
 """Экран дня по роли (S46): блоки менеджера, руководителя группы и РОП, права."""
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
@@ -14,9 +14,10 @@ from apps.channels.models import Dialog, Message
 from apps.claims import service as claims
 from apps.claims.models import Claim
 from apps.clients.models import Client
-from apps.deals.models import Deal, Task
+from apps.deals.models import Deal, Rhythm, Task
+from apps.onec.models import SyncRun
 from apps.orders import service as orders
-from apps.orders.models import Line
+from apps.orders.models import Line, Order
 
 from .conftest import do_login
 from .test_channels import make_channel
@@ -40,6 +41,8 @@ def staff(make_user):
         "director": make_user(email="dir@example.kz", role=Role.DIRECTOR),
         "acc": make_user(email="acc@example.kz", role=Role.ACCOUNTANT),
         "store": make_user(email="store@example.kz", role=Role.STOREKEEPER),
+        "tech": make_user(email="tech@example.kz", role=Role.TECHNOLOGIST),
+        "mark": make_user(email="mark@example.kz", role=Role.MARKETER),
     }
 
 
@@ -95,8 +98,9 @@ def test_manager_sees_dialogs_that_wait_for_answer_and_drafts(client, staff):
     assert day["dialogs"]["norm_minutes"] == 120
     rows = [(row["dialog_id"], row["name"], row["late"]) for row in day["dialogs"]["items"]]
     assert rows == [(late.pk, "Пекарня Колос", True), (fresh.pk, "Кафе Лютик", False)]
-    # Блоки руководителя менеджер не получает.
+    # Блоки руководителя, деньги и обмен с 1С менеджер не получает.
     assert (day["load"], day["approvals"], day["agent"], day["missing"]) == (None,) * 4
+    assert (day["sales"], day["money"], day["exchange"], day["risk"]) == (True, None, None, None)
 
     # Чужой номер менеджер не видит: его диалоги и черновики не в счёт.
     login(client, staff["m2"])
@@ -139,8 +143,9 @@ def test_team_lead_sees_load_of_managers(client, staff, at_noon):
     load = {row["name"]: (row["open"], row["overdue"], row["today"]) for row in day["load"]}
     # Закрытая сделка и сделанная задача не в счёт. Руководитель группы — тоже в списке.
     assert load == {"Тимур": (2, 1, 1), "Алия": (1, 0, 0), "Ерлан": (0, 0, 0)}
-    # Согласования, агент и закуп — блоки РОП. У руководителя группы их нет.
-    assert (day["approvals"], day["agent"], day["missing"]) == (None, None, None)
+    # Согласования, агент, закуп и риски — блоки РОП. Денег нет: панели «Долги» у роли нет.
+    assert (day["approvals"], day["agent"], day["missing"], day["risk"]) == (None,) * 4
+    assert day["money"] is None
 
 
 @pytest.fixture
@@ -213,7 +218,7 @@ def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods
 
 
 def test_day_needs_section_my_day(client, staff):
-    for name in ("acc", "store", "director"):
+    for name in ("store", "tech", "mark"):
         login(client, staff[name])
         answer = client.get(TODAY)
         assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"}), name
@@ -221,3 +226,91 @@ def test_day_needs_section_my_day(client, staff):
     assert client.get(TODAY).status_code == 200
     client.logout()
     assert client.get(TODAY).status_code == 401
+
+
+@pytest.fixture
+def march(monkeypatch):
+    """Часы теста: 10 марта 2026, 12:00 по времени сервера."""
+    moment = timezone.make_aware(datetime(2026, 3, 10, 12, 0))
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    return moment
+
+
+def shipped(buyer, owner, total, day, *, paid=False, due=None, stage="payment"):
+    at = timezone.make_aware(datetime.combine(day, time(11, 0)))
+    return Order.objects.create(client=buyer, owner=owner, stage=stage, stage_at=at,
+                                total=Decimal(total), shipped_at=at, due_on=due,
+                                paid_at=at if paid else None)  # fmt: skip
+
+
+def money(day):
+    return {tile["key"]: tile["value"] for tile in day["money"]}
+
+
+def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, march):
+    cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    owner = staff["m1"]
+    shipped(cafe, owner, "1000", date(2026, 3, 2), paid=True)
+    shipped(cafe, owner, "500", date(2026, 3, 9), due=date(2026, 3, 5))
+    shipped(cafe, owner, "999", date(2026, 3, 3), stage="cancelled")
+    # Прошлый месяц: в счёт идут 1–10 февраля, как прошедшие дни марта.
+    shipped(cafe, owner, "700", date(2026, 2, 10), paid=True)
+    shipped(cafe, owner, "900", date(2026, 2, 11), due=date(2026, 3, 20))
+    for number, status in enumerate(("risk", "high", "sleeping", "active")):
+        buyer = Client.objects.create(name=f"Кафе {number}", name_key=f"кафе {number}")
+        Rhythm.objects.create(client=buyer, orders=3, last_order_on=date(2026, 1, 5),
+                              threshold_days=30, expected_on=date(2026, 2, 5), days=60,
+                              ratio=Decimal("2"), status=status)  # fmt: skip
+
+    login(client, staff["director"])
+    day = client.get(TODAY).json()
+    # Прогноз: 1500 за 10 дней марта × 31 день.
+    assert money(day) == {"shipped_sum": "1500.00", "month_before": "700.00",
+                          "forecast": "4650.00", "debt": "1400.00", "overdue": "500.00",
+                          "debt_orders": 2}  # fmt: skip
+    assert (day["sales"], day["risk"]) == (False, 3)
+    assert day["approvals"] == {"campaigns": None, "claims": {"count": 0, "late": 0}}
+    # Блоки отдела продаж и обмен с 1С директор не получает.
+    assert (day["dialogs"], day["drafts"], day["load"], day["exchange"]) == (None,) * 4
+
+
+def test_forecast_starts_on_day_seven(client, staff, monkeypatch):
+    cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    shipped(cafe, staff["m1"], "600", date(2026, 3, 1), paid=True)
+    login(client, staff["director"])
+    for day, forecast in ((6, None), (7, "2657.14")):
+        moment = timezone.make_aware(datetime(2026, 3, day, 12, 0))
+        monkeypatch.setattr(timezone, "now", lambda moment=moment: moment)
+        assert money(client.get(TODAY).json())["forecast"] == forecast, day
+
+
+def test_month_before_stops_at_last_day_of_short_month(client, staff, monkeypatch):
+    moment = timezone.make_aware(datetime(2026, 3, 31, 12, 0))
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    shipped(cafe, staff["m1"], "400", date(2026, 2, 28), paid=True)
+    shipped(cafe, staff["m1"], "300", date(2026, 3, 1), paid=True)
+    login(client, staff["director"])
+    tiles = money(client.get(TODAY).json())
+    assert (tiles["month_before"], tiles["shipped_sum"], tiles["forecast"]) == (
+        "400.00", "300.00", "300.00")  # fmt: skip
+
+
+def test_accountant_home_shows_debts_and_exchange_with_1c(client, staff, march):
+    cafe = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")
+    shipped(cafe, staff["m1"], "500", date(2026, 3, 9), due=date(2026, 3, 5))
+    login(client, staff["acc"])
+    day = client.get(TODAY).json()
+    # Продаж и прогноза у бухгалтера нет: панели «Продажи» у роли нет.
+    assert money(day) == {"debt": "500.00", "overdue": "500.00", "debt_orders": 1}
+    assert day["exchange"] == {"state": "never", "at": None}
+    assert (day["sales"], day["approvals"], day["risk"], day["missing"]) == (
+        False,
+        None,
+        None,
+        None,
+    )
+    SyncRun.objects.create(run="r1")
+    SyncRun.objects.filter(run="r1").update(started_at=march - timedelta(hours=3),
+                                            finished_at=march - timedelta(hours=2))  # fmt: skip
+    assert client.get(TODAY).json()["exchange"]["state"] == "ok"
