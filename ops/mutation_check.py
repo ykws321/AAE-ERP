@@ -822,6 +822,13 @@ MUTATIONS = [
         "    if True:\n        token.is_active = False",
     ),
     ("apps/onec/service.py", '        if read:\n            stats["read"] = read\n', ""),
+    # Остаток 1С и резерв (S35): замок товаров при отправке, свой резерв, отгрузка снимает резерв.
+    ("apps/orders/service.py", "        catalog.lock_products(", "        list("),
+    ("apps/orders/service.py", "        .exclude(order_id=exclude)\n", ""),
+    ("apps/orders/service.py", "            order__shipped_at=None,\n", ""),
+    ("apps/orders/service.py", "            order__docs=docs,\n", ""),
+    ("apps/catalog/service.py", "warehouse_ref__in=stores", "warehouse_ref__isnull=False"),
+    ("apps/orders/service.py", "        elif short:", "        elif False:"),
 ]
 
 

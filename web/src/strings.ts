@@ -1323,6 +1323,13 @@ export const t = {
         "Запустите 1 раз: powershell -ExecutionPolicy Bypass -File ops\\windows\\connector.ps1 -Register. Задание «AAE CRM 1С изменения» читает изменения каждые 15 минут, задание «AAE CRM 1С ночью» — документы в 20:00.",
         "Проверьте список «Прогоны» ниже: новый прогон появится через 15 минут. Состояние «В порядке» — обмен работает.",
       ],
+      // Склады 1С и режим документов (S35, D-113).
+      warehouses: "Склады 1С",
+      warehousesHint:
+        "Задайте каждому складу режим документов. Заказ «с документами» берёт остаток только складов «с документами», заказ «без документов» — только складов «без документов».",
+      noWarehouses: "Складов 1С нет: коннектор их ещё не присылал.",
+      warehouseDocs: { "": "Режим не задан", with: "С документами", without: "Без документов" },
+      warehouseLines: (count: number) => `строк остатка: ${count}`,
       tokens: "Ключи коннектора",
       tokensHint:
         "Ключ открывает только приём записей 1С. Система хранит отпечаток ключа и не показывает ключ второй раз.",
@@ -1581,6 +1588,12 @@ export const t = {
     base: "Единицы",
     unitLabel: (unit: string) => unit || "ед.",
     packLabel: (label: string) => `упаковка ${label}`,
+    // Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
+    stock: (stock: string, free: string, unit: string) => {
+      const tail = unit ? ` ${unit}` : "";
+      return `Остаток 1С: ${stock}${tail}, свободно ${free}${tail}`;
+    },
+    stockAt: (moment: string) => `Остатки 1С на ${moment}`,
     equals: (quantity: string, unit: string) => `= ${quantity} ${unit}`.trim(),
     packsLine: (packs: string, label: string, quantity: string, unit: string) =>
       `${packs} × ${label} = ${quantity} ${unit}`.trim(),
@@ -1747,7 +1760,11 @@ export const t = {
       `У клиента просрочена оплата: заказов ${item.orders ?? 0} на ${item.sum ?? "0"}.`,
     docs_always: () => "Клиенту документы нужны всегда, а заказ без документов.",
     stock_unknown: () =>
-      "Остаток склада 1С заказ пока не проверяет. Склад подтвердит товар при сборке.",
+      "Остатков 1С в системе пока нет: коннектор их не присылал. Склад подтвердит товар при сборке.",
+    stock_no_modes: () =>
+      "Складам 1С не задан режим документов: остаток не считается. Владелец платформы задаёт режим в консоли, «Обмен с 1С».",
+    stock_short: (item: { lines?: number }) =>
+      `Товара не хватает: строк ${item.lines ?? 0}. Свободный остаток 1С меньше заказа. Решает РОП.`,
   } as Record<
     string,
     (item: {
@@ -2722,6 +2739,7 @@ export const t = {
     "onec.sync_finished": "Обмен с 1С завершён",
     "onec.token_issued": "Ключ коннектора 1С выдан",
     "onec.token_off": "Ключ коннектора 1С отключён",
+    "onec.warehouse_docs": "Режим документов склада 1С изменён",
     "onec.tables_rebuilt": "Таблицы 1С пересобраны",
     "orders.approved": "Заказ согласован",
     "orders.cancelled": "Заказ отменён",

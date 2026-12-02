@@ -126,6 +126,16 @@ export function plainNumber(value: string, group = true): string {
   return part ? `${grouped},${part}` : grouped;
 }
 
+// Строка остатка 1С под товаром (S35). Свободно меньше нуля — показывается 0. Нет среза — null.
+export function stockText(
+  line: Pick<OrderLine, "stock" | "free"> | undefined,
+  unit: string,
+): string | null {
+  if (!line || line.stock === null || line.free === null) return null;
+  const free = line.free.startsWith("-") ? "0" : line.free;
+  return t.orders.stock(plainNumber(line.stock), plainNumber(free), unit);
+}
+
 // Строки заказа с сервера → строки для правки. Цена в поле — только ручная цена.
 export function draftFrom(order: Order): DraftLine[] {
   return order.lines_items.map((line: OrderLine) => ({

@@ -124,3 +124,30 @@ def test_only_the_owner_sees_the_section(client, make_user):
     assert client.get(OVERVIEW).status_code == 403
     assert post_json(client, TOKENS, {"name": "x"}).status_code == 403
     assert not ConnectorToken.objects.exists()
+
+
+def test_owner_sets_the_docs_mode_of_a_warehouse(client, make_user):
+    """Склады 1С в консоли (S35, D-113): режим документов задаёт владелец платформы."""
+    from apps.catalog.models import StockLine, Warehouse
+
+    owner(client, make_user)
+
+    store = Warehouse.objects.create(onec_ref="w1", name="Основной")
+    Warehouse.objects.create(onec_ref="w0", name="Старый", is_active=False)
+    page = client.get("/api/v1/console/onec").json()
+    assert page["warehouses"] == [{"id": store.pk, "name": "Основной", "docs": "", "lines": 0}]
+    url = f"/api/v1/console/onec/warehouses/{store.pk}"
+    answer = post_json(client, url, {"docs": "with"})
+    assert answer.status_code == 200 and answer.json()["warehouses"][0]["docs"] == "with"
+    log = AuditLog.objects.get(action="onec.warehouse_docs")
+    assert log.data == {"name": "Основной", "docs": "with"}
+    assert post_json(client, url, {"docs": "maybe"}).status_code == 422
+    assert post_json(client, "/api/v1/console/onec/warehouses/999", {"docs": ""}).json() == {
+        "error": "not_found"
+    }
+    assert StockLine.objects.count() == 0
+    client.logout()
+    make_user(email="dir@example.kz", role=Role.DIRECTOR)
+    assert do_login(client, email="dir@example.kz").status_code == 200
+    assert post_json(client, url, {"docs": "without"}).status_code == 403
+    assert Warehouse.objects.get(pk=store.pk).docs == "with"

@@ -106,7 +106,10 @@ async function menuTitles(page: Page): Promise<string[]> {
     const admin = page.locator(`.rail .nav button[title="${t.shell.admin}"]`);
     if (!(await admin.count())) return main;
     await admin.click();
-    const rest = await page.locator(".flyout button").allInnerTexts();
+    // Меню открывается с переходом: innerText пуст, пока меню не видно. Ждём видимость,
+    // текст берём из textContent: он не зависит от отрисовки (урок 136).
+    await expect(page.locator(".flyout button").last()).toBeVisible();
+    const rest = await page.locator(".flyout button").allTextContents();
     await page.keyboard.press("Escape");
     await expect(page.locator(".flyout")).toHaveCount(0);
     return [...main, ...rest.map((text) => text.trim())];

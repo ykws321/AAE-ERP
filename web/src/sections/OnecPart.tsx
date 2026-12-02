@@ -6,7 +6,7 @@ import { copyText } from "../messages";
 import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { OnecLoad, OnecOverview, OnecRun } from "../types";
+import type { OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
 import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/console/onec";
@@ -157,6 +157,18 @@ export default function OnecPart() {
     };
   }, [turn]);
 
+  async function setDocs(id: number, docs: OnecWarehouse["docs"]) {
+    setBusy(true);
+    try {
+      setData(await postJson<OnecOverview>(`${API}/warehouses/${id}`, { docs }));
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function switchOff(id: number) {
     if (!window.confirm(o.offAsk)) return;
     setBusy(true);
@@ -199,6 +211,35 @@ export default function OnecPart() {
                 <li key={step}>{step}</li>
               ))}
             </ol>
+          </section>
+          <section className="console-block">
+            <h2>{o.warehouses}</h2>
+            <p className="muted">{o.warehousesHint}</p>
+            {data.warehouses.length === 0 && <p className="muted">{o.noWarehouses}</p>}
+            <ul className="keys">
+              {data.warehouses.map((store) => (
+                <li key={store.id}>
+                  <div>
+                    <b>{store.name}</b>
+                    <small className="num">{o.warehouseLines(store.lines)}</small>
+                  </div>
+                  <select
+                    aria-label={store.name}
+                    value={store.docs}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void setDocs(store.id, event.target.value as OnecWarehouse["docs"])
+                    }
+                  >
+                    {(["", "with", "without"] as const).map((value) => (
+                      <option key={value} value={value}>
+                        {o.warehouseDocs[value]}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              ))}
+            </ul>
           </section>
           <section className="console-block">
             <div className="block-head">

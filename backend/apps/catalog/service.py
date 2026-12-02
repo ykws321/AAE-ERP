@@ -15,7 +15,16 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from .models import Price, PriceLink, PriceRow, PriceSheet, PriceType, Product
+from .models import (
+    Price,
+    PriceLink,
+    PriceRow,
+    PriceSheet,
+    PriceType,
+    Product,
+    StockLine,
+    Warehouse,
+)
 
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"
@@ -23,6 +32,9 @@ CURRENCIES = "Catalog_Валюты"
 PRICE_TYPES = "Catalog_ТипыЦенНоменклатуры"
 PRODUCTS = "Catalog_Номенклатура"
 PRICES = "InformationRegister_ЦеныНоменклатуры"
+# Склады и остатки 1С (S03, D-112): срез счетов 1310–1330, ключ «товар|склад|счёт».
+WAREHOUSES = "Catalog_Склады"
+STOCK = "AccountingRegister_Типовой_Остатки"
 PRODUCT_FIELDS = [
     "code", "name", "name_key", "article", "unit", "group_name", "is_service", "pack_size",
     "pack_unit", "pack_from_price", "is_active",
@@ -162,8 +174,10 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
     Price.objects.bulk_update(moved, ["value", "currency", "period"], batch_size=500)
     Price.objects.filter(id__in=[row.id for row in known.values()]).delete()
     groups = group_duplicates()
+    stock_lines = _rebuild_stock(payloads)
     return {
         **groups,
+        "stock_lines": stock_lines,
         "products": len(live),
         "products_new": len(fresh),
         "products_changed": len(changed),
@@ -329,6 +343,108 @@ def price_products() -> list[dict]:
         }
         for product in rows
     ]
+
+
+def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
+    """Склады и остатки по товару и складу из среза 1С (S35). Счета 1310–1330 складываются.
+
+    Склад 1С без записи — новая запись без режима документов. Режим, заданный человеком,
+    сборка не меняет. Товар 1С без записи в системе пропускается. Остатки строятся заново."""
+    known = {row.onec_ref: row for row in Warehouse.objects.all()}
+    seen = set()
+    for item in payloads(WAREHOUSES):
+        ref, name = item["Ref_Key"], (item.get("Description") or "")[:255]
+        active = not item.get("DeletionMark", False)
+        seen.add(ref)
+        row = known.get(ref)
+        if row is None:
+            known[ref] = Warehouse.objects.create(onec_ref=ref, name=name, is_active=active)
+        elif (row.name, row.is_active) != (name, active):
+            row.name, row.is_active = name, active
+            row.save(update_fields=["name", "is_active"])
+    Warehouse.objects.exclude(onec_ref__in=seen).update(is_active=False)
+    products = dict(Product.objects.values_list("onec_ref", "id"))
+    total: dict[tuple[int, str], Decimal] = {}
+    for item in payloads(STOCK):
+        product_id = products.get(item.get("Номенклатура_Key", ""))
+        if product_id is None:
+            continue
+        key = (product_id, item.get("Склад_Key", "") or "")
+        total[key] = total.get(key, Decimal(0)) + Decimal(str(item.get("Количество") or 0))
+    names = {ref: row.name for ref, row in known.items()}
+    StockLine.objects.all().delete()
+    StockLine.objects.bulk_create(
+        [
+            StockLine(
+                product_id=product_id,
+                warehouse_ref=store,
+                quantity=quantity,
+                warehouse=names.get(store, ""),
+            )  # fmt: skip
+            for (product_id, store), quantity in total.items()
+            if quantity
+        ],
+        batch_size=500,
+    )
+    return StockLine.objects.count()
+
+
+def stock_state() -> str:
+    """Готовность остатков (S35): «none» — среза нет; «no_modes» — складам не задан режим
+    документов; «ready» — остаток считается."""
+    if not StockLine.objects.exists():
+        return "none"
+    if not Warehouse.objects.exclude(docs="").exists():
+        return "no_modes"
+    return "ready"
+
+
+def stock_of(ids, docs: str) -> dict[int, Decimal]:
+    """Остаток 1С главных товаров на складах режима docs: главная запись и её копии (S35).
+
+    1 заказ не смешивает режимы документов (решение 7 проекта). Товара нет в срезе — 0."""
+    ids = list(ids)
+    out = dict.fromkeys(ids, Decimal(0))
+    stores = Warehouse.objects.filter(docs=docs).values_list("onec_ref", flat=True)
+    rows = StockLine.objects.filter(
+        Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), warehouse_ref__in=stores
+    )
+    for product_id, main_id, quantity in rows.values_list(
+        "product_id", "product__duplicate_of_id", "quantity"
+    ):
+        key = product_id if product_id in out else main_id
+        out[key] += quantity
+    return out
+
+
+def warehouses() -> list[dict]:
+    """Склады 1С для консоли: имя, режим документов, число строк остатка."""
+    counts = dict(
+        StockLine.objects.values("warehouse_ref")
+        .annotate(n=Count("id"))
+        .values_list("warehouse_ref", "n")
+    )
+    return [
+        {"id": row.pk, "name": row.name, "docs": row.docs, "lines": counts.get(row.onec_ref, 0)}
+        for row in Warehouse.objects.filter(is_active=True)
+    ]
+
+
+def set_warehouse_docs(warehouse_id: int, docs: str) -> Warehouse:
+    """Режим документов склада. Неизвестный склад — 404, неизвестный режим — 422."""
+    if docs not in Warehouse.Docs.values:
+        raise ApiProblem(422, "bad_docs")
+    row = Warehouse.objects.filter(pk=warehouse_id, is_active=True).first()
+    if row is None:
+        raise ApiProblem(404, "not_found")
+    row.docs = docs
+    row.save(update_fields=["docs"])
+    return row
+
+
+def lock_products(ids) -> None:
+    """Замок строк товаров до конца транзакции (S35). Порядок по номеру: без взаимной блокировки."""
+    list(Product.objects.select_for_update().filter(pk__in=list(ids)).order_by("pk").values("pk"))
 
 
 def order_products(ids) -> dict[int, Product]:
