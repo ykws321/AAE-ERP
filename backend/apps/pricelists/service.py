@@ -864,9 +864,11 @@ MEASURES = {"кг", "г", "л", "мл", "т"}
 def measure(product) -> tuple[Decimal, str]:
     """Единица расхода в техкарте и делитель цены. 1С даёт цену за единицу товара. Единица —
     мешок, штука или упаковка, а фасовка известна («25 кг»): расход пишут в кг, цену делят на 25.
-    Единица — мера (кг, л), единицы нет или фасовки нет: расход и цена в единице товара."""
+    Единица — мера (кг, л), единицы нет или фасовка не в мере («100 шт»): расход и цена в
+    единице товара."""
     unit = product.unit.strip().lower().rstrip(".")
-    if not unit or unit in MEASURES or not product.pack_size or not product.pack_unit:
+    pack = product.pack_unit.strip().lower().rstrip(".")
+    if not unit or unit in MEASURES or not product.pack_size or pack not in MEASURES:
         return Decimal(1), product.unit
     return product.pack_size, product.pack_unit
 

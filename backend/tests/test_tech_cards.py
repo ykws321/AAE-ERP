@@ -80,8 +80,13 @@ def test_bag_price_is_divided_by_the_pack(kinds):  # noqa: F811
                  unit="шт")  # fmt: skip
     plain = item("Проба ваниль (1кг)", "Проба Специи", "P-24", {opt: ("3000", day)},
                  pack_size=D("1"), pack_unit="кг")  # fmt: skip
-    assert [service.measure(row) for row in (bag, kilo, piece, plain)] == [
-        (D("25"), "кг"), (D(1), "кг."), (D(1), "шт"), (D(1), "")]  # fmt: skip
+    cups = item("Проба стаканы (100шт)", "Проба Упаковка", "P-25", unit="шт",
+                pack_size=D("100"), pack_unit="шт")  # fmt: skip
+    jar = item("Проба ароматизатор (70г)", "Проба Специи", "P-26", unit="шт",
+               pack_size=D("70"), pack_unit="г")  # fmt: skip
+    assert [service.measure(row) for row in (bag, kilo, piece, plain, cups, jar)] == [
+        (D("25"), "кг"), (D(1), "кг."), (D(1), "шт"), (D(1), ""), (D(1), "шт"),
+        (D("70"), "г")]  # fmt: skip
     card = TechCard.objects.create(
         name="Проба хлеб", sale_price=D("300"), units_per_day=D("100"),
         lines=[{"product_id": bag.pk, "qty": "0.4"}, {"product_id": kilo.pk, "qty": "0.02"},
