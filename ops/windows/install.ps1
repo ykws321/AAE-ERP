@@ -41,13 +41,6 @@ function Test-Admin {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Invoke-Docker {
-    # Команда docker с проверкой кода выхода: ошибка Docker останавливает установку.
-    param([string[]]$Arguments)
-    & docker @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "docker $($Arguments -join ' ') завершился с кодом $LASTEXITCODE" }
-}
-
 Step 'Проверка'
 if (-not $Plan -and -not (Test-Admin)) {
     throw 'Запустите PowerShell от имени администратора: установка меняет брандмауэр и планировщик.'
@@ -124,7 +117,7 @@ Say 'Файл .env готов.'
 
 Step 'Запуск CRM'
 Push-Location $Root
-try { Invoke-Docker @('compose', 'up', '-d', '--build', '--wait') } finally { Pop-Location }
+try { Invoke-Native docker @('compose', 'up', '-d', '--build', '--wait') } finally { Pop-Location }
 
 Step 'Брандмауэр'
 Get-NetFirewallRule -DisplayName 'AAE CRM HTTPS' -ErrorAction SilentlyContinue | Remove-NetFirewallRule

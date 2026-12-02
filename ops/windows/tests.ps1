@@ -102,6 +102,19 @@ Check 'ярлык и адрес CRM' {
     ((Get-CrmUrl -Address '10.0.0.7' -HttpsPort 8443) -eq 'https://10.0.0.7:8443/')
 }
 
+Check 'программа: строка в потоке ошибок при выводе в файл — не сбой; код 3 — сбой' {
+    # Обновление 02.12.2026 упало на первой строке хода docker compose (Windows PowerShell 5.1).
+    $shell = if ($env:OS -eq 'Windows_NT') { 'cmd' } else { 'sh' }
+    $noisy = if ($shell -eq 'cmd') { @('/c', 'echo progress 1>&2') } else { @('-c', 'echo progress >&2') }
+    $fail = if ($shell -eq 'cmd') { @('/c', 'exit 3') } else { @('-c', 'exit 3') }
+    $log = Join-Path ([IO.Path]::GetTempPath()) 'aae-native-test.log'
+    Invoke-Native $shell $noisy *> $log
+    $stopped = $false
+    try { Invoke-Native $shell $fail *> $log } catch { $stopped = $_.Exception.Message -match 'кодом 3' }
+    Remove-Item $log -ErrorAction SilentlyContinue
+    $stopped
+}
+
 Check 'все сценарии читаются без ошибок разбора' {
     $bad = 0
     foreach ($file in Get-ChildItem -Path $PSScriptRoot -Include '*.ps1', '*.psm1' -Recurse) {

@@ -155,6 +155,20 @@ function Get-CrmUrl {
     return "https://${Address}:$HttpsPort/"
 }
 
+function Invoke-Native {
+    # Программа (docker, git) с проверкой кода выхода: ошибка программы останавливает сценарий.
+    # Windows PowerShell 5.1 при «Stop» и выводе в файл превращает каждую строку программы в
+    # потоке ошибок (ход docker compose) в исключение. Здесь «Continue»: решает только код выхода.
+    param([string]$Program, [string[]]$Arguments)
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $Program @Arguments
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $saved }
+    if ($code -ne 0) { throw "$Program $($Arguments -join ' ') завершился с кодом $code" }
+}
+
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
-    Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl
+    Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native
