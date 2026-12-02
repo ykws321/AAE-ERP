@@ -243,6 +243,7 @@ export default function Reports() {
       )}
       {!dated && <p className="muted">{r.onDayHint}</p>}
       {(panel === "plan" || panel === "mine") && <p className="muted">{r.bonusHint}</p>}
+      {panel === "agents" && <p className="muted">{r.agentsHint}</p>}
       {dialog === "plan" && shown && (
         <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
       )}

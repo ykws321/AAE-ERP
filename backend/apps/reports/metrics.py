@@ -90,6 +90,20 @@ CATALOG = {
     "rate": "percent",
     "new_count": "count",
     "amount": "money",
+    # Агенты (S54): 8 показателей вкладки «Агенты и скиллы» по скиллам и номерам.
+    "skill": "text",
+    "agent_dialogs": "count",
+    "agent_sent": "count",
+    "agent_first_reply": "minutes",
+    "fast_share": "percent",
+    "drafts_clean": "percent",
+    "handoff_share": "percent",
+    "lead_to_order": "percent",
+    "return_agent": "percent",
+    "return_control": "percent",
+    "complaints": "count",
+    "critical": "count",
+    "tokens_per_dialog": "count",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -103,6 +117,10 @@ COHORT_MONTHS = (1, 2, 3, 6)
 COHORTS = 12
 # Звонок не принят: пропущен или отклонён. «Завершён» мог быть принят с телефона.
 CALL_LOST = ("missed", "declined")
+# Новое обращение с быстрым ответом: ответ за 5 минут. Лид с заказом: заказ за 30 дней.
+FAST_MINUTES = 5
+ORDER_DAYS = 30
+HANDED = ("handoff", "blocked")
 # Ответ человека: сотрудник с телефона или из системы. Агент — отдельная панель.
 HUMAN = ("phone", "system")
 
@@ -516,6 +534,100 @@ def bonus(rule: dict, shipped: Decimal, paid: Decimal, new: int, done) -> dict:
     gated = bool(threshold) and (done is None or done < threshold)
     total = Decimal("0.00") if gated else sum(parts.values(), Decimal("0.00"))
     return {**parts, "gated": gated, "total": total}
+
+
+def agent_first_reply(runs):
+    """Время первого ответа агента: медиана минут от сообщения клиента до ответа агента.
+
+    Время ответа есть только у ответа, который ушёл клиенту."""
+    minutes = [(row["replied_at"] - row["asked_at"]).total_seconds() / 60
+               for row in runs if row["replied_at"]]  # fmt: skip
+    return _round(Decimal(median(minutes))) if minutes else None
+
+
+def fast_share(messages, new_dialogs: set):
+    """Новые обращения с ответом за 5 минут ÷ все новые обращения. Ответ — человек или агент."""
+    asked, answered = {}, {}
+    for row in messages:
+        dialog = row["dialog_id"]
+        if dialog not in new_dialogs:
+            continue
+        if row["origin"] == "client":
+            asked.setdefault(dialog, row["sent_at"])
+        elif row["direction"] == "out" and dialog in asked:
+            answered.setdefault(dialog, row["sent_at"])
+    quick = sum(1 for dialog, moment in answered.items()
+                if (moment - asked[dialog]).total_seconds() <= FAST_MINUTES * 60)  # fmt: skip
+    return percent(quick, len(asked))
+
+
+def handoff_share(runs):
+    """Передачи человеку: диалоги, которые агент передал ÷ все диалоги агента."""
+    dialogs = {row["dialog_id"] for row in runs}
+    handed = {row["dialog_id"] for row in runs if row["status"] in HANDED}
+    return percent(len(handed), len(dialogs))
+
+
+def drafts_clean(drafts):
+    """Черновики без правок: черновики, принятые без правок ÷ черновики, закрытые ответом."""
+    used = [row for row in drafts if row["used"]]
+    return percent(sum(1 for row in used if not row["edited"]), len(used))
+
+
+def _ordered(day, days) -> bool:
+    return any(0 <= (later - day).days <= ORDER_DAYS for later in days)
+
+
+def ordered_share(deals, clients: set | None, order_days: dict):
+    """Доля сделок с заказом клиента за 30 дней после сделки. clients — только эти клиенты."""
+    found = [row for row in deals if clients is None or row["client_id"] in clients]
+    won = sum(1 for row in found
+              if _ordered(row["created_on"], order_days.get(row["client_id"], ())))  # fmt: skip
+    return percent(won, len(found))
+
+
+def complaints(runs) -> int:
+    """Жалобы в диалогах агента: скилл «Жалоба» или передача из-за жалобы."""
+    return sum(1 for row in runs if row["skill"] == "complaint" or row["reason"] == "complaint")
+
+
+def critical(runs) -> int:
+    """Критичные ошибки агента: оценка разбора «критичная ошибка»."""
+    return sum(1 for row in runs if row["review"] == "critical")
+
+
+def tokens_per_dialog(runs, drafts):
+    """Расход ИИ на 1 диалог: токены ответов и черновиков ÷ диалоги агента. Деньги — по
+    цене модели в счёте компании: система цену не хранит."""
+    dialogs = {row["dialog_id"] for row in runs}
+    if not dialogs:
+        return None
+    tokens = sum(row["tokens"] for row in runs) + sum(row["tokens"] for row in drafts)
+    return round(tokens / len(dialogs))
+
+
+def agent_rows(runs, drafts, key: str) -> list[dict]:
+    """Показатели агента по скиллам (key="skill") или номерам (key="channel_id")."""
+    parts = defaultdict(lambda: {"runs": [], "drafts": []})
+    for row in runs:
+        parts[row[key]]["runs"].append(row)
+    for row in drafts:
+        if row[key] in parts:
+            parts[row[key]]["drafts"].append(row)
+    found = []
+    for value, part in parts.items():
+        found.append({
+            key: value,
+            "agent_dialogs": len({row["dialog_id"] for row in part["runs"]}),
+            "agent_sent": sum(1 for row in part["runs"] if row["status"] == "sent"),
+            "agent_first_reply": agent_first_reply(part["runs"]),
+            "handoff_share": handoff_share(part["runs"]),
+            "drafts_clean": drafts_clean(part["drafts"]),
+            "complaints": complaints(part["runs"]),
+            "critical": critical(part["runs"]),
+            "tokens_per_dialog": tokens_per_dialog(part["runs"], part["drafts"]),
+        })  # fmt: skip
+    return sorted(found, key=lambda row: (-row["agent_dialogs"], str(row[key])))
 
 
 def first_replies(messages) -> list[dict]:

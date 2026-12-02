@@ -410,6 +410,44 @@ def launch_stats(launch: Launch) -> dict:
     }
 
 
+def report_runs(start, end) -> list[dict]:
+    """Ответы агента за период для панели «Агенты» (S54), без запусков «обучение».
+
+    Время ответа: от сообщения клиента до сообщения агента, которое ушло клиенту."""
+    rows = (
+        Run.objects.filter(created_at__date__gte=start, created_at__date__lte=end)
+        .exclude(function=Launch.Function.LEARN)
+        .select_related("dialog__channel", "message", "sent").order_by("created_at", "id")
+    )  # fmt: skip
+    return [
+        {
+            "skill": run.skill,
+            "status": run.status,
+            "reason": run.reason,
+            "review": run.review,
+            "dialog_id": run.dialog_id,
+            "client_id": run.dialog.client_id,
+            "channel_id": run.dialog.channel_id,
+            "channel": run.dialog.channel.title,
+            "asked_at": run.message.sent_at,
+            "replied_at": run.sent.sent_at if run.sent else None,
+            "tokens": run.tokens_in + run.tokens_out,
+        }
+        for run in rows
+    ]
+
+
+def report_drafts(start, end) -> list[dict]:
+    """Черновики агента за период: закрыт ли черновик ответом и правил ли его менеджер."""
+    rows = Draft.objects.filter(created_at__date__gte=start, created_at__date__lte=end)
+    skills = dict(Run.objects.exclude(draft=None).filter(draft__in=rows)
+                  .values_list("draft_id", "skill"))  # fmt: skip
+    return [{"skill": skills.get(draft.pk, ""), "channel_id": draft.dialog.channel_id,
+             "used": draft.status == Draft.Status.USED, "edited": draft.edited,
+             "tokens": draft.tokens_in + draft.tokens_out}
+            for draft in rows.select_related("dialog")]  # fmt: skip
+
+
 def ready_drafts(user) -> int:
     """Черновики агента, которые ждут сотрудника: в диалогах номеров, которые он видит."""
     return Draft.objects.filter(

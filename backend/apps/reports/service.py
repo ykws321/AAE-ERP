@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.accounts import service as accounts
 from apps.accounts.models import Role
 from apps.accounts.permissions import has_action
+from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
@@ -42,6 +43,8 @@ PANELS = {
     "work": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # S54: «Агенты» — 8 показателей; РОП разбирает ответы агента, директор их видит.
+    "agents": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 # Фильтр «режим документов» есть у панелей с заказами.
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
@@ -710,6 +713,72 @@ def _work(start, end) -> dict:
     }
 
 
+def _agents(start, end) -> dict:
+    """Агенты: 8 показателей вкладки «Агенты и скиллы», по скиллам и по номерам."""
+    runs = agent.report_runs(start, end)
+    drafts = agent.report_drafts(start, end)
+    messages = channels.report_messages(start, end)
+    days = orders.order_days(start, end + timedelta(days=m.ORDER_DAYS))
+    touched = {row["client_id"] for row in runs if row["client_id"]}
+    spoke = {row["client_id"] for row in runs if row["client_id"] and row["status"] == "sent"}
+    leads = m.leads(deals.report_leads(start, end), start, end)
+    returns = m.leads(deals.report_leads(start, end, funnel="return"), start, end)
+    control = [row for row in returns if row["client_id"] not in spoke]
+    names = {row["channel_id"]: row["channel"] for row in runs}
+    by_channel = m.agent_rows(runs, drafts, "channel_id")
+    for row in by_channel:
+        row["channel"] = names[row.pop("channel_id")]
+    return {
+        "tiles": [
+            _tile("agent_dialogs", len({row["dialog_id"] for row in runs})),
+            _tile("agent_sent", sum(1 for row in runs if row["status"] == "sent")),
+            _tile("agent_first_reply", m.agent_first_reply(runs)),
+            _tile("fast_share", m.fast_share(messages, channels.new_dialogs(start, end))),
+            _tile("drafts_clean", m.drafts_clean(drafts)),
+            _tile("handoff_share", m.handoff_share(runs)),
+            _tile("lead_to_order", m.ordered_share(leads, touched, days)),
+            _tile("return_agent", m.ordered_share(returns, spoke, days)),
+            _tile("return_control", m.ordered_share(control, None, days)),
+            _tile("complaints", m.complaints(runs)),
+            _tile("critical", m.critical(runs)),
+            _tile("tokens_per_dialog", m.tokens_per_dialog(runs, drafts)),
+        ],
+        "tables": [
+            {
+                "key": "skills",
+                "columns": _columns(
+                    "skill",
+                    "agent_dialogs",
+                    "agent_sent",
+                    "agent_first_reply",
+                    "handoff_share",
+                    "drafts_clean",
+                    "complaints",
+                    "critical",
+                    "tokens_per_dialog",
+                ),
+                "rows": m.agent_rows(runs, drafts, "skill"),
+            },
+            {
+                "key": "agent_channels",
+                "columns": _columns(
+                    "channel",
+                    "agent_dialogs",
+                    "agent_sent",
+                    "agent_first_reply",
+                    "handoff_share",
+                    "drafts_clean",
+                    "complaints",
+                    "critical",
+                    "tokens_per_dialog",
+                ),
+                "rows": by_channel,
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
 def _quality() -> dict:
     """Качество данных (администратор): карточки клиентов, справочник товаров, обмен с 1С."""
     cards = clients.card_quality()
@@ -811,6 +880,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _work(start, end)
     elif name == "plan":
         data = _plan(end)
+    elif name == "agents":
+        data = _agents(start, end)
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}
