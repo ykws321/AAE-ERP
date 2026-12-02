@@ -250,6 +250,9 @@ ACTIONS: dict[str, set[str]] = {
     "plans.edit": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "plans.approve": {Role.DIRECTOR, Role.PLATFORM_OWNER},
     "plans.rules": {Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Сетки бонусов (S59, D-105): черновик и проверку на истории ведёт РОП; ввод в работу —
+    # директор (право plans.rules): деньги подтверждает человек с правом на них.
+    "plans.bonus": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Утренняя сводка в Telegram и WhatsApp выключена (D-098, D-100). Получателей, их наборы
     # чисел и переключатели ведёт только владелец платформы.
     "console.summary": {Role.PLATFORM_OWNER},

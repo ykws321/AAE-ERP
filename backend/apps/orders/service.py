@@ -1431,11 +1431,26 @@ def order_days(start, end) -> dict[int, list]:
 
 
 def paid_between(start, end) -> list[dict]:
-    """Заказы, оплаченные за период (S53, бонус): менеджер и сумма заказа."""
+    """Заказы, оплаченные за период (S53, S59, бонус): заказ, менеджер, клиент, день оплаты по
+    местному времени и сумма заказа."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
         paid_at__date__gte=start, paid_at__date__lte=end
     )
-    return [{"owner_id": order.owner_id, "total": order.total} for order in rows.order_by("id")]
+    return [{"id": order.pk, "owner_id": order.owner_id, "client_id": order.client_id,
+             "paid_on": timezone.localtime(order.paid_at).date(), "total": order.total}
+            for order in rows.order_by("id")]  # fmt: skip
+
+
+def client_owners(client_ids) -> dict[int, int]:
+    """Менеджер клиента по последнему заказу (S59, бонус): владелец последнего заказа клиента."""
+    rows = (
+        Order.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
+        .order_by("client_id", "-created_at", "-id").values_list("client_id", "owner_id")
+    )  # fmt: skip
+    found: dict[int, int] = {}
+    for client, owner in rows:
+        found.setdefault(client, owner)
+    return found
 
 
 def created_between(start, end) -> list[dict]:

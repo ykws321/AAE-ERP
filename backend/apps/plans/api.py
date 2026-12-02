@@ -1,4 +1,4 @@
-"""План месяца и правила бонуса: окно плана в разделе «Отчёты» (S53)."""
+"""План месяца (S53) и сетки бонусов (S59): окна плана и бонусов в разделе «Отчёты»."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -7,6 +7,7 @@ from typing import Any
 from ninja import Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
+from apps.reports import service as reports
 from config.errors import ApiProblem
 
 from . import service
@@ -14,11 +15,63 @@ from . import service
 router = Router(tags=["plans"])
 
 
-class RuleIO(Schema):
-    sum_percent: Decimal = Decimal(0)
-    paid_percent: Decimal = Decimal(0)
-    new_client_amount: Decimal = Decimal(0)
-    threshold_percent: Decimal = Decimal(0)
+class GridOut(Schema):
+    id: int
+    name: str
+    status: str
+    since: date | None
+    until: date | None
+    rules: list[dict[str, Any]]
+    updated_by: str
+    updated_at: datetime | None
+    activated_by: str
+    activated_at: datetime | None
+
+
+class GridsOut(Schema):
+    grids: list[GridOut]
+    people: list[dict[str, Any]]
+    can_edit: bool
+    can_activate: bool
+
+
+class GridIn(Schema):
+    name: str
+    rules: list[Any]
+
+
+class ActivateIn(Schema):
+    since: date
+
+
+class SimulateIn(Schema):
+    rules: list[Any]
+    month_from: date
+    month_to: date
+
+
+class SimRow(Schema):
+    month: date
+    owner_id: int
+    owner: str
+    bonus: Decimal
+    current: Decimal
+    grid: str
+    parts: list[dict[str, Any]]
+
+
+class SimPerson(Schema):
+    owner_id: int
+    owner: str
+    bonus: Decimal
+    current: Decimal
+
+
+class SimulateOut(Schema):
+    months: list[date]
+    rows: list[SimRow]
+    people: list[SimPerson]
+    total: dict[str, Decimal]
 
 
 class LineIO(Schema):
@@ -53,17 +106,55 @@ def _month(text: str) -> date:
         raise ApiProblem(422, "bad_month") from None
 
 
-@router.get("/rules", response=RuleIO)
+@router.get("/grids", response=GridsOut)
 @require_section("reports")
-def rule(request):
-    return service.bonus_rule()
+def grids(request):
+    """Сетки бонусов. Менеджер без права plans.view видит только сетку в работе."""
+    return service.grids(request.user)
 
 
-@router.post("/rules", response=RuleIO)
+@router.post("/grids", response=GridOut)
+@require_section("reports")
+@require_action("plans.bonus")
+def create_grid(request, body: GridIn):
+    return service.save_grid(request.user, None, body.name, body.rules, request=request)
+
+
+@router.post("/grids/{grid_id}", response=GridOut)
+@require_section("reports")
+@require_action("plans.bonus")
+def save_grid(request, grid_id: int, body: GridIn):
+    return service.save_grid(request.user, grid_id, body.name, body.rules, request=request)
+
+
+@router.post("/grids/{grid_id}/copy", response=GridOut)
+@require_section("reports")
+@require_action("plans.bonus")
+def copy_grid(request, grid_id: int):
+    return service.copy_grid(request.user, grid_id, request=request)
+
+
+@router.post("/grids/{grid_id}/delete")
+@require_section("reports")
+@require_action("plans.bonus")
+def delete_grid(request, grid_id: int):
+    service.delete_grid(request.user, grid_id, request=request)
+    return {"ok": True}
+
+
+@router.post("/grids/{grid_id}/activate", response=GridOut)
 @require_section("reports")
 @require_action("plans.rules")
-def save_rule(request, body: RuleIO):
-    return service.save_rule(request.user, body.dict(), request=request)
+def activate(request, grid_id: int, body: ActivateIn):
+    return service.activate(request.user, grid_id, body.since, request=request)
+
+
+@router.post("/simulate", response=SimulateOut)
+@require_section("reports")
+@require_action("plans.bonus")
+def simulate(request, body: SimulateIn):
+    """Проверка правил на истории: правила не сохраняются и в работу не идут."""
+    return reports.simulate_bonus(service.clean_rules(body.rules), body.month_from, body.month_to)
 
 
 @router.get("/{month}", response=PlanOut)

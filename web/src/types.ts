@@ -921,7 +921,6 @@ export interface ReportSetup {
   undated_panels: string[];
   today: string;
   export: boolean;
-  plan_rules: boolean;
 }
 
 export interface ForecastAnalysis {
@@ -996,10 +995,68 @@ export interface PlanView {
   can_approve: boolean;
 }
 
-export type BonusRules = Record<
-  "sum_percent" | "paid_percent" | "new_client_amount" | "threshold_percent",
-  string
->;
+// Сетки бонусов (S59, D-105): правило — процент от базы, ступени за нового клиента или сумма.
+export interface BonusRule {
+  name: string;
+  kind: "percent" | "steps" | "fixed";
+  base: "shipped" | "paid" | "revenue_1c" | "margin_1c";
+  who: "all" | "people";
+  people: number[];
+  gate: string;
+  cap: string;
+  scope?: "own" | "company";
+  rate?: string;
+  rates?: Record<string, string>;
+  threshold?: string;
+  unit?: "month" | "order";
+  value?: "percent" | "amount";
+  steps?: string[];
+  event?: "new_client" | "order";
+  amount?: string;
+}
+
+export interface BonusGrid {
+  id: number;
+  name: string;
+  status: "draft" | "active" | "archive";
+  since: string | null;
+  until: string | null;
+  rules: BonusRule[];
+  updated_by: string;
+  updated_at: string | null;
+  activated_by: string;
+  activated_at: string | null;
+}
+
+export interface BonusGrids {
+  grids: BonusGrid[];
+  people: { id: number; name: string }[];
+  can_edit: boolean;
+  can_activate: boolean;
+}
+
+export interface BonusPart {
+  rule: number;
+  name: string;
+  kind: string;
+  amount: string;
+  note: string;
+}
+
+export interface BonusTest {
+  months: string[];
+  rows: {
+    month: string;
+    owner_id: number;
+    owner: string;
+    bonus: string;
+    current: string;
+    grid: string;
+    parts: BonusPart[];
+  }[];
+  people: { owner_id: number; owner: string; bonus: string; current: string }[];
+  total: { bonus: string; current: string };
+}
 
 export interface ReportBar {
   key: string;

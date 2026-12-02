@@ -60,22 +60,35 @@ class Line(models.Model):
         return f"{self.metric}: {self.target}"
 
 
-class BonusRule(models.Model):
-    """Правила бонуса компании: 1 строка. Маржа войдёт, когда 1С даст себестоимость."""
+class Grid(models.Model):
+    """Сетка бонусов (S59, D-105): набор правил. РОП ведёт черновик и проверяет его на истории.
+    Директор вводит сетку в работу с месяца; прошлая сетка уходит в архив с последним месяцем.
 
-    sum_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
-    paid_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
-    new_client_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    # Бонус есть, только если план суммы выполнен на столько процентов. 0 — без порога.
-    threshold_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    Правила лежат списком в rules: форму каждого правила проверяет service.clean_rules."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "черновик"
+        ACTIVE = "active", "в работе"
+        ARCHIVE = "archive", "архив"
+
+    name = models.CharField("название", max_length=120)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    rules = models.JSONField(default=list)
+    since = models.DateField("первый месяц", null=True, blank=True)
+    until = models.DateField("последний месяц", null=True, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     updated_at = models.DateTimeField(auto_now=True)
+    activated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    activated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        verbose_name = "правила бонуса"
-        verbose_name_plural = "правила бонуса"
+        verbose_name = "сетка бонусов"
+        verbose_name_plural = "сетки бонусов"
+        ordering = ["-id"]
 
     def __str__(self):
-        return "правила бонуса"
+        return self.name

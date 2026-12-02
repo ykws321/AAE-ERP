@@ -23,6 +23,7 @@ from apps.plans import service as plans
 from apps.printing import service as printing
 from config.errors import ApiProblem
 
+from . import bonus as bonus_rules
 from . import export as report_file
 from . import forecast as fc
 from . import metrics as m
@@ -78,8 +79,7 @@ def setup(user) -> dict:
     today = timezone.localdate()
     return {"panels": panels_of(user), "docs_panels": list(DOCS_PANELS),
             "undated_panels": list(UNDATED_PANELS), "today": today,
-            "export": has_action(user, "reports.export"),
-            "plan_rules": has_action(user, "plans.rules")}  # fmt: skip
+            "export": has_action(user, "reports.export")}  # fmt: skip
 
 
 def headline(user) -> list[dict]:
@@ -432,13 +432,13 @@ def _mine(user, start, end) -> dict:
             _tile("calls_not_returned", rang["people"][user.pk]["calls_not_returned"]),
             _tile("plan_sum", mine["plan_sum"]),
             _tile("completion", mine["completion"]),
-            _tile("bonus", mine["bonus"]["total"]),
+            _tile("bonus", mine["bonus"]["total"] if mine["bonus"] else None),
         ],
         "tables": [
             {
                 "key": "bonus",
-                "columns": _columns("part", "base", "rate", "new_count", "amount"),
-                "rows": _bonus_rows(mine, facts["rule"]),
+                "columns": _columns("part", "base", "rate", "new_count", "amount", "bonus_note"),
+                "rows": _bonus_rows(mine["bonus"]),
             }
         ],
         "bars": [],
@@ -599,28 +599,195 @@ def _products(start, end, docs) -> dict:
 TOP_NOT_RETURNED = 30
 
 
+# --- Бонус по сетке (S59, D-105) --------------------------------------------------------------
+
+HISTORY_START = date(2000, 1, 1)
+MAX_SIMULATE_MONTHS = 24
+
+
+def _sequence(docs) -> tuple[dict, dict]:
+    """Покупки клиента по порядку (клиент, документ, день): день первой покупки клиента и номер
+    каждой покупки — 1, 2, 3…"""
+    first, seq, count = {}, {}, defaultdict(int)
+    for client, doc, day in docs:
+        first.setdefault(client, day)
+        count[client] += 1
+        seq[doc] = count[client]
+    return first, seq
+
+
+def _crm_source(start, end) -> dict:
+    history = orders.shipped_between(HISTORY_START, end)
+    first, seq = _sequence((("c", row["client_id"]), ("o", row["id"]), row["shipped_on"])
+                           for row in history)  # fmt: skip
+    shipped = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
+                "doc": ("o", row["id"]), "day": row["shipped_on"], "amount": row["total"]}
+               for row in history if row["shipped_on"] >= start]  # fmt: skip
+    paid = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
+             "doc": ("o", row["id"]), "day": row["paid_on"], "amount": row["total"]}
+            for row in orders.paid_between(start, end)]  # fmt: skip
+    return {"rows": {"shipped": shipped, "paid": paid}, "first": first, "seq": seq}
+
+
+def _client_key(client_id, party_id):
+    return ("c", client_id) if client_id else ("p", party_id)
+
+
+def _onec_source(start, end) -> dict:
+    """Продажи 1С по документам: выручка без НДС и маржа документа. Менеджер — владелец
+    последнего заказа клиента в CRM, иначе последней сделки. Без карточки — без менеджера."""
+    first, seq = _sequence((_client_key(client, party), ("s", sale), day)
+                           for sale, client, party, day in ledger.sale_docs(end))  # fmt: skip
+    docs: dict = {}
+    for line in ledger.sales_lines(start, end):
+        doc = docs.setdefault(line["sale_id"], {
+            "client_id": line["client_id"], "client": _client_key(line["client_id"],
+                                                                  line["party_id"]),
+            "doc": ("s", line["sale_id"]), "day": line["day"], "revenue": Decimal(0),
+            "margin": Decimal(0)})  # fmt: skip
+        doc["revenue"] += line["revenue"]
+        doc["margin"] += line["revenue"] - line["cost"]
+    ids = {doc["client_id"] for doc in docs.values() if doc["client_id"]}
+    owners = {**deals.client_owners(ids), **orders.client_owners(ids)}
+    rows = {"revenue_1c": [], "margin_1c": []}
+    for doc in docs.values():
+        common = {"owner_id": owners.get(doc["client_id"]), "client": doc["client"],
+                  "doc": doc["doc"], "day": doc["day"]}  # fmt: skip
+        rows["revenue_1c"].append({**common, "amount": doc["revenue"]})
+        rows["margin_1c"].append({**common, "amount": doc["margin"]})
+    return {"rows": rows, "first": first, "seq": seq}
+
+
+def _bonus_source(start, end, bases: set[str]) -> dict:
+    """Строки баз бонуса за период и покупки клиентов: только источники, что нужны правилам."""
+    empty = {"rows": {}, "first": {}, "seq": {}}
+    crm = _crm_source(start, end) if bases & {"shipped", "paid"} else empty
+    onec = _onec_source(start, end) if bases & {"revenue_1c", "margin_1c"} else empty
+    rows = {base: [] for base in bonus_rules.SOURCE}
+    rows.update(crm["rows"])
+    rows.update(onec["rows"])
+    if "shipped" not in crm["rows"]:  # порог плана всегда смотрит отгрузки CRM
+        rows["shipped"] = _crm_source(start, end)["rows"]["shipped"]
+    return {"rows": rows, "first": {"crm": crm["first"], "1c": onec["first"]},
+            "seq": {"crm": crm["seq"], "1c": onec["seq"]}}  # fmt: skip
+
+
+def _month_data(source: dict, month, until, people) -> dict:
+    """Данные 1 месяца для расчёта бонуса: строки с 1-го числа по until, цели плана."""
+    rows = {base: [row for row in found if month <= row["day"] <= until]
+            for base, found in source["rows"].items()}  # fmt: skip
+    own = defaultdict(Decimal)
+    for row in rows["shipped"]:
+        own[row["owner_id"]] += row["amount"] or Decimal(0)
+    goals = plans.targets(month)["people"]
+    targets = {owner: goal["shipped_sum"] for owner, goal in goals.items()
+               if goal.get("shipped_sum")}  # fmt: skip
+    return {"rows": rows, "first": source["first"], "seq": source["seq"], "targets": targets,
+            "own_shipped": dict(own), "people": people}  # fmt: skip
+
+
+def _bonus_of(month, until) -> dict | None:
+    """Бонус месяца по сетке, что действует в этом месяце. Нет сетки — None."""
+    grid = plans.grid_for(month)
+    if grid is None:
+        return None
+    bases = {rule["base"] for rule in grid["rules"]}
+    data = _month_data(_bonus_source(month, until, bases), month, until,
+                       {row["id"] for row in accounts.staff()})  # fmt: skip
+    return {"grid": grid["name"], "people": bonus_rules.month_bonus(grid["rules"], data)}
+
+
+def _month_end(month):
+    return (month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+
+
+def _months(first, last) -> list:
+    found, month = [], first
+    while month <= last:
+        found.append(month)
+        month = (month + timedelta(days=32)).replace(day=1)
+    return found
+
+
+def simulate_bonus(rules: list[dict], first, last) -> dict:
+    """Проверка сетки на истории (S59): бонус по каждому месяцу и человеку по новой сетке и по
+    сетке, что действовала в том месяце. Текущий месяц — по сегодня."""
+    today = timezone.localdate()
+    if first.day != 1 or last.day != 1 or first > last or last > today.replace(day=1):
+        raise ApiProblem(422, "bad_period")
+    months = _months(first, last)
+    if len(months) > MAX_SIMULATE_MONTHS:
+        raise ApiProblem(422, "bad_period")
+    current = {month: plans.grid_for(month) for month in months}
+    bases = {rule["base"] for rule in rules}
+    for grid in filter(None, current.values()):
+        bases |= {rule["base"] for rule in grid["rules"]}
+    end = min(today, _month_end(last))
+    source = _bonus_source(first, end, bases)
+    staff = accounts.staff()
+    people = {row["id"] for row in staff}
+    names = {row["id"]: row["name"] for row in staff}
+    found, totals = [], defaultdict(lambda: {"bonus": Decimal("0.00"), "current": Decimal("0.00")})
+    for month in months:
+        data = _month_data(source, month, min(today, _month_end(month)), people)
+        fresh = bonus_rules.month_bonus(rules, data)
+        grid = current[month]
+        before = bonus_rules.month_bonus(grid["rules"], data) if grid else {}
+        for person in set(fresh) | set(before):
+            new = fresh.get(person, {"total": Decimal("0.00"), "parts": []})
+            old = before.get(person, {"total": Decimal("0.00")})
+            if not new["total"] and not old["total"]:
+                continue
+            found.append({"month": month, "owner_id": person, "owner": names.get(person, ""),
+                          "bonus": new["total"], "current": old["total"],
+                          "grid": grid["name"] if grid else "", "parts": new["parts"]})  # fmt: skip
+            totals[person]["bonus"] += new["total"]
+            totals[person]["current"] += old["total"]
+    missing = {row["owner_id"] for row in found if not row["owner"]}
+    if missing:
+        extra = {row["id"]: row["name"] for row in accounts.sellers(missing)}
+        for row in found:
+            row["owner"] = row["owner"] or extra.get(row["owner_id"], "")
+    owners = {row["owner_id"]: row["owner"] for row in found}
+    summary = [{"owner_id": person, "owner": owners[person], **value}
+               for person, value in totals.items()]  # fmt: skip
+    summary.sort(key=lambda row: (-row["bonus"], row["owner"]))
+    return {
+        "months": months,
+        "rows": found,
+        "people": summary,
+        "total": {
+            "bonus": sum((row["bonus"] for row in summary), Decimal("0.00")),
+            "current": sum((row["current"] for row in summary), Decimal("0.00")),
+        },
+    }
+
+
 def _month_facts(end) -> dict:
     """Факт месяца конца периода по день конца периода, но не позже сегодня: отгрузки,
-    новые клиенты, оплаты, строки по группам. Цели плана и правила бонуса."""
+    новые клиенты, строки по группам, цели плана и бонус по сетке месяца."""
     month = end.replace(day=1)
     until = min(end, timezone.localdate())
     shipped = orders.shipped_between(month, until) if until >= month else []
     lines = orders.shipped_lines(month, until) if until >= month else []
-    paid = orders.paid_between(month, until) if until >= month else []
     outlook = orders.shipped_between(fc.outlook_start(until), until)
-    return {"month": month, "until": until, "shipped": shipped, "lines": lines, "paid": paid,
+    return {"month": month, "until": until, "shipped": shipped, "lines": lines,
             "outlook": outlook,
             "new": m.new_by_owner(shipped, orders.first_shipments()),
-            "targets": plans.targets(month), "rule": plans.bonus_rule()}  # fmt: skip
+            "targets": plans.targets(month),
+            "bonus": _bonus_of(month, until) if until >= month else None}  # fmt: skip
 
 
 def _person_plan(facts, owner) -> dict:
-    """План, факт и бонус 1 человека за месяц."""
+    """План, факт и бонус 1 человека за месяц. Нет сетки бонусов в этом месяце — бонуса нет."""
     goal = facts["targets"]["people"].get(owner, {})
     own = [row for row in facts["shipped"] if row["owner_id"] == owner]
     fact = m.shipped_sum(own)
-    paid = m.shipped_sum([row for row in facts["paid"] if row["owner_id"] == owner])
     new = len(facts["new"].get(owner, ()))
+    found = facts["bonus"]
+    bonus = None
+    if found is not None:
+        bonus = found["people"].get(owner, {"parts": [], "total": Decimal("0.00")})
     done = m.completion(fact, goal.get("shipped_sum"))
     return {
         "plan_sum": goal.get("shipped_sum"),
@@ -631,8 +798,7 @@ def _person_plan(facts, owner) -> dict:
         ),  # fmt: skip
         "plan_new": goal.get("new_clients"),
         "new_clients": new,
-        "paid": paid,
-        "bonus": m.bonus(facts["rule"], fact, paid, new, goal.get("shipped_sum")),
+        "bonus": bonus,
     }
 
 
@@ -653,7 +819,7 @@ def _plan(end) -> dict:
         part = _person_plan(facts, owner)
         rows.append({"owner": names.get(owner, ""), **{key: part[key] for key in (
             "plan_sum", "shipped_sum", "completion", "forecast", "plan_new", "new_clients")},
-            "bonus": part["bonus"]["total"]})  # fmt: skip
+            "bonus": part["bonus"]["total"] if part["bonus"] else None})  # fmt: skip
     rows.sort(key=lambda row: (-(row["plan_sum"] or 0), -row["shipped_sum"], row["owner"]))
     fact = m.shipped_sum(facts["shipped"])
     target = _plan_target(goals)
@@ -701,19 +867,16 @@ def _plan(end) -> dict:
     }
 
 
-def _bonus_rows(part, rule) -> list[dict]:
-    """Расчёт бонуса для менеджера: строка на каждую часть правила и итог."""
-    found = part["bonus"]
-    return [
-        {"part": "bonus_sum", "base": part["shipped_sum"], "rate": rule["sum_percent"],
-         "new_count": None, "amount": found["bonus_sum"]},
-        {"part": "bonus_paid", "base": part["paid"], "rate": rule["paid_percent"],
-         "new_count": None, "amount": found["bonus_paid"]},
-        {"part": "bonus_new", "base": rule["new_client_amount"], "rate": None,
-         "new_count": part["new_clients"], "amount": found["bonus_new"]},
-        {"part": "bonus_gated" if found["gated"] else "bonus_total", "base": None,
-         "rate": rule["threshold_percent"] or None, "new_count": None, "amount": found["total"]},
-    ]  # fmt: skip
+def _bonus_rows(found) -> list[dict]:
+    """Расчёт бонуса для человека: строка на каждое правило сетки и итог. Правило без имени
+    подписано видом правила. Нет сетки — нет строк."""
+    if found is None:
+        return []
+    rows = [{"part": part["name"] or f"rule_{part['kind']}", "base": part["base_value"],
+             "rate": part["rate"], "new_count": part["count"], "amount": part["amount"],
+             "bonus_note": part["note"]} for part in found["parts"]]  # fmt: skip
+    return [*rows, {"part": "bonus_total", "base": None, "rate": None, "new_count": None,
+                    "amount": found["total"], "bonus_note": ""}]  # fmt: skip
 
 
 def _work_parts(start, end):

@@ -207,6 +207,7 @@ def sales_lines(start, end) -> list[dict]:
         if party and party.client:
             name = party.client.name
         found.append({
+            "sale_id": row.sale_id,
             "day": row.sale.day,
             "kind": row.sale.kind,
             "client_id": party.client_id if party else None,
@@ -245,6 +246,13 @@ def bought_between(start, end) -> Decimal:
         total=Sum("amount")
     )["total"]
     return total or ZERO
+
+
+def sale_docs(end) -> list[tuple]:
+    """Реализации 1С по день end (S59, бонус): номер, клиент CRM, контрагент, день. По дню и
+    номеру: первая покупка клиента и номер каждой покупки. Возврат — не покупка."""
+    rows = Sale.objects.filter(kind=Sale.Kind.SALE, day__lte=end).order_by("day", "id")
+    return list(rows.values_list("pk", "counterparty__client_id", "counterparty_id", "day"))
 
 
 def has_sales() -> bool:

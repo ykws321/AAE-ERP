@@ -90,6 +90,8 @@ CATALOG = {
     "rate": "percent",
     "new_count": "count",
     "amount": "money",
+    # Сетка бонусов (S59): почему правило дало 0 или меньше — порог плана, порог базы, предел.
+    "bonus_note": "text",
     # Агенты (S54): 8 показателей вкладки «Агенты и скиллы» по скиллам и номерам.
     "skill": "text",
     "agent_dialogs": "count",
@@ -582,23 +584,6 @@ def elapsed(month: date, today: date):
         return percent(0, days)
     passed = min((today - month).days + 1, days)
     return percent(passed, days)
-
-
-def bonus(rule: dict, shipped: Decimal, paid: Decimal, new: int, target) -> dict:
-    """Бонус по правилам компании: доля суммы отгрузок, доля оплаченных заказов, сумма за
-    каждого нового клиента. Порог: план суммы выполнен меньше порога — бонуса нет.
-
-    Порог сравнивается с точным выполнением, а не с округлённым числом экрана."""
-    done = Decimal(shipped) * 100 / Decimal(target) if target else None
-    parts = {
-        "bonus_sum": _round(shipped * rule["sum_percent"] / 100, "0.01"),
-        "bonus_paid": _round(paid * rule["paid_percent"] / 100, "0.01"),
-        "bonus_new": _round(new * rule["new_client_amount"], "0.01"),
-    }
-    threshold = rule["threshold_percent"]
-    gated = bool(threshold) and (done is None or done < threshold)
-    total = Decimal("0.00") if gated else sum(parts.values(), Decimal("0.00"))
-    return {**parts, "gated": gated, "total": total}
 
 
 def agent_first_reply(runs):

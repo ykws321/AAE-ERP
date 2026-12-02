@@ -1,8 +1,10 @@
-"""Планы месяца и правила бонуса (S53). Числа выполнения считает модуль reports по каталогу."""
+"""Планы месяца (S53) и сетки бонусов (S59). Числа выполнения и бонус считает модуль reports."""
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts import service as accounts
@@ -11,12 +13,11 @@ from apps.audit.service import record
 from apps.catalog import service as catalog
 from config.errors import ApiProblem
 
-from .models import BonusRule, Line, Plan
+from .models import Grid, Line, Plan
 
 MAX_TARGET = Decimal("999999999999.99")
 MAX_AMOUNT = Decimal("999999999.99")
 MAX_LINES = 500
-RULE_PERCENTS = ("sum_percent", "paid_percent", "threshold_percent")
 
 
 def month_of(value) -> object:
@@ -146,30 +147,236 @@ def approve(user, month, *, request=None) -> dict:
     return plan_view(user, month)
 
 
-def _rule() -> BonusRule:
-    return BonusRule.objects.order_by("id").first() or BonusRule()
+# --- Сетки бонусов (S59, D-105) ---------------------------------------------------------------
+
+KINDS = ("percent", "steps", "fixed")
+BASES = ("shipped", "paid", "revenue_1c", "margin_1c")
+SCOPES = ("own", "company")
+WHO = ("all", "people")
+UNITS = ("month", "order")
+VALUES = ("percent", "amount")
+EVENTS = ("new_client", "order")
+MAX_RULES = 20
+MAX_STEPS = 12
+MAX_GATE = Decimal(1000)
+MAX_NAME = 120
+MAX_RULE_NAME = 80
 
 
-def bonus_rule() -> dict:
-    """Правила бонуса для расчёта и окна правил."""
-    rule = _rule()
-    names = (*RULE_PERCENTS, "new_client_amount")
-    return {name: Decimal(getattr(rule, name)).quantize(Decimal("0.01")) for name in names}
+def _bad_rule():
+    return ApiProblem(422, "bad_bonus")
 
 
-def save_rule(user, data: dict, *, request=None) -> dict:
-    """Директор задаёт правила бонуса. Журнал хранит новые значения.
+def _pick(item: dict, key: str, allowed) -> str:
+    value = item.get(key)
+    if value not in allowed:
+        raise _bad_rule()
+    return value
 
-    Право plans.rules проверяет маршрут API."""
-    values = {name: _number(data.get(name, 0), Decimal(100), "bad_bonus") for name in RULE_PERCENTS}
-    values["new_client_amount"] = _number(data.get("new_client_amount", 0), MAX_AMOUNT,
-                                          "bad_bonus")  # fmt: skip
+
+def _people(item: dict, who: str, staff: set[int]) -> list[int]:
+    people = item.get("people") or []
+    if not isinstance(people, list) or any(not isinstance(one, int) for one in people):
+        raise _bad_rule()
+    if who != "people":
+        return []
+    if not people or any(one not in staff for one in people):
+        raise _bad_rule()
+    return sorted(set(people))
+
+
+def _rates(item: dict, staff: set[int]) -> dict[str, Decimal]:
+    """Личные ставки: сотрудник → процент. Ставка человека заменяет общую ставку правила."""
+    rates = item.get("rates") or {}
+    if not isinstance(rates, dict):
+        raise _bad_rule()
+    found = {}
+    for key, value in rates.items():
+        if not str(key).isdigit() or int(key) not in staff:
+            raise _bad_rule()
+        found[str(int(key))] = _number(value, Decimal(100), "bad_bonus")
+    return found
+
+
+def clean_rules(items) -> list[dict]:
+    """Проверка правил сетки. Вид: процент от базы, ступени за нового клиента, сумма за событие.
+    База: отгрузки CRM, оплаты CRM, выручка 1С без НДС, маржа 1С. Ошибка — bad_bonus."""
+    if not isinstance(items, list) or len(items) > MAX_RULES:
+        raise _bad_rule()
+    staff = {row["id"] for row in accounts.staff()}
+    found = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise _bad_rule()
+        kind, who = _pick(item, "kind", KINDS), _pick(item, "who", WHO)
+        rule = {"name": str(item.get("name") or "").strip()[:MAX_RULE_NAME], "kind": kind,
+                "base": _pick(item, "base", BASES), "who": who,
+                "people": _people(item, who, staff),
+                "gate": _number(item.get("gate", 0), MAX_GATE, "bad_bonus"),
+                "cap": _number(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
+        if kind == "percent":
+            rule["scope"] = _pick(item, "scope", SCOPES)
+            rule["rate"] = _number(item.get("rate", 0), Decimal(100), "bad_bonus")
+            rule["rates"] = _rates(item, staff)
+            rule["threshold"] = _number(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
+        elif kind == "steps":
+            rule["unit"] = _pick(item, "unit", UNITS)
+            rule["value"] = _pick(item, "value", VALUES)
+            steps = item.get("steps")
+            if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
+                raise _bad_rule()
+            high = Decimal(100) if rule["value"] == "percent" else MAX_AMOUNT
+            rule["steps"] = [_number(step, high, "bad_bonus") for step in steps]
+        else:
+            rule["event"] = _pick(item, "event", EVENTS)
+            rule["amount"] = _number(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
+        found.append(rule)
+    return found
+
+
+def _stored(value):
+    """Правило в базе: числа строкой, чтобы JSON хранил их точно."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _stored(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_stored(item) for item in value]
+    return value
+
+
+NUMBER_FIELDS = ("gate", "cap", "rate", "threshold", "amount")
+
+
+def parse_rules(stored: list[dict]) -> list[dict]:
+    """Правила из базы для расчёта: строки чисел → Decimal. Люди не проверяются: в архивной
+    сетке может стоять человек, который уже ушёл."""
+    found = []
+    for rule in stored:
+        item = dict(rule)
+        for key in NUMBER_FIELDS:
+            if key in item:
+                item[key] = Decimal(str(item[key]))
+        if "steps" in item:
+            item["steps"] = [Decimal(str(step)) for step in item["steps"]]
+        if "rates" in item:
+            item["rates"] = {key: Decimal(str(value)) for key, value in item["rates"].items()}
+        found.append(item)
+    return found
+
+
+def _grid_out(grid: Grid) -> dict:
+    return {
+        "id": grid.pk,
+        "name": grid.name,
+        "status": grid.status,
+        "since": grid.since,
+        "until": grid.until,
+        "rules": grid.rules,
+        "updated_by": _person(grid.updated_by),
+        "updated_at": grid.updated_at,
+        "activated_by": _person(grid.activated_by),
+        "activated_at": grid.activated_at,
+    }
+
+
+def grids(user) -> dict:
+    """Сетки бонусов для окна «Сетки бонусов»: черновики, сетка в работе, архив; права человека.
+    Без права plans.view (менеджер) — только сетка в работе: черновики РОП ему не видны."""
+    rows = Grid.objects.select_related("updated_by", "activated_by")
+    editor = has_action(user, "plans.bonus")
+    if not has_action(user, "plans.view"):
+        rows = rows.filter(status=Grid.Status.ACTIVE)
+    return {
+        "grids": [_grid_out(grid) for grid in rows],
+        "people": accounts.staff() if editor else [],
+        "can_edit": editor,
+        "can_activate": has_action(user, "plans.rules"),
+    }
+
+
+def _grid(grid_id: int, *, lock=False) -> Grid:
+    rows = Grid.objects.select_for_update() if lock else Grid.objects
+    grid = rows.filter(pk=grid_id).first()
+    if grid is None:
+        raise ApiProblem(404, "not_found")
+    return grid
+
+
+def _grid_name(value) -> str:
+    name = str(value or "").strip()
+    if not name or len(name) > MAX_NAME:
+        raise ApiProblem(422, "bad_grid_name")
+    return name
+
+
+def save_grid(user, grid_id: int | None, name, items, *, request=None) -> dict:
+    """РОП создаёт или правит черновик сетки. Сетку в работе и архив менять нельзя: только
+    копия. Право plans.bonus проверяет маршрут API."""
+    name, rules = _grid_name(name), _stored(clean_rules(items))
     with transaction.atomic():
-        rule = BonusRule.objects.select_for_update().order_by("id").first() or BonusRule()
-        for name, value in values.items():
-            setattr(rule, name, value)
-        rule.updated_by = user
-        rule.save()
-    record("plans.rule_saved", actor=user, request=request,
-           data={name: str(value) for name, value in values.items()})  # fmt: skip
-    return bonus_rule()
+        if grid_id is None:
+            grid = Grid.objects.create(name=name, rules=rules, updated_by=user)
+        else:
+            grid = _grid(grid_id, lock=True)
+            if grid.status != Grid.Status.DRAFT:
+                raise ApiProblem(409, "grid_not_draft")
+            grid.name, grid.rules, grid.updated_by = name, rules, user
+            grid.save()
+    record("plans.grid_saved", actor=user, request=request, obj=grid,
+           data={"name": name, "rules": len(rules)})  # fmt: skip
+    return _grid_out(grid)
+
+
+def copy_grid(user, grid_id: int, *, request=None) -> dict:
+    """Копия любой сетки — новый черновик с теми же правилами."""
+    source = _grid(grid_id)
+    grid = Grid.objects.create(name=source.name, rules=source.rules, updated_by=user)
+    record("plans.grid_copied", actor=user, request=request, obj=grid, data={"from": source.pk})
+    return _grid_out(grid)
+
+
+def delete_grid(user, grid_id: int, *, request=None) -> None:
+    """Удалить можно только черновик: сетка в работе и архив — история выплат."""
+    with transaction.atomic():
+        grid = _grid(grid_id, lock=True)
+        if grid.status != Grid.Status.DRAFT:
+            raise ApiProblem(409, "grid_not_draft")
+        name = grid.name
+        grid.delete()
+    record("plans.grid_deleted", actor=user, request=request, data={"id": grid_id, "name": name})
+
+
+def _month_before(month):
+    return (month - timedelta(days=1)).replace(day=1)
+
+
+def activate(user, grid_id: int, since, *, request=None) -> dict:
+    """Директор вводит черновик в работу с 1-го числа текущего или будущего месяца. Сетка в
+    работе уходит в архив: её последний месяц — месяц перед since. Право plans.rules."""
+    if since.day != 1 or since < timezone.localdate().replace(day=1):
+        raise ApiProblem(422, "bad_since")
+    with transaction.atomic():
+        grid = _grid(grid_id, lock=True)
+        if grid.status != Grid.Status.DRAFT:
+            raise ApiProblem(409, "grid_not_draft")
+        Grid.objects.select_for_update().filter(status=Grid.Status.ACTIVE).update(
+            status=Grid.Status.ARCHIVE, until=_month_before(since)
+        )
+        grid.status, grid.since, grid.until = Grid.Status.ACTIVE, since, None
+        grid.activated_by, grid.activated_at = user, timezone.now()
+        grid.save()
+    record("plans.grid_activated", actor=user, request=request, obj=grid,
+           data={"name": grid.name, "since": str(since)})  # fmt: skip
+    return _grid_out(grid)
+
+
+def grid_for(month) -> dict | None:
+    """Сетка, по которой считается бонус месяца: в работе или в архиве, месяц внутри её срока.
+    Нет такой сетки — нет бонуса."""
+    rows = Grid.objects.exclude(status=Grid.Status.DRAFT).filter(since__lte=month)
+    rows = rows.filter(Q(until=None) | Q(until__gte=month)).order_by("-since", "-id")
+    grid = rows.first()
+    if grid is None:
+        return None
+    return {"id": grid.pk, "name": grid.name, "rules": parse_rules(grid.rules)}
