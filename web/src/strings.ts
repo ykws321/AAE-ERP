@@ -796,6 +796,10 @@ export const t = {
     missingHint: "Склад отметил «Товара нет» при сборке заказа. Это спрос для закупа.",
     missingLine: (clients: number, lines: number) => `клиентов: ${clients} · строк: ${lines}`,
     missingNone: "Склад не отмечал «Товара нет».",
+    waitingList: (count: number) => `Лист ожидания: клиентов ждут товар — ${count}.`,
+    funnel: (name: string) => `Воронка «${name}»`,
+    stageLate: (count: number) => `просрочено: ${count}`,
+    openFunnel: "Открыть воронку",
     // Деньги компании (S47): подпись и пометка плитки по ключу метрики отчётов.
     moneyLabels: {
       shipped_sum: "Отгружено за месяц",

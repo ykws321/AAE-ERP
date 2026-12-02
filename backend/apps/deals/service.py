@@ -581,6 +581,26 @@ def board(user, funnel: str, scope: str = "mine") -> dict:
     }
 
 
+def funnel_summary(funnel: str = "new_client") -> dict:
+    """Воронка отдела для экрана РОП (S49): открытые сделки по этапам, из них просрочены
+    по сроку этапа, и итог за 30 дней."""
+    now = timezone.now()
+    base = Deal.objects.filter(funnel=funnel)
+    live = base.filter(result=Deal.Result.OPEN)
+    totals = dict(live.values_list("stage").annotate(total=Count("id")))
+    late = dict(live.filter(due_at__lt=now).values_list("stage").annotate(total=Count("id")))
+    closed = base.filter(closed_at__gte=now - timedelta(days=30))
+    return {
+        "funnel": funnel,
+        "stages": [
+            {"code": code, "total": totals.get(code, 0), "late": late.get(code, 0)}
+            for code in funnels.stages(funnel)
+        ],  # fmt: skip
+        "won": closed.filter(result=Deal.Result.WON).count(),
+        "lost": closed.filter(result=Deal.Result.LOST).count(),
+    }
+
+
 def client_deals(user, client_id: int) -> list[Deal]:
     clients.get_client(client_id)
     return list(visible(user).filter(client_id=client_id).order_by("-id")[:LIST_LIMIT])

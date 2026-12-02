@@ -64,6 +64,19 @@ class Exchange(Schema):
     at: datetime | None
 
 
+class StageRow(Schema):
+    code: str
+    total: int
+    late: int
+
+
+class Funnel(Schema):
+    funnel: str
+    stages: list[StageRow]
+    won: int
+    lost: int
+
+
 class DayOut(Schema):
     sales: bool
     # Плитки в виде панели «Отчёты»: key, kind, value (деньги приходят строкой).
@@ -77,6 +90,8 @@ class DayOut(Schema):
     agent: AgentDay | None = None
     missing: list[MissingRow] | None = None
     missing_days: int | None = None
+    waiting: int | None = None
+    funnel: Funnel | None = None
 
 
 @router.get("", response=DayOut)

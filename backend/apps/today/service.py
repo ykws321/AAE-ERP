@@ -46,7 +46,10 @@ def day(user) -> dict:
     if has_action(user, "agent.review"):
         out["agent"] = agent.day_counts()
     if has_action(user, "deals.approve"):
+        out["funnel"] = deals.funnel_summary()
         out["risk"] = deals.risk_count()
         out["missing"] = orders.missing_top(MISSING_DAYS)
         out["missing_days"] = MISSING_DAYS
+        # Лист ожидания: клиенты, чей товар склад отметил «Товара нет».
+        out["waiting"] = len(orders.missing_clients(MISSING_DAYS))
     return out

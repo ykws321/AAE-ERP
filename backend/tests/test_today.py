@@ -101,6 +101,7 @@ def test_manager_sees_dialogs_that_wait_for_answer_and_drafts(client, staff):
     # Блоки руководителя, деньги и обмен с 1С менеджер не получает.
     assert (day["load"], day["approvals"], day["agent"], day["missing"]) == (None,) * 4
     assert (day["sales"], day["money"], day["exchange"], day["risk"]) == (True, None, None, None)
+    assert (day["funnel"], day["waiting"]) == (None, None)
 
     # Чужой номер менеджер не видит: его диалоги и черновики не в счёт.
     login(client, staff["m2"])
@@ -205,10 +206,39 @@ def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods
     missing(first, goods["Д-1"], 3, 2)
     missing(first, goods["Д-1"], 4, 3)
     missing(first, goods["Д-1"], 5, 4)
-    missing(second, goods["М-1"], 40, 2)
+    # Мука — у третьего клиента 40 дней назад: в лист ожидания за 30 дней он не входит.
+    old_buyer = Client.objects.create(name="Кафе Старое", name_key="кафе старое")
+    third, _ = orders.create(staff["m1"], old_buyer.pk)
+    missing(third, goods["М-1"], 40, 1)
+
+    # Воронка «Новый клиент»: 2 сделки на 1-м этапе (1 просрочена), 1 на квалификации,
+    # успех 5 дней назад в счёт, отказ 40 дней назад — нет.
+    now = timezone.now()
+    for name, stage, due, result, closed in (
+        ("Лид 1", "new", now - timedelta(hours=1), "open", None),
+        ("Лид 2", "new", now + timedelta(hours=1), "open", None),
+        ("Лид 3", "qualify", None, "open", None),
+        ("Лид 4", "first_order", None, "won", now - timedelta(days=5)),
+        ("Лид 5", "new", None, "lost", now - timedelta(days=40)),
+    ):
+        buyer = Client.objects.create(name=name, name_key=name.lower())
+        Deal.objects.create(client=buyer, funnel="new_client", stage=stage, owner=staff["m1"],
+                            stage_at=now, due_at=due, result=result, closed_at=closed)  # fmt: skip
+    # Сделка другой воронки на этапе с тем же кодом не в счёт.
+    for name, funnel, result in (("Рост 1", "growth", "open"), ("Рост 2", "growth", "won")):
+        buyer = Client.objects.create(name=name, name_key=name.lower())
+        Deal.objects.create(client=buyer, funnel=funnel, stage="offer", owner=staff["m1"],
+                            result=result, closed_at=now if result == "won" else None,
+                            stage_at=now)  # fmt: skip
 
     login(client, staff["head"])
     day = client.get(TODAY).json()
+    stages = {row["code"]: (row["total"], row["late"]) for row in day["funnel"]["stages"]}
+    assert (stages["new"], stages["qualify"], stages["offer"]) == ((2, 1), (1, 0), (0, 0))
+    assert (day["funnel"]["funnel"], day["funnel"]["won"], day["funnel"]["lost"]) == (
+        "new_client", 1, 0)  # fmt: skip
+    # Лист ожидания: 2 клиента ждут товар за 30 дней.
+    assert day["waiting"] == 2
     assert day["approvals"] == {"campaigns": 2, "claims": {"count": 3, "late": 2}}
     assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1}
     top = [(row["name"], row["clients"], row["lines"]) for row in day["missing"]]

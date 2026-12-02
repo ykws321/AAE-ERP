@@ -27,7 +27,7 @@ function Status({ code }: { code: string }) {
   return <span className={`badge status-${code}`}>{t.clientStatus[code] ?? code}</span>;
 }
 
-export default function Clients({ me }: { me: Me }) {
+export default function Clients({ me, startView }: { me: Me; startView?: string | null }) {
   const [text, setText] = useState("");
   const [city, setCity] = useState("");
   const [status, setStatus] = useState("");
@@ -42,7 +42,7 @@ export default function Clients({ me }: { me: Me }) {
   const canImport = me.actions.includes("clients.import");
   const canEdit = me.actions.includes("clients.edit");
   const canDeal = me.actions.includes("deals.work");
-  const [view, setView] = useState("list");
+  const [view, setView] = useState(startView === "board" && canDeal ? "board" : "list");
   // Представления: список клиентов и воронка сделок. Без права на сделки — только список.
   useViews(
     canDeal

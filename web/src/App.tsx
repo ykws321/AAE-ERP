@@ -337,9 +337,12 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   }, []);
   const [error, setError] = useState("");
 
-  const pick = useCallback((code: string) => {
+  // Представление, с которого раздел открывается: экран дня открывает воронку (S49).
+  const [startView, setStartView] = useState<string | null>(null);
+  const pick = useCallback((code: string, view?: string) => {
     setMore(false);
     setChatStart(null);
+    setStartView(view ?? null);
     setSection(code);
   }, []);
 
@@ -438,7 +441,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                   {error}
                 </p>
               )}
-              {section === "clients" && <Clients me={me} />}
+              {section === "clients" && <Clients me={me} startView={startView} />}
               {section === "products" && <Products />}
               {section === "access" && <Access />}
               {section === "catalog_queue" && <CatalogQueue />}
