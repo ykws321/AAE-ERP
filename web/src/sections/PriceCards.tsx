@@ -1,0 +1,332 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Plus, X } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { problemText } from "../hooks";
+import { addLine, cardBody, cardDraft, cardFigures, emptyDraft } from "../pricecards";
+import { formatMetric } from "../reports";
+import { t } from "../strings";
+import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../types";
+import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import PriceProductPicker from "./PriceProductPicker";
+
+const API = "/api/v1/prices/cards";
+const c = t.priceCards;
+
+function NumberField(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+}) {
+  return (
+    <label className="field">
+      {props.label}
+      <input
+        inputMode="decimal"
+        autoComplete="off"
+        required={props.required}
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function CardEditor(props: {
+  setup: PriceSetup;
+  card: PriceCard | null;
+  onClose: (view: Cards | null) => void;
+}) {
+  const start = props.card;
+  const [draft, setDraft] = useState<CardDraft>(() => (start ? cardDraft(start) : emptyDraft()));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const change = (next: Partial<CardDraft>) => setDraft((current) => ({ ...current, ...next }));
+  const industries = props.setup.industries;
+
+  async function send(path: string, body: object) {
+    setBusy(true);
+    try {
+      props.onClose(await postJson<Cards>(path, body));
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void send(start ? `${API}/${start.id}` : API, cardBody(draft));
+  }
+
+  return (
+    <Modal title={start ? c.edit : c.add} wide sticky onClose={() => props.onClose(null)}>
+      <form className="form card-form price-card-form" onSubmit={save}>
+        <TextField
+          label={c.name}
+          value={draft.name}
+          onChange={(name) => change({ name })}
+          required
+        />
+        <div className="price-card-grid">
+          <label className="field">
+            {c.industry}
+            <select
+              value={draft.industry_id ?? ""}
+              onChange={(event) =>
+                change({ industry_id: event.target.value ? Number(event.target.value) : null })
+              }
+            >
+              <option value="">{c.noIndustry}</option>
+              {industries.map((industry) => (
+                <option key={industry.id} value={industry.id}>
+                  {industry.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {c.priceType}
+            <select
+              value={draft.price_type_id ?? ""}
+              onChange={(event) =>
+                change({ price_type_id: event.target.value ? Number(event.target.value) : null })
+              }
+            >
+              <option value="">{c.firstType}</option>
+              {props.setup.price_types.map((kind) => (
+                <option key={kind.id} value={kind.id}>
+                  {kind.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <NumberField
+            label={c.salePrice}
+            value={draft.sale_price}
+            onChange={(sale_price) => change({ sale_price })}
+            required
+          />
+          <NumberField
+            label={c.perDay}
+            value={draft.units_per_day}
+            onChange={(units_per_day) => change({ units_per_day })}
+            required
+          />
+          <NumberField
+            label={c.otherShare}
+            value={draft.other_share}
+            onChange={(other_share) => change({ other_share })}
+          />
+          <NumberField
+            label={c.extraCost}
+            value={draft.extra_cost}
+            onChange={(extra_cost) => change({ extra_cost })}
+          />
+        </div>
+        <p className="form-hint">{c.otherHint}</p>
+        <fieldset className="price-part">
+          <legend>{c.products}</legend>
+          {draft.lines.length === 0 && <p className="muted">{c.noLines}</p>}
+          <ul className="price-card-lines">
+            {draft.lines.map((line) => (
+              <li key={line.product_id}>
+                <span>{line.name}</span>
+                <input
+                  inputMode="decimal"
+                  autoComplete="off"
+                  required
+                  aria-label={c.qty(line.name, line.unit)}
+                  value={line.qty}
+                  onChange={(event) =>
+                    change({
+                      lines: draft.lines.map((item) =>
+                        item.product_id === line.product_id
+                          ? { ...item, qty: event.target.value }
+                          : item,
+                      ),
+                    })
+                  }
+                />
+                <small className="muted">{line.unit}</small>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={c.remove}
+                  title={c.remove}
+                  onClick={() =>
+                    change({
+                      lines: draft.lines.filter((item) => item.product_id !== line.product_id),
+                    })
+                  }
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <PriceProductPicker
+            label={c.addProduct}
+            onPick={(product) => setDraft((current) => addLine(current, product))}
+          />
+        </fieldset>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          {start && (
+            <button
+              className="ghost"
+              type="button"
+              disabled={busy}
+              onClick={() => void send(`${API}/${start.id}/archive`, {})}
+            >
+              {c.archive}
+            </button>
+          )}
+          <button
+            className="primary"
+            type="submit"
+            disabled={busy || !draft.name.trim() || draft.lines.length === 0}
+          >
+            {t.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => void }) {
+  const card = props.card;
+  const cols = c.columns;
+  const meta = [
+    card.industry || c.noIndustry,
+    card.industry ? c.clients(card.clients) : "",
+    c.perDayText(formatMetric("qty", card.units_per_day)),
+    formatMetric("money", card.sale_price),
+    card.price_type ? c.priceTypeText(card.price_type) : "",
+  ].filter(Boolean);
+  return (
+    <li className="price-card">
+      <div className="price-card-head">
+        <div>
+          <h2>{card.name}</h2>
+          <small className="muted">{meta.join(" · ")}</small>
+        </div>
+        {props.canEdit && (
+          <button className="ghost" type="button" onClick={props.onEdit}>
+            {c.change}
+          </button>
+        )}
+      </div>
+      {card.missing > 0 && <p className="price-card-warn">{c.missing(card.missing)}</p>}
+      <div className="stat-tiles">
+        {cardFigures(card).map((figure) => (
+          <div className="stat-tile" key={figure.key}>
+            <span>{c.figures[figure.key]}</span>
+            <b className="num">{formatMetric(figure.kind, figure.value)}</b>
+          </div>
+        ))}
+      </div>
+      <div className="report-table-wrap">
+        <table className="report-table card-lines">
+          <thead>
+            <tr>
+              <th>{cols.product}</th>
+              <th className="num">{cols.qty}</th>
+              <th className="num">{cols.price}</th>
+              <th className="num">{cols.cost}</th>
+              <th className="num">{cols.monthQty}</th>
+              <th className="num">{cols.monthSum}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {card.lines.map((line) => (
+              <tr key={line.product_id}>
+                <td>{line.name || `№ ${line.product_id}`}</td>
+                <td className="num" data-label={cols.qty}>
+                  {`${formatMetric("qty", line.qty)} ${line.unit}`.trim()}
+                </td>
+                <td className="num" data-label={cols.price}>
+                  {line.price === null ? c.noPrice : formatMetric("money", line.price)}
+                </td>
+                <td className="num" data-label={cols.cost}>
+                  {formatMetric("money", line.cost)}
+                </td>
+                <td className="num" data-label={cols.monthQty}>
+                  {`${formatMetric("qty", line.month_qty)} ${line.unit}`.trim()}
+                </td>
+                <td className="num" data-label={cols.monthSum}>
+                  {formatMetric("money", line.month_sum)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </li>
+  );
+}
+
+// Вкладка «Экономика клиента»: техкарты изделий клиента и закуп у нас в месяц.
+export default function PriceCards(props: { setup: PriceSetup }) {
+  const [view, setView] = useState<Cards | null>(null);
+  const [error, setError] = useState("");
+  const [round, setRound] = useState(0);
+  const [open, setOpen] = useState<PriceCard | "new" | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getJson<Cards>(API)
+      .then((data) => {
+        if (!active) return;
+        setView(data);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [round]);
+
+  const segment = view?.items.some((card) => card.industry_id !== null);
+  return (
+    <>
+      <p className="form-hint">{view && !view.can_edit ? `${c.hint} ${c.readOnly}` : c.hint}</p>
+      {view?.can_edit && (
+        <div className="toolbar">
+          <button className="primary with-icon" type="button" onClick={() => setOpen("new")}>
+            <Plus aria-hidden="true" />
+            {c.add}
+          </button>
+        </div>
+      )}
+      {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
+      {!view && !error && <p className="muted">{t.loading}</p>}
+      {view && view.items.length === 0 && <Empty title={c.empty} hint={c.emptyHint} />}
+      {view && view.items.length > 0 && (
+        <ul className="price-cards">
+          {view.items.map((card) => (
+            <CardBlock
+              key={card.id}
+              card={card}
+              canEdit={view.can_edit}
+              onEdit={() => setOpen(card)}
+            />
+          ))}
+        </ul>
+      )}
+      {segment && <p className="form-hint">{c.segmentNote}</p>}
+      {open && (
+        <CardEditor
+          setup={props.setup}
+          card={open === "new" ? null : open}
+          onClose={(data) => {
+            setOpen(null);
+            if (data) setView(data);
+          }}
+        />
+      )}
+    </>
+  );
+}

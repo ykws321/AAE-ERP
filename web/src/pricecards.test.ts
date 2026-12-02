@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { addLine, cardBody, cardDraft, cardFigures, emptyDraft, plainNumber } from "./pricecards";
+import type { PriceCard } from "./types";
+
+const card: PriceCard = {
+  id: 7,
+  name: "Проба торт",
+  industry_id: null,
+  industry: "",
+  sale_price: "1500.00",
+  units_per_day: "10.00",
+  other_share: "20.00",
+  extra_cost: "0.00",
+  price_type_id: 3,
+  price_type: "Опт",
+  updated_at: "2026-12-02T10:00:00+05:00",
+  lines: [
+    {
+      product_id: 5,
+      name: "Проба глазурь",
+      unit: "кг",
+      qty: "0.500",
+      price: "900.00",
+      cost: "450.00",
+      month_qty: "152.000",
+      month_sum: "136800.00",
+    },
+  ],
+  missing: 0,
+  unit_cost: "450.00",
+  unit_other: "300.00",
+  unit_margin: "750.00",
+  margin_share: "50.0",
+  month_units: "304.000",
+  month_revenue: "456000.00",
+  month_profit: "228000.00",
+  month_ours: "136800.00",
+  clients: 0,
+  segment_month: "0.00",
+};
+
+describe("техкарта клиента", () => {
+  it("показывает число без лишних нулей и с запятой", () => {
+    expect(plainNumber("1500.00")).toBe("1500");
+    expect(plainNumber("0.500")).toBe("0,5");
+    expect(plainNumber("12.30")).toBe("12,3");
+    expect(plainNumber("100")).toBe("100");
+  });
+
+  it("переносит техкарту в поля окна и обратно", () => {
+    const draft = cardDraft(card);
+    expect(draft.sale_price).toBe("1500");
+    expect(draft.lines).toEqual([{ product_id: 5, name: "Проба глазурь", unit: "кг", qty: "0,5" }]);
+    expect(cardBody({ ...draft, name: "  Торт ", sale_price: "1 500,5", extra_cost: "" })).toEqual({
+      name: "Торт",
+      industry_id: null,
+      sale_price: "1500,5",
+      units_per_day: "10",
+      other_share: "20",
+      extra_cost: "0",
+      price_type_id: 3,
+      lines: [{ product_id: 5, qty: "0,5" }],
+    });
+  });
+
+  it("добавляет товар 1 раз", () => {
+    const product = { id: 9, code: "P-9", name: "Проба мука", group: "", measure: "кг" };
+    const once = addLine(emptyDraft(), product);
+    expect(once.lines).toEqual([{ product_id: 9, name: "Проба мука", unit: "кг", qty: "" }]);
+    expect(addLine(once, product)).toBe(once);
+  });
+
+  it("показывает ёмкость сегмента только у техкарты с индустрией", () => {
+    expect(cardFigures(card).map((figure) => figure.key)).not.toContain("segment_month");
+    const keys = cardFigures({ ...card, industry_id: 2 }).map((figure) => figure.key);
+    expect(keys).toContain("segment_month");
+    expect(cardFigures(card)[2]).toEqual({ key: "margin_share", kind: "percent", value: "50.0" });
+  });
+});

@@ -681,6 +681,61 @@ export interface PriceSetup {
   can_history: boolean;
 }
 
+// Техкарта клиента (S61): изделие клиента из наших товаров и его экономика.
+export interface PriceCardLine {
+  product_id: number;
+  name: string;
+  unit: string;
+  qty: string;
+  price: string | null;
+  cost: string | null;
+  month_qty: string;
+  month_sum: string | null;
+}
+
+export interface PriceCard {
+  id: number;
+  name: string;
+  industry_id: number | null;
+  industry: string;
+  sale_price: string;
+  units_per_day: string;
+  other_share: string;
+  extra_cost: string;
+  price_type_id: number | null;
+  price_type: string | null;
+  updated_at: string;
+  lines: PriceCardLine[];
+  missing: number;
+  unit_cost: string;
+  unit_other: string;
+  unit_margin: string;
+  margin_share: string;
+  month_units: string;
+  month_revenue: string;
+  month_profit: string;
+  month_ours: string;
+  clients: number;
+  segment_month: string;
+}
+
+export interface PriceCards {
+  items: PriceCard[];
+  can_edit: boolean;
+}
+
+// Поля окна техкарты: числа — текст поля, строки — товар с расходом на 1 изделие.
+export interface CardDraft {
+  name: string;
+  industry_id: number | null;
+  sale_price: string;
+  units_per_day: string;
+  other_share: string;
+  extra_cost: string;
+  price_type_id: number | null;
+  lines: { product_id: number; name: string; unit: string; qty: string }[];
+}
+
 export interface PriceSpec {
   industries: number[];
   with_related: boolean;
@@ -763,6 +818,8 @@ export interface PriceProduct {
   code: string;
   name: string;
   group: string;
+  // Единица расхода в техкарте: у мешка 25 кг — «кг».
+  measure: string;
 }
 
 export interface PriceHint {

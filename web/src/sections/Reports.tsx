@@ -247,6 +247,7 @@ export default function Reports() {
       {panel === "agents" && <p className="muted">{r.agentsHint}</p>}
       {panel === "forecast" && <p className="muted">{r.forecastHint}</p>}
       {panel === "purchase" && <p className="muted">{r.purchaseHint}</p>}
+      {panel === "market" && <p className="muted">{r.marketHint}</p>}
       {shown?.tiles.some((tile) => tile.key === "margin_1c") && (
         <p className="muted">{r.marginHint}</p>
       )}

@@ -139,6 +139,16 @@ CATALOG = {
     "sold_qty": "qty",
     "last_price": "money",
     "last_day": "date",
+    # Рынок (S60): сегменты клиентов, закуп в месяц, потенциал роста.
+    "segment": "text",
+    "clients": "count",
+    "segmented_share": "percent",
+    "month_now": "money",
+    "month_avg": "money",
+    "month_q3": "money",
+    "gap": "money",
+    "lift": "money",
+    "sleeping_potential": "money",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -392,6 +402,56 @@ def low_margin(rows: list[dict], limit: int) -> list[dict]:
     found = [row for row in rows if row["revenue_1c"] > 0]
     found.sort(key=lambda row: (row["margin_share"], row["product"]))
     return found[:limit]
+
+
+NO_SEGMENT = ""
+
+
+def quantile(values: list[Decimal], share: float) -> Decimal | None:
+    """Квантиль по отсортированным значениям, между соседями — по прямой. Пусто — нет числа."""
+    if not values:
+        return None
+    place = Decimal(len(values) - 1) * Decimal(str(share))
+    low = int(place)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (values[high] - values[low]) * (place - low)
+
+
+def market(sums: dict[int, Decimal], segment_of: dict[int, str], months: Decimal) -> dict:
+    """Рынок по сегментам (S60): закуп клиента в месяц за период и потенциал.
+
+    Верхняя четверть сегмента — закуп в месяц, выше которого 25 % покупателей сегмента.
+    Рост постоянных — сколько добавят покупатели, если каждый станет как верхняя четверть.
+    Потенциал спящих — клиенты сегмента без закупа за период × медиана закупа покупателей."""
+    members: dict[str, list[int]] = defaultdict(list)
+    for client, segment in segment_of.items():
+        members[segment].append(client)
+    rows, gaps = [], []
+    for segment, ids in members.items():
+        monthly = {client: sums[client] / months for client in ids if sums.get(client, 0) > 0}
+        ordered = sorted(monthly.values())
+        top, middle = quantile(ordered, 0.75), quantile(ordered, 0.5)
+        revenue = sum((sums.get(client, Decimal(0)) for client in ids), Decimal(0))
+        lift = sum((max(top - value, Decimal(0)) for value in ordered), Decimal(0))
+        lift = lift if top is not None else Decimal(0)
+        sleeping = (len(ids) - len(monthly)) * middle if middle else Decimal(0)
+        rows.append({"segment": segment, "clients": len(ids), "buyers": len(monthly),
+                     "shipped_sum": revenue,
+                     "month_avg": _round(revenue / months / len(monthly), "0.01")
+                     if monthly else None,
+                     "month_q3": _round(top, "0.01") if top is not None else None,
+                     "lift": _round(Decimal(lift), "0.01"),
+                     "sleeping_potential": _round(sleeping, "0.01")})  # fmt: skip
+        for client, value in monthly.items():
+            if top is not None and top > value:
+                gaps.append({"client_id": client, "segment": segment,
+                             "month_now": _round(value, "0.01"), "month_q3": _round(top, "0.01"),
+                             "gap": _round(top - value, "0.01")})  # fmt: skip
+    rows.sort(key=lambda row: (row["segment"] == NO_SEGMENT, -row["shipped_sum"], row["segment"]))
+    gaps.sort(key=lambda row: (-row["gap"], row["client_id"]))
+    total = len(segment_of)
+    known = sum(1 for segment in segment_of.values() if segment != NO_SEGMENT)
+    return {"segments": rows, "gaps": gaps, "segmented_share": percent(known, total)}
 
 
 def hours_since(moment, now):

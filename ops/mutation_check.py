@@ -750,6 +750,44 @@ MUTATIONS = [
         "person = row.author or row.dialog.channel.owner",
         "person = row.dialog.channel.owner",
     ),
+    # Рынок (S60): верхняя четверть, спящие клиенты, сегмент по деятельности и названию.
+    ("apps/reports/metrics.py", "    high = min(low + 1, len(values) - 1)", "    high = low"),
+    (
+        "apps/reports/metrics.py",
+        "        sleeping = (len(ids) - len(monthly)) * middle if middle else Decimal(0)",
+        "        sleeping = len(ids) * middle if middle else Decimal(0)",
+    ),
+    (
+        "apps/pricelists/service.py",
+        '    live = Industry.objects.filter(archived_at=None).order_by("name")',
+        '    live = Industry.objects.order_by("name")',
+    ),
+    # Экономика клиента (S61): цена мешка на кг, прочие расходы, сегмент, право на правку.
+    (
+        "apps/pricelists/service.py",
+        "            price = price / divisor",
+        "            price = price",
+    ),
+    (
+        "apps/pricelists/service.py",
+        "    margin = card.sale_price - cost - other",
+        "    margin = card.sale_price - cost",
+    ),
+    (
+        "apps/pricelists/service.py",
+        '        "segment_month": economics["month_ours"] * clients_count,',
+        '        "segment_month": economics["month_ours"],',
+    ),
+    (
+        "apps/pricelists/service.py",
+        "    if set(ids) - set(catalog.order_products(ids)):",
+        "    if set(ids) - catalog.known_ids(ids):",
+    ),
+    (
+        "apps/pricelists/api.py",
+        '    return {"items": service.cards(), "can_edit": has_action(user, "prices.edit")}',
+        '    return {"items": service.cards(), "can_edit": True}',
+    ),
 ]
 
 

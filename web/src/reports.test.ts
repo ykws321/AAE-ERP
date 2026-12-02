@@ -50,6 +50,9 @@ describe("подписи панели", () => {
     expect(cellText("product", "text", "")).toBe("Нет в справочнике товаров");
     expect(cellText("product", "text", "Мак")).toBe("Мак");
     expect(cellText("supplier", "text", "")).toBe("—");
+    // S60: клиент без индустрии.
+    expect(cellText("segment", "text", "")).toBe("Без сегмента");
+    expect(cellText("segment", "text", "Пекарни и кофейни")).toBe("Пекарни и кофейни");
     expect(cellText("shipped_sum", "money", "10.00")).toBe(`10${NBSP}₸`);
     expect(itemLabel("groups", "_other")).toBe("Другие группы");
     expect(cellText("cohort", "text", "2026-05")).toBe("05.2026");
