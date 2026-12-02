@@ -3675,6 +3675,9 @@ a.ghost.with-icon {
 .rows.orders .row {
   grid-template-columns: 64px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) 108px;
 }
+.rows.orders .row-number {
+  display: none;
+}
 .rows.orders .row b + .deal-marks {
   margin-top: 4px;
 }
@@ -4173,6 +4176,11 @@ p.order-debt {
   }
   .rows.orders .row > span:nth-child(1) {
     display: none;
+  }
+  .rows.orders .row-number {
+    display: block;
+    font-size: var(--t-s);
+    color: var(--ink-2);
   }
   .rows.orders .row > span:nth-child(2) {
     grid-column: 1;
