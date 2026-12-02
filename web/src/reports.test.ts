@@ -55,7 +55,11 @@ describe("подписи панели", () => {
     expect(cellText("cohort", "text", "2026-05")).toBe("05.2026");
     expect(cellText("xyz", "text", "")).toBe("—");
     expect(cellText("xyz", "text", "Y")).toBe("Y");
-    expect(cellText("part", "text", "bonus_gated")).toBe("Итого: план ниже порога, бонуса нет");
+    // S59: правило без названия — по виду; с названием — как есть; пометка правила.
+    expect(cellText("part", "text", "rule_steps")).toBe("Ступени за нового клиента");
+    expect(cellText("part", "text", "Доля отгрузок")).toBe("Доля отгрузок");
+    expect(cellText("bonus_note", "text", "gate")).toBe("План ниже порога");
+    expect(cellText("bonus_note", "text", "")).toBe("");
     expect(formatMetric("plan", "approval")).toBe("Ждёт директора");
     expect(cellText("skill", "text", "price")).toBe("Цена и наличие");
     expect(monthName("2026-11-01")).toMatch(/^ноябрь 2026/);

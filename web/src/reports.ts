@@ -96,6 +96,7 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "field") return t.reports.fields[String(value)] ?? String(value);
   if (column === "cohort") return String(value).split("-").reverse().join(".");
   if (column === "part") return t.reports.bonusParts[String(value)] ?? String(value);
+  if (column === "bonus_note") return value ? (t.reports.bonusNotes[String(value)] ?? "") : "";
   if (column === "skill") return t.agentSkills[String(value)] ?? String(value);
   if (column === "xyz") return value ? String(value) : "—";
   if (column === "signal") return t.reports.signals[String(value)] ?? String(value);

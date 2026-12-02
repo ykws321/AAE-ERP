@@ -1,4 +1,4 @@
-"""План месяца, утверждение директором, правила бонуса и выполнение плана (S53)."""
+"""План месяца, утверждение директором и выполнение плана (S53); бонус по сетке (S59)."""
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -9,7 +9,8 @@ from apps.audit.models import AuditLog
 from apps.catalog.models import Product
 from apps.clients.models import Client
 from apps.orders.models import Order
-from apps.plans.models import Plan
+from apps.plans import service as plans
+from apps.plans.models import Grid, Plan
 from apps.reports import metrics as m
 
 from . import test_channels as chat
@@ -34,26 +35,12 @@ def people_lines(team, total="1000", new="2"):
 # --- Метрики ----------------------------------------------------------------------------------
 
 
-def test_elapsed_and_bonus_gate():
+def test_elapsed():
     month = date(2026, 11, 1)
     assert m.elapsed(month, date(2026, 10, 15)) == Decimal("0.0")
     assert m.elapsed(month, month) == Decimal("3.3")  # 1 день из 30
     assert m.elapsed(month, date(2026, 11, 30)) == Decimal("100.0")
     assert m.elapsed(month, date(2027, 1, 5)) == Decimal("100.0")
-    rule = {"sum_percent": Decimal("1.5"), "paid_percent": Decimal(2),
-            "new_client_amount": Decimal(1000), "threshold_percent": Decimal(80)}  # fmt: skip
-    found = m.bonus(rule, Decimal(10000), Decimal(5000), 2, Decimal(12500))  # ровно 80%
-    assert (found["bonus_sum"], found["bonus_paid"], found["bonus_new"]) == (
-        Decimal("150.00"), Decimal("100.00"), Decimal("2000.00"))  # fmt: skip
-    assert found["total"] == Decimal("2250.00") and not found["gated"]
-    assert m.bonus(rule, Decimal(10000), Decimal(0), 0, Decimal(12516))["total"] == 0  # 79,9%
-    # Порог 80,01%: факт 8001 из 10000 — ровно 80,01%. Округлённые 80,0% порог бы не прошли.
-    exact = {**rule, "threshold_percent": Decimal("80.01")}
-    assert not m.bonus(exact, Decimal(8001), Decimal(0), 0, Decimal(10000))["gated"]
-    assert m.bonus(exact, Decimal(8000), Decimal(0), 0, Decimal(10000))["gated"]
-    assert m.bonus(rule, Decimal(10000), Decimal(0), 0, None)["gated"]  # нет плана — порог
-    free = {**rule, "threshold_percent": Decimal(0)}
-    assert m.bonus(free, Decimal(100), Decimal(0), 0, None)["total"] == Decimal("1.50")
 
 
 # --- План и правила ---------------------------------------------------------------------------
@@ -149,23 +136,6 @@ def test_seller_who_left_stays_in_the_old_plan(client, staff):  # noqa: F811
         "error": "bad_line"}  # в новом плане его нет  # fmt: skip
 
 
-def test_director_sets_bonus_rules(client, staff):  # noqa: F811
-    rules = {"sum_percent": "1.5", "paid_percent": "2", "new_client_amount": "1000",
-             "threshold_percent": "80"}  # fmt: skip
-    chat.login(client, staff["head"])
-    assert client.get(f"{URL}/rules").json()["sum_percent"] == "0.00"
-    assert post(client, f"{URL}/rules", rules).json() == {"error": "forbidden"}
-    chat.login(client, staff["director"])
-    assert post(client, f"{URL}/rules", rules).json() == {
-        "sum_percent": "1.50", "paid_percent": "2.00", "new_client_amount": "1000.00",
-        "threshold_percent": "80.00"}  # fmt: skip
-    for bad in ({"sum_percent": "101"}, {"paid_percent": "-1"},
-                {"new_client_amount": "1000000000"}):  # fmt: skip
-        assert post(client, f"{URL}/rules", {**rules, **bad}).json() == {"error": "bad_bonus"}
-    event = AuditLog.objects.get(action="plans.rule_saved")
-    assert event.data["threshold_percent"] == "80.00"
-
-
 # --- Выполнение плана -------------------------------------------------------------------------
 
 
@@ -185,10 +155,16 @@ def test_plan_panel_and_own_bonus(client, staff, monkeypatch):  # noqa: F811
     chat.login(client, staff["head"])
     post(client, f"{URL}/{MONTH}", {"lines": [*people_lines(staff),
          {"group": "Глазурь", "metric": "shipped_sum", "target": "1200"}]})  # fmt: skip
-    chat.login(client, staff["director"])
-    rules = {"sum_percent": "1", "paid_percent": "2", "new_client_amount": "100",
-             "threshold_percent": "50"}  # fmt: skip
-    post(client, f"{URL}/rules", rules)
+    # Сетка в работе с января: 1 % отгрузок, 2 % оплат, 100 за нового клиента, порог плана 50 %.
+    gate = {"who": "all", "gate": "50"}
+    rules = [{"name": "Доля отгрузок", "kind": "percent", "base": "shipped", "scope": "own",
+              "rate": "1", **gate},
+             {"name": "Доля оплат", "kind": "percent", "base": "paid", "scope": "own",
+              "rate": "2", **gate},
+             {"name": "За нового клиента", "kind": "fixed", "base": "shipped",
+              "event": "new_client", "amount": "100", **gate}]  # fmt: skip
+    Grid.objects.create(name="Проба", status="active", since=date(2026, 1, 1),
+                        rules=plans._stored(plans.clean_rules(rules)))  # fmt: skip
     period = {"day_from": "2026-11-01", "day_to": "2026-11-30"}
 
     chat.login(client, staff["head"])
@@ -214,14 +190,16 @@ def test_plan_panel_and_own_bonus(client, staff, monkeypatch):  # noqa: F811
     tiles = {tile["key"]: tile["value"] for tile in mine["tiles"]}
     assert (tiles["plan_sum"], tiles["completion"], tiles["bonus"]) == ("1000.00", "80.0", "120.00")
     rows = {row["part"]: row for row in mine["tables"][0]["rows"]}
-    assert (rows["bonus_sum"]["base"], rows["bonus_sum"]["rate"]) == ("800.00", "1.00")
-    assert (rows["bonus_paid"]["base"], rows["bonus_new"]["new_count"]) == ("600.00", 1)
+    assert (rows["Доля отгрузок"]["base"], rows["Доля отгрузок"]["rate"]) == ("800.00", "1.00")
+    assert (rows["Доля оплат"]["base"], rows["За нового клиента"]["new_count"]) == ("600.00", 1)
     assert rows["bonus_total"]["amount"] == "120.00"
 
     chat.login(client, staff["m2"])
     mine = client.get("/api/v1/reports/mine", period).json()
     rows = {row["part"]: row for row in mine["tables"][0]["rows"]}
-    assert rows["bonus_gated"]["amount"] == "0.00" and rows["bonus_gated"]["rate"] == "50.00"
+    # Плана у Алии нет: порог плана не пройден — 0 и пометка «gate» у каждого правила.
+    assert (rows["Доля оплат"]["amount"], rows["Доля оплат"]["bonus_note"]) == ("0.00", "gate")
+    assert rows["bonus_total"]["amount"] == "0.00"
 
     # 15 ноября: факт и прогноз — по сегодня, не по конец периода.
     monkeypatch.setattr(timezone, "now", lambda: at(date(2026, 11, 15), 18))

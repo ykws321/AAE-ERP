@@ -685,12 +685,33 @@ MUTATIONS = [
         '    control = [row for row in returns if row["client_id"] not in spoke]',
         "    control = returns",
     ),
+    # Сетки бонусов (S59, D-105): ступени нового клиента, личная ставка, черновик, срок сетки.
+    (
+        "apps/reports/bonus.py",
+        '        return month_index(row["day"]) - month_index(first) + 1',
+        '        return month_index(row["day"]) - month_index(first)',
+    ),
+    (
+        "apps/reports/bonus.py",
+        '    rate = rule["rates"].get(str(person), rule["rate"])',
+        '    rate = rule["rate"]',
+    ),
+    (
+        "apps/plans/service.py",
+        "    if since.day != 1 or since < timezone.localdate().replace(day=1):",
+        "    if since.day != 1:",
+    ),
+    (
+        "apps/plans/service.py",
+        '    rows = rows.filter(Q(until=None) | Q(until__gte=month)).order_by("-since", "-id")',
+        '    rows = rows.order_by("-since", "-id")',
+    ),
     # План и бонус (S53): правка ждёт директора, порог бонуса, права на план.
     ("apps/plans/service.py", "        plan.status = Plan.Status.APPROVAL\n", ""),
     (
-        "apps/reports/metrics.py",
-        "gated = bool(threshold) and (done is None or done < threshold)",
-        "gated = False",
+        "apps/reports/bonus.py",
+        '    return data["own_shipped"].get(person, ZERO) * 100 / target < rule["gate"]',
+        '    return data["own_shipped"].get(person, ZERO) * 100 / target <= rule["gate"]',
     ),
     (
         "apps/accounts/roles.py",

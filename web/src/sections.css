@@ -4644,3 +4644,104 @@ button.day-tile:hover {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+/* Сетки бонусов (S59): список сеток, карточка правила, поля вида правила. */
+.bonus-grids {
+  list-style: none;
+  margin: 0 0 var(--gap);
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.bonus-grids li,
+.bonus-rule {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.bonus-grids li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.bonus-grids li p {
+  margin: 4px 0 0;
+}
+.bonus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin: 10px 0;
+}
+.bonus-grids .bonus-actions,
+.bonus-rule-head {
+  margin: 0;
+}
+.bonus-rule-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.bonus-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px;
+  align-items: end;
+}
+.bonus-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+.bonus-rates {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.report-table tr.total td {
+  font-weight: 600;
+}
+.field + .bonus-rule {
+  margin-top: 12px;
+}
+/* Проверка сетки на телефоне: строка таблицы — карточка, у числа своя подпись. */
+@media (max-width: 600px) {
+  .bonus-test thead {
+    display: none;
+  }
+  .bonus-test tr {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .bonus-months tr {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .report-table.bonus-test td {
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    border: 0;
+  }
+  .bonus-test td:first-child,
+  .bonus-months td:last-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+  .bonus-months td:last-child {
+    font-weight: 400;
+  }
+  .bonus-test td[data-label]::before {
+    display: block;
+    font-size: var(--t-s);
+    color: var(--ink-2);
+    content: attr(data-label);
+  }
+}

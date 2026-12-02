@@ -999,3 +999,15 @@ def stale_leads(days: int) -> set[int]:
     since = timezone.now() - timedelta(days=days)
     rows = Deal.objects.filter(funnel="new_client", result=Deal.Result.OPEN, created_at__lt=since)
     return set(rows.values_list("client_id", flat=True))
+
+
+def client_owners(client_ids) -> dict[int, int]:
+    """Менеджер клиента по последней сделке (S59, бонус): владелец последней сделки клиента."""
+    rows = (
+        Deal.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
+        .order_by("client_id", "-created_at", "-id").values_list("client_id", "owner_id")
+    )  # fmt: skip
+    found: dict[int, int] = {}
+    for client, owner in rows:
+        found.setdefault(client, owner)
+    return found

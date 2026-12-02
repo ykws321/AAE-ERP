@@ -17,7 +17,7 @@ import type { Preset } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
 import { Empty, ErrorLine } from "../ui";
-import BonusRules from "./BonusRules";
+import BonusGrids from "./BonusGrids";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
 import PlanWindow from "./PlanWindow";
 
@@ -253,7 +253,7 @@ export default function Reports() {
       {dialog === "plan" && shown && (
         <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
       )}
-      {dialog === "rules" && setup && <BonusRules canEdit={setup.plan_rules} onClose={closed} />}
+      {dialog === "rules" && setup && <BonusGrids today={setup.today} onClose={closed} />}
       {error && <ErrorLine text={error} />}
       {!shown && !error && setup && setup.panels.length > 0 && <p className="muted">{t.loading}</p>}
       {shown && (
