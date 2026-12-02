@@ -632,6 +632,50 @@ export interface JobsState {
   last_failed: { kind: string; error: string; finished_at: string }[];
 }
 
+// Раздел «1С» консоли (S63): обмен, нагрузка на 1С, ключи коннектора без значений.
+export interface OnecLoad {
+  runs: number;
+  measured: number;
+  requests: number;
+  read_seconds: number;
+  slowest: number | null;
+}
+
+export interface OnecRun {
+  run: string;
+  connector: string;
+  started_at: string;
+  finished_at: string | null;
+  state: "done" | "running" | "broken";
+  mode: "" | "full" | "changes" | "replay";
+  requests: number | null;
+  read_seconds: number | null;
+  slowest: number | null;
+  records: number | null;
+  changes: number;
+  gone: number;
+  built: boolean;
+}
+
+export interface OnecToken {
+  id: number;
+  name: string;
+  is_active: boolean;
+  created_at: string;
+  last_seen_at: string | null;
+}
+
+export interface OnecOverview {
+  state: "ok" | "late" | "broken" | "never";
+  at: string | null;
+  interval_minutes: number | null;
+  slow_limit: number | null;
+  day: OnecLoad;
+  week: OnecLoad;
+  runs: OnecRun[];
+  tokens: OnecToken[];
+}
+
 export interface BackupState {
   state: "off" | "none" | "ok" | "stale" | "failed";
   finished_at: string | null;

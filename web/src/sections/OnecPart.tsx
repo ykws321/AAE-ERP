@@ -1,0 +1,284 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Copy, KeyRound } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { copyText } from "../messages";
+import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../format";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { OnecLoad, OnecOverview, OnecRun } from "../types";
+import { ErrorLine, Modal } from "../ui";
+
+const API = "/api/v1/console/onec";
+// Консоль читает состояние обмена раз в 30 секунд: прогон идёт раз в 15 минут.
+const EVERY_MS = 30000;
+const o = t.console.onec;
+
+function seconds(value: number | null): string {
+  if (value === null) return "—";
+  if (value < 60) return o.seconds(formatDecimal(value));
+  return o.minutes(Math.floor(value / 60), Math.round(value % 60));
+}
+
+function Load(props: { title: string; load: OnecLoad }) {
+  const { load } = props;
+  return (
+    <div className="onec-load">
+      <h3>{props.title}</h3>
+      <div className="stat-tiles">
+        <div className="stat-tile">
+          <span>{o.runs}</span>
+          <b className="num">{formatCount(load.runs)}</b>
+        </div>
+        <div className="stat-tile">
+          <span>{o.requests}</span>
+          <b className="num">{load.measured ? formatCount(load.requests) : "—"}</b>
+        </div>
+        <div className="stat-tile">
+          <span>{o.readTime}</span>
+          <b className="num">{load.measured ? seconds(load.read_seconds) : "—"}</b>
+        </div>
+        <div className="stat-tile">
+          <span>{o.slowest}</span>
+          <b className="num">{seconds(load.slowest)}</b>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RunRow({ row }: { row: OnecRun }) {
+  const tone =
+    row.state === "broken" ? "state-failed" : row.state === "running" ? "state-working" : "";
+  return (
+    <tr>
+      <td className="when">{formatMoment(row.started_at)}</td>
+      <td className="num">{seconds(secondsBetween(row.started_at, row.finished_at))}</td>
+      <td>{o.modes[row.mode] ?? row.mode}</td>
+      <td className="num">{row.requests === null ? "—" : formatCount(row.requests)}</td>
+      <td className="num">{seconds(row.slowest)}</td>
+      <td className="num">{row.records === null ? "—" : formatCount(row.records)}</td>
+      <td className="num">{formatCount(row.changes)}</td>
+      <td>
+        <span className={`badge ${tone}`}>{o.states[row.state] ?? row.state}</span>
+        {row.built && <small className="muted onec-built">{o.built}</small>}
+      </td>
+    </tr>
+  );
+}
+
+// Новый ключ: имя, потом ключ 1 раз с кнопкой «Скопировать».
+function IssueWindow(props: { onClose: (changed: boolean) => void }) {
+  const [name, setName] = useState("");
+  const [key, setKey] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function issue(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      setKey((await postJson<{ name: string; key: string }>(`${API}/tokens`, { name })).key);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={key ? o.issued : o.issueTitle} onClose={() => props.onClose(Boolean(key))}>
+      {!key ? (
+        <form className="form" onSubmit={issue}>
+          <label className="field">
+            <span>{o.name}</span>
+            <input
+              value={name}
+              maxLength={80}
+              required
+              autoFocus
+              onChange={(event) => setName(event.target.value)}
+            />
+            <small className="form-hint">{o.nameHint}</small>
+          </label>
+          {error && <ErrorLine text={error} />}
+          <button className="primary" type="submit" disabled={busy || !name.trim()}>
+            {o.issue}
+          </button>
+        </form>
+      ) : (
+        <div className="form">
+          <p className="form-hint">{o.issuedHint}</p>
+          <code className="onec-key num">{key}</code>
+          <button
+            className="primary with-icon"
+            type="button"
+            onClick={() => void copyText(key).then(() => setCopied(true))}
+          >
+            <Copy aria-hidden="true" />
+            {o.copy}
+          </button>
+          {copied && (
+            <p className="ok-line" role="status">
+              {o.copied}
+            </p>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// Раздел консоли «Обмен с 1С» (S63): состояние, нагрузка на 1С, шаги подключения, ключи, прогоны.
+export default function OnecPart() {
+  const [data, setData] = useState<OnecOverview | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [turn, setTurn] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      getJson<OnecOverview>(API)
+        .then((answer) => {
+          if (!active) return;
+          setData(answer);
+          setError("");
+        })
+        .catch((problem) => active && setError(problemText(problem)));
+    void load();
+    const timer = window.setInterval(() => void load(), EVERY_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [turn]);
+
+  async function switchOff(id: number) {
+    if (!window.confirm(o.offAsk)) return;
+    setBusy(true);
+    try {
+      setData(await postJson<OnecOverview>(`${API}/tokens/${id}/off`));
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tone =
+    data?.state === "ok" ? "stage-closed" : data?.state === "never" ? "" : "state-failed";
+  return (
+    <>
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && (
+        <>
+          <section className="console-block">
+            <p className="onec-state">
+              <span className={`badge ${tone}`}>{t.exchangeStates[data.state] ?? data.state}</span>
+              <span>{data.at ? o.lastRun(formatMoment(data.at)) : o.noRun}</span>
+              {data.interval_minutes !== null && <span>{o.every(data.interval_minutes)}</span>}
+            </p>
+            <Load title={o.day} load={data.day} />
+            <Load title={o.week} load={data.week} />
+            {data.slow_limit !== null ? (
+              <p className="form-hint">{o.limit(formatDecimal(data.slow_limit))}</p>
+            ) : (
+              data.week.runs > 0 && <p className="form-hint">{o.notMeasured}</p>
+            )}
+          </section>
+          <section className="console-block">
+            <h2>{o.steps}</h2>
+            <ol className="onec-steps">
+              {o.stepList.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          </section>
+          <section className="console-block">
+            <div className="block-head">
+              <h2>{o.tokens}</h2>
+              <button className="ghost with-icon" type="button" onClick={() => setIssuing(true)}>
+                <KeyRound aria-hidden="true" />
+                {o.issue}
+              </button>
+            </div>
+            <p className="muted">{o.tokensHint}</p>
+            {data.tokens.length === 0 && <p className="muted">{o.noTokens}</p>}
+            <ul className="keys">
+              {data.tokens.map((token) => (
+                <li key={token.id}>
+                  <div>
+                    <b>{token.name}</b>
+                    <small className="num">
+                      {[
+                        o.created(formatMoment(token.created_at)),
+                        token.last_seen_at ? o.seen(formatMoment(token.last_seen_at)) : o.neverSeen,
+                      ].join(", ")}
+                    </small>
+                  </div>
+                  <span className={`badge ${token.is_active ? "state-on" : ""}`}>
+                    {token.is_active ? o.active : o.inactive}
+                  </span>
+                  <span className="actions">
+                    {token.is_active && (
+                      <button
+                        className="ghost compact"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void switchOff(token.id)}
+                      >
+                        {o.off}
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="console-block">
+            <h2>{o.runs}</h2>
+            {data.runs.length === 0 ? (
+              <p className="muted">{o.noRun}</p>
+            ) : (
+              <div className="report-table-wrap">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>{o.columns.started}</th>
+                      <th className="num">{o.columns.duration}</th>
+                      <th>{o.columns.mode}</th>
+                      <th className="num">{o.columns.requests}</th>
+                      <th className="num">{o.columns.slowest}</th>
+                      <th className="num">{o.columns.records}</th>
+                      <th className="num">{o.columns.changes}</th>
+                      <th>{o.columns.state}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.runs.map((row) => (
+                      <RunRow key={row.run} row={row} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+      {issuing && (
+        <IssueWindow
+          onClose={(changed) => {
+            setIssuing(false);
+            if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}

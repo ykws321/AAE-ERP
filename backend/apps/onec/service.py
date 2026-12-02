@@ -9,6 +9,7 @@ import json
 import secrets
 from collections.abc import Iterator
 from datetime import date, timedelta
+from statistics import median
 
 from django.db import connection, transaction
 from django.db.models import F
@@ -125,13 +126,14 @@ def _window_day(value: str) -> str:
 
 
 def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windows=None,
-           request=None) -> dict:  # fmt: skip
+           read=None, request=None) -> dict:  # fmt: skip
     """Закрывает прогон: помечает пропавшие записи и строит таблицы системы.
 
     complete — сущности, которые коннектор прочитал целиком. Только для них запись,
     которой нет в прогоне, считается пропавшей. windows — сущности, прочитанные за окно:
     пропавшей считается только запись с датой внутри окна (S58). apply — функция модуля,
     который строит свои таблицы из сырого слоя. Она получает функцию чтения payloads.
+    read — чтение глазами коннектора (S63): режим, запросы к 1С, время, самый долгий ответ.
     """
     windows = windows or {}
     if any(entity not in ENTITIES for entity in complete):
@@ -168,6 +170,8 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windo
             SyncRun.objects.filter(changes__gt=F("built_changes")).update(
                 built_changes=F("changes")
             )
+        if read:
+            stats["read"] = read
         sync.stats = stats
         sync.finished_at = timezone.now()
         # Только эти поля: счётчики изменений меняет запрос выше и ingest.
@@ -224,3 +228,107 @@ def exchange_state(now=None) -> dict:
             return {"state": "never", "at": None}
     late = last.finished_at < now - timedelta(hours=EXCHANGE_LATE_HOURS)
     return {"state": "late" if late else "ok", "at": last.finished_at}
+
+
+# Раздел «1С» консоли (S63): последние прогоны, ключи коннектора, нагрузка на 1С.
+OVERVIEW_RUNS = 20
+
+
+def _read(run: SyncRun) -> dict:
+    return run.stats.get("read") or {}
+
+
+def _run_row(run: SyncRun, now) -> dict:
+    read = _read(run)
+    if run.finished_at is not None:
+        state = "done"
+    elif run.started_at < now - timedelta(hours=EXCHANGE_BROKEN_HOURS):
+        state = "broken"
+    else:
+        state = "running"
+    return {
+        "run": run.run,
+        "connector": run.token.name if run.token else "",
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+        "state": state,
+        "mode": read.get("mode", ""),
+        "requests": read.get("requests"),
+        "read_seconds": read.get("seconds"),
+        "slowest": read.get("slowest"),
+        "records": read.get("records"),
+        "changes": run.changes,
+        "gone": run.stats.get("gone", 0),
+        "built": bool(run.finished_at) and not run.stats.get("skipped", False),
+    }
+
+
+def _load(runs: list[SyncRun]) -> dict:
+    """Нагрузка на 1С за срок: прогоны, запросы, время чтения, самый долгий ответ."""
+    reads = [_read(run) for run in runs if _read(run)]
+    return {
+        "runs": len(runs),
+        "measured": len(reads),
+        "requests": sum(read.get("requests", 0) for read in reads),
+        "read_seconds": round(sum(read.get("seconds", 0) for read in reads), 1),
+        "slowest": max((read.get("slowest", 0) for read in reads), default=None),
+    }
+
+
+def overview(now=None) -> dict:
+    """Состояние обмена для владельца: без данных 1С и без ключей, только числа и время."""
+    now = now or timezone.now()
+    recent = list(
+        SyncRun.objects.select_related("token").order_by("-started_at", "-id")[:OVERVIEW_RUNS]
+    )
+    starts = [run.started_at for run in recent if run.finished_at is not None]
+    gaps = [
+        (newer - older).total_seconds() / 60
+        for newer, older in zip(starts, starts[1:], strict=False)
+    ]
+    finished = SyncRun.objects.exclude(finished_at=None)
+    day = list(finished.filter(started_at__gte=now - timedelta(days=1)))
+    week = list(finished.filter(started_at__gte=now - timedelta(days=7)))
+    limits = [_read(run).get("limit") for run in recent if _read(run).get("limit")]
+    return {
+        **exchange_state(now),
+        "interval_minutes": round(median(gaps)) if gaps else None,
+        "slow_limit": limits[0] if limits else None,
+        "day": _load(day),
+        "week": _load(week),
+        "runs": [_run_row(run, now) for run in recent],
+        "tokens": [
+            {
+                "id": token.id,
+                "name": token.name,
+                "is_active": token.is_active,
+                "created_at": token.created_at,
+                "last_seen_at": token.last_seen_at,
+            }
+            for token in ConnectorToken.objects.order_by("-is_active", "name")
+        ],
+    }
+
+
+def issue_for_console(*, name: str, request) -> str:
+    """Ключ коннектора из консоли. Журнал пишет имя, а не ключ; ключ владелец видит 1 раз."""
+    name = name.strip()
+    if not name:
+        raise ApiProblem(422, "connector_name_required")
+    if ConnectorToken.objects.filter(name=name).exists():
+        raise ApiProblem(409, "connector_name_taken")
+    plain = issue_token(name)
+    token = ConnectorToken.objects.get(name=name)
+    record("onec.token_issued", request=request, obj=token, data={"name": name})
+    return plain
+
+
+def switch_off(*, token_id: int, request) -> None:
+    """Отключает ключ коннектора: следующий запрос с ним получает 401."""
+    token = ConnectorToken.objects.filter(id=token_id).first()
+    if token is None:
+        raise ApiProblem(404, "not_found")
+    if token.is_active:
+        token.is_active = False
+        token.save(update_fields=["is_active"])
+        record("onec.token_off", request=request, obj=token, data={"name": token.name})

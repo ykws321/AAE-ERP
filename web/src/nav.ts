@@ -21,6 +21,9 @@ export type SectionViews = {
   pick: (key: string) => void;
 };
 
+// Заголовок страницы, который ставит каркас: представление или раздел (shell.pageTitle).
+export const PageHeading = createContext<string>("");
+
 // Каркас даёт разделу место для представлений. Раздел ставит их через useViews.
 export const ViewsSlot = createContext<(views: SectionViews | null) => void>(() => {});
 

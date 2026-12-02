@@ -9,7 +9,7 @@ import type { ViewItem } from "../nav";
 import { loadOrdersSetup, money, OPEN_STAGES, stepsOf, stepState } from "../orders";
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
-import { Empty, ErrorLine, Modal } from "../ui";
+import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -361,7 +361,7 @@ export default function Orders({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.orders}</h1>
+        <PageTitle />
         {setup?.can_work && (
           <button className="primary compact" type="button" onClick={() => setPicking(true)}>
             <Plus aria-hidden="true" />

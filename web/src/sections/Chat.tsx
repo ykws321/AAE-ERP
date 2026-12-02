@@ -10,6 +10,7 @@ import {
   Lock,
   LockOpen,
   MessageSquareOff,
+  PanelRight,
   Paperclip,
   Phone,
   PhoneIncoming,
@@ -21,7 +22,6 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useViews } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
@@ -36,7 +36,7 @@ import type {
   ChatMessage,
   ChatQuote,
 } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, PageTitle } from "../ui";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
@@ -44,6 +44,8 @@ import MessageMenu from "./MessageMenu";
 import type { MenuAction } from "./MessageMenu";
 import VoicePlayer from "./VoicePlayer";
 import Numbers from "./Numbers";
+import ClientPanel from "./ClientPanel";
+import { profileStart, rememberProfile } from "../panel";
 
 const API = "/api/v1/chat";
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
@@ -415,7 +417,12 @@ function stopLabel(stopped: boolean, canLift: boolean): string {
 }
 
 function Feed(props: {
+  me: Me;
   dialogId: number;
+  // Карточка клиента справа (S62): видна тому, у кого есть раздел «Клиенты».
+  canProfile: boolean;
+  profile: boolean;
+  onProfile: (open: boolean) => void;
   draftsOn: boolean;
   canLiftStop: boolean;
   canNote: boolean;
@@ -630,313 +637,358 @@ function Feed(props: {
   }
 
   const dialog = feed?.dialog;
+  const withProfile = Boolean(dialog && props.canProfile && !dialog.is_staff);
   return (
-    <section className="chat-feed" aria-label={dialog?.title || dialog?.phone || t.chat.dialogs}>
-      <header className="chat-top">
-        <button
-          className="icon-button chat-back"
-          type="button"
-          aria-label={t.chat.back}
-          title={t.chat.back}
-          onClick={props.onBack}
-        >
-          <ArrowLeft aria-hidden="true" />
-        </button>
-        {dialog && (
-          <>
-            <div className="chat-who">
-              <b>{dialog.title || formatPhone(dialog.phone) || dialog.address || dialog.channel}</b>
-              <small className="num">
-                {[
-                  formatPhone(dialog.phone) || dialog.address,
-                  dialog.is_staff
-                    ? t.chat.staffBadge
-                    : dialog.client_id
-                      ? clientLabel(dialog)
-                      : t.chat.noCard,
-                  dialog.channel,
-                  feed?.stopped ? t.chat.stopBadge : "",
-                  dialog.human_only && !dialog.is_staff ? t.chat.humanBadge : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </div>
-            {/* На телефоне кнопки диалога уходят в меню «Ещё»: имени диалога нужно место. */}
-            <button
-              className="icon-button chat-tools-toggle"
-              type="button"
-              aria-label={t.chat.more}
-              title={t.chat.more}
-              aria-expanded={toolsOpen}
-              aria-controls={`chat-tools-${dialogId}`}
-              onClick={() => setToolsOpen(!toolsOpen)}
-            >
-              <EllipsisVertical aria-hidden="true" />
-            </button>
-            <div
-              id={`chat-tools-${dialogId}`}
-              className={toolsOpen ? "chat-tools open" : "chat-tools"}
-              onClick={() => setToolsOpen(false)}
-              onKeyDown={(event) => event.key === "Escape" && setToolsOpen(false)}
-            >
-              {feed && !dialog.is_personal && (
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-pressed={starredOpen}
-                  aria-label={t.chat.starredTitle}
-                  title={t.chat.starredTitle}
-                  onClick={() => setStarredOpen(!starredOpen)}
-                >
-                  <Star aria-hidden="true" />
-                  <span className="chat-tool-label">{t.chat.starredTitle}</span>
-                </button>
-              )}
-              {feed && !dialog.is_personal && (
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-pressed={feed.stopped}
-                  aria-label={stopLabel(feed.stopped, props.canLiftStop)}
-                  title={stopLabel(feed.stopped, props.canLiftStop)}
-                  disabled={busy || (feed.stopped && !props.canLiftStop)}
-                  onClick={() => toggleStop(feed.stopped)}
-                >
-                  <MessageSquareOff aria-hidden="true" />
-                  <span className="chat-tool-label">{t.chat.toolStop}</span>
-                </button>
-              )}
-              {!dialog.is_personal && !dialog.is_staff && (
-                <button
-                  className="icon-button"
-                  type="button"
-                  aria-pressed={dialog.human_only}
-                  aria-label={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
-                  title={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
-                  disabled={busy}
-                  onClick={() => toggleHuman(dialog)}
-                >
-                  {dialog.human_only ? <BotOff aria-hidden="true" /> : <Bot aria-hidden="true" />}
-                  <span className="chat-tool-label">{t.chat.toolHuman}</span>
-                </button>
-              )}
-              <button
-                className="icon-button"
-                type="button"
-                aria-pressed={dialog.is_personal}
-                aria-label={dialog.is_personal ? t.chat.makeWork : t.chat.makePersonal}
-                title={dialog.is_personal ? t.chat.makeWork : t.chat.makePersonal}
-                disabled={busy}
-                onClick={() => togglePersonal(dialog)}
-              >
-                {dialog.is_personal ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
-                <span className="chat-tool-label">{t.chat.personal}</span>
-              </button>
-            </div>
-          </>
-        )}
-      </header>
-      {feed && feed.pinned.length > 0 && (
-        <button
-          className="chat-pinned"
-          type="button"
-          aria-label={t.chat.nextPinned}
-          onClick={() => {
-            const index = pinAt % feed.pinned.length;
-            jump(feed.pinned[index].id);
-            setPinAt(index + 1);
-          }}
-        >
-          <Pin aria-hidden="true" />
-          <span>
-            <small className="num">
-              {t.chat.pinnedLine((pinAt % feed.pinned.length) + 1, feed.pinned.length)}
-            </small>
-            {quoteLine(feed.pinned[pinAt % feed.pinned.length])}
-          </span>
-        </button>
-      )}
-      {feed && starredOpen && (
-        <section className="chat-starred" aria-label={t.chat.starredTitle}>
-          <b>{t.chat.starredTitle}</b>
-          {feed.starred.length === 0 && <p className="muted">{t.chat.noStarred}</p>}
-          {feed.starred.map((row) => (
-            <button key={row.id} type="button" onClick={() => jump(row.id)}>
-              <small className="num">
-                {formatMoment(row.sent_at)} · {whoOf(row, dialog)}
-              </small>
-              <span>{quoteLine(row)}</span>
-            </button>
-          ))}
-        </section>
-      )}
-      {error && <ErrorLine text={error} onRetry={reload} />}
-      {!feed && !error && <p className="muted">{t.loading}</p>}
-      {feed && (
-        <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"}>
-          {more && items.length >= 50 && (
-            <li className="chat-more">
-              <button className="ghost compact" type="button" onClick={() => void loadOlder()}>
-                {t.chat.older}
-              </button>
-            </li>
-          )}
-          {items.length === 0 && (
-            <li className="muted">
-              {dialog?.is_personal ? t.chat.personalNote : t.chat.noMessages}
-            </li>
-          )}
-          {items.map((message) => (
-            <Bubble
-              key={message.id}
-              message={message}
-              dialog={dialog}
-              canTranscribe={feed.can_transcribe}
-              canSend={feed.can_send}
-              canNote={props.canNote && Boolean(dialog?.client_id)}
-              menu={menu?.id === message.id ? menu : null}
-              selecting={selecting}
-              picked={picked.includes(message.id)}
-              flash={flash === message.id}
-              onMenu={openMenu}
-              onCloseMenu={() => setMenu(null)}
-              onAction={onAction}
-              onReact={react}
-              onPick={(row) => setPicked((ids) => toggleId(ids, row.id))}
-              onJump={jump}
-              onChange={reload}
-            />
-          ))}
-          <li ref={end} aria-hidden="true" />
-        </ol>
-      )}
-      {notice && (
-        <p className="chat-opener" role="status">
-          {notice}
-        </p>
-      )}
-      {selecting && (
-        <div className="chat-select-bar" role="toolbar" aria-label={t.chat.selected(picked.length)}>
+    <>
+      <section className="chat-feed" aria-label={dialog?.title || dialog?.phone || t.chat.dialogs}>
+        <header className="chat-top">
           <button
-            className="icon-button"
+            className="icon-button chat-back"
             type="button"
-            aria-label={t.chat.cancelSelect}
-            title={t.chat.cancelSelect}
-            onClick={endSelect}
+            aria-label={t.chat.back}
+            title={t.chat.back}
+            onClick={props.onBack}
           >
-            <X aria-hidden="true" />
+            <ArrowLeft aria-hidden="true" />
           </button>
-          <span className="num">{t.chat.selected(picked.length)}</span>
+          {dialog && (
+            <>
+              <div className="chat-who">
+                <b>
+                  {dialog.title || formatPhone(dialog.phone) || dialog.address || dialog.channel}
+                </b>
+                <small className="num">
+                  {[
+                    formatPhone(dialog.phone) || dialog.address,
+                    dialog.is_staff
+                      ? t.chat.staffBadge
+                      : dialog.client_id
+                        ? clientLabel(dialog)
+                        : t.chat.noCard,
+                    dialog.channel,
+                    feed?.stopped ? t.chat.stopBadge : "",
+                    dialog.human_only && !dialog.is_staff ? t.chat.humanBadge : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </div>
+              {withProfile && (
+                <button
+                  className="icon-button chat-profile-toggle"
+                  type="button"
+                  aria-pressed={props.profile}
+                  aria-label={props.profile ? t.chat.profileHide : t.chat.profileShow}
+                  title={props.profile ? t.chat.profileHide : t.chat.profileShow}
+                  onClick={() => props.onProfile(!props.profile)}
+                >
+                  <PanelRight aria-hidden="true" />
+                </button>
+              )}
+              {/* На телефоне кнопки диалога уходят в меню «Ещё»: имени диалога нужно место. */}
+              <button
+                className="icon-button chat-tools-toggle"
+                type="button"
+                aria-label={t.chat.more}
+                title={t.chat.more}
+                aria-expanded={toolsOpen}
+                aria-controls={`chat-tools-${dialogId}`}
+                onClick={() => setToolsOpen(!toolsOpen)}
+              >
+                <EllipsisVertical aria-hidden="true" />
+              </button>
+              <div
+                id={`chat-tools-${dialogId}`}
+                className={toolsOpen ? "chat-tools open" : "chat-tools"}
+                onClick={() => setToolsOpen(false)}
+                onKeyDown={(event) => event.key === "Escape" && setToolsOpen(false)}
+              >
+                {feed && !dialog.is_personal && (
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-pressed={starredOpen}
+                    aria-label={t.chat.starredTitle}
+                    title={t.chat.starredTitle}
+                    onClick={() => setStarredOpen(!starredOpen)}
+                  >
+                    <Star aria-hidden="true" />
+                    <span className="chat-tool-label">{t.chat.starredTitle}</span>
+                  </button>
+                )}
+                {feed && !dialog.is_personal && (
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-pressed={feed.stopped}
+                    aria-label={stopLabel(feed.stopped, props.canLiftStop)}
+                    title={stopLabel(feed.stopped, props.canLiftStop)}
+                    disabled={busy || (feed.stopped && !props.canLiftStop)}
+                    onClick={() => toggleStop(feed.stopped)}
+                  >
+                    <MessageSquareOff aria-hidden="true" />
+                    <span className="chat-tool-label">{t.chat.toolStop}</span>
+                  </button>
+                )}
+                {!dialog.is_personal && !dialog.is_staff && (
+                  <button
+                    className="icon-button"
+                    type="button"
+                    aria-pressed={dialog.human_only}
+                    aria-label={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
+                    title={dialog.human_only ? t.chat.humanOn : t.chat.humanOff}
+                    disabled={busy}
+                    onClick={() => toggleHuman(dialog)}
+                  >
+                    {dialog.human_only ? <BotOff aria-hidden="true" /> : <Bot aria-hidden="true" />}
+                    <span className="chat-tool-label">{t.chat.toolHuman}</span>
+                  </button>
+                )}
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-pressed={dialog.is_personal}
+                  aria-label={dialog.is_personal ? t.chat.makeWork : t.chat.makePersonal}
+                  title={dialog.is_personal ? t.chat.makeWork : t.chat.makePersonal}
+                  disabled={busy}
+                  onClick={() => togglePersonal(dialog)}
+                >
+                  {dialog.is_personal ? (
+                    <Lock aria-hidden="true" />
+                  ) : (
+                    <LockOpen aria-hidden="true" />
+                  )}
+                  <span className="chat-tool-label">{t.chat.personal}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </header>
+        {feed && feed.pinned.length > 0 && (
           <button
-            className="icon-button"
+            className="chat-pinned"
             type="button"
-            aria-label={t.chat.copy}
-            title={t.chat.copy}
-            disabled={!joinTexts(chosen)}
+            aria-label={t.chat.nextPinned}
             onClick={() => {
-              void copy(joinTexts(chosen));
-              endSelect();
+              const index = pinAt % feed.pinned.length;
+              jump(feed.pinned[index].id);
+              setPinAt(index + 1);
             }}
           >
-            <Copy aria-hidden="true" />
+            <Pin aria-hidden="true" />
+            <span>
+              <small className="num">
+                {t.chat.pinnedLine((pinAt % feed.pinned.length) + 1, feed.pinned.length)}
+              </small>
+              {quoteLine(feed.pinned[pinAt % feed.pinned.length])}
+            </span>
           </button>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={t.chat.star}
-            title={t.chat.star}
-            disabled={busy || chosen.length === 0}
-            onClick={starChosen}
+        )}
+        {feed && starredOpen && (
+          <section className="chat-starred" aria-label={t.chat.starredTitle}>
+            <b>{t.chat.starredTitle}</b>
+            {feed.starred.length === 0 && <p className="muted">{t.chat.noStarred}</p>}
+            {feed.starred.map((row) => (
+              <button key={row.id} type="button" onClick={() => jump(row.id)}>
+                <small className="num">
+                  {formatMoment(row.sent_at)} · {whoOf(row, dialog)}
+                </small>
+                <span>{quoteLine(row)}</span>
+              </button>
+            ))}
+          </section>
+        )}
+        {error && <ErrorLine text={error} onRetry={reload} />}
+        {!feed && !error && <p className="muted">{t.loading}</p>}
+        {feed && (
+          <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"}>
+            {more && items.length >= 50 && (
+              <li className="chat-more">
+                <button className="ghost compact" type="button" onClick={() => void loadOlder()}>
+                  {t.chat.older}
+                </button>
+              </li>
+            )}
+            {items.length === 0 && (
+              <li className="muted">
+                {dialog?.is_personal ? t.chat.personalNote : t.chat.noMessages}
+              </li>
+            )}
+            {items.map((message) => (
+              <Bubble
+                key={message.id}
+                message={message}
+                dialog={dialog}
+                canTranscribe={feed.can_transcribe}
+                canSend={feed.can_send}
+                canNote={props.canNote && Boolean(dialog?.client_id)}
+                menu={menu?.id === message.id ? menu : null}
+                selecting={selecting}
+                picked={picked.includes(message.id)}
+                flash={flash === message.id}
+                onMenu={openMenu}
+                onCloseMenu={() => setMenu(null)}
+                onAction={onAction}
+                onReact={react}
+                onPick={(row) => setPicked((ids) => toggleId(ids, row.id))}
+                onJump={jump}
+                onChange={reload}
+              />
+            ))}
+            <li ref={end} aria-hidden="true" />
+          </ol>
+        )}
+        {notice && (
+          <p className="chat-opener" role="status">
+            {notice}
+          </p>
+        )}
+        {selecting && (
+          <div
+            className="chat-select-bar"
+            role="toolbar"
+            aria-label={t.chat.selected(picked.length)}
           >
-            <Star aria-hidden="true" />
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={t.chat.forward}
-            title={t.chat.forward}
-            disabled={chosen.length === 0 || !chosen.every(canForward)}
-            onClick={() => setForwarding(chosen.map((item) => item.id))}
-          >
-            <Forward aria-hidden="true" />
-          </button>
-        </div>
-      )}
-      {forwarding && (
-        <ForwardWindow
-          messages={forwarding}
-          onClose={(sent) => {
-            setForwarding(null);
-            if (sent) {
-              endSelect();
-              reload();
-              onChange();
-            }
-          }}
-        />
-      )}
-      {props.draftsOn &&
-        feed &&
-        dialog &&
-        !dialog.is_personal &&
-        !dialog.is_staff &&
-        !selecting && (
-          <DraftPanel
-            dialogId={dialogId}
-            waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
-            canSend={feed.can_send}
-            onUse={setText}
-            onAttach={(files) =>
-              void act(async () => {
-                for (const file of files) {
-                  await postJson(`${API}/dialogs/${dialogId}/send-library`, { file_id: file.id });
-                }
-              })
-            }
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.cancelSelect}
+              title={t.chat.cancelSelect}
+              onClick={endSelect}
+            >
+              <X aria-hidden="true" />
+            </button>
+            <span className="num">{t.chat.selected(picked.length)}</span>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.copy}
+              title={t.chat.copy}
+              disabled={!joinTexts(chosen)}
+              onClick={() => {
+                void copy(joinTexts(chosen));
+                endSelect();
+              }}
+            >
+              <Copy aria-hidden="true" />
+            </button>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.star}
+              title={t.chat.star}
+              disabled={busy || chosen.length === 0}
+              onClick={starChosen}
+            >
+              <Star aria-hidden="true" />
+            </button>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={t.chat.forward}
+              title={t.chat.forward}
+              disabled={chosen.length === 0 || !chosen.every(canForward)}
+              onClick={() => setForwarding(chosen.map((item) => item.id))}
+            >
+              <Forward aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {forwarding && (
+          <ForwardWindow
+            messages={forwarding}
+            onClose={(sent) => {
+              setForwarding(null);
+              if (sent) {
+                endSelect();
+                reload();
+                onChange();
+              }
+            }}
           />
         )}
-      {/* Лимитов переписки нет (D-062): строка видна, только если первым писать нельзя. */}
-      {feed && dialog && feed.can_send && feed.compose.blocked && (
-        <p className="chat-opener blocked">{errorText(feed.compose.blocked)}</p>
-      )}
-      {feed && dialog && feed.can_send && !selecting && (
-        <Composer
-          dialogId={dialogId}
-          text={text}
-          setText={setText}
-          blocked={Boolean(feed.compose.blocked)}
-          busy={busy}
-          act={act}
-          onError={setError}
-          reply={reply ? { id: reply.id, who: whoOf(reply, dialog), line: quoteLine(reply) } : null}
-          onCancelReply={() => setReply(null)}
-          editing={editing ? { id: editing.id, line: editing.text } : null}
-          onCancelEdit={stopEditing}
-          canPrice={props.canPrice}
-          canPriceList={props.canPriceList}
-          mail={dialog?.channel_kind === "email"}
+        {props.draftsOn &&
+          feed &&
+          dialog &&
+          !dialog.is_personal &&
+          !dialog.is_staff &&
+          !selecting && (
+            <DraftPanel
+              dialogId={dialogId}
+              waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
+              canSend={feed.can_send}
+              onUse={setText}
+              onAttach={(files) =>
+                void act(async () => {
+                  for (const file of files) {
+                    await postJson(`${API}/dialogs/${dialogId}/send-library`, { file_id: file.id });
+                  }
+                })
+              }
+            />
+          )}
+        {/* Лимитов переписки нет (D-062): строка видна, только если первым писать нельзя. */}
+        {feed && dialog && feed.can_send && feed.compose.blocked && (
+          <p className="chat-opener blocked">{errorText(feed.compose.blocked)}</p>
+        )}
+        {feed && dialog && feed.can_send && !selecting && (
+          <Composer
+            dialogId={dialogId}
+            text={text}
+            setText={setText}
+            blocked={Boolean(feed.compose.blocked)}
+            busy={busy}
+            act={act}
+            onError={setError}
+            reply={
+              reply ? { id: reply.id, who: whoOf(reply, dialog), line: quoteLine(reply) } : null
+            }
+            onCancelReply={() => setReply(null)}
+            editing={editing ? { id: editing.id, line: editing.text } : null}
+            onCancelEdit={stopEditing}
+            canPrice={props.canPrice}
+            canPriceList={props.canPriceList}
+            mail={dialog?.channel_kind === "email"}
+          />
+        )}
+        {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}
+      </section>
+      {dialog && withProfile && props.profile && (
+        <ClientPanel
+          key={dialog.client_id ?? 0}
+          me={props.me}
+          dialog={dialog}
+          onClose={() => props.onProfile(false)}
         />
       )}
-      {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}
-    </section>
+    </>
   );
+}
+
+// Хранилище браузера: в частном режиме его может не быть.
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
 export default function Chat({ me, startWith }: { me: Me; startWith?: number | null }) {
+  // Диалоги и номера — переключатель в шапке списка, а не колонка представлений:
+  // ширина экрана уходит ленте и карточке клиента (S62).
   const [view, setView] = useState("dialogs");
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
-  useViews(
-    [
-      { key: "dialogs", label: t.chat.dialogs, count: waiting, alarm: true },
-      { key: "numbers", label: t.chat.numbers },
-    ],
-    view,
-    setView,
+  const [profile, setProfile] = useState(() =>
+    profileStart(storage(), window.matchMedia("(min-width: 1100px)").matches),
   );
+  const pickProfile = useCallback((open: boolean) => {
+    setProfile(open);
+    rememberProfile(storage(), open);
+  }, []);
   const [channel, setChannel] = useState("");
   const [text, setText] = useState("");
   const query = useDebounced(text);
@@ -1000,15 +1052,45 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
     [channels],
   );
 
+  const head = (
+    <header className="inbox-head">
+      <PageTitle />
+      <span className="switch small" role="group" aria-label={t.shell.views}>
+        <button type="button" aria-pressed={view === "dialogs"} onClick={() => setView("dialogs")}>
+          {t.chat.dialogs}
+          {Boolean(waiting) && (
+            <i className="num switch-count" aria-label={t.chat.waitingCount(waiting ?? 0)}>
+              {waiting}
+            </i>
+          )}
+        </button>
+        <button type="button" aria-pressed={view === "numbers"} onClick={() => setView("numbers")}>
+          {t.chat.numbers}
+        </button>
+      </span>
+    </header>
+  );
+
   return (
     <>
-      <div className="section-head">
-        <h1>{t.menu.chat}</h1>
-      </div>
-      {view === "numbers" && <Numbers me={me} data={channels} onChange={reload} />}
+      {view === "numbers" && (
+        <div className="inbox-numbers">
+          {head}
+          <Numbers me={me} data={channels} onChange={reload} />
+        </div>
+      )}
       {view === "dialogs" && (
-        <div className={open === null ? "chat" : "chat opened"}>
+        <div
+          className={[
+            "chat",
+            open === null ? "" : "opened",
+            open !== null && profile ? "with-profile" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
           <section className="chat-list" aria-label={t.chat.dialogs}>
+            {head}
             <div className="toolbar">
               <label className="search">
                 <Search aria-hidden="true" />
@@ -1077,7 +1159,11 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
           ) : (
             <Feed
               key={open}
+              me={me}
               dialogId={open}
+              canProfile={me.menu.includes("clients")}
+              profile={profile}
+              onProfile={pickProfile}
               draftsOn={draftsOn}
               canLiftStop={me.actions.includes("chat.numbers")}
               canNote={me.actions.includes("clients.edit")}

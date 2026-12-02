@@ -6,7 +6,7 @@ import { problemText, useDebounced } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type { SamplePage, StockQueue } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 import OrderWindow from "./OrderWindow";
 import { OrderCard } from "./Orders";
 import { SampleCard, SampleWindow } from "./Samples";
@@ -94,7 +94,7 @@ export default function Stock({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.stock}</h1>
+        <PageTitle />
       </div>
       <p className="muted hint-line">
         {wanted ? s.sampleHints[wanted] : s.hints[view as (typeof VIEWS)[number]]}

@@ -202,7 +202,20 @@ def test_every_role_has_a_menu_from_known_sections():
     for sections in MENU.values():
         assert set(sections) <= set(ALL_SECTIONS)
     assert MENU[Role.AGENT] == []
-    assert MENU[Role.PLATFORM_OWNER] == ALL_SECTIONS
+    assert set(MENU[Role.PLATFORM_OWNER]) == set(ALL_SECTIONS)
+
+
+def test_menu_starts_with_the_home_screen_then_follows_one_order():
+    """S62: главный экран роли первым (вкладка «Роли и экраны»), остальное — общим порядком."""
+    homes = {Role.PLATFORM_OWNER: "console", Role.CATALOG_KEEPER: "catalog_queue",
+             Role.STOREKEEPER: "stock", Role.TECHNOLOGIST: "samples", Role.MARKETER: "campaigns",
+             Role.MANAGER: "my_day", Role.DIRECTOR: "my_day"}  # fmt: skip
+    for role, home in homes.items():
+        assert MENU[role][0] == home, role
+    for role, sections in MENU.items():
+        rest = sections[1:]
+        assert rest == sorted(rest, key=ALL_SECTIONS.index), role
+    assert MENU[Role.SALES_HEAD][:4] == ["my_day", "chat", "clients", "orders"]
 
 
 # Главный экран раздела требует право: роль с разделом в меню имеет это право.

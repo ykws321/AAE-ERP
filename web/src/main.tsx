@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/golos-text";
+import "@fontsource-variable/inter";
 import "./theme.css";
 import App from "./App";
 

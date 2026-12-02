@@ -35,6 +35,13 @@ QUEUE_STATUSES = {"активна", "бэклог", "готово", "архив"
 DECISIONS_HEADER = [
     "id", "дата", "решение", "кто", "почему", "где применено", "как проверить", "заменяет",
 ]  # fmt: skip
+# Реестр сквозной проверки (T27, D-109): 1 строка = 1 проверка системы против требования.
+AUDIT_HEADER = [
+    "id", "область", "требование", "источник", "как проверить", "статус", "доказательство",
+    "задача", "дата",
+]  # fmt: skip
+AUDIT_OPEN = {"не проверено", "расхождение"}
+AUDIT_STATUSES = AUDIT_OPEN | {"совпало", "ждёт владельца"}
 RISKS_HEADER = [
     "риск",
     "вероятность",
@@ -157,6 +164,46 @@ def check_decisions(root: Path, problems: list[str]) -> None:
             problems.append(f"{name}: поле «заменяет» называет неизвестное решение")
 
 
+def check_audit(root: Path, problems: list[str]) -> None:
+    """Реестр проверок: «совпало» — только с доказательством и датой; «расхождение» — только
+    с задачей из очереди; «ждёт владельца» — с вопросом в поле «доказательство»."""
+    rows = read_csv(root / "registry/audit.csv", AUDIT_HEADER, problems)
+    tasks = set()
+    if (root / "registry/queue.csv").is_file():
+        tasks = {row["id"] for row in read_csv(root / "registry/queue.csv", QUEUE_HEADER, [])}
+    ids = [row["id"] for row in rows]
+    for row in rows:
+        name = f"audit.csv {row['id']}"
+        if not row["id"] or ids.count(row["id"]) > 1:
+            problems.append(f"{name}: id пустой или повторяется")
+        if not (row["область"] and row["требование"] and row["источник"] and row["как проверить"]):
+            problems.append(f"{name}: пустая область, требование, источник или способ проверки")
+        if len(row["требование"]) > 300:
+            problems.append(f"{name}: требование длиннее 300 знаков")
+        if row["статус"] not in AUDIT_STATUSES:
+            problems.append(f"{name}: неизвестный статус {row['статус']!r}")
+        if row["статус"] == "совпало" and not (row["доказательство"] and is_date(row["дата"])):
+            problems.append(f"{name}: статус «совпало» без доказательства или без даты")
+        if row["статус"] == "расхождение" and row["задача"] not in tasks:
+            problems.append(f"{name}: расхождение без задачи из очереди")
+        if row["статус"] == "ждёт владельца" and not row["доказательство"]:
+            problems.append(f"{name}: «ждёт владельца» без вопроса в поле «доказательство»")
+        if row["задача"] and row["задача"] not in tasks:
+            problems.append(f"{name}: задача {row['задача']!r} не найдена в очереди")
+        if row["дата"] and not is_date(row["дата"]):
+            problems.append(f"{name}: дата не в виде ГГГГ-ММ-ДД")
+
+
+def audit_counts(root: Path) -> dict[str, dict[str, int]]:
+    """Счёт реестра проверок: область -> статус -> число строк. Плохая строка не считается."""
+    counts: dict[str, dict[str, int]] = {}
+    for row in read_csv(root / "registry/audit.csv", AUDIT_HEADER, []):
+        area = counts.setdefault(row["область"], dict.fromkeys(sorted(AUDIT_STATUSES), 0))
+        if row["статус"] in area:
+            area[row["статус"]] += 1
+    return counts
+
+
 def check_risks(root: Path, problems: list[str]) -> None:
     for number, row in enumerate(read_csv(root / "registry/risks.csv", RISKS_HEADER, problems), 2):
         if not all(row.values()):
@@ -249,6 +296,8 @@ def check(root: Path) -> tuple[list[str], int]:
         check_queue(root, problems)
     if "governance/decisions.csv" not in missing:
         check_decisions(root, problems)
+    if (root / "registry/audit.csv").is_file():
+        check_audit(root, problems)
     if "registry/risks.csv" not in missing:
         check_risks(root, problems)
     check_mutations(root, problems)

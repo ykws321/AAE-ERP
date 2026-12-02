@@ -95,8 +95,8 @@
   min-height: 48px;
   margin-top: 6px;
   font-weight: 600;
-  color: var(--accent-ink);
-  background: var(--accent);
+  color: var(--action-ink);
+  background: var(--action);
   border: 0;
   border-radius: var(--r-m);
   transition:
@@ -143,8 +143,8 @@
   font-size: var(--t-s);
   font-weight: 800;
   letter-spacing: 0.02em;
-  color: var(--accent-ink);
-  background: var(--accent);
+  color: var(--brand-ink);
+  background: var(--brand);
   border-radius: var(--r-m);
 }
 
@@ -205,15 +205,16 @@
   background: var(--rail-on);
 }
 
-/* Полоса акцента у активного раздела */
+/* Полоса акцента у активного раздела. Стоит внутри кнопки: колонка с прокруткой
+   обрезает всё, что выходит за её край. */
 .rail .nav button[aria-current="page"]::before {
   position: absolute;
   top: 12px;
   bottom: 12px;
-  left: -6px;
+  left: 0;
   width: 3px;
   content: "";
-  background: var(--accent);
+  background: var(--rail-mark);
   border-radius: 0 3px 3px 0;
 }
 
@@ -221,6 +222,112 @@
   flex-shrink: 0;
   width: 20px;
   height: 20px;
+}
+
+/* Фокус клавиатуры на тёмной колонке: светлая рамка, графитовая там не видна. */
+.rail :focus-visible {
+  outline-color: var(--rail-ink-on);
+}
+
+/* Невысокий экран: колонка показывает только значки. Имя раздела — во всплывающей подсказке
+   и для чтения с экрана. Так 13 разделов помещаются в экран 1280×720 без прокрутки (S62). */
+@media (max-height: 820px) {
+  .rail .nav button {
+    min-height: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .rail .nav button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .rail .nav button[aria-current="page"]::before {
+    top: 8px;
+    bottom: 8px;
+  }
+}
+
+/* Всплывающее меню: профиль, «Управление». Плотная поверхность с тенью окна. */
+.flyout {
+  position: fixed;
+  z-index: 50;
+  display: grid;
+  gap: 2px;
+  min-width: 220px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--raise-shadow);
+}
+
+.flyout button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 10px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--r-s);
+}
+
+.flyout button:hover {
+  background: var(--surface-2);
+}
+
+.flyout button[aria-current="page"] {
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+
+.flyout svg {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-2);
+}
+
+.flyout hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.flyout-who {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px 8px;
+  margin: 0;
+}
+
+.flyout-who b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flyout-who span {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+
+.topbar .avatar {
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
 }
 
 .rail .nav span {
@@ -430,55 +537,6 @@
 .more-grid svg {
   width: 22px;
   height: 22px;
-}
-
-.more-who {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 14px;
-  margin-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
-.who-button {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  margin: -6px -8px;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  background: none;
-  border: 0;
-  border-radius: var(--r-s);
-  transition: background var(--fast) var(--ease);
-}
-
-.who-button:hover,
-.who-button:focus-visible {
-  background: var(--accent-soft);
-  outline: none;
-}
-
-.who-button b,
-.who-button span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.who-button b {
-  font-weight: 600;
-}
-
-.who-button span {
-  font-size: var(--t-s);
-  color: var(--ink-2);
 }
 
 /* ---------- Каркас: телефон ---------- */

@@ -6,7 +6,7 @@ import { formatDate, formatMoney, formatPack } from "../format";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList } from "../hooks";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
 export default function Products() {
@@ -23,7 +23,7 @@ export default function Products() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.products}</h1>
+        <PageTitle />
       </div>
       <div className="toolbar">
         <label className="search">

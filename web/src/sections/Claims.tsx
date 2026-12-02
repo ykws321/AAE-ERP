@@ -8,7 +8,7 @@ import { problemText, useDebounced } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
-import { Empty, ErrorLine, Modal, NoteLine, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, PageTitle, TextField } from "../ui";
 import type { Note } from "../ui";
 import { ClientPick } from "./Orders";
 
@@ -499,7 +499,7 @@ export default function Claims({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.claims}</h1>
+        <PageTitle />
         {me.actions.includes("claims.create") && (
           <button className="primary with-icon" type="button" onClick={() => setAdding(true)}>
             <Plus aria-hidden="true" />

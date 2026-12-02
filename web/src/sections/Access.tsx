@@ -5,7 +5,7 @@ import { getJson, postJson } from "../api";
 import { formatDate } from "../format";
 import { problemText, useList } from "../hooks";
 import { t } from "../strings";
-import { ErrorLine, Modal, NoteLine, PasswordField, TextField } from "../ui";
+import { ErrorLine, Modal, NoteLine, PageTitle, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 
 type Person = {
@@ -64,7 +64,7 @@ export default function Access() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.access}</h1>
+        <PageTitle />
         <button className="primary compact" type="button" onClick={() => setAdding(true)}>
           <UserPlus aria-hidden="true" />
           {t.access.add}
@@ -105,7 +105,7 @@ export default function Access() {
                 {t.roles[person.role] ?? person.role}
               </span>
               <span className="cell-status" role="cell">
-                <span className={person.is_active ? "badge status-active" : "badge status-refused"}>
+                <span className={person.is_active ? "badge" : "badge status-refused"}>
                   {person.is_active ? t.access.active : t.access.off}
                 </span>
               </span>

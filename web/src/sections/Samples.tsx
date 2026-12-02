@@ -8,7 +8,7 @@ import { problemText, useDebounced } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
-import { Empty, ErrorLine, Modal, NoteLine, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, PageTitle, TextField } from "../ui";
 import type { Note } from "../ui";
 
 const API = "/api/v1/samples";
@@ -384,7 +384,7 @@ export default function Samples({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.samples}</h1>
+        <PageTitle />
       </div>
       <p className="muted hint-line">{s.hints[view]}</p>
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
