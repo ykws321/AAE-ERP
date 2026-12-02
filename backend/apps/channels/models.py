@@ -92,6 +92,19 @@ class Channel(models.Model):
     history_done_at = models.DateTimeField(null=True, blank=True)
     # Первое подключение номера к шлюзу.
     linked_at = models.DateTimeField(null=True, blank=True)
+    # Почтовый ящик (S25): адрес, серверы, вход. Пароль хранит хранилище ключей в виде шифра.
+    mail_address = models.CharField("адрес ящика", max_length=254, blank=True)
+    imap_host = models.CharField("сервер IMAP", max_length=253, blank=True)
+    imap_port = models.PositiveIntegerField("порт IMAP", default=993)
+    smtp_host = models.CharField("сервер SMTP", max_length=253, blank=True)
+    smtp_port = models.PositiveIntegerField("порт SMTP", default=465)
+    mail_login = models.CharField("вход в ящик", max_length=254, blank=True)
+    mail_secret = models.TextField("пароль ящика, шифр", blank=True)
+    # Место чтения «Входящих»: письма с UID больше mail_uid система ещё не читала.
+    mail_uid = models.PositiveBigIntegerField(default=0)
+    mail_uidvalidity = models.PositiveBigIntegerField(default=0)
+    # Последняя ошибка ящика: код для экрана «Номера и ящики».
+    mail_error = models.CharField(max_length=40, blank=True)
     # Пауза номера по сигналу риска. Ставит система или руководитель, снимает владелец платформы.
     paused_at = models.DateTimeField(null=True, blank=True)
     pause_reason = models.CharField(max_length=20, choices=Pause.choices, blank=True)
@@ -147,7 +160,8 @@ class Dialog(models.Model):
     """Переписка 1 номера компании с 1 собеседником."""
 
     channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="dialogs")
-    chat_id = models.CharField("собеседник в канале", max_length=80)
+    # Адрес собеседника: адрес WhatsApp или почта (до 254 знаков, S25).
+    chat_id = models.CharField("собеседник в канале", max_length=254)
     title = models.CharField("имя собеседника", max_length=120, blank=True)
     phone = models.CharField(max_length=20, blank=True)
     client = models.ForeignKey(
@@ -229,6 +243,8 @@ class Message(models.Model):
     direction = models.CharField(max_length=3, choices=Direction.choices)
     origin = models.CharField(max_length=10, choices=Origin.choices)
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.TEXT)
+    # Тема письма (S25). У сообщения WhatsApp темы нет.
+    subject = models.CharField(max_length=255, blank=True)
     text = models.TextField(blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
     # Причина состояния «ошибка»: код для экрана.
@@ -301,7 +317,7 @@ class Stop(models.Model):
     """
 
     # Телефон собеседника. У диалога без телефона — его имя в канале.
-    contact = models.CharField("собеседник", max_length=80, unique=True)
+    contact = models.CharField("собеседник", max_length=254, unique=True)
     dialog = models.ForeignKey(
         Dialog, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

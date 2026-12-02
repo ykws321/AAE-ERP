@@ -55,10 +55,12 @@ function clientLabel(dialog: ChatDialog): string {
   return dialog.client && dialog.client !== dialog.title ? dialog.client : "";
 }
 
-function Attachment({ message }: { message: ChatMessage }) {
+function Attachment({ message, mail = false }: { message: ChatMessage; mail?: boolean }) {
   const media = message.media;
   if (!media) {
-    return message.media_error ? <p className="msg-note">{t.chat.mediaLost}</p> : null;
+    if (!message.media_error) return null;
+    // Вложение письма система не сохранила: оно больше предела или пустое (S25).
+    return <p className="msg-note">{mail ? t.chat.mediaLostMail : t.chat.mediaLost}</p>;
   }
   if (message.kind === "image") {
     return (
@@ -351,8 +353,11 @@ function Bubble(props: {
       {message.deleted && <p className="msg-note">{t.chat.deletedBy[message.deleted]}</p>}
       <Call message={message} />
       <Contacts message={message} />
-      <Attachment message={message} />
+      <Attachment message={message} mail={props.dialog?.channel_kind === "email"} />
       <Transcript message={message} canAsk={props.canTranscribe} onDone={props.onChange} />
+      {message.subject && message.kind === "text" && (
+        <p className="msg-subject">{message.subject}</p>
+      )}
       {message.text && <p>{message.text}</p>}
       {first && message.original_text && (
         <p className="msg-note">{t.chat.firstText(message.original_text)}</p>
@@ -393,6 +398,7 @@ function Bubble(props: {
           message={message}
           canSend={props.canSend}
           canNote={props.canNote}
+          mail={props.dialog?.channel_kind === "email"}
           up={props.menu.up}
           onReact={(emoji) => props.onReact(message, emoji)}
           onAction={(action) => props.onAction(message, action)}
@@ -639,10 +645,10 @@ function Feed(props: {
         {dialog && (
           <>
             <div className="chat-who">
-              <b>{dialog.title || formatPhone(dialog.phone) || dialog.channel}</b>
+              <b>{dialog.title || formatPhone(dialog.phone) || dialog.address || dialog.channel}</b>
               <small className="num">
                 {[
-                  formatPhone(dialog.phone),
+                  formatPhone(dialog.phone) || dialog.address,
                   dialog.client_id ? clientLabel(dialog) : t.chat.noCard,
                   dialog.channel,
                   feed?.stopped ? t.chat.stopBadge : "",
@@ -900,6 +906,7 @@ function Feed(props: {
           onCancelEdit={stopEditing}
           canPrice={props.canPrice}
           canPriceList={props.canPriceList}
+          mail={dialog?.channel_kind === "email"}
         />
       )}
       {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}
@@ -1033,7 +1040,12 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
                     aria-current={open === dialog.id}
                     onClick={() => setOpen(dialog.id)}
                   >
-                    <b>{dialog.title || formatPhone(dialog.phone) || dialog.channel}</b>
+                    <b>
+                      {dialog.title ||
+                        formatPhone(dialog.phone) ||
+                        dialog.address ||
+                        dialog.channel}
+                    </b>
                     <small className="num">{formatMoment(dialog.last_at)}</small>
                     <span>
                       {dialog.is_personal

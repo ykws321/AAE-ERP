@@ -4555,3 +4555,10 @@ button.day-tile:hover {
 .day-load small.late {
   font-size: var(--t-s);
 }
+
+/* Письмо в ленте (S25): тема над текстом. */
+.msg-subject {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

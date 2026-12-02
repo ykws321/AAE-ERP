@@ -22,6 +22,7 @@ function message(fields: Partial<ChatMessage> = {}): ChatMessage {
     direction: "out",
     origin: "system",
     kind: "text",
+    subject: "",
     text: "Добрый день",
     status: "sent",
     author: "Тимур",

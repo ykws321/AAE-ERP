@@ -68,7 +68,9 @@ LOST_REASONS = (
     "no_contact",
     "not_target",
 )
-SOURCES = ("whatsapp", "instagram", "call", "site", "referral", "exhibition", "base", "other")
+SOURCES = (
+    "whatsapp", "instagram", "email", "call", "site", "referral", "exhibition", "base", "other",
+)  # fmt: skip
 
 
 # Сделку воронки «Возврат клиента» создаёт только система.

@@ -525,6 +525,23 @@ MUTATIONS = [
         "target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()",
         "target = User.objects.filter(pk=to_id).first()",
     ),
+    # Почтовый ящик (S25): пароль в журнал не идёт, рассылок нет, действия WhatsApp закрыты.
+    (
+        "apps/channels/service.py",
+        '        done["mail_password"] = True',
+        '        done["mail_password"] = password',
+    ),
+    (
+        "apps/channels/service.py",
+        "    rows = Channel.objects.filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)",
+        "    rows = Channel.objects.filter(mode=Channel.Mode.SEND)",
+    ),
+    (
+        "apps/channels/service.py",
+        "    _messenger_only(message.dialog)\n    if message.kind == Message.Kind.CALL:",
+        "    if message.kind == Message.Kind.CALL:",
+    ),
+    ("apps/channels/mail.py", "address == own_address.lower() or _robot(message)", "False"),
 ]
 
 

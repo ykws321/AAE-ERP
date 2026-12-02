@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Pause, Pencil, Play, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
+import { Mail, Pause, Pencil, Play, Plug, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
 import { clockOptions, formatCount, formatMoment, formatPhone } from "../format";
@@ -77,6 +77,8 @@ function QrWindow({ channel, onClose }: { channel: ChatChannel; onClose: () => v
 
 function NumberForm(props: {
   channel: ChatChannel | null;
+  // Новый канал: номер WhatsApp или почтовый ящик (S25).
+  kind: string;
   data: ChatChannels;
   canMode: boolean;
   canLimit: boolean;
@@ -101,6 +103,14 @@ function NumberForm(props: {
   const [hoursFrom, setHoursFrom] = useState(channel?.hours_from ?? "10:00");
   const [hoursTo, setHoursTo] = useState(channel?.hours_to ?? "18:00");
   const [days, setDays] = useState(channel?.send_days ?? "12345");
+  const mailbox = (channel?.kind ?? props.kind) === "email";
+  const [address, setAddress] = useState(channel?.mail_address ?? "");
+  const [imapHost, setImapHost] = useState(channel?.imap_host ?? "");
+  const [imapPort, setImapPort] = useState(String(channel?.imap_port ?? 993));
+  const [smtpHost, setSmtpHost] = useState(channel?.smtp_host ?? "");
+  const [smtpPort, setSmtpPort] = useState(String(channel?.smtp_port ?? 465));
+  const [login, setLogin] = useState(channel?.mail_login ?? "");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -114,7 +124,19 @@ function NumberForm(props: {
     };
     if (rule) body.lead_rule = rule;
     if (channel && props.canMode && mode !== channel.mode) body.mode = mode;
-    if (channel) {
+    if (mailbox) {
+      if (!channel) body.kind = "email";
+      Object.assign(body, {
+        mail_address: address,
+        imap_host: imapHost,
+        imap_port: Number(imapPort) || 0,
+        smtp_host: smtpHost,
+        smtp_port: Number(smtpPort) || 0,
+        mail_login: login || address,
+      });
+      // Пустое поле пароля не меняет пароль: сервер его не отдаёт.
+      if (password) body.mail_password = password;
+    } else if (channel) {
       body.gap_seconds = Number(gap) || 0;
       body.typing_on = typing;
       body.typing_cps = Number(speed) || 0;
@@ -150,16 +172,91 @@ function NumberForm(props: {
 
   return (
     <Modal
-      title={channel ? t.chat.editNumber : t.chat.addNumber}
+      title={
+        mailbox
+          ? channel
+            ? t.chat.editMailbox
+            : t.chat.addMailbox
+          : channel
+            ? t.chat.editNumber
+            : t.chat.addNumber
+      }
       sticky
       onClose={() => props.onClose(false)}
     >
       <form className="form card-form" onSubmit={save}>
-        <TextField label={t.chat.numberTitle} value={title} onChange={setTitle} required />
-        <p className="form-hint">{t.chat.numberHint}</p>
+        <TextField
+          label={mailbox ? t.chat.mailboxTitle : t.chat.numberTitle}
+          value={title}
+          onChange={setTitle}
+          required
+        />
+        <p className="form-hint">{mailbox ? t.chat.mailboxHint : t.chat.numberHint}</p>
+        {mailbox && (
+          <fieldset className="checks">
+            <legend>{t.chat.mailServers}</legend>
+            <p className="form-hint">{t.chat.mailServersHint}</p>
+            <TextField
+              label={t.chat.mailAddress}
+              type="email"
+              value={address}
+              onChange={setAddress}
+              required
+            />
+            <div className="pair">
+              <TextField label={t.chat.imapHost} value={imapHost} onChange={setImapHost} required />
+              <label className="field">
+                {t.chat.imapPort}
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={imapPort}
+                  onChange={(event) => setImapPort(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="pair">
+              <TextField label={t.chat.smtpHost} value={smtpHost} onChange={setSmtpHost} required />
+              <label className="field">
+                {t.chat.smtpPort}
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={smtpPort}
+                  onChange={(event) => setSmtpPort(event.target.value)}
+                />
+              </label>
+            </div>
+            <label className="field">
+              {t.chat.mailLogin}
+              <input
+                autoComplete="off"
+                value={login}
+                placeholder={address}
+                onChange={(event) => setLogin(event.target.value)}
+              />
+              <small className="form-hint">{t.chat.mailLoginHint}</small>
+            </label>
+            <label className="field">
+              {t.chat.mailPassword}
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                required={!channel?.mail_password_set}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <small className="form-hint">
+                {channel?.mail_password_set ? t.chat.mailPasswordSet : t.chat.mailPasswordHint}
+              </small>
+            </label>
+          </fieldset>
+        )}
         <fieldset className="checks">
-          <legend>{t.chat.members}</legend>
-          <p className="form-hint">{t.chat.membersHint}</p>
+          <legend>{mailbox ? t.chat.mailMembers : t.chat.members}</legend>
+          <p className="form-hint">{mailbox ? t.chat.mailMembersHint : t.chat.membersHint}</p>
           {data.people.map((person) => (
             <label key={person.id}>
               <input
@@ -175,7 +272,7 @@ function NumberForm(props: {
         </fieldset>
         <div className="pair">
           <label className="field">
-            {t.chat.owner}
+            {mailbox ? t.chat.mailOwner : t.chat.owner}
             <select value={owner} onChange={(event) => setOwner(event.target.value)}>
               <option value="">{t.chat.noOwner}</option>
               {data.people.map((person) => (
@@ -191,7 +288,7 @@ function NumberForm(props: {
               {!channel && <option value="" />}
               {data.rules.map((code) => (
                 <option key={code} value={code}>
-                  {t.chatRules[code] ?? code}
+                  {(mailbox ? t.mailRules : t.chatRules)[code] ?? code}
                 </option>
               ))}
             </select>
@@ -210,7 +307,7 @@ function NumberForm(props: {
             <small className="form-hint">{t.chat.modeHint}</small>
           </label>
         )}
-        {channel && (
+        {channel && !mailbox && (
           <fieldset className="checks">
             <legend>{t.chat.tempo}</legend>
             <p className="form-hint">{t.chat.tempoHint}</p>
@@ -258,7 +355,7 @@ function NumberForm(props: {
             )}
           </fieldset>
         )}
-        {channel && (
+        {channel && !mailbox && (
           <fieldset className="checks">
             <legend>{t.chat.mailing}</legend>
             <p className="form-hint">{t.chat.mailingHint}</p>
@@ -423,7 +520,8 @@ export default function Numbers(props: {
 }) {
   const { data, onChange } = props;
   const canManage = props.me.actions.includes("chat.numbers");
-  const [editing, setEditing] = useState<ChatChannel | "new" | null>(null);
+  // Новый канал: «whatsapp» или «email». Правка: сам канал.
+  const [editing, setEditing] = useState<ChatChannel | "whatsapp" | "email" | null>(null);
   const [qr, setQr] = useState<ChatChannel | null>(null);
   const [pausing, setPausing] = useState<ChatChannel | null>(null);
   const canResume = props.me.actions.includes("chat.resume");
@@ -456,12 +554,13 @@ export default function Numbers(props: {
   function connect(channel: ChatChannel) {
     void act(async () => {
       await postJson(`${API}/${channel.id}/connect`);
-      setQr(channel);
+      // Ящик подключается сразу: QR-кода у почты нет. Ошибку входа покажет карточка.
+      if (channel.kind !== "email") setQr(channel);
     });
   }
 
   function logout(channel: ChatChannel) {
-    if (!window.confirm(t.chat.logoutAsk)) return;
+    if (!window.confirm(channel.kind === "email" ? t.chat.mailLogoutAsk : t.chat.logoutAsk)) return;
     void act(() => postJson(`${API}/${channel.id}/logout`));
   }
 
@@ -475,9 +574,13 @@ export default function Numbers(props: {
     <>
       {canManage && (
         <div className="toolbar">
-          <button className="primary compact" type="button" onClick={() => setEditing("new")}>
+          <button className="primary compact" type="button" onClick={() => setEditing("whatsapp")}>
             <Plus aria-hidden="true" />
             {t.chat.addNumber}
+          </button>
+          <button className="ghost compact" type="button" onClick={() => setEditing("email")}>
+            <Mail aria-hidden="true" />
+            {t.chat.addMailbox}
           </button>
         </div>
       )}
@@ -488,7 +591,9 @@ export default function Numbers(props: {
       <ul className="numbers">
         {data.items.map((channel) => {
           const owner = channel.members.find((person) => person.id === channel.owner_id);
-          const rule = t.chatRules[channel.lead_rule] ?? channel.lead_rule;
+          const mailbox = channel.kind === "email";
+          const rule =
+            (mailbox ? t.mailRules : t.chatRules)[channel.lead_rule] ?? channel.lead_rule;
           return (
             <li key={channel.id} className="number-card">
               <header>
@@ -504,12 +609,20 @@ export default function Numbers(props: {
                 </p>
               )}
               <p className="num">
-                {[t.chatKinds[channel.kind], formatPhone(channel.phone)]
+                {[
+                  t.chatKinds[channel.kind],
+                  mailbox ? channel.mail_address : formatPhone(channel.phone),
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </p>
+              {mailbox && channel.mail_error && (
+                <p className="pause-note" role="status">
+                  {t.errors[channel.mail_error] ?? channel.mail_error}
+                </p>
+              )}
               <dl>
-                <dt>{t.chat.members}</dt>
+                <dt>{mailbox ? t.chat.mailMembers : t.chat.members}</dt>
                 <dd>{channel.members.map((person) => person.name).join(", ") || t.chat.nobody}</dd>
                 <dt>{t.chat.rule}</dt>
                 <dd>{owner && channel.lead_rule === "owner" ? owner.name : rule}</dd>
@@ -517,9 +630,13 @@ export default function Numbers(props: {
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
-              <p className="muted num">
-                {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
-              </p>
+              {mailbox ? (
+                <p className="muted">{t.chat.mailRead}</p>
+              ) : (
+                <p className="muted num">
+                  {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
+                </p>
+              )}
               <History channel={channel} />
               <StudyLine study={studies[channel.id]} />
               {canManage && (
@@ -531,19 +648,21 @@ export default function Numbers(props: {
                       disabled={busy}
                       onClick={() => connect(channel)}
                     >
-                      <QrCode aria-hidden="true" />
-                      {t.chat.connect}
+                      {mailbox ? <Plug aria-hidden="true" /> : <QrCode aria-hidden="true" />}
+                      {mailbox ? t.chat.mailConnect : t.chat.connect}
                     </button>
                   )}
-                  <button
-                    className="ghost compact"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void act(() => postJson(`${API}/${channel.id}/refresh`))}
-                  >
-                    <RefreshCw aria-hidden="true" />
-                    {t.chat.check}
-                  </button>
+                  {!mailbox && (
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act(() => postJson(`${API}/${channel.id}/refresh`))}
+                    >
+                      <RefreshCw aria-hidden="true" />
+                      {t.chat.check}
+                    </button>
+                  )}
                   <button
                     className="ghost compact"
                     type="button"
@@ -560,10 +679,10 @@ export default function Numbers(props: {
                       onClick={() => logout(channel)}
                     >
                       <Unplug aria-hidden="true" />
-                      {t.chat.logout}
+                      {mailbox ? t.chat.mailLogout : t.chat.logout}
                     </button>
                   )}
-                  {!channel.paused && (
+                  {!channel.paused && !mailbox && (
                     <button
                       className="ghost compact"
                       type="button"
@@ -594,7 +713,8 @@ export default function Numbers(props: {
       <p className="muted">{t.chat.gateway}</p>
       {editing !== null && (
         <NumberForm
-          channel={editing === "new" ? null : editing}
+          channel={typeof editing === "string" ? null : editing}
+          kind={typeof editing === "string" ? editing : editing.kind}
           data={data}
           canMode={props.me.actions.includes("chat.mode")}
           canLimit={props.me.actions.includes("chat.limit")}
