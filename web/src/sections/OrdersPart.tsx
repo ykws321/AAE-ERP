@@ -104,6 +104,11 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
         <span title={o.debtHint}>
           {o.debt}: <b className="num">{money(data.debt)}</b>
         </span>
+        {data.free_limit !== null && (
+          <span title={o.freeLimitHint}>
+            {o.freeLimit}: <b className="num">{money(data.free_limit)}</b>
+          </span>
+        )}
         {data.overdue_orders > 0 && (
           <span className="badge status-refused">
             {o.overdue(data.overdue_orders, money(data.overdue))}

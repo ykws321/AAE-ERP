@@ -87,6 +87,16 @@ def test_reports_texts_match_the_server():
     assert keys_of("debtAges") == set(metrics.DEBT_AGES)
 
 
+def test_every_report_table_has_a_title():
+    """Таблица панели без подписи показала бы код вместо заголовка (A-032: «clients»)."""
+    text = (BACKEND / "apps/reports/service.py").read_text(encoding="utf-8")
+    server = set(re.findall(r'"key": "(\w+)",\s+"columns"', text))
+    assert {"managers", "clients", "top"} <= server
+    block = re.search(r"^    tables: \{\n(.*?)^    \}", STRINGS, re.S | re.M).group(1)
+    titles = set(re.findall(r"^      (\w+):", block, re.M))
+    assert server <= titles, server - titles
+
+
 def test_role_home_texts_match_the_server():
     """Главный экран роли (S47): имя экрана по роли и состояния обмена с 1С имеют подписи."""
     from apps.accounts.models import Role

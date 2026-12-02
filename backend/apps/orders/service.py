@@ -1027,6 +1027,10 @@ def client_summary(user, client_id: int) -> dict:
     """Заказы в карточке клиента: условия, долг, последние заказы, частые товары."""
     client = clients.get_client(client_id)
     terms = terms_of(client.pk)
+    owed = debt(client.pk)
+    # Свободный лимит (A-035): лимит минус долг, не меньше 0. Лимит 0 — отсрочки в долг нет,
+    # свободно 0. Условий нет — нет и лимита: None.
+    free = max(terms.credit_limit - owed["debt"], Decimal(0)) if terms else None
     last = list(
         _counted(visible(user).filter(client=client).select_related("client", "owner"))
         .order_by("-id")[:5]
@@ -1035,7 +1039,8 @@ def client_summary(user, client_id: int) -> dict:
         "client_id": client.pk,
         "client_name": client.name,
         "terms": terms_view(terms),
-        **debt(client.pk),
+        **owed,
+        "free_limit": free,
         "orders": [row_out(row) for row in last],
         "frequent": frequent(client.pk),
         "rhythm": deals.rhythm_view(client.pk),

@@ -265,6 +265,8 @@ def test_terms_decide_which_order_needs_approval(client, people, kinds, shop, ca
     body = {"price_type_id": kinds["opt"].pk, "deferral_days": 14, "credit_limit": "100000",
             "docs": "always"}  # fmt: skip
     assert post_json(client, f"{API}/clients/{cafe.pk}/terms", body).status_code == 403
+    # Условий нет: свободного лимита нет (A-035).
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["free_limit"] is None
     chat.login(client, people["head"])
     for bad, code in (
         ({"price_type_id": kinds["old"].pk}, "bad_price_type"),
@@ -280,6 +282,7 @@ def test_terms_decide_which_order_needs_approval(client, people, kinds, shop, ca
     summary = post_json(client, f"{API}/clients/{cafe.pk}/terms", body).json()
     assert summary["terms"]["deferral_days"] == 14 and summary["terms"]["price_type"] == "Опт"
     assert summary["terms"]["credit_limit"] == "100000.00"
+    assert summary["free_limit"] == "100000.00"  # долга нет: свободен весь лимит
     log = AuditLog.objects.get(action="orders.terms_changed")
     assert log.data["before"] is None and log.data["after"]["docs"] == "always"
 
@@ -478,6 +481,8 @@ def test_deferred_order_ships_first_then_waits_for_payment_and_goes_overdue(clie
     chat.login(client, people["manager"])
     summary = client.get(f"{API}/clients/{cafe.pk}").json()
     assert (summary["debt"], summary["overdue"], summary["overdue_orders"]) == ("26000.00", "0", 0)
+    # Свободный лимит в карточке клиента (A-035): лимит 100 000 минус долг 26 000.
+    assert summary["free_limit"] == "74000.00"
     Order.objects.filter(pk=number).update(due_on=timezone.localdate())
     assert client.get(f"{API}/attention").json() == []  # срок сегодня — ещё не просрочка
     assert client.get(f"{API}/clients/{cafe.pk}").json()["overdue_orders"] == 0

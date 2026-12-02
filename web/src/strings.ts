@@ -1626,6 +1626,8 @@ export const t = {
     creditLimitHint: "Предел неоплаченных отгрузок по отсрочке.",
     debt: "Долг по заказам системы",
     debtHint: "Отгружено и не оплачено. Долг из 1С система прочитает позже.",
+    freeLimit: "Свободный лимит",
+    freeLimitHint: "Лимит отсрочки минус долг. Заказ сверх лимита идёт на согласование РОП.",
     overdue: (count: number, sum: string) => `Просрочено заказов: ${count}, на ${sum}`,
     lastOrders: "Последние заказы",
     rhythmLine: (interval: number | null, expected: string) =>
@@ -1841,6 +1843,7 @@ export const t = {
     noPanels: "Для этой роли панелей нет.",
     tables: {
       managers: "По менеджерам",
+      clients: "По клиентам",
       top: "Крупные клиенты",
       channels: "По номерам",
       sources: "По источникам",
