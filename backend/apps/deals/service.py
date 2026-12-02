@@ -951,10 +951,10 @@ def report_tasks(start, end) -> list[dict]:
     ]
 
 
-def report_leads(start, end) -> list[dict]:
-    """Сделки воронки «Новый клиент», созданные или закрытые за период (обе даты входят)."""
+def report_leads(start, end, funnel: str = "new_client") -> list[dict]:
+    """Сделки воронки (по умолчанию «Новый клиент»), созданные или закрытые за период."""
     rows = (
-        Deal.objects.filter(funnel="new_client").select_related("owner")
+        Deal.objects.filter(funnel=funnel).select_related("owner")
         .filter(Q(created_at__date__gte=start, created_at__date__lte=end)
                 | Q(closed_at__date__gte=start, closed_at__date__lte=end))
     )  # fmt: skip
@@ -964,6 +964,7 @@ def report_leads(start, end) -> list[dict]:
             "owner_id": deal.owner_id,
             "owner": (deal.owner.get_full_name() or deal.owner.email) if deal.owner else "",
             "source": deal.source,
+            "client_id": deal.client_id,
             "created_on": timezone.localtime(deal.created_at).date(),
             "closed_on": timezone.localtime(deal.closed_at).date() if deal.closed_at else None,
             "result": deal.result,

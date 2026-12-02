@@ -561,6 +561,17 @@ MUTATIONS = [
         '    (lambda *args, **kwargs: None)("reports.exported",',
     ),
     ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
+    # Агенты (S54): быстрый ответ за 5 минут, контрольная группа возврата клиентов.
+    (
+        "apps/reports/metrics.py",
+        "if (moment - asked[dialog]).total_seconds() <= FAST_MINUTES * 60)",
+        "if True)",
+    ),
+    (
+        "apps/reports/service.py",
+        '    control = [row for row in returns if row["client_id"] not in spoke]',
+        "    control = returns",
+    ),
     # План и бонус (S53): правка ждёт директора, порог бонуса, права на план.
     ("apps/plans/service.py", "        plan.status = Plan.Status.APPROVAL\n", ""),
     (

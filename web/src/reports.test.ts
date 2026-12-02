@@ -53,6 +53,7 @@ describe("подписи панели", () => {
     expect(cellText("xyz", "text", "Y")).toBe("Y");
     expect(cellText("part", "text", "bonus_gated")).toBe("Итого: план ниже порога, бонуса нет");
     expect(formatMetric("plan", "approval")).toBe("Ждёт директора");
+    expect(cellText("skill", "text", "price")).toBe("Цена и наличие");
     expect(monthName("2026-11-01")).toMatch(/^ноябрь 2026/);
     expect(itemLabel("debt_ages", "0_30")).toBe("0–30 дней");
   });

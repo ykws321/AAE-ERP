@@ -142,7 +142,7 @@ def test_panels_follow_roles_and_count_the_system_data(client, staff, gw, settin
     chat.login(client, staff["head"])
     assert client.get(f"{URL}/setup").json()["panels"] == ["sales", "clients", "chat",
                                                             "marketing", "products",
-                                                            "work", "plan"]  # fmt: skip
+                                                            "work", "plan", "agents"]  # fmt: skip
     sales = get(client, "sales", **period).json()
     tiles = {tile["key"]: tile["value"] for tile in sales["tiles"]}
     assert tiles["shipped_sum"] == "1700.00" and tiles["shipped_orders"] == 3  # отмена — вне

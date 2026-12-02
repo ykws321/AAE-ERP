@@ -1418,6 +1418,17 @@ def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
     }
 
 
+def order_days(start, end) -> dict[int, list]:
+    """Дни заказов клиентов за период (S54), кроме отменённых: клиент → дни создания."""
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+        created_at__date__gte=start, created_at__date__lte=end
+    )
+    found: dict[int, list] = {}
+    for client, moment in rows.values_list("client_id", "created_at").order_by("created_at"):
+        found.setdefault(client, []).append(timezone.localtime(moment).date())
+    return found
+
+
 def paid_between(start, end) -> list[dict]:
     """Заказы, оплаченные за период (S53, бонус): менеджер и сумма заказа."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(

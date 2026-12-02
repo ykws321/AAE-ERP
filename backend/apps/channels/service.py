@@ -2292,6 +2292,13 @@ def media_file(user, message_id: int) -> tuple[Path, Message]:
 # ---------- Отчёты ----------
 
 
+def new_dialogs(start, end) -> set[int]:
+    """Новые обращения за период (S54): диалоги номеров, созданные за период."""
+    rows = Dialog.objects.filter(created_at__date__gte=start, created_at__date__lte=end,
+                                 is_personal=False)  # fmt: skip
+    return set(rows.values_list("pk", flat=True))
+
+
 def report_messages(start, end) -> list[dict]:
     """Сообщения номеров за период по порядку времени: для времени первого ответа.
 
