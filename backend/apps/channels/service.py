@@ -2299,19 +2299,24 @@ def report_messages(start, end) -> list[dict]:
     rows = (
         Message.objects.filter(sent_at__date__gte=start, sent_at__date__lte=end,
                                dialog__is_personal=False)
-        .select_related("dialog__channel").order_by("dialog_id", "sent_at", "id")
+        .select_related("dialog__channel__owner", "author")
+        .order_by("dialog_id", "sent_at", "id")
     )  # fmt: skip
-    return [
-        {
+    found = []
+    for row in rows:
+        # Ответ с телефона номера автора не знает: отвечает ответственный за номер (S51).
+        person = row.author or row.dialog.channel.owner
+        found.append({
             "dialog_id": row.dialog_id,
             "channel_id": row.dialog.channel_id,
             "channel": row.dialog.channel.title,
             "client_id": row.dialog.client_id,
             "origin": row.origin,
             "sent_at": row.sent_at,
-        }
-        for row in rows
-    ]
+            "author_id": person.pk if person else None,
+            "author": (person.get_full_name() or person.email) if person else "",
+        })  # fmt: skip
+    return found
 
 
 # ---------- Рассылки (раздел «Кампании») ----------
