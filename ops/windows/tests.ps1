@@ -126,4 +126,6 @@ Check 'все сценарии читаются без ошибок разбор
 }
 
 Write-Host "`nТестов: $script:Count, ошибок: $script:Failed"
+# Код выхода — только итог тестов: тест программы оставляет $LASTEXITCODE = 3.
 if ($script:Failed -gt 0) { exit 1 }
+exit 0
