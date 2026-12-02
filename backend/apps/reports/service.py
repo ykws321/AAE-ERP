@@ -109,19 +109,40 @@ def _columns(*keys) -> list[dict]:
     return [{"key": key, "kind": m.CATALOG.get(key, "text")} for key in keys]
 
 
+def _history(end, docs) -> list[dict]:
+    """Отгрузки за 2 года до конца периода: отток, XYZ, ценность и когорты."""
+    return orders.shipped_between(end - timedelta(days=MAX_DAYS - 1), end, docs=docs)
+
+
+def _churned(history, start, end) -> dict[int, dict]:
+    return m.churned(history, start, end, deals.rhythm_config()["lost_days"])
+
+
 def _sales(start, end, docs) -> dict:
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
     firsts = orders.first_shipments(docs=docs)
     found = deals.report_leads(start, end)
-    by_owner = defaultdict(lambda: {"orders": [], "deals": []})
+    gone = _churned(_history(end, docs), start, end)
+    replies = m.first_replies(channels.report_messages(start, end))
+    by_owner = defaultdict(lambda: {"orders": [], "deals": [], "new": set(), "gone": 0,
+                                    "replies": []})  # fmt: skip
     names = {}
     for row in shipped:
         by_owner[row["owner_id"]]["orders"].append(row)
         names[row["owner_id"]] = row["owner"]
+        # Новый клиент — у менеджера первой отгрузки клиента.
+        if row["shipped_on"] == firsts.get(row["client_id"]):
+            by_owner[row["owner_id"]]["new"].add(row["client_id"])
     for row in found:
         by_owner[row["owner_id"]]["deals"].append(row)
         names.setdefault(row["owner_id"], row["owner"])
+    for row in gone.values():
+        by_owner[row["owner_id"]]["gone"] += 1
+        names.setdefault(row["owner_id"], row["owner"])
+    for row in replies:
+        by_owner[row["author_id"]]["replies"].append(row)
+        names.setdefault(row["author_id"], row["author"])
     rows = []
     for owner, part in by_owner.items():
         own_leads = m.leads(part["deals"], start, end)
@@ -130,9 +151,12 @@ def _sales(start, end, docs) -> dict:
             "shipped_orders": len(part["orders"]),
             "shipped_sum": m.shipped_sum(part["orders"]),
             "avg_check": m.avg_check(part["orders"]),
+            "new_clients": len(part["new"]),
+            "churned": part["gone"],
             "leads": len(own_leads),
             "won": sum(1 for row in own_leads if row["result"] == "won"),
             "conversion": m.conversion(part["deals"], start, end),
+            "first_reply": m.first_reply(part["replies"]),
         })  # fmt: skip
     rows.sort(key=lambda row: (-row["shipped_sum"], row["owner"]))
     period_leads = m.leads(found, start, end)
@@ -142,7 +166,9 @@ def _sales(start, end, docs) -> dict:
             _tile("shipped_orders", len(shipped)),
             _tile("avg_check", m.avg_check(shipped)),
             _tile("new_clients", m.new_clients(shipped, firsts, start, end)),
+            _tile("churned", len(gone)),
             _tile("active_base", m.active_base(window)),
+            _tile("first_reply", m.first_reply(replies)),
             _tile("leads", len(period_leads)),
             _tile("conversion", m.conversion(found, start, end)),
             _tile("deal_days", m.deal_days(found, start, end)),
@@ -155,9 +181,12 @@ def _sales(start, end, docs) -> dict:
                     "shipped_orders",
                     "shipped_sum",
                     "avg_check",
+                    "new_clients",
+                    "churned",
                     "leads",
                     "won",
                     "conversion",
+                    "first_reply",
                 ),
                 "rows": rows,
             }
@@ -214,6 +243,12 @@ def _debts(docs) -> dict:
 def _clients(start, end, docs) -> dict:
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
+    history = _history(end, docs)
+    before = [row for row in history
+              if start - timedelta(days=ACTIVE_DAYS) <= row["shipped_on"] < start]  # fmt: skip
+    gone = _churned(history, start, end)
+    classes = m.xyz(history, end)
+    values = m.client_value(history, end)
     grades = m.abc(shipped)
     counts = deals.rhythm_counts()
     summary = []
@@ -225,24 +260,45 @@ def _clients(start, end, docs) -> dict:
         "tiles": [
             _tile("active_base", m.active_base(window)),
             _tile("top10_share", m.top10_share(grades)),
+            _tile("churned", len(gone)),
+            _tile("churn", m.churn(len(gone), m.active_base(before))),
         ],
         "tables": [
             {
                 "key": "top",
-                "columns": _columns("client", "grade", "shipped_sum", "share"),
+                "columns": _columns(
+                    "client", "grade", "xyz", "shipped_sum", "share", "client_value"
+                ),
                 "rows": [
                     {
                         "client": row["client"],
                         "grade": row["grade"],
+                        "xyz": classes.get(row["client_id"], ""),
                         "shipped_sum": row["sum"],
                         "share": row["share"],
+                        "client_value": values.get(row["client_id"]),
                     }
                     for row in grades[:20]
                 ],
-            }
+            },
+            {
+                "key": "cohorts",
+                "columns": _columns(
+                    "cohort", "cohort_size", *(f"month_{n}" for n in m.COHORT_MONTHS)
+                ),
+                "rows": m.cohorts(history, orders.first_shipments(docs=docs), end),
+            },
         ],  # fmt: skip
         "bars": [
             {"key": "abc", "kind": "money", "items": summary},
+            {
+                "key": "xyz",
+                "kind": "count",
+                "items": [
+                    {"key": name, "value": sum(1 for grade in classes.values() if grade == name)}
+                    for name in ("X", "Y", "Z")
+                ],
+            },  # fmt: skip
             {
                 "key": "rhythm",
                 "kind": "count",

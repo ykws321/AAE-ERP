@@ -561,6 +561,14 @@ MUTATIONS = [
         '    (lambda *args, **kwargs: None)("reports.exported",',
     ),
     ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
+    # Клиенты (S51): граница оттока по сроку ритма, граница XYZ, автор ответа.
+    ("apps/reports/metrics.py", 'if start <= row["shipped_on"] + gap <= end}', "if True}"),
+    ("apps/reports/metrics.py", 'if spread <= limit), "Z")', 'if spread < limit), "Z")'),
+    (
+        "apps/channels/service.py",
+        "person = row.author or row.dialog.channel.owner",
+        "person = row.dialog.channel.owner",
+    ),
 ]
 
 

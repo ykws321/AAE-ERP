@@ -45,6 +45,9 @@ describe("подписи панели", () => {
     expect(cellText("owner", "text", "")).toBe("Без менеджера");
     expect(cellText("shipped_sum", "money", "10.00")).toBe(`10${NBSP}₸`);
     expect(itemLabel("groups", "_other")).toBe("Другие группы");
+    expect(cellText("cohort", "text", "2026-05")).toBe("05.2026");
+    expect(cellText("xyz", "text", "")).toBe("—");
+    expect(cellText("xyz", "text", "Y")).toBe("Y");
     expect(itemLabel("debt_ages", "0_30")).toBe("0–30 дней");
   });
 

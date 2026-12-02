@@ -8,7 +8,7 @@ import calendar
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from statistics import median
+from statistics import median, pstdev
 
 # Метрика → вид числа на экране: money, count, percent, days, minutes.
 CATALOG = {
@@ -57,11 +57,28 @@ CATALOG = {
     "no_price": "count",
     "exchange": "state",
     "exchange_hours": "hours",
+    # Клиенты и отдел продаж (S51): XYZ, удержание по когортам, отток, ценность клиента.
+    "xyz": "text",
+    "churned": "count",
+    "churn": "percent",
+    "client_value": "money",
+    "cohort": "text",
+    "cohort_size": "count",
+    "month_1": "percent",
+    "month_2": "percent",
+    "month_3": "percent",
+    "month_6": "percent",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
 # Класс ABC: доля накопленной суммы. A — первые 80%, B — до 95%, C — остальное.
 ABC_LIMITS = (("A", Decimal(80)), ("B", Decimal(95)), ("C", Decimal(100)))
+# Класс XYZ: разброс сумм по месяцам (коэффициент вариации). X — до 10%, Y — до 25%, Z — выше.
+XYZ_LIMITS = (("X", Decimal(10)), ("Y", Decimal(25)))
+XYZ_MONTHS = 6
+# Удержание когорты: доля клиентов с отгрузкой через N месяцев после первой.
+COHORT_MONTHS = (1, 2, 3, 6)
+COHORTS = 12
 # Ответ человека: сотрудник с телефона или из системы. Агент — отдельная панель.
 HUMAN = ("phone", "system")
 
@@ -284,6 +301,102 @@ def fold(items: list[dict], limit: int, other: str) -> list[dict]:
     return [*items[: limit - 1], {"key": other, "value": rest}]
 
 
+def month_index(day: date) -> int:
+    return day.year * 12 + day.month - 1
+
+
+def month_key(index: int) -> str:
+    return f"{index // 12}-{index % 12 + 1:02d}"
+
+
+def full_month(end: date) -> int:
+    """Последний полный месяц к дню end: месяц end, если end — его последний день, иначе
+    месяц раньше. Неполный месяц занижает сумму и удержание."""
+    tomorrow = end + timedelta(days=1)
+    return month_index(end) if tomorrow.month != end.month else month_index(end) - 1
+
+
+def xyz(orders, end: date) -> dict[int, str]:
+    """Класс XYZ клиента: разброс сумм отгрузок за 6 полных месяцев до конца периода.
+
+    Месяц без отгрузки — 0. Коэффициент вариации = стандартное отклонение ÷ среднее × 100."""
+    last = full_month(end)
+    sums = defaultdict(lambda: [Decimal(0)] * XYZ_MONTHS)
+    for row in orders:
+        offset = last - month_index(row["shipped_on"])
+        if 0 <= offset < XYZ_MONTHS:
+            sums[row["client_id"]][offset] += row["total"] or Decimal(0)
+    found = {}
+    for client, values in sums.items():
+        mean = sum(values, Decimal(0)) / XYZ_MONTHS
+        if not mean:
+            continue
+        spread = pstdev(values) / mean * 100
+        found[client] = next((name for name, limit in XYZ_LIMITS if spread <= limit), "Z")
+    return found
+
+
+def last_shipped(orders, end: date) -> dict[int, dict]:
+    """Последняя отгрузка каждого клиента до конца периода включительно: день и заказ."""
+    found = {}
+    for row in orders:
+        if row["shipped_on"] <= end:
+            known = found.get(row["client_id"])
+            if known is None or row["shipped_on"] >= known["shipped_on"]:
+                found[row["client_id"]] = row
+    return found
+
+
+def churned(orders, start: date, end: date, lost_days: int) -> dict[int, dict]:
+    """Ушедшие за период: последняя отгрузка + срок «потерянного» (ритм) попали в период.
+
+    Срок берёт настройка ритма (180 дней): та же граница, что статус «потерянный»."""
+    gap = timedelta(days=lost_days)
+    return {client: row for client, row in last_shipped(orders, end).items()
+            if start <= row["shipped_on"] + gap <= end}  # fmt: skip
+
+
+def churn(lost: int, active_at_start: int):
+    """Отток: клиенты, ушедшие за период ÷ активные клиенты на начало периода."""
+    return percent(lost, active_at_start)
+
+
+def client_value(orders, end: date) -> dict[int, Decimal]:
+    """Ценность клиента: сумма отгрузок за 12 месяцев до конца периода. Маржа придёт из 1С."""
+    since = end - timedelta(days=364)
+    found = defaultdict(Decimal)
+    for row in orders:
+        if since <= row["shipped_on"] <= end:
+            found[row["client_id"]] += row["total"] or Decimal(0)
+    return found
+
+
+def cohorts(orders, firsts: dict, end: date) -> list[dict]:
+    """Удержание по когортам: когорта — месяц первой отгрузки клиента, 12 последних когорт.
+
+    Месяц N: доля клиентов когорты с отгрузкой через N месяцев. Месяц N не прошёл полностью —
+    нет числа. Когорта текущего неполного месяца в таблице есть: её размер уже известен."""
+    last = month_index(end)
+    done = full_month(end)
+    months = defaultdict(set)
+    for row in orders:
+        months[row["client_id"]].add(month_index(row["shipped_on"]))
+    groups = defaultdict(list)
+    for client, first in firsts.items():
+        index = month_index(first)
+        if last - COHORTS < index <= last:
+            groups[index].append(client)
+    found = []
+    for index in sorted(groups, reverse=True):
+        members = groups[index]
+        row = {"cohort": month_key(index), "cohort_size": len(members)}
+        for n in COHORT_MONTHS:
+            kept = sum(1 for client in members if index + n in months[client])
+            row[f"month_{n}"] = percent(kept, len(members)) if index + n <= done else None
+        found.append(row)
+    return found
+
+
 def first_replies(messages) -> list[dict]:
     """Ожидание ответа: сообщение клиента после ответа (или первое) ждёт ответа человека.
 
@@ -297,7 +410,8 @@ def first_replies(messages) -> list[dict]:
             start = waiting.pop(dialog)
             minutes = (row["sent_at"] - start["sent_at"]).total_seconds() / 60
             found.append({"dialog_id": dialog, "channel_id": row["channel_id"],
-                          "channel": row["channel"], "minutes": minutes})  # fmt: skip
+                          "channel": row["channel"], "author_id": row.get("author_id"),
+                          "author": row.get("author", ""), "minutes": minutes})  # fmt: skip
     return found
 
 

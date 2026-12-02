@@ -1666,6 +1666,7 @@ export const t = {
       discounts: "Скидки по менеджерам",
       still: "Без отгрузок 90 дней",
       fields: "Заполнение карточек клиентов",
+      cohorts: "Удержание: доля когорты с отгрузкой в месяце",
     } as Record<string, string>,
     bars: {
       debt_ages: "Долг по сроку от отгрузки",
@@ -1673,6 +1674,7 @@ export const t = {
       rhythm: "Клиенты по ритму",
       sources: "Лиды по источникам",
       groups: "Продажи по группам товара",
+      xyz: "Классы XYZ: ровность покупок за 6 месяцев",
     } as Record<string, string>,
     columns: {
       owner: "Менеджер",
@@ -1749,6 +1751,16 @@ export const t = {
     no_price: "Товары без цены",
     exchange: "Обмен с 1С",
     exchange_hours: "С последнего обмена",
+    xyz: "Класс XYZ",
+    churned: "Ушли за период",
+    churn: "Отток",
+    client_value: "Покупки за 12 месяцев",
+    cohort: "Месяц первой отгрузки",
+    cohort_size: "Клиентов",
+    month_1: "Через 1 мес.",
+    month_2: "Через 2 мес.",
+    month_3: "Через 3 мес.",
+    month_6: "Через 6 мес.",
   } as Record<string, string>,
   debtAges: {
     "0_30": "0–30 дней",
