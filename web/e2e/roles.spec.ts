@@ -2,7 +2,7 @@
 // открывает каждый раздел и каждый вид раздела, выходит. Ошибка браузера или ответ
 // сервера 403 и 5xx в разрешённом разделе — провал. Пользователей создаёт ops/e2e_users.py.
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { sectionName, t } from "../src/strings";
 import { freshCode, knownSecret, remember, stepNow, codeAt } from "./totp";
 
@@ -31,9 +31,28 @@ function phone(page: Page) {
   return (page.viewportSize()?.width ?? 1440) < 861;
 }
 
+// Запросы к API, на которые страница ещё ждёт ответ. «networkidle» Playwright относится к
+// загрузке страницы, а не к запросам приложения: тишину API проба считает сама.
+const inflight = new WeakMap<Page, Set<Request>>();
+
+async function settle(page: Page) {
+  const open = inflight.get(page) ?? new Set();
+  // Тишина 2 раза подряд через 100 мс: ответ 1 запроса может запустить следующий.
+  for (let quiet = 0; quiet < 2;) {
+    await page.waitForTimeout(100);
+    quiet = open.size === 0 ? quiet + 1 : 0;
+  }
+}
+
 // Ошибки страницы и сервера за время пробы. 401 на /me до входа — обычный ответ экрана входа.
 function watch(page: Page) {
   const problems: string[] = [];
+  const open = new Set<Request>();
+  inflight.set(page, open);
+  const api = (request: Request) => new URL(request.url()).pathname.startsWith("/api/");
+  page.on("request", (request) => api(request) && open.add(request));
+  page.on("requestfinished", (request) => open.delete(request));
+  page.on("requestfailed", (request) => open.delete(request));
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
@@ -101,8 +120,9 @@ async function openSection(page: Page, label: string) {
       await page.locator(`.more-grid button[title="${label}"]`).click();
     }
   }
-  await expect(page.locator("main.page")).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  // Раздел открыт, когда заголовок экрана — его имя. Потом проба ждёт ответы API раздела.
+  await expect(page.locator("main.page h1").first()).toHaveText(label);
+  await settle(page);
   // Каждый раздел меню — готовый экран, а не заглушка «Раздел в разработке».
   await expect(page.getByText(t.sectionInWork)).toHaveCount(0);
   await expect(page.locator("main.page [role=alert]")).toHaveCount(0);
@@ -114,7 +134,7 @@ async function openViews(page: Page) {
   const count = await views.count();
   for (let index = 0; index < count; index += 1) {
     await views.nth(index).click();
-    await page.waitForLoadState("networkidle");
+    await settle(page);
   }
 }
 

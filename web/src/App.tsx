@@ -339,12 +339,18 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
 
   // Представление, с которого раздел открывается: экран дня открывает воронку (S49).
   const [startView, setStartView] = useState<string | null>(null);
-  const pick = useCallback((code: string, view?: string) => {
-    setMore(false);
-    setChatStart(null);
-    setStartView(view ?? null);
-    setSection(code);
-  }, []);
+  // Другой раздел: представления прошлого раздела уходят сразу, в том же кадре.
+  // Иначе колонка показывает чужие представления, пока новый раздел не поставит свои.
+  const pick = useCallback(
+    (code: string, view?: string) => {
+      setMore(false);
+      setChatStart(null);
+      setStartView(view ?? null);
+      if (code !== section) setViews(null);
+      setSection(code);
+    },
+    [section],
+  );
 
   async function leave() {
     try {
