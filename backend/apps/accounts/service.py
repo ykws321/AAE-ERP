@@ -14,6 +14,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.audit.service import events, record
@@ -357,3 +358,14 @@ def totp_reset(actor: User, user_id: int, *, request=None) -> User:
         drop_totp(user)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user
+
+
+# Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.
+SELLER_ROLES = (Role.MANAGER, Role.TEAM_LEAD)
+
+
+def sellers(extra_ids=()) -> list[dict]:
+    """Активные продавцы и люди из списка extra_ids (уже в плане): номер и имя."""
+    rows = User.objects.filter(Q(is_active=True, role__in=SELLER_ROLES) | Q(pk__in=list(extra_ids)))
+    return [{"id": user.pk, "name": user.get_full_name() or user.email}
+            for user in rows.distinct().order_by("first_name", "email")]  # fmt: skip

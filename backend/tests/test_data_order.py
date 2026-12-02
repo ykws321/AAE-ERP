@@ -294,6 +294,7 @@ def test_head_answers_same_and_different(client, head):
         "orders.approve",
         "orders.terms",
         "orders.work",
+        "plans.edit",
         "prices.discount",
         "prices.edit",
         "prices.history",

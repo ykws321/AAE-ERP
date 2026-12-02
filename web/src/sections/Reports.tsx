@@ -1,4 +1,4 @@
-import { FileDown } from "lucide-react";
+import { FileDown, Percent, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getJson, postFile } from "../api";
 import { problemText } from "../hooks";
@@ -17,6 +17,8 @@ import type { Preset } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
 import { Empty, ErrorLine } from "../ui";
+import BonusRules from "./BonusRules";
+import PlanWindow from "./PlanWindow";
 
 const API = "/api/v1/reports";
 const r = t.reports;
@@ -90,6 +92,8 @@ export default function Reports() {
   const [data, setData] = useState<ReportPanel | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [dialog, setDialog] = useState<"" | "plan" | "rules">("");
+  const [turn, setTurn] = useState(0);
   const ask = useRef(0);
 
   useEffect(() => {
@@ -126,7 +130,12 @@ export default function Reports() {
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [panel, from, to, docs]);
+  }, [panel, from, to, docs, turn]);
+
+  function closed(changed: boolean) {
+    setDialog("");
+    if (changed) setTurn((value) => value + 1);
+  }
 
   function choose(next: Preset) {
     setPreset(next);
@@ -207,6 +216,18 @@ export default function Reports() {
               <option value="without">{t.orderDocs.without}</option>
             </select>
           )}
+          {shown && shown.panel === "plan" && (
+            <button type="button" className="ghost with-icon" onClick={() => setDialog("plan")}>
+              <Target size={16} aria-hidden="true" />
+              {r.planOpen}
+            </button>
+          )}
+          {shown && (shown.panel === "plan" || shown.panel === "mine") && (
+            <button type="button" className="ghost with-icon" onClick={() => setDialog("rules")}>
+              <Percent size={16} aria-hidden="true" />
+              {r.rulesOpen}
+            </button>
+          )}
           {setup.export && shown && (
             <button
               type="button"
@@ -221,6 +242,11 @@ export default function Reports() {
         </div>
       )}
       {!dated && <p className="muted">{r.onDayHint}</p>}
+      {(panel === "plan" || panel === "mine") && <p className="muted">{r.bonusHint}</p>}
+      {dialog === "plan" && shown && (
+        <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
+      )}
+      {dialog === "rules" && setup && <BonusRules canEdit={setup.plan_rules} onClose={closed} />}
       {error && <ErrorLine text={error} />}
       {!shown && !error && setup && setup.panels.length > 0 && <p className="muted">{t.loading}</p>}
       {shown && (

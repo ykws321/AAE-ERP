@@ -14,6 +14,7 @@ export type Kind =
   | "date"
   | "datetime"
   | "state"
+  | "plan"
   | "text";
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
@@ -51,6 +52,7 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "date") return text.split("-").reverse().join(".");
   if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
+  if (kind === "plan") return t.reports.planStatus[text] ?? text;
   return text;
 }
 
@@ -81,6 +83,7 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "group") return groupLabel(String(value ?? ""));
   if (column === "field") return t.reports.fields[String(value)] ?? String(value);
   if (column === "cohort") return String(value).split("-").reverse().join(".");
+  if (column === "part") return t.reports.bonusParts[String(value)] ?? String(value);
   if (column === "xyz") return value ? String(value) : "—";
   return null;
 }
@@ -103,8 +106,8 @@ export function fileLabels(
   if (docs) labels.docs = `${t.reports.docs}: ${t.orderDocs[docs] ?? docs}`;
   for (const tile of data.tiles) {
     labels[tile.key] = headLabel(tile.key);
-    if (tile.kind === "state" && tile.value !== null) {
-      labels[`value:${tile.key}:${tile.value}`] = formatMetric("state", tile.value);
+    if ((tile.kind === "state" || tile.kind === "plan") && tile.value !== null) {
+      labels[`value:${tile.key}:${tile.value}`] = formatMetric(tile.kind, tile.value);
     }
   }
   for (const bar of data.bars) {

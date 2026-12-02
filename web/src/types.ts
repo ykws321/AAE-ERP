@@ -920,7 +920,34 @@ export interface ReportSetup {
   undated_panels: string[];
   today: string;
   export: boolean;
+  plan_rules: boolean;
 }
+
+export interface PlanLine {
+  owner_id: number | null;
+  group: string;
+  metric: string;
+  target: string;
+}
+
+export interface PlanView {
+  month: string;
+  status: string;
+  lines: PlanLine[];
+  people: { id: number; name: string }[];
+  groups: string[];
+  updated_by: string;
+  updated_at: string | null;
+  approved_by: string;
+  approved_at: string | null;
+  can_edit: boolean;
+  can_approve: boolean;
+}
+
+export type BonusRules = Record<
+  "sum_percent" | "paid_percent" | "new_client_amount" | "threshold_percent",
+  string
+>;
 
 export interface ReportBar {
   key: string;

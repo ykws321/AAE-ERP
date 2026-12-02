@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { monthName } from "./format";
 import { cellText, fileLabels, formatMetric, itemLabel, periodOf } from "./reports";
 import type { ReportPanel } from "./types";
 
@@ -50,6 +51,9 @@ describe("подписи панели", () => {
     expect(cellText("cohort", "text", "2026-05")).toBe("05.2026");
     expect(cellText("xyz", "text", "")).toBe("—");
     expect(cellText("xyz", "text", "Y")).toBe("Y");
+    expect(cellText("part", "text", "bonus_gated")).toBe("Итого: план ниже порога, бонуса нет");
+    expect(formatMetric("plan", "approval")).toBe("Ждёт директора");
+    expect(monthName("2026-11-01")).toMatch(/^ноябрь 2026/);
     expect(itemLabel("debt_ages", "0_30")).toBe("0–30 дней");
   });
 

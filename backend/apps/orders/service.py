@@ -1418,6 +1418,14 @@ def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
     }
 
 
+def paid_between(start, end) -> list[dict]:
+    """Заказы, оплаченные за период (S53, бонус): менеджер и сумма заказа."""
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+        paid_at__date__gte=start, paid_at__date__lte=end
+    )
+    return [{"owner_id": order.owner_id, "total": order.total} for order in rows.order_by("id")]
+
+
 def created_between(start, end) -> list[dict]:
     """Заказы, созданные за период (S52), кроме отменённых: кто вёл и для какого клиента."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(

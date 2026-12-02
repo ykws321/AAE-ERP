@@ -21,6 +21,7 @@ class SetupOut(Schema):
     undated_panels: list[str]
     today: date
     export: bool
+    plan_rules: bool
 
 
 class PanelFilter(Schema):

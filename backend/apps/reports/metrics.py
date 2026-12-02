@@ -78,6 +78,18 @@ CATALOG = {
     "calls_missed": "count",
     "calls_not_returned": "count",
     "missed_at": "datetime",
+    # План месяца и бонус (S53).
+    "plan_sum": "money",
+    "plan_new": "count",
+    "completion": "percent",
+    "elapsed": "percent",
+    "plan_status": "plan",
+    "bonus": "money",
+    "part": "text",
+    "base": "money",
+    "rate": "percent",
+    "new_count": "count",
+    "amount": "money",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -467,6 +479,43 @@ def calls(messages) -> dict:
                      "owner": row["author"], "missed_at": row["sent_at"]})  # fmt: skip
     lost.sort(key=lambda row: row["missed_at"])
     return {"people": found, "not_returned": lost}
+
+
+def new_by_owner(shipped, firsts) -> dict:
+    """Новые клиенты по менеджерам: клиент новый у менеджера своей первой отгрузки."""
+    found = defaultdict(set)
+    for row in shipped:
+        if row["shipped_on"] == firsts.get(row["client_id"]):
+            found[row["owner_id"]].add(row["client_id"])
+    return found
+
+
+def completion(fact, target):
+    """Выполнение плана: факт ÷ план. Плана нет — нет числа."""
+    return percent(fact, target)
+
+
+def elapsed(month: date, today: date):
+    """Прошло месяца: дни с 1-го числа по today ÷ дни месяца. Будущий месяц — 0, прошлый — 100."""
+    days = calendar.monthrange(month.year, month.month)[1]
+    if today < month:
+        return percent(0, days)
+    passed = min((today - month).days + 1, days)
+    return percent(passed, days)
+
+
+def bonus(rule: dict, shipped: Decimal, paid: Decimal, new: int, done) -> dict:
+    """Бонус по правилам компании: доля суммы отгрузок, доля оплаченных заказов, сумма за
+    каждого нового клиента. Порог: план суммы выполнен меньше порога — бонуса нет."""
+    parts = {
+        "bonus_sum": _round(shipped * rule["sum_percent"] / 100, "0.01"),
+        "bonus_paid": _round(paid * rule["paid_percent"] / 100, "0.01"),
+        "bonus_new": _round(new * rule["new_client_amount"], "0.01"),
+    }
+    threshold = rule["threshold_percent"]
+    gated = bool(threshold) and (done is None or done < threshold)
+    total = Decimal("0.00") if gated else sum(parts.values(), Decimal("0.00"))
+    return {**parts, "gated": gated, "total": total}
 
 
 def first_replies(messages) -> list[dict]:
