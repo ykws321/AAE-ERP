@@ -93,6 +93,7 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "supplier") return String(value || "—");
   if (column === "source") return t.dealSources[String(value)] ?? String(value);
   if (column === "group") return groupLabel(String(value ?? ""));
+  if (column === "segment") return String(value || t.reports.noSegment);
   if (column === "field") return t.reports.fields[String(value)] ?? String(value);
   if (column === "cohort") return String(value).split("-").reverse().join(".");
   if (column === "part") return t.reports.bonusParts[String(value)] ?? String(value);

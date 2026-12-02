@@ -7,7 +7,7 @@ from django.http import FileResponse, HttpResponse
 from django.utils.http import content_disposition_header
 from ninja import Query, Router, Schema
 
-from apps.accounts.permissions import require_action, require_section
+from apps.accounts.permissions import has_action, require_action, require_section
 
 from . import render, service
 
@@ -128,6 +128,7 @@ class ProductOut(Schema):
     code: str
     name: str
     group: str
+    measure: str
 
 
 class ClientOut(Schema):
@@ -300,6 +301,99 @@ def change_industry(request, industry_id: int, body: IndustryIn):
 def archive_industry(request, industry_id: int):
     service.archive_industry(request.user, industry_id, request=request)
     return service.setup(request.user)
+
+
+class CardLineIn(Schema):
+    product_id: int
+    qty: str
+
+
+class CardIn(Schema):
+    name: str = ""
+    industry_id: int | None = None
+    sale_price: str = ""
+    units_per_day: str = ""
+    other_share: str = "0"
+    extra_cost: str = "0"
+    price_type_id: int | None = None
+    lines: list[CardLineIn] = []
+
+
+class CardLineOut(Schema):
+    product_id: int
+    name: str
+    unit: str
+    qty: Decimal
+    price: Decimal | None
+    cost: Decimal | None
+    month_qty: Decimal
+    month_sum: Decimal | None
+
+
+class CardOut(Schema):
+    id: int
+    name: str
+    industry_id: int | None
+    industry: str
+    sale_price: Decimal
+    units_per_day: Decimal
+    other_share: Decimal
+    extra_cost: Decimal
+    price_type_id: int | None
+    price_type: str | None
+    updated_at: datetime
+    lines: list[CardLineOut]
+    missing: int
+    unit_cost: Decimal
+    unit_other: Decimal
+    unit_margin: Decimal
+    margin_share: Decimal
+    month_units: Decimal
+    month_revenue: Decimal
+    month_profit: Decimal
+    month_ours: Decimal
+    clients: int
+    segment_month: Decimal
+
+
+class CardsOut(Schema):
+    items: list[CardOut]
+    can_edit: bool
+
+
+def _cards(user) -> dict:
+    return {"items": service.cards(), "can_edit": has_action(user, "prices.edit")}
+
+
+@router.get("/cards", response=CardsOut)
+@require_section("prices")
+def cards(request):
+    """Техкарты клиента: экономика изделия и закуп у нас в месяц (S61)."""
+    return _cards(request.user)
+
+
+@router.post("/cards", response=CardsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def create_card(request, body: CardIn):
+    service.save_card(request.user, body.dict(), request=request)
+    return _cards(request.user)
+
+
+@router.post("/cards/{card_id}", response=CardsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def change_card(request, card_id: int, body: CardIn):
+    service.save_card(request.user, body.dict(), card_id=card_id, request=request)
+    return _cards(request.user)
+
+
+@router.post("/cards/{card_id}/archive", response=CardsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def archive_card(request, card_id: int):
+    service.archive_card(request.user, card_id, request=request)
+    return _cards(request.user)
 
 
 @router.get("/hints", response=HintsOut)

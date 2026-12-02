@@ -4341,6 +4341,13 @@ p.stock-note {
   font-size: var(--t-s);
   font-weight: 600;
   color: var(--ink-2);
+  vertical-align: bottom;
+}
+/* На компьютере длинная подпись колонки переносится: все колонки видны без прокрутки. */
+@media (min-width: 861px) {
+  .report-table th {
+    white-space: normal;
+  }
 }
 .report-table .num {
   text-align: right;
@@ -4709,12 +4716,14 @@ button.day-tile:hover {
 .field + .bonus-rule {
   margin-top: 12px;
 }
-/* Проверка сетки на телефоне: строка таблицы — карточка, у числа своя подпись. */
+/* Проверка сетки и строки техкарты на телефоне: строка таблицы — карточка, у числа своя подпись. */
 @media (max-width: 600px) {
-  .bonus-test thead {
+  .bonus-test thead,
+  .card-lines thead {
     display: none;
   }
-  .bonus-test tr {
+  .bonus-test tr,
+  .card-lines tr {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 4px 8px;
@@ -4724,13 +4733,15 @@ button.day-tile:hover {
   .bonus-months tr {
     grid-template-columns: repeat(2, 1fr);
   }
-  .report-table.bonus-test td {
+  .report-table.bonus-test td,
+  .report-table.card-lines td {
     padding: 0;
     text-align: left;
     white-space: normal;
     border: 0;
   }
   .bonus-test td:first-child,
+  .card-lines td:first-child,
   .bonus-months td:last-child {
     grid-column: 1 / -1;
     font-weight: 600;
@@ -4738,7 +4749,8 @@ button.day-tile:hover {
   .bonus-months td:last-child {
     font-weight: 400;
   }
-  .bonus-test td[data-label]::before {
+  .bonus-test td[data-label]::before,
+  .card-lines td[data-label]::before {
     display: block;
     font-size: var(--t-s);
     color: var(--ink-2);
@@ -4822,5 +4834,76 @@ button.day-tile:hover {
   }
   .check-pick button {
     margin-left: auto;
+  }
+}
+
+/* Экономика клиента (S61): техкарта — заголовок, числа, строки наших товаров. */
+.price-cards {
+  display: grid;
+  gap: calc(var(--gap) * 1.5);
+  padding: 0;
+  margin: 0 0 var(--gap);
+  list-style: none;
+}
+.price-card + .price-card {
+  padding-top: calc(var(--gap) * 1.5);
+  border-top: 1px solid var(--line);
+}
+.price-card-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.price-card-head h2 {
+  margin: 0 0 4px;
+  font-size: var(--t-l);
+}
+.price-card-warn {
+  padding: 8px 12px;
+  margin: 0 0 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: var(--r-s);
+}
+.price-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.price-card-lines {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+.price-card-lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 32px auto;
+  gap: 8px;
+  align-items: center;
+}
+.price-card-lines small {
+  margin: 0;
+  line-height: 1.2;
+}
+.price-card-lines input {
+  min-height: 36px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ink);
+  text-align: right;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+@media (max-width: 600px) {
+  .price-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .price-card-head {
+    flex-direction: column;
   }
 }

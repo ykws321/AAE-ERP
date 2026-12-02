@@ -152,3 +152,37 @@ class HintRun(models.Model):
 
     def __str__(self):
         return f"подбор {self.started_at}"
+
+
+class TechCard(models.Model):
+    """Техкарта клиента (S61, D-107): изделие клиента из наших товаров. Система считает
+    себестоимость изделия по ценам 1С, доход клиента и его закуп у нас в месяц. Оценка: цифры
+    вводит человек, который знает рынок."""
+
+    industry = models.ForeignKey(
+        Industry, null=True, blank=True, on_delete=models.SET_NULL, related_name="cards"
+    )
+    name = models.CharField("изделие", max_length=120)
+    # Цена изделия клиента за 1 единицу, выпуск в день и прочие расходы в % от цены.
+    sale_price = models.DecimalField(max_digits=12, decimal_places=2)
+    units_per_day = models.DecimalField(max_digits=10, decimal_places=2)
+    other_share = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    # Сырьё не из наших товаров на 1 единицу, ₸.
+    extra_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # Тип цен 1С для расчёта. Пусто — первый активный тип.
+    price_type_id = models.IntegerField(null=True, blank=True)
+    # [{"product_id": 5, "qty": "0.120"}]: наш товар и расход на 1 изделие в единице товара.
+    lines = models.JSONField(default=list)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        verbose_name = "техкарта клиента"
+        verbose_name_plural = "техкарты клиента"
+
+    def __str__(self):
+        return self.name

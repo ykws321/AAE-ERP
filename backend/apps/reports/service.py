@@ -20,6 +20,7 @@ from apps.ledger import service as ledger
 from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.plans import service as plans
+from apps.pricelists import service as pricelists
 from apps.printing import service as printing
 from config.errors import ApiProblem
 
@@ -50,11 +51,13 @@ PANELS = {
     "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # S60: «Рынок» — сегменты клиентов, закуп в месяц и потенциал роста.
+    "market": {Role.MARKETER, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S54: «Агенты» — 8 показателей; РОП разбирает ответы агента, директор их видит.
     "agents": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
 }
 # Фильтр «режим документов» есть у панелей с заказами.
-DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
+DOCS_PANELS = ("sales", "debts", "clients", "company", "products", "market")
 # Панели на сегодня: период на них не влияет.
 UNDATED_PANELS = ("debts", "quality", "forecast", "purchase")
 TOP_CLIENTS = 10
@@ -448,6 +451,74 @@ def _mine(user, start, end) -> dict:
 def _month_forecast(today, docs) -> Decimal:
     return fc.month_forecast(fc.by_day(orders.shipped_between(fc.outlook_start(today), today,
                                                               docs=docs)), today)  # fmt: skip
+
+
+MARKET_GAPS = 30
+MARKET_GROUPS = 3
+# Средний месяц: 365 дней ÷ 12.
+
+
+def _market(start, end, docs) -> dict:
+    """Рынок (S60): сегменты клиентов по индустриям, закуп в месяц, что берут, потенциал."""
+    shipped = orders.shipped_between(start, end, docs=docs)
+    lines = orders.shipped_lines(start, end, docs=docs)
+    people = clients.market_rows()
+    cards = {row["id"]: row for row in people}
+    segment_of = pricelists.client_segments(people)
+    sums: dict[int, Decimal] = defaultdict(Decimal)
+    for row in shipped:
+        sums[row["client_id"]] += row["total"] or Decimal(0)
+    months = max(Decimal((end - start).days + 1) / pricelists.MONTH_DAYS, Decimal(1))
+    found = m.market(sums, segment_of, months)
+    groups = []
+    for segment in (row["segment"] for row in found["segments"]):
+        part = [line for line in lines if segment_of.get(line["client_id"], "") == segment]
+        groups += [{"segment": segment, "group": row["group"], "shipped_sum": row["shipped_sum"],
+                    "share": row["share"]} for row in m.by_group(part)[:MARKET_GROUPS]]  # fmt: skip
+    gaps = [{"client": cards[row["client_id"]]["name"], "city": cards[row["client_id"]]["city"],
+             **{key: row[key] for key in ("segment", "month_now", "month_q3", "gap")}}
+            for row in found["gaps"][:MARKET_GAPS]]  # fmt: skip
+    segments = found["segments"]
+    return {
+        "tiles": [
+            _tile("clients_total", len(people)),
+            _tile("segmented_share", found["segmented_share"]),
+            _tile("buyers", sum(row["buyers"] for row in segments)),
+            _tile("shipped_sum", sum((row["shipped_sum"] for row in segments), Decimal(0))),
+            _tile("lift", sum((row["lift"] for row in segments), Decimal(0))),
+            _tile(
+                "sleeping_potential",
+                sum((row["sleeping_potential"] for row in segments), Decimal(0)),
+            ),
+        ],  # fmt: skip
+        "tables": [
+            {
+                "key": "market_segments",
+                "columns": _columns(
+                    "segment",
+                    "clients",
+                    "buyers",
+                    "shipped_sum",
+                    "month_avg",
+                    "month_q3",
+                    "lift",
+                    "sleeping_potential",
+                ),
+                "rows": segments,
+            },
+            {
+                "key": "market_groups",
+                "columns": _columns("segment", "group", "shipped_sum", "share"),
+                "rows": groups,
+            },
+            {
+                "key": "market_gaps",
+                "columns": _columns("client", "city", "segment", "month_now", "month_q3", "gap"),
+                "rows": gaps,
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
 
 
 TOP_MARGIN = 30
@@ -1318,6 +1389,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _forecast()
     elif name == "purchase":
         data = _purchase()
+    elif name == "market":
+        data = _market(start, end, docs)
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}

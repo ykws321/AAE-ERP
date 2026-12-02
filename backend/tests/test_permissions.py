@@ -154,7 +154,7 @@ def test_every_route_names_its_section():
                 if full == "/console/jobs":
                     assert operation.view_func.section == "console", f"{full} is not in console"
                 # Раздел «Прайс»: отправка — отдел продаж, история — продажи и директор,
-                # индустрии — те, кто знает товар. Сборку и файл видит весь раздел.
+                # индустрии и техкарты — те, кто знает товар. Сборку и файл видит весь раздел.
                 if full.startswith("/prices"):
                     action = getattr(operation.view_func, "action", None)
                     assert operation.view_func.section == "prices", f"{full} is not in prices"
@@ -164,6 +164,9 @@ def test_every_route_names_its_section():
                     elif full.startswith("/prices/history"):
                         wanted = "prices.history"
                     elif full.startswith(("/prices/industries", "/prices/hints")):
+                        wanted = "prices.edit"
+                    elif full.startswith("/prices/cards") and "POST" in operation.methods:
+                        # Техкарты (S61) смотрит весь раздел, ведут те, кто знает товар.
                         wanted = "prices.edit"
                     assert action == wanted, f"{full} must require {wanted}"
                 # Раздел «Заказы» (S09): каждое изменение называет действие роли.

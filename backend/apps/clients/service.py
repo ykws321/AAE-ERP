@@ -742,3 +742,10 @@ def ids_by_bin() -> dict[str, int]:
     for bin_code, pk in rows:
         found.setdefault(bin_code, pk)
     return found
+
+
+def market_rows() -> list[dict]:
+    """Клиенты для панели «Рынок» (S60): номер, название, город, деятельность. Сегмент клиента
+    модуль прайсов находит по деятельности и названию."""
+    rows = Client.objects.order_by("pk").values("id", "name", "city", "activity")
+    return list(rows)

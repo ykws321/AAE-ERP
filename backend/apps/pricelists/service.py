@@ -30,7 +30,7 @@ from config.errors import ApiProblem
 from config.text import number_text
 
 from . import render
-from .models import HintRun, Industry, PriceList, RubricHint, Sending
+from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
 
 COLUMNS = ("code", "article", "pack", "unit", "period")
 SORTS = ("group", "name")
@@ -350,10 +350,18 @@ def setup(user) -> dict:
 
 
 def find_products(query: str) -> list[dict]:
-    """Товары для кнопки «Добавить товар»: поиск по названию, коду и артикулу."""
+    """Товары для кнопки «Добавить товар»: поиск по названию, коду и артикулу. Единица расхода
+    (measure) — для строки техкарты."""
     rows, _ = catalog.search_products(query, limit=20)
     return [
-        {"id": row.pk, "code": row.code, "name": row.name, "group": row.group_name} for row in rows
+        {
+            "id": row.pk,
+            "code": row.code,
+            "name": row.name,
+            "group": row.group_name,
+            "measure": measure(row)[1],
+        }
+        for row in rows
     ]
 
 
@@ -826,3 +834,246 @@ def decide_hint(user, *, group: str, accept: bool, industries=None, request=None
     record("prices.hint_accepted" if accept else "prices.hint_declined", actor=user,
            request=request, data={"industries": chosen})  # fmt: skip
     return hints_view()
+
+
+def client_segments(rows) -> dict[int, str]:
+    """Сегмент клиента (S60): первая по названию индустрия, чьё слово есть в деятельности или
+    названии клиента. Нет такой индустрии — пустая строка."""
+    live = Industry.objects.filter(archived_at=None).order_by("name")
+    rules = [(industry.name, stems(industry.keywords)) for industry in live]
+    found = {}
+    for row in rows:
+        key = catalog.name_key(f"{row.get('activity') or ''} {row.get('name') or ''}")
+        found[row["id"]] = next((name for name, words in rules if matches(words, key)), "")
+    return found
+
+
+# ---------- Экономика клиента: техкарты (S61, D-107) ----------
+
+# Средняя длина месяца в днях: панель «Рынок» и техкарты считают месяц одинаково.
+MONTH_DAYS = Decimal("30.4")
+MAX_CARD_LINES = 30
+MAX_CARD_NAME = 120
+MAX_CARD_MONEY = Decimal("100000000")
+MAX_CARD_UNITS = Decimal("1000000")
+QTY = Decimal("0.001")
+# Единицы меры: цена 1С за такую единицу — цена за кг, литр или грамм, без пересчёта.
+MEASURES = {"кг", "г", "л", "мл", "т"}
+
+
+def measure(product) -> tuple[Decimal, str]:
+    """Единица расхода в техкарте и делитель цены. 1С даёт цену за единицу товара. Единица —
+    мешок, штука или упаковка, а фасовка известна («25 кг»): расход пишут в кг, цену делят на 25.
+    Единица — мера (кг, л), единицы нет или фасовки нет: расход и цена в единице товара."""
+    unit = product.unit.strip().lower().rstrip(".")
+    if not unit or unit in MEASURES or not product.pack_size or not product.pack_unit:
+        return Decimal(1), product.unit
+    return product.pack_size, product.pack_unit
+
+
+def _card_number(value, *, high: Decimal, positive: bool, step: Decimal = CENT) -> Decimal:
+    try:
+        number = Decimal(str(value).replace(",", ".").replace(" ", ""))
+    except (InvalidOperation, ValueError):
+        raise ApiProblem(422, "bad_card_number") from None
+    if not number.is_finite() or number < 0 or number > high or (positive and number == 0):
+        raise ApiProblem(422, "bad_card_number")
+    number = number.quantize(step, rounding=ROUND_HALF_UP)
+    if positive and number == 0:
+        raise ApiProblem(422, "bad_card_number")
+    return number
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def clean_card(data: dict) -> dict:
+    """Проверка техкарты: название, цена изделия, выпуск в день, прочие расходы, сырьё не от нас,
+    тип цен 1С, индустрия и строки наших товаров с расходом на 1 изделие."""
+    name = " ".join(str(data.get("name") or "").split())
+    if not name:
+        raise ApiProblem(422, "card_name_required")
+    if len(name) > MAX_CARD_NAME:
+        raise ApiProblem(422, "too_long")
+    clean = {
+        "name": name,
+        "sale_price": _card_number(data.get("sale_price"), high=MAX_CARD_MONEY, positive=True),
+        "units_per_day": _card_number(
+            data.get("units_per_day"), high=MAX_CARD_UNITS, positive=True
+        ),
+        "other_share": _card_number(
+            data.get("other_share") or 0, high=Decimal(100), positive=False
+        ),
+        "extra_cost": _card_number(
+            data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False
+        ),
+    }
+    price_type_id = data.get("price_type_id")
+    if price_type_id is not None:
+        if not _whole(price_type_id) or catalog.get_price_type(price_type_id) is None:
+            raise ApiProblem(422, "price_type_not_found")
+    clean["price_type_id"] = price_type_id
+    industry_id = data.get("industry_id")
+    if industry_id is not None:
+        if not _whole(industry_id):
+            raise ApiProblem(422, "industry_not_found")
+        if not Industry.objects.filter(pk=industry_id, archived_at=None).exists():
+            raise ApiProblem(422, "industry_not_found")
+    clean["industry_id"] = industry_id
+    raw = data.get("lines") or []
+    if not isinstance(raw, list) or not raw:
+        raise ApiProblem(422, "card_lines_required")
+    if len(raw) > MAX_CARD_LINES:
+        raise ApiProblem(422, "too_many_card_lines")
+    lines = []
+    for item in raw:
+        if not isinstance(item, dict) or not _whole(item.get("product_id")):
+            raise ApiProblem(422, "bad_card_number")
+        qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=QTY)
+        lines.append({"product_id": item["product_id"], "qty": str(qty)})
+    ids = [line["product_id"] for line in lines]
+    if len(set(ids)) != len(ids):
+        raise ApiProblem(422, "card_line_twice")
+    # Товар не в продаже (архив, копия, услуга) не даёт цену: такую строку не принимаем.
+    if set(ids) - set(catalog.order_products(ids)):
+        raise ApiProblem(422, "product_not_found")
+    clean["lines"] = lines
+    return clean
+
+
+def _card_type(card: TechCard):
+    """Тип цен 1С техкарты. Тип выключен или не выбран — первый активный тип."""
+    chosen = catalog.get_price_type(card.price_type_id)
+    if chosen is not None:
+        return chosen
+    types = catalog.price_types()
+    return types[0] if types else None
+
+
+def card_economics(card: TechCard, products: dict, kind) -> dict:
+    """Экономика изделия клиента. Себестоимость 1 изделия = Σ расход × цена 1С + сырьё не от
+    нас. Маржа = цена − себестоимость − прочие расходы. Месяц = выпуск в день × 30,4. Строка без
+    цены 1С в себестоимость не входит и помечена: итог тогда неполный."""
+    per_month = card.units_per_day * MONTH_DAYS
+    cost = card.extra_cost
+    ours = Decimal(0)
+    missing = 0
+    lines = []
+    for line in card.lines:
+        qty = Decimal(line["qty"])
+        product = products.get(line["product_id"])
+        price, (divisor, unit) = None, (Decimal(1), "")
+        if product is not None:
+            divisor, unit = measure(product)
+            if kind is not None:
+                price, _ = catalog.price_of(product, kind.pk)
+        if price is not None:
+            price = price / divisor
+        line_cost = None if price is None else (qty * price).quantize(CENT, ROUND_HALF_UP)
+        month_sum = None
+        if line_cost is None:
+            missing += 1
+        else:
+            cost += line_cost
+            month_sum = (qty * price * per_month).quantize(CENT, ROUND_HALF_UP)
+            ours += month_sum
+        lines.append(
+            {
+                "product_id": line["product_id"],
+                "name": product.name if product is not None else "",
+                "unit": unit,
+                "qty": qty,
+                "price": None if price is None else price.quantize(CENT, ROUND_HALF_UP),
+                "cost": line_cost,
+                "month_qty": (qty * per_month).quantize(QTY, ROUND_HALF_UP),
+                "month_sum": month_sum,
+            }
+        )
+    other = (card.sale_price * card.other_share / 100).quantize(CENT, ROUND_HALF_UP)
+    margin = card.sale_price - cost - other
+    return {
+        "price_type": None if kind is None else kind.name,
+        "lines": lines,
+        "missing": missing,
+        "unit_cost": cost,
+        "unit_other": other,
+        "unit_margin": margin,
+        "margin_share": (margin * 100 / card.sale_price).quantize(Decimal("0.1"), ROUND_HALF_UP),
+        "month_units": per_month.quantize(QTY, ROUND_HALF_UP),
+        "month_revenue": (card.sale_price * per_month).quantize(CENT, ROUND_HALF_UP),
+        "month_profit": (margin * per_month).quantize(CENT, ROUND_HALF_UP),
+        "month_ours": ours,
+    }
+
+
+def _segment_counts() -> dict[str, int]:
+    """Число клиентов в каждом сегменте рынка (S60). Клиенты без сегмента — под пустым именем:
+    у индустрии имя не пустое, такой счёт техкарта не читает."""
+    counts: dict[str, int] = {}
+    for name in client_segments(clients.market_rows()).values():
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def card_view(card: TechCard, products: dict, kind, counts: dict[str, int]) -> dict:
+    """Техкарта для экрана: поля, экономика и ёмкость сегмента. Ёмкость = клиенты индустрии
+    × закуп у нас одного такого клиента в месяц."""
+    economics = card_economics(card, products, kind)
+    industry = card.industry if card.industry and card.industry.archived_at is None else None
+    clients_count = counts.get(industry.name, 0) if industry else 0
+    return {
+        "id": card.pk,
+        "name": card.name,
+        "industry_id": industry.pk if industry else None,
+        "industry": industry.name if industry else "",
+        "sale_price": card.sale_price,
+        "units_per_day": card.units_per_day,
+        "other_share": card.other_share,
+        "extra_cost": card.extra_cost,
+        "price_type_id": card.price_type_id,
+        "updated_at": card.updated_at,
+        "clients": clients_count,
+        "segment_month": economics["month_ours"] * clients_count,
+        **economics,
+    }
+
+
+def cards() -> list[dict]:
+    """Действующие техкарты с экономикой. Цены и сегменты читает 1 раз на весь список."""
+    rows = list(TechCard.objects.filter(archived_at=None).select_related("industry"))
+    ids = {line["product_id"] for row in rows for line in row.lines}
+    products = catalog.order_products(ids)
+    counts = _segment_counts() if rows else {}
+    out = []
+    for row in rows:
+        out.append(card_view(row, products, _card_type(row), counts))
+    return out
+
+
+def save_card(user, data: dict, *, card_id: int | None = None, request=None) -> TechCard:
+    with transaction.atomic():
+        if card_id is None:
+            row = TechCard()
+        else:
+            row = TechCard.objects.select_for_update().filter(pk=card_id, archived_at=None).first()
+            if row is None:
+                raise ApiProblem(404, "not_found")
+        clean = clean_card(data)
+        for name, value in clean.items():
+            setattr(row, name, value)
+        row.updated_by = user
+        row.save()
+    action = "prices.card_created" if card_id is None else "prices.card_changed"
+    record(action, actor=user, request=request, obj=row)
+    return row
+
+
+def archive_card(user, card_id: int, *, request=None) -> TechCard:
+    row = TechCard.objects.filter(pk=card_id, archived_at=None).first()
+    if row is None:
+        raise ApiProblem(404, "not_found")
+    row.archived_at = timezone.now()
+    row.save(update_fields=["archived_at"])
+    record("prices.card_archived", actor=user, request=request, obj=row)
+    return row

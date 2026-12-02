@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { FileDown, FileSpreadsheet, Plus, Save, Search, Send, X } from "lucide-react";
+import { FileDown, FileSpreadsheet, Save, Send, X } from "lucide-react";
 import { useViews } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
@@ -22,72 +22,17 @@ import {
 } from "../prices";
 import { t } from "../strings";
 import { toggleId } from "../messages";
-import type { PricePreview, PriceProduct, PriceSetup, PriceSpec, PriceTemplate } from "../types";
+import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
 import { Empty, ErrorLine } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
+import PriceCards from "./PriceCards";
 import PriceIndustries from "./PriceIndustries";
+import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices";
 const p = t.prices;
-type Tab = "build" | "lists" | "history" | "industries";
-
-// Поиск товара для кнопки «Добавить товар».
-function ProductPicker(props: { onPick: (product: PriceProduct) => void }) {
-  const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<PriceProduct[]>([]);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<PriceProduct[]>(`${API}/products`, { q: query })
-      .then((rows) => active && setFound(rows))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
-
-  return (
-    <div className="price-picker">
-      <label className="search">
-        <Search aria-hidden="true" />
-        <input
-          type="search"
-          value={text}
-          placeholder={p.productSearch}
-          aria-label={p.addProduct}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </label>
-      {query.length >= 2 && found.length > 0 && (
-        <ul className="price-found">
-          {found.map((product) => (
-            <li key={product.id}>
-              <button
-                type="button"
-                onClick={() => {
-                  props.onPick(product);
-                  setText("");
-                  setFound([]);
-                }}
-              >
-                <Plus aria-hidden="true" />
-                <span>
-                  <b>{product.name}</b>
-                  <small className="num">
-                    {[product.code, product.group].filter(Boolean).join(" · ")}
-                  </small>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+type Tab = "build" | "lists" | "history" | "industries" | "cards";
 
 // Рубрики 1С: список с поиском. Ничего не выбрано — все рубрики.
 function GroupPicker(props: {
@@ -359,7 +304,8 @@ function Builder(props: {
           </label>
           <fieldset className="price-part">
             <legend>{p.addProduct}</legend>
-            <ProductPicker
+            <PriceProductPicker
+              label={p.addProduct}
               onPick={(product) => setSpec((current) => addProduct(current, product.id))}
             />
           </fieldset>
@@ -608,6 +554,7 @@ export default function Prices({ me }: { me: Me }) {
     "lists",
     ...(setup?.can_history ? ["history" as Tab] : []),
     "industries",
+    "cards",
   ];
   const pick = useCallback((key: string) => setTab(key as Tab), []);
   useViews(
@@ -656,6 +603,7 @@ export default function Prices({ me }: { me: Me }) {
         />
       )}
       {setup && tab === "history" && <PriceHistory me={me} />}
+      {setup && tab === "cards" && <PriceCards setup={setup} />}
       {setup && tab === "industries" && (
         <PriceIndustries
           setup={setup}
