@@ -1667,6 +1667,7 @@ export const t = {
       still: "Без отгрузок 90 дней",
       fields: "Заполнение карточек клиентов",
       cohorts: "Удержание: доля когорты с отгрузкой в месяце",
+      not_returned: "Не приняли звонок и не ответили клиенту",
     } as Record<string, string>,
     bars: {
       debt_ages: "Долг по сроку от отгрузки",
@@ -1706,6 +1707,7 @@ export const t = {
     company: "Компания",
     products: "Товары",
     quality: "Качество данных",
+    work: "Работа с клиентами",
   } as Record<string, string>,
   // Метрики каталога: подпись плитки и столбца.
   reportMetrics: {
@@ -1761,6 +1763,15 @@ export const t = {
     month_2: "Через 2 мес.",
     month_3: "Через 3 мес.",
     month_6: "Через 6 мес.",
+    clients_worked: "Отработано клиентов",
+    messages_out: "Сообщений клиентам",
+    tasks_done: "Задач сделано",
+    orders_created: "Заказов создано",
+    calls_in: "Входящие звонки",
+    calls_out: "Исходящие звонки",
+    calls_missed: "Звонки не приняты",
+    calls_not_returned: "Не перезвонили",
+    missed_at: "Звонок",
   } as Record<string, string>,
   debtAges: {
     "0_30": "0–30 дней",

@@ -1418,6 +1418,16 @@ def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
     }
 
 
+def created_between(start, end) -> list[dict]:
+    """Заказы, созданные за период (S52), кроме отменённых: кто вёл и для какого клиента."""
+    rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
+        created_at__date__gte=start, created_at__date__lte=end
+    )
+    return [{"person_id": order.owner_id, "person": _person(order.owner),
+             "client_id": order.client_id}
+            for order in rows.select_related("owner").order_by("created_at", "id")]  # fmt: skip
+
+
 def clients_ordered(start, end) -> set[int]:
     """Клиенты с заказом, созданным за период (кроме отменённых): «диалоги с заказом»."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(

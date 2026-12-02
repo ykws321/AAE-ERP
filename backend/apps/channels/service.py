@@ -2299,7 +2299,7 @@ def report_messages(start, end) -> list[dict]:
     rows = (
         Message.objects.filter(sent_at__date__gte=start, sent_at__date__lte=end,
                                dialog__is_personal=False)
-        .select_related("dialog__channel__owner", "author")
+        .select_related("dialog__channel__owner", "dialog__client", "author")
         .order_by("dialog_id", "sent_at", "id")
     )  # fmt: skip
     found = []
@@ -2312,6 +2312,12 @@ def report_messages(start, end) -> list[dict]:
             "channel": row.dialog.channel.title,
             "client_id": row.dialog.client_id,
             "origin": row.origin,
+            "direction": row.direction,
+            "kind": row.kind,
+            "call_state": row.call_state,
+            "title": row.dialog.client.name if row.dialog.client else (
+                row.dialog.title or row.dialog.phone or row.dialog.chat_id
+            ),
             "sent_at": row.sent_at,
             "author_id": person.pk if person else None,
             "author": (person.get_full_name() or person.email) if person else "",

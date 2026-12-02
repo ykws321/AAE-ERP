@@ -934,6 +934,23 @@ def rhythm_lists(user, scope: str = "mine") -> dict:
 # ---------- Отчёты ----------
 
 
+def report_tasks(start, end) -> list[dict]:
+    """Задачи, сделанные за период (S52): кто сделал и по какому клиенту."""
+    rows = (
+        Task.objects.filter(state=Task.State.DONE, done_at__date__gte=start,
+                            done_at__date__lte=end)
+        .select_related("done_by", "deal").order_by("done_at", "id")
+    )  # fmt: skip
+    return [
+        {
+            "person_id": task.done_by_id,
+            "person": (task.done_by.get_full_name() or task.done_by.email) if task.done_by else "",
+            "client_id": task.deal.client_id,
+        }
+        for task in rows
+    ]
+
+
 def report_leads(start, end) -> list[dict]:
     """Сделки воронки «Новый клиент», созданные или закрытые за период (обе даты входят)."""
     rows = (

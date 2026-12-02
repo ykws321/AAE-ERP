@@ -29,6 +29,8 @@ describe("число метрики", () => {
     expect(formatMetric("date", "2026-05-14")).toBe("14.05.2026");
     expect(formatMetric("state", "late")).toBe("Давно");
     expect(formatMetric("state", "unknown")).toBe("unknown");
+    // Часы устройства: день и час зависят от пояса, минуты — нет.
+    expect(formatMetric("datetime", "2026-11-10T12:05:00Z")).toMatch(/^\d\d\.11\.2026 \d\d:05$/);
   });
 
   it("пустое значение даёт прочерк", () => {

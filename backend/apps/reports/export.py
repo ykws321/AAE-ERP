@@ -6,8 +6,10 @@
 """
 
 import io
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+
+from django.utils import timezone
 
 FORMATS = {
     "money": "# ##0.00",
@@ -17,6 +19,7 @@ FORMATS = {
     "minutes": "0.0",
     "hours": "0.0",
     "date": "DD.MM.YYYY",
+    "datetime": "DD.MM.YYYY HH:MM",
 }
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -36,6 +39,9 @@ def _put(sheet, row: int, column: int, value, kind: str, labels: dict, key: str)
     Текст, который начинается с «=», Excel не считает формулой: тип ячейки — строка."""
     cell = sheet.cell(row, column)
     if kind in FORMATS and isinstance(value, Decimal | int | float | date):
+        if isinstance(value, datetime) and value.tzinfo:
+            # Excel не хранит часовой пояс: время пишем местное.
+            value = timezone.localtime(value).replace(tzinfo=None)
         cell.value = value
         cell.number_format = FORMATS[kind]
         return
