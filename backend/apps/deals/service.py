@@ -473,22 +473,85 @@ def my_day(user, scope: str = "mine") -> dict:
 
 def load() -> list[dict]:
     """Нагрузка отдела: у каждого менеджера и руководителя группы открытые сделки,
-    просроченные задачи и задачи на сегодня. Для экрана руководителя."""
+    просроченные задачи и задачи на сегодня. Для экрана руководителя.
+
+    В списке и тот, у кого остались открытые сделки или задачи, хотя его отключили или
+    сменили роль: его работу руководитель передаёт другому (S48).
+    """
     now = timezone.now()
     end = clock.day_end()
-    people = User.objects.filter(is_active=True, role__in=(Role.MANAGER, Role.TEAM_LEAD))
     tasks = Task.objects.filter(state=Task.State.OPEN, deal__result=Deal.Result.OPEN)
+    holders = Q(pk__in=Deal.objects.filter(result=Deal.Result.OPEN).values("owner_id")) | Q(
+        pk__in=tasks.values("assignee_id")
+    )
+    people = User.objects.filter(
+        Q(is_active=True, role__in=(Role.MANAGER, Role.TEAM_LEAD)) | holders
+    ).distinct()
     out = []
     for person in people.order_by("first_name", "email"):
         mine = tasks.filter(assignee=person)
         out.append({
             "user_id": person.pk,
             "name": person.first_name or person.email,
+            "active": person.is_active and person.role in OWNER_ROLES,
             "open": Deal.objects.filter(owner=person, result=Deal.Result.OPEN).count(),
             "overdue": mine.filter(due_at__lt=now).count(),
             "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
         })  # fmt: skip
     return out
+
+
+def _work(owner_id: int):
+    deals = Deal.objects.filter(owner_id=owner_id, result=Deal.Result.OPEN)
+    tasks = Task.objects.filter(state=Task.State.OPEN, deal__result=Deal.Result.OPEN).filter(
+        Q(assignee_id=owner_id) | Q(deal__in=deals)
+    )
+    return deals, tasks, Rhythm.objects.filter(owner_id=owner_id)
+
+
+def work_of(user, owner_id: int) -> dict:
+    """Что уйдёт при передаче работы сотрудника: сделки, задачи, ритм клиентов, заказы."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    if not has_action(user, "deals.all"):
+        raise ApiProblem(403, "forbidden")
+    source = User.objects.filter(pk=owner_id).first()
+    if source is None:
+        raise ApiProblem(404, "not_found")
+    deals, tasks, rhythms = _work(owner_id)
+    return {"user_id": source.pk, "name": source.first_name or source.email,
+            "deals": deals.count(), "tasks": tasks.count(), "rhythm": rhythms.count(),
+            "orders": orders.open_of(owner_id).count()}  # fmt: skip
+
+
+def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
+    """Передача работы сотрудника другому: открытые сделки с задачами, клиенты по ритму
+    (сделка «Возврат клиента» пойдёт новому сотруднику) и открытые заказы (S48)."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    if not has_action(user, "deals.all"):
+        raise ApiProblem(403, "forbidden")
+    target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()
+    if target is None or not User.objects.filter(pk=owner_id).exists():
+        raise ApiProblem(422, "bad_owner")
+    if target.pk == owner_id:
+        raise ApiProblem(422, "same_owner")
+    with transaction.atomic():
+        deals, tasks, rhythms = _work(owner_id)
+        locked = list(deals.select_for_update().values_list("pk", flat=True))
+        moved = {
+            "tasks": tasks.update(assignee=target),
+            "deals": Deal.objects.filter(pk__in=locked).update(owner=target),
+            "rhythm": rhythms.update(owner=target),
+            "orders": orders.transfer_open(owner_id, target.pk),
+        }
+    # История каждой сделки показывает передачу, как при передаче 1 сделки.
+    for deal in Deal.objects.filter(pk__in=locked):
+        record("deals.reassigned", actor=user, request=request, obj=deal,
+               data={"from": owner_id, "to": target.pk})  # fmt: skip
+    record("deals.transferred", actor=user, request=request,
+           data={"from": owner_id, "to": target.pk, **moved})  # fmt: skip
+    return moved
 
 
 def board(user, funnel: str, scope: str = "mine") -> dict:

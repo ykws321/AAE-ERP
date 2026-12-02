@@ -1,0 +1,144 @@
+"""Передача работы сотрудника (S48): сделки, задачи, ритм клиентов и открытые заказы."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from django.utils import timezone
+
+from apps.accounts.models import Role, User
+from apps.audit.models import AuditLog
+from apps.clients.models import Client
+from apps.deals.models import Deal, Rhythm, Task
+from apps.orders import service as orders
+from apps.orders.models import Order
+
+from .conftest import do_login, post_json
+
+DEALS = "/api/v1/deals"
+TODAY = "/api/v1/today"
+
+
+@pytest.fixture
+def staff(make_user):
+    return {
+        "m1": make_user(email="m1@example.kz", role=Role.MANAGER, first_name="Тимур"),
+        "m2": make_user(email="m2@example.kz", role=Role.MANAGER, first_name="Алия"),
+        "lead": make_user(email="lead@example.kz", role=Role.TEAM_LEAD, first_name="Ерлан"),
+        "head": make_user(email="head@example.kz", role=Role.SALES_HEAD),
+        "director": make_user(email="dir@example.kz", role=Role.DIRECTOR),
+        "gone": make_user(email="gone@example.kz", role=Role.MANAGER, is_active=False),
+    }
+
+
+def login(client, user):
+    client.logout()
+    do_login(client, email=user.email)
+
+
+def deal(owner, name, result="open"):
+    buyer = Client.objects.create(name=name, name_key=name.lower())
+    return Deal.objects.create(client=buyer, funnel="new_client", stage="new", owner=owner,
+                               result=result, stage_at=timezone.now())  # fmt: skip
+
+
+def task(on, assignee, *, state=Task.State.OPEN):
+    return Task.objects.create(deal=on, assignee=assignee, title="Позвонить", state=state,
+                               due_at=timezone.now() + timedelta(hours=1))  # fmt: skip
+
+
+@pytest.fixture
+def work(staff):
+    m1, m2 = staff["m1"], staff["m2"]
+    first, second = deal(m1, "Пекарня Колос"), deal(m1, "Кафе Лютик")
+    lost = deal(m1, "Магазин Арай", result="lost")
+    other = deal(m2, "Кафе Нан")
+    made = {"first": first, "second": second, "lost": lost, "other": other,
+            "mine": task(first, m1), "helper": task(first, m2),
+            "done": task(second, m1, state=Task.State.DONE),
+            "on_other": task(other, m1), "on_lost": task(lost, m1)}  # fmt: skip
+    made["rhythm"] = Rhythm.objects.create(
+        client=first.client, orders=3, last_order_on=date(2026, 11, 1), threshold_days=30,
+        expected_on=date(2026, 12, 1), days=10, ratio=Decimal("0.5"), status="active", owner=m1,
+    )  # fmt: skip
+    made["open_order"], _ = orders.create(m1, first.client_id)
+    made["closed_order"] = Order.objects.create(client=first.client, owner=m1, stage="closed",
+                                                stage_at=timezone.now())  # fmt: skip
+    return made
+
+
+def test_lead_transfers_work_of_a_manager(client, staff, work):
+    login(client, staff["lead"])
+    preview = client.get(f"{DEALS}/work/{staff['m1'].pk}")
+    assert preview.status_code == 200, preview.content
+    # Сделки: 2 открытые. Задачи: своя и помощника на сделке, своя на чужой сделке.
+    expected = {"deals": 2, "tasks": 3, "rhythm": 1, "orders": 1}
+    assert preview.json() == {"user_id": staff["m1"].pk, "name": "Тимур", **expected}
+    url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
+    body = {"to_id": staff["m2"].pk}
+    moved = post_json(client, url, body)
+    assert (moved.status_code, moved.json()) == (200, expected)
+
+    def owner(item):
+        item.refresh_from_db()
+        return getattr(item, "owner_id", None) or item.assignee_id
+
+    m1, m2 = staff["m1"].pk, staff["m2"].pk
+    assert [owner(work[name]) for name in ("first", "second", "lost")] == [m2, m2, m1]
+    assert [owner(work[name]) for name in ("mine", "helper", "on_other")] == [m2, m2, m2]
+    # Сделанная задача и задача закрытой сделки остаются: это история.
+    assert [owner(work[name]) for name in ("done", "on_lost")] == [m1, m1]
+    assert [owner(work[name]) for name in ("rhythm", "open_order", "closed_order")] == [m2, m2, m1]
+    entry = AuditLog.objects.get(action="deals.transferred")
+    assert (entry.actor, entry.data) == (staff["lead"], {"from": m1, "to": m2, **expected})
+    # История каждой переданной сделки показывает передачу.
+    rows = AuditLog.objects.filter(action="deals.reassigned")
+    assert sorted((int(row.object_id), row.data["from"], row.data["to"]) for row in rows) == [
+        (work[name].pk, m1, m2) for name in ("first", "second")
+    ]
+    # Повтор ничего не переносит: работы у сотрудника нет.
+    again = post_json(client, url, body).json()
+    assert again == {"deals": 0, "tasks": 0, "rhythm": 0, "orders": 0}
+
+
+def test_transfer_checks_people_and_rights(client, staff, work):
+    login(client, staff["m2"])
+    url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
+    assert post_json(client, url, {"to_id": staff["m2"].pk}).status_code == 403
+    assert client.get(f"{DEALS}/work/{staff['m1'].pk}").status_code == 403
+    login(client, staff["head"])
+    for to, code in (("gone", "bad_owner"), ("director", "bad_owner"), ("m1", "same_owner")):
+        answer = post_json(client, url, {"to_id": staff[to].pk})
+        assert (answer.status_code, answer.json()) == (422, {"error": code}), to
+    unknown = post_json(client, f"{DEALS}/work/999999/transfer", {"to_id": staff["m2"].pk})
+    assert unknown.json() == {"error": "bad_owner"}
+    assert client.get(f"{DEALS}/work/999999").status_code == 404
+    # Ничего не перенесено.
+    work["first"].refresh_from_db()
+    assert work["first"].owner == staff["m1"]
+    assert not AuditLog.objects.filter(action="deals.transferred").exists()
+
+
+def test_load_shows_disabled_people_who_still_have_work(client, staff, work):
+    User.objects.filter(pk=staff["m1"].pk).update(is_active=False)
+    login(client, staff["lead"])
+    rows = {row["name"]: (row["active"], row["open"]) for row in client.get(TODAY).json()["load"]}
+    # Отключённый Тимур с работой — в списке; отключённый без работы — нет.
+    assert rows == {"Тимур": (False, 2), "Алия": (True, 1), "Ерлан": (True, 0)}
+    url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
+    assert post_json(client, url, {"to_id": staff["lead"].pk}).json()["deals"] == 2
+    rows = {row["name"] for row in client.get(TODAY).json()["load"]}
+    assert rows == {"Алия", "Ерлан"}
+
+
+def test_service_checks_the_right_itself(staff, work):
+    # Модуль проверяет право сам: вызов не из маршрута API тоже не обходит его.
+    from apps.deals import service
+    from config.errors import ApiProblem
+
+    manager, source = staff["m2"], staff["m1"].pk
+    for call in (lambda: service.work_of(manager, source),
+                 lambda: service.transfer_work(manager, source, manager.pk)):  # fmt: skip
+        with pytest.raises(ApiProblem) as problem:
+            call()
+        assert (problem.value.status, problem.value.code) == (403, "forbidden")

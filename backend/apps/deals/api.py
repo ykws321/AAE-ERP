@@ -396,6 +396,42 @@ def outcome(request, deal_id: int, body: OutcomeIn):
     return _full(service.get_deal(request.user, deal.pk))
 
 
+class WorkOut(Schema):
+    user_id: int
+    name: str
+    deals: int
+    tasks: int
+    rhythm: int
+    orders: int
+
+
+class TransferIn(Schema):
+    to_id: int
+
+
+class MovedOut(Schema):
+    deals: int
+    tasks: int
+    rhythm: int
+    orders: int
+
+
+@router.get("/work/{owner_id}", response=WorkOut)
+@require_section("clients")
+@require_action("deals.all")
+def work_of(request, owner_id: int):
+    """Что уйдёт при передаче работы сотрудника (S48)."""
+    return service.work_of(request.user, owner_id)
+
+
+@router.post("/work/{owner_id}/transfer", response=MovedOut)
+@require_section("clients")
+@require_action("deals.all")
+def transfer_work(request, owner_id: int, body: TransferIn):
+    """Передача работы сотрудника другому: право руководителя (S48)."""
+    return service.transfer_work(request.user, owner_id, body.to_id, request=request)
+
+
 @router.post("/{deal_id}/owner", response=DealFull)
 @require_section("clients")
 @require_action("deals.all")

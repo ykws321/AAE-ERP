@@ -208,6 +208,7 @@ export const t = {
       "У обеих карточек есть открытая сделка в 1 воронке. Закройте 1 сделку и повторите.",
     owner_required: "Выберите ответственного сотрудника.",
     bad_owner: "Этот сотрудник не работает с клиентами.",
+    same_owner: "Выберите другого сотрудника: работа уже у этого.",
     bad_funnel: "Такой воронки нет.",
     bad_source: "Такого источника нет.",
     deal_exists: "У клиента уже есть открытая сделка в этой воронке.",
@@ -685,6 +686,7 @@ export const t = {
     lost: "Отказ",
     won: "Успех",
     reassigned: "Сделка передана",
+    transferred: "Работа сотрудника передана",
     task_added: "Задача поставлена",
     task_done: "Задача сделана",
     outcome: "Результат сигнала",
@@ -769,6 +771,19 @@ export const t = {
     loadOverdue: "Просрочено",
     loadToday: "Сегодня",
     loadNone: "В отделе нет менеджеров.",
+    loadOff: "отключён",
+    // Передача работы сотрудника (S48): сделки, задачи, клиенты по ритму, открытые заказы.
+    transfer: "Передать",
+    transferTitle: (name: string) => `Передать работу: ${name}`,
+    transferWhat: (deals: number, tasks: number, rhythm: number, orders: number) =>
+      `Открытых сделок: ${deals}. Задач: ${tasks}. Клиентов по ритму: ${rhythm}. Открытых заказов: ${orders}.`,
+    transferHint:
+      "Сделки, задачи и открытые заказы переходят новому сотруднику. Сделка «Возврат клиента» по ритму тоже пойдёт ему. Закрытые сделки и заказы остаются в истории.",
+    transferTo: "Кому передать",
+    transferNothing: "У сотрудника нет открытой работы.",
+    transferDo: "Передать работу",
+    transferDone: (deals: number, tasks: number, orders: number) =>
+      `Передано: сделок ${deals}, задач ${tasks}, заказов ${orders}.`,
     campaigns: "Кампании ждут утверждения",
     claims: "Претензии ждут решения",
     claimsLate: (count: number) => `за сроком: ${count}`,
@@ -2161,6 +2176,7 @@ export const t = {
     "deals.lost": "Сделка проиграна",
     "deals.outcome": "Итог звонка о возврате",
     "deals.reassigned": "Сделка передана",
+    "deals.transferred": "Работа сотрудника передана",
     "deals.settings_changed": "Настройки воронок изменены",
     "deals.stage_changed": "Этап сделки изменён",
     "deals.task_added": "Задача добавлена",
