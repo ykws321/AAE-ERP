@@ -133,13 +133,16 @@ def strip(item: dict) -> dict:
 
 
 class Http:
-    """1 соединение с сервером. Умеет Basic и Bearer, держит cookie сеанса 1С."""
+    """1 соединение с сервером. Умеет Basic и Bearer, держит cookie сеанса 1С.
 
-    def __init__(self, base_url: str, headers: dict, timeout: float = 60):
+    side — имя стороны в тексте ошибки: 1С и CRM могут жить на 1 ПК с адресом localhost."""
+
+    def __init__(self, base_url: str, headers: dict, side: str, timeout: float = 60):
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise Stop(f"Плохой адрес: {base_url}")
+            raise Stop(f"Плохой адрес {side}: {base_url}")
         self.parts, self.headers, self.timeout = parts, dict(headers), timeout
+        self.side = side
         self.connection = None
 
     def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict, bytes]:
@@ -164,7 +167,9 @@ class Http:
             except (OSError, http.client.HTTPException) as problem:
                 self.close()
                 if attempt == 2:
-                    raise Stop(f"Нет связи с {self.parts.hostname}: {problem}") from problem
+                    raise Stop(
+                        f"Нет связи с {self.side} ({self.parts.hostname}): {problem}"
+                    ) from problem
                 time.sleep(1)
         raise AssertionError("unreachable")
 
@@ -206,7 +211,7 @@ class OneC:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         # IBSession: start просит 1С держать 1 сеанс на все запросы коннектора.
         self.http = Http(url, {"Authorization": "Basic " + token, "Accept": "application/json",
-                               "IBSession": "start"})  # fmt: skip
+                               "IBSession": "start"}, "1С")  # fmt: skip
 
     def get_json(self, path: str) -> tuple[dict, float]:
         started = time.monotonic()
@@ -254,7 +259,9 @@ def read_entity(get_json, path, key_fields, fields, *, where="", sleep=None, log
 
 class Crm:
     def __init__(self, url: str, token: str):
-        self.http = Http(url, {"Authorization": "Bearer " + token, "Accept": "application/json"})
+        self.http = Http(
+            url, {"Authorization": "Bearer " + token, "Accept": "application/json"}, "CRM"
+        )
 
     def post(self, path: str, body: dict) -> dict:
         status, _, raw = self.http.request("POST", "/api/v1/onec/" + path, body)

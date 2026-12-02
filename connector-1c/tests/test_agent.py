@@ -127,6 +127,30 @@ class ReadTest(unittest.TestCase):
                          "r1|2")  # fmt: skip
 
 
+class LinkTest(unittest.TestCase):
+    """T28: 1С и CRM на 1 ПК, адрес у обоих localhost. Текст ошибки называет сторону."""
+
+    def closed_port(self):
+        import socket
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def stop_text(self, make):
+        with mock.patch.object(agent.time, "sleep"), self.assertRaises(agent.Stop) as caught:
+            make(f"http://127.0.0.1:{self.closed_port()}")
+        return str(caught.exception)
+
+    def test_onec_down_names_1c(self):
+        text = self.stop_text(lambda url: agent.OneC(url, "u", "p").get_json("x"))
+        self.assertTrue(text.startswith("Нет связи с 1С (127.0.0.1)"), text)
+
+    def test_crm_down_names_crm(self):
+        text = self.stop_text(lambda url: agent.Crm(url, "t").post("x", {}))
+        self.assertTrue(text.startswith("Нет связи с CRM (127.0.0.1)"), text)
+
+
 class WorkHoursTest(unittest.TestCase):
     def test_office_hours(self):
         cases = [
