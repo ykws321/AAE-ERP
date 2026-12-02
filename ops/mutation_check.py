@@ -501,11 +501,18 @@ MUTATIONS = [
         "status=Draft.Status.READY, dialog__channel__in=channels.visible_channels(user)",
         "status=Draft.Status.READY",
     ),
-    ("apps/today/service.py", '    if has_action(user, "deals.all"):', "    if True:"),
     ("apps/today/service.py", '    if has_action(user, "campaigns.approve"):', "    if True:"),
     ("apps/today/service.py", '    if has_action(user, "claims.decide"):', "    if True:"),
     ("apps/today/service.py", '    if has_action(user, "agent.review"):', "    if True:"),
     ("apps/today/service.py", '    if has_action(user, "deals.approve"):', "    if True:"),
+    # Главные экраны директора и бухгалтера (S47): деньги по панелям отчётов, 1С — бухгалтеру.
+    ("apps/reports/service.py", '    if "debts" not in panels:\n        return []', "    pass"),
+    ("apps/today/service.py", '    if has_action(user, "orders.documents"):', "    if True:"),
+    (
+        "apps/today/service.py",
+        '    if sales and has_action(user, "deals.all"):',
+        '    if has_action(user, "deals.all"):',
+    ),
 ]
 
 

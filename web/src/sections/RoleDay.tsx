@@ -1,28 +1,72 @@
 import { useContext } from "react";
 import { formatMoment } from "../format";
 import { OpenDialog, OpenSection } from "../nav";
+import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { RoleDay } from "../types";
 
 const r = t.roleDay;
 
-type TileProps = { label: string; value: number; note: string; late?: boolean; section: string };
+type TileProps = {
+  label: string;
+  value: number | string;
+  note: string;
+  late?: boolean;
+  section?: string;
+};
 
 // Плитка числа. Нажатие открывает раздел, где сотрудник делает работу.
+// Плитка без раздела только показывает число: например, обмен с 1С.
 function Tile({ label, value, note, late = false, section }: TileProps) {
   const open = useContext(OpenSection);
-  return (
-    <button className="stat-tile day-tile" type="button" onClick={() => open(section)}>
+  const body = (
+    <>
       <span>{label}</span>
       <b className="num">{value}</b>
       <small className={late ? "late num" : "num"}>{note}</small>
+    </>
+  );
+  if (!section) return <div className="stat-tile day-tile">{body}</div>;
+  return (
+    <button className="stat-tile day-tile" type="button" onClick={() => open(section)}>
+      {body}
     </button>
   );
 }
 
-// Плитки РОП: согласования и что агент сделал сегодня (вкладка «Роли и экраны»).
+// Деньги компании (S47): числа панелей «Продажи» и «Долги». Плитка открывает «Отчёты».
+function moneyTiles(day: RoleDay) {
+  return (day.money ?? []).map((tile) => (
+    <Tile
+      key={tile.key}
+      label={r.moneyLabels[tile.key] ?? t.reportMetrics[tile.key] ?? tile.key}
+      value={formatMetric(tile.kind, tile.value)}
+      note={
+        tile.key === "forecast" && tile.value == null
+          ? r.forecastLater
+          : (r.moneyNotes[tile.key] ?? "")
+      }
+      late={tile.key === "overdue" && Number(tile.value) > 0}
+      section="reports"
+    />
+  ));
+}
+
+// Плитки роли: деньги, обмен с 1С, согласования, риски, агент (вкладка «Роли и экраны»).
 export function DayTiles({ day }: { day: RoleDay }) {
-  const tiles = [];
+  const tiles = moneyTiles(day);
+  if (day.exchange) {
+    const { state, at } = day.exchange;
+    tiles.push(
+      <Tile
+        key="exchange"
+        label={r.exchange}
+        value={t.exchangeStates[state] ?? state}
+        note={at ? r.exchangeAt(formatMoment(at)) : r.exchangeNone}
+        late={state !== "ok"}
+      />,
+    );
+  }
   const campaigns = day.approvals?.campaigns;
   if (campaigns != null) {
     tiles.push(
@@ -39,6 +83,18 @@ export function DayTiles({ day }: { day: RoleDay }) {
         note={claims.late > 0 ? r.claimsLate(claims.late) : r.inTime}
         late={claims.late > 0}
         section="claims"
+      />,
+    );
+  }
+  if (day.risk != null) {
+    tiles.push(
+      <Tile
+        key="risk"
+        label={r.risk}
+        value={day.risk}
+        note={r.riskNote}
+        late={day.risk > 0}
+        section="clients"
       />,
     );
   }

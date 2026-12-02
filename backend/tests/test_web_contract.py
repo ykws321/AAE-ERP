@@ -87,6 +87,16 @@ def test_reports_texts_match_the_server():
     assert keys_of("debtAges") == set(metrics.DEBT_AGES)
 
 
+def test_role_home_texts_match_the_server():
+    """Главный экран роли (S47): имя экрана по роли и состояния обмена с 1С имеют подписи."""
+    from apps.accounts.models import Role
+    from apps.onec import service as onec
+
+    assert keys_of("homeNames") <= set(Role.values)
+    assert keys_of("homeShort") == keys_of("homeNames")
+    assert keys_of("exchangeStates") == set(onec.EXCHANGE_STATES)
+
+
 def test_every_audit_action_has_a_label():
     codes = audit_actions_of_the_server()
     # Проверка видит условные коды: «да» и «нет» обеих веток.

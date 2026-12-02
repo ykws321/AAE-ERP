@@ -2,7 +2,9 @@
 
 Менеджер: диалоги без ответа, черновики агента на проверку. Руководитель группы и РОП:
 нагрузка менеджеров. РОП: согласования, что агент сделал сам и что передал людям, закуп
-(упущенный спрос). Модуль только читает: данные дают модули через свой service.py.
+(упущенный спрос). Директор, «Компания»: продажи, деньги, долги, прогноз, риски,
+согласования. Бухгалтер, «Документы и оплаты»: долги и обмен с 1С (S47).
+Модуль только читает: данные дают модули через свой service.py.
 Блок приходит, только если у роли есть право на его данные.
 """
 
@@ -12,18 +14,27 @@ from apps.campaigns import service as campaigns
 from apps.channels import service as channels
 from apps.claims import service as claims
 from apps.deals import service as deals
+from apps.onec import service as onec
 from apps.orders import service as orders
+from apps.reports import service as reports
 
 # Упущенный спрос: отметки склада «Товара нет» за 30 дней.
 MISSING_DAYS = 30
 
 
 def day(user) -> dict:
-    out: dict = {}
-    if has_action(user, "chat.work"):
+    # Отдел продаж ведёт диалоги: его экран дня — со списками сделок и задач.
+    sales = has_action(user, "chat.work")
+    out: dict = {"sales": sales}
+    if sales:
         out["dialogs"] = channels.unanswered(user)
         out["drafts"] = agent.ready_drafts(user)
-    if has_action(user, "deals.all"):
+    money = reports.headline(user)
+    if money:
+        out["money"] = money
+    if has_action(user, "orders.documents"):
+        out["exchange"] = onec.exchange_state()
+    if sales and has_action(user, "deals.all"):
         out["load"] = deals.load()
     approvals = {}
     if has_action(user, "campaigns.approve"):
@@ -35,6 +46,7 @@ def day(user) -> dict:
     if has_action(user, "agent.review"):
         out["agent"] = agent.day_counts()
     if has_action(user, "deals.approve"):
+        out["risk"] = deals.risk_count()
         out["missing"] = orders.missing_top(MISSING_DAYS)
         out["missing_days"] = MISSING_DAYS
     return out

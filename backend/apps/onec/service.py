@@ -8,6 +8,7 @@ import hashlib
 import json
 import secrets
 from collections.abc import Iterator
+from datetime import timedelta
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -157,5 +158,24 @@ def payloads(entity: str) -> Iterator[dict]:
     return (row.payload for row in rows.iterator(chunk_size=1000))
 
 
-def last_sync() -> SyncRun | None:
-    return SyncRun.objects.exclude(finished_at=None).order_by("-finished_at").first()
+# Обмен с 1С (S47): чтение старше суток — «давно»; прогон без конца дольше часа — «прервался».
+EXCHANGE_LATE_HOURS = 24
+EXCHANGE_BROKEN_HOURS = 1
+EXCHANGE_STATES = ("ok", "late", "broken", "never")
+
+
+def exchange_state(now=None) -> dict:
+    """Состояние чтения 1С для бухгалтера: ok, late, broken или never и время последнего прогона."""
+    now = now or timezone.now()
+    last = SyncRun.objects.order_by("-started_at", "-id").first()
+    if last is None:
+        return {"state": "never", "at": None}
+    if last.finished_at is None:
+        if last.started_at < now - timedelta(hours=EXCHANGE_BROKEN_HOURS):
+            return {"state": "broken", "at": last.started_at}
+        # Прогон идёт: состояние — по последнему законченному прогону.
+        last = SyncRun.objects.exclude(finished_at=None).order_by("-finished_at", "-id").first()
+        if last is None:
+            return {"state": "never", "at": None}
+    late = last.finished_at < now - timedelta(hours=EXCHANGE_LATE_HOURS)
+    return {"state": "late" if late else "ok", "at": last.finished_at}

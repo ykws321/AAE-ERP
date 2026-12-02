@@ -31,6 +31,26 @@ export const t = {
     access: "Доступы",
     agent: "Агент",
   } as Record<string, string>,
+  // Главный экран роли зовётся по вкладке «Роли и экраны» (S47). Код раздела — my_day.
+  homeNames: {
+    team_lead: "Группа сегодня",
+    sales_head: "Отдел сегодня",
+    director: "Компания",
+    accountant: "Документы и оплаты",
+  } as Record<string, string>,
+  // Состояние обмена с 1С (S47): коды onec.EXCHANGE_STATES.
+  exchangeStates: {
+    ok: "В порядке",
+    late: "Давно",
+    broken: "Прервался",
+    never: "Не было",
+  } as Record<string, string>,
+  homeShort: {
+    team_lead: "Группа",
+    sales_head: "Отдел",
+    director: "Компания",
+    accountant: "Оплаты",
+  } as Record<string, string>,
   loading: "Загрузка…",
   loadError: "Система не отвечает. Проверьте связь и обновите страницу.",
   login: {
@@ -722,6 +742,8 @@ export const t = {
     today: "Сегодня",
     leads: "Новые лиды",
     orders: "Заказы ждут вас",
+    ordersMore: (count: number) => `Ещё ${count} — в разделе «Заказы».`,
+    openOrders: "Открыть «Заказы»",
     idle: "Сделки без задачи",
     none: "Пусто.",
     summary: (open: number, later: number) =>
@@ -759,6 +781,25 @@ export const t = {
     missingHint: "Склад отметил «Товара нет» при сборке заказа. Это спрос для закупа.",
     missingLine: (clients: number, lines: number) => `клиентов: ${clients} · строк: ${lines}`,
     missingNone: "Склад не отмечал «Товара нет».",
+    // Деньги компании (S47): подпись и пометка плитки по ключу метрики отчётов.
+    moneyLabels: {
+      shipped_sum: "Отгружено за месяц",
+    } as Record<string, string>,
+    moneyNotes: {
+      shipped_sum: "с 1-го числа",
+      month_before: "за те же дни",
+      forecast: "по темпу отгрузок",
+      debt: "отгружено, не оплачено",
+      overdue: "срок оплаты прошёл",
+      debt_orders: "заказов не оплачено",
+    } as Record<string, string>,
+    // Прогноза нет в первые дни месяца: темп по 1–6 дням неустойчив.
+    forecastLater: "мало дней для прогноза",
+    risk: "Клиенты под риском",
+    riskNote: "по ритму заказов",
+    exchange: "Обмен с 1С",
+    exchangeAt: (moment: string) => `последний: ${moment}`,
+    exchangeNone: "коннектор 1С не запускали",
   },
   draftReasons: {
     asks_bot: "Клиент спросил, человек ли с ним говорит.",
@@ -1621,6 +1662,8 @@ export const t = {
     unanswered: "Без ответа",
     dialogs: "Диалоги",
     dialogs_with_order: "Диалоги с заказом",
+    month_before: "Прошлый месяц",
+    forecast: "Прогноз месяца",
   } as Record<string, string>,
   debtAges: {
     "0_30": "0–30 дней",
@@ -2734,4 +2777,15 @@ export function lastLine(text: string, kind: string): string {
 export function callText(state: string, video: boolean): string {
   const names = video ? t.videoCalls : t.calls;
   return names[state] ?? names.ringing;
+}
+
+// Подпись раздела в меню и заголовке. Главный экран роли зовётся по роли (S47).
+export function sectionName(code: string, role: string): string {
+  if (code === "my_day") return t.homeNames[role] ?? t.menu.my_day;
+  return t.menu[code] ?? code;
+}
+
+export function sectionShort(code: string, role: string): string {
+  if (code === "my_day") return t.homeShort[role] ?? t.menuShort.my_day;
+  return t.menuShort[code] ?? t.menu[code] ?? code;
 }

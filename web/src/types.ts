@@ -213,6 +213,10 @@ export type Day = {
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
 export type RoleDay = {
+  sales: boolean;
+  money: { key: string; kind: string; value: string | number | null }[] | null;
+  exchange: { state: string; at: string | null } | null;
+  risk: number | null;
   dialogs: {
     count: number;
     late: number;

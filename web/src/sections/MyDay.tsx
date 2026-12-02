@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
 import { problemText } from "../hooks";
-import { t } from "../strings";
+import { OpenSection } from "../nav";
+import { sectionName, t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
 import { ErrorLine } from "../ui";
 import DealWindow from "./DealWindow";
@@ -15,8 +16,13 @@ import { OrderCard } from "./Orders";
 import OrderWindow from "./OrderWindow";
 import { DayBlocks, DayTiles } from "./RoleDay";
 
-// «Мой день»: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
+// Главный экран роли. Отдел продаж: просроченные задачи, задачи на сегодня, новые лиды,
+// сделки без задачи. Директор и бухгалтер: деньги, согласования, обмен с 1С (S47).
+// Заказов на экране дня — не больше 8. Остальные — в разделе «Заказы», вид «Ждут вас».
+const ORDERS_SHOWN = 8;
+
 export default function MyDay({ me }: { me: Me }) {
+  const openSection = useContext(OpenSection);
   const canAll = me.actions.includes("deals.all");
   const [scope, setScope] = useState("mine");
   const [day, setDay] = useState<Day | null>(null);
@@ -82,7 +88,10 @@ export default function MyDay({ me }: { me: Me }) {
     };
   }, [seesNumbers, turn]);
 
+  // Списки сделок и задач — у отдела продаж. Флаг даёт сервер вместе с блоками роли.
+  const sales = role?.sales ?? false;
   useEffect(() => {
+    if (!sales) return;
     let active = true;
     getJson<Day>("/api/v1/deals/my-day", { scope })
       .then((data) => {
@@ -97,7 +106,7 @@ export default function MyDay({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [scope, turn]);
+  }, [scope, turn, sales]);
 
   async function finish(task: TaskItem) {
     setBusy(true);
@@ -183,14 +192,16 @@ export default function MyDay({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.my_day}</h1>
-        <span className="head-actions">
-          {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
-          <button className="primary compact" type="button" onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" />
-            {t.deals.newLead}
-          </button>
-        </span>
+        <h1>{sectionName("my_day", me.role)}</h1>
+        {sales && (
+          <span className="head-actions">
+            {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
+            <button className="primary compact" type="button" onClick={() => setAdding(true)}>
+              <Plus aria-hidden="true" />
+              {t.deals.newLead}
+            </button>
+          </span>
+        )}
       </div>
       {error && <ErrorLine text={error} onRetry={reload} />}
       {roleError && <ErrorLine text={roleError} onRetry={reload} />}
@@ -203,28 +214,41 @@ export default function MyDay({ me }: { me: Me }) {
           )}
         </p>
       ))}
-      {!day && !error && <p className="muted">{t.loading}</p>}
-      {day && (
-        <>
-          <p className="muted num">{t.day.summary(day.open, day.later)}</p>
-          {role && <DayTiles day={role} />}
-          <div className="day-grid">
-            {role && <DayBlocks day={role} />}
-            {seesOrders && orders.length > 0 && (
-              <section className="day-block">
-                <h2>
-                  {t.day.orders}
-                  <span className="num">{orders.length}</span>
-                </h2>
-                {orders.map((row) => (
-                  <OrderCard
-                    key={`${row.reason}-${row.id}`}
-                    row={row}
-                    onOpen={() => setOrder(row.id)}
-                  />
-                ))}
-              </section>
+      {!role && !roleError && <p className="muted">{t.loading}</p>}
+      {sales && !day && !error && role && <p className="muted">{t.loading}</p>}
+      {sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
+      {role && <DayTiles day={role} />}
+      <div className="day-grid">
+        {role && <DayBlocks day={role} />}
+        {seesOrders && orders.length > 0 && (
+          <section className="day-block">
+            <h2>
+              {t.day.orders}
+              <span className="num">{orders.length}</span>
+            </h2>
+            {orders.slice(0, ORDERS_SHOWN).map((row) => (
+              <OrderCard
+                key={`${row.reason}-${row.id}`}
+                row={row}
+                onOpen={() => setOrder(row.id)}
+              />
+            ))}
+            {orders.length > ORDERS_SHOWN && (
+              <p className="day-line num">
+                {t.day.ordersMore(orders.length - ORDERS_SHOWN)}
+                <button
+                  className="ghost compact"
+                  type="button"
+                  onClick={() => openSection("orders")}
+                >
+                  {t.day.openOrders}
+                </button>
+              </p>
             )}
+          </section>
+        )}
+        {sales && day && (
+          <>
             {tasks(t.day.overdue, day.overdue)}
             {tasks(t.day.today, day.today)}
             {clients(t.rhythm.atRisk, day.risk)}
@@ -263,9 +287,9 @@ export default function MyDay({ me }: { me: Me }) {
                 />
               ))}
             </section>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
       {open !== null && (
         <DealWindow
           me={me}

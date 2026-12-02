@@ -4,7 +4,9 @@
 Панели и выгрузки берут метрику только отсюда.
 """
 
+import calendar
 from collections import defaultdict
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 
@@ -29,6 +31,9 @@ CATALOG = {
     "unanswered": "count",
     "dialogs": "count",
     "dialogs_with_order": "percent",
+    # Главный экран директора (S47): тот же период прошлого месяца и прогноз месяца.
+    "month_before": "money",
+    "forecast": "money",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -52,6 +57,18 @@ def percent(part, whole):
 def shipped_sum(orders) -> Decimal:
     """Выручка системы: сумма отгруженных заказов. Выручка 1С придёт с историей продаж."""
     return sum((row["total"] or Decimal(0) for row in orders), Decimal(0))
+
+
+# Прогноз месяца по темпу 1–6 дней неустойчив: число появляется с 7-го числа.
+FORECAST_FROM_DAY = 7
+
+
+def month_forecast(shipped: Decimal, today: date) -> Decimal | None:
+    """Прогноз месяца по темпу: отгружено с 1-го числа ÷ прошедшие дни × дни месяца."""
+    if today.day < FORECAST_FROM_DAY:
+        return None
+    days = calendar.monthrange(today.year, today.month)[1]
+    return _round(shipped * days / today.day, "0.01")
 
 
 def avg_check(orders):
