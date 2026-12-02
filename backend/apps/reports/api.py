@@ -3,10 +3,13 @@
 from datetime import date
 from typing import Any
 
+from django.http import HttpResponse
+from django.utils.http import content_disposition_header
 from ninja import Query, Router, Schema
 
-from apps.accounts.permissions import require_section
+from apps.accounts.permissions import require_action, require_section
 
+from . import export as report_file
 from . import service
 
 router = Router(tags=["reports"])
@@ -15,7 +18,9 @@ router = Router(tags=["reports"])
 class SetupOut(Schema):
     panels: list[str]
     docs_panels: list[str]
+    undated_panels: list[str]
     today: date
+    export: bool
 
 
 class PanelFilter(Schema):
@@ -38,6 +43,32 @@ class PanelOut(Schema):
 @require_section("reports")
 def setup(request):
     return service.setup(request.user)
+
+
+class FileIn(Schema):
+    day_from: date | None = None
+    day_to: date | None = None
+    docs: str = ""
+    labels: dict[str, Any] = {}
+
+
+@router.post("/{name}/file")
+@require_section("reports")
+@require_action("reports.export")
+def make_file(request, name: str, body: FileIn):
+    """Панель в Excel: те же числа, что на экране, с подписями экрана."""
+    data, file_name = service.export(
+        request.user,
+        name,
+        start=body.day_from,
+        end=body.day_to,
+        docs=body.docs,
+        labels=body.labels,
+        request=request,
+    )
+    response = HttpResponse(data, content_type=report_file.MIME)
+    response["Content-Disposition"] = content_disposition_header(True, file_name)
+    return response
 
 
 @router.get("/{name}", response=PanelOut)

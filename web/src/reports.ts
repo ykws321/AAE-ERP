@@ -2,8 +2,10 @@
 import { formatCount, formatMoney } from "./format";
 import { money } from "./orders";
 import { t } from "./strings";
+import type { ReportPanel } from "./types";
 
-export type Kind = "money" | "count" | "percent" | "days" | "minutes" | "text";
+export type Kind =
+  "money" | "count" | "percent" | "days" | "minutes" | "hours" | "date" | "state" | "text";
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
 
@@ -36,5 +38,81 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "percent") return `${formatMoney(text).replace(/,(\d)0$/, ",$1")} %`;
   if (kind === "days") return t.reports.days(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "minutes") return t.reports.minutes(formatMoney(text).replace(/,(\d)0$/, ",$1"));
+  if (kind === "hours") return t.reports.hours(formatMoney(text).replace(/,(\d)0$/, ",$1"));
+  if (kind === "date") return text.split("-").reverse().join(".");
+  if (kind === "state") return t.exchangeStates[text] ?? text;
   return text;
+}
+
+// Подпись столбца или плитки: сначала подпись столбца, затем подпись метрики каталога.
+export function headLabel(key: string): string {
+  return t.reports.columns[key] ?? t.reportMetrics[key] ?? key;
+}
+
+// Подпись строки полосы: срок долга, класс ABC, статус ритма, источник лида, группа товара.
+export function itemLabel(bar: string, key: string): string {
+  if (bar === "debt_ages") return t.debtAges[key] ?? key;
+  if (bar === "rhythm") return t.rhythmStatus[key] ?? key;
+  if (bar === "sources") return t.dealSources[key] ?? key;
+  if (bar === "groups") return groupLabel(key);
+  return key;
+}
+
+function groupLabel(key: string): string {
+  if (key === "") return t.reports.noGroup;
+  if (key === "_other") return t.reports.otherGroups;
+  return key;
+}
+
+// Текст ячейки с кодом: менеджер, источник, группа, поле карточки. Иначе — null.
+function codeText(column: string, value: unknown): string | null {
+  if (column === "owner") return String(value || t.reports.noOwner);
+  if (column === "source") return t.dealSources[String(value)] ?? String(value);
+  if (column === "group") return groupLabel(String(value ?? ""));
+  if (column === "field") return t.reports.fields[String(value)] ?? String(value);
+  return null;
+}
+
+export function cellText(column: string, kind: string, value: unknown): string {
+  return codeText(column, value) ?? formatMetric(kind, value);
+}
+
+// Подписи файла Excel: те же тексты, что на экране. Сервер пишет числа сам.
+export function fileLabels(
+  data: ReportPanel,
+  title: string,
+  dated: boolean,
+  docs: string,
+): Record<string, string> {
+  const labels: Record<string, string> = {
+    title,
+    period: dated ? t.reports.period : t.reports.onDay,
+  };
+  if (docs) labels.docs = `${t.reports.docs}: ${t.orderDocs[docs] ?? docs}`;
+  for (const tile of data.tiles) {
+    labels[tile.key] = headLabel(tile.key);
+    if (tile.kind === "state" && tile.value !== null) {
+      labels[`value:${tile.key}:${tile.value}`] = formatMetric("state", tile.value);
+    }
+  }
+  for (const bar of data.bars) {
+    labels[`bar:${bar.key}`] = t.reports.bars[bar.key] ?? bar.key;
+    for (const item of bar.items) {
+      const text = itemLabel(bar.key, item.key);
+      if (text !== item.key) labels[`item:${bar.key}:${item.key}`] = text;
+    }
+  }
+  for (const table of data.tables) {
+    labels[`table:${table.key}`] = t.reports.tables[table.key] ?? table.key;
+    for (const column of table.columns) {
+      labels[column.key] = headLabel(column.key);
+      for (const row of table.rows) {
+        // Подпись нужна, только если текст экрана отличается от значения.
+        const raw = String(row[column.key] ?? "");
+        const text = codeText(column.key, row[column.key]);
+        if (text !== null && text !== raw) labels[`value:${column.key}:${raw}`] = text;
+      }
+    }
+  }
+  return labels;
 }

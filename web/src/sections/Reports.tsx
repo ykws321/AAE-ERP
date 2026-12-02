@@ -1,8 +1,18 @@
+import { FileDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { getJson } from "../api";
+import { getJson, postFile } from "../api";
 import { problemText } from "../hooks";
 import { useViews } from "../nav";
-import { formatMetric, PERIODS, periodOf } from "../reports";
+import { saveFile } from "../prices";
+import {
+  cellText,
+  fileLabels,
+  formatMetric,
+  headLabel,
+  itemLabel,
+  PERIODS,
+  periodOf,
+} from "../reports";
 import type { Preset } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
@@ -10,14 +20,6 @@ import { Empty, ErrorLine } from "../ui";
 
 const API = "/api/v1/reports";
 const r = t.reports;
-
-// Подпись полосы: срок долга, класс ABC, статус ритма, источник лида.
-function barLabel(bar: string, key: string): string {
-  if (bar === "debt_ages") return t.debtAges[key] ?? key;
-  if (bar === "rhythm") return t.rhythmStatus[key] ?? key;
-  if (bar === "sources") return t.dealSources[key] ?? key;
-  return key;
-}
 
 // Полосы: 1 цвет (величина), подпись и число рядом с полосой. Таблица ниже даёт те же числа.
 function Bars({ bar }: { bar: ReportBar }) {
@@ -30,7 +32,7 @@ function Bars({ bar }: { bar: ReportBar }) {
         {bar.items.map((item, index) => (
           <li key={item.key} title={formatMetric(bar.kind, item.value)}>
             <span className="report-bar-label">
-              {barLabel(bar.key, item.key)}
+              {itemLabel(bar.key, item.key)}
               {item.count !== undefined && <small>{r.clients(item.count)}</small>}
             </span>
             <span className="report-bar-track" aria-hidden="true">
@@ -44,12 +46,6 @@ function Bars({ bar }: { bar: ReportBar }) {
   );
 }
 
-function cell(key: string, kind: string, value: unknown): string {
-  if (key === "owner") return String(value || r.noOwner);
-  if (key === "source") return t.dealSources[String(value)] ?? String(value);
-  return formatMetric(kind, value);
-}
-
 function Table({ table }: { table: ReportTable }) {
   if (table.rows.length === 0) return null;
   return (
@@ -61,7 +57,7 @@ function Table({ table }: { table: ReportTable }) {
             <tr>
               {table.columns.map((column) => (
                 <th key={column.key} className={column.kind === "text" ? "" : "num"}>
-                  {r.columns[column.key] ?? t.reportMetrics[column.key] ?? column.key}
+                  {headLabel(column.key)}
                 </th>
               ))}
             </tr>
@@ -71,7 +67,7 @@ function Table({ table }: { table: ReportTable }) {
               <tr key={index}>
                 {table.columns.map((column) => (
                   <td key={column.key} className={column.kind === "text" ? "" : "num"}>
-                    {cell(column.key, column.kind, row[column.key])}
+                    {cellText(column.key, column.kind, row[column.key])}
                   </td>
                 ))}
               </tr>
@@ -93,6 +89,7 @@ export default function Reports() {
   const [docs, setDocs] = useState("");
   const [data, setData] = useState<ReportPanel | null>(null);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const ask = useRef(0);
 
   useEffect(() => {
@@ -141,7 +138,29 @@ export default function Reports() {
   }
 
   const withDocs = setup?.docs_panels.includes(panel) ?? false;
+  const dated = !(setup?.undated_panels.includes(panel) ?? false);
   const shown = data && data.panel === panel ? data : null;
+
+  // Выгрузка в Excel: те же числа, что на экране; журнал записывает выгрузку.
+  async function download() {
+    if (!shown) return;
+    setSaving(true);
+    try {
+      const title = t.reportPanels[shown.panel] ?? shown.panel;
+      const file = await postFile(`${API}/${shown.panel}/file`, {
+        day_from: shown.start,
+        day_to: shown.end,
+        docs: shown.docs,
+        labels: fileLabels(shown, title, dated, shown.docs),
+      });
+      saveFile(file.blob, file.name);
+      setError("");
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setSaving(false);
+    }
+  }
   const empty = shown && shown.tiles.every((tile) => !tile.value);
   return (
     <>
@@ -152,7 +171,7 @@ export default function Reports() {
       {setup && setup.panels.length === 0 && <Empty title={r.noPanels} />}
       {setup && panel && (
         <div className="toolbar report-tools">
-          {panel !== "debts" && (
+          {dated && (
             <select
               aria-label={r.period}
               value={preset}
@@ -165,7 +184,7 @@ export default function Reports() {
               ))}
             </select>
           )}
-          {panel !== "debts" && preset === "custom" && (
+          {dated && preset === "custom" && (
             <>
               <label className="day-field">
                 <span>{r.dayFrom}</span>
@@ -188,9 +207,20 @@ export default function Reports() {
               <option value="without">{t.orderDocs.without}</option>
             </select>
           )}
+          {setup.export && shown && (
+            <button
+              type="button"
+              className="ghost with-icon"
+              disabled={saving}
+              onClick={() => void download()}
+            >
+              <FileDown size={16} aria-hidden="true" />
+              {saving ? r.exporting : r.export}
+            </button>
+          )}
         </div>
       )}
-      {panel === "debts" && <p className="muted">{r.debtsToday}</p>}
+      {!dated && <p className="muted">{r.onDayHint}</p>}
       {error && <ErrorLine text={error} />}
       {!shown && !error && setup && setup.panels.length > 0 && <p className="muted">{t.loading}</p>}
       {shown && (

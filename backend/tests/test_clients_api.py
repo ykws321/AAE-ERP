@@ -116,6 +116,7 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "prices.edit",
         "prices.history",
         "prices.send",
+        "reports.export",
         "samples.all",
         "samples.request",
         "samples.result",

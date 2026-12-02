@@ -6,7 +6,7 @@
 
 import calendar
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 
@@ -34,6 +34,29 @@ CATALOG = {
     # Главный экран директора (S47): тот же период прошлого месяца и прогноз месяца.
     "month_before": "money",
     "forecast": "money",
+    # Товары (S50): строки отгрузок, скидки, упущенный спрос, товары без движения.
+    "buyers": "count",
+    "products_sold": "count",
+    "discount_sum": "money",
+    "discount_share": "percent",
+    "discount_lines": "count",
+    "lost_sum": "money",
+    "lost_lines": "count",
+    "lost_clients": "count",
+    "still_products": "count",
+    "last_shipped": "date",
+    # Качество данных (S50): карточки, справочник, обмен с 1С.
+    "clients_total": "count",
+    "cards_full": "percent",
+    "pairs_open": "count",
+    "filled": "count",
+    "products_total": "count",
+    "extra_codes": "count",
+    "no_pack": "count",
+    "no_group": "count",
+    "no_price": "count",
+    "exchange": "state",
+    "exchange_hours": "hours",
 }
 # Срок долга от дня отгрузки.
 DEBT_AGES = ("0_30", "31_60", "61_90", "90_plus")
@@ -160,6 +183,105 @@ def top10_share(rows):
     """Доля 10 крупнейших клиентов в сумме отгрузок."""
     whole = sum((row["sum"] for row in rows), Decimal(0))
     return percent(sum((row["sum"] for row in rows[:10]), Decimal(0)), whole)
+
+
+def _part(amount) -> Decimal:
+    return amount or Decimal(0)
+
+
+def by_group(lines) -> list[dict]:
+    """Продажи по группам товара: сумма строк, доля, число товаров и покупателей.
+
+    Больше сумма — выше. Товар без группы 1С идёт в группу с пустым ключом."""
+    groups = defaultdict(lambda: {"sum": Decimal(0), "products": set(), "clients": set()})
+    for row in lines:
+        part = groups[row["group"] or ""]
+        part["sum"] += _part(row["amount"])
+        part["products"].add(row["product_id"])
+        part["clients"].add(row["client_id"])
+    whole = sum((part["sum"] for part in groups.values()), Decimal(0))
+    found = [{"group": key, "shipped_sum": part["sum"], "share": percent(part["sum"], whole),
+              "products_sold": len(part["products"]), "buyers": len(part["clients"])}
+             for key, part in groups.items()]  # fmt: skip
+    return sorted(found, key=lambda row: (-row["shipped_sum"], row["group"]))
+
+
+def top_products(lines, limit: int) -> list[dict]:
+    """Главные товары: сумма строк, доля в продажах, число покупателей."""
+    sums = defaultdict(Decimal)
+    clients = defaultdict(set)
+    names = {}
+    for row in lines:
+        sums[row["product_id"]] += _part(row["amount"])
+        clients[row["product_id"]].add(row["client_id"])
+        names[row["product_id"]] = (row["product"], row["group"])
+    whole = sum(sums.values(), Decimal(0))
+    found = [{"product": names[key][0], "group": names[key][1], "shipped_sum": value,
+              "share": percent(value, whole), "buyers": len(clients[key])}
+             for key, value in sums.items()]  # fmt: skip
+    found.sort(key=lambda row: (-row["shipped_sum"], row["product"]))
+    return found[:limit]
+
+
+def discount(lines) -> dict:
+    """Скидка строки: (цена прайса − цена заказа) × количество, если цена заказа ниже прайса.
+
+    Доля скидки — скидка ÷ сумма тех же строк по цене прайса. Цена выше прайса — не скидка."""
+    given, listed, count = Decimal(0), Decimal(0), 0
+    for row in lines:
+        if row["list_price"] is None or row["price"] is None:
+            continue
+        listed += row["list_price"] * row["quantity"]
+        if row["price"] < row["list_price"]:
+            given += (row["list_price"] - row["price"]) * row["quantity"]
+            count += 1
+    return {"discount_sum": _round(given, "0.01"), "discount_share": percent(given, listed),
+            "discount_lines": count}  # fmt: skip
+
+
+def lost(lines) -> dict:
+    """Упущенный спрос: сумма и число строк «Товара нет», число клиентов."""
+    return {
+        "lost_sum": sum((_part(row["amount"]) for row in lines), Decimal(0)),
+        "lost_lines": len(lines),
+        "lost_clients": len({row["client_id"] for row in lines}),
+    }
+
+
+def lost_by_product(lines, limit: int) -> list[dict]:
+    """Упущенный спрос по товарам: больше клиентов — выше, затем больше сумма."""
+    parts = defaultdict(list)
+    for row in lines:
+        parts[row["product_id"]].append(row)
+    found = [{"product": part[0]["product"], "group": part[0]["group"], **lost(part)}
+             for part in parts.values()]  # fmt: skip
+    found.sort(key=lambda row: (-row["lost_clients"], -row["lost_sum"], row["product"]))
+    return found[:limit]
+
+
+def still(last: dict, end: date, days: int) -> list[dict]:
+    """Товары без движения: продавались за год, но без отгрузок за последние N дней периода.
+
+    Раньше последняя отгрузка — выше в списке."""
+    edge = end - timedelta(days=days - 1)
+    found = [{"product": row["product"], "group": row["group"], "last_shipped": row["last"]}
+             for row in last.values() if row["last"] < edge]  # fmt: skip
+    return sorted(found, key=lambda row: (row["last_shipped"], row["product"]))
+
+
+def hours_since(moment, now):
+    """Задержка обмена: часы с последнего прогона, 1 знак. Прогона не было — нет числа."""
+    if moment is None:
+        return None
+    return _round(Decimal((now - moment).total_seconds()) / 3600)
+
+
+def fold(items: list[dict], limit: int, other: str) -> list[dict]:
+    """Полосы: первые limit − 1 строк и строка other с суммой остальных, если строк больше."""
+    if len(items) <= limit:
+        return items
+    rest = sum((item["value"] for item in items[limit - 1 :]), Decimal(0))
+    return [*items[: limit - 1], {"key": other, "value": rest}]
 
 
 def first_replies(messages) -> list[dict]:

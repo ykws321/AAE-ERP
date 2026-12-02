@@ -5,7 +5,8 @@ import type { AuditRow } from "./types";
 // Представление = группа модулей журнала. Пустая группа — все действия.
 export const AUDIT_GROUPS: Record<string, string> = {
   all: "",
-  access: "auth,account,access,user,console",
+  // Выгрузка списков — право высокого риска: её видно рядом с входом и доступами.
+  access: "auth,account,access,user,console,reports",
   sales: "clients,deals,campaigns,samples,claims",
   orders: "orders",
   chat: "chat",

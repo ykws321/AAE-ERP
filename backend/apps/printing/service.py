@@ -5,6 +5,7 @@
 """
 
 import io
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -54,6 +55,12 @@ def pack_text(size: Decimal | None, unit: str) -> str:
 
 def day(value: date | None) -> str:
     return f"{value:%d.%m.%Y}" if value else ""
+
+
+def safe_name(title: str, fallback: str) -> str:
+    """Имя файла без знаков пути и служебных знаков, до 120 знаков. Пустое имя — fallback."""
+    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title)
+    return " ".join(clean.split())[:120] or fallback
 
 
 def esc(value) -> str:

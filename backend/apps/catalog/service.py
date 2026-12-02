@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.service import record
@@ -369,3 +369,18 @@ def price_types() -> list[PriceType]:
 def synced_at():
     """Время последнего изменения товаров из 1С. Нет товаров — None."""
     return Product.objects.aggregate(last=Max("synced_at"))["last"]
+
+
+def quality() -> dict:
+    """Справочник для панели «Качество данных»: активные товары, лишние коды 1С, товары без
+    фасовки, без группы и без цены. Копию считает только «лишний код»: её поля не важны."""
+    rows = Product.objects.filter(is_active=True, is_service=False)
+    mains = rows.filter(duplicate_of=None)
+    priced = Price.objects.filter(product=OuterRef("pk"))
+    return {
+        "products": rows.count(),
+        "extra_codes": rows.exclude(duplicate_of=None).count(),
+        "no_pack": mains.filter(pack_size=None).count(),
+        "no_group": mains.filter(group_name="").count(),
+        "no_price": mains.exclude(Exists(priced)).count(),
+    }

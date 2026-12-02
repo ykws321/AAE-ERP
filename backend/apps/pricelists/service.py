@@ -9,7 +9,6 @@
 """
 
 import hashlib
-import re
 import uuid
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -26,6 +25,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
+from apps.printing import service as printing
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -392,9 +392,7 @@ def _format(value) -> str:
 
 def file_name(title: str, when: date, fmt: str) -> str:
     """Имя файла для клиента: «Прайс для пекарен 01.12.2026.pdf». Знаки пути убраны."""
-    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title)
-    clean = " ".join(clean.split())[:120] or "Прайс"
-    return f"{clean} {when:%d.%m.%Y}.{fmt}"
+    return f"{printing.safe_name(title, 'Прайс')} {when:%d.%m.%Y}.{fmt}"
 
 
 def make_file(user, *, spec: dict, title: str, fmt: str) -> tuple[dict, bytes, str]:
