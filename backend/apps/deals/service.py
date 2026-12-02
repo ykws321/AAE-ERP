@@ -909,6 +909,14 @@ def rhythm_out(row: Rhythm) -> dict:
     }
 
 
+def expected_rhythms(start, end) -> list[dict]:
+    """Клиенты, чей следующий заказ по ритму ждём с start по end (S57): прогноз заказов."""
+    rows = Rhythm.objects.select_related("client", "owner").filter(
+        expected_on__gte=start, expected_on__lte=end
+    )
+    return [rhythm_out(row) for row in rows.order_by("expected_on", "id")]
+
+
 def risk_count() -> int:
     """Клиенты компании под риском по ритму: для плитки руководителя (S47)."""
     return Rhythm.objects.filter(status__in=SIGNAL_STATUSES).count()

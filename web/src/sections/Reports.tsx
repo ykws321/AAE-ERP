@@ -18,6 +18,7 @@ import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
 import { Empty, ErrorLine } from "../ui";
 import BonusRules from "./BonusRules";
+import ForecastAnalysisBlock from "./ForecastAnalysis";
 import PlanWindow from "./PlanWindow";
 
 const API = "/api/v1/reports";
@@ -244,6 +245,8 @@ export default function Reports() {
       {!dated && <p className="muted">{r.onDayHint}</p>}
       {(panel === "plan" || panel === "mine") && <p className="muted">{r.bonusHint}</p>}
       {panel === "agents" && <p className="muted">{r.agentsHint}</p>}
+      {panel === "forecast" && <p className="muted">{r.forecastHint}</p>}
+      {panel === "purchase" && <p className="muted">{r.purchaseHint}</p>}
       {dialog === "plan" && shown && (
         <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
       )}
@@ -261,6 +264,7 @@ export default function Reports() {
             ))}
           </div>
           {empty && <p className="muted">{r.noData}</p>}
+          {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {shown.bars.map((bar) => (
             <Bars key={bar.key} bar={bar} />
           ))}

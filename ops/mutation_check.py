@@ -572,6 +572,23 @@ MUTATIONS = [
         "    if not is_on() or not token or now.time() < summary.MORNING:",
         "    if not token or now.time() < summary.MORNING:",
     ),
+    # Прогноз и закуп (S57, D-102): сезон от года, закуп вверх до целого, окно ритма, права.
+    ("apps/reports/forecast.py", "    if len(per_month) < 12:\n        return {}\n", ""),
+    (
+        "apps/reports/forecast.py",
+        "                Decimal(1), rounding=ROUND_CEILING),",
+        "                Decimal(1), rounding=ROUND_HALF_UP),",
+    ),
+    (
+        "apps/deals/service.py",
+        "        expected_on__gte=start, expected_on__lte=end",
+        "        expected_on__lte=end",
+    ),
+    (
+        "apps/reports/service.py",
+        '    if user.role not in PANELS["forecast"]:\n        raise ApiProblem(403, "forbidden")',
+        "    pass",
+    ),
     # Сводка в WhatsApp (S56, D-100): выключена, до 5 сотрудников, свой набор чисел,
     # служебный диалог без лида и агента.
     (

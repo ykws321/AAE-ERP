@@ -572,6 +572,27 @@ def readiness() -> list[dict]:
     return result
 
 
+def ask_text(kind: str, system: str, user: str, *, max_tokens: int = 1500) -> str:
+    """Запрос другого модуля к модели ИИ по кнопке человека (S57). Ответ — текст модели.
+
+    Расход идёт в учёт обучения (LearnCall вида kind). Нет ключа — 409 ai_key_missing. Запас
+    запросов на сегодня кончился — 429 agent_limit. Модель не ответила — 502 с кодом ошибки.
+    """
+    key = vault.get("ai_key")
+    if not key:
+        raise ApiProblem(409, "ai_key_missing")
+    policy = runner.get_policy()
+    if runner.calls_today() >= policy.daily_limit:
+        raise ApiProblem(429, "agent_limit")
+    try:
+        answer = llm.complete(system, user, model=policy.model, key=key, max_tokens=max_tokens)
+    except llm.LlmError as problem:
+        raise ApiProblem(502, problem.code) from None
+    LearnCall.objects.create(kind=kind, model=policy.model, tokens_in=answer.tokens_in,
+                             tokens_out=answer.tokens_out)  # fmt: skip
+    return answer.text.strip()
+
+
 def ask_json(kind: str, system: str, user: str, *, max_tokens: int = 1500) -> dict:
     """Запрос другого модуля к модели ИИ для задания. Ответ — словарь из JSON модели.
 

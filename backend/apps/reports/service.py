@@ -23,7 +23,9 @@ from apps.printing import service as printing
 from config.errors import ApiProblem
 
 from . import export as report_file
+from . import forecast as fc
 from . import metrics as m
+from .models import Analysis
 
 # Панель → роли (вкладка «Отчёты и прогнозы»). Владелец платформы видит все панели.
 PANELS = {
@@ -41,6 +43,9 @@ PANELS = {
     "quality": {Role.PLATFORM_OWNER},
     # S52: «Работа с клиентами» — отработанные клиенты и звонки (ответы отделов: первый набор).
     "work": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # S57: прогноз компании — директор, РОП; закуп по прогнозу спроса — РОП (он ведёт закуп).
+    "forecast": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S54: «Агенты» — 8 показателей; РОП разбирает ответы агента, директор их видит.
@@ -49,7 +54,7 @@ PANELS = {
 # Фильтр «режим документов» есть у панелей с заказами.
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products")
 # Панели на сегодня: период на них не влияет.
-UNDATED_PANELS = ("debts", "quality")
+UNDATED_PANELS = ("debts", "quality", "forecast", "purchase")
 TOP_CLIENTS = 10
 TOP_PRODUCTS = 10
 TOP_LOST = 20
@@ -854,6 +859,165 @@ def export(
     return body, f"{title} {data['end']:%d.%m.%Y}.xlsx"
 
 
+# ---------- Прогноз компании и закуп (S57) ----------
+
+TOP_PURCHASE = 300
+TOP_TREND = 30
+EXPECT_DAYS = 7
+ANALYSIS_KIND = "forecast"
+# Разбор ИИ: что прислать модели. Имён клиентов в запросе нет: только числа, группы и товары.
+ANALYSIS_SYSTEM = (
+    "Ты аналитик оптовой компании: сырьё для кондитерских и пекарен, начинки, специи. "
+    "Ответь на русском, коротко, по пунктам, с числами из данных. Не придумывай чисел. "
+    "Разделы: 1) как идут дела сейчас; 2) прогноз на неделю, месяц, квартал, полгода и год "
+    "с оговоркой о точности; 3) что и когда закупить; 4) что убрать, добавить или изменить в "
+    "ассортименте; 5) главные риски. Прогноз — правило, не модель: учти его ошибку."
+)
+
+
+def _demand(today) -> list[dict]:
+    end = today - timedelta(days=1)
+    start = end - timedelta(days=7 * fc.DEMAND_WEEKS - 1)
+    return fc.demand(orders.shipped_lines(start, end), end)
+
+
+def _forecast() -> dict:
+    """Прогноз компании: выручка на 7–365 дней с коридором, месяц, ожидаемые заказы, группы."""
+    today = timezone.localdate()
+    end = today - timedelta(days=1)
+    history = orders.shipped_between(end - timedelta(days=2 * YEAR_DAYS), today)
+    days = fc.by_day(history)
+    first = min(days) if days else None
+    last = today + timedelta(days=EXPECT_DAYS - 1)
+    expected = fc.expected(deals.expected_rhythms(today, last), fc.checks(history))
+    return {
+        "tiles": [
+            _tile("month_forecast", fc.month_forecast(days, today, first)),
+            _tile("forecast_error", fc.error(days, end)),
+            _tile("expected_orders", len(expected)),
+            _tile(
+                "expected_sum",
+                sum((row["avg_check"] or Decimal(0) for row in expected), Decimal(0)),
+            ),  # fmt: skip
+            _tile("risk_clients", deals.risk_count()),
+        ],
+        "tables": [
+            {
+                "key": "horizons",
+                "columns": _columns("horizon", "forecast_sum", "forecast_low", "forecast_high"),
+                "rows": fc.revenue(days, end, first),
+            },
+            {
+                "key": "groups_ahead",
+                "columns": _columns(
+                    "group", "sum_4w", "products", "products_up", "products_down"
+                ),  # fmt: skip
+                "rows": fc.group_trends(_demand(today))[:GROUP_BARS],
+            },
+            {
+                "key": "expected",
+                "columns": _columns(
+                    "client", "city", "expected_on", "interval_days", "avg_check"
+                ),  # fmt: skip
+                "rows": expected,
+            },
+        ],
+        "bars": [],
+    }
+
+
+def _purchase() -> dict:
+    """Закуп по прогнозу спроса: количество на 4–12 недель, к заказу с запасом, рост и падение."""
+    rows = _demand(timezone.localdate())
+    count = defaultdict(int)
+    for row in rows:
+        count[row["signal"]] += 1
+    rising = [row for row in rows if row["signal"] in ("up", "new")]
+    falling = [row for row in rows if row["signal"] in ("down", "stopped")]
+    trend_columns = _columns("product", "group", "sum_4w", "trend", "signal")
+    return {
+        "tiles": [
+            _tile("products", len(rows)),
+            _tile("products_up", count["up"]),
+            _tile("products_new", count["new"]),
+            _tile("products_down", count["down"]),
+            _tile("products_stopped", count["stopped"]),
+        ],
+        "tables": [
+            {
+                "key": "purchase",
+                "columns": _columns(
+                    "product",
+                    "group",
+                    "week_qty",
+                    "qty_4w",
+                    "qty_8w",
+                    "qty_12w",
+                    "order_qty",
+                    "trend",
+                    "signal",
+                ),  # fmt: skip
+                "rows": rows[:TOP_PURCHASE],
+            },
+            {"key": "rising", "columns": trend_columns, "rows": rising[:TOP_TREND]},
+            {"key": "falling", "columns": trend_columns, "rows": falling[:TOP_TREND]},
+        ],
+        "bars": [],
+    }
+
+
+def _need_forecast(user) -> None:
+    if user.role not in PANELS["forecast"]:
+        raise ApiProblem(403, "forbidden")
+
+
+def _analysis_out(row: Analysis | None) -> dict:
+    if row is None:
+        return {"text": "", "day": None, "made_at": None, "made_by": ""}
+    who = (row.made_by.get_full_name() or row.made_by.email) if row.made_by else ""
+    return {"text": row.text, "day": row.day, "made_at": row.made_at, "made_by": who}
+
+
+def analysis(user) -> dict:
+    """Разбор ИИ за сегодня. Нет разбора — пустой текст: человек просит его кнопкой."""
+    _need_forecast(user)
+    return _analysis_out(Analysis.objects.select_related("made_by")
+                         .filter(day=timezone.localdate()).first())  # fmt: skip
+
+
+def _analysis_prompt(data: dict, buy: dict) -> str:
+    """Числа для модели: плитки, горизонты, группы, товары с ростом и падением. Без клиентов."""
+    tiles = {tile["key"]: tile["value"] for tile in data["tiles"] + buy["tiles"]}
+    tables = {table["key"]: table["rows"] for table in data["tables"] + buy["tables"]}
+    lines = [f"Сегодня {timezone.localdate():%d.%m.%Y}. Валюта — тенге."]
+    lines += [f"{key}: {value}" for key, value in tiles.items()]
+    lines.append("Прогноз выручки (дней: сумма, коридор 80 %):")
+    lines += [f"- {row['horizon']}: {row['forecast_sum']} ({row['forecast_low']}–"
+              f"{row['forecast_high']})" for row in tables["horizons"]]  # fmt: skip
+    lines.append("Группы товара, прогноз 4 недель:")
+    lines += [f"- {row['group'] or 'без группы'}: {row['sum_4w']}, рост {row['products_up']}, "
+              f"падение {row['products_down']}" for row in tables["groups_ahead"]]  # fmt: skip
+    for key, title in (("rising", "Спрос растёт"), ("falling", "Спрос падает или стоп")):
+        lines.append(f"{title}:")
+        lines += [f"- {row['product']} ({row['group']}): {row['trend']} %, {row['signal']}"
+                  for row in tables[key][:15]]  # fmt: skip
+    lines.append("К закупу на срок поставки и 4 недели запаса (товар: количество):")
+    lines += [f"- {row['product']}: {row['order_qty']}" for row in tables["purchase"][:20]]
+    return "\n".join(lines)
+
+
+def make_analysis(user, *, request=None) -> dict:
+    """Разбор ИИ по кнопке: прогноз и закуп уходят модели числами, ответ хранится 1 день."""
+    _need_forecast(user)
+    text = agent.ask_text(ANALYSIS_KIND, ANALYSIS_SYSTEM,
+                          _analysis_prompt(_forecast(), _purchase()), max_tokens=1500)  # fmt: skip
+    row, _ = Analysis.objects.update_or_create(
+        day=timezone.localdate(), defaults={"text": text, "made_by": user}
+    )
+    record("reports.analysis", actor=user, request=request, data={"day": str(row.day)})
+    return _analysis_out(row)
+
+
 def morning(day) -> dict:
     """Числа утренней сводки за день (S55, S56): отгрузки, оплаты, лиды, новые клиенты,
     обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога."""
@@ -916,6 +1080,10 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _plan(end)
     elif name == "agents":
         data = _agents(start, end)
+    elif name == "forecast":
+        data = _forecast()
+    elif name == "purchase":
+        data = _purchase()
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}
