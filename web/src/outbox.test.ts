@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import { ApiError } from "./api";
+import { dismissRejected, flush, isNoLink, OUTBOX_KEY, pendingFor, queue, readBox } from "./outbox";
+import type { Mark } from "./outbox";
+
+function memory(): Storage {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+    clear: () => data.clear(),
+    key: () => null,
+    length: 0,
+  };
+}
+
+const offline = () => Promise.reject(new ApiError(0, "server_error"));
+
+describe("очередь отметок склада без связи (S64)", () => {
+  it("отметка лежит в хранилище и видна после перезагрузки", () => {
+    const store = memory();
+    queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+    const again = readBox(store);
+    expect(pendingFor(again, 7)).toHaveLength(1);
+    expect(pendingFor(again, 8)).toHaveLength(0);
+  });
+
+  it("новое решение по той же строке заменяет прежнее, другие строки остаются", () => {
+    const store = memory();
+    queue(store, {
+      order: 7,
+      path: "/missing",
+      body: { line_id: 1, missing: true, note: "нет" },
+      label: "строка",
+    });
+    queue(store, {
+      order: 7,
+      path: "/missing",
+      body: { line_id: 2, missing: true },
+      label: "строка",
+    });
+    queue(store, {
+      order: 7,
+      path: "/missing",
+      body: { line_id: 1, missing: false },
+      label: "строка",
+    });
+    const marks = readBox(store).marks;
+    expect(marks.map((mark) => [mark.body.line_id, mark.body.missing])).toEqual([
+      [2, true],
+      [1, false],
+    ]);
+  });
+
+  it("испорченное хранилище даёт пустую очередь", () => {
+    const store = memory();
+    store.setItem(OUTBOX_KEY, "{не json");
+    expect(readBox(store)).toEqual({ marks: [], rejected: [] });
+    store.setItem(OUTBOX_KEY, JSON.stringify({ marks: [{ id: 1 }, null], rejected: [] }));
+    expect(readBox(store).marks).toEqual([]);
+  });
+
+  it("нет связи: отправка стоит, отметки ждут", async () => {
+    const store = memory();
+    queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+    expect(await flush(store, offline)).toEqual({ sent: 0, left: 1 });
+    expect(readBox(store).marks).toHaveLength(1);
+  });
+
+  it("связь вернулась: отметки уходят по порядку и очередь пустеет", async () => {
+    const store = memory();
+    queue(store, {
+      order: 7,
+      path: "/missing",
+      body: { line_id: 3, missing: true },
+      label: "строка",
+    });
+    queue(store, { order: 7, path: "/packed", body: { packed: false }, label: "Собран" });
+    const sent: string[] = [];
+    const result = await flush(store, async (mark: Mark) => {
+      sent.push(`${mark.order}${mark.path}`);
+    });
+    expect(result).toEqual({ sent: 2, left: 0 });
+    expect(sent).toEqual(["7/missing", "7/packed"]);
+    expect(readBox(store).marks).toEqual([]);
+  });
+
+  it("повтор принятой отметки «Собран» не ошибка, другой отказ — в список «не принято»", async () => {
+    const store = memory();
+    queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+    queue(store, { order: 8, path: "/packed", body: { packed: true }, label: "Собран" });
+    queue(store, {
+      order: 9,
+      path: "/missing",
+      body: { line_id: 1, missing: true },
+      label: "строка",
+    });
+    const result = await flush(store, (mark) =>
+      Promise.reject(new ApiError(409, mark.order === 7 ? "already_packed" : "missing_lines")),
+    );
+    expect(result).toEqual({ sent: 1, left: 0 });
+    const box = readBox(store);
+    expect(box.rejected.map((item) => [item.order, item.label, item.code])).toEqual([
+      [8, "Собран", "missing_lines"],
+      [9, "строка", "missing_lines"],
+    ]);
+    expect(dismissRejected(store).rejected).toEqual([]);
+  });
+
+  it("отметка, добавленная во время отправки, тоже уходит", async () => {
+    const store = memory();
+    queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+    const sent: number[] = [];
+    await flush(store, async (mark) => {
+      sent.push(mark.order);
+      if (mark.order === 7)
+        queue(store, { order: 8, path: "/packed", body: { packed: true }, label: "Собран" });
+    });
+    expect(sent).toEqual([7, 8]);
+  });
+
+  it("2 запуска отправки сразу шлют каждую отметку 1 раз", async () => {
+    const store = memory();
+    queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const send = async () => {
+      calls += 1;
+      await gate;
+    };
+    const first = flush(store, send);
+    const second = flush(store, send);
+    release();
+    await Promise.all([first, second]);
+    expect(calls).toBe(1);
+  });
+
+  it("isNoLink: обрыв связи и прокси без сервера, не ответ сервера", () => {
+    expect(isNoLink(new ApiError(0, "server_error"))).toBe(true);
+    expect(isNoLink(new ApiError(502, "server_error"))).toBe(true);
+    expect(isNoLink(new ApiError(500, "server_error"))).toBe(false);
+    expect(isNoLink(new ApiError(409, "bad_stage"))).toBe(false);
+    expect(isNoLink(new Error("x"))).toBe(false);
+  });
+
+  it("истёк вход или сервер занят: отметки ждут, не теряются", async () => {
+    for (const status of [401, 429, 500, 503]) {
+      const store = memory();
+      queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
+      const result = await flush(store, () => Promise.reject(new ApiError(status, "x")));
+      expect(result).toEqual({ sent: 0, left: 1 });
+      expect(readBox(store).rejected).toEqual([]);
+    }
+  });
+});

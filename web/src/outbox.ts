@@ -1,0 +1,164 @@
+// Отметки склада без связи (S64, A-017). Обрыв связи при отметке «Собран» или «Товара нет»:
+// отметка ложится в очередь браузера (localStorage). Очередь переживает перезагрузку страницы
+// и уходит на сервер, когда связь вернулась. Отгрузка в очередь не идёт: она меняет срок оплаты.
+import { ApiError } from "./api";
+
+export type MarkPath = "/packed" | "/missing";
+
+export interface MarkBody {
+  packed?: boolean;
+  line_id?: number;
+  missing?: boolean;
+  note?: string;
+}
+
+export interface Mark {
+  id: string;
+  order: number;
+  path: MarkPath;
+  body: MarkBody;
+  // Текст отметки для человека: «Собран», «строка 3: «Товара нет»».
+  label: string;
+  at: string;
+}
+
+// Отметка, которую сервер не принял после возврата связи: заказ изменился, пока связи не было.
+export interface Rejected {
+  order: number;
+  label: string;
+  code: string;
+}
+
+export interface Box {
+  marks: Mark[];
+  rejected: Rejected[];
+}
+
+type Store = Pick<Storage, "getItem" | "setItem">;
+
+export const OUTBOX_KEY = "aae.stock.outbox";
+// Событие окна: очередь изменилась. Окно заказа и строка состояния читают очередь заново.
+export const OUTBOX_EVENT = "aae-outbox";
+export const QUEUED: readonly string[] = ["/packed", "/missing"];
+
+function isMark(value: unknown): value is Mark {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.order === "number" &&
+    typeof item.label === "string" &&
+    QUEUED.includes(String(item.path)) &&
+    !!item.body &&
+    typeof item.body === "object"
+  );
+}
+
+export function readBox(store: Store): Box {
+  try {
+    const raw: unknown = JSON.parse(store.getItem(OUTBOX_KEY) ?? "{}");
+    const box = (raw && typeof raw === "object" ? raw : {}) as Partial<Box>;
+    return {
+      marks: Array.isArray(box.marks) ? box.marks.filter(isMark) : [],
+      rejected: Array.isArray(box.rejected) ? box.rejected : [],
+    };
+  } catch {
+    return { marks: [], rejected: [] };
+  }
+}
+
+function writeBox(store: Store, box: Box): Box {
+  store.setItem(OUTBOX_KEY, JSON.stringify(box));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(OUTBOX_EVENT));
+  return box;
+}
+
+// Отметка с тем же предметом заменяет прежнюю: на сервер уходит последнее решение кладовщика.
+function subject(mark: Pick<Mark, "order" | "path" | "body">): string {
+  return mark.path === "/missing"
+    ? `${mark.order}/missing/${mark.body.line_id}`
+    : `${mark.order}/packed`;
+}
+
+export function queue(
+  store: Store,
+  mark: Pick<Mark, "order" | "path" | "body" | "label">,
+  now: Date = new Date(),
+): Box {
+  const box = readBox(store);
+  const key = subject(mark);
+  const id = `${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`;
+  return writeBox(store, {
+    marks: [
+      ...box.marks.filter((item) => subject(item) !== key),
+      { ...mark, id, at: now.toISOString() },
+    ],
+    rejected: box.rejected,
+  });
+}
+
+export function pendingFor(box: Box, orderId: number): Mark[] {
+  return box.marks.filter((mark) => mark.order === orderId);
+}
+
+// Нет связи с CRM: fetch не дошёл до сервера (0) или прокси не достал сервер CRM (502–504).
+export function isNoLink(problem: unknown): boolean {
+  return problem instanceof ApiError && [0, 502, 503, 504].includes(problem.status);
+}
+
+// Отметка ждёт следующей попытки: нет связи, вход истёк (401), сервер занят (429, 5xx).
+// Отказ по существу (4xx) не повторяется: отметка уходит в список «не принято».
+function waits(problem: ApiError): boolean {
+  return (
+    isNoLink(problem) || problem.status === 401 || problem.status === 429 || problem.status >= 500
+  );
+}
+
+// Повтор уже принятой отметки «Собран»: сервер отвечает already_packed. Цель отметки достигнута.
+function alreadyDone(mark: Mark, problem: ApiError): boolean {
+  return mark.path === "/packed" && mark.body.packed === true && problem.code === "already_packed";
+}
+
+let running: Promise<{ sent: number; left: number }> | null = null;
+
+// Отправка очереди по порядку. Нет связи — отправка стоит, отметки ждут. Отказ по существу —
+// отметка уходит в список «не принято», кладовщик видит причину. Очередь читается заново
+// перед каждым шагом: другая вкладка могла добавить отметку.
+export function flush(
+  store: Store,
+  send: (mark: Mark) => Promise<unknown>,
+): Promise<{ sent: number; left: number }> {
+  if (running) return running;
+  running = (async () => {
+    let sent = 0;
+    try {
+      for (;;) {
+        const next = readBox(store).marks[0];
+        if (!next) break;
+        let rejected: Rejected | null = null;
+        try {
+          await send(next);
+        } catch (problem) {
+          if (!(problem instanceof ApiError) || waits(problem)) break;
+          if (!alreadyDone(next, problem)) {
+            rejected = { order: next.order, label: next.label, code: problem.code };
+          }
+        }
+        const box = readBox(store);
+        writeBox(store, {
+          marks: box.marks.filter((mark) => mark.id !== next.id),
+          rejected: rejected ? [...box.rejected, rejected] : box.rejected,
+        });
+        if (!rejected) sent += 1;
+      }
+    } finally {
+      running = null;
+    }
+    return { sent, left: readBox(store).marks.length };
+  })();
+  return running;
+}
+
+export function dismissRejected(store: Store): Box {
+  return writeBox(store, { ...readBox(store), rejected: [] });
+}

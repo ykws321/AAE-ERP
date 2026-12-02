@@ -5131,3 +5131,51 @@ button.day-tile:hover {
     flex-direction: column;
   }
 }
+
+/* ---------- Склад без связи (S64) ---------- */
+/* Строка состояния очереди отметок: плотная поверхность, цвет предупреждения, не стекло. */
+.outbox {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.outbox p {
+  margin: 0;
+}
+.outbox-wait,
+p.outbox-here {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.outbox-wait {
+  padding: 8px 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: var(--r-s);
+}
+.outbox-sent {
+  padding: 8px 12px;
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-radius: var(--r-s);
+}
+.outbox-rejected {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 8px 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--r-s);
+}
+.outbox svg,
+p.outbox-here svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+p.order-note.outbox-here {
+  margin: 0 0 12px;
+  border-left-color: var(--warn);
+}

@@ -2393,6 +2393,19 @@ export const t = {
       issued: "Выданные образцы. Менеджер узнаёт отзыв клиента.",
     },
     sampleEmpty: { requested: "Выдавать нечего.", issued: "Выданных образцов нет." },
+    // Отметки без связи (S64): «Собран» и «Товара нет» ждут связи в очереди браузера.
+    outbox: {
+      queued: "Нет связи. Отметка сохранена на этом устройстве и уйдёт, когда связь вернётся.",
+      pending: (count: number) => `Нет связи с CRM. Отметки ждут отправки: ${count}.`,
+      pendingHere: "Ждёт связи",
+      packed: (packed: boolean) => (packed ? "«Собран»" : "«Не собран»"),
+      missing: (position: number | string, missing: boolean) =>
+        `строка ${position}: ${missing ? "«Товара нет»" : "«Товар есть»"}`,
+      rejected: (order: number, mark: string, reason: string) =>
+        `Отметка не принята: заказ № ${order}, ${mark}. ${reason}`,
+      dismiss: "Понятно",
+      sent: (count: number) => `Связь вернулась. Отметки отправлены: ${count}.`,
+    },
   },
   // Раздел «Претензии» (S45): воронка 5 «Рекламация» с данными претензии.
   claims: {

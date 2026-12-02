@@ -36,6 +36,7 @@ import Campaigns from "./sections/Campaigns";
 import Claims from "./sections/Claims";
 import Samples from "./sections/Samples";
 import Stock from "./sections/Stock";
+import StockOutbox from "./sections/StockOutbox";
 import CatalogQueue from "./sections/CatalogQueue";
 import Chat from "./sections/Chat";
 import Console from "./sections/Console";
@@ -523,6 +524,8 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           <OpenSection.Provider value={pick}>
             <ViewsSlot.Provider value={setViews}>
               <main className={pageClass(section)} key={section}>
+                {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
+                {me.actions.includes("orders.ship") && <StockOutbox />}
                 {error && (
                   <p className="error" role="alert">
                     {error}
