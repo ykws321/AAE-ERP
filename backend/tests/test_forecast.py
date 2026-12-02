@@ -91,9 +91,11 @@ def test_month_forecast_adds_base_to_the_fact():
     days = flat(80, today - timedelta(days=1))
     days[today] = Decimal(300)
     # Факт 1–10 декабря: 9 полных дней по 1000 и 300 сегодня; осталось 21 день по 1000.
-    assert fc.month_forecast(days, today, today - timedelta(days=80)) == Decimal("30300.00")
+    assert fc.month_forecast(days, today) == Decimal("30300.00")
     last = date(2026, 12, 31)
-    assert fc.month_forecast({last: Decimal(5)}, last, None) == Decimal("5.00")
+    assert fc.month_forecast({last: Decimal(5)}, last) == Decimal("5.00")
+    assert fc.outlook_start(today) == date(2026, 10, 15)  # 8 недель раньше 1-го числа
+    assert fc.outlook_start(date(2027, 3, 31)) == date(2027, 2, 3)
 
 
 def line(day, product, qty, amount, group="Начинки"):
@@ -199,6 +201,8 @@ def test_forecast_panel_for_the_head(client, staff, history, monkeypatch):  # no
     data = client.get(f"{URL}/forecast").json()
     values = tiles(data)
     assert values["forecast_error"] == "0.00" and values["risk_clients"] == 1
+    # Декабрь: 2 дня факта (0) + 2 000 в день × 29 оставшихся дней.
+    assert values["forecast"] == "58000.00"
     tables = {table["key"]: table["rows"] for table in data["tables"]}
     # 14 000 в неделю: 2 000 в день.
     assert tables["horizons"][0]["forecast_sum"] == "14000.00"

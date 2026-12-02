@@ -186,14 +186,15 @@ def test_products_and_company_panels(client, staff, monkeypatch):  # noqa: F811
     assert client.get(f"{URL}/company", PERIOD).json() == {"error": "forbidden"}
 
     chat.login(client, staff["director"])
-    monkeypatch.setattr(timezone, "now", lambda: at(DAY, 18))  # 10 ноября: прогноз есть
+    monkeypatch.setattr(timezone, "now", lambda: at(DAY + timedelta(days=1), 18))
     company = client.get(f"{URL}/company", PERIOD).json()
     found = tiles(company)
     assert (found["shipped_sum"], found["shipped_orders"], found["debt"]) == (
         "1500.00", 2, "1800.00")  # fmt: skip
-    assert found["forecast"] == "4500.00"  # 1500 за 10 дней × 30 дней
+    # 11 ноября: факт 1500 + база 1500 за 8 недель по вчера / 56 дней × 19 оставшихся дней.
+    assert found["forecast"] == "2008.93"
     only = tiles(client.get(f"{URL}/company", {**PERIOD, "docs": "without"}).json())
-    assert (only["forecast"], only["shipped_sum"]) == ("1500.00", "500.00")
+    assert (only["forecast"], only["shipped_sum"]) == ("669.64", "500.00")
     assert [row["product"] for row in table(company, "products")["rows"]] == ["Глазурь", "Мак"]
     top = [row["client"] for row in table(company, "top")["rows"]]
     assert top == ["Проба кафе", "Проба пекарня"]

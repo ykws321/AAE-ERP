@@ -1,0 +1,114 @@
+"""Продажи, возвраты и закупки из 1С (S58, D-103). Только для чтения: таблицы строятся из сырого
+слоя заново при каждом обмене. 1С остаётся главной книгой учёта."""
+
+from django.db import models
+
+
+class Counterparty(models.Model):
+    """Контрагент 1С: покупатель или поставщик. Клиент CRM — по БИН или ИИН."""
+
+    onec_ref = models.CharField(max_length=36, unique=True)
+    name = models.CharField(max_length=255)
+    bin = models.CharField(max_length=12, blank=True, db_index=True)
+    client = models.ForeignKey(
+        "clients.Client", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "контрагент 1С"
+        verbose_name_plural = "контрагенты 1С"
+
+    def __str__(self):
+        return self.name
+
+
+class Sale(models.Model):
+    """Проведённая реализация или возврат от покупателя."""
+
+    class Kind(models.TextChoices):
+        SALE = "sale", "реализация"
+        RETURN = "return", "возврат"
+
+    onec_ref = models.CharField(max_length=36, unique=True)
+    kind = models.CharField(max_length=6, choices=Kind.choices)
+    number = models.CharField(max_length=40, blank=True)
+    day = models.DateField(db_index=True)
+    counterparty = models.ForeignKey(
+        Counterparty, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales"
+    )
+    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    # Отпечаток шапки и строк: тот же отпечаток при обмене — строки не пишутся заново.
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        verbose_name = "продажа 1С"
+        verbose_name_plural = "продажи 1С"
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.number}"
+
+
+class SaleLine(models.Model):
+    """Строка продажи: выручка без НДС, НДС и себестоимость 1С. У возврата числа со знаком минус."""
+
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name="lines")
+    line = models.PositiveIntegerField()
+    product_ref = models.CharField(max_length=36)
+    product = models.ForeignKey(
+        "catalog.Product", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    quantity = models.DecimalField(max_digits=15, decimal_places=3)
+    revenue = models.DecimalField(max_digits=15, decimal_places=2)
+    vat = models.DecimalField(max_digits=15, decimal_places=2)
+    cost = models.DecimalField(max_digits=15, decimal_places=2)
+
+    class Meta:
+        verbose_name = "строка продажи 1С"
+        verbose_name_plural = "строки продаж 1С"
+        constraints = [models.UniqueConstraint(fields=["sale", "line"], name="ledger_line_uniq")]
+
+    def __str__(self):
+        return f"{self.sale_id}:{self.line}"
+
+
+class Purchase(models.Model):
+    """Проведённое поступление товаров от поставщика."""
+
+    onec_ref = models.CharField(max_length=36, unique=True)
+    number = models.CharField(max_length=40, blank=True)
+    day = models.DateField(db_index=True)
+    supplier = models.ForeignKey(
+        Counterparty, null=True, blank=True, on_delete=models.SET_NULL, related_name="purchases"
+    )
+    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        verbose_name = "закупка 1С"
+        verbose_name_plural = "закупки 1С"
+
+    def __str__(self):
+        return self.number
+
+
+class PurchaseLine(models.Model):
+    purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")
+    line = models.PositiveIntegerField()
+    product_ref = models.CharField(max_length=36)
+    product = models.ForeignKey(
+        "catalog.Product", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    quantity = models.DecimalField(max_digits=15, decimal_places=3)
+    price = models.DecimalField(max_digits=15, decimal_places=2)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+
+    class Meta:
+        verbose_name = "строка закупки 1С"
+        verbose_name_plural = "строки закупок 1С"
+        constraints = [
+            models.UniqueConstraint(fields=["purchase", "line"], name="ledger_purchase_line_uniq")
+        ]
+
+    def __str__(self):
+        return f"{self.purchase_id}:{self.line}"

@@ -45,11 +45,7 @@ function moneyTiles(day: RoleDay) {
       key={tile.key}
       label={r.moneyLabels[tile.key] ?? t.reportMetrics[tile.key] ?? tile.key}
       value={formatMetric(tile.kind, tile.value)}
-      note={
-        tile.key === "forecast" && tile.value == null
-          ? r.forecastLater
-          : (r.moneyNotes[tile.key] ?? "")
-      }
+      note={r.moneyNotes[tile.key] ?? ""}
       late={tile.key === "overdue" && Number(tile.value) > 0}
       section="reports"
     />

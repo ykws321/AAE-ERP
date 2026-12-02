@@ -89,6 +89,8 @@ function groupLabel(key: string): string {
 // Текст ячейки с кодом: менеджер, источник, группа, поле карточки. Иначе — null.
 function codeText(column: string, value: unknown): string | null {
   if (column === "owner") return String(value || t.reports.noOwner);
+  if (column === "product") return String(value || t.reports.noProduct);
+  if (column === "supplier") return String(value || "—");
   if (column === "source") return t.dealSources[String(value)] ?? String(value);
   if (column === "group") return groupLabel(String(value ?? ""));
   if (column === "field") return t.reports.fields[String(value)] ?? String(value);

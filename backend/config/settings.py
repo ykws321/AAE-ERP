@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "apps.telegram",
     "apps.summary",
     "apps.reports",
+    "apps.ledger",
     "apps.agent",
     "apps.jobs",
 ]

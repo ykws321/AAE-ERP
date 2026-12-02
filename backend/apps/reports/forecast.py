@@ -119,20 +119,22 @@ def revenue(days: dict[date, Decimal], end: date, first: date | None) -> list[di
     return rows
 
 
-def month_forecast(days: dict[date, Decimal], today: date, first: date | None) -> Decimal:
-    """Выручка месяца today: факт с 1-го числа по today + база на оставшиеся дни месяца.
-
-    База — полные дни по вчера: неполный сегодняшний день её не занижает."""
+def month_forecast(days: dict[date, Decimal], today: date) -> Decimal:
+    """Выручка месяца today — 1 правило для всех экранов: факт с 1-го числа по today + средняя
+    неделя за 8 недель × оставшиеся дни месяца. База — полные дни по вчера: неполный сегодняшний
+    день её не занижает. Сезон на остаток месяца не влияет: база уже из этого сезона."""
     month = today.replace(day=1)
     fact = sum((value for day, value in days.items() if month <= day <= today), Decimal(0))
     left = (_next_month(month) - today).days - 1
     if left <= 0:
         return _money(fact)
-    base_end = today - timedelta(days=1)
-    weeks = week_sums(days, base_end, BASE_WEEKS)
-    daily = float(sum(weeks)) / (7 * BASE_WEEKS)
-    factor = _factor(season(days, base_end, first), today + timedelta(days=1), left, base_end)
-    return _money(float(fact) + daily * left * factor)
+    weeks = week_sums(days, today - timedelta(days=1), BASE_WEEKS)
+    return _money(float(fact) + float(sum(weeks)) / (7 * BASE_WEEKS) * left)
+
+
+def outlook_start(today: date) -> date:
+    """Первый день истории для прогноза месяца: 1-е число или 8 недель назад, что раньше."""
+    return min(today.replace(day=1), today - timedelta(days=7 * BASE_WEEKS))
 
 
 def error(days: dict[date, Decimal], end: date) -> Decimal | None:
@@ -176,6 +178,7 @@ def demand(lines, end: date) -> list[dict]:
         week = (recent + sum(series) / DEMAND_WEEKS) / 2
         price = money[product] / sum(series) if sum(series) else Decimal(0)
         rows.append({
+            "product_id": product,
             "product": names[product][0],
             "group": names[product][1],
             "week_qty": week.quantize(GRAM, rounding=ROUND_HALF_UP),
