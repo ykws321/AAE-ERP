@@ -3,7 +3,8 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from ninja import Query, Router, Schema
+from ninja import File, Query, Router, Schema
+from ninja.files import UploadedFile
 
 from apps.accounts.permissions import require_section
 
@@ -140,3 +141,73 @@ def set_main(request, body: MainIn):
     """Человек выбирает главную запись группы."""
     product = service.set_main(body.product_id, actor=request.user, request=request)
     return _item(product, True)
+
+
+# --- Сверка с прайсом Excel (T16, D-106) -----------------------------------------------------
+
+
+class PriceTypeValue(Schema):
+    type: str
+    value: Decimal
+
+
+class CheckProduct(Schema):
+    id: int
+    name: str
+    code: str
+    pack: str
+    pack_from_price: bool
+    prices: list[PriceTypeValue]
+
+
+class CheckRow(Schema):
+    id: int
+    position: int
+    group: str
+    name: str
+    price: Decimal | None
+    price_docs: Decimal | None
+    pack: str
+    status: str
+    product: CheckProduct | None
+    candidates: list[CheckProduct]
+
+
+class CheckSheet(Schema):
+    file_name: str
+    uploaded_at: datetime
+    uploaded_by: str
+
+
+class PriceCheckOut(Schema):
+    sheet: CheckSheet | None
+    counts: dict[str, int | float | None]
+    rows: list[CheckRow]
+
+
+class DecideIn(Schema):
+    product_id: int | None = None
+
+
+@router.get("/price-check", response=PriceCheckOut)
+@require_section("catalog_queue")
+def price_check(request, status: str = ""):
+    """Сверка товаров с прайсом Excel: строки прайса и их товары 1С."""
+    return service.price_check(status)
+
+
+@router.post("/price-check", response=PriceCheckOut)
+@require_section("catalog_queue")
+def load_price_sheet(request, file: File[UploadedFile]):
+    """Новый прайс Excel. Сервер читает не больше предела: большой файл получает отказ."""
+    data = file.read(service.MAX_PRICE_BYTES + 1)
+    return service.load_price_sheet(data=data, file_name=file.name or "", user=request.user,
+                                    request=request)  # fmt: skip
+
+
+@router.post("/price-check/{row_id}", response=CheckRow)
+@require_section("catalog_queue")
+def decide_price_row(request, row_id: int, body: DecideIn):
+    """Человек связывает строку прайса с товаром 1С или отвечает «нет в 1С»."""
+    return service.decide_price_row(row_id=row_id, product_id=body.product_id,
+                                    user=request.user, request=request)  # fmt: skip

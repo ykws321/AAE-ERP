@@ -1,15 +1,35 @@
 import { useState } from "react";
 import { getJson, postJson } from "../api";
 import { problemText, useList } from "../hooks";
+import { useViews } from "../nav";
 import { t } from "../strings";
 import type { Group, GroupPage } from "../types";
 import { Empty, ErrorLine } from "../ui";
+import PriceCheck from "./PriceCheck";
 
 const GROUPS = "/api/v1/products/groups";
 
-// Очередь справочника: товары, которые 1С хранит под 2 и более кодами.
-// CRM не меняет 1С. Человек выбирает главный код и убирает лишние коды в 1С.
+// Раздел «Справочник»: лишние коды 1С и сверка с прайсом Excel (T16).
 export default function CatalogQueue() {
+  const [view, setView] = useState("codes");
+  useViews(
+    ["codes", "price"].map((key) => ({ key, label: t.queue.views[key] })),
+    view,
+    setView,
+  );
+  return (
+    <>
+      <div className="section-head">
+        <h1>{t.menu.catalog_queue}</h1>
+      </div>
+      {view === "codes" ? <Codes /> : <PriceCheck />}
+    </>
+  );
+}
+
+// Лишние коды: товары, которые 1С хранит под 2 и более кодами.
+// CRM не меняет 1С. Человек выбирает главный код и убирает лишние коды в 1С.
+function Codes() {
   const list = useList<Group, GroupPage>(
     (offset) => getJson<GroupPage>(GROUPS, { offset, limit: 50 }),
     "all",
@@ -33,9 +53,6 @@ export default function CatalogQueue() {
 
   return (
     <>
-      <div className="section-head">
-        <h1>{t.menu.catalog_queue}</h1>
-      </div>
       <p className="muted hint">{t.queue.hint}</p>
       {list.data && total > 0 && (
         <p className="muted num">{t.queue.count(total, list.data.copies)}</p>

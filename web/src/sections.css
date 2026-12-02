@@ -4745,3 +4745,82 @@ button.day-tile:hover {
     content: attr(data-label);
   }
 }
+
+/* Сверка с прайсом Excel (T16): строка прайса, её товар 1С, похожие товары, поиск. */
+.check-rows {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.check-row {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.check-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.check-head > div,
+.check-product {
+  display: grid;
+  gap: 2px;
+}
+.check-product {
+  margin-top: 8px;
+}
+.check-pick {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.check-search input {
+  width: 100%;
+  min-height: 40px;
+  margin: 8px 0;
+  padding: 0 10px;
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.check-filter {
+  min-width: 200px;
+}
+.badge.check-auto,
+.badge.check-linked {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.badge.check-question {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: transparent;
+}
+.badge.check-absent {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.check-head .badge,
+.check-pick button {
+  flex: none;
+  max-width: none;
+}
+@media (max-width: 600px) {
+  .check-head,
+  .check-pick {
+    flex-wrap: wrap;
+  }
+  .check-pick button {
+    margin-left: auto;
+  }
+}

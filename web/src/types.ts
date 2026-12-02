@@ -995,6 +995,35 @@ export interface PlanView {
   can_approve: boolean;
 }
 
+// Сверка с прайсом Excel (T16, D-106): строка прайса и её товар 1С.
+export interface CheckProduct {
+  id: number;
+  name: string;
+  code: string;
+  pack: string;
+  pack_from_price: boolean;
+  prices: { type: string; value: string }[];
+}
+
+export interface CheckRow {
+  id: number;
+  position: number;
+  group: string;
+  name: string;
+  price: string | null;
+  price_docs: string | null;
+  pack: string;
+  status: "auto" | "linked" | "absent" | "question";
+  product: CheckProduct | null;
+  candidates: CheckProduct[];
+}
+
+export interface PriceCheck {
+  sheet: { file_name: string; uploaded_at: string; uploaded_by: string } | null;
+  counts: Record<string, number | null>;
+  rows: CheckRow[];
+}
+
 // Сетки бонусов (S59, D-105): правило — процент от базы, ступени за нового клиента или сумма.
 export interface BonusRule {
   name: string;

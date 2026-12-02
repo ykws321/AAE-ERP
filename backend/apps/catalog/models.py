@@ -1,5 +1,6 @@
 """Товары, типы цен и цены. Источник данных — 1С. Система строит эти таблицы из сырого слоя."""
 
+from django.conf import settings
 from django.db import models
 
 
@@ -12,9 +13,11 @@ class Product(models.Model):
     unit = models.CharField("единица", max_length=20, blank=True)
     group_name = models.CharField("группа", max_length=255, blank=True)
     is_service = models.BooleanField(default=False)
-    # Фасовка из конца названия: «(25кг)» даёт 25 и «кг».
+    # Фасовка из названия: «(25кг)» даёт 25 и «кг». Нет веса в названии — фасовка из строки
+    # прайса Excel, связанной с товаром (T16): тогда pack_from_price.
     pack_size = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
     pack_unit = models.CharField(max_length=10, blank=True)
+    pack_from_price = models.BooleanField(default=False)
     # Товар помечен на удаление в 1С или пропал из 1С.
     is_active = models.BooleanField(default=True, db_index=True)
     # 1С хранит 1 товар под 2–3 кодами. Главная запись — 1, другие записи — её копии.
@@ -65,3 +68,73 @@ class Price(models.Model):
 
     def __str__(self):
         return f"{self.product_id} {self.price_type_id} {self.value}"
+
+
+class PriceSheet(models.Model):
+    """Прайс Excel компании (T16). Система хранит последний файл: новый файл заменяет строки."""
+
+    file_name = models.CharField(max_length=255)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "прайс Excel"
+        verbose_name_plural = "прайсы Excel"
+
+    def __str__(self):
+        return self.file_name
+
+
+class PriceRow(models.Model):
+    """Строка прайса Excel и её товар 1С. 2 цены через дробь: первая — без документов, вторая —
+    с документами. 1 цена — для обоих режимов. Нет цены — вопрос «нет в наличии?»."""
+
+    class Status(models.TextChoices):
+        AUTO = "auto", "связана системой"
+        LINKED = "linked", "связал человек"
+        ABSENT = "absent", "нет в 1С"
+        QUESTION = "question", "вопрос"
+
+    sheet = models.ForeignKey(PriceSheet, on_delete=models.CASCADE, related_name="rows")
+    position = models.PositiveIntegerField()
+    group = models.CharField(max_length=255, blank=True)
+    name = models.CharField(max_length=255)
+    name_key = models.CharField(max_length=255, db_index=True)
+    price = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    price_docs = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    pack_size = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
+    pack_unit = models.CharField(max_length=10, blank=True)
+    product = models.ForeignKey(
+        Product, null=True, blank=True, on_delete=models.SET_NULL, related_name="price_rows"
+    )
+    status = models.CharField(max_length=10, choices=Status.choices)
+    candidates = models.JSONField(default=list)
+
+    class Meta:
+        ordering = ["sheet", "position"]
+        verbose_name = "строка прайса"
+        verbose_name_plural = "строки прайса"
+
+    def __str__(self):
+        return self.name
+
+
+class PriceLink(models.Model):
+    """Решение человека по строке прайса: товар 1С или «нет в 1С» (product пуст). Ключ —
+    название строки: решение остаётся для следующего прайса с той же строкой."""
+
+    name_key = models.CharField(max_length=255, unique=True)
+    product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.CASCADE)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    decided_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "связь строки прайса"
+        verbose_name_plural = "связи строк прайса"
+
+    def __str__(self):
+        return self.name_key

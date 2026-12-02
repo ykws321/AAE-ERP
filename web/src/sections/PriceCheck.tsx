@@ -1,0 +1,272 @@
+import { useEffect, useRef, useState } from "react";
+import { getJson, postJson, upload } from "../api";
+import { formatMoney, formatStamp } from "../format";
+import { problemText } from "../hooks";
+import { countText, priceText } from "../pricecheck";
+import { t } from "../strings";
+import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
+import { ErrorLine } from "../ui";
+
+const API = "/api/v1/products/price-check";
+const c = t.priceCheck;
+const STATUSES = ["question", "auto", "linked", "absent"] as const;
+const COUNTS = [
+  "rows",
+  "question",
+  "auto",
+  "linked",
+  "absent",
+  "no_price",
+  "two_prices",
+  "packs_from_price",
+  "pack_share",
+] as const;
+
+function ProductLine({ product }: { product: CheckProduct }) {
+  const parts = [c.code(product.code)];
+  if (product.pack) {
+    parts.push(c.pack(product.pack) + (product.pack_from_price ? ` (${c.fromPrice})` : ""));
+  }
+  for (const price of product.prices) parts.push(`${price.type}: ${formatMoney(price.value)} ₸`);
+  return (
+    <div className="check-product">
+      <b>{product.name}</b>
+      <small className="muted">{parts.join(" · ")}</small>
+    </div>
+  );
+}
+
+// Поиск товара 1С для строки прайса: по названию, коду или артикулу.
+function Search(props: { onPick: (id: number) => void; busy: boolean }) {
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<ProductPage["items"]>([]);
+  const short = query.trim().length < 2;
+  useEffect(() => {
+    if (short) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
+        .then((page) => active && setFound(page.items))
+        .catch(() => active && setFound([]));
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, short]);
+  return (
+    <div className="check-search">
+      <input
+        type="search"
+        placeholder={c.search}
+        aria-label={c.search}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {(short ? [] : found).map((item) => (
+        <div className="check-pick" key={item.id}>
+          <span>
+            {item.name} <small className="muted">{c.code(item.code)}</small>
+          </span>
+          <button
+            type="button"
+            className="ghost compact"
+            disabled={props.busy}
+            onClick={() => props.onPick(item.id)}
+          >
+            {c.match}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RowCard(props: {
+  row: CheckRow;
+  busy: boolean;
+  onDecide: (row: CheckRow, productId: number | null) => void;
+}) {
+  const { row } = props;
+  const [change, setChange] = useState(false);
+  const open = row.status === "question" || change;
+  return (
+    <li className="check-row">
+      <div className="check-head">
+        <div>
+          {row.group && <small className="muted">{row.group}</small>}
+          <b>{row.name}</b>
+          <small className="muted">
+            {[priceText(row), row.pack && c.pack(row.pack)].filter(Boolean).join(" · ")}
+          </small>
+        </div>
+        <span className={`badge check-${row.status}`}>{c.status[row.status]}</span>
+      </div>
+      {row.product && <ProductLine product={row.product} />}
+      {open && (
+        <>
+          <p className="muted">{row.candidates.length ? c.candidates : c.noCandidates}</p>
+          {row.candidates.map((product) => (
+            <div className="check-pick" key={product.id}>
+              <ProductLine product={product} />
+              <button
+                type="button"
+                className="ghost compact"
+                disabled={props.busy}
+                onClick={() => props.onDecide(row, product.id)}
+              >
+                {c.match}
+              </button>
+            </div>
+          ))}
+          <Search busy={props.busy} onPick={(id) => props.onDecide(row, id)} />
+        </>
+      )}
+      <div className="bonus-actions">
+        {row.status !== "absent" && (
+          <button
+            type="button"
+            className="ghost compact"
+            disabled={props.busy}
+            onClick={() => props.onDecide(row, null)}
+          >
+            {c.absent}
+          </button>
+        )}
+        {!open && (
+          <button type="button" className="ghost compact" onClick={() => setChange(true)}>
+            {c.change}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+// Сверка товаров с прайсом Excel (T16, D-106): строки прайса и их товары 1С.
+export default function PriceCheck() {
+  const [data, setData] = useState<Check | null>(null);
+  const [status, setStatus] = useState<string>("question");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  const [turn, setTurn] = useState(0);
+
+  // Новый ответ — после загрузки файла, решения по строке или смены фильтра.
+  useEffect(() => {
+    let active = true;
+    getJson<Check>(API, status ? { status } : {})
+      .then((next) => {
+        if (!active) return;
+        setData(next);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [status, turn]);
+
+  async function send(file: File) {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      await upload<Check>(API, file);
+      setTurn((value) => value + 1);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  }
+
+  async function decide(row: CheckRow, productId: number | null) {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      await postJson(`${API}/${row.id}`, { product_id: productId });
+      setTurn((value) => value + 1);
+      setNote(c.done);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <p className="muted hint">{c.hint}</p>
+      <div className="bonus-actions">
+        <input
+          ref={input}
+          type="file"
+          accept=".xlsx"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void send(file);
+          }}
+        />
+        <button
+          type="button"
+          className="primary compact"
+          disabled={busy}
+          onClick={() => input.current?.click()}
+        >
+          {busy ? c.loading : c.load}
+        </button>
+        <label className="field check-filter">
+          <span>{c.filter}</span>
+          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="">{c.all}</option>
+            {STATUSES.map((item) => (
+              <option key={item} value={item}>
+                {c.status[item]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {data?.sheet && (
+        <p className="muted">
+          {c.file(
+            data.sheet.file_name,
+            data.sheet.uploaded_by,
+            formatStamp(data.sheet.uploaded_at),
+          )}
+        </p>
+      )}
+      {data && !data.sheet && <p className="muted">{c.none}</p>}
+      {data?.sheet && (
+        <div className="stat-tiles">
+          {COUNTS.map((key) => (
+            <div className="stat-tile" key={key}>
+              <span>{c.counts[key]}</span>
+              <b className="num">{countText(data.counts[key])}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+      {note && (
+        <p className="muted" role="status">
+          {note}
+        </p>
+      )}
+      {data?.sheet && data.rows.length === 0 && <p className="muted">{c.empty}</p>}
+      {data && data.rows.length > 0 && (
+        <ul className="check-rows" aria-busy={busy}>
+          {data.rows.map((row) => (
+            <RowCard key={row.id} row={row} busy={busy} onDecide={decide} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
