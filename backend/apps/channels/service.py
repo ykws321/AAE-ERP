@@ -2303,9 +2303,11 @@ def report_messages(start, end) -> list[dict]:
     """Сообщения номеров за период по порядку времени: для времени первого ответа.
 
     Личные диалоги сотрудника в отчёт не входят."""
+    # Исходящее сообщение в отчёт идёт, только когда ушло: из очереди оно может не уйти.
     rows = (
         Message.objects.filter(sent_at__date__gte=start, sent_at__date__lte=end,
                                dialog__is_personal=False)
+        .filter(Q(direction=Message.Direction.IN) | Q(status__in=Message.GONE))
         .select_related("dialog__channel__owner", "dialog__client", "author")
         .order_by("dialog_id", "sent_at", "id")
     )  # fmt: skip

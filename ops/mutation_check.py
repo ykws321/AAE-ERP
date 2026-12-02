@@ -561,6 +561,17 @@ MUTATIONS = [
         '    (lambda *args, **kwargs: None)("reports.exported",',
     ),
     ("apps/reports/service.py", "    if len(raw) > MAX_LABELS:", "    if False:"),
+    # Telegram (S55, D-098): выключено по умолчанию; выключено — к Telegram не идём.
+    (
+        "apps/telegram/models.py",
+        "on = models.BooleanField(default=False)",
+        "on = models.BooleanField(default=True)",
+    ),
+    (
+        "apps/telegram/service.py",
+        "    if not is_on() or not token or now.time() < MORNING:",
+        "    if not token or now.time() < MORNING:",
+    ),
     # Агенты (S54): быстрый ответ за 5 минут, контрольная группа возврата клиентов.
     (
         "apps/reports/metrics.py",

@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     "apps.samples",
     "apps.claims",
     "apps.plans",
+    "apps.telegram",
     "apps.agent",
     "apps.jobs",
 ]
@@ -161,6 +162,8 @@ TRANSCRIBER_URL = env("TRANSCRIBER_URL")
 TRANSCRIBER_KEY = env("TRANSCRIBER_KEY")
 # Адрес службы модели ИИ: Claude API, метод Messages. Ключ лежит в хранилище ключей.
 AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
+# Bot API Telegram (S55). Сводка выключена, пока владелец платформы её не включит (D-098).
+TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org")
 # Расшифровка голосовых службой ElevenLabs. Ключ лежит в хранилище ключей: elevenlabs_key.
 ELEVENLABS_URL = env("ELEVENLABS_URL", "https://api.elevenlabs.io/v1/speech-to-text")
 # Вложения сообщений. Папка лежит вне репозитория.

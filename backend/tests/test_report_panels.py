@@ -212,14 +212,18 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     product("X", "Мак", group="")
     Price.objects.create(product=glaze, price_type=PriceType.objects.create(onec_ref="pt",
                          name="Опт"), value=Decimal(1), period=DAY)  # fmt: skip
+    # Цена только неактивного типа в прайс не идёт: товар без цены.
+    old = PriceType.objects.create(onec_ref="old", name="Старый", is_active=False)
+    Price.objects.create(product=product("C", "Кокос"), price_type=old, value=Decimal(1),
+                         period=DAY)  # fmt: skip
     chat.login(client, staff["boss"])
     assert "quality" in client.get(f"{URL}/setup").json()["undated_panels"]
     data = client.get(f"{URL}/quality").json()
     found = tiles(data)
     assert (found["clients_total"], found["cards_full"], found["pairs_open"]) == (2, "50.0", 1)
     # Копия считается только «лишним кодом»; фасовки нет у главных записей глазури и мака.
-    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (3, 1, 2)
-    assert (found["no_group"], found["no_price"]) == (1, 1)
+    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (4, 1, 3)
+    assert (found["no_group"], found["no_price"]) == (1, 2)
     assert (found["exchange"], found["exchange_hours"]) == ("never", None)
     fields = {row["field"]: (row["filled"], row["share"]) for row in table(data, "fields")["rows"]}
     assert fields["phone"] == (1, "50.0") and fields["city"] == (2, "100.0")

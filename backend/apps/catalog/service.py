@@ -385,7 +385,8 @@ def quality() -> dict:
     фасовки, без группы и без цены. Копию считает только «лишний код»: её поля не важны."""
     rows = Product.objects.filter(is_active=True, is_service=False)
     mains = rows.filter(duplicate_of=None)
-    priced = Price.objects.filter(product=OuterRef("pk"))
+    # Цена неактивного типа в прайс не идёт (price_products, price_of): товар без цены.
+    priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
     return {
         "products": rows.count(),
         "extra_codes": rows.exclude(duplicate_of=None).count(),

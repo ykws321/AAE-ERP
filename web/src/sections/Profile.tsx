@@ -7,6 +7,7 @@ import { t } from "../strings";
 import { Modal, NoteLine, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 import { CodeSetup } from "./SecondFactor";
+import { TelegramPart } from "./TelegramParts";
 
 // Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
 // Второй фактор в профиле: включить код, выключить его (если роль позволяет).
@@ -175,6 +176,7 @@ export default function Profile(props: {
         </button>
       </form>
       <SecondFactorPart me={props.me} onMe={props.onMe} />
+      <TelegramPart />
     </Modal>
   );
 }

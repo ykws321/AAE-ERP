@@ -42,11 +42,15 @@ def test_elapsed_and_bonus_gate():
     assert m.elapsed(month, date(2027, 1, 5)) == Decimal("100.0")
     rule = {"sum_percent": Decimal("1.5"), "paid_percent": Decimal(2),
             "new_client_amount": Decimal(1000), "threshold_percent": Decimal(80)}  # fmt: skip
-    found = m.bonus(rule, Decimal(10000), Decimal(5000), 2, Decimal("80.0"))
+    found = m.bonus(rule, Decimal(10000), Decimal(5000), 2, Decimal(12500))  # ровно 80%
     assert (found["bonus_sum"], found["bonus_paid"], found["bonus_new"]) == (
         Decimal("150.00"), Decimal("100.00"), Decimal("2000.00"))  # fmt: skip
     assert found["total"] == Decimal("2250.00") and not found["gated"]
-    assert m.bonus(rule, Decimal(10000), Decimal(0), 0, Decimal("79.9"))["total"] == 0
+    assert m.bonus(rule, Decimal(10000), Decimal(0), 0, Decimal(12516))["total"] == 0  # 79,9%
+    # Порог 80,01%: факт 8001 из 10000 — ровно 80,01%. Округлённые 80,0% порог бы не прошли.
+    exact = {**rule, "threshold_percent": Decimal("80.01")}
+    assert not m.bonus(exact, Decimal(8001), Decimal(0), 0, Decimal(10000))["gated"]
+    assert m.bonus(exact, Decimal(8000), Decimal(0), 0, Decimal(10000))["gated"]
     assert m.bonus(rule, Decimal(10000), Decimal(0), 0, None)["gated"]  # нет плана — порог
     free = {**rule, "threshold_percent": Decimal(0)}
     assert m.bonus(free, Decimal(100), Decimal(0), 0, None)["total"] == Decimal("1.50")
@@ -85,11 +89,13 @@ def test_head_sets_plan_and_director_approves(client, staff):  # noqa: F811
     assert again["status"] == "approval" and again["approved_by"] == ""
     assert Plan.objects.get().approved_at is None
 
+    # Цели всех продавцов менеджер не видит: свой план — в «Мои показатели».
     chat.login(client, staff["m1"])
+    assert client.get(f"{URL}/{MONTH}").json() == {"error": "forbidden"}
+    assert post(client, f"{URL}/{MONTH}", {"lines": []}).json() == {"error": "forbidden"}
+    chat.login(client, staff["lead"])
     view = client.get(f"{URL}/{MONTH}").json()
     assert not view["can_edit"] and not view["can_approve"]
-    assert client.get(f"{URL}/{MONTH}").status_code == 200
-    assert post(client, f"{URL}/{MONTH}", {"lines": []}).json() == {"error": "forbidden"}
 
 
 def test_plan_lines_are_checked(client, staff):  # noqa: F811

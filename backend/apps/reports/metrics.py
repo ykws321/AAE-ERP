@@ -74,7 +74,6 @@ CATALOG = {
     "tasks_done": "count",
     "orders_created": "count",
     "calls_in": "count",
-    "calls_out": "count",
     "calls_missed": "count",
     "calls_not_returned": "count",
     "missed_at": "datetime",
@@ -468,25 +467,23 @@ def worked(messages, tasks, created) -> dict:
 
 
 def calls(messages) -> dict:
-    """Звонки WhatsApp по сотрудникам: входящие, исходящие, не принятые, без обратной связи.
+    """Звонки WhatsApp по сотрудникам: входящие, не принятые, без обратной связи.
 
     Входящий звонок сотрудника — звонок на номер, где он ответственный. «Не перезвонили» —
-    не принятый звонок, после которого в диалоге нет ответа человека до конца периода."""
-    found = defaultdict(lambda: {"calls_in": 0, "calls_out": 0, "calls_missed": 0,
-                                 "calls_not_returned": 0, "name": ""})  # fmt: skip
+    не принятый звонок, после которого в диалоге нет ответа человека до конца периода.
+    Исходящих звонков шлюз не сообщает: такого числа нет."""
+    found = defaultdict(lambda: {"calls_in": 0, "calls_missed": 0, "calls_not_returned": 0,
+                                 "name": ""})  # fmt: skip
     waiting = {}
     lost = []
     for row in messages:
         dialog = row["dialog_id"]
         if _human_out(row):
             waiting.pop(dialog, None)
-        if row["kind"] != "call":
+        if row["kind"] != "call" or row["direction"] != "in":
             continue
         part = found[row["author_id"]]
         part["name"] = part["name"] or row["author"]
-        if row["direction"] == "out":
-            part["calls_out"] += 1
-            continue
         part["calls_in"] += 1
         if row["call_state"] in CALL_LOST:
             part["calls_missed"] += 1
@@ -522,9 +519,12 @@ def elapsed(month: date, today: date):
     return percent(passed, days)
 
 
-def bonus(rule: dict, shipped: Decimal, paid: Decimal, new: int, done) -> dict:
+def bonus(rule: dict, shipped: Decimal, paid: Decimal, new: int, target) -> dict:
     """Бонус по правилам компании: доля суммы отгрузок, доля оплаченных заказов, сумма за
-    каждого нового клиента. Порог: план суммы выполнен меньше порога — бонуса нет."""
+    каждого нового клиента. Порог: план суммы выполнен меньше порога — бонуса нет.
+
+    Порог сравнивается с точным выполнением, а не с округлённым числом экрана."""
+    done = Decimal(shipped) * 100 / Decimal(target) if target else None
     parts = {
         "bonus_sum": _round(shipped * rule["sum_percent"] / 100, "0.01"),
         "bonus_paid": _round(paid * rule["paid_percent"] / 100, "0.01"),

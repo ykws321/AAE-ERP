@@ -6,7 +6,7 @@ import type { AuditRow } from "./types";
 export const AUDIT_GROUPS: Record<string, string> = {
   all: "",
   // Выгрузка списков — право высокого риска: её видно рядом с входом и доступами.
-  access: "auth,account,access,user,console,reports",
+  access: "auth,account,access,user,console,reports,telegram",
   sales: "clients,deals,campaigns,samples,claims,plans",
   orders: "orders",
   chat: "chat",

@@ -923,6 +923,19 @@ export interface ReportSetup {
   plan_rules: boolean;
 }
 
+export interface TelegramState {
+  on: boolean;
+  token_set: boolean;
+  bot_name: string;
+}
+
+export interface TelegramOwn {
+  on: boolean;
+  allowed: boolean;
+  linked: boolean;
+  morning: boolean;
+}
+
 export interface PlanLine {
   owner_id: number | null;
   group: string;

@@ -106,6 +106,8 @@ from apps.pricelists.api import router as prices_router  # noqa: E402
 from apps.reports.api import router as reports_router  # noqa: E402
 from apps.samples.api import router as samples_router  # noqa: E402
 from apps.stock.api import router as stock_router  # noqa: E402
+from apps.telegram.api import account as telegram_account  # noqa: E402
+from apps.telegram.api import console as telegram_console  # noqa: E402
 from apps.today.api import router as today_router  # noqa: E402
 from apps.vault.api import router as console_router  # noqa: E402
 
@@ -116,6 +118,8 @@ api.add_router("/stock", stock_router)
 api.add_router("/samples", samples_router)
 api.add_router("/claims", claims_router)
 api.add_router("/plans", plans_router)
+api.add_router("/telegram", telegram_console)
+api.add_router("/account/telegram", telegram_account)
 api.add_router("/today", today_router)
 api.add_router("/reports", reports_router)
 api.add_router("/campaigns", campaigns_router)

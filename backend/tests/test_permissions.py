@@ -13,8 +13,11 @@ URL = "/api/v1/audit"
 # Маршруты без раздела. Каждый новый пункт списка — решение в governance/decisions.csv.
 # Профиль доступен каждой роли: свой пароль и своя почта (D-030).
 # Второй фактор настраивает сам сотрудник до работы в разделах (D-081).
+# Свой чат Telegram для сводки (D-098): роль проверяет service.
 OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email", "/account/totp/start",
-               "/account/totp/confirm", "/account/totp/off"}  # fmt: skip
+               "/account/totp/confirm", "/account/totp/off", "/account/telegram",
+               "/account/telegram/link", "/account/telegram/unlink",
+               "/account/telegram/morning"}  # fmt: skip
 # Маршруты программ: вход по ключу программы, а не по сессии человека.
 # Коннектор 1С (D-025) и свой шлюз WhatsApp (D-038).
 MACHINE_ROUTES = {
