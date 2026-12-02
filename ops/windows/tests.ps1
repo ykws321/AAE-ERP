@@ -109,10 +109,12 @@ Check 'программа: строка в потоке ошибок при вы
     $fail = if ($shell -eq 'cmd') { @('/c', 'exit 3') } else { @('-c', 'exit 3') }
     $log = Join-Path ([IO.Path]::GetTempPath()) 'aae-native-test.log'
     Invoke-Native $shell $noisy *> $log
+    $text = Get-Content -LiteralPath $log -Raw
+    $plain = ($text -match 'progress') -and ($text -notmatch 'NativeCommandError')
     $stopped = $false
     try { Invoke-Native $shell $fail *> $log } catch { $stopped = $_.Exception.Message -match 'кодом 3' }
     Remove-Item $log -ErrorAction SilentlyContinue
-    $stopped
+    $plain -and $stopped
 }
 
 Check 'коннектор: из connector.env — только адрес и ключ CRM и адрес 1С, без кавычек' {

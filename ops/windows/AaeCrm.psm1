@@ -163,7 +163,8 @@ function Invoke-Native {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $Program @Arguments
+        # Строка потока ошибок идёт в журнал простым текстом, без записи NativeCommandError.
+        & $Program @Arguments 2>&1 | ForEach-Object { Write-Host ([string]$_) }
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = $saved }
     if ($code -ne 0) { throw "$Program $($Arguments -join ' ') завершился с кодом $code" }
