@@ -3,8 +3,8 @@ import { createContext, useContext, useEffect } from "react";
 // Просьба открыть диалог в разделе «Сообщения». Её ставит карточка клиента или сделки.
 export const OpenDialog = createContext<(dialogId: number) => void>(() => {});
 
-// Просьба открыть раздел меню. Её ставит плитка экрана дня (S46).
-export const OpenSection = createContext<(section: string) => void>(() => {});
+// Просьба открыть раздел меню и, если нужно, его представление. Её ставит экран дня (S46).
+export const OpenSection = createContext<(section: string, view?: string) => void>(() => {});
 
 // Представление раздела: строка в колонке представлений (компьютер) и капсула (телефон).
 // count: число в строке. alarm: число требует действия, оно цветное.

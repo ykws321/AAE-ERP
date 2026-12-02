@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
-import { useDealsMeta } from "../deals";
+import { stageName, useDealsMeta } from "../deals";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
@@ -312,7 +312,8 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
 }
 
 // Упущенный спрос: товары, которых не было при сборке. Блок РОП для закупа.
-function Missing({ rows, days }: { rows: NonNullable<RoleDay["missing"]>; days: number }) {
+function Missing(props: { rows: NonNullable<RoleDay["missing"]>; days: number; waiting: number }) {
+  const { rows, days, waiting } = props;
   return (
     <section className="day-block">
       <h2>
@@ -320,6 +321,7 @@ function Missing({ rows, days }: { rows: NonNullable<RoleDay["missing"]>; days: 
         <span className="num">{rows.length}</span>
       </h2>
       <p className="muted">{rows.length === 0 ? r.missingNone : r.missingHint}</p>
+      {waiting > 0 && <p className="day-line num">{r.waitingList(waiting)}</p>}
       <ul className="task-list">
         {rows.map((row) => (
           <li key={row.product_id}>
@@ -334,13 +336,47 @@ function Missing({ rows, days }: { rows: NonNullable<RoleDay["missing"]>; days: 
   );
 }
 
+// Воронка отдела (S49): открытые сделки по этапам и просрочка срока этапа.
+function FunnelBlock({ funnel }: { funnel: NonNullable<RoleDay["funnel"]> }) {
+  const open = useContext(OpenSection);
+  const total = funnel.stages.reduce((sum, row) => sum + row.total, 0);
+  return (
+    <section className="day-block">
+      <h2>
+        {r.funnel(t.dealFunnels[funnel.funnel] ?? funnel.funnel)}
+        <span className="num">{total}</span>
+      </h2>
+      <ul className="task-list">
+        {funnel.stages.map((row) => (
+          <li key={row.code}>
+            <span>
+              <b>{stageName(funnel.funnel, row.code)}</b>
+              {row.late > 0 && <small className="late num">{r.stageLate(row.late)}</small>}
+            </span>
+            <b className="num">{row.total}</b>
+          </li>
+        ))}
+      </ul>
+      <p className="day-line num">
+        {t.deals.closed30(funnel.won, funnel.lost)}
+        <button className="ghost compact" type="button" onClick={() => open("clients", "board")}>
+          {r.openFunnel}
+        </button>
+      </p>
+    </section>
+  );
+}
+
 // Блоки роли в сетке «Мой день». Блок есть, только если сервер его прислал.
 export function DayBlocks({ day, onChanged }: { day: RoleDay; onChanged: () => void }) {
   return (
     <>
       {day.dialogs && <Dialogs dialogs={day.dialogs} drafts={day.drafts ?? 0} />}
       {day.load && <Load rows={day.load} onChanged={onChanged} />}
-      {day.missing && <Missing rows={day.missing} days={day.missing_days ?? 0} />}
+      {day.funnel && <FunnelBlock funnel={day.funnel} />}
+      {day.missing && (
+        <Missing rows={day.missing} days={day.missing_days ?? 0} waiting={day.waiting ?? 0} />
+      )}
     </>
   );
 }

@@ -238,6 +238,14 @@ export type RoleDay = {
   agent: { sent: number; handoffs: number; drafts: number } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;
+  // Лист ожидания и воронка отдела: блоки РОП (S49).
+  waiting: number | null;
+  funnel: {
+    funnel: string;
+    stages: { code: string; total: number; late: number }[];
+    won: number;
+    lost: number;
+  } | null;
 };
 
 // Передача работы сотрудника (S48): что уйдёт новому сотруднику.
