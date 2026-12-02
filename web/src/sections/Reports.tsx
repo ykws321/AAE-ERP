@@ -16,7 +16,7 @@ import {
 import type { Preset } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
 import PlanWindow from "./PlanWindow";
@@ -175,7 +175,7 @@ export default function Reports() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.reports}</h1>
+        <PageTitle />
       </div>
       <p className="muted hint-line">{r.hint}</p>
       {setup && setup.panels.length === 0 && <Empty title={r.noPanels} />}

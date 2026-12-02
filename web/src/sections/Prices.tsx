@@ -23,7 +23,7 @@ import {
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
 import PriceCards from "./PriceCards";
@@ -565,7 +565,7 @@ export default function Prices({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.prices}</h1>
+        <PageTitle />
       </div>
       <p className="muted">{p.hint}</p>
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}

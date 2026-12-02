@@ -8,7 +8,7 @@ import { problemText, useDebounced, useList } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
-import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
 
 const API = "/api/v1/library";
 const l = t.library;
@@ -240,7 +240,7 @@ export default function Documents({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.documents}</h1>
+        <PageTitle />
       </div>
       <p className="muted">{l.hint}</p>
       <div className="toolbar">

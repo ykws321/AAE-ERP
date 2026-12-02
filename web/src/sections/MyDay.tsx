@@ -6,9 +6,9 @@ import { formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
 import { problemText } from "../hooks";
 import { OpenSection } from "../nav";
-import { sectionName, t } from "../strings";
+import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, PageTitle } from "../ui";
 import DealWindow from "./DealWindow";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
@@ -192,7 +192,7 @@ export default function MyDay({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{sectionName("my_day", me.role)}</h1>
+        <PageTitle />
         {sales && (
           <span className="head-actions">
             {canAll && <ScopeSwitch value={scope} onChange={setScope} />}

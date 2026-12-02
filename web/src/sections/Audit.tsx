@@ -7,7 +7,7 @@ import { problemText, useDebounced } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type { AuditRow } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 
 const API = "/api/v1/audit";
 const PAGE = 50;
@@ -135,7 +135,7 @@ export default function Audit() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.audit}</h1>
+        <PageTitle />
       </div>
       <p className="muted">{a.hint}</p>
       <div className="toolbar audit-tools">

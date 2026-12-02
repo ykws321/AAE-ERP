@@ -52,8 +52,16 @@
   font-weight: 600;
   color: var(--accent);
   text-decoration: underline;
+  /* Тонкая линия в тон ссылки: ссылка видна не только цветом, линия не спорит с текстом. */
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
   background: none;
   border: 0;
+}
+.link:hover {
+  text-decoration-color: currentcolor;
 }
 .muted {
   margin: 0 0 12px;
@@ -105,10 +113,13 @@ p.muted.hint {
   border: 0;
   border-radius: var(--r-s);
 }
+/* Выбранное положение — заливка акцентом: видно сразу, без сравнения оттенков (D-110). */
 .switch button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.switch button:not([aria-pressed="true"]):hover {
   color: var(--ink);
-  background: var(--surface);
-  box-shadow: var(--pill-shadow);
 }
 .board {
   display: grid;
@@ -1003,13 +1014,36 @@ p.note {
   text-align: right;
 }
 
-/* Сообщения: список диалогов слева, лента справа. На телефоне экран показывает 1 часть. */
+/* «Сообщения» — рабочее место (S62, как Zendesk Agent Workspace): список | лента | карточка
+   клиента. Страница во всю высоту, без карточки в карточке: части делит линия. */
+.page.workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.inbox-numbers {
+  padding: 0 28px 28px;
+  overflow-y: auto;
+}
+.inbox-numbers .inbox-head {
+  padding-inline: 0;
+}
 .chat {
   display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-  gap: var(--gap);
-  height: calc(100dvh - 200px);
-  min-height: 420px;
+  flex: 1;
+  grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr);
+  min-height: 0;
+}
+.chat.with-profile {
+  grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr) clamp(300px, 24vw, 360px);
 }
 .chat-list,
 .chat-feed {
@@ -1018,8 +1052,47 @@ p.note {
   min-width: 0;
   min-height: 0;
 }
+.chat-list {
+  border-right: 1px solid var(--line);
+}
+.inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 12px 16px;
+}
+.page .inbox-head h1 {
+  margin: 0;
+  font-size: var(--t-xl);
+}
+.switch .switch-count {
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+  color: var(--accent-ink);
+  text-align: center;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+.switch button[aria-pressed="true"] .switch-count {
+  color: var(--accent);
+  background: var(--accent-ink);
+}
 .chat-list .toolbar {
   flex: none;
+  gap: 8px;
+  padding: 0 16px 12px;
+  margin: 0;
+}
+.chat-list .toolbar .search {
+  flex-basis: 100%;
+  max-width: none;
 }
 .chat-list .toolbar select {
   flex: 1 1 140px;
@@ -1033,11 +1106,12 @@ p.note {
   border-top: 1px solid var(--line);
 }
 .chat-row {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 10px;
   width: 100%;
-  padding: 10px 8px;
+  padding: 10px 16px;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -1045,9 +1119,21 @@ p.note {
   border: 0;
   border-bottom: 1px solid var(--line);
 }
-.chat-row:hover,
+.chat-row:hover {
+  background: var(--surface-2);
+}
+/* Открытый диалог: тон акцента и полоса слева, как у активного раздела. */
 .chat-row[aria-current="true"] {
   background: var(--accent-soft);
+}
+.chat-row[aria-current="true"]::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  content: "";
+  background: var(--accent);
 }
 .chat-row:focus-visible {
   outline: 2px solid var(--accent);
@@ -1083,21 +1169,60 @@ p.note {
   grid-column: 1 / -1;
 }
 .chat-feed {
-  background: var(--field-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--r-m);
+  background: var(--surface);
 }
 .chat .chat-empty {
+  display: flex;
   max-width: none;
   align-items: center;
   justify-content: center;
   margin: 0;
 }
+/* Карточка клиента справа: открывается и закрывается кнопкой в шапке диалога. */
+.client-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+.panel-head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 10px 12px 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.panel-head h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--t-l);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-body {
+  flex: 1;
+  padding: 16px 20px 24px;
+  overflow-y: auto;
+}
+.panel-body .facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.page .panel-body p {
+  max-width: none;
+}
 .chat-top {
   display: flex;
+  flex: none;
   gap: 10px;
   align-items: center;
-  padding: 10px 12px;
+  min-height: 64px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--line);
 }
 .chat-who {
@@ -1336,6 +1461,13 @@ video.msg-media {
   color: var(--accent);
   background: var(--accent-soft);
 }
+/* Ровное рабочее состояние (служба работает, ключ задан, сводка включена): зелёный тон.
+   Акцент остаётся за тем, что идёт сейчас (S62). */
+.badge.state-on {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: transparent;
+}
 .badge.state-failed {
   color: var(--danger);
   background: var(--danger-soft);
@@ -1481,6 +1613,61 @@ p.qr-done {
   accent-color: var(--accent);
 }
 
+/* Представление консоли с 1 блоком: заголовок страницы уже называет блок (S62). */
+.console-view[data-blocks="1"] > .console-block:first-child > h2 {
+  display: none;
+}
+.block-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+/* Раздел консоли «Обмен с 1С» (S63). */
+.onec-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.page .onec-state span:not(.badge) {
+  color: var(--ink-2);
+}
+.onec-load h3 {
+  margin: 8px 0;
+  font-size: var(--t-m);
+}
+.onec-load .stat-tiles {
+  margin-bottom: 0;
+}
+.onec-steps {
+  display: grid;
+  gap: 8px;
+  max-width: 80ch;
+  padding-left: 22px;
+  margin: 0;
+  line-height: 1.5;
+}
+.onec-key {
+  display: block;
+  padding: 12px 14px;
+  font-size: var(--t-m);
+  word-break: break-all;
+  user-select: all;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.onec-built {
+  display: block;
+  margin: 2px 0 0;
+}
+.report-table td.when {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Консоль платформы: список ключей и каналов. */
 .console-block {
   display: grid;
@@ -1584,14 +1771,48 @@ p.qr-done {
   justify-self: start;
 }
 
+/* Экран средней ширины: карточка клиента выезжает поверх ленты, лента не сжимается. */
+@media (min-width: 861px) and (max-width: 1279px) {
+  .chat.with-profile {
+    grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr);
+  }
+  .chat.with-profile .client-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(360px, 90vw);
+    box-shadow: var(--raise-shadow);
+  }
+}
+
 @media (max-width: 860px) {
-  .chat {
+  /* Телефон: верхняя строка и нижнее меню остаются, рабочее место — между ними. */
+  .page.workspace {
+    height: calc(100dvh - 51px - 88px - env(safe-area-inset-bottom));
+  }
+  .inbox-numbers {
+    padding: 0 16px 20px;
+  }
+  .chat,
+  .chat.with-profile {
     grid-template-columns: minmax(0, 1fr);
-    height: calc(100dvh - 290px);
+  }
+  .chat-list {
+    border-right: 0;
   }
   .chat.opened .chat-list,
   .chat:not(.opened) .chat-feed {
     display: none;
+  }
+  /* Карточка клиента на телефоне — лист поверх рабочего места, между верхней строкой
+     и нижним меню. */
+  .client-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    border-left: 0;
   }
   .chat-back {
     display: inline-flex;
@@ -3168,9 +3389,12 @@ fieldset.plain {
 .price-chip small {
   color: var(--ink-2);
 }
+/* Метка выбора из многих: тон акцента и рамка, без сплошной заливки — ряд меток не пестрит.
+   Сплошная заливка — только у переключателя с 1 положением. */
 .price-chip[aria-pressed="true"] {
-  color: var(--accent-ink);
-  background: var(--accent);
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
   border-color: var(--accent);
 }
 .price-chip[aria-pressed="true"] small {

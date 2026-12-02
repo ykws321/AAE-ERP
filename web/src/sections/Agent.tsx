@@ -19,7 +19,7 @@ import type {
   AgentState,
   AgentStudy,
 } from "../types";
-import { Empty, ErrorLine, Modal } from "../ui";
+import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
 
@@ -78,7 +78,7 @@ export default function Agent({ me }: { me: Me }) {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.agent}</h1>
+        <PageTitle />
         <div className="head-actions">
           {state && !state.stopped && state.can_stop && (
             <button

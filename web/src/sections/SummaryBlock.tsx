@@ -137,7 +137,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   </label>
                 )}
               </div>
-              <span className={`badge ${state.on ? "state-working" : ""}`}>
+              <span className={`badge ${state.on ? "state-on" : ""}`}>
                 {state.on ? s.on : s.off}
               </span>
               <button
@@ -252,7 +252,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                 <b>{g.morning}</b>
                 <small>{chats.token_set ? g.tokenSet(chats.bot_name) : g.noToken}</small>
               </div>
-              <span className={`badge ${chats.on ? "state-working" : ""}`}>
+              <span className={`badge ${chats.on ? "state-on" : ""}`}>
                 {chats.on ? s.on : s.off}
               </span>
               <button

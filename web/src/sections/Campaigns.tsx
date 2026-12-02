@@ -24,7 +24,7 @@ import type {
   CampaignResults,
   CampaignSetup,
 } from "../types";
-import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
 
 const API = "/api/v1/campaigns";
 const c = t.campaigns;
@@ -851,7 +851,7 @@ export default function Campaigns() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.campaigns}</h1>
+        <PageTitle />
         {setup?.can_work && !noChannels && !auto && (
           <button
             className="primary compact with-icon"

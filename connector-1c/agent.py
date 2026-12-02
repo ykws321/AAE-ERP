@@ -174,6 +174,31 @@ class Http:
             self.connection = None
 
 
+class Meter:
+    """Нагрузка на 1С за прогон (S63): запросы, время ответов, самый долгий ответ.
+
+    Числа уходят в CRM с концом прогона: владелец видит их в консоли, раздел «1С».
+    """
+
+    def __init__(self, onec):
+        self.onec, self.requests, self.seconds, self.slowest = onec, 0, 0.0, 0.0
+
+    def get_json(self, path: str) -> tuple[dict, float]:
+        data, seconds = self.onec.get_json(path)
+        self.requests += 1
+        self.seconds += seconds
+        self.slowest = max(self.slowest, seconds)
+        return data, seconds
+
+    def close(self):
+        self.onec.close()
+
+    def report(self, mode: str, records: int) -> dict:
+        return {"mode": mode, "requests": self.requests, "seconds": round(self.seconds, 2),
+                "slowest": round(self.slowest, 2), "limit": SLOW_SECONDS,
+                "records": records}  # fmt: skip
+
+
 class OneC:
     """Чтение 1С. get_json(path) отдаёт разобранный ответ и время ответа в секундах."""
 
@@ -346,6 +371,7 @@ def main(argv=None, *, now=None) -> int:
                 raise Stop("Задайте CRM_URL и CRM_TOKEN.")
             crm = Crm(env["CRM_URL"], env["CRM_TOKEN"])
         totals: dict[str, int] = {}
+        meter = Meter(None)  # повтор страниц: 1С не читается, запросов 0
 
         seen_versions: dict[str, dict] = {}
 
@@ -402,7 +428,10 @@ def main(argv=None, *, now=None) -> int:
             full = pending if args.allow_work_hours or not in_work_hours(moment) else []
             for entity in sorted(set(pending) - set(full)) if not args.changes else []:
                 print(f"{entity}: полное чтение пройдёт вне рабочего времени; сейчас — окно.")
-            onec = OneC(env["ONEC_ODATA_URL"], env["ONEC_USER"], env.get("ONEC_PASSWORD", ""))
+            onec = Meter(
+                OneC(env["ONEC_ODATA_URL"], env["ONEC_USER"], env.get("ONEC_PASSWORD", ""))
+            )
+            meter = onec
             try:
                 if args.changes:
                     # Только изменения: ничего не читается целиком, CRM не ищет пропавшие записи.
@@ -414,7 +443,10 @@ def main(argv=None, *, now=None) -> int:
                 onec.close()
         print("Прочитано:", ", ".join(f"{name} — {count}" for name, count in totals.items()))
         if crm is not None:
-            print("CRM:", crm.post("finish", {"run": run, "complete": done, "windows": windows}))
+            mode = "replay" if args.replay else "changes" if args.changes else "full"
+            read = meter.report(mode, sum(totals.values()))
+            body = {"run": run, "complete": done, "windows": windows, "read": read}
+            print("CRM:", crm.post("finish", body))
         if args.changes:
             state["versions"] = {**(state.get("versions") or {}), **seen_versions}
             state["last_changes"] = run

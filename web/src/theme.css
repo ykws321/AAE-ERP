@@ -1,41 +1,59 @@
 /*
  * Токены дизайна. Правила: governance/standards/design.md
- * Дизайн = Cosmos + Zendesk (D-074): формы Cosmos, палитра и боковая панель Zendesk.
+ * Каркас Zendesk (D-074), карта «Графит» (D-110): нейтральная основа, графитовые кнопки,
+ * 1 акцент «Аметист» для выделения, приглушённые цвета состояний и меток. Шрифт Inter.
  * Компонент не задаёт цвет, тень, радиус и время сам. Он берёт токен из этого файла.
  */
 :root {
   color-scheme: light dark;
 
-  /* Цвет: палитра Zendesk (D-074). Нейтральная основа и 1 акцент. */
-  --bg: #f8f9f9;
+  /* Цвет: карта «Графит» (D-110). Основа нейтральная. Главная кнопка — графит (--action).
+     Акцент «Аметист» выделяет: выбранное положение, активную строку, ссылку, фокус, счётчик.
+     Синий, голубой, мятный и розовый в карту не входят (владелец, 2 декабря 2026).
+     Контраст пар проверяет web/src/theme.test.ts. */
+  --bg: #f6f6f7;
   --surface: #ffffff;
   /* QR-код читается на белом поле и в тёмной теме. */
   --qr-bg: #ffffff;
-  --surface-2: #f8f9f9;
-  --ink: #2f3941;
-  --ink-2: #68737d;
-  --line: #d8dcde;
-  --accent: #1f73b7;
+  --surface-2: #f4f4f5;
+  --ink: #18181b;
+  --ink-2: #5f5f68;
+  --line: #e4e4e7;
+  --accent: #6941c6;
   --accent-ink: #ffffff;
-  --accent-soft: #edf7ff;
-  --danger: #cc3340;
-  --danger-soft: #fff0f1;
-  --ok: #038153;
-  --ok-soft: #edf8f4;
-  --warn: #ad5918;
-  --warn-soft: #fff7ed;
-  --veil: rgb(31 42 55 / 45%);
+  --accent-soft: #f2eefc;
+  --action: #18181b;
+  --action-ink: #ffffff;
+  --danger: #c42b2b;
+  --danger-soft: #fdeeee;
+  --ok: #15803d;
+  --ok-soft: #ecf7ef;
+  --warn: #a8530a;
+  --warn-soft: #fdf3e7;
+  /* Метки: канал, номер, серия графика. Точка цвета рядом с нейтральным текстом.
+     Порядок постоянный: олива, аметист, охра, медь. Различие при дальтонизме проверено
+     скриптом палитры (dataviz). */
+  --cat-1: #4d6b16;
+  --cat-2: #6941c6;
+  --cat-3: #c08619;
+  --cat-4: #a03f22;
+  --veil: rgb(24 24 27 / 45%);
   --field-bg: #ffffff;
+  /* Знак компании на тёмной колонке. */
+  --brand: #ffffff;
+  --brand-ink: #18181b;
 
   /* Тень: поверхность почти плоская, окно поверх экрана поднято. */
-  --surface-shadow: 0 1px 2px rgb(31 42 55 / 6%);
-  --raise-shadow: 0 1px 2px rgb(31 42 55 / 8%), 0 24px 56px -16px rgb(31 42 55 / 30%);
-  --pill-shadow: 0 1px 2px rgb(31 42 55 / 14%);
+  --surface-shadow: 0 1px 2px rgb(24 24 27 / 6%);
+  --raise-shadow: 0 1px 2px rgb(24 24 27 / 8%), 0 24px 56px -16px rgb(24 24 27 / 30%);
+  --pill-shadow: 0 1px 2px rgb(24 24 27 / 14%);
 
   /* Тёмная колонка разделов (как в Zendesk) */
-  --rail: #1f2a37;
-  --rail-ink: #c2c8cc;
+  --rail: #18181b;
+  --rail-ink: #a1a1aa;
   --rail-ink-on: #ffffff;
+  /* Метка активного раздела на тёмной колонке: акцент в тёмном тоне. */
+  --rail-mark: #a78bfa;
   --rail-on: rgb(255 255 255 / 12%);
   --rail-hover: rgb(255 255 255 / 7%);
   --rail-line: rgb(255 255 255 / 9%);
@@ -50,12 +68,12 @@
     rgb(255 255 255 / 65%)
   );
   --glass-blur: blur(22px) saturate(180%);
-  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 18px 44px -22px rgb(31 42 55 / 40%);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 18px 44px -22px rgb(24 24 27 / 40%);
 
-  /* Форма: мягкие скругления (как в Cosmos) */
-  --r-s: 8px;
-  --r-m: 10px;
-  --r-l: 16px;
+  /* Форма: сдержанные скругления. */
+  --r-s: 6px;
+  --r-m: 8px;
+  --r-l: 12px;
   /* Нижнее меню телефона */
   --r-xl: 22px;
   /* Пилюля и круг: капсулы этапов, счётчики, поле сообщения, круглые кнопки. */
@@ -63,7 +81,8 @@
   --gap: 16px;
 
   /* Шрифт */
-  --font: "Golos Text Variable", system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Inter: русские и казахские буквы, знак ₸, цифры одной ширины (tnum) для таблиц. */
+  --font: "Inter Variable", system-ui, "Segoe UI", Roboto, sans-serif;
   --t-s: 13px;
   --t-m: 14px;
   --t-l: 16px;
@@ -82,31 +101,39 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f141a;
-    --surface: #171e26;
-    --surface-2: #1d252f;
-    --ink: #e9ebed;
-    --ink-2: #9aa5b1;
-    --line: #2b3540;
-    --accent: #5eaee0;
-    --accent-ink: #08131c;
-    --accent-soft: #13293a;
-    --danger: #ff8a94;
-    --danger-soft: #3a1a1e;
-    --ok: #5fd3a6;
-    --ok-soft: #13332a;
-    --warn: #f0a35e;
-    --warn-soft: #3a2814;
+    --bg: #0b0b0d;
+    --surface: #141417;
+    --surface-2: #1b1b1f;
+    --ink: #ededef;
+    --ink-2: #a1a1aa;
+    --line: #2a2a30;
+    --accent: #a78bfa;
+    --accent-ink: #111113;
+    --accent-soft: #262040;
+    --action: #ededef;
+    --action-ink: #111113;
+    --danger: #ff8a8a;
+    --danger-soft: #3a1717;
+    --ok: #5ed48b;
+    --ok-soft: #12301f;
+    --warn: #f2a65a;
+    --warn-soft: #3a2610;
+    --cat-1: #86a447;
+    --cat-2: #9a80ee;
+    --cat-3: #c4943a;
+    --cat-4: #ad4a30;
     --veil: rgb(0 0 0 / 62%);
-    --field-bg: #121920;
+    --field-bg: #101013;
+    --brand: #ededef;
+    --brand-ink: #111113;
     --surface-shadow: none;
     --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
     --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
-    --rail: #0b1015;
-    --rail-ink: #c2c8cc;
+    --rail: #08080a;
+    --rail-ink: #a1a1aa;
     --rail-line: rgb(255 255 255 / 7%);
-    --glass-bg: rgb(23 30 38 / 66%);
-    --glass-bg-strong: rgb(23 30 38 / 94%);
+    --glass-bg: rgb(20 20 23 / 66%);
+    --glass-bg-strong: rgb(20 20 23 / 94%);
     --glass-rim: linear-gradient(
       140deg,
       rgb(255 255 255 / 22%),

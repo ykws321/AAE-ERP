@@ -6,93 +6,79 @@
 
 from .models import Role
 
+# Порядок разделов (S62, D-110): от частой работы к редкой. Работа с клиентом, товар, сервис,
+# рост, справочник, управление. Меню роли = главный экран роли, затем разделы в этом порядке.
 ALL_SECTIONS = [
     "my_day",
+    "chat",
     "clients",
     "orders",
-    "chat",
     "products",
     "prices",
-    "campaigns",
-    "reports",
     "stock",
-    "documents",
-    "catalog_queue",
     "samples",
     "claims",
+    "documents",
+    "campaigns",
+    "reports",
+    "catalog_queue",
     "agent",
     "console",
-    "audit",
     "access",
+    "audit",
 ]
 
-MENU: dict[str, list[str]] = {
-    # Меню по вкладке «Роли и экраны» (T06): документы, свои показатели, свой журнал.
-    Role.MANAGER: [
-        "my_day",
-        "clients",
-        "orders",
-        "samples",
-        "claims",
-        "chat",
-        "products",
-        "prices",
-        "documents",
-        "reports",
-        "audit",
-    ],
-    Role.TEAM_LEAD: [
-        "my_day",
-        "clients",
-        "orders",
-        "samples",
-        "claims",
-        "chat",
-        "products",
-        "prices",
-        "documents",
-        "reports",
-        "audit",
-    ],
-    Role.SALES_HEAD: [
-        "my_day",
-        "clients",
-        "orders",
-        "samples",
-        "claims",
-        "chat",
-        "products",
-        "prices",
-        "campaigns",
-        "reports",
-        "agent",
-        "documents",
-        "audit",
-    ],  # fmt: skip
-    # Главный экран директора — «Компания», бухгалтера — «Документы и оплаты» (S47).
-    Role.DIRECTOR: [
-        "my_day",
-        "reports",
-        "clients",
-        "orders",
-        "claims",
-        "prices",
-        "agent",
-        "access",
-        "documents",
-        "audit",
-    ],
-    Role.MARKETER: ["campaigns", "clients", "prices", "reports"],
-    # Технолог по вкладке: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
-    # Главный экран — «Образцы и претензии» (S44).
-    Role.TECHNOLOGIST: ["samples", "claims", "products", "prices", "documents"],
-    # Претензии (S45): бухгалтерия оформляет возврат в 1С, склад проверяет партию.
-    Role.ACCOUNTANT: ["my_day", "orders", "claims", "documents", "reports"],
-    Role.STOREKEEPER: ["stock", "orders", "claims"],
-    Role.CATALOG_KEEPER: ["products", "prices", "catalog_queue", "documents"],
-    Role.PLATFORM_OWNER: list(ALL_SECTIONS),
-    Role.AGENT: [],
+# Главный экран и разделы роли по вкладке «Роли и экраны» (T06, S47).
+HOME: dict[str, str] = {
+    Role.MANAGER: "my_day",
+    Role.TEAM_LEAD: "my_day",
+    Role.SALES_HEAD: "my_day",
+    Role.DIRECTOR: "my_day",  # «Компания»
+    Role.MARKETER: "campaigns",
+    Role.TECHNOLOGIST: "samples",  # «Образцы и претензии»
+    Role.ACCOUNTANT: "my_day",  # «Документы и оплаты»
+    Role.STOREKEEPER: "stock",  # «Сборка и отгрузка»
+    Role.CATALOG_KEEPER: "catalog_queue",  # «Очередь справочника»
+    Role.PLATFORM_OWNER: "console",  # «Консоль платформы»
 }
+SECTIONS: dict[str, set[str]] = {
+    # Документы, свои показатели, свой журнал (T06).
+    Role.MANAGER: {
+        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
+        "documents", "reports", "audit",
+    },
+    Role.TEAM_LEAD: {
+        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
+        "documents", "reports", "audit",
+    },
+    Role.SALES_HEAD: {
+        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
+        "documents", "campaigns", "reports", "agent", "audit",
+    },
+    Role.DIRECTOR: {
+        "my_day", "clients", "orders", "prices", "claims", "documents", "reports", "agent",
+        "access", "audit",
+    },
+    Role.MARKETER: {"campaigns", "clients", "prices", "reports"},
+    # Технолог: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
+    Role.TECHNOLOGIST: {"samples", "claims", "products", "prices", "documents"},
+    # Претензии (S45): бухгалтерия оформляет возврат в 1С, склад проверяет партию.
+    Role.ACCOUNTANT: {"my_day", "orders", "claims", "documents", "reports"},
+    Role.STOREKEEPER: {"stock", "orders", "claims"},
+    Role.CATALOG_KEEPER: {"catalog_queue", "products", "prices", "documents"},
+    Role.PLATFORM_OWNER: set(ALL_SECTIONS),
+}  # fmt: skip
+
+
+def _menu(role: str) -> list[str]:
+    home = HOME.get(role)
+    if home is None:
+        return []
+    rest = [code for code in ALL_SECTIONS if code in SECTIONS[role] and code != home]
+    return [home, *rest]
+
+
+MENU: dict[str, list[str]] = {role: _menu(role) for role in Role.values}
 
 
 def menu_for(role: str) -> list[str]:
@@ -256,6 +242,8 @@ ACTIONS: dict[str, set[str]] = {
     # Утренняя сводка в Telegram и WhatsApp выключена (D-098, D-100). Получателей, их наборы
     # чисел и переключатели ведёт только владелец платформы.
     "console.summary": {Role.PLATFORM_OWNER},
+    # Ключ коннектора 1С выдаёт и отключает владелец платформы (S63).
+    "console.onec": {Role.PLATFORM_OWNER},
 }
 
 

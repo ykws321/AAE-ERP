@@ -272,6 +272,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(calls[3][1]["windows"], {})
         self.assertEqual(calls[3][1]["run"], run)
         self.assertEqual(calls[3][1]["complete"], ["Catalog_Валюты", "Catalog_Номенклатура"])
+        # Повтор страниц 1С не читает: запросов 0, записи — со страниц.
+        read = calls[3][1]["read"]
+        self.assertEqual((read["mode"], read["requests"], read["slowest"]), ("replay", 0, 0.0))
+        sent = sum(len(call[1]["records"]) for call in calls if call[0] == "ingest")
+        self.assertEqual(read["records"], sent)
         self.assertLess(set(calls[3][1]["complete"]), set(complete))
         self.assertNotIn("crm-key", out)
 
@@ -410,6 +415,7 @@ class ChangesMainTest(unittest.TestCase):
                 return {}
 
         env = {**self.env, "CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        before = len(self.onec.paths)
         with mock.patch.object(agent, "Crm", FakeCrm):
             # Днём через 7 дней: обычный запуск ждал бы вечера для документов.
             code, out, _ = self.run_main(["--changes"], env=env, now="2026-12-09 11:00")
@@ -418,8 +424,16 @@ class ChangesMainTest(unittest.TestCase):
         sent = [(body["entity"], [record["key"] for record in body["records"]])
                 for path, body in calls if path == "ingest"]  # fmt: skip
         self.assertEqual(sent, [("Catalog_Номенклатура", [guid(1)])])
-        self.assertEqual(calls[-1], ("finish", {"run": calls[0][1]["run"], "complete": [],
-                                                "windows": {}}))  # fmt: skip
+        finish = calls[-1][1]
+        self.assertEqual(calls[-1][0], "finish")
+        self.assertEqual((finish["run"], finish["complete"], finish["windows"]),
+                         (calls[0][1]["run"], [], {}))  # fmt: skip
+        # Нагрузка на 1С за прогон (S63): каждый запрос посчитан, время — из ответов 1С.
+        self.assertEqual(finish["read"], {
+            "mode": "changes", "requests": len(self.onec.paths) - before,
+            "seconds": round(0.1 * (len(self.onec.paths) - before), 2), "slowest": 0.1,
+            "limit": agent.SLOW_SECONDS, "records": 1,
+        })  # fmt: skip
         state = json.loads(Path(self.state).read_text(encoding="utf-8"))
         self.assertEqual(state["versions"]["Catalog_Номенклатура"][guid(1)], "v2")
         self.assertEqual(state["last_changes"], calls[0][1]["run"])

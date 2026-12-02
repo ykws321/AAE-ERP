@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
   clockOptions,
   formatCount,
+  formatDecimal,
   formatDate,
   formatMoment,
   formatMoney,
@@ -9,6 +10,7 @@ import {
   formatPack,
   formatPhone,
   fromMapping,
+  secondsBetween,
   toLocalInput,
   toMapping,
 } from "./format";
@@ -127,4 +129,23 @@ describe("clockOptions", () => {
     expect(options).toHaveLength(49);
     expect(options.slice(19, 22)).toEqual(["09:30", "09:45", "10:00"]);
   });
+});
+
+test("дробное число по-русски: запятая, без лишних нулей, пропуск — тире", () => {
+  expect(formatDecimal(2.456)).toBe("2,5");
+  expect(formatDecimal(12)).toBe("12");
+  expect(formatDecimal(100)).toBe("100");
+  expect(formatDecimal(1000, 0)).toBe("1 000");
+  expect(formatDecimal(0.04)).toBe("0");
+  expect(formatDecimal(1234.5)).toBe("1 234,5");
+  expect(formatDecimal(-0.5)).toBe("-0,5");
+  expect(formatDecimal(null)).toBe("—");
+  expect(formatDecimal(undefined)).toBe("—");
+});
+
+test("секунды между моментами: нет конца — null, обратный порядок — 0", () => {
+  expect(secondsBetween("2026-12-02T10:00:00Z", "2026-12-02T10:01:30Z")).toBe(90);
+  expect(secondsBetween("2026-12-02T10:00:00Z", null)).toBeNull();
+  expect(secondsBetween("2026-12-02T10:01:00Z", "2026-12-02T10:00:00Z")).toBe(0);
+  expect(secondsBetween("плохо", "2026-12-02T10:00:00Z")).toBeNull();
 });

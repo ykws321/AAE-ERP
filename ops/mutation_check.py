@@ -795,6 +795,33 @@ MUTATIONS = [
         '        sync.save(update_fields=["stats", "finished_at"])',
         "        sync.save()",
     ),
+    # Раздел «Обмен с 1С» консоли (S63): ключ выдаёт владелец, журнал без ключа, имя занято.
+    (
+        "apps/onec/api.py",
+        '@require_section("console")\n@require_action("console.onec")\ndef issue',
+        '@require_section("console")\ndef issue',
+    ),
+    (
+        "apps/onec/api.py",
+        '@require_section("console")\n@require_action("console.onec")\ndef switch_off',
+        '@require_section("console")\ndef switch_off',
+    ),
+    (
+        "apps/onec/service.py",
+        '    record("onec.token_issued", request=request, obj=token, data={"name": name})',
+        '    record("onec.token_issued", request=request, obj=token, data={"k": plain})',
+    ),
+    (
+        "apps/onec/service.py",
+        "    if ConnectorToken.objects.filter(name=name).exists():\n        raise",
+        "    if False:\n        raise",
+    ),
+    (
+        "apps/onec/service.py",
+        "    if token.is_active:\n        token.is_active = False",
+        "    if True:\n        token.is_active = False",
+    ),
+    ("apps/onec/service.py", '        if read:\n            stats["read"] = read\n', ""),
 ]
 
 

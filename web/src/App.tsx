@@ -15,6 +15,7 @@ import {
   Megaphone,
   MessageCircle,
   Package,
+  Settings,
   SlidersHorizontal,
   Sun,
   Tags,
@@ -25,7 +26,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApiError, fetchMe, fetchSetup, login, loginCode, logout } from "./api";
 import type { Me } from "./api";
-import { OpenDialog, OpenSection, ViewsSlot } from "./nav";
+import { OpenDialog, OpenSection, PageHeading, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
@@ -50,7 +51,8 @@ import SetupForm from "./sections/Setup";
 import { errorText, sectionName, sectionShort, t } from "./strings";
 import "./App.css";
 import "./sections.css";
-import { Modal, PasswordField } from "./ui";
+import { pageClass, pageTitle, railGroups } from "./shell";
+import { Flyout, Modal, PageTitle, PasswordField } from "./ui";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -308,18 +310,117 @@ function SectionButton(props: {
   role: string;
   current: boolean;
   onPick: (code: string) => void;
+  // Пункт меню «Управление»: полное имя раздела в строку.
+  full?: boolean;
 }) {
   const Icon = ICONS[props.code] ?? ListChecks;
+  const name = sectionName(props.code, props.role);
   return (
     <button
       type="button"
       aria-current={props.current ? "page" : undefined}
-      title={sectionName(props.code, props.role)}
+      title={props.full ? undefined : name}
       onClick={() => props.onPick(props.code)}
     >
       <Icon aria-hidden="true" />
-      <span>{sectionShort(props.code, props.role)}</span>
+      <span>{props.full ? name : sectionShort(props.code, props.role)}</span>
     </button>
+  );
+}
+
+// Нижний край колонки разделов: знак профиля. Меню: кто вошёл, «Мой профиль», «Выйти» (S62).
+function Account(props: {
+  me: Me;
+  role: string;
+  className: string;
+  onProfile: () => void;
+  onLeave: () => void;
+}) {
+  // Открытое меню помнит свою кнопку: меню встаёт рядом с ней.
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  return (
+    <div className={props.className}>
+      <button
+        className="avatar"
+        type="button"
+        aria-label={`${t.shell.account}: ${props.me.email}, ${props.role}`}
+        title={`${props.me.email}\n${props.role}`}
+        aria-haspopup="true"
+        aria-expanded={anchor !== null}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
+      >
+        {props.me.email.slice(0, 1).toUpperCase()}
+      </button>
+      {anchor && (
+        <Flyout anchor={anchor} label={t.shell.account} onClose={close}>
+          <p className="flyout-who">
+            <b>{props.me.email}</b>
+            <span>{props.role}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              props.onProfile();
+            }}
+          >
+            <UserRound aria-hidden="true" />
+            {t.shell.myProfile}
+          </button>
+          <hr />
+          <button type="button" onClick={props.onLeave}>
+            <LogOut aria-hidden="true" />
+            {t.logout}
+          </button>
+        </Flyout>
+      )}
+    </div>
+  );
+}
+
+// Пункт «Управление»: агент, консоль, доступы, журнал в 1 меню (S62).
+function AdminGroup(props: {
+  codes: string[];
+  role: string;
+  section: string;
+  onPick: (code: string) => void;
+}) {
+  // Открытое меню помнит свою кнопку: меню встаёт рядом с ней.
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  const current = props.codes.includes(props.section);
+  return (
+    <>
+      <button
+        type="button"
+        aria-current={current ? "page" : undefined}
+        aria-haspopup="true"
+        aria-expanded={anchor !== null}
+        title={t.shell.admin}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
+      >
+        <Settings aria-hidden="true" />
+        <span>{t.shell.admin}</span>
+      </button>
+      {anchor && (
+        <Flyout anchor={anchor} label={t.shell.admin} onClose={close}>
+          {props.codes.map((code) => (
+            <SectionButton
+              key={code}
+              code={code}
+              role={props.role}
+              current={code === props.section}
+              full
+              onPick={(picked) => {
+                close();
+                props.onPick(picked);
+              }}
+            />
+          ))}
+        </Flyout>
+      )}
+    </>
   );
 }
 
@@ -364,39 +465,28 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const tabs = me.menu.length <= PHONE_TABS + 1 ? me.menu : me.menu.slice(0, PHONE_TABS);
   const rest = me.menu.slice(tabs.length);
   const role = t.roles[me.role] ?? me.role;
+  const groups = railGroups(me.menu);
+  const title = pageTitle(views, sectionName(section, me.role));
 
   return (
     <div className={views ? "shell has-views" : "shell"}>
       <header className="topbar">
         <Mark />
         <Brand />
-        <span className="topbar-actions">
-          <button
-            className="icon-button plain"
-            type="button"
-            aria-label={t.profile.open}
-            title={t.profile.open}
-            onClick={() => setProfile(true)}
-          >
-            <UserRound aria-hidden="true" />
-          </button>
-          <button
-            className="icon-button plain"
-            type="button"
-            onClick={leave}
-            aria-label={t.logout}
-            title={t.logout}
-          >
-            <LogOut aria-hidden="true" />
-          </button>
-        </span>
+        <Account
+          me={me}
+          role={role}
+          className="topbar-actions"
+          onProfile={() => setProfile(true)}
+          onLeave={() => void leave()}
+        />
       </header>
       <aside className="rail">
         <span title={`${t.company} ${t.product}`}>
           <Mark />
         </span>
         <nav className="nav" aria-label={t.navLabel}>
-          {me.menu.map((code) => (
+          {groups.main.map((code) => (
             <SectionButton
               key={code}
               code={code}
@@ -405,27 +495,17 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               onPick={pick}
             />
           ))}
+          {groups.admin.length > 0 && (
+            <AdminGroup codes={groups.admin} role={me.role} section={section} onPick={pick} />
+          )}
         </nav>
-        <div className="who">
-          <button
-            className="avatar"
-            type="button"
-            aria-label={`${t.profile.open}: ${me.email}, ${role}`}
-            title={`${me.email}\n${role}`}
-            onClick={() => setProfile(true)}
-          >
-            {me.email.slice(0, 1).toUpperCase()}
-          </button>
-          <button
-            className="icon-button plain"
-            type="button"
-            onClick={leave}
-            aria-label={t.logout}
-            title={t.logout}
-          >
-            <LogOut aria-hidden="true" />
-          </button>
-        </div>
+        <Account
+          me={me}
+          role={role}
+          className="who"
+          onProfile={() => setProfile(true)}
+          onLeave={() => void leave()}
+        />
       </aside>
       {views && (
         <aside className="views" aria-label={t.shell.views}>
@@ -438,43 +518,45 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           <ViewList views={views} kind="chips" />
         </div>
       )}
-      <OpenDialog.Provider value={openDialog}>
-        <OpenSection.Provider value={pick}>
-          <ViewsSlot.Provider value={setViews}>
-            <main className="page surface" key={section}>
-              {error && (
-                <p className="error" role="alert">
-                  {error}
-                </p>
-              )}
-              {section === "clients" && <Clients me={me} startView={startView} />}
-              {section === "products" && <Products />}
-              {section === "access" && <Access />}
-              {section === "catalog_queue" && <CatalogQueue />}
-              {section === "my_day" && <MyDay me={me} />}
-              {section === "chat" && <Chat me={me} startWith={chatStart} />}
-              {section === "console" && <Console />}
-              {section === "agent" && <Agent me={me} />}
-              {section === "documents" && <Documents me={me} />}
-              {section === "prices" && <Prices me={me} />}
-              {section === "orders" && <Orders me={me} />}
-              {section === "audit" && <Audit />}
-              {section === "stock" && <Stock me={me} />}
-              {section === "reports" && <Reports />}
-              {section === "campaigns" && <Campaigns />}
-              {section === "samples" && <Samples me={me} />}
-              {section === "claims" && <Claims me={me} />}
-              {section && !BUILT.includes(section) && (
-                <>
-                  <h1>{sectionName(section, me.role)}</h1>
-                  <p>{t.sectionInWork}</p>
-                </>
-              )}
-              {!section && <p>{t.noSections}</p>}
-            </main>
-          </ViewsSlot.Provider>
-        </OpenSection.Provider>
-      </OpenDialog.Provider>
+      <PageHeading.Provider value={title}>
+        <OpenDialog.Provider value={openDialog}>
+          <OpenSection.Provider value={pick}>
+            <ViewsSlot.Provider value={setViews}>
+              <main className={pageClass(section)} key={section}>
+                {error && (
+                  <p className="error" role="alert">
+                    {error}
+                  </p>
+                )}
+                {section === "clients" && <Clients me={me} startView={startView} />}
+                {section === "products" && <Products />}
+                {section === "access" && <Access />}
+                {section === "catalog_queue" && <CatalogQueue />}
+                {section === "my_day" && <MyDay me={me} />}
+                {section === "chat" && <Chat me={me} startWith={chatStart} />}
+                {section === "console" && <Console />}
+                {section === "agent" && <Agent me={me} />}
+                {section === "documents" && <Documents me={me} />}
+                {section === "prices" && <Prices me={me} />}
+                {section === "orders" && <Orders me={me} />}
+                {section === "audit" && <Audit />}
+                {section === "stock" && <Stock me={me} />}
+                {section === "reports" && <Reports />}
+                {section === "campaigns" && <Campaigns />}
+                {section === "samples" && <Samples me={me} />}
+                {section === "claims" && <Claims me={me} />}
+                {section && !BUILT.includes(section) && (
+                  <>
+                    <PageTitle />
+                    <p>{t.sectionInWork}</p>
+                  </>
+                )}
+                {!section && <p>{t.noSections}</p>}
+              </main>
+            </ViewsSlot.Provider>
+          </OpenSection.Provider>
+        </OpenDialog.Provider>
+      </PageHeading.Provider>
       <nav className="tabbar glass" aria-label={t.navLabel}>
         {tabs.map((code) => (
           <SectionButton
@@ -510,23 +592,6 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               />
             ))}
           </nav>
-          <div className="more-who">
-            <button
-              className="who-button"
-              type="button"
-              onClick={() => {
-                setMore(false);
-                setProfile(true);
-              }}
-            >
-              <b>{me.email}</b>
-              <span>{role}</span>
-            </button>
-            <button className="ghost with-icon" type="button" onClick={leave}>
-              <LogOut aria-hidden="true" />
-              {t.logout}
-            </button>
-          </div>
         </Modal>
       )}
       {profile && (

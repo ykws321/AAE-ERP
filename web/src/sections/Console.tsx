@@ -14,8 +14,10 @@ import type {
   SecretRow,
   VoiceState,
 } from "../types";
-import { ErrorLine, Modal, PasswordField, TextField } from "../ui";
+import { ErrorLine, Modal, PageTitle, PasswordField, TextField } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
+import OnecPart from "./OnecPart";
+import { useViews } from "../nav";
 
 const API = "/api/v1/console/secrets";
 type Rows = { items: SecretRow[] };
@@ -525,7 +527,7 @@ function JobsBlock() {
                   {`${t.console.jobsQueued}: ${state.queued} · ${t.console.jobsRunning}: ${state.running} · ${t.console.jobsFailed}: ${state.failed_day}`}
                 </small>
               </div>
-              <span className={`badge ${state.worker_alive ? "state-working" : "state-failed"}`}>
+              <span className={`badge ${state.worker_alive ? "state-on" : "state-failed"}`}>
                 {state.worker_alive
                   ? t.console.workerOn
                   : t.console.workerOff(formatMoment(state.worker_seen_at))}
@@ -554,7 +556,16 @@ function JobsBlock() {
   );
 }
 
+// Порядок консоли (S62): разделы консоли — представления в колонке слева, как Setup в Salesforce.
+const VIEWS = ["health", "onec", "keys", "agent", "numbers", "summary"];
+
 export default function Console() {
+  const [view, setView] = useState("health");
+  useViews(
+    VIEWS.map((key) => ({ key, label: t.console.views[key] })),
+    view,
+    setView,
+  );
   const [rows, setRows] = useState<SecretRow[] | null>(null);
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -594,7 +605,7 @@ export default function Console() {
     if (!row.is_set) return <span className="badge">{t.console.notSet}</span>;
     if (!row.readable) return <span className="badge state-failed">{t.console.broken}</span>;
     return (
-      <span className="badge state-working num">
+      <span className="badge state-on num">
         {t.console.isSet(formatMoment(row.updated_at), row.updated_by)}
       </span>
     );
@@ -603,72 +614,93 @@ export default function Console() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.console}</h1>
+        <PageTitle />
       </div>
       {error && <ErrorLine text={error} />}
-      <section className="console-block">
-        <h2>{t.console.keys}</h2>
-        <p className="muted">{t.console.keysHint}</p>
-        {!rows && !error && <p className="muted">{t.loading}</p>}
-        <ul className="keys">
-          {(rows ?? []).map((row) => (
-            <li key={row.name}>
-              <div>
-                <b>{t.secretNames[row.name] ?? row.name}</b>
-                <small>{t.secretHints[row.name]}</small>
-              </div>
-              {state(row)}
-              <span className="actions">
-                <button
-                  className="ghost compact"
-                  type="button"
-                  onClick={() => setEditing(row.name)}
-                >
-                  {row.is_set ? t.console.replace : t.console.set}
-                </button>
-                {row.is_set && (
-                  <button
-                    className="ghost compact"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void clear(row.name)}
-                  >
-                    {t.console.clear}
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <AgentBlock turn={keysTurn} />
-      <VoiceBlock turn={keysTurn} />
-      <LoginsBlock />
-      <JobsBlock />
-      <BackupBlock />
-      <SummaryBlock turn={keysTurn} />
-      <section className="console-block">
-        <h2>{t.console.channels}</h2>
-        <p className="muted">{t.console.channelsHint}</p>
-        {channels && channels.items.length === 0 && <p className="muted">{t.console.noChannels}</p>}
-        <ul className="keys">
-          {(channels?.items ?? []).map((channel) => (
-            <li key={channel.id}>
-              <div>
-                <b>{channel.title}</b>
-                <small>
-                  {[t.chatKinds[channel.kind], t.chatModes[channel.mode]]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </small>
-              </div>
-              <span className={`badge state-${channel.state}`}>
-                {t.chatStates[channel.state] ?? channel.state}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {/* 1 блок в представлении: заголовок блока повторил бы заголовок страницы. */}
+      <div
+        className="console-view"
+        data-blocks={["keys", "numbers", "summary"].includes(view) ? 1 : 2}
+      >
+        {view === "health" && (
+          <>
+            <JobsBlock />
+            <BackupBlock />
+            <LoginsBlock />
+          </>
+        )}
+        {view === "onec" && <OnecPart />}
+        {view === "keys" && (
+          <section className="console-block">
+            <h2>{t.console.keys}</h2>
+            <p className="muted">{t.console.keysHint}</p>
+            {!rows && !error && <p className="muted">{t.loading}</p>}
+            <ul className="keys">
+              {(rows ?? []).map((row) => (
+                <li key={row.name}>
+                  <div>
+                    <b>{t.secretNames[row.name] ?? row.name}</b>
+                    <small>{t.secretHints[row.name]}</small>
+                  </div>
+                  {state(row)}
+                  <span className="actions">
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      onClick={() => setEditing(row.name)}
+                    >
+                      {row.is_set ? t.console.replace : t.console.set}
+                    </button>
+                    {row.is_set && (
+                      <button
+                        className="ghost compact"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void clear(row.name)}
+                      >
+                        {t.console.clear}
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {view === "agent" && (
+          <>
+            <AgentBlock turn={keysTurn} />
+            <VoiceBlock turn={keysTurn} />
+          </>
+        )}
+        {view === "summary" && <SummaryBlock turn={keysTurn} />}
+        {view === "numbers" && (
+          <section className="console-block">
+            <h2>{t.console.channels}</h2>
+            <p className="muted">{t.console.channelsHint}</p>
+            {channels && channels.items.length === 0 && (
+              <p className="muted">{t.console.noChannels}</p>
+            )}
+            <ul className="keys">
+              {(channels?.items ?? []).map((channel) => (
+                <li key={channel.id}>
+                  <div>
+                    <b>{channel.title}</b>
+                    <small>
+                      {[t.chatKinds[channel.kind], t.chatModes[channel.mode]]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </div>
+                  <span className={`badge state-${channel.state}`}>
+                    {t.chatStates[channel.state] ?? channel.state}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
       {editing !== null && (
         <KeyForm
           name={editing}

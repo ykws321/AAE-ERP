@@ -1,15 +1,21 @@
 """Маршруты коннектора 1С. Вход по ключу коннектора, а не по сессии человека."""
 
+from datetime import datetime
+from typing import Literal
+
 from ninja import Router, Schema
 from ninja.security import HttpBearer
 from pydantic import Field
 
+from apps.accounts.permissions import require_action, require_section
 from apps.catalog import service as catalog
 from apps.ledger import service as ledger
 
 from . import service
 
 router = Router(tags=["onec"])
+# Раздел «1С» консоли платформы (S63): вход по сессии владельца.
+console_router = Router(tags=["console"])
 
 
 class ConnectorAuth(HttpBearer):
@@ -28,11 +34,23 @@ class IngestIn(Schema):
     records: list[RecordIn]
 
 
+class ReadIn(Schema):
+    """Чтение 1С глазами коннектора (S63). Старый коннектор поле не шлёт."""
+
+    mode: Literal["full", "changes", "replay"]
+    requests: int = Field(ge=0, le=10_000_000)
+    seconds: float = Field(ge=0, le=10_000_000)
+    slowest: float = Field(ge=0, le=100_000)
+    limit: float = Field(ge=0, le=10_000)
+    records: int = Field(ge=0, le=1_000_000_000)
+
+
 class FinishIn(Schema):
     run: str = Field(min_length=8, max_length=40, pattern=r"^[\w-]+$")
     complete: list[str]
     # Сущность, прочитанная за окно, и первый день окна (S58).
     windows: dict[str, str] = {}
+    read: ReadIn | None = None
 
 
 @router.post("/ingest", auth=ConnectorAuth())
@@ -54,6 +72,7 @@ def finish(request, body: FinishIn):
         run=body.run,
         complete=body.complete,
         windows=body.windows,
+        read=body.read.dict() if body.read else None,
         apply=build,
         request=request,
     )
@@ -62,3 +81,81 @@ def finish(request, body: FinishIn):
 def build(payloads) -> dict:
     """Таблицы из сырого слоя: сначала каталог (товары нужны строкам), потом продажи 1С."""
     return {**catalog.rebuild(payloads), **ledger.rebuild(payloads)}
+
+
+class LoadOut(Schema):
+    runs: int
+    measured: int
+    requests: int
+    read_seconds: float
+    slowest: float | None
+
+
+class RunOut(Schema):
+    run: str
+    connector: str
+    started_at: datetime
+    finished_at: datetime | None
+    state: str
+    mode: str
+    requests: int | None
+    read_seconds: float | None
+    slowest: float | None
+    records: int | None
+    changes: int
+    gone: int
+    built: bool
+
+
+class TokenOut(Schema):
+    id: int
+    name: str
+    is_active: bool
+    created_at: datetime
+    last_seen_at: datetime | None
+
+
+class OverviewOut(Schema):
+    state: str
+    at: datetime | None
+    interval_minutes: int | None
+    slow_limit: float | None
+    day: LoadOut
+    week: LoadOut
+    runs: list[RunOut]
+    tokens: list[TokenOut]
+
+
+class TokenIn(Schema):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class IssuedOut(Schema):
+    name: str
+    key: str
+
+
+@console_router.get("/onec", response=OverviewOut)
+@require_section("console")
+def overview(request):
+    """Обмен с 1С для владельца: состояние, прогоны, нагрузка, ключи без их значений."""
+    return service.overview()
+
+
+@console_router.post("/onec/tokens", response=IssuedOut)
+@require_section("console")
+@require_action("console.onec")
+def issue(request, body: TokenIn):
+    """Новый ключ коннектора. Ответ несёт ключ 1 раз: база хранит только хеш."""
+    return {
+        "name": body.name.strip(),
+        "key": service.issue_for_console(name=body.name, request=request),
+    }
+
+
+@console_router.post("/onec/tokens/{token_id}/off")
+@require_section("console")
+@require_action("console.onec")
+def switch_off(request, token_id: int):
+    service.switch_off(token_id=token_id, request=request)
+    return service.overview()

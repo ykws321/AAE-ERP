@@ -150,6 +150,12 @@ def test_every_route_names_its_section():
                     if "POST" in operation.methods:
                         action = getattr(operation.view_func, "action", None)
                         assert action == "console.voice", f"{full} has no action"
+                # Раздел «1С» консоли (S63): смотрит консоль, ключ выдаёт и отключает владелец.
+                if full.startswith("/console/onec"):
+                    assert operation.view_func.section == "console", f"{full} is not in console"
+                    action = getattr(operation.view_func, "action", None)
+                    wanted = "console.onec" if "POST" in operation.methods else None
+                    assert action == wanted, f"{full} must require {wanted}"
                 # Очередь фоновых заданий видит только раздел «Консоль платформы».
                 if full == "/console/jobs":
                     assert operation.view_func.section == "console", f"{full} is not in console"

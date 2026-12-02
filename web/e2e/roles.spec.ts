@@ -3,6 +3,7 @@
 // сервера 403 и 5xx в разрешённом разделе — провал. Пользователей создаёт ops/e2e_users.py.
 import { expect, test } from "@playwright/test";
 import type { Page, Request } from "@playwright/test";
+import { railGroups } from "../src/shell";
 import { sectionName, t } from "../src/strings";
 import { freshCode, knownSecret, remember, stepNow, codeAt } from "./totp";
 
@@ -97,7 +98,19 @@ async function login(page: Page, role: string) {
 async function menuTitles(page: Page): Promise<string[]> {
   const titles = (selector: string) =>
     page.locator(selector).evaluateAll((items) => items.map((item) => item.getAttribute("title")));
-  if (!phone(page)) return (await titles(".rail .nav button[title]")) as string[];
+  if (!phone(page)) {
+    // Колонка разделов: основные разделы, затем меню «Управление» с полными именами.
+    const main = ((await titles(".rail .nav button[title]")) as string[]).filter(
+      (title) => title !== t.shell.admin,
+    );
+    const admin = page.locator(`.rail .nav button[title="${t.shell.admin}"]`);
+    if (!(await admin.count())) return main;
+    await admin.click();
+    const rest = await page.locator(".flyout button").allInnerTexts();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".flyout")).toHaveCount(0);
+    return [...main, ...rest.map((text) => text.trim())];
+  }
   const tabs = (await titles(".tabbar button[title]")) as string[];
   const more = page.locator(".tabbar button[aria-haspopup]");
   if (!(await more.count())) return tabs;
@@ -110,7 +123,13 @@ async function menuTitles(page: Page): Promise<string[]> {
 
 async function openSection(page: Page, label: string) {
   if (!phone(page)) {
-    await page.locator(`.rail .nav button[title="${label}"]`).click();
+    const button = page.locator(`.rail .nav button[title="${label}"]`);
+    if (await button.count()) {
+      await button.click();
+    } else {
+      await page.locator(`.rail .nav button[title="${t.shell.admin}"]`).click();
+      await page.locator(".flyout button", { hasText: label }).click();
+    }
   } else {
     const tab = page.locator(`.tabbar button[title="${label}"]`);
     if (await tab.count()) {
@@ -120,8 +139,20 @@ async function openSection(page: Page, label: string) {
       await page.locator(`.more-grid button[title="${label}"]`).click();
     }
   }
-  // Раздел открыт, когда заголовок экрана — его имя. Потом проба ждёт ответы API раздела.
-  await expect(page.locator("main.page h1").first()).toHaveText(label);
+  // Раздел открыт, когда страница стоит 1 раз и у неё 1 заголовок:
+  // имя раздела или имя выбранного вида (S62). Потом проба ждёт ответы API раздела.
+  await expect(page.locator("main.page")).toHaveCount(1);
+  await expect(page.locator("main.page h1")).toHaveCount(1);
+  await expect(page.locator("main.page h1")).not.toHaveText("");
+  // Имя раздела стоит над видами раздела, а у раздела без видов — в заголовке.
+  // Виды приходят после первого кадра: проба ждёт, пока одно из 2 мест назовёт раздел.
+  await expect
+    .poll(async () => {
+      const over = await page.locator(".views-title").allTextContents();
+      const heading = await page.locator("main.page h1").allTextContents();
+      return over.includes(label) || heading.includes(label);
+    })
+    .toBe(true);
   await settle(page);
   // Каждый раздел меню — готовый экран, а не заглушка «Раздел в разработке».
   await expect(page.getByText(t.sectionInWork)).toHaveCount(0);
@@ -139,11 +170,10 @@ async function openViews(page: Page) {
 }
 
 async function logout(page: Page) {
-  if (phone(page)) {
-    await page.locator(`.topbar button[title="${t.logout}"]`).click();
-  } else {
-    await page.locator(`.rail button[title="${t.logout}"]`).click();
-  }
+  // Выход — в меню профиля: знак в верхней строке телефона или внизу колонки разделов.
+  const avatar = page.locator(phone(page) ? ".topbar .avatar" : ".rail .avatar");
+  await avatar.click();
+  await page.locator(".flyout button", { hasText: t.logout }).click();
   await expect(page.locator("input[type=email]")).toBeVisible();
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
 }
@@ -155,7 +185,8 @@ for (const role of ROLES) {
     const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
     expect(me.second_factor_setup).toBe(false);
     expect(me.menu.length).toBeGreaterThan(0);
-    const labels = me.menu.map((code) => sectionName(code, me.role));
+    const order = phone(page) ? me.menu : Object.values(railGroups(me.menu)).flat();
+    const labels = order.map((code) => sectionName(code, me.role));
     expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
     expect(await menuTitles(page)).toEqual(labels);
     for (const label of labels) {

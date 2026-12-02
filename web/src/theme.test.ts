@@ -1,0 +1,106 @@
+// Карта «Графит» (D-110): контраст пар цвета в светлой и тёмной теме.
+// Пара ниже порога — текст или метка плохо видны. Тест читает сам файл токенов.
+import { describe, expect, test } from "vitest";
+import css from "./theme.css?raw";
+
+function block(start: number): string {
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  for (let index = open; index < css.length; index += 1) {
+    if (css[index] === "{") depth += 1;
+    if (css[index] === "}") depth -= 1;
+    if (depth === 0) return css.slice(open + 1, index);
+  }
+  throw new Error("theme.css: блок без конца");
+}
+
+function tokens(text: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const match of text.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)) {
+    found[match[1]] = match[2].toLowerCase();
+  }
+  return found;
+}
+
+const light = tokens(block(css.indexOf(":root")));
+const dark = { ...light, ...tokens(block(css.indexOf("@media (prefers-color-scheme: dark)"))) };
+
+function luminance(hex: string): number {
+  const channel = (start: number) => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+export function contrast(first: string, second: string): number {
+  const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (high + 0.05) / (low + 0.05);
+}
+
+// Текст — 4,5:1, основной текст — 7:1, метка и полоса — 3:1 (WCAG 2.2 AA).
+const PAIRS: [string, string, number][] = [
+  ["ink", "surface", 7],
+  ["ink", "bg", 7],
+  ["ink-2", "surface", 4.5],
+  ["ink-2", "surface-2", 4.5],
+  ["accent", "surface", 4.5],
+  ["accent", "accent-soft", 4.5],
+  ["accent-ink", "accent", 4.5],
+  ["action-ink", "action", 4.5],
+  ["danger", "danger-soft", 4.5],
+  ["ok", "ok-soft", 4.5],
+  ["warn", "warn-soft", 4.5],
+  ["rail-ink", "rail", 4.5],
+  ["rail-mark", "rail", 3],
+  ["brand-ink", "brand", 4.5],
+  ["cat-1", "surface", 3],
+  ["cat-2", "surface", 3],
+  ["cat-3", "surface", 3],
+  ["cat-4", "surface", 3],
+];
+
+describe.each([
+  ["светлая", light],
+  ["тёмная", dark],
+])("тема %s", (_name, theme) => {
+  test.each(PAIRS)("%s на %s: не меньше %s:1", (front, back, need) => {
+    expect(theme[front], `токен --${front}`).toBeTruthy();
+    expect(theme[back], `токен --${back}`).toBeTruthy();
+    expect(contrast(theme[front], theme[back])).toBeGreaterThanOrEqual(need);
+  });
+});
+
+test("контраст считается верно: чёрный на белом 21:1, цвет сам с собой 1:1", () => {
+  expect(contrast("#000000", "#ffffff")).toBeCloseTo(21, 5);
+  expect(contrast("#6941c6", "#6941c6")).toBe(1);
+});
+
+// Тон цвета по кругу HSL, в градусах.
+function hue(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255);
+  const high = Math.max(r, g, b);
+  const span = high - Math.min(r, g, b);
+  if (span === 0) return 0;
+  if (high === r) return (60 * ((g - b) / span) + 360) % 360;
+  if (high === g) return 60 * ((b - r) / span) + 120;
+  return 60 * ((r - g) / span) + 240;
+}
+
+test("тон считается верно: синий 240°, голубой 195°, аметист вне синего", () => {
+  expect(hue("#0000ff")).toBe(240);
+  expect(Math.round(hue("#38bdf8"))).toBe(198);
+  expect(hue("#6941c6")).toBeGreaterThan(250);
+});
+
+test("акцент и метки без синего, голубого и мятного тона (владелец, 2 декабря 2026)", () => {
+  for (const theme of [light, dark]) {
+    for (const name of ["accent", "rail-mark", "cat-1", "cat-2", "cat-3", "cat-4"]) {
+      const tone = hue(theme[name]);
+      // Мятный 140–180°, голубой и синий 180–250°.
+      expect(tone >= 140 && tone <= 250, `--${name} ${theme[name]} ${tone.toFixed(0)}°`).toBe(
+        false,
+      );
+    }
+  }
+});

@@ -88,3 +88,20 @@ export function monthName(month: string): string {
     year: "numeric",
   });
 }
+
+// Дробное число по-русски: 2.456 и 1 знак → «2,5», 12 → «12». Нет числа — «—».
+export function formatDecimal(value: number | null | undefined, digits = 1): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const fixed = Math.abs(value).toFixed(digits);
+  const [whole, part = ""] = (digits > 0 ? fixed.replace(/\.?0+$/, "") : fixed).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  const sign = value < 0 && Number(fixed) !== 0 ? "-" : "";
+  return `${sign}${grouped}${part ? `,${part}` : ""}`;
+}
+
+// Секунды между 2 моментами ISO. Нет конца — null.
+export function secondsBetween(start: string, end: string | null): number | null {
+  if (!end) return null;
+  const span = (new Date(end).getTime() - new Date(start).getTime()) / 1000;
+  return Number.isNaN(span) ? null : Math.max(0, span);
+}

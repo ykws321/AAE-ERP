@@ -4,7 +4,7 @@ import { problemText, useList } from "../hooks";
 import { useViews } from "../nav";
 import { t } from "../strings";
 import type { Group, GroupPage } from "../types";
-import { Empty, ErrorLine } from "../ui";
+import { Empty, ErrorLine, PageTitle } from "../ui";
 import PriceCheck from "./PriceCheck";
 
 const GROUPS = "/api/v1/products/groups";
@@ -20,7 +20,7 @@ export default function CatalogQueue() {
   return (
     <>
       <div className="section-head">
-        <h1>{t.menu.catalog_queue}</h1>
+        <PageTitle />
       </div>
       {view === "codes" ? <Codes /> : <PriceCheck />}
     </>
