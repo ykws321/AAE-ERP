@@ -76,7 +76,8 @@ class ChannelOut(Schema):
     smtp_port: int
     mail_login: str
     mail_password_set: bool
-    mail_error: str
+    link_error: str
+    ig_username: str
 
 
 class AlertOut(Schema):
@@ -352,7 +353,8 @@ def _channel(channel: Channel) -> dict:
         "smtp_port": channel.smtp_port,
         "mail_login": channel.mail_login,
         "mail_password_set": bool(channel.mail_secret),
-        "mail_error": channel.mail_error,
+        "link_error": channel.link_error,
+        "ig_username": channel.ig_username,
     }
 
 

@@ -185,7 +185,7 @@ def test_connect_reads_new_letters_only_and_makes_a_lead(client, staff, box):
     box.inbox.append((40, letter(message_id="<old@cafe.kz>", text="Старое письмо")))
     channel_id = new_box(client, staff).json()["id"]
     connected = post_json(client, f"{CHAT}/channels/{channel_id}/connect").json()
-    assert (connected["state"], connected["mail_error"]) == ("working", "")
+    assert (connected["state"], connected["link_error"]) == ("working", "")
     # Письмо до подключения система не читает.
     box.inbox.append((41, letter(files=[("фото.png", "image/png", b"\x89PNG-probe")])))
     box.inbox.append((42, letter(sender="Рассылка <news@shop.kz>", message_id="<n@shop.kz>",
@@ -237,7 +237,7 @@ def test_wrong_password_stops_reading_and_says_why(client, staff, box):
     channel_id = new_box(client, staff).json()["id"]
     box.error = mail.MailError("mail_login")
     failed = post_json(client, f"{CHAT}/channels/{channel_id}/connect").json()
-    assert (failed["state"], failed["mail_error"]) == ("failed", "mail_login")
+    assert (failed["state"], failed["link_error"]) == ("failed", "mail_login")
     box.error = None
     post_json(client, f"{CHAT}/channels/{channel_id}/connect")
     # Пароль сменили на сервере: проход останавливает чтение, ошибку видит консоль.
@@ -245,7 +245,7 @@ def test_wrong_password_stops_reading_and_says_why(client, staff, box):
     with pytest.raises(jobs.Failed):
         service._mail_job({})
     channel = Channel.objects.get()
-    assert (channel.state, channel.mail_error) == ("failed", "mail_login")
+    assert (channel.state, channel.link_error) == ("failed", "mail_login")
     # Сервер не ответил: чтение остаётся, следующий проход попробует снова.
     Channel.objects.update(state="working")
     box.error = mail.MailError("mail_unreachable", retry=True)

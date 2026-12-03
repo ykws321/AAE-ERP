@@ -400,7 +400,7 @@ function Bubble(props: {
           message={message}
           canSend={props.canSend}
           canNote={props.canNote}
-          mail={props.dialog?.channel_kind === "email"}
+          messenger={props.dialog?.channel_kind === "whatsapp"}
           up={props.menu.up}
           onReact={(emoji) => props.onReact(message, emoji)}
           onAction={(action) => props.onAction(message, action)}
@@ -949,6 +949,7 @@ function Feed(props: {
             canPrice={props.canPrice}
             canPriceList={props.canPriceList}
             mail={dialog?.channel_kind === "email"}
+            textOnly={dialog?.channel_kind === "instagram"}
           />
         )}
         {feed && dialog && !feed.can_send && <p className="chat-closed">{props.reason(dialog)}</p>}

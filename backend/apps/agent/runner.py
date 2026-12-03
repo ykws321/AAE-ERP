@@ -143,7 +143,9 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
         prices = policy.prices_on and skill == "price"
         found = products.match_products(said, prices=prices)
         allowed = tuple(value for card in found for value in card.get("цены", {}).values())
-    offered = offer_files(said)
+    rules = channels.reply_rules(dialog)
+    # Канал не примет файл (Instagram, D-123): агенту файлы не предлагаются.
+    offered = offer_files(said) if rules["files"] else []
     answer = llm.complete(
         prompt.system(
             intro,
@@ -152,6 +154,7 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             prices=bool(allowed),
             lessons=learning.lessons_for(skill),
             files=bool(offered),
+            max_text=rules["max_text"],
         ),
         prompt.user(
             dialog=dialog,
