@@ -1000,6 +1000,22 @@ MUTATIONS = [
         'row.owner_id != user.pk and not has_action(user, "orders.all")',
         "False",
     ),
+    # Закуп по отметке склада (S65, D-142): новая отметка — новая задача, закрытие 1 раз.
+    (
+        "apps/orders/service.py",
+        'line.purchase_done_at, line.purchase_done_by, line.purchase_note = None, None, ""',
+        'line.purchase_note = ""',
+    ),
+    (
+        "apps/orders/service.py",
+        "filter(missing=True, purchase_done_at=None)",
+        "filter(missing=True)",
+    ),
+    (
+        "apps/orders/service.py",
+        "filter(pk=line_id, missing=True).first()",
+        "filter(pk=line_id).first()",
+    ),
 ]
 
 

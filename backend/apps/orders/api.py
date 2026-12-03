@@ -163,6 +163,10 @@ class LineOut(Schema):
     missing: bool
     missing_note: str
     missing_at: datetime | None
+    # Задача бухгалтерии на закуп по отметке склада (S65).
+    purchase_done_at: datetime | None = None
+    purchase_done_by: str = ""
+    purchase_note: str = ""
     # Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
     stock: Decimal | None = None
     free: Decimal | None = None
@@ -272,6 +276,26 @@ class MissingIn(Schema):
     note: str = ""
 
 
+class PurchaseIn(Schema):
+    line_id: int
+    note: str = ""
+
+
+class PurchaseOut(Schema):
+    order_id: int
+    line_id: int
+    client: str
+    docs: str
+    product_id: int
+    product: str
+    code: str
+    unit: str
+    quantity: Decimal
+    missing_at: datetime | None
+    missing_by: str
+    missing_note: str
+
+
 class ProductOut(Schema):
     id: int
     code: str
@@ -322,6 +346,14 @@ def list_orders(request, filters: Query[ListFilter]):
 @require_section("orders")
 def attention(request):
     return service.attention(request.user)
+
+
+@router.get("/purchases", response=list[PurchaseOut])
+@require_section("orders")
+@require_action("orders.documents")
+def purchases(request):
+    """Задачи бухгалтерии на закуп (S65): строки «товара нет», закуп не сделан."""
+    return service.purchase_tasks(request.user)
 
 
 @router.get("/counts", response=CountsOut)
@@ -488,6 +520,16 @@ def packed(request, order_id: int, body: PackIn):
 def missing(request, order_id: int, body: MissingIn):
     order = service.mark_missing(request.user, order_id, body.line_id, missing=body.missing,
                                  note=body.note, request=request)  # fmt: skip
+    return _out(request, order)
+
+
+@router.post("/{order_id}/purchased", response=OrderOut)
+@require_section("orders")
+@require_action("orders.documents")
+def purchased(request, order_id: int, body: PurchaseIn):
+    """Бухгалтерия: закуп по строке «товара нет» сделан."""
+    order = service.purchase_done(request.user, order_id, body.line_id, note=body.note,
+                                  request=request)  # fmt: skip
     return _out(request, order)
 
 

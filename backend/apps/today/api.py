@@ -87,6 +87,8 @@ class DayOut(Schema):
     drafts: int | None = None
     # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
     arrived: int | None = None
+    # Задачи бухгалтерии на закуп (S65).
+    purchases: int | None = None
     load: list[LoadRow] | None = None
     approvals: Approvals | None = None
     agent: AgentDay | None = None

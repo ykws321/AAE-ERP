@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { PackageCheck, Plus, Search, X } from "lucide-react";
+import { PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
@@ -12,6 +12,7 @@ import type {
   Product,
   ProductPage,
   ProductRef,
+  PurchaseTask,
   WaitingItem,
 } from "../types";
 import { ErrorLine, Modal } from "../ui";
@@ -341,6 +342,125 @@ export function SubstitutesWindow(props: {
           </button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+// Экран бухгалтера (S65): отметка склада «Товара нет» — задача на закуп.
+// «Закуп сделан» закрывает задачу; менеджер видит отметку в строке заказа.
+export function PurchaseBlock(props: {
+  turn: number;
+  onChanged: () => void;
+  onOpen: (orderId: number) => void;
+}) {
+  const [rows, setRows] = useState<PurchaseTask[]>([]);
+  const [error, setError] = useState("");
+  const [closing, setClosing] = useState<PurchaseTask | null>(null);
+  const { turn } = props;
+
+  useEffect(() => {
+    let active = true;
+    getJson<PurchaseTask[]>("/api/v1/orders/purchases")
+      .then((items) => active && setRows(items))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  if (rows.length === 0 && !error) return null;
+  return (
+    <section className="day-block">
+      <h2>
+        {d.purchases}
+        <span className="num">{rows.length}</span>
+      </h2>
+      {error && <ErrorLine text={error} />}
+      {rows.map((row) => (
+        <article key={row.line_id} className="arrived-card">
+          <PackageX aria-hidden="true" />
+          <div className="arrived-text">
+            <b className="num">
+              {d.purchaseLine(row.product, plainNumber(row.quantity), row.unit)}
+            </b>
+            <span>{d.purchaseFrom(row.order_id, row.client)}</span>
+            <small className="num">
+              {d.purchaseMark(
+                row.missing_at ? formatMoment(row.missing_at) : "",
+                row.missing_by,
+                row.missing_note,
+              )}
+            </small>
+          </div>
+          <span className="arrived-actions">
+            <button className="primary compact" type="button" onClick={() => setClosing(row)}>
+              {d.purchaseDone}
+            </button>
+            <button
+              className="ghost compact"
+              type="button"
+              onClick={() => props.onOpen(row.order_id)}
+            >
+              {d.openOrder}
+            </button>
+          </span>
+        </article>
+      ))}
+      {closing && (
+        <PurchaseWindow
+          row={closing}
+          onClose={() => setClosing(null)}
+          onDone={() => {
+            setClosing(null);
+            props.onChanged();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(`/api/v1/orders/${props.row.order_id}/purchased`, {
+        line_id: props.row.line_id,
+        note,
+      });
+      props.onDone();
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={d.purchaseTitle(props.row.product)} onClose={props.onClose}>
+      <form className="form card-form" onSubmit={(event) => void submit(event)}>
+        <p className="form-hint">{d.purchaseHint}</p>
+        <label className="field">
+          <span>{d.purchaseNote}</span>
+          <textarea
+            rows={2}
+            maxLength={200}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {d.purchaseDone}
+          </button>
+        </div>
+      </form>
     </Modal>
   );
 }

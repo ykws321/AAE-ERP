@@ -158,6 +158,12 @@ class Line(models.Model):
     missing_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
+    # Задача бухгалтерии на закуп (S65, D-142): открыта, пока строка «товара нет» и закуп не сделан.
+    purchase_done_at = models.DateTimeField(null=True, blank=True)
+    purchase_done_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    purchase_note = models.CharField(max_length=200, blank=True)
 
     class Meta:
         ordering = ["position", "id"]

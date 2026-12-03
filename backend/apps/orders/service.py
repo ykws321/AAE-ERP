@@ -884,12 +884,73 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
         line.missing_note = note if missing else ""
         line.missing_at = timezone.now() if missing else None
         line.missing_by = user if missing else None
-        line.save(update_fields=["missing", "missing_note", "missing_at", "missing_by"])
+        # Новая отметка «товара нет» — новая задача бухгалтерии на закуп (S65, D-142).
+        line.purchase_done_at, line.purchase_done_by, line.purchase_note = None, None, ""
+        line.save(
+            update_fields=["missing", "missing_note", "missing_at", "missing_by",
+                           "purchase_done_at", "purchase_done_by", "purchase_note"]
+        )  # fmt: skip
         if missing and order.packed_at:
             order.packed_at, order.packed_by = None, None
             order.save(update_fields=["packed_at", "packed_by"])
     record("orders.line_missing" if missing else "orders.line_found", actor=user, request=request,
            obj=order, data={"line": line.position, "code": line.code})  # fmt: skip
+    return order
+
+
+# ---------- Закуп по отметке склада (S65, D-142) ----------
+
+
+def _open_purchases():
+    """Задачи бухгалтерии на закуп: строки «товара нет», закуп по которым не сделан."""
+    return Line.objects.filter(missing=True, purchase_done_at=None)
+
+
+def purchase_task_count() -> int:
+    return _open_purchases().count()
+
+
+def purchase_tasks(user) -> list[dict]:
+    """Список бухгалтерии: товар, количество, заказ, клиент, отметка склада. Старые — выше."""
+    if not has_action(user, "orders.documents"):
+        raise ApiProblem(403, "forbidden")
+    rows = _open_purchases().select_related("order", "order__client", "missing_by")
+    return [
+        {
+            "order_id": line.order_id,
+            "line_id": line.pk,
+            "client": line.order.client.name,
+            "docs": line.order.docs,
+            "product_id": line.product_id,
+            "product": line.name,
+            "code": line.code,
+            "unit": line.unit,
+            "quantity": line.quantity,
+            "missing_at": line.missing_at,
+            "missing_by": person(line.missing_by),
+            "missing_note": line.missing_note,
+        }
+        for line in rows.order_by("missing_at", "id")
+    ]
+
+
+def purchase_done(user, order_id: int, line_id: int, *, note: str = "", request=None) -> Order:
+    """Бухгалтерия закрыла задачу на закуп. Менеджер видит это в строке заказа."""
+    if not has_action(user, "orders.documents"):
+        raise ApiProblem(403, "forbidden")
+    note = _text(note, MAX_MISSING_NOTE)
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        line = order.lines.filter(pk=line_id, missing=True).first()
+        if line is None:
+            raise ApiProblem(404, "not_found")
+        if line.purchase_done_at is not None:
+            raise ApiProblem(409, "purchase_closed")
+        line.purchase_done_at, line.purchase_done_by = timezone.now(), user
+        line.purchase_note = note
+        line.save(update_fields=["purchase_done_at", "purchase_done_by", "purchase_note"])
+    record("orders.purchase_done", actor=user, request=request, obj=order,
+           data={"line": line.position, "code": line.code})  # fmt: skip
     return order
 
 
@@ -1309,6 +1370,10 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None) -> dic
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
+        # Задача бухгалтерии на закуп (S65): пока строка «товара нет».
+        "purchase_done_at": line.purchase_done_at,
+        "purchase_done_by": person(line.purchase_done_by),
+        "purchase_note": line.purchase_note,
         # Остаток 1С и свободный остаток (S35). Среза остатков нет — None.
         "stock": held[0] if held else None,
         "free": held[1] if held else None,
@@ -1322,7 +1387,7 @@ def view(user, order: Order) -> dict:
     states = channels.message_states([item.message_id for item in files])
     found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
     prices = sees_prices(user)
-    lines = list(order.lines.all())
+    lines = list(order.lines.select_related("purchase_done_by"))
     stock = (
         stock_view(lines, order.docs, exclude=order.pk) if lines and not order.shipped_at else {}
     )

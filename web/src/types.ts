@@ -237,6 +237,8 @@ export type RoleDay = {
   drafts: number | null;
   // Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
   arrived?: number | null;
+  // Задачи бухгалтерии на закуп (S65).
+  purchases?: number | null;
   load:
     | {
         user_id: number;
@@ -1035,6 +1037,26 @@ export interface OrderLine {
   free: string | null;
   // Замены со свободным остатком, когда товара не хватает (S35).
   substitutes: OrderSubstitute[];
+  // Задача бухгалтерии на закуп по отметке склада (S65).
+  purchase_done_at: string | null;
+  purchase_done_by: string;
+  purchase_note: string;
+}
+
+// Задача бухгалтерии на закуп: строка «товара нет», закуп не сделан (S65).
+export interface PurchaseTask {
+  order_id: number;
+  line_id: number;
+  client: string;
+  docs: string;
+  product_id: number;
+  product: string;
+  code: string;
+  unit: string;
+  quantity: string;
+  missing_at: string | null;
+  missing_by: string;
+  missing_note: string;
 }
 
 export interface OrderSubstitute {

@@ -88,3 +88,53 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     assert [row["id"] for row in done["items"]] == [number]
     for text in ("²", "9" * 20):
         assert client.get(f"{STOCK}/orders", {"view": "done", "q": text}).status_code == 200
+
+
+def test_missing_mark_gives_accounting_a_purchase_task(client, people, kinds, shop, cafe):  # noqa: F811
+    from apps.today import service as today
+
+    order = confirmed(client, people, kinds, shop, cafe)
+    number = order["id"]
+    line = order["lines_items"][0]["id"]
+    accountant = people["accountant"]
+    assert client.get(f"{API}/purchases").status_code == 403  # менеджер закуп не ведёт
+    chat.login(client, people["storekeeper"])
+    post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": True, "note": "Нет"})
+    assert post_json(client, f"{API}/{number}/purchased", {"line_id": line}).status_code == 403
+
+    # Отметка склада — задача бухгалтерии: товар, количество, заказ, клиент.
+    chat.login(client, accountant)
+    tasks = client.get(f"{API}/purchases").json()
+    assert [(row["order_id"], row["line_id"], row["missing_note"]) for row in tasks] == [
+        (number, line, "Нет")
+    ]
+    assert (tasks[0]["client"], tasks[0]["quantity"]) == (
+        cafe.name,
+        order["lines_items"][0]["quantity"],
+    )
+    assert today.day(accountant)["purchases"] == 1
+    body = {"line_id": line, "note": "  Заказали  у поставщика "}
+    done = post_json(client, f"{API}/{number}/purchased", body).json()["lines_items"][0]
+    assert done["purchase_done_at"] and done["purchase_note"] == "Заказали у поставщика"
+    assert post_json(client, f"{API}/{number}/purchased", body).json() == {
+        "error": "purchase_closed"
+    }
+    assert client.get(f"{API}/purchases").json() == []
+    assert today.day(accountant)["purchases"] == 0
+    assert AuditLog.objects.filter(action="orders.purchase_done").count() == 1
+
+    # Менеджер видит закрытие задачи в строке заказа.
+    chat.login(client, people["manager"])
+    seen = client.get(f"{API}/{number}").json()["lines_items"][0]
+    assert seen["purchase_done_by"] and seen["purchase_note"] == "Заказали у поставщика"
+
+    # Товар нашёлся: задачи нет. Новая отметка — новая задача.
+    chat.login(client, people["storekeeper"])
+    post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False})
+    chat.login(client, accountant)
+    assert post_json(client, f"{API}/{number}/purchased", body).json() == {"error": "not_found"}
+    chat.login(client, people["storekeeper"])
+    again = post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": True}).json()
+    assert again["lines_items"][0]["purchase_done_at"] is None
+    chat.login(client, accountant)
+    assert [row["line_id"] for row in client.get(f"{API}/purchases").json()] == [line]
