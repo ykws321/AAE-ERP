@@ -119,6 +119,9 @@ ORDER_ACTIONS = {
     ("/orders/{order_id}/shipped", "POST"): "orders.ship",
     ("/orders/{order_id}/packed", "POST"): "orders.ship",
     ("/orders/{order_id}/missing", "POST"): "orders.ship",
+    # Закуп по отметке склада (S65): список и «Закуп сделан» — бухгалтерия.
+    ("/orders/purchases", "GET"): "orders.documents",
+    ("/orders/{order_id}/purchased", "POST"): "orders.documents",
 }
 
 
@@ -181,6 +184,17 @@ def test_every_route_names_its_section():
                         # Техкарты (S61) смотрит весь раздел, ведут те, кто знает товар.
                         wanted = "prices.edit"
                     assert action == wanted, f"{full} must require {wanted}"
+                # Лист ожидания и отказы (S35): раздел «Заказы», отдел продаж.
+                if full.startswith("/demand"):
+                    assert operation.view_func.section == "orders", f"{full} is not in orders"
+                    action = getattr(operation.view_func, "action", None)
+                    assert action == "orders.work", f"{full} must require orders.work"
+                # Замены товара задаёт закуп (S35).
+                if full == "/products/{product_id}/substitutes":
+                    action = getattr(operation.view_func, "action", None)
+                    assert action == "catalog.substitutes", (
+                        f"{full} must require catalog.substitutes"
+                    )
                 # Раздел «Заказы» (S09): каждое изменение называет действие роли.
                 if full.startswith("/orders"):
                     action = getattr(operation.view_func, "action", None)

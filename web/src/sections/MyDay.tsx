@@ -10,7 +10,7 @@ import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
 import { ErrorLine, PageTitle } from "../ui";
 import DealWindow from "./DealWindow";
-import { ArrivedBlock } from "./Demand";
+import { ArrivedBlock, PurchaseBlock } from "./Demand";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
 import { OrderCard } from "./Orders";
@@ -222,6 +222,9 @@ export default function MyDay({ me }: { me: Me }) {
       <div className="day-grid">
         {role && <DayBlocks day={role} onChanged={reload} />}
         {sales && (role?.arrived ?? 0) > 0 && <ArrivedBlock turn={turn} onChanged={reload} />}
+        {(role?.purchases ?? 0) > 0 && (
+          <PurchaseBlock turn={turn} onChanged={reload} onOpen={setOrder} />
+        )}
         {seesOrders && orders.length > 0 && (
           <section className="day-block">
             <h2>

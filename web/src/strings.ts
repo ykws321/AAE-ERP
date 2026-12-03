@@ -104,6 +104,7 @@ export const t = {
     bad_substitute: "Замена — другой активный товар из каталога, не копия кода 1С.",
     waiting_closed: "Запись листа ожидания уже закрыта. Обновите экран.",
     lost_name_required: "Введите название товара, как его назвал клиент.",
+    purchase_closed: "Закуп по этой строке уже отмечен. Обновите экран.",
     connector_name_taken: "Ключ с таким именем уже есть. Назовите коннектор по-другому.",
     connector_name_required: "Назовите коннектор, например office-pc.",
     // Второй фактор (T12).
@@ -1854,6 +1855,10 @@ export const t = {
     manual: "вне прайса",
     // Склад (S38): строка без товара, сборка.
     missingMark: "нет на складе",
+    // Задача бухгалтерии на закуп по отметке склада (S65).
+    purchaseWaiting: "Закуп: ждёт бухгалтерию",
+    purchaseDone: (moment: string, who: string, note: string) =>
+      [`Закуп сделан ${moment}`, who, note].filter(Boolean).join(" · "),
     missingCount: (count: number) => `Товара нет: ${count}`,
     packedMark: "Собран",
     packedBy: (who: string, when: string) => (who ? `Собрал ${who}, ${when}` : `Собран ${when}`),
@@ -3058,6 +3063,7 @@ export const t = {
     "orders.unpacked": "Заказ возвращён в сборку",
     "orders.line_missing": "Склад: товара нет",
     "orders.line_found": "Склад: товар есть",
+    "orders.purchase_done": "Бухгалтерия: закуп сделан",
     "prices.downloaded": "Прайс скачан",
     "reports.exported": "Отчёт выгружен в Excel",
     "reports.analysis": "Разбор ИИ по прогнозу компании",
@@ -3114,6 +3120,7 @@ export const t = {
     "orders.unpacked": "Возвращён в сборку",
     "orders.line_missing": "Склад: товара нет",
     "orders.line_found": "Склад: товар есть",
+    "orders.purchase_done": "Бухгалтерия: закуп сделан",
   } as Record<string, string>,
   // Раздел «Прайс» (S34, D-069): сборка прайса под индустрию и отправка клиенту.
   prices: {
@@ -3859,6 +3866,18 @@ export const t = {
     searchHint: "Найти товар для замены",
     add: (name: string) => `Добавить «${name}»`,
     saveList: "Сохранить замены",
+    // Экран бухгалтера: закуп по отметкам склада «Товара нет» (S65).
+    purchases: "Закуп: товара нет",
+    purchaseLine: (product: string, quantity: string, unit: string) =>
+      `${product}: ${quantity} ${unit}`.trim(),
+    purchaseFrom: (order: number, client: string) => `Заказ № ${order} · ${client}`,
+    purchaseMark: (moment: string, who: string, note: string) =>
+      [`склад ${moment}`, who, note].filter(Boolean).join(" · "),
+    purchaseDone: "Закуп сделан",
+    purchaseTitle: (product: string) => `Закуп сделан: ${product}`,
+    purchaseNote: "Заметка для менеджера",
+    purchaseHint: "Менеджер увидит отметку в строке заказа.",
+    openOrder: "Открыть заказ",
   },
 };
 

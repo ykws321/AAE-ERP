@@ -639,6 +639,15 @@ function Lines(props: {
                 <span className="order-line-missing">
                   <span className="badge status-refused">{o.missingMark}</span>
                   {row.missing_note && <small>{row.missing_note}</small>}
+                  <small>
+                    {row.purchase_done_at
+                      ? o.purchaseDone(
+                          formatMoment(row.purchase_done_at),
+                          row.purchase_done_by,
+                          row.purchase_note,
+                        )
+                      : o.purchaseWaiting}
+                  </small>
                 </span>
               )}
               {props.onMissing && !row.missing && (
