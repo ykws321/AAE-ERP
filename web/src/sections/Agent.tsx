@@ -23,13 +23,15 @@ import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
 import { EffortField, ModelField } from "./EngineFields";
+import AgentSkillsTab from "./AgentSkills";
 
 const API = "/api/v1/agent";
 const p = t.agentPage;
 
-type Tab = "launches" | "review" | "journal" | "learning" | "costs";
+type Tab = "launches" | "skills" | "review" | "journal" | "learning" | "costs";
 
-// Раздел «Агент»: «Стоп», запуски скиллов, разбор ответов, журнал, обучение и расход на модель ИИ.
+// Раздел «Агент»: «Стоп», запуски скиллов, скиллы с версиями (S73), разбор ответов, журнал,
+// обучение и расход на модель ИИ.
 export default function Agent({ me }: { me: Me }) {
   const canChat = me.menu.includes("chat");
   const [state, setState] = useState<AgentState | null>(null);
@@ -66,7 +68,7 @@ export default function Agent({ me }: { me: Me }) {
     }
   }
 
-  const tabs: Tab[] = ["launches"];
+  const tabs: Tab[] = ["launches", "skills"];
   if (state?.can_review) tabs.push("review", "journal", "learning");
   if (state?.can_edit) tabs.push("costs");
   const pick = useCallback((key: string) => setTab(key as Tab), []);
@@ -111,6 +113,7 @@ export default function Agent({ me }: { me: Me }) {
       {state && tab === "launches" && (
         <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
       )}
+      {state && tab === "skills" && <AgentSkillsTab />}
       {state && tab === "review" && <Runs todo canChat={canChat} />}
       {state && tab === "journal" && <Runs todo={false} canChat={canChat} />}
       {state && tab === "learning" && <Learning />}
@@ -209,7 +212,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
                   {p.goOn}
                 </button>
               )}
-              {data.can_edit && (
+              {data.can_edit && !launch.probe && (
                 <button className="ghost compact" type="button" onClick={() => setEditing(launch)}>
                   <Pencil aria-hidden="true" />
                   {p.edit}
@@ -235,6 +238,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
         <LaunchForm
           launch={editing === "new" ? null : editing}
           channels={data.channels}
+          own={data.own}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -258,7 +262,7 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
   return (
     <>
       <header>
-        <b>{t.agentSkills[launch.skill] ?? launch.skill}</b>
+        <b>{launch.name || (t.agentSkills[launch.skill] ?? launch.skill)}</b>
         <span className="badge">{t.agentFunctions[launch.function] ?? launch.function}</span>
         <span className={`badge ${STATE_BADGE[launch.state] ?? ""}`}>
           {t.agentStates[launch.state] ?? launch.state}
@@ -270,6 +274,18 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
         </p>
       )}
       <dl>
+        {launch.name && (
+          <>
+            <dt>{p.skill}</dt>
+            <dd>{t.agentSkills[launch.skill] ?? launch.skill}</dd>
+          </>
+        )}
+        {launch.skills.length > 0 && (
+          <>
+            <dt>{p.ownSkills}</dt>
+            <dd>{launch.skills.map((row) => row.title).join(", ")}</dd>
+          </>
+        )}
         <dt>{p.circle}</dt>
         <dd>{t.agentCircles[launch.circle] ?? launch.circle}</dd>
         <dt>{p.channels}</dt>
@@ -398,10 +414,13 @@ function numberOrNull(value: string): number | null {
 function LaunchForm(props: {
   launch: AgentLaunch | null;
   channels: { id: number; title: string }[];
+  own: { id: number; title: string }[];
   onClose: () => void;
   onSaved: () => void;
 }) {
   const launch = props.launch;
+  const [name, setName] = useState(launch?.name ?? "");
+  const [own, setOwn] = useState<number[]>(launch?.skills.map((row) => row.id) ?? []);
   const [skill, setSkill] = useState(launch?.skill ?? Object.keys(t.agentSkills)[0]);
   const [kind, setKind] = useState(launch?.function ?? "learn");
   const [circle, setCircle] = useState(launch?.circle ?? "all");
@@ -425,6 +444,8 @@ function LaunchForm(props: {
     event.preventDefault();
     setBusy(true);
     const body = {
+      name,
+      skill_ids: own,
       skill,
       function: kind,
       circle,
@@ -450,6 +471,16 @@ function LaunchForm(props: {
   return (
     <Modal title={launch ? p.formEdit : p.formNew} onClose={props.onClose} wide sticky>
       <form className="form" onSubmit={save}>
+        <label className="field">
+          {p.name}
+          <input
+            type="text"
+            maxLength={80}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <small className="form-hint">{p.nameHint}</small>
+        </label>
         <div className="pair">
           <label className="field">
             {p.skill}
@@ -491,6 +522,26 @@ function LaunchForm(props: {
           ))}
         </fieldset>
         {kind !== "learn" && <p className="form-hint">{p.writesNote}</p>}
+        <fieldset className="checks">
+          <legend>{p.ownSkills}</legend>
+          {props.own.map((row) => (
+            <label key={row.id}>
+              <input
+                type="checkbox"
+                checked={own.includes(row.id)}
+                onChange={() =>
+                  setOwn((value) =>
+                    value.includes(row.id)
+                      ? value.filter((one) => one !== row.id)
+                      : [...value, row.id],
+                  )
+                }
+              />
+              {row.title}
+            </label>
+          ))}
+          <p className="form-hint">{props.own.length ? p.ownSkillsHint : p.noOwnSkills}</p>
+        </fieldset>
         <fieldset className="checks">
           <legend>{p.channels}</legend>
           {props.channels.map((channel) => (
@@ -718,7 +769,8 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
   const bad = run.status === "blocked" || run.status === "failed";
 
   async function review(value: string) {
-    if (value === "critical" && !window.confirm(p.criticalAsk)) return;
+    const ask = run.probe ? p.criticalProbeAsk : p.criticalAsk;
+    if (value === "critical" && !window.confirm(ask)) return;
     setBusy(true);
     try {
       onReviewed(await postJson<AgentRun>(`${API}/runs/${run.id}/review`, { review: value, note }));
@@ -742,6 +794,9 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
         )}
         <span className="muted num">{formatMoment(run.created_at)}</span>
         <span className="badge">{t.agentSkills[run.skill] ?? run.skill}</span>
+        {run.probe && (
+          <span className="badge">{p.probeBadge(run.probe.title, run.probe.number)}</span>
+        )}
         <span className={`badge run-${run.status}`}>{t.agentRuns[run.status] ?? run.status}</span>
         {run.review && (
           <span className={`badge review-${run.review}`}>

@@ -91,6 +91,7 @@ def test_manager_reads_clients_but_cannot_import(client, make_user):
 def test_me_lists_the_import_action_for_the_sales_head(client, head):
     assert client.get("/api/v1/me").json()["actions"] == [
         "agent.review",
+        "agent.skills",
         "agent.stop",
         "campaigns.approve",
         "campaigns.work",

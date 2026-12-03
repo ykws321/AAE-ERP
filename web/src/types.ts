@@ -487,7 +487,13 @@ export type AgentState = {
 
 export type AgentLaunch = {
   id: number;
+  // Имя агента (S73). Пусто — экран пишет скилл задачи.
+  name: string;
   skill: string;
+  // Свои скиллы агента (S73).
+  skills: { id: number; title: string }[];
+  // Проба версии скилла (S73): запуск «обучение» на 20 диалогов.
+  probe: { skill_id: number; title: string; number: number } | null;
   function: string;
   circle: string;
   channel_ids: number[];
@@ -532,12 +538,56 @@ export type AgentLaunches = {
   // Сквозные скиллы: работают в каждом ответе агента (S72).
   cross: string[];
   channels: { id: number; title: string }[];
+  // Свои скиллы с рабочей версией для карточки запуска (S73).
+  own: { id: number; title: string }[];
   can_edit: boolean;
+};
+
+// Скиллы агента в базе (S73): версии текста и проба на 20 диалогах.
+export type AgentProbe = {
+  launch_id: number;
+  task: string;
+  state: "on" | "paused" | "off";
+  dialogs: number;
+  of: number;
+  reviews: Record<string, number>;
+};
+
+export type AgentSkillVersion = {
+  id: number;
+  number: number;
+  text: string;
+  note: string;
+  author: string;
+  created_at: string;
+  active: boolean;
+  was_active: boolean;
+  probe: AgentProbe | null;
+};
+
+export type AgentSkill = {
+  id: number;
+  code: string;
+  title: string;
+  part: "cross" | "task" | "own";
+  active: number | null;
+  versions: number;
+  tasks: string[];
+  history?: AgentSkillVersion[];
+};
+
+export type AgentSkills = {
+  items: AgentSkill[];
+  tasks: string[];
+  can_edit: boolean;
+  can_activate: boolean;
 };
 
 export type AgentRun = {
   id: number;
   skill: string;
+  // Ответ пробы версии скилла (S73).
+  probe: { title: string; number: number } | null;
   function: string;
   status: string;
   reason: string;

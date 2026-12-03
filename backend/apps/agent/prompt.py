@@ -5,39 +5,40 @@
 """
 
 import json
-from functools import cache
-from pathlib import Path
 
-from . import catalog
+from . import catalog, skillset
 
 SKILLS = (*catalog.CROSS, "aae-first-reply", "aae-handoff")
-FOLDER = Path(__file__).parent / "skills"
 KINDS = {"image": "фото", "video": "видео", "voice": "голосовое", "audio": "аудио", "file": "файл",
          "call": "звонок"}  # fmt: skip
 
 
-@cache
-def skills_text(names: tuple = SKILLS) -> str:
-    return "\n\n".join(
-        (FOLDER / f"{name}.md").read_text(encoding="utf-8").strip() for name in names
-    )
+def skills_text(names: tuple = SKILLS, *, probe=None) -> str:
+    """Рабочие версии скиллов из базы (S73). probe — версия на пробе вместо рабочей."""
+    return skillset.texts(names, probe=probe)
 
 
-def skill_names(skill: str) -> tuple:
-    """Файлы скиллов ответа: сквозные скиллы, скилл задачи и передача человеку."""
-    if not skill:
-        return SKILLS
-    return (*catalog.CROSS, *catalog.SKILLS[skill], "aae-handoff")
+def skill_names(skill: str, own: tuple = (), probe=None) -> tuple:
+    """Скиллы ответа: сквозные, скилл задачи, свои скиллы агента и передача человеку.
+
+    Свой скилл на пробе идёт в ответ, даже если агент его ещё не выбрал.
+    """
+    names = SKILLS[:-1] if not skill else (*catalog.CROSS, *catalog.SKILLS[skill])
+    extra = [*own]
+    if probe is not None and probe.skill.code not in (*names, *extra, "aae-handoff"):
+        extra.append(probe.skill.code)
+    return (*names, *extra, "aae-handoff")
 
 
 def system(intro: str, *, skill: str = "", send: bool = False, prices: bool = False,
            lessons: list[str] | tuple = (), files: bool = False,
-           max_text: int | None = None) -> str:  # fmt: skip
+           max_text: int | None = None, own: tuple = (), probe=None) -> str:  # fmt: skip
     """Инструкция модели. send: агент пишет клиенту сам. prices: агент называет цены каталога.
 
     lessons: уроки из разбора и из истории. Уроки стоят ниже правил скиллов.
     files: в запросе есть блок «Файлы базы»; агент прикладывает файл по номеру из него (S30).
     max_text: канал не примет текст длиннее (Instagram — 1000 знаков, D-123).
+    own: коды своих скиллов агента; probe: версия скилла на пробе (S73).
     """
     role = (
         "Ты — агент общения компании AlmatyAgroExport. Ты пишешь ответ клиенту от имени компании. "
@@ -51,7 +52,7 @@ def system(intro: str, *, skill: str = "", send: bool = False, prices: bool = Fa
         if prices
         else "- Цену, остаток, срок доставки и наличие документа не называй: этих данных нет.\n"
     )
-    parts = [role, skills_text(skill_names(skill))]
+    parts = [role, skills_text(skill_names(skill, own, probe), probe=probe)]
     if lessons:
         parts.append(
             "# Уроки из разбора и из переписки менеджеров\n"

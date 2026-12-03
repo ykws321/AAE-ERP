@@ -140,10 +140,20 @@ def engine(launches, policy: Policy) -> tuple[str, str]:
     return model, effort
 
 
+def variant(launch: Launch) -> tuple[tuple, object]:
+    """Скиллы запуска сверх задачи (S73): коды своих скиллов и версия на пробе.
+
+    Запуски с 1 набором делят 1 запрос к модели. Свой скилл без рабочей версии не идёт.
+    """
+    own = launch.skills.filter(active__isnull=False).order_by("id").values_list("code", flat=True)
+    return tuple(own), launch.probe
+
+
 def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool,
-              engine_of: tuple[str, str] | None = None):  # fmt: skip
+              engine_of: tuple[str, str] | None = None, own: tuple = (),
+              probe=None):  # fmt: skip
     """1 запрос к модели. Отдаёт ответ модели, цены каталога, которые агенту можно назвать,
-    и файлы базы, которые агенту можно приложить."""
+    и файлы базы, которые агенту можно приложить. own и probe — скиллы запуска (S73)."""
     found = None
     allowed = ()
     said = message.text or message.transcript
@@ -163,6 +173,8 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             lessons=learning.lessons_for(skill),
             files=bool(offered),
             max_text=rules["max_text"],
+            own=own,
+            probe=probe,
         ),
         prompt.user(
             dialog=dialog,
@@ -270,7 +282,7 @@ def _act(launch: Launch, dialog, message, policy, result: dict) -> Run:
     """Действие по функции запуска: ответ в стол, черновик менеджеру или ответ клиенту."""
     run = Run(launch=launch, skill=launch.skill, function=launch.function, dialog=dialog,
               message=message, model=result["model"], text=result["text"], note=result["note"],
-              reason=result["reason"], files=result["files"])  # fmt: skip
+              reason=result["reason"], files=result["files"], probe=launch.probe)  # fmt: skip
     if result["first"]:  # стоимость запроса пишем в 1 запись, а не в каждую
         run.tokens_in, run.tokens_out = result["tokens_in"], result["tokens_out"]
     blocked, handoff = result["blocked"], result["handoff"]
@@ -378,6 +390,7 @@ def answer_job(payload: dict) -> None:
 
 
 def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy) -> None:
+    """Ответ всех готовых запусков. Запуски с 1 набором скиллов делят 1 запрос к модели (S73)."""
     said = message.text or message.transcript
     reason = rules.handoff_reason(said) if said else "no_text"
     if reason == "complaint" and skill == "complaint":
@@ -388,6 +401,18 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
         if launch.max_messages is not None
         and launch.runs.filter(dialog=dialog, status__in=SPOKE).count() >= launch.max_messages
     }
+    groups: dict[tuple, list[Launch]] = {}
+    for launch in launches:
+        own, probe = variant(launch)
+        groups.setdefault((own, probe.pk if probe else None), []).append(launch)
+    for (own, _), group in groups.items():
+        _answer_group(dialog, message, skill, group, policy, reason, over, own)
+
+
+def _answer_group(dialog, message, skill: str, launches: list[Launch], policy: Policy,
+                  reason: str, over: set, own: tuple) -> None:  # fmt: skip
+    """1 запрос к модели на запуски с одним набором скиллов и действие каждого запуска."""
+    probe = launches[0].probe
     result = {"model": "", "text": "", "note": "", "reason": reason, "blocked": False,
               "handoff": bool(reason), "tokens_in": 0, "tokens_out": 0, "first": True,
               "files": []}  # fmt: skip
@@ -397,7 +422,7 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
             for launch in launches:
                 Run.objects.create(launch=launch, skill=skill, function=launch.function,
                                    dialog=dialog, message=message, status=Run.Status.FAILED,
-                                   reason="ai_key_missing" if not vault.get("ai_key")
+                                   probe=probe, reason="ai_key_missing" if not vault.get("ai_key")
                                    else "agent_limit")  # fmt: skip
             return
         send = any(launch.function == Launch.Function.AUTO for launch in launches)
@@ -405,12 +430,12 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
         model, effort = engine(launches, policy)
         try:
             answer, allowed, offered = _generate(dialog, message, skill, policy, intro, send,
-                                                 (model, effort))  # fmt: skip
+                                                 (model, effort), own, probe)  # fmt: skip
         except llm.LlmError as problem:
             for launch in launches:
                 Run.objects.create(launch=launch, skill=skill, function=launch.function,
                                    dialog=dialog, message=message, status=Run.Status.FAILED,
-                                   reason=problem.code)  # fmt: skip
+                                   probe=probe, reason=problem.code)  # fmt: skip
             return
         action, text, note = parse_answer(answer.text)
         result.update(model=model, note=note[:500], tokens_in=answer.tokens_in,
@@ -424,10 +449,11 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
             result["text"] = text[: channels.MAX_TEXT]
             result["files"] = chosen_files(answer.text, offered)
     for launch in launches:
-        own = dict(result)
+        own_result = dict(result)
         if launch.pk in over:
-            own.update(handoff=True, reason="max_messages", text="", blocked=False, files=[])
-        _act(launch, dialog, message, policy, own)
+            own_result.update(handoff=True, reason="max_messages", text="", blocked=False,
+                              files=[])  # fmt: skip
+        _act(launch, dialog, message, policy, own_result)
         result["first"] = False
         if launch.volume and _dialogs(launch) >= launch.volume:
             pause(launch, "volume")

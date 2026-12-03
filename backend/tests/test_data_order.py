@@ -273,6 +273,7 @@ def test_head_answers_same_and_different(client, head):
     assert AuditLog.objects.filter(action="clients.pair_different").count() == 1
     assert client.get("/api/v1/me").json()["actions"] == [
         "agent.review",
+        "agent.skills",
         "agent.stop",
         "campaigns.approve",
         "campaigns.work",

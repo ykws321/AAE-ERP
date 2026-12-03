@@ -417,7 +417,7 @@ def test_rejected_token_stops_reading_and_busy_meta_does_not(client, staff, meta
     assert Channel.objects.get().link_error == "ig_other_account"
 
 
-def test_agent_knows_the_instagram_limit():
+def test_agent_knows_the_instagram_limit(db):
     text = prompt.system("", max_text=1000)
     assert "не длиннее 1000 знаков" in text
     assert "не длиннее" not in prompt.system("")
