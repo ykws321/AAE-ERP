@@ -103,8 +103,14 @@ class Channel(models.Model):
     # Место чтения «Входящих»: письма с UID больше mail_uid система ещё не читала.
     mail_uid = models.PositiveBigIntegerField(default=0)
     mail_uidvalidity = models.PositiveBigIntegerField(default=0)
-    # Последняя ошибка ящика: код для экрана «Номера и ящики».
-    mail_error = models.CharField(max_length=40, blank=True)
+    # Последняя ошибка ящика или Instagram: код для экрана «Номера и ящики».
+    link_error = models.CharField(max_length=40, blank=True)
+    # Instagram компании (S71, D-123): страница Facebook, аккаунт и место чтения.
+    # Сообщения бесед, изменённых после ig_read_at, система ещё не читала.
+    ig_page_id = models.CharField("страница Facebook", max_length=40, blank=True)
+    ig_account_id = models.CharField("аккаунт Instagram", max_length=40, blank=True)
+    ig_username = models.CharField("имя в Instagram", max_length=80, blank=True)
+    ig_read_at = models.DateTimeField(null=True, blank=True)
     # Пауза номера по сигналу риска. Ставит система или руководитель, снимает владелец платформы.
     paused_at = models.DateTimeField(null=True, blank=True)
     pause_reason = models.CharField(max_length=20, choices=Pause.choices, blank=True)

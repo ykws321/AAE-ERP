@@ -23,7 +23,16 @@ import {
   X,
 } from "lucide-react";
 import { postJson, upload } from "../api";
-import { addFiles, EMOJI, fileGroup, insertAt, insertBlock, PICKS } from "../compose";
+import {
+  addFiles,
+  EMOJI,
+  fileGroup,
+  insertAt,
+  insertBlock,
+  INSTAGRAM_MAX_TEXT,
+  MAX_TEXT,
+  PICKS,
+} from "../compose";
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
@@ -58,8 +67,12 @@ export default function Composer(props: {
   canPriceList: boolean;
   // Ящик почты (S25): нет голосовых и карточек контакта.
   mail?: boolean;
+  // Instagram (S71, D-123): только текст до 1000 знаков, без файлов и голосовых.
+  textOnly?: boolean;
 }) {
   const { dialogId, text, setText, act, reply, editing } = props;
+  const filesOk = !props.textOnly;
+  const maxText = props.textOnly ? INSTAGRAM_MAX_TEXT : MAX_TEXT;
   const [files, setFiles] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
@@ -328,39 +341,42 @@ export default function Composer(props: {
         ))}
         {menu === "plus" && (
           <div className="composer-menu" role="menu" aria-label={t.chat.attach}>
-            {(
-              [
-                ["doc", FileText, t.chat.pickDoc],
-                ["media", ImageIcon, t.chat.pickMedia],
-                ["audio", Music, t.chat.pickAudio],
-              ] as const
-            ).map(([pick, Icon, title]) => (
+            {filesOk &&
+              (
+                [
+                  ["doc", FileText, t.chat.pickDoc],
+                  ["media", ImageIcon, t.chat.pickMedia],
+                  ["audio", Music, t.chat.pickAudio],
+                ] as const
+              ).map(([pick, Icon, title]) => (
+                <button
+                  key={pick}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu("");
+                    pickers.current[pick]?.click();
+                  }}
+                >
+                  <Icon aria-hidden="true" />
+                  {title}
+                </button>
+              ))}
+            {filesOk && (
               <button
-                key={pick}
                 type="button"
                 role="menuitem"
+                disabled={props.blocked}
                 onClick={() => {
                   setMenu("");
-                  pickers.current[pick]?.click();
+                  setWin("library");
                 }}
               >
-                <Icon aria-hidden="true" />
-                {title}
+                <Library aria-hidden="true" />
+                {t.chat.pickLibrary}
               </button>
-            ))}
-            <button
-              type="button"
-              role="menuitem"
-              disabled={props.blocked}
-              onClick={() => {
-                setMenu("");
-                setWin("library");
-              }}
-            >
-              <Library aria-hidden="true" />
-              {t.chat.pickLibrary}
-            </button>
-            {!props.mail && (
+            )}
+            {!props.mail && !props.textOnly && (
               <button
                 type="button"
                 role="menuitem"
@@ -387,7 +403,7 @@ export default function Composer(props: {
                 {t.chat.pickPrice}
               </button>
             )}
-            {props.canPriceList && (
+            {props.canPriceList && filesOk && (
               <button
                 type="button"
                 role="menuitem"
@@ -493,7 +509,7 @@ export default function Composer(props: {
                 ref={field}
                 rows={1}
                 value={text}
-                maxLength={4000}
+                maxLength={maxText}
                 aria-label={t.chat.editing}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={onKey}
@@ -511,16 +527,18 @@ export default function Composer(props: {
           </div>
         ) : (
           <div className="composer-row">
-            <button
-              className="icon-button"
-              type="button"
-              aria-label={t.chat.attach}
-              title={t.chat.attach}
-              aria-expanded={menu === "plus"}
-              onClick={() => setMenu(menu === "plus" ? "" : "plus")}
-            >
-              {menu === "plus" ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-            </button>
+            {(filesOk || props.canPrice) && (
+              <button
+                className="icon-button"
+                type="button"
+                aria-label={t.chat.attach}
+                title={t.chat.attach}
+                aria-expanded={menu === "plus"}
+                onClick={() => setMenu(menu === "plus" ? "" : "plus")}
+              >
+                {menu === "plus" ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
+              </button>
+            )}
             <div className="composer-pill">
               <button
                 className="composer-smile"
@@ -536,13 +554,19 @@ export default function Composer(props: {
                 ref={field}
                 rows={1}
                 value={text}
-                maxLength={4000}
+                maxLength={maxText}
                 aria-label={files.length > 0 ? t.chat.caption : t.chat.message}
-                placeholder={files.length > 0 ? t.chat.caption : t.chat.message}
+                placeholder={
+                  files.length > 0
+                    ? t.chat.caption
+                    : props.textOnly
+                      ? t.chat.instagramLimit
+                      : t.chat.message
+                }
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={onKey}
               />
-              {files.length === 0 && (
+              {files.length === 0 && filesOk && (
                 <button
                   className="composer-clip"
                   type="button"
@@ -554,7 +578,7 @@ export default function Composer(props: {
                 </button>
               )}
             </div>
-            {hasContent || !canRecord() || props.mail ? (
+            {hasContent || !canRecord() || props.mail || props.textOnly ? (
               <button
                 className="composer-go"
                 type="submit"

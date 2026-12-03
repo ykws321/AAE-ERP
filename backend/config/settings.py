@@ -165,6 +165,9 @@ TRANSCRIBER_URL = env("TRANSCRIBER_URL")
 TRANSCRIBER_KEY = env("TRANSCRIBER_KEY")
 # Адрес службы модели ИИ: Claude API, метод Messages. Ключ лежит в хранилище ключей.
 AI_URL = env("AI_URL", "https://api.anthropic.com/v1/messages")
+# Meta Graph API для Instagram (S71, D-123): сервер сам спрашивает о новых сообщениях.
+# Токен страницы и секрет приложения лежат в хранилище ключей.
+META_URL = env("META_URL", "https://graph.facebook.com/v24.0")
 # Bot API Telegram (S55). Сводка выключена, пока владелец платформы её не включит (D-098).
 TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org")
 # Расшифровка голосовых службой ElevenLabs. Ключ лежит в хранилище ключей: elevenlabs_key.

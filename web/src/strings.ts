@@ -339,9 +339,29 @@ export const t = {
     send_unsure: "Шлюз не подтвердил отправку. Проверьте сообщение в телефоне.",
     // Почтовый ящик (S25).
     bad_mailbox: "Проверьте адрес ящика, серверы IMAP и SMTP и порты.",
-    bad_kind: "Выберите вид канала: номер WhatsApp или почтовый ящик.",
+    bad_kind: "Выберите вид канала: номер WhatsApp, почтовый ящик или Instagram.",
     not_in_mail:
       "В почте этого нет: голосовые, реакции, правка и карточки контакта есть только в WhatsApp.",
+    // Instagram (S71, D-123).
+    not_in_instagram:
+      "В Instagram из системы уходит только текст. Файлы, голосовые, реакции и правка — в приложении Instagram.",
+    ig_too_long: "Instagram принимает текст не длиннее 1000 знаков. Сократите сообщение.",
+    ig_no_token: "Задайте токен страницы Instagram: «Консоль платформы» → «Ключи и токены».",
+    ig_token: "Meta не приняла токен страницы. Задайте новый токен в «Ключах и токенах».",
+    ig_no_account:
+      "У токена нет страницы с Instagram. Привяжите профессиональный аккаунт Instagram к странице Facebook.",
+    ig_other_account:
+      "Токен ведёт к другому аккаунту Instagram. Верните прежний токен или добавьте новый аккаунт.",
+    ig_busy: "Meta просит подождать: лимит запросов. Система повторит позже.",
+    ig_down: "Meta не отвечает. Система повторит позже.",
+    ig_window:
+      "Instagram не пускает ответ: прошло больше 24 часов после последнего сообщения клиента.",
+    ig_refused: "Meta отклонила запрос. Проверьте права приложения и токен.",
+    ig_unsure: "Meta не подтвердила отправку. Проверьте сообщение в Instagram.",
+    ig_not_user: "Meta отклонила запрос. Проверьте права приложения и токен.",
+    ig_file: "Файл из Instagram не скачался.",
+    instagram_error:
+      "Чтение 1 или нескольких аккаунтов Instagram закончилось ошибкой: смотрите «Номера и ящики».",
     mail_login: "Ящик не принял вход: проверьте адрес входа и пароль.",
     mail_unreachable: "Сервер почты не отвечает: проверьте адрес сервера и порт.",
     mail_inbox: "Папка «Входящие» ящика не открылась.",
@@ -1202,16 +1222,15 @@ export const t = {
     elevenlabs_key: "Ключ ElevenLabs",
     meta_app_secret: "Секрет приложения Meta",
     meta_page_token: "Токен страницы Instagram",
-    cloudflare_tunnel_token: "Токен туннеля Cloudflare",
     telegram_bot_token: "Токен бота Telegram",
   } as Record<string, string>,
   secretHints: {
     ai_key: "Ключ Claude API. Агент пишет черновики и ответы с этим ключом.",
     elevenlabs_key: "Нужен для расшифровки голосовых службой ElevenLabs.",
-    meta_app_secret: "Нужен для входящих сообщений Instagram.",
-    meta_page_token: "Нужен для ответов в Instagram.",
-    cloudflare_tunnel_token:
-      "Нужен только для приёма сообщений Instagram. Сотрудники вне офиса входят через VPN.",
+    meta_app_secret:
+      "Подпись запросов к Meta. Задайте, если в приложении Meta включена защита секретом приложения.",
+    meta_page_token:
+      "Токен страницы Facebook или системного пользователя Meta. Система читает и отправляет сообщения Instagram.",
     telegram_bot_token: "Нужен, только если компания включит утреннюю сводку в Telegram.",
   } as Record<string, string>,
   // Утренняя сводка в Telegram (S55): компания Telegram не использует, сводка выключена.
@@ -1456,6 +1475,7 @@ export const t = {
     "channels.send": "Отправка сообщения",
     "channels.state": "Проверка состояния номеров",
     "channels.mail": "Чтение почтовых ящиков",
+    "channels.instagram": "Чтение Instagram",
     "telegram.updates": "Telegram: сообщения боту",
     "telegram.morning": "Telegram: утренняя сводка",
     "summary.whatsapp": "WhatsApp: утренняя сводка",
@@ -3381,6 +3401,20 @@ export const t = {
     mailLogoutAsk: "Система перестанет читать ящик. Диалоги останутся. Продолжить?",
     mailRead:
       "Система читает «Входящие» раз в 2 минуты. Письма до подключения она не читает. Новый отправитель становится лидом.",
+    // Instagram компании (S71, D-123).
+    addInstagram: "Добавить Instagram",
+    editInstagram: "Изменить Instagram",
+    instagramTitle: "Название аккаунта",
+    instagramHint:
+      "Пример: «Instagram компании». Токен страницы задаёт владелец платформы: «Ключи и токены».",
+    instagramMembers: "Сотрудники аккаунта",
+    instagramMembersHint: "Сотрудник видит диалоги аккаунта и отвечает в них.",
+    instagramOwner: "Ответственный за аккаунт",
+    instagramLogout: "Отключить Instagram",
+    instagramLogoutAsk: "Система перестанет читать Instagram. Диалоги останутся. Продолжить?",
+    instagramRead:
+      "Система спрашивает Meta о новых сообщениях раз в минуту. Сообщения до подключения она не читает. Из системы уходит только текст до 1000 знаков.",
+    instagramLimit: "Instagram: только текст, не больше 1000 знаков.",
     numberTitle: "Название номера",
     numberHint: "Пример: «Тимур, рабочий» или «Общий, отдел продаж».",
     owner: "Ответственный за номер",

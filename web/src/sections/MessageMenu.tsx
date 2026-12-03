@@ -28,8 +28,8 @@ export default function MessageMenu(props: {
   message: ChatMessage;
   canSend: boolean;
   canNote: boolean;
-  // Ящик почты (S25): нет реакций, правки и удаления у всех.
-  mail?: boolean;
+  // Реакции, правка и удаление у всех есть только в WhatsApp. Почта (S25) и Instagram (S71) — нет.
+  messenger?: boolean;
   up: boolean;
   onReact: (emoji: string) => void;
   onAction: (action: MenuAction) => void;
@@ -64,7 +64,7 @@ export default function MessageMenu(props: {
   }, []);
 
   const sendable = canSend && canReply(message);
-  const messenger = !props.mail;
+  const messenger = props.messenger ?? true;
   const items: [MenuAction, typeof Reply, string, boolean][] = [
     ["reply", Reply, t.chat.reply, sendable],
     ["copy", Copy, t.chat.copy, Boolean(plainText(message))],

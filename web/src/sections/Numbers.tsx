@@ -1,6 +1,17 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Mail, Pause, Pencil, Play, Plug, Plus, QrCode, RefreshCw, Unplug } from "lucide-react";
+import {
+  AtSign,
+  Mail,
+  Pause,
+  Pencil,
+  Play,
+  Plug,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Unplug,
+} from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
 import { clockOptions, formatCount, formatMoment, formatPhone } from "../format";
@@ -103,7 +114,10 @@ function NumberForm(props: {
   const [hoursFrom, setHoursFrom] = useState(channel?.hours_from ?? "10:00");
   const [hoursTo, setHoursTo] = useState(channel?.hours_to ?? "18:00");
   const [days, setDays] = useState(channel?.send_days ?? "12345");
-  const mailbox = (channel?.kind ?? props.kind) === "email";
+  const kind = channel?.kind ?? props.kind;
+  const mailbox = kind === "email";
+  // Instagram (S71): название, сотрудники и правило лидов. Токен — в «Ключах и токенах».
+  const instagram = kind === "instagram";
   const [address, setAddress] = useState(channel?.mail_address ?? "");
   const [imapHost, setImapHost] = useState(channel?.imap_host ?? "");
   const [imapPort, setImapPort] = useState(String(channel?.imap_port ?? 993));
@@ -136,6 +150,8 @@ function NumberForm(props: {
       });
       // Пустое поле пароля не меняет пароль: сервер его не отдаёт.
       if (password) body.mail_password = password;
+    } else if (instagram) {
+      if (!channel) body.kind = "instagram";
     } else if (channel) {
       body.gap_seconds = Number(gap) || 0;
       body.typing_on = typing;
@@ -177,21 +193,29 @@ function NumberForm(props: {
           ? channel
             ? t.chat.editMailbox
             : t.chat.addMailbox
-          : channel
-            ? t.chat.editNumber
-            : t.chat.addNumber
+          : instagram
+            ? channel
+              ? t.chat.editInstagram
+              : t.chat.addInstagram
+            : channel
+              ? t.chat.editNumber
+              : t.chat.addNumber
       }
       sticky
       onClose={() => props.onClose(false)}
     >
       <form className="form card-form" onSubmit={save}>
         <TextField
-          label={mailbox ? t.chat.mailboxTitle : t.chat.numberTitle}
+          label={
+            mailbox ? t.chat.mailboxTitle : instagram ? t.chat.instagramTitle : t.chat.numberTitle
+          }
           value={title}
           onChange={setTitle}
           required
         />
-        <p className="form-hint">{mailbox ? t.chat.mailboxHint : t.chat.numberHint}</p>
+        <p className="form-hint">
+          {mailbox ? t.chat.mailboxHint : instagram ? t.chat.instagramHint : t.chat.numberHint}
+        </p>
         {mailbox && (
           <fieldset className="checks">
             <legend>{t.chat.mailServers}</legend>
@@ -255,8 +279,16 @@ function NumberForm(props: {
           </fieldset>
         )}
         <fieldset className="checks">
-          <legend>{mailbox ? t.chat.mailMembers : t.chat.members}</legend>
-          <p className="form-hint">{mailbox ? t.chat.mailMembersHint : t.chat.membersHint}</p>
+          <legend>
+            {mailbox ? t.chat.mailMembers : instagram ? t.chat.instagramMembers : t.chat.members}
+          </legend>
+          <p className="form-hint">
+            {mailbox
+              ? t.chat.mailMembersHint
+              : instagram
+                ? t.chat.instagramMembersHint
+                : t.chat.membersHint}
+          </p>
           {data.people.map((person) => (
             <label key={person.id}>
               <input
@@ -272,7 +304,7 @@ function NumberForm(props: {
         </fieldset>
         <div className="pair">
           <label className="field">
-            {mailbox ? t.chat.mailOwner : t.chat.owner}
+            {mailbox ? t.chat.mailOwner : instagram ? t.chat.instagramOwner : t.chat.owner}
             <select value={owner} onChange={(event) => setOwner(event.target.value)}>
               <option value="">{t.chat.noOwner}</option>
               {data.people.map((person) => (
@@ -288,7 +320,7 @@ function NumberForm(props: {
               {!channel && <option value="" />}
               {data.rules.map((code) => (
                 <option key={code} value={code}>
-                  {(mailbox ? t.mailRules : t.chatRules)[code] ?? code}
+                  {(mailbox || instagram ? t.mailRules : t.chatRules)[code] ?? code}
                 </option>
               ))}
             </select>
@@ -307,7 +339,7 @@ function NumberForm(props: {
             <small className="form-hint">{t.chat.modeHint}</small>
           </label>
         )}
-        {channel && !mailbox && (
+        {channel && !mailbox && !instagram && (
           <fieldset className="checks">
             <legend>{t.chat.tempo}</legend>
             <p className="form-hint">{t.chat.tempoHint}</p>
@@ -355,7 +387,7 @@ function NumberForm(props: {
             )}
           </fieldset>
         )}
-        {channel && !mailbox && (
+        {channel && !mailbox && !instagram && (
           <fieldset className="checks">
             <legend>{t.chat.mailing}</legend>
             <p className="form-hint">{t.chat.mailingHint}</p>
@@ -520,8 +552,10 @@ export default function Numbers(props: {
 }) {
   const { data, onChange } = props;
   const canManage = props.me.actions.includes("chat.numbers");
-  // Новый канал: «whatsapp» или «email». Правка: сам канал.
-  const [editing, setEditing] = useState<ChatChannel | "whatsapp" | "email" | null>(null);
+  // Новый канал: «whatsapp», «email» или «instagram». Правка: сам канал.
+  const [editing, setEditing] = useState<ChatChannel | "whatsapp" | "email" | "instagram" | null>(
+    null,
+  );
   const [qr, setQr] = useState<ChatChannel | null>(null);
   const [pausing, setPausing] = useState<ChatChannel | null>(null);
   const canResume = props.me.actions.includes("chat.resume");
@@ -554,13 +588,17 @@ export default function Numbers(props: {
   function connect(channel: ChatChannel) {
     void act(async () => {
       await postJson(`${API}/${channel.id}/connect`);
-      // Ящик подключается сразу: QR-кода у почты нет. Ошибку входа покажет карточка.
-      if (channel.kind !== "email") setQr(channel);
+      // Ящик и Instagram подключаются сразу: QR-кода у них нет. Ошибку покажет карточка.
+      if (channel.kind === "whatsapp") setQr(channel);
     });
   }
 
   function logout(channel: ChatChannel) {
-    if (!window.confirm(channel.kind === "email" ? t.chat.mailLogoutAsk : t.chat.logoutAsk)) return;
+    const ask = {
+      email: t.chat.mailLogoutAsk,
+      instagram: t.chat.instagramLogoutAsk,
+    }[channel.kind];
+    if (!window.confirm(ask ?? t.chat.logoutAsk)) return;
     void act(() => postJson(`${API}/${channel.id}/logout`));
   }
 
@@ -582,6 +620,10 @@ export default function Numbers(props: {
             <Mail aria-hidden="true" />
             {t.chat.addMailbox}
           </button>
+          <button className="ghost compact" type="button" onClick={() => setEditing("instagram")}>
+            <AtSign aria-hidden="true" />
+            {t.chat.addInstagram}
+          </button>
         </div>
       )}
       {error && <ErrorLine text={error} />}
@@ -592,8 +634,15 @@ export default function Numbers(props: {
         {data.items.map((channel) => {
           const owner = channel.members.find((person) => person.id === channel.owner_id);
           const mailbox = channel.kind === "email";
+          const instagram = channel.kind === "instagram";
+          const messenger = channel.kind === "whatsapp";
           const rule =
-            (mailbox ? t.mailRules : t.chatRules)[channel.lead_rule] ?? channel.lead_rule;
+            (messenger ? t.chatRules : t.mailRules)[channel.lead_rule] ?? channel.lead_rule;
+          const address = mailbox
+            ? channel.mail_address
+            : instagram
+              ? channel.ig_username && `@${channel.ig_username}`
+              : formatPhone(channel.phone);
           return (
             <li key={channel.id} className="number-card">
               <header>
@@ -609,20 +658,21 @@ export default function Numbers(props: {
                 </p>
               )}
               <p className="num">
-                {[
-                  t.chatKinds[channel.kind],
-                  mailbox ? channel.mail_address : formatPhone(channel.phone),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {[t.chatKinds[channel.kind], address].filter(Boolean).join(" · ")}
               </p>
-              {mailbox && channel.mail_error && (
+              {channel.link_error && (
                 <p className="pause-note" role="status">
-                  {t.errors[channel.mail_error] ?? channel.mail_error}
+                  {t.errors[channel.link_error] ?? channel.link_error}
                 </p>
               )}
               <dl>
-                <dt>{mailbox ? t.chat.mailMembers : t.chat.members}</dt>
+                <dt>
+                  {mailbox
+                    ? t.chat.mailMembers
+                    : instagram
+                      ? t.chat.instagramMembers
+                      : t.chat.members}
+                </dt>
                 <dd>{channel.members.map((person) => person.name).join(", ") || t.chat.nobody}</dd>
                 <dt>{t.chat.rule}</dt>
                 <dd>{owner && channel.lead_rule === "owner" ? owner.name : rule}</dd>
@@ -630,8 +680,8 @@ export default function Numbers(props: {
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
-              {mailbox ? (
-                <p className="muted">{t.chat.mailRead}</p>
+              {!messenger ? (
+                <p className="muted">{mailbox ? t.chat.mailRead : t.chat.instagramRead}</p>
               ) : (
                 <p className="muted num">
                   {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
@@ -648,11 +698,11 @@ export default function Numbers(props: {
                       disabled={busy}
                       onClick={() => connect(channel)}
                     >
-                      {mailbox ? <Plug aria-hidden="true" /> : <QrCode aria-hidden="true" />}
-                      {mailbox ? t.chat.mailConnect : t.chat.connect}
+                      {messenger ? <QrCode aria-hidden="true" /> : <Plug aria-hidden="true" />}
+                      {messenger ? t.chat.connect : t.chat.mailConnect}
                     </button>
                   )}
-                  {!mailbox && (
+                  {messenger && (
                     <button
                       className="ghost compact"
                       type="button"
@@ -679,10 +729,14 @@ export default function Numbers(props: {
                       onClick={() => logout(channel)}
                     >
                       <Unplug aria-hidden="true" />
-                      {mailbox ? t.chat.mailLogout : t.chat.logout}
+                      {mailbox
+                        ? t.chat.mailLogout
+                        : instagram
+                          ? t.chat.instagramLogout
+                          : t.chat.logout}
                     </button>
                   )}
-                  {!channel.paused && !mailbox && (
+                  {!channel.paused && messenger && (
                     <button
                       className="ghost compact"
                       type="button"

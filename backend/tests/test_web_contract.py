@@ -41,6 +41,8 @@ def error_codes_of_the_server() -> set[str]:
         codes |= set(re.findall(r'jobs\.(?:Failed|Retry)\("(\w+)"\)', text))
         codes |= set(re.findall(r'_fail_message\([\w.]+, "(\w+)"', text))
         codes |= set(re.findall(r'_close\(job, State\.FAILED, "(\w+)"\)', text))
+        # Ошибка ящика и Instagram идёт в карточку канала (link_error) и в задание отправки.
+        codes |= set(re.findall(r'(?:MailError|InstagramError)\("(\w+)"', text))
     # Правила сообщений первым отдают причину отказа как код: ApiProblem(409, code).
     rules = (BACKEND / "apps/channels/openers.py").read_text(encoding="utf-8")
     codes |= set(re.findall(r'(?:return|code =) "(\w+)"', rules))

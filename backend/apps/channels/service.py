@@ -4,6 +4,7 @@ import hashlib
 import io
 import mimetypes
 import re
+import time
 import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -26,7 +27,7 @@ from apps.vault import service as vault
 from config.errors import ApiProblem
 from config.text import ascii_digits
 
-from . import gateway, mail, openers, transcribe
+from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 
 User = get_user_model()
@@ -53,9 +54,20 @@ STATE = "channels.state"
 # Почтовый ящик (S25): чтение «Входящих» раз в 2 минуты.
 MAIL = "channels.mail"
 MAIL_EVERY = 120
+# Instagram компании (S71, D-123): система сама спрашивает Meta о новых сообщениях.
+INSTAGRAM = "channels.instagram"
+INSTAGRAM_EVERY = 60
+# Беседы, изменённые за эти секунды до места чтения, система читает снова: дубль она не пишет.
+INSTAGRAM_OVERLAP = 120
 MAIL_FIELDS = ("mail_address", "imap_host", "imap_port", "smtp_host", "smtp_port", "mail_login")
 # Номер есть в шлюзе: система держит его вебхук в порядке.
 IN_GATEWAY = (Channel.State.QR, Channel.State.WORKING)
+# Код канала = приставка вида + номер записи. Код номера WhatsApp — имя сессии в шлюзе.
+CODE_PREFIX = {
+    Channel.Kind.WHATSAPP: "wa",
+    Channel.Kind.EMAIL: "mail",
+    Channel.Kind.INSTAGRAM: "ig",
+}
 DIALOG_LOCK = 7304  # номер замка базы на время записи нового диалога номера
 # Итог звонка идёт только вверх: «идёт» → «завершён» → точный итог. Точный итог не меняется.
 CALL_RANK = {
@@ -202,7 +214,7 @@ def create_channel(data: dict, *, actor, request=None) -> Channel:
     if rule not in Channel.LeadRule.values:
         raise ApiProblem(422, "bad_rule")
     kind = data.get("kind") or Channel.Kind.WHATSAPP
-    if kind not in (Channel.Kind.WHATSAPP, Channel.Kind.EMAIL):
+    if kind not in Channel.Kind.values:
         raise ApiProblem(422, "bad_kind")
     with transaction.atomic():
         channel = Channel(title=title, owner=owner, lead_rule=rule, created_by=actor, kind=kind,
@@ -212,7 +224,7 @@ def create_channel(data: dict, *, actor, request=None) -> Channel:
         _check_rule(channel, members)
         channel.save()
         # Код номера = имя номера в шлюзе. База не выдаёт 1 id дважды: коды не повторяются.
-        channel.code = f"{'mail' if kind == Channel.Kind.EMAIL else 'wa'}{channel.pk}"
+        channel.code = f"{CODE_PREFIX[kind]}{channel.pk}"
         channel.save(update_fields=["code"])
         _set_members(channel, members)
     record("chat.channel_created", actor=actor, request=request, obj=channel,
@@ -367,15 +379,15 @@ def _connect_mailbox(channel: Channel, *, actor, request=None) -> Channel:
         settings_, password = _mail_settings(channel)
         place = mail.check(settings_, password)
     except mail.MailError as problem:
-        Channel.objects.filter(pk=channel.pk).update(mail_error=problem.code)
-        channel.mail_error = problem.code
+        Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
+        channel.link_error = problem.code
         _set_state(channel, Channel.State.FAILED)
         record("chat.channel_started", actor=actor, request=request, obj=channel,
                data={"state": channel.state, "error": problem.code})  # fmt: skip
         return channel
     channel.mail_uid, channel.mail_uidvalidity = place["uid"], place["uidvalidity"]
-    channel.mail_error = ""
-    channel.save(update_fields=["mail_uid", "mail_uidvalidity", "mail_error"])
+    channel.link_error = ""
+    channel.save(update_fields=["mail_uid", "mail_uidvalidity", "link_error"])
     _set_state(channel, Channel.State.WORKING)
     record("chat.channel_started", actor=actor, request=request, obj=channel,
            data={"state": channel.state})  # fmt: skip
@@ -386,6 +398,8 @@ def connect(channel: Channel, *, actor, request=None) -> Channel:
     """Запускает сессию номера в шлюзе. После этого шлюз отдаёт QR-код."""
     if channel.kind == Channel.Kind.EMAIL:
         return _connect_mailbox(channel, actor=actor, request=request)
+    if channel.kind == Channel.Kind.INSTAGRAM:
+        return _connect_instagram(channel, actor=actor, request=request)
     try:
         state = gateway.start(channel.code)
     except gateway.GatewayError:
@@ -411,8 +425,8 @@ def _read_state(channel: Channel) -> None:
 
 
 def refresh(channel: Channel) -> Channel:
-    """Кнопка «Обновить»: состояние номера из шлюза. У ящика состояние ведёт чтение почты."""
-    if channel.kind == Channel.Kind.EMAIL:
+    """Кнопка «Обновить»: состояние номера из шлюза. У ящика и Instagram состояние ведёт чтение."""
+    if channel.kind != Channel.Kind.WHATSAPP:
         return channel
     try:
         _read_state(channel)
@@ -475,7 +489,7 @@ def _read_mailbox(channel: Channel) -> int:
                 )  # fmt: skip
             stored += _store(channel, event) == "stored"
     Channel.objects.filter(pk=channel.pk).update(
-        mail_uid=found["uid"], mail_uidvalidity=found["uidvalidity"], mail_error=""
+        mail_uid=found["uid"], mail_uidvalidity=found["uidvalidity"], link_error=""
     )
     return stored
 
@@ -490,7 +504,7 @@ def _mail_job(payload: dict) -> None:
             _read_mailbox(channel)
         except mail.MailError as problem:
             failed = True
-            Channel.objects.filter(pk=channel.pk).update(mail_error=problem.code)
+            Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
             if not problem.retry and _set_state(channel, Channel.State.FAILED):
                 # Пароль сменили или ящик закрыт: чтение остановлено до нового подключения.
                 record("chat.channel_state", obj=channel,
@@ -499,10 +513,133 @@ def _mail_job(payload: dict) -> None:
         raise jobs.Failed("mail_error")  # консоль платформы покажет ошибку задания
 
 
+def _instagram_link(channel: Channel) -> tuple[dict, str]:
+    """Страница и токен Instagram из хранилища ключей. Токена нет — ошибка «ig_no_token»."""
+    token = vault.get("meta_page_token")
+    if not token:
+        raise instagram.InstagramError("ig_no_token")
+    secret = vault.get("meta_app_secret")
+    link = instagram.account(token, secret)
+    if channel.ig_account_id and link["ig_id"] != channel.ig_account_id:
+        # Токен сменили на другой аккаунт: старые диалоги принадлежат прежнему аккаунту.
+        raise instagram.InstagramError("ig_other_account")
+    return link, secret
+
+
+def _connect_instagram(channel: Channel, *, actor, request=None) -> Channel:
+    """Подключение Instagram: токен из хранилища ключей, аккаунт компании у Meta.
+
+    Старые сообщения система не читает: чтение идёт с момента подключения.
+    """
+    try:
+        link, _ = _instagram_link(channel)
+    except instagram.InstagramError as problem:
+        Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
+        channel.link_error = problem.code
+        _set_state(channel, Channel.State.FAILED)
+        record("chat.channel_started", actor=actor, request=request, obj=channel,
+               data={"state": channel.state, "error": problem.code})  # fmt: skip
+        return channel
+    channel.ig_page_id, channel.ig_account_id = link["page_id"], link["ig_id"]
+    channel.ig_username, channel.link_error = link["username"][:80], ""
+    if channel.ig_read_at is None:
+        channel.ig_read_at = timezone.now()
+    channel.save(update_fields=["ig_page_id", "ig_account_id", "ig_username", "link_error",
+                                "ig_read_at"])  # fmt: skip
+    _set_state(channel, Channel.State.WORKING)
+    record("chat.channel_started", actor=actor, request=request, obj=channel,
+           data={"state": channel.state, "account": channel.ig_username})  # fmt: skip
+    return channel
+
+
+def _instagram_media(item: dict) -> dict:
+    """Вложение Instagram в папку MEDIA_ROOT. Файл не скачался — сообщение с пометкой ошибки."""
+    try:
+        data, mime = instagram.download(item["url"])
+    except instagram.InstagramError:
+        return {"media_mime": item["mime"], "media_name": item["name"], "media_error": True}
+    return {"stored": (data, item["mime"] or mime, item["name"] or "")}
+
+
+def _instagram_events(event: dict) -> list[dict]:
+    """1 сообщение Instagram — текст и по 1 сообщению на каждое вложение (как у почты)."""
+    base = {"chat_id": event["chat_id"], "phone": "", "from_me": event["from_me"],
+            "name": event["name"], "media": {}, "sent_at": event["sent_at"]}  # fmt: skip
+    found = []
+    if event["text"] or not event["files"]:
+        found.append({**base, "remote_id": event["remote_id"], "kind": "text",
+                      "text": event["text"]})  # fmt: skip
+    for number, item in enumerate(event["files"], start=1):
+        found.append({**base, "remote_id": f"{event['remote_id']}#{number}",
+                      "kind": file_kind(item["mime"]), "text": "", "file": item})  # fmt: skip
+    return found
+
+
+def _instagram_sending(channel: Channel, message: dict) -> bool:
+    """Своё сообщение пришло, пока задание отправки ждёт ответ Meta с его id."""
+    return Message.objects.filter(
+        dialog__channel=channel,
+        dialog__chat_id=message["chat_id"],
+        status=Message.Status.PENDING,
+        text=message["text"],
+    ).exists()
+
+
+def _read_instagram(channel: Channel) -> int:
+    """1 проход по беседам Instagram. Место чтения система сдвигает только после записи сообщений.
+
+    Своё сообщение из системы приходит назад с тем же id: _store его не повторяет.
+    """
+    link, secret = _instagram_link(channel)
+    since = (channel.ig_read_at or timezone.now()).timestamp()
+    found = instagram.fetch(link, since=since - INSTAGRAM_OVERLAP, secret=secret)
+    stored = 0
+    for message in found["events"]:
+        if message["from_me"] and _instagram_sending(channel, message):
+            continue  # сообщение из системы ещё ждёт id от Meta: задание отправки запишет его
+        for event in _instagram_events(message):
+            item = event.pop("file", None)
+            if item is not None:
+                known = Message.objects.filter(dialog__channel=channel,
+                                               remote_id=event["remote_id"]).exists()  # fmt: skip
+                if known:
+                    continue  # файл уже лежит: система не качает его снова
+                media = _instagram_media(item)
+                stored_file = media.pop("stored", None)
+                event["stored_media"] = (
+                    _store_file(channel, *stored_file) if stored_file else media
+                )  # fmt: skip
+            stored += _store(channel, event) == "stored"
+    read_at = datetime.fromtimestamp(max(found["until"], since), tz=UTC)
+    Channel.objects.filter(pk=channel.pk).update(ig_read_at=read_at, link_error="")
+    return stored
+
+
+@jobs.handler(INSTAGRAM, every=INSTAGRAM_EVERY)
+def _instagram_job(payload: dict) -> None:
+    """Раз в минуту: новые сообщения Instagram. Ошибка 1 аккаунта не держит другие."""
+    failed = False
+    accounts = Channel.objects.filter(kind=Channel.Kind.INSTAGRAM, state=Channel.State.WORKING)
+    for channel in accounts.order_by("id"):
+        try:
+            _read_instagram(channel)
+        except instagram.InstagramError as problem:
+            failed = True
+            Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
+            if not problem.retry and _set_state(channel, Channel.State.FAILED):
+                # Токен отозван или аккаунт сменился: чтение остановлено до нового подключения.
+                record("chat.channel_state", obj=channel,
+                       data={"state": channel.state, "error": problem.code})  # fmt: skip
+    if failed:
+        raise jobs.Failed("instagram_error")  # консоль платформы покажет ошибку задания
+
+
 def qr(channel: Channel) -> bytes:
     """Картинка QR-кода для входа номера. Номер уже подключён или не запущен — ошибка."""
     if channel.kind == Channel.Kind.EMAIL:
         raise ApiProblem(422, "not_in_mail")
+    if channel.kind == Channel.Kind.INSTAGRAM:
+        raise ApiProblem(422, "not_in_instagram")
     try:
         text = gateway.qr_text(channel.code)
     except gateway.GatewayError as problem:
@@ -519,9 +656,9 @@ def disconnect(channel: Channel, *, actor, request=None) -> Channel:
     was = channel.state
     # Состояние меняем до запроса: событие шлюза о выходе не станет сигналом риска.
     _set_state(channel, Channel.State.STOPPED)
-    if channel.kind == Channel.Kind.EMAIL:
+    if channel.kind != Channel.Kind.WHATSAPP:
         record("chat.channel_stopped", actor=actor, request=request, obj=channel)
-        return channel  # ящик: система просто перестаёт читать почту
+        return channel  # ящик и Instagram: система просто перестаёт читать сообщения
     try:
         gateway.logout(channel.code)
     except gateway.GatewayError:
@@ -673,6 +810,8 @@ def _link_client(dialog: Dialog, channel: Channel, name: str, *, create: bool = 
     """
     if channel.kind == Channel.Kind.EMAIL:
         return _link_mail_client(dialog, channel, name)
+    if channel.kind == Channel.Kind.INSTAGRAM:
+        return _link_instagram_client(dialog, channel, name)
     if not dialog.phone or dialog.is_staff:
         return  # служебный диалог сотрудника: карточки клиента и лида нет (D-100)
     try:
@@ -706,6 +845,22 @@ def _link_mail_client(dialog: Dialog, channel: Channel, name: str) -> None:
             # Имя отправителя без букв: карточка получает адрес вместо имени.
             client = clients.create_client({**card, "name": dialog.chat_id}, actor=None)
         deals.open_lead(client, owner=_lead_owner(channel), source=channel.kind)
+    dialog.client = client
+
+
+def _link_instagram_client(dialog: Dialog, channel: Channel, name: str) -> None:
+    """Новый собеседник Instagram — лид с карточкой по имени в Instagram (как у почты, D-039).
+
+    Телефона и почты у собеседника Instagram нет: найти его старую карточку система не может.
+    Менеджер объединяет карточки сам, если клиент уже есть.
+    """
+    handle = f"@{name}" if name else f"Instagram {dialog.chat_id[-6:]}"
+    card = {"name": handle, "note": f"Instagram: {handle}"}
+    try:
+        client = clients.create_client(card, actor=None)
+    except ApiProblem:
+        return  # карточка не прошла проверку: диалог остаётся без карточки, он всё равно лид
+    deals.open_lead(client, owner=_lead_owner(channel), source=channel.kind)
     dialog.client = client
 
 
@@ -1629,7 +1784,11 @@ def _send_key(message_id: int) -> str:
 
 
 def _outgoing(user, dialog: Dialog, text: str, origin=Message.Origin.SYSTEM, **fields) -> Message:
-    """Новое сообщение из системы: оно стоит в очереди и видно в ленте."""
+    """Новое сообщение из системы: оно стоит в очереди и видно в ленте.
+
+    Все исходящие идут через эту функцию: правила Instagram проверяет она.
+    """
+    _instagram_rules(dialog, text, fields)
     now = timezone.now()
     message = Message.objects.create(
         dialog=dialog,
@@ -1648,6 +1807,26 @@ def _outgoing(user, dialog: Dialog, text: str, origin=Message.Origin.SYSTEM, **f
         last_at=now, last_text=text[:160], last_kind=fields.get("kind", Message.Kind.TEXT), **seen
     )
     return message
+
+
+def _instagram_rules(dialog: Dialog, text: str, fields: dict) -> None:
+    """Из системы в Instagram уходит только текст до 1000 знаков (D-123).
+
+    Файл Meta берёт только по ссылке из интернета, а сервер компании закрыт для входа.
+    """
+    if dialog.channel.kind != Channel.Kind.INSTAGRAM:
+        return
+    if fields.get("media_path") or fields.get("kind", Message.Kind.TEXT) != Message.Kind.TEXT:
+        raise ApiProblem(422, "not_in_instagram")
+    if len(text) > instagram.MAX_TEXT:
+        raise ApiProblem(422, "ig_too_long")
+
+
+def reply_rules(dialog: Dialog) -> dict:
+    """Что примет канал диалога: предел длины текста (None — нет) и можно ли файл."""
+    if dialog.channel.kind == Channel.Kind.INSTAGRAM:
+        return {"max_text": instagram.MAX_TEXT, "files": False}
+    return {"max_text": None, "files": True}
 
 
 def _post(user, dialog: Dialog, text: str, **fields) -> Message:
@@ -1843,6 +2022,8 @@ def _messenger_only(dialog: Dialog) -> None:
     """Реакция, правка, удаление у всех, голосовое и карточка контакта есть только в WhatsApp."""
     if dialog.channel.kind == Channel.Kind.EMAIL:
         raise ApiProblem(422, "not_in_mail")
+    if dialog.channel.kind == Channel.Kind.INSTAGRAM:
+        raise ApiProblem(422, "not_in_instagram")
 
 
 def _in_whatsapp(message: Message) -> None:
@@ -2183,6 +2364,55 @@ def _send_mail(message: Message, dialog: Dialog, channel: Channel, data: bytes) 
         Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
 
 
+def _send_instagram(message: Message, dialog: Dialog, channel: Channel) -> None:
+    """Текст в Instagram: «прочитано», «печатает…», потом сообщение (Send API Meta).
+
+    Обрыв связи посреди запроса: сообщение могло уйти. Повтор дал бы клиенту 2 сообщения.
+    """
+    if message.media_path or message.kind != Message.Kind.TEXT:
+        raise jobs.Failed("not_in_instagram")  # пересланный файл: в Instagram он не уйдёт
+    claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
+        status=Message.Status.PENDING
+    )
+    if not claimed:
+        return  # сотрудник отменил сообщение в эту секунду
+    try:
+        link, secret = _instagram_link(channel)
+    except instagram.InstagramError as problem:
+        Message.objects.filter(pk=message.pk).update(status=Message.Status.QUEUED)
+        if problem.retry:
+            raise jobs.Retry(problem.code) from None
+        raise jobs.Failed(problem.code) from None
+    wait = show_seconds(channel, message)
+    try:
+        instagram.action(link, dialog.chat_id, "mark_seen", secret)
+        if wait:
+            instagram.action(link, dialog.chat_id, "typing_on", secret)
+    except instagram.InstagramError:
+        pass  # отметки не обязательны: сообщение уходит без них
+    if wait:
+        time.sleep(wait)
+    try:
+        remote_id = instagram.send_text(link, dialog.chat_id, message.text, secret)
+    except instagram.InstagramError as problem:
+        if problem.code in ("ig_down", "ig_unsure"):
+            return _fail_message(message.pk, "send_unsure", unsure=True)
+        Message.objects.filter(pk=message.pk).update(status=Message.Status.QUEUED)
+        if problem.retry:
+            raise jobs.Retry(problem.code) from None
+        raise jobs.Failed(problem.code) from None
+    sent_at = timezone.now()
+    with transaction.atomic():
+        Message.objects.filter(pk=message.pk).update(
+            remote_id=remote_id[:160], status=Message.Status.SENT, sent_at=sent_at, fail_code=""
+        )
+        Message.objects.filter(
+            dialog=dialog, direction=Message.Direction.IN, status=Message.Status.RECEIVED
+        ).update(status=Message.Status.READ)
+        Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
+        Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
+
+
 @jobs.handler(SEND, attempts=3, failed=_send_failed)
 def _send_job(payload: dict) -> None:
     """Отправка 1 сообщения из очереди номера: «печатает…», потом сообщение."""
@@ -2223,6 +2453,8 @@ def _send_job(payload: dict) -> None:
             raise jobs.Failed("no_file") from None
     if channel.kind == Channel.Kind.EMAIL:
         return _send_mail(message, dialog, channel, data)
+    if channel.kind == Channel.Kind.INSTAGRAM:
+        return _send_instagram(message, dialog, channel)
     _mark_seen(dialog)
     claimed = Message.objects.filter(pk=message.pk, status=Message.Status.QUEUED).update(
         status=Message.Status.PENDING

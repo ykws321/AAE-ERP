@@ -135,3 +135,7 @@ export function insertBlock(
   const after = to < text.length && text[to] !== "\n" ? "\n" : "";
   return insertAt(text, from, to, before + block + after);
 }
+
+// Предел текста сообщения из системы. Instagram принимает не больше 1000 знаков (S71, D-123).
+export const MAX_TEXT = 4000;
+export const INSTAGRAM_MAX_TEXT = 1000;

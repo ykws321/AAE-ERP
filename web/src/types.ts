@@ -312,7 +312,8 @@ export type ChatChannel = {
   smtp_port: number;
   mail_login: string;
   mail_password_set: boolean;
-  mail_error: string;
+  link_error: string;
+  ig_username: string;
 };
 
 // Номер на паузе: строка для экрана «Мой день».

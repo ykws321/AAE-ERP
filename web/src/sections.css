@@ -42,6 +42,18 @@
 .ghost:hover {
   background: var(--accent-soft);
 }
+/* Малая кнопка-контур со значком: значок и текст на 1 линии, как у .primary.compact. */
+.ghost.compact {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.ghost.compact svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
 .ghost:disabled {
   cursor: progress;
   opacity: 0.6;
@@ -1466,12 +1478,6 @@ video.msg-media {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
-}
-.number-card .ghost svg {
-  width: 18px;
-  height: 18px;
-  margin-right: 6px;
-  vertical-align: -4px;
 }
 .badge.state-working {
   color: var(--accent);
