@@ -1207,7 +1207,7 @@ export const t = {
     elevenlabs_key: "Нужен для расшифровки голосовых службой ElevenLabs.",
     meta_app_secret: "Нужен для входящих сообщений Instagram.",
     meta_page_token: "Нужен для ответов в Instagram.",
-    cloudflare_tunnel_token: "Нужен для доступа к CRM вне офиса.",
+    cloudflare_tunnel_token: "Не нужен: вход вне офиса идёт через VPN (D-118).",
     telegram_bot_token: "Нужен, только если компания включит утреннюю сводку в Telegram.",
   } as Record<string, string>,
   // Утренняя сводка в Telegram (S55): компания Telegram не использует, сводка выключена.
