@@ -94,3 +94,12 @@ describe("главный экран роли", () => {
     expect(sectionShort("catalog_queue", "accountant")).toBe("Справочник");
   });
 });
+
+describe("текст файла базы (S74)", () => {
+  it("называет длину текста и причину, если текста нет", () => {
+    expect(t.library.text("ok", 12340)).toMatch(/^Текст: 12\s340 знаков/);
+    expect(t.library.text("empty", 0)).toBe("Текста нет: скан или пустой файл");
+    expect(t.library.text("", 0)).toBe("Текст ещё читается");
+    expect(t.library.text("strange", 0)).toBe("Текст ещё читается");
+  });
+});

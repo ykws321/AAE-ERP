@@ -399,6 +399,9 @@ export type LibraryFile = {
   sent: number;
   archived: boolean;
   created_at: string;
+  // Текст файла для агента (S74): ok, empty, unsupported, failed; пусто — ещё не прочитан.
+  text_state: string;
+  text_chars: number;
 };
 
 export type LibraryPage = { total: number; items: LibraryFile[] };

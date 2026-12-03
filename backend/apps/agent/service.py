@@ -12,6 +12,7 @@ from apps.audit.service import record
 from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
@@ -165,6 +166,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
                     examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
                     profile=profiles.prompt_lines(dialog.client_id),
                     files=prompt.file_lines(offered),
+                    excerpts=library.excerpts(said),
                 ),
                 model=policy.model,
                 effort=policy.effort,

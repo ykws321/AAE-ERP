@@ -174,6 +174,7 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             examples=learning.examples_text(learning.similar(said, dialog_id=dialog.pk)),
             profile=profiles.prompt_lines(dialog.client_id),
             files=prompt.file_lines(offered),
+            excerpts=library.excerpts(said),
         ),  # fmt: skip
         model=(engine_of or (policy.model, policy.effort))[0],
         effort=(engine_of or (policy.model, policy.effort))[1],

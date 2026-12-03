@@ -1,5 +1,7 @@
 // Все тексты экрана лежат в этом файле. Компонент не содержит текст на русском языке.
 
+import { formatCount } from "./format";
+
 export const t = {
   company: "AlmatyAgroExport",
   product: "CRM",
@@ -1504,6 +1506,7 @@ export const t = {
     "channels.state": "Проверка состояния номеров",
     "channels.mail": "Чтение почтовых ящиков",
     "channels.instagram": "Чтение Instagram",
+    "library.text": "Чтение текста файлов базы",
     "telegram.updates": "Telegram: сообщения боту",
     "telegram.morning": "Telegram: утренняя сводка",
     "summary.whatsapp": "WhatsApp: утренняя сводка",
@@ -3074,7 +3077,7 @@ export const t = {
     hint: "Фото товара, документы о качестве, прайсы и сканы. Сотрудник и агент прикладывают файл из базы к ответу клиенту.",
     upload: "Загрузить файлы",
     uploadKind: "Вид новых файлов",
-    search: "Название, товар, заметка или имя файла",
+    search: "Название, товар, текст файла или имя файла",
     allKinds: "Все виды",
     archive: "Архив",
     active: "В работе",
@@ -3082,6 +3085,14 @@ export const t = {
     nothing: "Ничего не найдено.",
     count: (total: number) => `Файлов: ${total}`,
     sent: (count: number) => `Отправлен клиентам: ${count}`,
+    // Текст файла для агента (S74).
+    text: (state: string, chars: number) =>
+      ({
+        ok: `Текст: ${formatCount(chars)} знаков, агент берёт выдержки`,
+        empty: "Текста нет: скан или пустой файл",
+        unsupported: "Текст не читается: фото, звук или старый формат .doc и .xls",
+        failed: "Файл не прочитан: он повреждён или слишком большой",
+      })[state] ?? "Текст ещё читается",
     until: (day: string) => `действует до ${day}`,
     expired: (day: string) => `срок истёк ${day}`,
     edit: "Файл базы",
