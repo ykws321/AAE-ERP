@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta
+from typing import Literal
 
 from django.http import FileResponse, HttpResponse
 from django.utils import timezone
@@ -166,6 +167,8 @@ class DialogOut(Schema):
     last_text: str
     # Вид последнего сообщения: строка списка называет его, когда текста нет.
     last_kind: str
+    # Лид: диалог без карточки клиента или клиент с открытой сделкой лида (S70).
+    lead: bool = False
 
 
 class DialogsOut(Schema):
@@ -266,6 +269,7 @@ class DoneOut(Schema):
 class DialogFilter(Schema):
     channel_id: int | None = None
     q: str = Field("", max_length=100)
+    kind: Literal["", "clients", "leads"] = ""
     offset: int = Field(0, ge=0)
 
 
@@ -352,8 +356,11 @@ def _channel(channel: Channel) -> dict:
     }
 
 
-def _dialog(dialog) -> dict:
+def _dialog(dialog, leads: set[int] | None = None) -> dict:
+    # Список считает лидов 1 запросом на страницу; 1 диалог считает сам.
+    leads = service.lead_dialogs([dialog]) if leads is None else leads
     return {
+        "lead": dialog.pk in leads,
         "id": dialog.pk,
         "channel_id": dialog.channel_id,
         "channel": dialog.channel.title,
@@ -536,9 +543,14 @@ def alerts(request):
 @require_action("chat.work")
 def dialogs(request, filters: Query[DialogFilter]):
     rows, total = service.dialogs(
-        request.user, channel_id=filters.channel_id, query=filters.q, offset=filters.offset
+        request.user,
+        channel_id=filters.channel_id,
+        query=filters.q,
+        kind=filters.kind,
+        offset=filters.offset,
     )
-    return {"items": [_dialog(row) for row in rows], "total": total,
+    leads = service.lead_dialogs(rows)
+    return {"items": [_dialog(row, leads) for row in rows], "total": total,
             "waiting": service.waiting_dialogs(request.user)}  # fmt: skip
 
 

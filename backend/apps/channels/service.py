@@ -992,12 +992,23 @@ def set_stop(user, dialog_id: int, stop: bool, *, request=None) -> Dialog:
 # --- Диалоги и сообщения ---------------------------------------------------------
 
 
-def dialogs(user, *, channel_id: int | None = None, query: str = "", offset: int = 0):
+def dialogs(
+    user, *, channel_id: int | None = None, query: str = "", kind: str = "", offset: int = 0
+):
+    """Диалоги номеров сотрудника. kind: «leads» — лиды, «clients» — клиенты (S70).
+
+    Лид — диалог без карточки клиента или клиент с открытой сделкой лида, как у агента.
+    Личный и служебный диалог не лид и не клиент: фильтр их убирает.
+    """
     rows = Dialog.objects.filter(channel__in=visible_channels(user)).select_related(
         "channel", "client"
     )
     if channel_id:
         rows = rows.filter(channel_id=channel_id)
+    if kind:
+        rows = rows.filter(is_personal=False, is_staff=False)
+        lead = Q(client__isnull=True) | Q(client_id__in=deals.lead_client_ids())
+        rows = rows.filter(lead) if kind == "leads" else rows.exclude(lead)
     text = " ".join(query.split())
     if text:
         digits = ascii_digits(text)
@@ -2488,3 +2499,15 @@ def stopped_since(pairs) -> set[int]:
     ):
         found.update(pk for pk in contacts[contact] if moment > since[pk])
     return found
+
+
+def lead_dialogs(rows) -> set[int]:
+    """Диалоги-лиды из списка: строка ставит метку «Лид» (S70)."""
+    leads = deals.lead_ids(row.client_id for row in rows if row.client_id)
+    return {
+        row.pk
+        for row in rows
+        if not row.is_personal
+        and not row.is_staff
+        and (row.client_id is None or row.client_id in leads)
+    }
