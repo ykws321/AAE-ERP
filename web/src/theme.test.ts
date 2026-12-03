@@ -2,6 +2,8 @@
 // Пара ниже порога — текст или метка плохо видны. Тест читает сам файл токенов.
 import { describe, expect, test } from "vitest";
 import css from "./theme.css?raw";
+import page from "../index.html?raw";
+import manifest from "../public/manifest.webmanifest?raw";
 
 function block(start: number): string {
   const open = css.indexOf("{", start);
@@ -103,4 +105,28 @@ test("акцент и метки без синего, голубого и мят
       );
     }
   }
+});
+
+test("акцент без фиолетового тона (владелец, 3 декабря 2026)", () => {
+  for (const theme of [light, dark]) {
+    for (const name of ["accent", "rail-mark"]) {
+      const tone = hue(theme[name]);
+      expect(tone >= 250 && tone <= 330, `--${name} ${theme[name]} ${tone.toFixed(0)}°`).toBe(
+        false,
+      );
+    }
+  }
+});
+
+test("строка браузера и манифест берут фон --bg своей темы", () => {
+  const meta = (scheme: string) =>
+    new RegExp(
+      `name="theme-color" content="(#[0-9a-f]{6})" media="\\(prefers-color-scheme: ${scheme}\\)"`,
+      "i",
+    ).exec(page)?.[1];
+  expect(meta("light")).toBe(light.bg);
+  expect(meta("dark")).toBe(dark.bg);
+  const app = JSON.parse(manifest) as { theme_color: string; background_color: string };
+  expect(app.theme_color).toBe(light.bg);
+  expect(app.background_color).toBe(light.bg);
 });
