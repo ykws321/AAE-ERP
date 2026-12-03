@@ -26,6 +26,8 @@ class Campaign(models.Model):
     text = models.TextField("текст")
     # Второй вариант текста: половина сегмента получает его.
     text_b = models.TextField("текст B", blank=True)
+    # Тема письма: кампания с почтового ящика (S75). У WhatsApp темы нет.
+    subject = models.CharField("тема письма", max_length=160, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     size = models.PositiveIntegerField(default=0)
     control_size = models.PositiveIntegerField(default=0)

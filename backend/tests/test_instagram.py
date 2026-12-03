@@ -454,3 +454,19 @@ def test_manager_draft_for_instagram_has_no_files_and_knows_the_limit(
     assert draft.text == "Да, есть"
     assert "не длиннее 1000 знаков" in seen["system"]
     assert "# Файлы базы" not in seen["user"]
+
+
+def test_order_message_skips_the_instagram_dialog(db):
+    # Instagram пускает сообщение только 24 часа после клиента (S71). Автосообщение заказа
+    # идёт туда, где клиент писал последним, но только на номер или ящик рассылки (S75).
+    card = Client.objects.create(name="Асель", name_key="асель")
+    moment = timezone.now() - timedelta(days=3)
+    for kind, delay in (("whatsapp", 0), ("instagram", 1)):
+        number = Channel.objects.create(code=f"x{kind}", title=kind, kind=kind, mode="send")
+        talk = Dialog.objects.create(channel=number, chat_id=f"{kind}-1", client=card,
+                                     last_at=moment + timedelta(days=delay))  # fmt: skip
+        Message.objects.create(dialog=talk, remote_id=f"R{kind}", direction="in",
+                               origin="client", text="Здравствуйте",
+                               sent_at=moment + timedelta(days=delay))  # fmt: skip
+    found = Dialog.objects.get(pk=service.client_dialog(card.pk))
+    assert found.channel.kind == "whatsapp"

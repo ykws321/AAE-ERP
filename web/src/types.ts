@@ -1307,7 +1307,8 @@ export interface ClientOrders {
 export type CampaignSetup = {
   segments: string[];
   // Номер рассылки: лимит в день и сколько сообщений рассылки ушло сегодня (S76).
-  channels: { id: number; title: string; limit: number; sent_today: number }[];
+  // kind: whatsapp или email — у кампании с ящика есть тема письма (S75).
+  channels: { id: number; title: string; kind: string; limit: number; sent_today: number }[];
   groups: string[];
   can_work: boolean;
   can_approve: boolean;
@@ -1368,6 +1369,8 @@ export type Campaign = {
   channel: string;
   text: string;
   text_b: string;
+  subject: string;
+  channel_kind: string;
   status: string;
   size: number;
   control_size: number;

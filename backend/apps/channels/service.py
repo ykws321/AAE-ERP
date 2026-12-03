@@ -1109,7 +1109,7 @@ def _store(channel: Channel, event: dict) -> str:
         _drop_file(media.get("media_path", ""))
         return verdict
     # Слово «стоп» из истории тоже запрет: клиент просил не писать ему первым.
-    if not from_me and openers.is_stop(text):
+    if not from_me and openers.is_stop(text, letter=channel.kind == Channel.Kind.EMAIL):
         _stop(dialog)
     if history:
         return "stored"  # агент не отвечает на историю, расшифровки нет: файл не забран
@@ -2607,17 +2607,23 @@ def first_counts(channel_ids) -> dict[int, dict]:
     return found
 
 
-def mailing_channels() -> list[dict]:
-    """Номера для рассылки: WhatsApp в режиме «чтение и отправка». Правила рассылки (D-062).
+# Каналы рассылок и автосообщений: WhatsApp и почта (S75, D-136). Instagram — нет.
+MAILING_KINDS = (Channel.Kind.WHATSAPP, Channel.Kind.EMAIL)
 
-    Ящик почты рассылку не делает (S25): он только отвечает на письма.
+
+def mailing_channels() -> list[dict]:
+    """Номера и ящики для рассылки в режиме «чтение и отправка». Правила рассылки (D-062).
+
+    Ящик почты делает рассылку с темой письма (S75, D-136). Instagram рассылку не делает:
+    Meta пускает сообщение только в течение 24 часов после сообщения клиента.
     """
-    rows = Channel.objects.filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+    rows = Channel.objects.filter(kind__in=MAILING_KINDS, mode=Channel.Mode.SEND)
     rows = rows.order_by("title")
     return [
         {
             "id": row.pk,
             "title": row.title,
+            "kind": row.kind,
             "known_limit": row.mailing_known_limit,
             "pause_from": row.mailing_pause_from,
             "pause_to": row.mailing_pause_to,
@@ -2649,7 +2655,8 @@ def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     return found
 
 
-def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True) -> int:
+def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True,
+                 subject: str = "") -> int:  # fmt: skip
     """Сообщение рассылки или автосообщение встаёт в очередь номера.
 
     Запрет («стоп», пауза номера) — ApiProblem. wait_answer: клиент ждёт ответа менеджера —
@@ -2662,8 +2669,11 @@ def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True) -> int:
     # Клиент ждёт ответа: ответ менеджера важнее рекламы. Рассылка ждёт.
     if wait_answer and not openers.is_opener(dialog, timezone.now()):
         raise ApiProblem(409, "client_waiting")
+    # Тема письма — только у ящика: у WhatsApp её нет (S75).
+    mail_box = dialog.channel.kind == Channel.Kind.EMAIL
+    extra = {"subject": subject[:255]} if subject and mail_box else {}
     with transaction.atomic():
-        message = _queue(_outgoing(None, dialog, text, opener=True))
+        message = _queue(_outgoing(None, dialog, text, opener=True, **extra))
     return message.pk
 
 
@@ -2712,10 +2722,12 @@ def dialog_channel(dialog_id: int) -> int | None:
 def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
     """Диалог для автосообщения клиенту: номер в режиме «чтение и отправка», клиент писал сам.
 
-    channel_id пусто — номер, где клиент писал последним. «Стоп» — диалога нет."""
+    channel_id пусто — номер, где клиент писал последним. «Стоп» — диалога нет.
+    Только номер или ящик рассылки: Instagram пускает сообщение лишь 24 часа после клиента."""
     wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
     rows = Dialog.objects.filter(client_id=client_id, is_personal=False, is_staff=False,
-                                 channel__mode=Channel.Mode.SEND).filter(Exists(wrote))  # fmt: skip
+                                 channel__mode=Channel.Mode.SEND,
+                                 channel__kind__in=MAILING_KINDS).filter(Exists(wrote))  # fmt: skip
     if channel_id is not None:
         rows = rows.filter(channel_id=channel_id)
     for dialog in rows.order_by("-last_at", "-id"):

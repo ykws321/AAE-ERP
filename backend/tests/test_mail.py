@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
-from apps.channels import mail, service
+from apps.channels import mail, openers, service
 from apps.channels.models import Channel, Dialog, Message, Stop
 from apps.clients.models import Client
 from apps.deals.models import Deal
@@ -305,7 +305,7 @@ def test_refused_letter_fails_and_unsure_letter_is_not_sent_twice(client, staff,
     assert box.sent == []
 
 
-def test_mailbox_has_no_voice_reactions_qr_or_campaigns(client, staff, box, talk):
+def test_mailbox_has_no_voice_reactions_or_qr_and_mails_campaigns(client, staff, box, talk):
     incoming = talk.messages.first()
     answer = post_json(client, f"{CHAT}/messages/{incoming.pk}/react", {"emoji": "👍"})
     assert (answer.status_code, answer.json()) == (422, {"error": "not_in_mail"})
@@ -315,7 +315,8 @@ def test_mailbox_has_no_voice_reactions_qr_or_campaigns(client, staff, box, talk
     login(client, staff["head"])
     answer = client.get(f"{CHAT}/channels/{talk.channel_id}/qr")
     assert (answer.status_code, answer.json()) == (422, {"error": "not_in_mail"})
-    assert service.mailing_channels() == []
+    # Ящик в режиме «чтение и отправка» делает рассылку кампаний с темой письма (S75, D-136).
+    assert [row["kind"] for row in service.mailing_channels()] == ["email"]
     # Выход ящика не зовёт шлюз WhatsApp: система перестаёт читать почту.
     stopped = post_json(client, f"{CHAT}/channels/{talk.channel_id}/logout").json()
     assert stopped["state"] == "stopped"
@@ -331,3 +332,19 @@ def test_long_address_fits_and_stop_word_keeps_it_whole(client, staff, box):
     dialog = Dialog.objects.get()
     assert (dialog.chat_id, Message.objects.get().text) == (address, "стоп")
     assert Stop.objects.get().contact == address
+
+
+def test_stop_letter_with_a_signature_stops_the_campaign_mail(client, staff, box, talk):
+    # Письмо кампании просит ответить «стоп» (S75). Почтовая программа ставит под ответом
+    # подпись, а цитату система уже убрала: «стоп» в первой строке — отказ.
+    signed = "Стоп\n\n--\nАйгуль, кафе «Ромашка»\nОтправлено с iPhone"
+    box.inbox.append((2, letter(message_id="<m2@cafe.kz>", subject="Re: Новинка", text=signed)))
+    # Отрицательная проверка: вопрос со словом «стоп» в начале — не отказ.
+    asked = "Стоп, а сколько стоит доставка?\n\n--\nАйгуль"
+    box.inbox.append((3, letter(sender="Асель <asel@cafe.kz>", message_id="<m3@cafe.kz>",
+                                text=asked)))  # fmt: skip
+    service._mail_job({})
+    assert list(Stop.objects.values_list("contact", flat=True)) == ["aigul@cafe.kz"]
+    # Сообщение WhatsApp подписи не имеет: там отказ — только всё сообщение целиком.
+    assert openers.is_stop("Стоп\nСпасибо", letter=True)
+    assert not openers.is_stop("Стоп\nСпасибо")

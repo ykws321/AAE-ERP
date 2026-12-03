@@ -157,6 +157,9 @@ function NumberForm(props: {
       body.typing_on = typing;
       body.typing_cps = Number(speed) || 0;
       body.typing_max = Number(typingMax) || 0;
+    }
+    // Ящик тоже делает рассылку (S75): у него те же лимиты, пауза, часы и дни.
+    if (channel && !instagram) {
       body.mailing_new_limit = Number(limit) || 0;
       body.mailing_known_limit = Number(known) || 0;
       body.mailing_pause_from = Number(pauseFrom) || 0;
@@ -387,13 +390,13 @@ function NumberForm(props: {
             )}
           </fieldset>
         )}
-        {channel && !mailbox && !instagram && (
+        {channel && !instagram && (
           <fieldset className="checks">
             <legend>{t.chat.mailing}</legend>
             <p className="form-hint">{t.chat.mailingHint}</p>
             <div className="pair">
               <label className="field">
-                {t.chat.mailingNew}
+                {mailbox ? t.chat.mailingNewMail : t.chat.mailingNew}
                 <input
                   type="number"
                   min={1}
@@ -404,7 +407,7 @@ function NumberForm(props: {
                 <small className="form-hint">{t.chat.mailingNewHint(limitTop)}</small>
               </label>
               <label className="field">
-                {t.chat.mailingKnown}
+                {mailbox ? t.chat.mailingKnownMail : t.chat.mailingKnown}
                 <input
                   type="number"
                   min={1}
@@ -680,16 +683,20 @@ export default function Numbers(props: {
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
-              {messenger && (
+              {(messenger || mailbox) && (
                 <p className="muted num">
                   {t.chat.firstLine(channel.first_today, channel.first_week)}
                 </p>
               )}
-              {!messenger ? (
+              {!messenger && (
                 <p className="muted">{mailbox ? t.chat.mailRead : t.chat.instagramRead}</p>
-              ) : (
+              )}
+              {(messenger || mailbox) && (
                 <p className="muted num">
-                  {t.chat.mailingLine(channel.mailing_new_limit, channel.mailing_known_limit)}
+                  {(mailbox ? t.chat.mailingLineMail : t.chat.mailingLine)(
+                    channel.mailing_new_limit,
+                    channel.mailing_known_limit,
+                  )}
                 </p>
               )}
               <History channel={channel} />

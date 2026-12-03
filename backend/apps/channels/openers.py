@@ -46,9 +46,19 @@ def is_opener(dialog: Dialog, now: datetime) -> bool:
     return answer is not None and now >= answer.sent_at + REPLY_WINDOW
 
 
-def is_stop(text: str) -> bool:
-    """Всё сообщение — слово отказа. Регистр, пробелы и знаки не важны."""
-    return "".join(sign for sign in text.casefold() if sign.isalnum()) in STOP_WORDS
+def is_stop(text: str, *, letter: bool = False) -> bool:
+    """Всё сообщение — слово отказа. Регистр, пробелы и знаки не важны.
+
+    letter: письмо. Под ответом почтовая программа ставит подпись: отказ — первая строка (S75).
+    """
+
+    def bare(part: str) -> str:
+        return "".join(sign for sign in part.casefold() if sign.isalnum())
+
+    if bare(text) in STOP_WORDS:
+        return True
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    return letter and bare(first) in STOP_WORDS
 
 
 def contact(dialog: Dialog) -> str:
