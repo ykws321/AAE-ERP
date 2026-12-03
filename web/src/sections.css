@@ -2037,6 +2037,20 @@ p.qr-done {
   margin: 0 0 4px;
   font-size: var(--t-l);
 }
+/* Сквозные скиллы (S72): короткий список над таблицей готовности. */
+.cross-skills {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 8px 0 calc(var(--gap) * 1.5);
+  list-style: none;
+}
+.cross-skills li {
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
 .rows.figures .rows-head,
 .rows.figures .row {
   grid-template-columns: minmax(0, 2fr) repeat(var(--figure-columns), minmax(0, 1fr));

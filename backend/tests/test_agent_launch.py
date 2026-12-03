@@ -60,8 +60,9 @@ class FakeModel:
         self.answer = json.dumps({"action": "draft", "text": REPLY, "note": "Новый лид"})
         self.error = None
 
-    def __call__(self, system, user, *, model, key, max_tokens=700):
-        self.calls.append({"system": system, "user": user, "key": key})
+    def __call__(self, system, user, *, model, key, max_tokens=700, effort=""):
+        self.calls.append({"system": system, "user": user, "key": key, "model": model,
+                           "effort": effort})  # fmt: skip
         if self.error:
             raise llm.LlmError(self.error)
         return llm.Answer(self.answer, 900, 40)
@@ -868,3 +869,37 @@ def test_manager_redoes_a_draft_by_voice(client, world, model, clock, monkeypatc
     lost = client.post(f"{AGENT}/dialogs/{hidden.pk}/draft/voice",
                        {"file": SimpleUploadedFile("v.webm", webm, "audio/webm")})  # fmt: skip
     assert lost.status_code == 404 and heard == []
+
+
+def test_launch_model_and_effort_reach_the_model(client, world, model, clock):
+    """S72: модель и уровень усилия запуска; пусто — как в настройке агента."""
+    login(client, world["boss"])
+    body = {"skill": "first_reply", "function": "learn", "model": " claude-opus-5-5 ",
+            "effort": "low"}  # fmt: skip
+    card = post_json(client, f"{AGENT}/launches", body).json()
+    assert (card["model"], card["effort"]) == ("claude-opus-5-5", "low")
+    for bad, code in (({"model": "x y"}, "bad_model"), ({"effort": "adaptive"}, "bad_effort")):
+        answer = post_json(client, f"{AGENT}/launches", {"skill": "qualify", "function": "learn",
+                                                         **bad})  # fmt: skip
+        assert (answer.status_code, answer.json()) == (422, {"error": code}), code
+    listed = client.get(f"{AGENT}/launches").json()
+    assert listed["cross"] == ["voice", "rules", "salesman"]
+    say("Здравствуйте, есть глазурь?")
+    work(clock)
+    assert (model.calls[-1]["model"], model.calls[-1]["effort"]) == ("claude-opus-5-5", "low")
+    # Поля запуска пустые: модель и усилие из настройки агента.
+    post_json(client, f"{AGENT}/launches/{card['id']}", {"model": "", "effort": ""})
+    policy = post_json(client, f"{AGENT}/policy", {"effort": "high"}).json()
+    assert (policy["model"], policy["effort"]) == ("claude-sonnet-5-5", "high")
+    answer = post_json(client, f"{AGENT}/policy", {"effort": "turbo"})
+    assert (answer.status_code, answer.json()) == (422, {"error": "bad_effort"})
+    clock.step(minutes=1)
+    say("А цена?")
+    work(clock)
+    assert (model.calls[-1]["model"], model.calls[-1]["effort"]) == ("claude-sonnet-5-5", "high")
+
+
+def test_new_policy_takes_medium_effort_for_chat(db):
+    """Для чата документация Claude советует medium или low: настройка начинается с medium."""
+    Policy.objects.all().delete()
+    assert runner.get_policy().effort == "medium"

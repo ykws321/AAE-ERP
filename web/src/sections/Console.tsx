@@ -18,6 +18,7 @@ import { ErrorLine, Modal, PageTitle, PasswordField, TextField } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
 import OnecPart from "./OnecPart";
 import { useViews } from "../nav";
+import { EffortField, ModelField } from "./EngineFields";
 
 const API = "/api/v1/console/secrets";
 type Rows = { items: SecretRow[] };
@@ -190,6 +191,7 @@ function AgentBlock({ turn }: { turn: number }) {
   const [on, setOn] = useState(false);
   const [intro, setIntro] = useState("");
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   const [limit, setLimit] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -200,6 +202,7 @@ function AgentBlock({ turn }: { turn: number }) {
     setOn(data.drafts_on);
     setIntro(data.intro);
     setModel(data.model);
+    setEffort(data.effort);
     setLimit(String(data.daily_limit));
   }
 
@@ -218,7 +221,7 @@ function AgentBlock({ turn }: { turn: number }) {
     setBusy(true);
     setNote("");
     try {
-      const body = { drafts_on: on, intro, model, daily_limit: Number(limit) || 0 };
+      const body = { drafts_on: on, intro, model, effort, daily_limit: Number(limit) || 0 };
       fill(await postJson<AgentPolicy>("/api/v1/agent/policy", body));
       setError("");
       setNote(t.agent.saved);
@@ -244,7 +247,13 @@ function AgentBlock({ turn }: { turn: number }) {
           <TextField label={t.agent.intro} value={intro} onChange={setIntro} />
           <p className="form-hint">{t.agent.introHint}</p>
           <div className="pair">
-            <TextField label={t.agent.model} value={model} onChange={setModel} />
+            <ModelField id="policy-models" value={model} onChange={setModel} />
+            <EffortField value={effort} onChange={setEffort} />
+          </div>
+          <p className="form-hint">
+            {t.agent.modelHint} {t.agent.effortHint}
+          </p>
+          <div className="pair">
             <label className="field">
               {t.agent.limit}
               <input

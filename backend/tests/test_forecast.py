@@ -229,7 +229,7 @@ def test_ai_analysis_by_button(client, staff, history, monkeypatch):  # noqa: F8
     monkeypatch.setattr(timezone, "now", lambda: at(TODAY, 9))
     asked = []
 
-    def answer(system, user, *, model, key, max_tokens):
+    def answer(system, user, *, model, key, max_tokens, effort=""):
         asked.append(user)
         return llm.Answer(text=" Дела идут ровно. ", tokens_in=900, tokens_out=120)
 

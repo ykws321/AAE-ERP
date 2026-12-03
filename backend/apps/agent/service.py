@@ -36,6 +36,7 @@ def policy_view() -> dict:
         "drafts_on": policy.drafts_on,
         "intro": policy.intro,
         "model": policy.model,
+        "effort": policy.effort,
         "daily_limit": policy.daily_limit,
         "key_set": bool(vault.get("ai_key")),
         "calls_today": runner.calls_today(),
@@ -48,6 +49,24 @@ def policy_view() -> dict:
     }
 
 
+def _model(value, *, empty: bool = False) -> str:
+    """Имя модели ИИ: буквы, цифры, «.», «:», «-». empty: пусто — как в настройке агента."""
+    text = " ".join(str(value or "").split())
+    if empty and not text:
+        return ""
+    if not re.fullmatch(r"[\w.:-]{3,60}", text):
+        raise ApiProblem(422, "bad_model")
+    return text
+
+
+def _effort(value) -> str:
+    """Уровень усилия модели. Пусто — уровень модели по умолчанию."""
+    text = str(value or "")
+    if text and text not in llm.EFFORTS:
+        raise ApiProblem(422, "bad_effort")
+    return text
+
+
 def set_policy(changes: dict, *, actor, request=None) -> dict:
     """Правка настройки агента. В запросе только те поля, которые человек меняет."""
     with transaction.atomic():
@@ -56,17 +75,18 @@ def set_policy(changes: dict, *, actor, request=None) -> dict:
         done = {}
         if changes.get("drafts_on") is not None and bool(changes["drafts_on"]) != policy.drafts_on:
             policy.drafts_on = done["drafts_on"] = bool(changes["drafts_on"])
-        for name, limit in (("intro", 200), ("model", 60)):
-            if changes.get(name) is None:
-                continue
-            text = " ".join(str(changes[name]).split())
-            if len(text) > limit:
+        if changes.get("intro") is not None:
+            text = " ".join(str(changes["intro"]).split())
+            if len(text) > 200:
                 raise ApiProblem(422, "too_long")
-            if name == "model" and not re.fullmatch(r"[\w.:-]{3,60}", text):
-                raise ApiProblem(422, "bad_model")
-            if text != getattr(policy, name):
-                setattr(policy, name, text)
-                done[name] = text
+            if text != policy.intro:
+                policy.intro = done["intro"] = text
+        if changes.get("model") is not None:
+            text = _model(changes["model"])
+            if text != policy.model:
+                policy.model = done["model"] = text
+        if changes.get("effort") is not None and changes["effort"] != policy.effort:
+            policy.effort = done["effort"] = _effort(changes["effort"])
         if changes.get("daily_limit") is not None:
             limit = changes["daily_limit"]
             if not 1 <= limit <= 5000:
@@ -125,10 +145,17 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
             raise ApiProblem(409, "ai_key_missing")
         if runner.calls_today() >= policy.daily_limit:
             raise ApiProblem(429, "agent_limit")
-        offered = runner.offer_files(said)
+        accepts = channels.reply_rules(dialog)
+        # Канал не примет файл (Instagram, D-123): черновику файлы не предлагаются.
+        offered = runner.offer_files(said) if accepts["files"] else []
         try:
             answer = llm.complete(
-                prompt.system(policy.intro, lessons=learning.lessons_for(""), files=bool(offered)),
+                prompt.system(
+                    policy.intro,
+                    lessons=learning.lessons_for(""),
+                    files=bool(offered),
+                    max_text=accepts["max_text"],
+                ),
                 prompt.user(
                     dialog=dialog,
                     messages=channels.history(dialog),
@@ -140,6 +167,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
                     files=prompt.file_lines(offered),
                 ),
                 model=policy.model,
+                effort=policy.effort,
                 key=key,
             )
         except llm.LlmError as problem:
@@ -188,7 +216,7 @@ def drop(user, dialog_id: int, *, request=None) -> None:
 # --- Запуски агента: карточка запуска, пауза, «Стоп» --------------------------------------
 
 LAUNCH_FIELDS = ("skill", "function", "circle", "channel_ids", "hours", "max_messages", "volume",
-                 "daily_dialogs", "intro", "stop_on_complaint")  # fmt: skip
+                 "daily_dialogs", "intro", "stop_on_complaint", "model", "effort")  # fmt: skip
 # Черновики и «сам» пишут клиенту: в 1 круге скилла работает 1 такой запуск.
 TO_CLIENT = (Launch.Function.DRAFT, Launch.Function.AUTO)
 
@@ -234,6 +262,10 @@ def _clean_launch(data: dict, launch: Launch | None) -> dict:
         clean["intro"] = intro
     if "stop_on_complaint" in data:
         clean["stop_on_complaint"] = bool(data["stop_on_complaint"])
+    if "model" in data:
+        clean["model"] = _model(data["model"], empty=True)
+    if "effort" in data:
+        clean["effort"] = _effort(data["effort"])
     if "channel_ids" in data:
         ids = sorted({int(pk) for pk in data["channel_ids"] or []})
         found = channels.channels_by_ids(ids)
@@ -547,6 +579,11 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
     ).get(pk=run.pk)
 
 
+def cross_skills() -> list[str]:
+    """Сквозные скиллы без приставки «aae-»: voice, rules, salesman. Их включать не нужно."""
+    return [name.removeprefix("aae-") for name in catalog.CROSS]
+
+
 def readiness() -> list[dict]:
     """Показатели готовности каждого скилла. Это совет: функцию включают и без них."""
     result = []
@@ -585,7 +622,8 @@ def ask_text(kind: str, system: str, user: str, *, max_tokens: int = 1500) -> st
     if runner.calls_today() >= policy.daily_limit:
         raise ApiProblem(429, "agent_limit")
     try:
-        answer = llm.complete(system, user, model=policy.model, key=key, max_tokens=max_tokens)
+        answer = llm.complete(system, user, model=policy.model, key=key, max_tokens=max_tokens,
+                              effort=policy.effort)  # fmt: skip
     except llm.LlmError as problem:
         raise ApiProblem(502, problem.code) from None
     LearnCall.objects.create(kind=kind, model=policy.model, tokens_in=answer.tokens_in,

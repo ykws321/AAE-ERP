@@ -453,6 +453,7 @@ export type AgentPolicy = {
   drafts_on: boolean;
   intro: string;
   model: string;
+  effort: string;
   daily_limit: number;
   key_set: boolean;
   calls_today: number;
@@ -490,6 +491,8 @@ export type AgentLaunch = {
   volume: number | null;
   daily_dialogs: number;
   intro: string;
+  model: string;
+  effort: string;
   stop_on_complaint: boolean;
   state: "on" | "paused" | "off";
   reason: string;
@@ -520,6 +523,8 @@ export type AgentReadiness = {
 export type AgentLaunches = {
   items: AgentLaunch[];
   readiness: AgentReadiness[];
+  // Сквозные скиллы: работают в каждом ответе агента (S72).
+  cross: string[];
   channels: { id: number; title: string }[];
   can_edit: boolean;
 };

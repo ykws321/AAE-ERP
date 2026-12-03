@@ -46,7 +46,7 @@ class FakeModel:
         self.answer = json.dumps({"action": "draft", "text": REPLY, "note": "Новый лид"})
         self.error = None
 
-    def __call__(self, system, user, *, model, key, max_tokens=700):
+    def __call__(self, system, user, *, model, key, max_tokens=700, effort=""):
         self.calls.append({"system": system, "user": user, "model": model, "key": key})
         if self.error:
             raise llm.LlmError(self.error)
@@ -95,7 +95,7 @@ def test_drafts_are_off_until_the_platform_owner_turns_them_on(client, world, mo
     login(client, world["m1"])
     start = client.get(f"{AGENT}/policy").json()
     assert start == {"drafts_on": False, "intro": "", "model": "claude-sonnet-5-5",
-                     "daily_limit": 200, "key_set": False, "calls_today": 0,
+                     "effort": "medium", "daily_limit": 200, "key_set": False, "calls_today": 0,
                      "work_from": "09:00", "work_to": "18:00", "work_days": "12345",
                      "wait_minutes": 3, "prices_on": False,
                      "handoff_text": "Спасибо! Передаю ваш вопрос менеджеру. "
@@ -399,8 +399,15 @@ def test_model_request_and_its_errors(monkeypatch, settings):
     headers = {name.lower(): value for name, value in request.header_items()}
     assert headers["x-api-key"] == KEY and headers["anthropic-version"] == "2023-06-01"
     body = json.loads(request.data)
-    assert body == {"model": "claude-sonnet-5-5", "max_tokens": 700, "system": "правила",
+    # Размышление модели идёт в max_tokens: к длине ответа система прибавляет запас.
+    assert body == {"model": "claude-sonnet-5-5", "max_tokens": 700 + llm.THINKING_ROOM,
+                    "system": "правила",
                     "messages": [{"role": "user", "content": "вопрос"}]}  # fmt: skip
+    # Уровень усилия идёт в output_config; неизвестное значение не уходит.
+    llm.complete("s", "u", model="m", key=KEY, effort="low")
+    assert json.loads(http.requests[-1].data)["output_config"] == {"effort": "low"}
+    llm.complete("s", "u", model="m", key=KEY, effort="adaptive")
+    assert "output_config" not in json.loads(http.requests[-1].data)
     assert KEY not in request.data.decode()
     cases = (
         (401, "auth"),
@@ -412,6 +419,11 @@ def test_model_request_and_its_errors(monkeypatch, settings):
         (urllib.error.URLError("x"), "down"),
         ({"content": []}, "bad"),
         (["x"], "bad"),
+        # Ответ оборвался на пределе: обрезанный JSON дальше не идёт.
+        (
+            {"content": [{"type": "text", "text": '{"action": "dr'}], "stop_reason": "max_tokens"},
+            "cut",
+        ),
     )
     for reply, kind in cases:
         http.answer = reply

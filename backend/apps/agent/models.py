@@ -14,6 +14,9 @@ class Policy(models.Model):
     # Как агент называет себя, решает компания (limits.md, пункт 4).
     intro = models.CharField("представление", max_length=200, blank=True)
     model = models.CharField("модель ИИ", max_length=60, default="claude-sonnet-5-5")
+    # Уровень усилия модели (S72). Для чата документация Claude советует medium или low.
+    # Пусто — уровень модели по умолчанию.
+    effort = models.CharField("уровень усилия", max_length=10, default="medium", blank=True)
     daily_limit = models.PositiveIntegerField("запросов к модели в день", default=200)
     # Кнопка «Стоп»: все запуски агента стоят, пока владелец платформы не снимет остановку.
     stopped_at = models.DateTimeField(null=True, blank=True)
@@ -123,6 +126,9 @@ class Launch(models.Model):
     daily_dialogs = models.PositiveIntegerField(default=30)
     # Как агент называет себя в этом запуске. Пусто — поле «Представление» настройки агента.
     intro = models.CharField(max_length=200, blank=True)
+    # Модель и уровень усилия запуска (S72). Пусто — как в настройке агента.
+    model = models.CharField(max_length=60, blank=True)
+    effort = models.CharField(max_length=10, blank=True)
     stop_on_complaint = models.BooleanField(default=True)
     state = models.CharField(max_length=10, choices=State.choices, default=State.ON)
     reason = models.CharField("причина паузы", max_length=30, blank=True)

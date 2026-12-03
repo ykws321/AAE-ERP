@@ -133,7 +133,15 @@ def offer_files(said: str) -> list:
     return sorted(library.candidates(), key=lambda item: -score(item))[:OFFER]
 
 
-def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool):
+def engine(launches, policy: Policy) -> tuple[str, str]:
+    """Модель и уровень усилия ответа: первый запуск, где они заданы, иначе настройка агента."""
+    model = next((launch.model for launch in launches if launch.model), policy.model)
+    effort = next((launch.effort for launch in launches if launch.effort), policy.effort)
+    return model, effort
+
+
+def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool,
+              engine_of: tuple[str, str] | None = None):  # fmt: skip
     """1 запрос к модели. Отдаёт ответ модели, цены каталога, которые агенту можно назвать,
     и файлы базы, которые агенту можно приложить."""
     found = None
@@ -167,7 +175,8 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
             profile=profiles.prompt_lines(dialog.client_id),
             files=prompt.file_lines(offered),
         ),  # fmt: skip
-        model=policy.model,
+        model=(engine_of or (policy.model, policy.effort))[0],
+        effort=(engine_of or (policy.model, policy.effort))[1],
         key=vault.get("ai_key"),
     )
     return answer, allowed, offered
@@ -392,8 +401,10 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
             return
         send = any(launch.function == Launch.Function.AUTO for launch in launches)
         intro = next((launch.intro for launch in launches if launch.intro), policy.intro)
+        model, effort = engine(launches, policy)
         try:
-            answer, allowed, offered = _generate(dialog, message, skill, policy, intro, send)
+            answer, allowed, offered = _generate(dialog, message, skill, policy, intro, send,
+                                                 (model, effort))  # fmt: skip
         except llm.LlmError as problem:
             for launch in launches:
                 Run.objects.create(launch=launch, skill=skill, function=launch.function,
@@ -401,7 +412,7 @@ def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy)
                                    reason=problem.code)  # fmt: skip
             return
         action, text, note = parse_answer(answer.text)
-        result.update(model=policy.model, note=note[:500], tokens_in=answer.tokens_in,
+        result.update(model=model, note=note[:500], tokens_in=answer.tokens_in,
                       tokens_out=answer.tokens_out)  # fmt: skip
         verdict = rules.check(text, allowed) if text else ""
         if action == "handoff" or not text:

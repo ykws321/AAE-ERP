@@ -22,6 +22,7 @@ import type {
 import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
+import { EffortField, ModelField } from "./EngineFields";
 
 const API = "/api/v1/agent";
 const p = t.agentPage;
@@ -229,7 +230,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
           </li>
         ))}
       </ul>
-      <Readiness rows={data.readiness} />
+      <Readiness rows={data.readiness} cross={data.cross} />
       {editing && (
         <LaunchForm
           launch={editing === "new" ? null : editing}
@@ -293,6 +294,17 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
             <dd>{launch.stop_on_complaint ? p.pauseOnComplaint : p.goOnComplaint}</dd>
           </>
         )}
+        <dt>{p.engine}</dt>
+        <dd>
+          {launch.model || launch.effort
+            ? [
+                launch.model || t.agent.efforts[""],
+                launch.effort ? (t.agent.efforts[launch.effort] ?? launch.effort) : "",
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : p.engineFromConsole}
+        </dd>
         <dt>{p.author}</dt>
         <dd>{launch.created_by}</dd>
       </dl>
@@ -348,9 +360,16 @@ function Figures(props: { label: string; head: string[]; rows: ReactNode[][] }) 
   );
 }
 
-function Readiness({ rows }: { rows: AgentReadiness[] }) {
+function Readiness({ rows, cross }: { rows: AgentReadiness[]; cross: string[] }) {
   return (
     <section className="agent-part">
+      <h2>{p.cross}</h2>
+      <p className="muted">{p.crossHint}</p>
+      <ul className="cross-skills">
+        {cross.map((code) => (
+          <li key={code}>{p.crossNames[code] ?? code}</li>
+        ))}
+      </ul>
       <h2>{p.readiness}</h2>
       <p className="muted">{p.readinessHint}</p>
       <Figures
@@ -392,6 +411,8 @@ function LaunchForm(props: {
   const [volume, setVolume] = useState(String(launch?.volume ?? ""));
   const [daily, setDaily] = useState(String(launch?.daily_dialogs ?? 30));
   const [intro, setIntro] = useState(launch?.intro ?? "");
+  const [model, setModel] = useState(launch?.model ?? "");
+  const [effort, setEffort] = useState(launch?.effort ?? "");
   const [stopOnComplaint, setStopOnComplaint] = useState(launch?.stop_on_complaint ?? true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -414,6 +435,8 @@ function LaunchForm(props: {
       daily_dialogs: Number(daily) || 0,
       intro,
       stop_on_complaint: stopOnComplaint,
+      model,
+      effort,
     };
     try {
       await postJson(launch ? `${API}/launches/${launch.id}` : `${API}/launches`, body);
@@ -552,6 +575,16 @@ function LaunchForm(props: {
             </label>
           </>
         )}
+        <div className="pair">
+          <ModelField
+            id="launch-models"
+            value={model}
+            onChange={setModel}
+            placeholder={p.engineFromConsole}
+          />
+          <EffortField value={effort} onChange={setEffort} inherit={p.engineFromConsole} />
+        </div>
+        <p className="form-hint">{p.engineHint}</p>
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>
