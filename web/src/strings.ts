@@ -2344,6 +2344,9 @@ export const t = {
     segment: "Сегмент",
     city: "Город",
     channel: "Номер рассылки",
+    // Номер в списке кампании (S76): сколько сообщений рассылки ушло сегодня из лимита.
+    channelLoad: (title: string, sent: number, limit: number) =>
+      `${title} — сегодня ${sent} из ${limit}`,
     text: "Текст сообщения",
     textB: "Вариант Б",
     textBHint:
@@ -3268,6 +3271,9 @@ export const t = {
     mailingKnownHint: "С кем уже есть переписка. От 1 до 500.",
     mailingLine: (fresh: number, known: number) =>
       `Рассылка в день: новые номера ${fresh}, номера с перепиской ${known}`,
+    // Счётчик номера (S76): все сообщения первым — рассылки, автосообщения, сотрудники.
+    firstLine: (today: number, week: number) =>
+      `Написал первым: сегодня ${today}, за 7 дней ${week}`,
     pauseFrom: "Пауза между сообщениями рассылки: от, минут",
     pauseTo: "Пауза: до, минут",
     hoursFrom: "Рассылка с",

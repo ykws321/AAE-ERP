@@ -78,6 +78,9 @@ class ChannelOut(Schema):
     mail_password_set: bool
     link_error: str
     ig_username: str
+    # Сколько раз номер написал первым: сегодня и за 7 дней (S76).
+    first_today: int
+    first_week: int
 
 
 class AlertOut(Schema):
@@ -318,7 +321,9 @@ def _person(user) -> dict:
     return {"id": user.pk, "name": _name(user), "role": user.role}
 
 
-def _channel(channel: Channel) -> dict:
+def _channel(channel: Channel, counts: dict | None = None) -> dict:
+    # Список считает 1 запросом на все номера; 1 номер считает сам (S76).
+    counts = (counts or service.first_counts([channel.pk])).get(channel.pk, {})
     return {
         "id": channel.pk,
         "kind": channel.kind,
@@ -355,6 +360,8 @@ def _channel(channel: Channel) -> dict:
         "mail_password_set": bool(channel.mail_secret),
         "link_error": channel.link_error,
         "ig_username": channel.ig_username,
+        "first_today": counts.get("today", 0),
+        "first_week": counts.get("week", 0),
     }
 
 
@@ -452,8 +459,10 @@ def _one(request, message) -> dict:
 def channels(request):
     """Номера, которые видит человек. Список сотрудников нужен только тому, кто ведёт номера."""
     people = service.staff() if has_action(request.user, "chat.numbers") else []
+    rows = list(service.visible_channels(request.user))
+    counts = service.first_counts([row.pk for row in rows])
     return {
-        "items": [_channel(row) for row in service.visible_channels(request.user)],
+        "items": [_channel(row, counts) for row in rows],
         "people": [_person(user) for user in people],
         "rules": Channel.LeadRule.values,
     }

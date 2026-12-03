@@ -314,6 +314,9 @@ export type ChatChannel = {
   mail_password_set: boolean;
   link_error: string;
   ig_username: string;
+  // Сколько раз номер написал первым: сегодня и за 7 дней (S76).
+  first_today: number;
+  first_week: number;
 };
 
 // Номер на паузе: строка для экрана «Мой день».
@@ -1303,7 +1306,8 @@ export interface ClientOrders {
 // Раздел «Кампании» (S40).
 export type CampaignSetup = {
   segments: string[];
-  channels: { id: number; title: string }[];
+  // Номер рассылки: лимит в день и сколько сообщений рассылки ушло сегодня (S76).
+  channels: { id: number; title: string; limit: number; sent_today: number }[];
   groups: string[];
   can_work: boolean;
   can_approve: boolean;

@@ -324,6 +324,13 @@ def _skip(row: Recipient, reason: str):
     row.save(update_fields=["state", "reason"])
 
 
+def sent_today(channel_id: int, now: datetime) -> int:
+    """Сообщения рассылки с номера за местный день: по ним действует лимит номера (D-062)."""
+    today = timezone.localtime(now).date()
+    return Recipient.objects.filter(campaign__channel_id=channel_id, state=Recipient.State.SENT,
+                                    sent_at__date=today).count()  # fmt: skip
+
+
 def send_next(campaign: Campaign, now: datetime) -> str:
     """1 сообщение кампании, если правила номера позволяют. Ответ — что произошло."""
     rules = _channel(campaign.channel_id)
@@ -336,8 +343,7 @@ def send_next(campaign: Campaign, now: datetime) -> str:
     last = lane.order_by("-sent_at", "-id").first()
     if last and now < last.sent_at + _pause(rules, last):
         return "pause"
-    today = timezone.localtime(now).date()
-    if lane.filter(sent_at__date=today).count() >= rules["known_limit"]:
+    if sent_today(campaign.channel_id, now) >= rules["known_limit"]:
         return "limit"
     waiting = campaign.recipients.filter(state=Recipient.State.PENDING, control=False)
     row = waiting.filter(due_at__lte=now).order_by("due_at", "id").first()
@@ -558,7 +564,13 @@ def setup(user) -> dict:
     return {
         "segments": list(SEGMENTS),
         "channels": [
-            {"id": row["id"], "title": row["title"]} for row in channels.mailing_channels()
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "limit": row["known_limit"],
+                "sent_today": sent_today(row["id"], timezone.now()),
+            }
+            for row in channels.mailing_channels()
         ],  # fmt: skip
         "groups": catalog.group_names(),
         "can_work": has_action(user, "campaigns.work"),

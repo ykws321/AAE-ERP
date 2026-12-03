@@ -244,7 +244,7 @@ function CampaignEditor(props: {
             <select value={channel} onChange={(event) => setChannel(Number(event.target.value))}>
               {props.setup.channels.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.title}
+                  {c.channelLoad(row.title, row.sent_today, row.limit)}
                 </option>
               ))}
             </select>

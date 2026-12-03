@@ -493,3 +493,44 @@ def test_employee_records_the_consent_in_the_client_card(client, people, line, m
     }  # fmt: skip
     login(client, make_user(email="store@example.kz", role=Role.STOREKEEPER))
     assert post_json(client, url, {"consent": True}).status_code == 403
+
+
+def test_number_counter_counts_first_messages_for_today_and_7_days(client, people, line):
+    """S76: счётчик номера — все сообщения первым; ошибка, ответ и старше 7 дней не входят."""
+    from apps.channels import service as chat
+
+    dialog = Dialog.objects.get(client=person(line, "Кафе 1"))
+    other = Channel.objects.create(code="wa2", title="Второй", state="working", mode="send")
+    now = timezone.now()
+    for rid, opener, status, days in (("op-1", True, "sent", 0), ("op-2", True, "failed", 0),
+                                      ("op-3", True, "read", 2), ("op-4", True, "read", 8),
+                                      ("re-1", False, "sent", 0)):  # fmt: skip
+        Message.objects.create(dialog=dialog, remote_id=rid, direction="out", origin="system",
+                               text=rid, opener=opener, status=status,
+                               sent_at=now - timedelta(days=days))  # fmt: skip
+    assert chat.first_counts([line.pk, other.pk]) == {
+        line.pk: {"today": 1, "week": 2},
+        other.pk: {"today": 0, "week": 0},
+    }
+    login(client, people["head"])
+    listed = client.get("/api/v1/chat/channels").json()["items"]
+    mine = next(item for item in listed if item["id"] == line.pk)
+    assert (mine["first_today"], mine["first_week"]) == (1, 2)
+
+
+def test_campaign_picker_shows_the_mailing_load_of_the_number(
+    client, people, line, noon, run, monkeypatch
+):
+    """S76: номер в списке кампании — лимит и сообщения рассылки за сегодня."""
+    person(line, "Кафе 1")
+    login(client, people["marketer"])
+    made = post_json(client, URL, body(line)).json()
+    post_json(client, f"{URL}/{made['id']}/launch")
+    assert run(noon) == ["sent"]
+    assert service.sent_today(line.pk, noon) == 1
+    assert service.sent_today(line.pk, noon + timedelta(days=1)) == 0
+    # Часы на полдне теста: сессия входа для этого дня не годится, поэтому — вызов сервиса.
+    monkeypatch.setattr(timezone, "now", lambda: noon + timedelta(minutes=5))
+    row = next(item for item in service.setup(people["marketer"])["channels"]
+               if item["id"] == line.pk)  # fmt: skip
+    assert (row["limit"], row["sent_today"]) == (50, 1)

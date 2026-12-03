@@ -680,6 +680,11 @@ export default function Numbers(props: {
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>
               <p className="muted num">{t.chat.dialogsCount(channel.dialogs)}</p>
+              {messenger && (
+                <p className="muted num">
+                  {t.chat.firstLine(channel.first_today, channel.first_week)}
+                </p>
+              )}
               {!messenger ? (
                 <p className="muted">{mailbox ? t.chat.mailRead : t.chat.instagramRead}</p>
               ) : (

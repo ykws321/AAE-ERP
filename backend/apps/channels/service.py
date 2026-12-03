@@ -2585,6 +2585,28 @@ def report_messages(start, end) -> list[dict]:
 # ---------- Рассылки (раздел «Кампании») ----------
 
 
+def first_counts(channel_ids) -> dict[int, dict]:
+    """Сколько раз номер написал первым (S76): сегодня и за 7 дней, по местному времени.
+
+    Считаются все сообщения первым: рассылки, автосообщения, сотрудник из системы и с телефона.
+    Неотправленное («ошибка») не считается. Это риск номера: WhatsApp следит за новыми чатами.
+    """
+    today = timezone.localdate()
+    day_start = timezone.make_aware(datetime.combine(today, datetime.min.time()))
+    week_start = day_start - timedelta(days=6)
+    rows = (
+        Message.objects.filter(dialog__channel_id__in=list(channel_ids), opener=True,
+                               direction=Message.Direction.OUT, sent_at__gte=week_start)
+        .exclude(status=Message.Status.FAILED)
+        .values_list("dialog__channel_id", "sent_at")
+    )  # fmt: skip
+    found = {pk: {"today": 0, "week": 0} for pk in channel_ids}
+    for channel_id, sent_at in rows:
+        found[channel_id]["week"] += 1
+        found[channel_id]["today"] += sent_at >= day_start
+    return found
+
+
 def mailing_channels() -> list[dict]:
     """Номера для рассылки: WhatsApp в режиме «чтение и отправка». Правила рассылки (D-062).
 
