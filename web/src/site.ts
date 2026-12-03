@@ -1,0 +1,272 @@
+// Раздел «Сайт» (W05): типы ответа сервера и чистые функции экрана.
+
+import { t } from "./strings";
+
+export type SiteProduct = {
+  id: string;
+  cat: string;
+  name: string;
+  short: string;
+  note: string;
+  pack: string;
+  kg: number | string | null;
+  price: number | string | null;
+  hex: string;
+  mat: string;
+  photo: string;
+  hidden: boolean;
+  crm: number | null;
+};
+
+export type SiteCat = { id: string; name: string; band: string; flow: string };
+
+export type SiteGroup = { name: string; ids: string[] };
+
+export type SiteTask = {
+  id: string;
+  title: string;
+  short: string;
+  cap: string;
+  what: string;
+  base: string;
+  hex: string;
+  scene: string;
+  groups: SiteGroup[];
+};
+
+export type SiteContent = {
+  layout: string;
+  contacts: Record<string, string>;
+  company: Record<string, string>;
+  texts: Record<string, string>;
+  cats: SiteCat[];
+  products: SiteProduct[];
+  tasks: SiteTask[];
+  hits: string[];
+};
+
+export type SiteProblem = { path: string; code: string };
+
+export type SiteField = { key: string; max: number; kind: string };
+
+export type SiteTextField = { key: string; max: number; format: string; layouts: string[] };
+
+export type SiteSchema = {
+  layouts: string[];
+  contacts: SiteField[];
+  company: SiteField[];
+  texts: SiteTextField[];
+  materials: string[];
+  flows: string[];
+  scenes: string[];
+  limits: Record<string, number>;
+  product_text: Record<string, number>;
+  cat_text: Record<string, number>;
+  task_text: Record<string, number>;
+  group_name: number;
+};
+
+export type SiteVersion = { id: number; number: number; note: string; at: string; by: string };
+
+export type SiteState = {
+  url: string;
+  key_set: boolean;
+  price_type_id: number | null;
+  price_types: { id: number; name: string }[];
+  draft: SiteContent;
+  problems: SiteProblem[];
+  unpublished: string[];
+  draft_at: string | null;
+  draft_by: string;
+  draft_by_agent: boolean;
+  version: SiteVersion | null;
+  versions: SiteVersion[];
+  pushed_at: string | null;
+  push_error: string;
+  leads_at: string | null;
+  leads_error: string;
+  can_publish: boolean;
+  can_settings: boolean;
+  photos: string[];
+  schema: SiteSchema;
+};
+
+export type SiteChange = { path: string; old: unknown; new: unknown };
+
+export type SiteAsk = {
+  id: number;
+  text: string;
+  say: string;
+  changes: SiteChange[];
+  state: string;
+  at: string;
+  by: string;
+};
+
+export type SiteAskAnswer = { ask: SiteAsk; problems: SiteProblem[]; state: SiteState };
+
+export type SiteLead = {
+  id: number;
+  at: string;
+  name: string;
+  phone: string;
+  company: string;
+  comment: string;
+  items: { id: string; name: string; qty: number }[];
+  client_id: number | null;
+  client: string;
+  deal_id: number | null;
+  problem: string;
+};
+
+export type SiteCatalogItem = { id: number; name: string; code: string; price: string | null };
+
+export type SitePreview = Record<string, string>;
+
+const s = t.site;
+
+// Ошибки по пути поля: форма показывает текст ошибки под полем.
+export function problemMap(problems: SiteProblem[]): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const row of problems) if (!found.has(row.path)) found.set(row.path, row.code);
+  return found;
+}
+
+export function fieldProblemText(code: string | undefined): string {
+  return code ? (s.problems[code] ?? code) : "";
+}
+
+// Путь ошибки словами: «Товары: Повидло: Цена». Список ошибок над формой.
+export function pathLabel(path: string, draft: SiteContent): string {
+  const [part, ...rest] = path.split(".");
+  const head = s.parts[part] ?? part;
+  if (part === "contacts") return `${head}: ${t.siteContacts[rest.join(".")] ?? rest.join(".")}`;
+  if (part === "company") return `${head}: ${t.siteCompany[rest.join(".")] ?? rest.join(".")}`;
+  if (part === "texts") return `${head}: ${t.siteTexts[rest.join(".")] ?? rest.join(".")}`;
+  if (part === "products" || part === "cats" || part === "tasks") {
+    const index = Number(rest[0]);
+    const rows: { id: string; name?: string; title?: string }[] = draft[part];
+    const row = Number.isInteger(index) ? rows[index] : undefined;
+    const name = row ? row.name || row.title || row.id : "";
+    const field = rest.slice(1);
+    const label = field[0] === "groups" ? s.groupName : (s.fields[field[0]] ?? field[0]);
+    return [head, name, field.length ? label : ""].filter(Boolean).join(": ");
+  }
+  return head;
+}
+
+// Тексты страниц по макетам: оба макета, только «Палитра», только «По задаче».
+export function textGroups(fields: SiteTextField[]): { key: string; fields: SiteTextField[] }[] {
+  const both = fields.filter((field) => field.layouts.length > 1);
+  const palette = fields.filter((f) => f.layouts.length === 1 && f.layouts[0] === "palette");
+  const task = fields.filter((f) => f.layouts.length === 1 && f.layouts[0] === "task");
+  return [
+    { key: "both", fields: both },
+    { key: "palette", fields: palette },
+    { key: "task", fields: task },
+  ].filter((group) => group.fields.length > 0);
+}
+
+// Код новой записи: основа и номер, которого ещё нет.
+export function uniqueId(base: string, taken: string[]): string {
+  const used = new Set(taken);
+  for (let number = 1; ; number += 1) {
+    const id = `${base}-${number}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+export function newProduct(draft: SiteContent): SiteProduct {
+  return {
+    id: uniqueId(
+      "item",
+      draft.products.map((row) => row.id),
+    ),
+    cat: draft.cats[0]?.id ?? "",
+    name: "",
+    short: "",
+    note: "",
+    pack: "",
+    kg: null,
+    price: null,
+    hex: "#8a6a4a",
+    mat: "paste",
+    photo: "",
+    hidden: true,
+    crm: null,
+  };
+}
+
+export function newCat(draft: SiteContent): SiteCat {
+  return {
+    id: uniqueId(
+      "group",
+      draft.cats.map((row) => row.id),
+    ),
+    name: "",
+    band: draft.products[0]?.id ?? "",
+    flow: "dust",
+  };
+}
+
+export function newTask(draft: SiteContent): SiteTask {
+  return {
+    id: uniqueId(
+      "task",
+      draft.tasks.map((row) => row.id),
+    ),
+    title: "",
+    short: "",
+    cap: "",
+    what: "",
+    base: "",
+    hex: "#8a6a4a",
+    scene: "",
+    groups: [{ name: "", ids: [] }],
+  };
+}
+
+// Картинка товара для экрана CRM: малая копия фото из CRM. Фото сайта — образец цвета.
+export function photoSrc(photo: string): string | null {
+  const found = /^\/m\/([a-f0-9]{32})$/.exec(photo);
+  return found ? `/api/v1/site/photos/${found[1]}` : null;
+}
+
+export function priceText(price: number | string | null): string {
+  if (price === null || price === "") return s.noPrice;
+  const value = Number(price);
+  return Number.isFinite(value) ? `${value.toLocaleString("ru-RU")} ₸` : String(price);
+}
+
+// Значение правки агента словами: текст, число или запись товара.
+export function changeValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value || "—";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(changeValue).join(", ");
+  if (typeof value === "object") {
+    const row = value as { name?: string; title?: string; id?: string };
+    return row.name || row.title || row.id || "…";
+  }
+  return "…";
+}
+
+// Путь правки агента словами: «Контакты: Телефон», «Товары: apple: Описание».
+export function changeLabel(path: string): string {
+  const [part, ...rest] = path.split(".");
+  const head = s.parts[part] ?? part;
+  if (!rest.length) return head;
+  if (part === "contacts") return `${head}: ${t.siteContacts[rest.join(".")] ?? rest.join(".")}`;
+  if (part === "company") return `${head}: ${t.siteCompany[rest.join(".")] ?? rest.join(".")}`;
+  if (part === "texts") return `${head}: ${t.siteTexts[rest.join(".")] ?? rest.join(".")}`;
+  const field = rest[1] ? (s.fields[rest[1]] ?? rest[1]) : "";
+  return [head, rest[0], field].filter(Boolean).join(": ");
+}
+
+// Число из поля формы: пустое поле — null, остальное проверяет сервер.
+export function numberField(value: string): number | string | null {
+  const text = value.trim();
+  if (!text) return null;
+  const found = Number(text.replace(",", ".").replace(/\s/g, ""));
+  return Number.isFinite(found) ? found : text;
+}

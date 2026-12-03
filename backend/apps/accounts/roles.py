@@ -20,6 +20,7 @@ ALL_SECTIONS = [
     "claims",
     "documents",
     "campaigns",
+    "site",
     "reports",
     "catalog_queue",
     "agent",
@@ -56,10 +57,11 @@ SECTIONS: dict[str, set[str]] = {
         "documents", "campaigns", "reports", "agent", "audit",
     },
     Role.DIRECTOR: {
-        "my_day", "clients", "orders", "prices", "claims", "documents", "reports", "agent",
-        "access", "audit",
+        "my_day", "clients", "orders", "prices", "claims", "documents", "site", "reports",
+        "agent", "access", "audit",
     },
-    Role.MARKETER: {"campaigns", "clients", "prices", "reports"},
+    # Сайт компании (W05, D-143): содержание ведут маркетолог и директор.
+    Role.MARKETER: {"campaigns", "clients", "prices", "site", "reports"},
     # Технолог: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
     Role.TECHNOLOGIST: {"samples", "claims", "products", "prices", "documents"},
     # Претензии (S45): бухгалтерия оформляет возврат в 1С, склад проверяет партию.
@@ -114,6 +116,10 @@ ACTIONS: dict[str, set[str]] = {
     # Раздел «Кампании» (S40): маркетолог готовит и запускает, РОП утверждает от 100 контактов.
     "campaigns.work": {Role.MARKETER, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "campaigns.approve": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    # Сайт (W05, D-145): черновик и предпросмотр — весь раздел. На сайте цены и обещания
+    # компании: публикует директор. Адрес сайта и тип цен — владелец платформы.
+    "site.publish": {Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "site.settings": {Role.PLATFORM_OWNER},
     # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
     "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
     # Замены товара задаёт закуп: ответственный за справочник и РОП (S35, D-141).

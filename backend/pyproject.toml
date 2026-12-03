@@ -18,6 +18,8 @@ dependencies = [
     "pypdf>=5.1",
     # Разбор XML чужих файлов без «взрыва» сущностей: openpyxl берёт его сам, если он есть.
     "defusedxml>=0.7",
+    # Фото товаров сайта: обрезка и webp (W05). Уже шла в зависимостях reportlab.
+    "pillow>=12.0",
 ]
 
 [dependency-groups]

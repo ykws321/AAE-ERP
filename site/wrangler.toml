@@ -1,0 +1,16 @@
+# Сайт almatyagroexport.kz (D-144). Секреты задаются в Cloudflare, не здесь:
+# SITE_KEY — ключ CRM; TURNSTILE_SECRET — проверка «не робот».
+name = "aae-site"
+main = "worker/index.js"
+compatibility_date = "2026-11-18"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[kv_namespaces]]
+binding = "SITE"
+
+[vars]
+TURNSTILE_SITEKEY = ""

@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Ellipsis,
   FileText,
+  Globe,
   History,
   KeyRound,
   ListChecks,
@@ -33,6 +34,7 @@ import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
 import Reports from "./sections/Reports";
 import Campaigns from "./sections/Campaigns";
+import Site from "./sections/Site";
 import Claims from "./sections/Claims";
 import Samples from "./sections/Samples";
 import Stock from "./sections/Stock";
@@ -63,6 +65,7 @@ const ICONS: Record<string, LucideIcon> = {
   products: Package,
   prices: Tags,
   campaigns: Megaphone,
+  site: Globe,
   reports: ChartColumn,
   stock: Warehouse,
   documents: FileText,
@@ -548,6 +551,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                 {section === "stock" && <Stock me={me} />}
                 {section === "reports" && <Reports />}
                 {section === "campaigns" && <Campaigns />}
+                {section === "site" && <Site />}
                 {section === "samples" && <Samples me={me} />}
                 {section === "claims" && <Claims me={me} />}
                 {section && !BUILT.includes(section) && (
@@ -628,6 +632,7 @@ const BUILT = [
   "stock",
   "reports",
   "campaigns",
+  "site",
   "samples",
   "claims",
 ];

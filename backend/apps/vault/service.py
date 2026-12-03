@@ -23,6 +23,7 @@ NAMES = (
     "elevenlabs_key",
     "meta_app_secret",
     "meta_page_token",
+    "site_key",
     "telegram_bot_token",
 )
 MAX_LENGTH = 4000
