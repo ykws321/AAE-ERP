@@ -19,6 +19,7 @@ import hashlib
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
 
 from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
@@ -434,19 +435,16 @@ def run_checks(order: Order) -> list[dict]:
 
 
 def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int, Decimal]:
-    """Резерв CRM по товарам: строки заказов режима docs в резерве и дальше, ещё не
-    отгруженных (S35). Заказ другого режима документов берёт остаток других складов."""
-    rows = (
-        Line.objects.filter(
-            product_id__in=list(product_ids),
-            order__stage__in=HELD,
-            order__shipped_at=None,
-            order__docs=docs,
-        )
-        .exclude(order_id=exclude)
-        .values("product_id")
-        .annotate(total=Sum("quantity"))
+    """Резерв CRM по товарам: строки заказов в резерве и дальше, ещё не отгруженных (S35).
+
+    Склады режимов раздельны — считаются заказы режима docs. Есть общий склад — заказы обоих
+    режимов: их резерв уменьшает общий остаток (оценка с запасом при смешанных складах)."""
+    rows = Line.objects.filter(
+        product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
     )
+    if not catalog.shared_stock():
+        rows = rows.filter(order__docs=docs)
+    rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
     return {row["product_id"]: row["total"] for row in rows}
 
 
@@ -1175,22 +1173,28 @@ def purchase_clients() -> list[int]:
 # ---------- Поиск товара и клиента для формы ----------
 
 
-def find_products(query: str, price_type_id: int | None, *, product_id: int | None = None):
-    """Товары для строки заказа с ценой типа цен заказа и упаковкой.
+def find_products(query: str, price_type_id: int | None, *, product_id: int | None = None,
+                  docs: str = Order.Docs.WITH):  # fmt: skip
+    """Товары для строки заказа с ценой типа цен заказа, упаковкой и свободным остатком 1С
+    режима документов заказа (S35, A-040).
 
     product_id: 1 товар по номеру — кнопка «Часто берёт».
     """
     if product_id is not None:
         found = catalog.order_products([product_id]).get(product_id)
-        return [product_out(found, price_type_id)] if found else []
-    rows, _ = catalog.search_products(query, limit=20)
-    return [product_out(product, price_type_id) for product in rows]
+        rows = [found] if found else []
+    else:
+        rows, _ = catalog.search_products(query, limit=20)
+    view = stock_view([SimpleNamespace(product_id=row.pk) for row in rows], docs) if rows else {}
+    return [product_out(product, price_type_id, view.get(product.pk)) for product in rows]
 
 
-def product_out(product, price_type_id: int | None) -> dict:
+def product_out(product, price_type_id: int | None, stock=None) -> dict:
     price, period = catalog.price_of(product, price_type_id)
     base = pack_base(product)
     return {
+        "stock": stock[0] if stock else None,
+        "free": stock[1] if stock else None,
         "id": product.pk,
         "code": product.code,
         "name": product.name,
@@ -1312,7 +1316,8 @@ def view(user, order: Order) -> dict:
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
         "lines_items": [_line_out(line, prices=prices, stock=stock) for line in lines],
-        "stock_at": onec.last_read_at() if stock else None,
+        # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).
+        "stock_at": onec.last_read_at() if catalog.stock_state() == "ready" else None,
         "files": [
             {
                 "id": item.pk,

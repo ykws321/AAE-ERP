@@ -681,7 +681,7 @@ export interface OnecOverview {
 export interface OnecWarehouse {
   id: number;
   name: string;
-  docs: "" | "with" | "without";
+  docs: "" | "with" | "without" | "both";
   lines: number;
 }
 
@@ -1260,6 +1260,9 @@ export interface OrderProduct {
   pack_label: string;
   price: string | null;
   price_date: string | null;
+  // Остаток 1С и свободный остаток режима документов заказа (S35). Не готов — null.
+  stock: string | null;
+  free: string | null;
 }
 
 export interface ClientOrders {

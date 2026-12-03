@@ -46,6 +46,8 @@ const product: OrderProduct = {
   pack_label: "",
   price: "100.50",
   price_date: null,
+  stock: null,
+  free: null,
 };
 
 describe("ввод количества и цены", () => {

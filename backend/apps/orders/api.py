@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from django.http import FileResponse, HttpResponse
 from django.utils.http import content_disposition_header
@@ -272,6 +273,9 @@ class ProductOut(Schema):
     pack_label: str
     price: Decimal | None
     price_date: date | None
+    # Остаток 1С и свободный остаток режима документов заказа (S35). Не готов — None.
+    stock: Decimal | None = None
+    free: Decimal | None = None
 
 
 class ClientOut(Schema):
@@ -320,8 +324,9 @@ def counts(request):
 @router.get("/products", response=list[ProductOut])
 @require_section("orders")
 @require_action("orders.work")
-def products(request, q: str = "", price_type_id: int | None = None, id: int | None = None):
-    return service.find_products(q, price_type_id, product_id=id)
+def products(request, q: str = "", price_type_id: int | None = None, id: int | None = None,
+             docs: Literal["with", "without"] = "with"):  # fmt: skip
+    return service.find_products(q, price_type_id, product_id=id, docs=docs)
 
 
 @router.get("/clients", response=list[ClientOut])

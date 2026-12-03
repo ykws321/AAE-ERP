@@ -123,7 +123,7 @@ class WarehouseOut(Schema):
 
 
 class WarehouseIn(Schema):
-    docs: Literal["", "with", "without"]
+    docs: Literal["", "with", "without", "both"]
 
 
 class OverviewOut(Schema):

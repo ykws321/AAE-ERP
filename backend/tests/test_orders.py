@@ -815,3 +815,37 @@ def test_stock_lines_are_built_from_the_raw_snapshot(db, shop):
                                                              Decimal("32.500"))  # fmt: skip
     assert catalog.stock_of([shop["glaze"].pk, shop["salt"].pk], "with") == {
         shop["glaze"].pk: Decimal("32.500"), shop["salt"].pk: Decimal(0)}  # fmt: skip
+
+
+def test_one_shared_warehouse_serves_both_docs_modes(client, people, kinds, shop, cafe):
+    """1 склад на оба режима документов — так у компании сейчас (ответ РОП, вопрос 23)."""
+    from apps.catalog.models import StockLine, Warehouse
+
+    Warehouse.objects.create(onec_ref="w1", name="Основной склад", docs="both")
+    StockLine.objects.create(product=shop["glaze"], warehouse_ref="w1", quantity=Decimal("50"))
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    first = new_order(client, cafe)
+    change(client, first["id"], {"lines": [{"product_id": shop["glaze"].pk, "quantity": "30"}]})
+    assert post_json(client, f"{API}/{first['id']}/submit").json()["stage"] == "reserve"
+    # Заказ «без документов» берёт тот же склад: свободно 50 − 30 резерва заказа «с документами».
+    second = new_order(client, cafe)
+    order = change(client, second["id"], {"docs": "without", "lines": [
+        {"product_id": shop["glaze"].pk, "quantity": "25"}]}).json()  # fmt: skip
+    line = order["lines_items"][0]
+    assert (order["docs"], line["stock"], line["free"]) == ("without", "50.000", "20.000")
+    assert codes(order) == ["stock_short"]
+    # Поиск товара показывает тот же свободный остаток (A-040); без среза остатков — None.
+    found = client.get(f"{API}/products", {"q": "глазурь", "docs": "without"}).json()
+    glaze = next(row for row in found if row["id"] == shop["glaze"].pk)
+    assert (glaze["stock"], glaze["free"]) == ("50.000", "20.000")
+    one = client.get(f"{API}/products", {"id": shop["glaze"].pk}).json()[0]
+    assert one["free"] == "20.000"
+    # Время среза видно и в пустом черновике: рядом с поиском товара.
+    from apps.onec.models import ConnectorToken, SyncRun
+
+    token = ConnectorToken.objects.create(name="pc", token_hash="y" * 64)
+    SyncRun.objects.create(run="r2", token=token, finished_at=timezone.now())
+    assert client.get(f"{API}/{new_order(client, cafe)['id']}").json()["stock_at"] is not None
+    StockLine.objects.all().delete()
+    assert client.get(f"{API}/products", {"id": shop["glaze"].pk}).json()[0]["stock"] is None

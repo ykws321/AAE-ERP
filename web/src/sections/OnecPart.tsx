@@ -231,7 +231,7 @@ export default function OnecPart() {
                       void setDocs(store.id, event.target.value as OnecWarehouse["docs"])
                     }
                   >
-                    {(["", "with", "without"] as const).map((value) => (
+                    {(["", "both", "with", "without"] as const).map((value) => (
                       <option key={value} value={value}>
                         {o.warehouseDocs[value]}
                       </option>

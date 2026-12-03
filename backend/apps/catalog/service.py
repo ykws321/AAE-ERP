@@ -400,12 +400,15 @@ def stock_state() -> str:
 
 
 def stock_of(ids, docs: str) -> dict[int, Decimal]:
-    """Остаток 1С главных товаров на складах режима docs: главная запись и её копии (S35).
+    """Остаток 1С главных товаров на складах режима docs и общих складах: главная запись и её
+    копии (S35).
 
     1 заказ не смешивает режимы документов (решение 7 проекта). Товара нет в срезе — 0."""
     ids = list(ids)
     out = dict.fromkeys(ids, Decimal(0))
-    stores = Warehouse.objects.filter(docs=docs).values_list("onec_ref", flat=True)
+    stores = Warehouse.objects.filter(docs__in=[docs, Warehouse.Docs.BOTH]).values_list(
+        "onec_ref", flat=True
+    )
     rows = StockLine.objects.filter(
         Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), warehouse_ref__in=stores
     )
@@ -415,6 +418,11 @@ def stock_of(ids, docs: str) -> dict[int, Decimal]:
         key = product_id if product_id in out else main_id
         out[key] += quantity
     return out
+
+
+def shared_stock() -> bool:
+    """Есть общий склад на оба режима документов: резерв любого заказа уменьшает его остаток."""
+    return Warehouse.objects.filter(docs=Warehouse.Docs.BOTH, is_active=True).exists()
 
 
 def warehouses() -> list[dict]:
