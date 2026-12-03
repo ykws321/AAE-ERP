@@ -126,12 +126,9 @@ New-NetFirewallRule -DisplayName 'AAE CRM HTTPS' -Direction Inbound -Protocol TC
 Say "Порт $httpsPort открыт для сети офиса."
 
 Step 'Запуск после входа в Windows'
-$start = Join-Path $PSScriptRoot 'start.ps1'
-$action = New-HiddenTaskAction -Script $start
-$trigger = New-ScheduledTaskTrigger -AtLogOn
-$trigger.Delay = 'PT2M'
-Register-ScheduledTask -TaskName 'AAE CRM' -Action $action -Trigger $trigger -RunLevel Highest `
-    -Description 'Запуск CRM AlmatyAgroExport после входа в Windows' -Force | Out-Null
+$task = Get-StartTask -Script (Join-Path $PSScriptRoot 'start.ps1')
+Register-ScheduledTask -TaskName $task.Name -Action $task.Action -Trigger $task.Trigger `
+    -Settings $task.Settings -Description $task.Description -Force | Out-Null
 Say "Задание «AAE CRM» готово для учётной записи $env:USERNAME: она должна входить в Windows на этом ПК."
 Say 'В Docker Desktop включите «Start Docker Desktop when you sign in».'
 

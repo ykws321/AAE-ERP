@@ -206,6 +206,21 @@ function New-HiddenTaskAction {
     return New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $line
 }
 
+function Get-StartTask {
+    # Задание «AAE CRM» (T20, D-071): запуск CRM через 2 минуты после входа этой учётной записи.
+    # Права администратора не нужны: docker работает от пользователя. Так задание ставится и без них.
+    param([string]$Script, [string]$User = "$env:USERDOMAIN\$env:USERNAME")
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
+    $trigger.Delay = 'PT2M'
+    return [pscustomobject]@{
+        Name = 'AAE CRM'
+        Action = New-HiddenTaskAction -Script $Script
+        Trigger = $trigger
+        Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+        Description = 'Запуск CRM AlmatyAgroExport после входа в Windows'
+    }
+}
+
 function Get-ConnectorTasks {
     # Задания планировщика для коннектора 1С (T15, D-115): изменения каждые 5 минут, ночное чтение в 20:00.
     param([string]$Script)
@@ -235,4 +250,4 @@ function Get-ConnectorTasks {
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
-    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction
+    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask
