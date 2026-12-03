@@ -42,8 +42,8 @@ class IconTest(unittest.TestCase):
         self.assertEqual(data[:3], b"\xff\xd8\xff", "логотип — файл JPEG")
 
     def test_committed_icons_are_built_from_the_logo(self):
-        for size in make_icons.SIZES:
-            path = make_icons.OUT / f"icon-{size}.png"
+        files = [(make_icons.OUT / f"icon-{size}.png", size) for size in make_icons.SIZES]
+        for path, size in [*files, (make_icons.MARK, 1024)]:
             self.assertEqual(first_pixel(path), make_icons.GREEN, path.name)
             width = struct.unpack(">I", path.read_bytes()[16:20])[0]
             self.assertEqual(width, size, path.name)

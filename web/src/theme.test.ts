@@ -184,3 +184,13 @@ test("рамка полей ввода — --field-line во всех прави
     [],
   );
 });
+
+test("значок приложения указан для браузера и для iPhone (D-122)", () => {
+  expect(page).toContain('<link rel="icon" type="image/png" href="/icon-192.png" />');
+  expect(page).toContain('<link rel="apple-touch-icon" href="/icon-192.png" />');
+  const app = JSON.parse(manifest) as { icons: { src: string; sizes: string }[] };
+  expect(app.icons.map((icon) => `${icon.src} ${icon.sizes}`)).toEqual([
+    "/icon-192.png 192x192",
+    "/icon-512.png 512x512",
+  ]);
+});
