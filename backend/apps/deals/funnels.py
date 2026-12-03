@@ -70,6 +70,7 @@ LOST_REASONS = (
 )
 SOURCES = (
     "whatsapp", "instagram", "email", "call", "site", "referral", "exhibition", "base", "other",
+    "search",  # поиск компаний (S78)
 )  # fmt: skip
 
 

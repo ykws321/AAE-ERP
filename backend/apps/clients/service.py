@@ -138,6 +138,33 @@ def mobile_number(text: str) -> str:
     return found[0]
 
 
+def phone_of(text: str, city: str = "") -> str:
+    """Телефон из текста в виде «+7…» (мобильный или городской). Нет 1 номера — пусто."""
+    found = importer.extract(" ".join(str(text or "").split()), city)
+    return found.phones[0]["number"] if len(found.phones) == 1 and not found.loose else ""
+
+
+def name_key(name: str) -> str:
+    """Ключ названия для поиска дублей: без формы собственности, знаков и регистра."""
+    return importer.name_key(str(name or ""))
+
+
+def known_client(phones, email: str = "", key: str = "", city: str = "") -> Client | None:
+    """Клиент базы с этим телефоном, почтой или названием в этом городе (S78: дубли с базой)."""
+    numbers = [number for number in phones if number]
+    if numbers:
+        found = Contact.objects.filter(phone__in=numbers).select_related("client").first()
+        if found is not None:
+            return found.client
+    if email:
+        found = Client.objects.filter(email=email.lower()).first()
+        if found is not None:
+            return found
+    if key and city:
+        return Client.objects.filter(name_key=key, city__iexact=city).first()
+    return None
+
+
 # --- Карточка: создание и правка ------------------------------------------------
 
 

@@ -135,6 +135,7 @@ def test_card_needs_a_name_and_the_right_role(client, make_user):
         "orders.work",
         "prices.history",
         "prices.send",
+        "prospects.touch",
         "samples.request",
         "samples.result",
     ]

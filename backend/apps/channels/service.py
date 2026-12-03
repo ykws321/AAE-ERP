@@ -2625,6 +2625,8 @@ def mailing_channels() -> list[dict]:
             "title": row.title,
             "kind": row.kind,
             "known_limit": row.mailing_known_limit,
+            # Новые номера в день (S78): первое касание из поиска компаний.
+            "new_limit": row.mailing_new_limit,
             "pause_from": row.mailing_pause_from,
             "pause_to": row.mailing_pause_to,
             "hours_from": row.hours_from,
@@ -2713,6 +2715,48 @@ def send_staff(channel_id: int, phone: str, title: str, text: str) -> int:
         opener = openers.is_opener(dialog, timezone.now())
         message = _queue(_outgoing(None, dialog, text, opener=opener))
     return message.pk
+
+
+def never_answered(phone: str) -> bool:
+    """Компания уже писала этому телефону, а он ни разу не ответил (D-129: второго касания нет).
+
+    Сообщение с ошибкой отправки не в счёт: оно не дошло до человека.
+    """
+    dialogs = Dialog.objects.filter(phone=phone)
+    wrote = Message.objects.filter(dialog__in=dialogs, direction=Message.Direction.OUT).exclude(
+        status=Message.Status.FAILED
+    )
+    answered = Message.objects.filter(dialog__in=dialogs, direction=Message.Direction.IN)
+    return wrote.exists() and not answered.exists()
+
+
+def send_first(channel_id: int, phone: str, *, title: str, text: str, client_id: int,
+               actor=None) -> tuple[int, int]:  # fmt: skip
+    """Первое касание из поиска компаний (S78): диалог с карточкой и сообщение в очередь номера.
+
+    Тому, кто не ответил на прошлое первое сообщение компании, система второй раз не пишет
+    (D-129). «Стоп» и пауза номера тоже не пускают сообщение. Отдаёт диалог и сообщение.
+    """
+    digits = CARD_PHONE.fullmatch(phone or "")
+    if digits is None:
+        raise ApiProblem(422, "bad_phone")
+    channel = Channel.objects.filter(pk=channel_id, kind=Channel.Kind.WHATSAPP).first()
+    if channel is None:
+        raise ApiProblem(404, "not_found")
+    with transaction.atomic():
+        if never_answered(phone):
+            raise ApiProblem(409, "no_second_touch")
+        dialog, _ = _open_dialog(channel, f"{digits.group(1)}@s.whatsapp.net", phone,
+                                 title=title[:120], client_id=client_id)  # fmt: skip
+        dialog.channel = channel
+        _check_open(dialog)
+        if dialog.is_staff:
+            raise ApiProblem(409, "staff_dialog")
+        blocked = openers.first_block(dialog)
+        if blocked:
+            raise ApiProblem(409, blocked)
+        message = _queue(_outgoing(actor, dialog, text, opener=True))
+    return dialog.pk, message.pk
 
 
 def dialog_channel(dialog_id: int) -> int | None:

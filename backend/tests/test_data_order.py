@@ -199,6 +199,7 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
         "orders.work",
         "prices.history",
         "prices.send",
+        "prospects.touch",
         "samples.request",
         "samples.result",
     ]
@@ -302,6 +303,8 @@ def test_head_answers_same_and_different(client, head):
         "prices.edit",
         "prices.history",
         "prices.send",
+        "prospects.manage",
+        "prospects.touch",
         "reports.export",
         "samples.all",
         "samples.request",
