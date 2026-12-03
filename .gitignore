@@ -24,3 +24,7 @@ Thumbs.db
 
 # Данные вне git: governance/standards/data.md
 data/
+
+# Скиллы ставятся командой из claude/skills.md, в git не входят
+.claude/skills/
+.agents/
