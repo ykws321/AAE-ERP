@@ -953,6 +953,14 @@ MUTATIONS = [
     ),
     ("apps/catalog/service.py", "warehouse_ref__in=stores", "warehouse_ref__isnull=False"),
     ("apps/orders/service.py", "        elif short:", "        elif False:"),
+    # Накладная 1С снимает резерв CRM только после среза 1С (A-025).
+    ("apps/orders/service.py", "WAYBILL, added_at__lte=read_at)", "WAYBILL)"),
+    ("apps/orders/service.py", "kind=File.Kind.WAYBILL, added_at", "added_at"),
+    (
+        "apps/orders/service.py",
+        '        rows = rows.exclude(order_id__in=posted.values("order_id"))',
+        "        pass",
+    ),
 ]
 
 

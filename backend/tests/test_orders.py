@@ -758,6 +758,23 @@ def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, pe
     mine = client.get(f"{API}/{first['id']}").json()["lines_items"][0]
     assert (mine["stock"], mine["free"]) == ("60.000", "60.000")
 
+    # Накладная 1С списывает товар (A-025). Срез 1С до накладной её не знает: резерв держится.
+    File.objects.create(
+        order_id=first["id"],
+        kind="waybill",
+        name="Накладная.pdf",
+        path="x",
+        size=1,
+        mime="application/pdf",
+        digest="0" * 64,
+    )
+    assert client.get(f"{API}/{second['id']}").json()["lines_items"][0]["free"] == "8.000"
+    # Срез 1С после накладной уже без этого товара: резерв CRM снят, иначе товар списан дважды.
+    SyncRun.objects.create(run="r2", token=token, finished_at=timezone.now() + timedelta(seconds=1))
+    assert client.get(f"{API}/{second['id']}").json()["lines_items"][0]["free"] == "60.000"
+    File.objects.filter(order_id=first["id"]).update(kind="invoice")  # счёт товар не списывает
+    assert client.get(f"{API}/{second['id']}").json()["lines_items"][0]["free"] == "8.000"
+
     # Отгруженный заказ (отсрочка: этап «Оплата») резерв больше не держит.
     Order.objects.filter(pk=first["id"]).update(stage="payment", shipped_at=timezone.now())
     fourth = new_order(client, cafe)
