@@ -133,7 +133,7 @@ def open_lead(client, *, owner=None, source: str = "") -> Deal:
 
     У клиента уже есть открытая сделка в этой воронке — функция отдаёт её.
     """
-    known = Deal.objects.filter(client=client, funnel="new_client", result=Deal.Result.OPEN).first()
+    known = _open_leads().filter(client=client).first()
     if known is not None:
         return known
     deal = Deal(client=client, funnel="new_client", owner=owner,
@@ -606,15 +606,26 @@ def client_deals(user, client_id: int) -> list[Deal]:
     return list(visible(user).filter(client_id=client_id).order_by("-id")[:LIST_LIMIT])
 
 
+def _open_leads():
+    """Открытые сделки воронки «Новый клиент». Клиент такой сделки — лид (S70)."""
+    return Deal.objects.filter(funnel="new_client", result=Deal.Result.OPEN)
+
+
+def lead_client_ids():
+    """Клиенты-лиды: подзапрос id для фильтра списков клиентов и диалогов (S70)."""
+    return _open_leads().filter(client_id__isnull=False).values("client_id")
+
+
+def lead_ids(client_ids) -> set[int]:
+    """Какие из клиентов — лиды. Строка списка ставит метку «Лид»."""
+    return set(
+        lead_client_ids().filter(client_id__in=list(client_ids)).values_list("client_id", flat=True)
+    )
+
+
 def lead_facts(client_id: int | None) -> dict:
     """Этап и поля квалификации открытой сделки клиента в воронке «Новый клиент». Для агента."""
-    deal = (
-        Deal.objects.filter(
-            client_id=client_id, funnel="new_client", result=Deal.Result.OPEN
-        ).first()
-        if client_id
-        else None
-    )
+    deal = _open_leads().filter(client_id=client_id).first() if client_id else None
     return {"stage": deal.stage, **deal.facts} if deal else {}
 
 

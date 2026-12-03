@@ -488,11 +488,14 @@ export const t = {
   search: "Поиск",
   clients: {
     // Представления раздела «Клиенты».
-    views: { list: "Все клиенты", board: "Воронка сделок" },
+    views: { list: "Все клиенты", clients: "Клиенты", leads: "Лиды", board: "Воронка сделок" },
+    // Метка строки: открытая сделка лида (S70).
+    lead: "Лид",
     searchHint: "Название, контакт, телефон или БИН",
     allCities: "Все города",
     allStatuses: "Все статусы",
     count: (total: number) => `Клиентов: ${total}`,
+    leadCount: (total: number) => `Лидов: ${total}`,
     importButton: "Загрузить из Excel",
     newButton: "Новый клиент",
     edit: "Изменить",
@@ -1207,7 +1210,8 @@ export const t = {
     elevenlabs_key: "Нужен для расшифровки голосовых службой ElevenLabs.",
     meta_app_secret: "Нужен для входящих сообщений Instagram.",
     meta_page_token: "Нужен для ответов в Instagram.",
-    cloudflare_tunnel_token: "Нужен только для приёма сообщений Instagram. Сотрудники вне офиса входят через VPN.",
+    cloudflare_tunnel_token:
+      "Нужен только для приёма сообщений Instagram. Сотрудники вне офиса входят через VPN.",
     telegram_bot_token: "Нужен, только если компания включит утреннюю сводку в Telegram.",
   } as Record<string, string>,
   // Утренняя сводка в Telegram (S55): компания Telegram не использует, сводка выключена.
@@ -3148,6 +3152,10 @@ export const t = {
     dialogs: "Диалоги",
     numbers: "Номера",
     allNumbers: "Все номера",
+    // Лиды и клиенты в списке диалогов (S70).
+    kindLabel: "Лиды и клиенты",
+    kinds: { "": "Все диалоги", leads: "Лиды", clients: "Клиенты" } as Record<string, string>,
+    lead: "Лид",
     search: "Имя, клиент, телефон или почта",
     noDialogs: "Диалогов нет. Новый диалог появится после первого сообщения.",
     noNumbers: "Номеров нет. Добавьте номер и подключите его по QR-коду.",

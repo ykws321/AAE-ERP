@@ -428,3 +428,24 @@ def test_import_rows_older_than_30_days_are_deleted(client, head, django_assert_
     call_command("prune_import_rows")  # команда сервера зовёт то же правило
     assert AuditLog.objects.filter(action="clients.import_rows_pruned").count() == 1
     assert jobs.HANDLERS["clients.prune_import_rows"].every == 24 * 3600
+
+
+def test_clients_and_leads_are_split(client, head):
+    """S70: вкладка «Лиды» — клиенты с открытой сделкой лида; «Клиенты» — остальные."""
+    from apps.deals import service as deals
+    from apps.deals.models import Deal
+
+    lead = Client.objects.create(name="Проба лид", name_key="проба лид")
+    Client.objects.create(name="Проба клиент", name_key="проба клиент")
+    won = Client.objects.create(name="Проба бывший лид", name_key="проба бывший лид")
+    deals.open_lead(lead)
+    Deal.objects.filter(pk=deals.open_lead(won).pk).update(result=Deal.Result.WON)
+
+    def names(kind):
+        rows = client.get(URL, {"kind": kind}).json()["items"]
+        return {row["name"]: row["lead"] for row in rows}
+
+    assert names("leads") == {"Проба лид": True}
+    assert names("clients") == {"Проба клиент": False, "Проба бывший лид": False}
+    assert names("") == {"Проба лид": True, "Проба клиент": False, "Проба бывший лид": False}
+    assert client.get(URL, {"kind": "all"}).status_code == 422

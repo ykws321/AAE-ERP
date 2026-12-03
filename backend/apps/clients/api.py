@@ -1,11 +1,13 @@
 """Маршруты раздела «Клиенты»: список, карточка и загрузка из файла."""
 
 from datetime import date, datetime
+from typing import Literal
 
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
+from apps.deals import service as deals
 
 from . import dedup, importer, service
 
@@ -42,6 +44,8 @@ class ClientOut(Schema):
     mailing_consent: bool
     mailing_consent_at: datetime | None
     contacts: list[ContactOut]
+    # Лид: открытая сделка в воронке «Новый клиент» (S70). Список ставит метку, карточка — нет.
+    lead: bool = False
 
 
 class ClientPage(Schema):
@@ -84,10 +88,12 @@ class MappingIn(Schema):
     city_from_sheet: bool | None = None
 
 
-def _client(client) -> dict:
+def _client(client, leads: set[int] = frozenset()) -> dict:
+    skip = ("contacts", "lead")
     return {
-        **{name: getattr(client, name) for name in ClientOut.model_fields if name != "contacts"},
+        **{name: getattr(client, name) for name in ClientOut.model_fields if name not in skip},
         "contacts": list(client.contacts.all()),
+        "lead": client.id in leads,
     }
 
 
@@ -118,15 +124,25 @@ def list_clients(
     q: str = "",
     city: str = "",
     status: str | None = None,
+    kind: Literal["", "clients", "leads"] = "",
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
-    """Клиенты по названию, контакту, городу, БИН или телефону."""
-    items, total = service.search_clients(q, city=city, status=status, limit=limit, offset=offset)
+    """Клиенты по названию, контакту, городу, БИН или телефону. kind: «Клиенты» или «Лиды» (S70)."""
+    items, total = service.search_clients(
+        q,
+        city=city,
+        status=status,
+        leads=deals.lead_client_ids() if kind else None,
+        only_leads={"": None, "clients": False, "leads": True}[kind],
+        limit=limit,
+        offset=offset,
+    )
+    leads = deals.lead_ids(item.id for item in items)
     return {
         "total": total,
         "cities": service.cities(),
-        "items": [_client(item) for item in items],
+        "items": [_client(item, leads) for item in items],
     }
 
 

@@ -990,6 +990,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
     rememberProfile(storage(), open);
   }, []);
   const [channel, setChannel] = useState("");
+  const [kind, setKind] = useState("");
   const [text, setText] = useState("");
   const query = useDebounced(text);
   const [open, setOpen] = useState<number | null>(startWith ?? null);
@@ -1013,6 +1014,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
       getJson<{ items: ChatDialog[]; waiting: number }>(`${API}/dialogs`, {
         channel_id: channel,
         q: query,
+        kind,
       })
         .then((data) => {
           if (active) {
@@ -1028,7 +1030,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
       active = false;
       window.clearInterval(timer);
     };
-  }, [channel, query, turn]);
+  }, [channel, query, kind, turn]);
 
   // Черновики агента включает владелец платформы в консоли.
   const [draftsOn, setDraftsOn] = useState(false);
@@ -1114,6 +1116,17 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
                   </option>
                 ))}
               </select>
+              <select
+                value={kind}
+                aria-label={t.chat.kindLabel}
+                onChange={(event) => setKind(event.target.value)}
+              >
+                {Object.entries(t.chat.kinds).map(([code, label]) => (
+                  <option key={code} value={code}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
             {error && <ErrorLine text={error} onRetry={reload} />}
             {!dialogs && !error && <p className="muted">{t.loading}</p>}
@@ -1148,7 +1161,10 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
                         {dialog.unread}
                       </i>
                     )}
-                    <small>{[dialog.client, dialog.channel].filter(Boolean).join(" · ")}</small>
+                    <small>
+                      {dialog.lead && <em className="row-lead">{t.chat.lead}</em>}
+                      {[dialog.client, dialog.channel].filter(Boolean).join(" · ")}
+                    </small>
                   </button>
                 </li>
               ))}

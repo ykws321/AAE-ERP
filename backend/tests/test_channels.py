@@ -457,6 +457,31 @@ def test_first_message_makes_dialog_card_lead_and_task(client, staff, gw):
     assert Client.objects.count() == 1 and Deal.objects.count() == 1
 
 
+def test_dialogs_split_leads_and_clients(client, staff, gw):
+    """S70: лид — диалог без карточки или клиент с открытой сделкой лида, как у агента."""
+    channel = make_channel(staff, owner="m1")
+    for number in range(3):
+        jid = f"7701111000{number}@s.whatsapp.net"
+        hook(client, upsert(channel.code, f"IN-{number}", jid=jid, name=f"Проба {number}"))
+    lead, buyer, personal = Dialog.objects.order_by("id")
+    Deal.objects.filter(client=buyer.client).update(result=Deal.Result.WON)
+    Dialog.objects.filter(pk=personal.pk).update(is_personal=True)
+    stranger = Dialog.objects.create(channel=channel, chat_id="77011110009@s.whatsapp.net")
+    login(client, staff["m1"])
+
+    def ids(kind):
+        rows = client.get(f"{CHAT}/dialogs", {"kind": kind}).json()["items"]
+        return {row["id"]: row["lead"] for row in rows}
+
+    assert ids("leads") == {lead.pk: True, stranger.pk: True}
+    assert ids("clients") == {buyer.pk: False}
+    assert ids("") == {lead.pk: True, stranger.pk: True, buyer.pk: False, personal.pk: False}
+    assert client.get(f"{CHAT}/dialogs", {"kind": "all"}).status_code == 422
+    # Метку «Лид» видит и 1 диалог, без списка: ответ после «прочитано».
+    answer = post_json(client, f"{CHAT}/dialogs/{lead.pk}/read")
+    assert answer.status_code == 200 and answer.json()["lead"] is True
+
+
 def test_known_client_and_strange_names(client, staff, gw):
     channel = make_channel(staff)
     known = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")

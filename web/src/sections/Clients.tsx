@@ -25,23 +25,25 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
   const [open, setOpen] = useState<Client | null>(null);
   const [importing, setImporting] = useState(false);
   const query = useDebounced(text.trim());
+  const canDeal = me.actions.includes("deals.work");
+  const [view, setView] = useState(startView === "board" && canDeal ? "board" : "list");
+  // Вкладки «Клиенты» и «Лиды» — тот же список с фильтром (S70).
+  const kind = view === "clients" || view === "leads" ? view : "";
   const list = useList<Client, ClientPage>(
     (offset) =>
-      getJson<ClientPage>("/api/v1/clients", { q: query, city, status, offset, limit: 50 }),
-    `${query}|${city}|${status}`,
+      getJson<ClientPage>("/api/v1/clients", { q: query, city, status, kind, offset, limit: 50 }),
+    `${query}|${city}|${status}|${kind}`,
   );
   const canImport = me.actions.includes("clients.import");
   const canEdit = me.actions.includes("clients.edit");
-  const canDeal = me.actions.includes("deals.work");
-  const [view, setView] = useState(startView === "board" && canDeal ? "board" : "list");
-  // Представления: список клиентов и воронка сделок. Без права на сделки — только список.
+  // Представления: все клиенты, клиенты, лиды и воронка сделок. Воронка — с правом на сделки.
   useViews(
-    canDeal
-      ? [
-          { key: "list", label: t.clients.views.list },
-          { key: "board", label: t.clients.views.board },
-        ]
-      : null,
+    [
+      { key: "list", label: t.clients.views.list },
+      { key: "clients", label: t.clients.views.clients },
+      { key: "leads", label: t.clients.views.leads },
+      ...(canDeal ? [{ key: "board", label: t.clients.views.board }] : []),
+    ],
     view,
     setView,
   );
@@ -104,7 +106,7 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
         </span>
       </div>
       {view === "board" && <Funnel me={me} round={round} />}
-      {view === "list" && (
+      {view !== "board" && (
         <>
           <div className="toolbar">
             <label className="search">
@@ -139,7 +141,11 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
                 </option>
               ))}
             </select>
-            {list.data && <span className="count num">{t.clients.count(total)}</span>}
+            {list.data && (
+              <span className="count num">
+                {kind === "leads" ? t.clients.leadCount(total) : t.clients.count(total)}
+              </span>
+            )}
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
           {list.data && total === 0 && !filtered && (
@@ -173,7 +179,10 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
                     onClick={() => setOpen(client)}
                   >
                     <span className="cell-name" role="cell">
-                      <b>{client.name}</b>
+                      <b>
+                        {client.lead && <em className="row-lead">{t.clients.lead}</em>}
+                        {client.name}
+                      </b>
                       <small>{client.activity || client.contact_person}</small>
                     </span>
                     <span className="cell-city" role="cell">
