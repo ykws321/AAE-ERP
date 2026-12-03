@@ -2380,7 +2380,7 @@ def mailing_channels() -> list[dict]:
 def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     """Клиент → диалог номера для рассылки. Только клиенты, которые писали компании.
 
-    Личный диалог, клиент без входящих сообщений и «стоп» в рассылку не идут (limits.md, п. 3)."""
+    Личный диалог, клиент без входящих сообщений и «стоп» в рассылку не идут (D-076, D-125)."""
     wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
     rows = (
         Dialog.objects.filter(channel_id=channel_id, client_id__in=list(client_ids),
