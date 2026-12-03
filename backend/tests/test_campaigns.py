@@ -493,3 +493,86 @@ def test_employee_records_the_consent_in_the_client_card(client, people, line, m
     }  # fmt: skip
     login(client, make_user(email="store@example.kz", role=Role.STOREKEEPER))
     assert post_json(client, url, {"consent": True}).status_code == 403
+
+
+def test_number_counter_counts_first_messages_for_today_and_7_days(client, people, line):
+    """S76: счётчик номера — все сообщения первым; ошибка, ответ и старше 7 дней не входят."""
+    from apps.channels import service as chat
+
+    dialog = Dialog.objects.get(client=person(line, "Кафе 1"))
+    other = Channel.objects.create(code="wa2", title="Второй", state="working", mode="send")
+    now = timezone.now()
+    for rid, opener, status, days in (("op-1", True, "sent", 0), ("op-2", True, "failed", 0),
+                                      ("op-3", True, "read", 2), ("op-4", True, "read", 8),
+                                      ("re-1", False, "sent", 0)):  # fmt: skip
+        Message.objects.create(dialog=dialog, remote_id=rid, direction="out", origin="system",
+                               text=rid, opener=opener, status=status,
+                               sent_at=now - timedelta(days=days))  # fmt: skip
+    assert chat.first_counts([line.pk, other.pk]) == {
+        line.pk: {"today": 1, "week": 2},
+        other.pk: {"today": 0, "week": 0},
+    }
+    login(client, people["head"])
+    listed = client.get("/api/v1/chat/channels").json()["items"]
+    mine = next(item for item in listed if item["id"] == line.pk)
+    assert (mine["first_today"], mine["first_week"]) == (1, 2)
+
+
+def test_campaign_picker_shows_the_mailing_load_of_the_number(
+    client, people, line, noon, run, monkeypatch
+):
+    """S76: номер в списке кампании — лимит и сообщения рассылки за сегодня."""
+    person(line, "Кафе 1")
+    login(client, people["marketer"])
+    made = post_json(client, URL, body(line)).json()
+    post_json(client, f"{URL}/{made['id']}/launch")
+    assert run(noon) == ["sent"]
+    assert service.sent_today(line.pk, noon) == 1
+    assert service.sent_today(line.pk, noon + timedelta(days=1)) == 0
+    # Часы на полдне теста: сессия входа для этого дня не годится, поэтому — вызов сервиса.
+    monkeypatch.setattr(timezone, "now", lambda: noon + timedelta(minutes=5))
+    row = next(item for item in service.setup(people["marketer"])["channels"]
+               if item["id"] == line.pk)  # fmt: skip
+    assert (row["limit"], row["sent_today"]) == (50, 1)
+
+
+def test_mailbox_campaign_needs_a_subject_and_sends_a_letter(client, people, noon, run):
+    """S75: кампания с почтового ящика — тема обязательна, письмо уходит с темой, лимит ящика."""
+    box = Channel.objects.create(code="mail9", kind="email", title="Почта продаж", state="working",
+                                 mode="send", hours_from=time(9, 0), hours_to=time(20, 0),
+                                 send_days="1234567", mail_address="sales@aae.kz",
+                                 mailing_known_limit=1)  # fmt: skip
+    person(box, "Бар")  # второй клиент писал на ящик: ему письмо не уйдёт сегодня — лимит
+    cafe = Client.objects.create(name="Кафе", name_key="кафе", mailing_consent=True)
+    month = timezone.now() - timedelta(days=30)
+    letter = Dialog.objects.create(channel=box, chat_id="cafe@example.kz", client=cafe,
+                                   last_at=month)  # fmt: skip
+    Message.objects.create(dialog=letter, remote_id="<in@cafe>", direction="in", origin="client",
+                           text="Пришлите прайс", subject="Прайс", sent_at=month)  # fmt: skip
+    Message.objects.create(dialog=letter, remote_id="<out@aae>", direction="out", origin="system",
+                           text="Прайс во вложении", status="sent",
+                           sent_at=month + timedelta(hours=1))  # fmt: skip
+    login(client, people["marketer"])
+    setup = client.get(f"{URL}/setup").json()
+    assert {(row["id"], row["kind"]) for row in setup["channels"]} == {(box.pk, "email")}
+    answer = post_json(client, URL, body(box))
+    assert (answer.status_code, answer.json()) == (422, {"error": "subject_required"})
+    made = post_json(client, URL, body(box, subject="  Новая  глазурь в наличии ")).json()
+    assert (made["subject"], made["channel_kind"]) == ("Новая глазурь в наличии", "email")
+    post_json(client, f"{URL}/{made['id']}/launch")
+    assert run(noon) == ["sent"]
+    assert run(noon + timedelta(minutes=10)) == ["limit"]  # 1 письмо в день — лимит ящика
+    sent = Message.objects.get(direction="out", opener=True)
+    assert (sent.dialog.channel, sent.subject) == (box, "Новая глазурь в наличии")
+    assert sent.text.endswith(service.STOP_LINE)
+
+
+def test_whatsapp_campaign_keeps_no_subject(client, people, line, noon, run):
+    """Отрицательная проверка: у WhatsApp темы нет, даже если она пришла в запросе."""
+    person(line, "Кафе 1")
+    login(client, people["marketer"])
+    made = post_json(client, URL, body(line, subject="Тема")).json()
+    assert (made["subject"], made["channel_kind"]) == ("", "whatsapp")
+    post_json(client, f"{URL}/{made['id']}/launch")
+    assert run(noon) == ["sent"]
+    assert Message.objects.get(direction="out", origin="system").subject == ""

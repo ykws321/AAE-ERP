@@ -13,13 +13,16 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
+from django.db.models.functions import Length
 from django.utils import timezone
 
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
+from apps.jobs import service as jobs
 from config.errors import ApiProblem
 
+from . import text as texts
 from .models import LibraryFile
 
 PAGE = 50
@@ -28,6 +31,14 @@ MAX_NOTE = 500
 MAX_PRODUCTS = 20
 CANDIDATES = 200  # файлов, из которых агент выбирает подходящие
 EDITABLE = ("title", "kind", "note", "valid_until", "product_ids")
+# Текст файлов базы (S74): задание читает новые файлы пачками раз в 10 минут и сразу после загрузки.
+TEXT = "library.text"
+TEXT_EVERY = 600
+TEXT_BATCH = 10
+# Выдержки для агента: не больше 3 файлов, по 600 знаков.
+EXCERPTS = 3
+EXCERPT_SIZE = 600
+EXCERPT_ROWS = 40  # файлов, среди которых система ищет выдержки
 
 
 def _clean_title(text: str) -> str:
@@ -67,7 +78,63 @@ def upload(*, name: str, data: bytes, title: str = "", kind: str = "other", acto
     # Имя файла и название в журнал не идут: в них бывают имена клиентов.
     record("library.uploaded", actor=actor, request=request, obj=item,
            data={"file": item.pk, "kind": kind, "size": len(data)})  # fmt: skip
+    transaction.on_commit(lambda: jobs.enqueue(TEXT, {}, key=f"{TEXT}:now"))
     return item
+
+
+def read_text(item: LibraryFile) -> str:
+    """Читает текст 1 файла базы и записывает его состояние. Файла нет на диске — «failed»."""
+    try:
+        data = (Path(settings.MEDIA_ROOT) / item.path).read_bytes()
+    except OSError:
+        state, body = texts.State.FAILED, ""
+    else:
+        state, body = texts.extract(item.name, data)
+    LibraryFile.objects.filter(pk=item.pk).update(text=body, text_state=state)
+    item.text, item.text_state = body, state
+    return state
+
+
+@jobs.handler(TEXT, every=TEXT_EVERY)
+def _text_job(payload: dict) -> None:
+    """Текст новых файлов базы: пачка за проход. Ошибка 1 файла не держит остальные."""
+    rows = LibraryFile.objects.filter(text_state="").order_by("id")[:TEXT_BATCH]
+    for item in rows:
+        read_text(item)
+    if LibraryFile.objects.filter(text_state="").exists():
+        jobs.enqueue(TEXT, {}, key=f"{TEXT}:now")  # остались файлы: следующая пачка сразу
+
+
+def excerpts(said: str, *, limit: int = EXCERPTS) -> list[dict]:
+    """Выдержки из текста файлов базы под вопрос клиента: номер, название, кусок текста.
+
+    Файл в архиве и документ с истёкшим сроком не идут: их агент не предлагает и в выдержках.
+    """
+    asked = texts.words(said)
+    if not asked:
+        return []
+    today = timezone.localdate()
+    # База отбирает файлы, где есть хотя бы 1 длинное слово вопроса: весь текст всех файлов
+    # в память не идёт.
+    hit = Q()
+    for word in sorted(asked, key=len, reverse=True)[:8]:
+        hit |= Q(text__icontains=word) | Q(title__icontains=word)
+    rows = (
+        LibraryFile.objects.filter(archived_at=None, text_state=texts.State.OK)
+        .filter(Q(valid_until=None) | Q(valid_until__gte=today))
+        .filter(hit)
+        .only("pk", "title", "text")
+        .order_by("-sent", "-created_at", "-id")[:EXCERPT_ROWS]
+    )
+    found = []
+    for item in rows:
+        score, piece = texts.excerpt(item.text, asked, EXCERPT_SIZE)
+        score += len(texts.words(item.title) & asked)
+        if score and piece:
+            found.append((score, item.pk, item.title, piece))
+    # Устойчивая сортировка: при равном счёте остаётся порядок базы.
+    found.sort(key=lambda row: -row[0])
+    return [{"id": pk, "title": title, "excerpt": piece} for _, pk, title, piece in found[:limit]]
 
 
 def get_file(file_id: int) -> LibraryFile:
@@ -158,7 +225,7 @@ def set_archived(file_id: int, archived: bool, *, actor, request=None) -> Librar
 
 def search(query: str = "", kind: str = "", *, archived: bool = False, offset: int = 0,
            limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
-    """Файлы базы по названию, имени файла, заметке и товарам. Архив — отдельный список."""
+    """Файлы базы по названию, имени файла, заметке, товарам и тексту. Архив — отдельно."""
     rows = LibraryFile.objects.filter(archived_at__isnull=not archived)
     if kind:
         rows = rows.filter(kind=kind)
@@ -171,9 +238,12 @@ def search(query: str = "", kind: str = "", *, archived: bool = False, offset: i
                 | Q(name__icontains=word)
                 | Q(note__icontains=word)
                 | Q(products__name__icontains=word)
+                | Q(text__icontains=word)  # текст файла (S74)
             )
         rows = rows.filter(found).distinct()
     total = rows.count()
+    # Текст файла в список не идёт: только его длина (S74).
+    rows = rows.defer("text").annotate(text_chars=Length("text"))
     page = list(rows.prefetch_related("products")[offset : offset + min(limit, 100)])
     return page, total
 

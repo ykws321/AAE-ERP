@@ -33,6 +33,9 @@ class FileOut(Schema):
     sent: int
     archived: bool
     created_at: datetime
+    # Текст файла для агента (S74): ok, empty, unsupported, failed; пусто — ещё не прочитан.
+    text_state: str
+    text_chars: int
 
 
 class FilePage(Schema):
@@ -67,6 +70,8 @@ def file_out(item) -> dict:
         "sent": item.sent,
         "archived": item.archived_at is not None,
         "created_at": item.created_at,
+        "text_state": item.text_state,
+        "text_chars": item.text_chars if hasattr(item, "text_chars") else len(item.text),
     }
 
 

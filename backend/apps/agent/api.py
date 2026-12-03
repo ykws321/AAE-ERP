@@ -17,6 +17,7 @@ class PolicyOut(Schema):
     drafts_on: bool
     intro: str
     model: str
+    effort: str
     daily_limit: int
     key_set: bool
     calls_today: int
@@ -32,6 +33,7 @@ class PolicyIn(Schema):
     drafts_on: bool | None = None
     intro: str | None = Field(None, max_length=1000)
     model: str | None = Field(None, max_length=200)
+    effort: str | None = Field(None, max_length=20)
     daily_limit: int | None = None
 
 
@@ -153,6 +155,8 @@ class LaunchIn(Schema):
     daily_dialogs: int | None = None
     intro: str | None = Field(None, max_length=1000)
     stop_on_complaint: bool | None = None
+    model: str | None = Field(None, max_length=200)
+    effort: str | None = Field(None, max_length=20)
 
 
 class LaunchOut(Schema):
@@ -168,6 +172,8 @@ class LaunchOut(Schema):
     daily_dialogs: int
     intro: str
     stop_on_complaint: bool
+    model: str
+    effort: str
     state: str
     reason: str
     created_by: str
@@ -184,6 +190,8 @@ class ChoiceOut(Schema):
 class LaunchesOut(Schema):
     items: list[LaunchOut]
     readiness: list[dict]
+    # Сквозные скиллы: работают в каждом ответе агента (голос, правила, продавец).
+    cross: list[str]
     channels: list[ChoiceOut]
     can_edit: bool
 
@@ -250,6 +258,8 @@ def _launch(launch) -> dict:
         "daily_dialogs": launch.daily_dialogs,
         "intro": launch.intro,
         "stop_on_complaint": launch.stop_on_complaint,
+        "model": launch.model,
+        "effort": launch.effort,
         "state": launch.state,
         "reason": launch.reason,
         "created_by": service._person(launch.created_by),
@@ -320,6 +330,7 @@ def launches(request):
     return {
         "items": [_launch(row) for row in service.launches()],
         "readiness": service.readiness(),
+        "cross": service.cross_skills(),
         "channels": service.channel_choices(request.user),
         "can_edit": has_action(request.user, "agent.launch"),
     }

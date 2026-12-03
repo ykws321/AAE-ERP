@@ -314,6 +314,9 @@ export type ChatChannel = {
   mail_password_set: boolean;
   link_error: string;
   ig_username: string;
+  // Сколько раз номер написал первым: сегодня и за 7 дней (S76).
+  first_today: number;
+  first_week: number;
 };
 
 // Номер на паузе: строка для экрана «Мой день».
@@ -399,6 +402,9 @@ export type LibraryFile = {
   sent: number;
   archived: boolean;
   created_at: string;
+  // Текст файла для агента (S74): ok, empty, unsupported, failed; пусто — ещё не прочитан.
+  text_state: string;
+  text_chars: number;
 };
 
 export type LibraryPage = { total: number; items: LibraryFile[] };
@@ -453,6 +459,7 @@ export type AgentPolicy = {
   drafts_on: boolean;
   intro: string;
   model: string;
+  effort: string;
   daily_limit: number;
   key_set: boolean;
   calls_today: number;
@@ -490,6 +497,8 @@ export type AgentLaunch = {
   volume: number | null;
   daily_dialogs: number;
   intro: string;
+  model: string;
+  effort: string;
   stop_on_complaint: boolean;
   state: "on" | "paused" | "off";
   reason: string;
@@ -520,6 +529,8 @@ export type AgentReadiness = {
 export type AgentLaunches = {
   items: AgentLaunch[];
   readiness: AgentReadiness[];
+  // Сквозные скиллы: работают в каждом ответе агента (S72).
+  cross: string[];
   channels: { id: number; title: string }[];
   can_edit: boolean;
 };
@@ -1295,7 +1306,9 @@ export interface ClientOrders {
 // Раздел «Кампании» (S40).
 export type CampaignSetup = {
   segments: string[];
-  channels: { id: number; title: string }[];
+  // Номер рассылки: лимит в день и сколько сообщений рассылки ушло сегодня (S76).
+  // kind: whatsapp или email — у кампании с ящика есть тема письма (S75).
+  channels: { id: number; title: string; kind: string; limit: number; sent_today: number }[];
   groups: string[];
   can_work: boolean;
   can_approve: boolean;
@@ -1356,6 +1369,8 @@ export type Campaign = {
   channel: string;
   text: string;
   text_b: string;
+  subject: string;
+  channel_kind: string;
   status: string;
   size: number;
   control_size: number;

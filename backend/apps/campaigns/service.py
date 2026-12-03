@@ -47,6 +47,7 @@ RESULT_DAYS = 14
 # Реклама не идёт раньше 9:00 и позже 20:00 по времени клиента.
 EARLIEST, LATEST = time(9, 0), time(20, 0)
 MAX_NAME, MAX_TEXT = 120, 1000
+MAX_SUBJECT = 160  # тема письма кампании с почтового ящика (S75)
 STOP_LINE = "\n\nНе хотите получать рассылку — ответьте «стоп»."
 SEND_JOB = "campaigns.send"
 
@@ -191,9 +192,13 @@ def _fields(data: dict) -> dict:
     if len(text) > MAX_TEXT or len(text_b) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
     target = _target(data)
-    _channel(data.get("channel_id"))
+    channel = _channel(data.get("channel_id"))
+    subject = " ".join(str(data.get("subject") or "").split())[:MAX_SUBJECT]
+    # Письмо без темы попадает в спам чаще: у кампании с ящика тема обязательна (S75).
+    if channel["kind"] == "email" and not subject:
+        raise ApiProblem(422, "subject_required")
     return {"name": name, "text": text, "text_b": text_b, "channel_id": data.get("channel_id"),
-            **target}  # fmt: skip
+            "subject": subject if channel["kind"] == "email" else "", **target}  # fmt: skip
 
 
 def save(user, data: dict, campaign_id: int | None = None, *, request=None) -> Campaign:
@@ -324,6 +329,13 @@ def _skip(row: Recipient, reason: str):
     row.save(update_fields=["state", "reason"])
 
 
+def sent_today(channel_id: int, now: datetime) -> int:
+    """Сообщения рассылки с номера за местный день: по ним действует лимит номера (D-062)."""
+    today = timezone.localtime(now).date()
+    return Recipient.objects.filter(campaign__channel_id=channel_id, state=Recipient.State.SENT,
+                                    sent_at__date=today).count()  # fmt: skip
+
+
 def send_next(campaign: Campaign, now: datetime) -> str:
     """1 сообщение кампании, если правила номера позволяют. Ответ — что произошло."""
     rules = _channel(campaign.channel_id)
@@ -336,8 +348,7 @@ def send_next(campaign: Campaign, now: datetime) -> str:
     last = lane.order_by("-sent_at", "-id").first()
     if last and now < last.sent_at + _pause(rules, last):
         return "pause"
-    today = timezone.localtime(now).date()
-    if lane.filter(sent_at__date=today).count() >= rules["known_limit"]:
+    if sent_today(campaign.channel_id, now) >= rules["known_limit"]:
         return "limit"
     waiting = campaign.recipients.filter(state=Recipient.State.PENDING, control=False)
     row = waiting.filter(due_at__lte=now).order_by("due_at", "id").first()
@@ -357,7 +368,8 @@ def send_next(campaign: Campaign, now: datetime) -> str:
         return "week"
     text = campaign.text_b if row.variant == "b" and campaign.text_b else campaign.text
     try:
-        message_id = channels.send_mailing(row.dialog_id, text + STOP_LINE)
+        message_id = channels.send_mailing(row.dialog_id, text + STOP_LINE,
+                                           subject=campaign.subject)  # fmt: skip
     except ApiProblem as problem:
         if problem.code == "client_waiting":
             row.due_at = now + timedelta(hours=3)
@@ -486,6 +498,8 @@ def out(campaign: Campaign, user, *, full=False) -> dict:
         "channel": campaign.channel.title,
         "text": campaign.text,
         "text_b": campaign.text_b,
+        "subject": campaign.subject,
+        "channel_kind": campaign.channel.kind,
         "status": campaign.status,
         "size": campaign.size,
         "control_size": campaign.control_size,
@@ -558,7 +572,14 @@ def setup(user) -> dict:
     return {
         "segments": list(SEGMENTS),
         "channels": [
-            {"id": row["id"], "title": row["title"]} for row in channels.mailing_channels()
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "kind": row["kind"],
+                "limit": row["known_limit"],
+                "sent_today": sent_today(row["id"], timezone.now()),
+            }
+            for row in channels.mailing_channels()
         ],  # fmt: skip
         "groups": catalog.group_names(),
         "can_work": has_action(user, "campaigns.work"),

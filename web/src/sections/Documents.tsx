@@ -79,6 +79,7 @@ function FileEditor(props: {
         <p className="form-hint num">
           {file.name} · {t.chat.size(file.size)} · {l.sent(file.sent)}
         </p>
+        <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>
         <fieldset className="plain" disabled={!props.canEdit}>
           <div className="pair">
             <TextField label={l.title} value={title} onChange={setTitle} required />

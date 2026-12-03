@@ -28,6 +28,8 @@ import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
 
 const API = "/api/v1/campaigns";
 const c = t.campaigns;
+// Тема письма кампании: столько же знаков держит сервер (S75).
+const MAX_SUBJECT = 160;
 
 function StatusMark({ status }: { status: string }) {
   return <span className={`badge campaign-${status}`}>{c.status[status] ?? status}</span>;
@@ -160,6 +162,9 @@ function CampaignEditor(props: {
   );
   const [text, setText] = useState(start?.text ?? "");
   const [textB, setTextB] = useState(start?.text_b ?? "");
+  // Кампания с почтового ящика уходит письмом: у письма есть тема (S75).
+  const [subject, setSubject] = useState(start?.subject ?? "");
+  const mailbox = props.setup.channels.find((row) => row.id === channel)?.kind === "email";
   const [product, setProduct] = useState<Picked | null>(
     start?.product_id ? { id: start.product_id, name: start.product } : null,
   );
@@ -213,6 +218,7 @@ function CampaignEditor(props: {
       channel_id: channel,
       text,
       text_b: textB,
+      subject: mailbox ? subject : "",
     };
     try {
       const saved = await postJson<Campaign>(start ? `${API}/${start.id}` : API, body);
@@ -244,7 +250,7 @@ function CampaignEditor(props: {
             <select value={channel} onChange={(event) => setChannel(Number(event.target.value))}>
               {props.setup.channels.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.title}
+                  {c.channelLoad(row.title, row.sent_today, row.limit)}
                 </option>
               ))}
             </select>
@@ -321,6 +327,18 @@ function CampaignEditor(props: {
           )}
           <p className="muted">{c.rules}</p>
         </section>
+        {mailbox && (
+          <label className="field">
+            {c.subject}
+            <input
+              required
+              maxLength={MAX_SUBJECT}
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+            />
+            <span className="form-hint">{c.subjectHint}</span>
+          </label>
+        )}
         <label className="field">
           {c.text}
           <textarea
@@ -522,6 +540,12 @@ function CampaignWindow(props: {
                 <dt>{labels.channel}</dt>
                 <dd>{row.channel}</dd>
               </div>
+              {row.subject && (
+                <div>
+                  <dt>{c.subject}</dt>
+                  <dd>{row.subject}</dd>
+                </div>
+              )}
               {row.status !== "draft" && (
                 <div>
                   <dt>{labels.size}</dt>

@@ -33,6 +33,7 @@ class CampaignIn(Schema):
     channel_id: int | None = None
     text: str = ""
     text_b: str = ""
+    subject: str = ""
 
 
 class PreviewOut(Schema):
@@ -87,6 +88,8 @@ class CampaignOut(Schema):
     channel: str
     text: str
     text_b: str
+    subject: str
+    channel_kind: str
     status: str
     size: int
     control_size: int

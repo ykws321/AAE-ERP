@@ -525,7 +525,8 @@ MUTATIONS = [
         "target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()",
         "target = User.objects.filter(pk=to_id).first()",
     ),
-    # Почтовый ящик (S25): пароль в журнал не идёт, рассылок нет, действия WhatsApp закрыты.
+    # Почтовый ящик (S25): пароль в журнал не идёт, действия WhatsApp закрыты.
+    # Рассылка (S75): номер и ящик, не Instagram; у письма кампании есть тема.
     (
         "apps/channels/service.py",
         '        done["mail_password"] = True',
@@ -533,8 +534,33 @@ MUTATIONS = [
     ),
     (
         "apps/channels/service.py",
-        "    rows = Channel.objects.filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)",
-        "    rows = Channel.objects.filter(mode=Channel.Mode.SEND)",
+        "MAILING_KINDS = (Channel.Kind.WHATSAPP, Channel.Kind.EMAIL)",
+        "MAILING_KINDS = tuple(Channel.Kind)",
+    ),
+    (
+        "apps/campaigns/service.py",
+        '    if channel["kind"] == "email" and not subject:',
+        "    if False:",
+    ),
+    (
+        "apps/channels/service.py",
+        '    extra = {"subject": subject[:255]} if subject and mail_box else {}',
+        "    extra = {}",
+    ),
+    (
+        "apps/channels/openers.py",
+        "    return letter and bare(first) in STOP_WORDS",
+        "    return False",
+    ),
+    (
+        "apps/channels/openers.py",
+        "    return letter and bare(first) in STOP_WORDS",
+        "    return bare(first) in STOP_WORDS",
+    ),
+    (
+        "apps/channels/service.py",
+        "openers.is_stop(text, letter=channel.kind == Channel.Kind.EMAIL)",
+        "openers.is_stop(text)",
     ),
     (
         "apps/channels/service.py",

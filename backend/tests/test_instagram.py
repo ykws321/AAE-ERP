@@ -431,3 +431,42 @@ def test_own_message_still_sending_is_not_stored_twice(client, staff, meta, talk
     meta.message("Цена 2400 тенге", at=timezone.now() + timedelta(seconds=10), mine=True)
     service._instagram_job({})
     assert list(talk.messages.filter(direction="out").values_list("pk", flat=True)) == [waiting.pk]
+
+
+def test_manager_draft_for_instagram_has_no_files_and_knows_the_limit(
+    client, staff, meta, talk, monkeypatch
+):
+    """Черновик по кнопке менеджера идёт тем же правилом канала, что и ответ агента."""
+    from apps.agent import llm
+    from apps.agent import service as agent
+
+    seen = {}
+
+    def model(system, user, **options):
+        seen["system"], seen["user"] = system, user
+        return llm.Answer('{"action": "draft", "text": "Да, есть", "note": "Лид"}', 10, 5)
+
+    monkeypatch.setattr(agent.llm, "complete", model)
+    monkeypatch.setattr(agent.runner, "offer_files", lambda said: [object()])
+    vault.set_value("ai_key", "sk-probe", actor=staff["boss"])
+    agent.set_policy({"drafts_on": True}, actor=staff["boss"])
+    draft = agent.make(staff["m1"], talk.pk)
+    assert draft.text == "Да, есть"
+    assert "не длиннее 1000 знаков" in seen["system"]
+    assert "# Файлы базы" not in seen["user"]
+
+
+def test_order_message_skips_the_instagram_dialog(db):
+    # Instagram пускает сообщение только 24 часа после клиента (S71). Автосообщение заказа
+    # идёт туда, где клиент писал последним, но только на номер или ящик рассылки (S75).
+    card = Client.objects.create(name="Асель", name_key="асель")
+    moment = timezone.now() - timedelta(days=3)
+    for kind, delay in (("whatsapp", 0), ("instagram", 1)):
+        number = Channel.objects.create(code=f"x{kind}", title=kind, kind=kind, mode="send")
+        talk = Dialog.objects.create(channel=number, chat_id=f"{kind}-1", client=card,
+                                     last_at=moment + timedelta(days=delay))  # fmt: skip
+        Message.objects.create(dialog=talk, remote_id=f"R{kind}", direction="in",
+                               origin="client", text="Здравствуйте",
+                               sent_at=moment + timedelta(days=delay))  # fmt: skip
+    found = Dialog.objects.get(pk=service.client_dialog(card.pk))
+    assert found.channel.kind == "whatsapp"

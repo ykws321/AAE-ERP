@@ -26,6 +26,9 @@ class LibraryFile(models.Model):
     digest = models.CharField(max_length=64, db_index=True)
     # Сколько раз файл ушёл клиентам: частый файл агент видит выше.
     sent = models.PositiveIntegerField(default=0)
+    # Текст файла для поиска и выдержек агента (S74). Пустое состояние — текст ещё не читали.
+    text = models.TextField(blank=True)
+    text_state = models.CharField(max_length=12, blank=True, db_index=True)
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

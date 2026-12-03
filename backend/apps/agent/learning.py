@@ -302,7 +302,7 @@ def _call(kind: str, system: str, user: str, *, max_tokens: int) -> dict:
     """1 запрос обучения к модели. Запрос пишется в расход. Ошибка модели — LlmError."""
     policy = runner.get_policy()
     answer = llm.complete(system, user, model=policy.model, key=vault.get("ai_key"),
-                          max_tokens=max_tokens)  # fmt: skip
+                          max_tokens=max_tokens, effort=policy.effort)  # fmt: skip
     LearnCall.objects.create(kind=kind, model=policy.model, tokens_in=answer.tokens_in,
                              tokens_out=answer.tokens_out)  # fmt: skip
     return _json(answer.text)

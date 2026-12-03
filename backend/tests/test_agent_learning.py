@@ -35,7 +35,7 @@ class Brain(FakeModel):
         self.profile = {"facts": []}
         self.side = None
 
-    def __call__(self, system, user, *, model, key, max_tokens=700):
+    def __call__(self, system, user, *, model, key, max_tokens=700, effort=""):
         if "Сделай из комментария 1 урок" in system:
             kind, body = "lesson", self.lesson
         elif "Сравни ответы менеджеров" in system:
