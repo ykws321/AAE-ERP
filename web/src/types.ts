@@ -29,6 +29,8 @@ export type Client = {
   mailing_consent: boolean;
   mailing_consent_at: string | null;
   contacts: Contact[];
+  // Лид: открытая сделка в воронке «Новый клиент» (S70). Ставит только список.
+  lead: boolean;
 };
 
 export type ClientPage = { total: number; cities: string[]; items: Client[] };
@@ -341,6 +343,8 @@ export type ChatDialog = {
   last_text: string;
   // Вид последнего сообщения: строка списка называет его, когда текста нет.
   last_kind: string;
+  // Лид: диалог без карточки клиента или клиент с открытой сделкой лида (S70).
+  lead: boolean;
 };
 
 export type ChatMessage = {

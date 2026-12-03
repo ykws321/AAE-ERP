@@ -1165,10 +1165,24 @@ p.note {
   color: var(--accent-ink);
   text-align: center;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 .chat-row > small:last-child {
   grid-column: 1 / -1;
+}
+/* Метка «Лид» в строке клиента и диалога (S70): тон «новое», слово, а не только цвет. */
+.row-lead {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 7px;
+  font-size: var(--t-s);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--accent);
+  vertical-align: 1px;
+  background: var(--accent-soft);
+  border-radius: var(--r-pill);
 }
 .chat-feed {
   background: var(--surface);

@@ -60,10 +60,22 @@ LABELS = {
 
 
 def search_clients(
-    query: str = "", *, city: str = "", status: str | None = None, limit: int = 50, offset: int = 0
+    query: str = "",
+    *,
+    city: str = "",
+    status: str | None = None,
+    leads=None,
+    only_leads: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> tuple[list[Client], int]:
-    """Клиенты по названию, контакту, городу, БИН или телефону. Отдаёт страницу и общее число."""
+    """Клиенты по названию, контакту, городу, БИН или телефону. Отдаёт страницу и общее число.
+
+    leads — подзапрос id лидов (модуль сделок). only_leads: True — только лиды, False — без лидов.
+    """
     rows = Client.objects.all()
+    if only_leads is not None:
+        rows = rows.filter(id__in=leads) if only_leads else rows.exclude(id__in=leads)
     if city:
         rows = rows.filter(city=city)
     if status is not None:
