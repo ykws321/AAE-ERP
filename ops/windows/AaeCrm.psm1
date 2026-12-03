@@ -197,10 +197,33 @@ function Test-LogTooBig {
     return [bool]((Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).Length -gt $Limit))
 }
 
+function New-HiddenTaskAction {
+    # Действие задания планировщика без окна (T15): conhost --headless не создаёт окно консоли.
+    # Только «-WindowStyle Hidden» мигает окном при каждом запуске: PowerShell прячет окно уже после старта.
+    param([string]$Script, [string]$Extra = '')
+    $line = "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`""
+    if ($Extra) { $line += " $Extra" }
+    return New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $line
+}
+
+function Get-StartTask {
+    # Задание «AAE CRM» (T20, D-071): запуск CRM через 2 минуты после входа этой учётной записи.
+    # Права администратора не нужны: docker работает от пользователя. Так задание ставится и без них.
+    param([string]$Script, [string]$User = "$env:USERDOMAIN\$env:USERNAME")
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
+    $trigger.Delay = 'PT2M'
+    return [pscustomobject]@{
+        Name = 'AAE CRM'
+        Action = New-HiddenTaskAction -Script $Script
+        Trigger = $trigger
+        Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+        Description = 'Запуск CRM AlmatyAgroExport после входа в Windows'
+    }
+}
+
 function Get-ConnectorTasks {
     # Задания планировщика для коннектора 1С (T15, D-115): изменения каждые 5 минут, ночное чтение в 20:00.
     param([string]$Script)
-    $common = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`""
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
         -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     $every = New-ScheduledTaskTrigger -Daily -At '00:00'
@@ -209,14 +232,14 @@ function Get-ConnectorTasks {
     return @(
         [pscustomobject]@{
             Name = 'AAE CRM 1С изменения'
-            Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$common -Changes"
+            Action = New-HiddenTaskAction -Script $Script -Extra '-Changes'
             Trigger = $every
             Settings = $settings
             Description = 'Коннектор 1С: изменения товаров, контрагентов, цен и остатков каждые 5 минут'
         },
         [pscustomobject]@{
             Name = 'AAE CRM 1С ночью'
-            Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $common
+            Action = New-HiddenTaskAction -Script $Script
             Trigger = New-ScheduledTaskTrigger -Daily -At '20:00'
             Settings = $settings
             Description = 'Коннектор 1С: документы за окно, полное чтение раз в 7 дней'
@@ -227,4 +250,4 @@ function Get-ConnectorTasks {
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
-    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks
+    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask
