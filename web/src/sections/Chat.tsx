@@ -86,8 +86,7 @@ function Attachment({ message, mail = false }: { message: ChatMessage; mail?: bo
   );
 }
 
-// Карточки контактов: имя, телефон и компания. Кнопки «написать» нет: система не пишет
-// людям, которые не обращались в компанию (limits.md, п. 3).
+// Карточки контактов: имя, телефон и компания. Кнопки «написать» на карточке нет.
 function Contacts({ message }: { message: ChatMessage }) {
   if (message.kind !== "contact" || message.contacts.length === 0) return null;
   return (
