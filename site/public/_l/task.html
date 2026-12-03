@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<meta name="description" content="">
+<link rel="icon" href="/media/aae-mark.png">
+<link rel="preload" as="image" href="/media/task/table.webp">
+<link rel="stylesheet" href="/shared/site.css">
+<link rel="stylesheet" href="/task/task.css">
+<script src="/shared/data.js"></script>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+<header class="head">
+  <a class="head__logo" href="#top"><img src="/media/aae-mark.png" alt="" width="32" height="32"><span data-co="name"></span></a>
+  <nav aria-label="Разделы"><a href="#top" data-t="task.nav.task"></a><a href="#build" data-t="task.nav.build"></a><a href="#catalog" data-t="nav.catalog"></a><a href="#about" data-t="nav.about"></a><a href="#contacts" data-t="nav.contacts"></a></nav>
+  <a class="cart" href="#catalog"><span data-t="cart.label"></span> <b data-cart-n>0</b></a>
+</header>
+
+<main>
+<section class="hero" id="top">
+  <div class="hero__copy">
+    <h1 class="h1" id="h1" data-t="task.hero.title"></h1>
+    <div class="tasks" id="tasks" role="tablist" aria-label="Что вы производите"><i class="tasks__hl"></i></div>
+    <div class="pick">
+      <p>В подборке <b id="cnt"></b>, цена от <b id="from"></b> за кг.</p>
+      <a class="btn mag" href="#build" data-t="task.hero.cta1"></a><a class="btn btn--line mag" href="#catalog" data-t="task.hero.cta2"></a>
+    </div>
+  </div>
+  <div class="stage" id="stage">
+    <svg viewBox="0 0 100 100" aria-hidden="true" id="lines"></svg>
+    <div class="dish" id="dish" aria-hidden="true"></div>
+    <div id="sats"></div>
+  </div>
+</section>
+
+<section class="build" id="build">
+  <div class="build__in">
+    <div>
+      <h2 class="h2" data-lines data-t="task.build.title"></h2>
+      <p class="build__p"><span id="basePart">Основа: <b id="baseName"></b>. </span><span data-t="task.build.lead"></span></p>
+      <div class="legend" id="legend"></div>
+      <button class="btn btn--ink mag" id="addAll" data-t="task.build.add"></button>
+    </div>
+    <div class="scene" id="scene"></div>
+  </div>
+</section>
+
+<section class="cat" id="catalog" data-view="task">
+  <div class="cat__head">
+    <h2 class="h2" data-lines data-t="cat.title"></h2>
+    <div class="cat__tools">
+      <div class="seg" role="group" aria-label="Вид каталога"><button data-view="task" aria-selected="true">Подборка</button><button data-view="all" aria-selected="false">Весь прайс</button><i class="seg__th"></i></div>
+      <label class="find"><span class="sr">Поиск по каталогу</span><input id="q" type="search" placeholder="Найти товар" autocomplete="off"></label>
+    </div>
+  </div>
+  <div class="rows" id="rows"><i class="rows__hl"></i><div id="rowsIn"></div></div>
+  <p class="cat__note" data-t="cat.note"></p>
+</section>
+
+<section class="how" id="how">
+  <h2 class="h2" data-lines data-t="task.how.title"></h2>
+  <div class="steps"><i class="steps__line"></i>
+    <div class="step"><b>1</b><p data-t="task.how.1"></p></div>
+    <div class="step"><b>2</b><p data-t="task.how.2"></p></div>
+    <div class="step"><b>3</b><p data-t="task.how.3"></p></div>
+  </div>
+</section>
+
+<section class="about" id="about">
+  <h2 class="h2" data-lines data-t="about.title"></h2>
+  <div class="about__text" data-co="about"></div>
+</section>
+</main>
+
+<footer class="foot" id="contacts">
+  <div class="foot__cta"><h2 class="h2" data-lines data-t="task.foot.title"></h2><a class="btn btn--ink mag" href="#top" data-t="task.foot.cta"></a></div>
+  <div class="foot__cols">
+    <div data-if="phone whatsapp email"><h3>Контакты</h3><p><a data-c="phone" data-href="phone" data-if="phone"></a><br data-if="phone"><a data-href="whatsapp" data-if="whatsapp">WhatsApp</a><br data-if="whatsapp"><a data-c="email" data-href="email" data-if="email"></a></p></div>
+    <div data-if="address hours"><h3>Склад</h3><p><span data-c="address" data-if="address"></span><br data-if="address"><span data-c="hours" data-if="hours"></span><br data-if="map"><a data-href="map" data-if="map">Открыть на карте</a></p></div>
+    <div><h3>Компания</h3><p><span data-co="legal"></span><br><span data-co="city"></span></p></div>
+  </div>
+  <div class="foot__word" aria-hidden="true"><b data-co="name"></b></div>
+</footer>
+<div class="req" id="req" role="status"><span id="reqT"></span><button class="btn btn--ink" id="reqGo" data-t="lead.send"></button></div>
+
+<script src="/vendor/gsap.min.js"></script>
+<script src="/vendor/ScrollTrigger.min.js"></script>
+<script src="/vendor/lenis.min.js"></script>
+<script src="/shared/flow.js"></script>
+<script src="/shared/lead.js"></script>
+<script src="/task/kit.js"></script>
+<script src="/task/task.js"></script>
+</body>
+</html>

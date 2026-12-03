@@ -1,0 +1,565 @@
+"""Раздел «Сайт» (W05, D-143–D-146): черновик, предпросмотр, публикация с версиями, фото,
+агент сайта и заявки с сайта.
+
+Правка — всегда черновик. На сайт содержание идёт только по кнопке человека «Опубликовать».
+Агент сайта меняет только черновик и не меняет цены: деньги подтверждает человек.
+"""
+
+import copy
+import hashlib
+import io
+import json
+import re
+import secrets
+
+from django.db import IntegrityError, transaction
+from django.db.models import Max
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from apps.accounts.permissions import has_action
+from apps.agent import service as agent
+from apps.audit.service import record
+from apps.catalog import service as catalog
+from apps.clients import service as clients
+from apps.deals import service as deals
+from apps.jobs import service as jobs
+from apps.vault import service as vault
+from config.errors import ApiProblem
+
+from . import content, worker
+from .models import Ask, Lead, Photo, Site, Version
+
+LEADS_JOB = "website.leads"
+LEADS_EVERY = 120
+AGENT_KIND = "site"
+VERSIONS_SHOWN = 20
+ASKS_SHOWN = 10
+LEADS_SHOWN = 30
+ASK_MAX = 1000
+NOTE_MAX = 200
+# Фото товара: большая и малая копия для сайта, малая копия для экрана CRM.
+PHOTO_SIZES = {"l": (960, 1200), "s": (480, 600)}
+THUMB_SIZE = (160, 200)
+PHOTO_FORMATS = {"JPEG", "PNG", "WEBP"}
+MAX_PIXELS = 40_000_000
+# Адрес сайта: https. http — только для проверки на своём компьютере.
+SITE_URL = re.compile(
+    r"^(https://[a-z0-9.-]+\.[a-z]{2,}|http://(localhost|127\.0\.0\.1)(:\d{2,5})?)/?$", re.I
+)
+# Ошибки обмена, которые человек исправляет настройкой: 409. Остальные — 502.
+SETUP_CODES = {"site_url_missing", "site_key_missing"}
+
+
+def get_site(*, lock: bool = False) -> Site:
+    rows = Site.objects.select_for_update() if lock else Site.objects
+    site = rows.filter(pk=1).first()
+    if site is None:
+        Site.objects.get_or_create(pk=1)
+        site = rows.get(pk=1)
+    return site
+
+
+def _draft(site: Site) -> tuple[dict, list[dict]]:
+    return content.check(site.draft or content.defaults())
+
+
+def _person(user) -> str:
+    return (user.get_full_name() or user.email) if user else ""
+
+
+def schema() -> dict:
+    """Поля формы для экрана. Подписи полей лежат в web/src/strings.ts."""
+    pick = ("key", "max", "kind")
+    return {
+        "layouts": content.LAYOUTS,
+        "contacts": [{key: field[key] for key in pick} for field in content.SCHEMA["contacts"]],
+        "company": [{key: field[key] for key in pick} for field in content.SCHEMA["company"]],
+        "texts": [
+            {key: field[key] for key in ("key", "max", "format", "layouts")}
+            for field in content.SCHEMA["texts"]
+        ],
+        "materials": list(content.SCHEMA["materials"]),
+        "flows": list(content.SCHEMA["flows"]),
+        "scenes": list(content.SCHEMA["scenes"]),
+        "limits": content.LIMITS,
+        "product_text": {key: limit for key, (limit, _) in content.PRODUCT_TEXT.items()},
+        "cat_text": {key: limit for key, (limit, _) in content.CAT_TEXT.items()},
+        "task_text": {key: limit for key, (limit, _) in content.TASK_TEXT.items()},
+        "group_name": content.GROUP_NAME,
+    }
+
+
+def _version_out(row: Version) -> dict:
+    return {"id": row.pk, "number": row.number, "note": row.note, "at": row.created_at,
+            "by": _person(row.created_by)}  # fmt: skip
+
+
+def state(user) -> dict:
+    site = get_site()
+    draft, problems = _draft(site)
+    published = site.published
+    return {
+        "url": site.url,
+        "key_set": bool(vault.get("site_key")),
+        "price_type_id": site.price_type_id,
+        "price_types": [{"id": row.pk, "name": row.name} for row in catalog.price_types()],
+        "draft": draft,
+        "problems": problems,
+        "unpublished": content.changed_parts(published.content, draft) if published else [],
+        "draft_at": site.draft_at,
+        "draft_by": _person(site.draft_by),
+        "draft_by_agent": site.draft_by_agent,
+        "version": _version_out(published) if published else None,
+        "versions": [
+            _version_out(row)
+            for row in Version.objects.select_related("created_by")[:VERSIONS_SHOWN]
+        ],  # fmt: skip
+        "pushed_at": site.pushed_at,
+        "push_error": site.push_error,
+        "leads_at": site.leads_at,
+        "leads_error": site.leads_error,
+        "can_publish": has_action(user, "site.publish"),
+        "can_settings": has_action(user, "site.settings"),
+        "photos": list(Photo.objects.values_list("sha", flat=True)),
+        "schema": schema(),
+    }
+
+
+def _store(site: Site, draft: dict, user, *, by_agent: bool) -> None:
+    site.draft = draft
+    site.draft_at = timezone.now()
+    site.draft_by = user
+    site.draft_by_agent = by_agent
+    site.save(update_fields=["draft", "draft_at", "draft_by", "draft_by_agent"])
+
+
+def save_draft(user, raw, *, request=None) -> dict:
+    """Черновик целиком из формы. Ошибки полей не мешают сохранить: они видны на экране."""
+    if not isinstance(raw, dict):
+        raise ApiProblem(422, "bad_request")
+    with transaction.atomic():
+        site = get_site(lock=True)
+        old, _ = _draft(site)
+        draft, problems = content.check(raw)
+        _store(site, draft, user, by_agent=False)
+    parts = content.changed_parts(old, draft)
+    record("site.draft_saved", actor=user, request=request,
+           data={"parts": parts, "problems": len(problems)})  # fmt: skip
+    return state(user)
+
+
+def _ready(site: Site) -> dict:
+    draft, problems = _draft(site)
+    if problems:
+        raise ApiProblem(422, "site_invalid")
+    return draft
+
+
+def _outgoing(draft: dict, site: Site) -> dict:
+    """Содержание для сайта. Товар со связью с 1С берёт цену CRM выбранного типа цен."""
+    out = copy.deepcopy(draft)
+    ids = {row["crm"] for row in out["products"] if row.get("crm")}
+    if not ids or not site.price_type_id:
+        return out
+    found = catalog.order_products(ids)
+    for row in out["products"]:
+        product = found.get(row.get("crm"))
+        if product is None:
+            continue
+        price, _ = catalog.price_of(product, site.price_type_id)
+        if price is not None:
+            row["price"] = int(price) if price == int(price) else float(price)
+    return out
+
+
+def _push(site: Site, method: str, path: str, **kwargs) -> dict:
+    """Запрос к сайту. Итог обмена пишется в раздел: время или код ошибки."""
+    try:
+        answer = worker.call(site.url, method, path, **kwargs)
+    except worker.SiteError as problem:
+        Site.objects.filter(pk=site.pk).update(push_error=problem.code)
+        raise ApiProblem(409 if problem.code in SETUP_CODES else 502, problem.code) from None
+    Site.objects.filter(pk=site.pk).update(pushed_at=timezone.now(), push_error="")
+    return answer
+
+
+def preview(user, *, request=None) -> dict:
+    """Черновик на сайт по ссылке предпросмотра. Главная страница сайта не меняется."""
+    site = get_site()
+    draft = _ready(site)
+    token = secrets.token_urlsafe(24)
+    _push(site, "POST", "/api/crm/draft", body={"content": _outgoing(draft, site), "token": token})
+    record("site.previewed", actor=user, request=request)
+    link = f"{site.url.rstrip('/')}/preview?k={token}"
+    return {layout: f"{link}&layout={layout}" for layout in content.LAYOUTS}
+
+
+def publish(user, note: str = "", *, request=None) -> dict:
+    """Черновик на сайт. Каждая публикация — новая версия: к ней можно вернуться."""
+    note = " ".join(str(note or "").split())[:NOTE_MAX]
+    site = get_site()
+    draft = _ready(site)
+    number = (Version.objects.aggregate(top=Max("number"))["top"] or 0) + 1
+    # Сначала сайт, затем версия: сайт не принял — версии нет, итог обмена виден в разделе.
+    _push(site, "POST", "/api/crm/publish", body={"content": _outgoing(draft, site),
+                                                  "version": number})  # fmt: skip
+    try:
+        with transaction.atomic():
+            version = Version.objects.create(number=number, content=draft, note=note,
+                                             created_by=user)  # fmt: skip
+            Site.objects.filter(pk=site.pk).update(published=version)
+    except IntegrityError:
+        raise ApiProblem(409, "stale") from None  # 2 публикации в одну секунду
+    record("site.published", actor=user, request=request, obj=version,
+           data={"number": number, "layout": draft["layout"]})  # fmt: skip
+    return state(user)
+
+
+def restore(user, version_id: int, *, request=None) -> dict:
+    """Откат: версия идёт в черновик. На сайт её снова выпускает кнопка «Опубликовать»."""
+    version = Version.objects.filter(pk=version_id).first()
+    if version is None:
+        raise ApiProblem(404, "not_found")
+    with transaction.atomic():
+        site = get_site(lock=True)
+        draft, _ = content.check(version.content)
+        _store(site, draft, user, by_agent=False)
+    record("site.restored", actor=user, request=request, obj=version,
+           data={"number": version.number})  # fmt: skip
+    return state(user)
+
+
+def set_settings(user, data: dict, *, request=None) -> dict:
+    url = str(data.get("url") or "").strip().rstrip("/")
+    if url and not SITE_URL.match(url):
+        raise ApiProblem(422, "site_url_bad")
+    price_type_id = data.get("price_type_id")
+    if price_type_id is not None and catalog.get_price_type(price_type_id) is None:
+        raise ApiProblem(404, "price_type_not_found")
+    with transaction.atomic():
+        site = get_site(lock=True)
+        site.url, site.price_type_id = url, price_type_id
+        site.save(update_fields=["url", "price_type_id"])
+    record("site.settings_saved", actor=user, request=request,
+           data={"url": url, "price_type_id": price_type_id})  # fmt: skip
+    return state(user)
+
+
+def catalog_search(query: str) -> list[dict]:
+    """Товары 1С для связи с товаром сайта: цена сайта идёт из выбранного типа цен CRM."""
+    site = get_site()
+    rows, _ = catalog.search_products(query[:80], limit=20)
+    found = []
+    for product in rows:
+        price, _ = catalog.price_of(product, site.price_type_id)
+        found.append({"id": product.pk, "name": product.name, "code": product.code,
+                      "price": str(price) if price is not None else None})  # fmt: skip
+    return found
+
+
+# --- Фото товара -----------------------------------------------------------------
+
+
+def _webp(image: Image.Image, size: tuple[int, int], quality: int) -> bytes:
+    out = io.BytesIO()
+    ImageOps.fit(image, size, method=Image.Resampling.LANCZOS).save(out, "WEBP", quality=quality)
+    return out.getvalue()
+
+
+def upload_photo(user, data: bytes, *, request=None) -> dict:
+    """Фото товара на сайт: обрезка под карточку 4:5, 2 размера webp. Ответ — путь фото."""
+    if not data:
+        raise ApiProblem(422, "no_file")
+    if len(data) > content.LIMITS["photo_bytes"]:
+        raise ApiProblem(422, "photo_too_large")
+    try:
+        image = Image.open(io.BytesIO(data))
+        if image.format not in PHOTO_FORMATS or image.width * image.height > MAX_PIXELS:
+            raise ApiProblem(422, "photo_bad")
+        image = ImageOps.exif_transpose(image).convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise ApiProblem(422, "photo_bad") from None
+    sha = hashlib.sha256(data).hexdigest()[:32]
+    site = get_site()
+    for size, box in PHOTO_SIZES.items():
+        _push(site, "PUT", f"/api/crm/media/{sha}-{size}.webp", data=_webp(image, box, 82),
+              content_type="image/webp")  # fmt: skip
+    Photo.objects.update_or_create(sha=sha, defaults={"thumb": _webp(image, THUMB_SIZE, 75),
+                                                      "created_by": user})  # fmt: skip
+    record("site.photo_uploaded", actor=user, request=request, data={"photo": sha})
+    return {"photo": f"/m/{sha}"}
+
+
+def thumb(sha: str) -> bytes:
+    found = Photo.objects.filter(sha=sha[:32]).values_list("thumb", flat=True).first()
+    if found is None:
+        raise ApiProblem(404, "not_found")
+    return bytes(found)
+
+
+# --- Агент сайта -------------------------------------------------------------------
+
+AGENT_SYSTEM = """Ты агент сайта компании AlmatyAgroExport (сырьё для пекарен, кондитерских,
+мясных цехов). Человек пишет команду: что поменять на сайте. Ты меняешь только черновик.
+Опубликует черновик человек.
+
+Ответь только JSON без пояснений вокруг:
+{"say": "1-2 предложения человеку: что ты изменил или почему не изменил",
+ "changes": [ ... ]}
+
+Виды правок:
+{"set": ["layout"], "value": "palette" или "task"}
+{"set": ["contacts", "<ключ>"], "value": "<текст>"}
+{"set": ["company", "<ключ>"], "value": "<текст>"}
+{"set": ["texts", "<ключ>"], "value": "<текст>"}
+{"set": ["products" | "cats" | "tasks", "<id>", "<поле>"], "value": <значение>}
+{"set": ["hits"], "value": ["<id товара>", ...]}
+{"add": "products" | "cats" | "tasks", "value": {<все поля записи>}}
+{"remove": "products" | "cats" | "tasks", "id": "<id>"}
+
+Правила:
+- Меняй только то, что просит команда. Остальное не трогай.
+- Цены товаров (поле price) и связь с 1С (поле crm) не меняй: цены подтверждает человек.
+  Если команда просит цену, ответь в say, что цену меняет человек в форме товара.
+- Пиши по-русски, коротко, без восклицаний и без обещаний, которых нет в команде.
+- Не придумывай факты о компании: адрес, телефон, сроки, сертификаты. Бери их только из команды.
+- Держи длину поля в пределе max из описания полей.
+- id новой записи: латиница в нижнем регистре, цифры, дефис.
+- Нечего менять или команда не про сайт — пустой список changes и причина в say."""
+
+LISTS = ("products", "cats", "tasks")
+LOCKED_FIELDS = {"price", "crm"}
+
+
+def _field_guide() -> str:
+    lines = ["Контакты: " + ", ".join(f"{f['key']} ({f['label']}, max {f['max']})"
+                                      for f in content.SCHEMA["contacts"])]  # fmt: skip
+    lines.append("Компания: " + ", ".join(f"{f['key']} ({f['label']}, max {f['max']})"
+                                          for f in content.SCHEMA["company"]))  # fmt: skip
+    lines.append("Тексты страниц:")
+    for field in content.SCHEMA["texts"]:
+        lines.append(f"- {field['key']}: {field['label']}; max {field['max']}; "
+                     f"макеты {', '.join(field['layouts'])}")  # fmt: skip
+    lines.append("Поля товара: id, cat (id группы), name, short, note, pack, kg (число), "
+                 "price (не менять), hex (#rrggbb), mat (" + ", ".join(content.SCHEMA["materials"])
+                 + "), photo, hidden (true/false)")  # fmt: skip
+    lines.append("Поля группы (cats): id, name, band (id товара для полосы), flow ("
+                 + ", ".join(content.SCHEMA["flows"]) + ")")  # fmt: skip
+    lines.append("Поля подборки (tasks): id, title, short, cap, what, base, hex, scene ("
+                 + ", ".join(key or '""' for key in content.SCHEMA["scenes"])
+                 + "), groups: [{name, ids: [id товара]}]")  # fmt: skip
+    return "\n".join(lines)
+
+
+def _find(rows: list, item_id) -> dict | None:
+    return next((row for row in rows if row.get("id") == item_id), None)
+
+
+def _apply(draft: dict, change) -> dict | None:
+    """1 правка модели на копии черновика. Ответ — {path, old, new} или None: правка не подходит."""
+    if not isinstance(change, dict):
+        return None
+    value = change.get("value")
+    if "add" in change:
+        part = change["add"]
+        if part not in LISTS or not isinstance(value, dict) or not value.get("id"):
+            return None
+        if _find(draft[part], value["id"]) is not None or LOCKED_FIELDS & set(value):
+            return None
+        draft[part].append(value)
+        return {"path": f"{part}.{value['id']}", "old": None, "new": value}
+    if "remove" in change:
+        part, item_id = change["remove"], change.get("id")
+        row = _find(draft.get(part, []), item_id) if part in LISTS else None
+        if row is None:
+            return None
+        draft[part].remove(row)
+        return {"path": f"{part}.{item_id}", "old": row, "new": None}
+    path = change.get("set")
+    if not isinstance(path, list) or not path or not all(isinstance(one, str) for one in path):
+        return None
+    if path == ["layout"] or path == ["hits"]:
+        old, draft[path[0]] = draft[path[0]], value
+        return {"path": path[0], "old": old, "new": value}
+    if len(path) == 2 and path[0] in ("contacts", "company", "texts"):
+        if path[1] not in draft[path[0]] or not isinstance(value, str):
+            return None
+        old, draft[path[0]][path[1]] = draft[path[0]][path[1]], value
+        return {"path": ".".join(path), "old": old, "new": value}
+    if len(path) == 3 and path[0] in LISTS and path[2] not in LOCKED_FIELDS | {"id"}:
+        row = _find(draft[path[0]], path[1])
+        if row is None or path[2] not in row:
+            return None
+        old, row[path[2]] = row[path[2]], value
+        return {"path": ".".join(path), "old": old, "new": value}
+    return None
+
+
+def _model_answer(text: str) -> dict:
+    found = re.search(r"\{.*\}", text, re.S)
+    try:
+        data = json.loads(found.group(0)) if found else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def ask(user, text: str, *, request=None) -> dict:
+    """Команда агенту сайта. Правка, которая не прошла проверку, в черновик не идёт."""
+    text = " ".join(str(text or "").split())[:ASK_MAX]
+    if not text:
+        raise ApiProblem(422, "text_required")
+    site = get_site()
+    draft, before = _draft(site)
+    prompt = (f"# Поля\n{_field_guide()}\n\n# Черновик\n"
+              f"{json.dumps(draft, ensure_ascii=False)}\n\n# Команда\n{text}")  # fmt: skip
+    data = _model_answer(agent.ask_text(AGENT_KIND, AGENT_SYSTEM, prompt, max_tokens=3000))
+    say = " ".join(str(data.get("say") or "").split())[:600]
+    changed = copy.deepcopy(draft)
+    changes = data.get("changes") if isinstance(data.get("changes"), list) else []
+    made = [one for one in (_apply(changed, change) for change in changes[:40]) if one]
+    checked, problems = content.check(changed)
+    known = {(row["path"], row["code"]) for row in before}
+    fresh = [row for row in problems if (row["path"], row["code"]) not in known]
+    if not made:
+        state_ = Ask.State.EMPTY
+    elif fresh:
+        state_ = Ask.State.REFUSED
+    else:
+        state_ = Ask.State.APPLIED
+    with transaction.atomic():
+        if state_ == Ask.State.APPLIED:
+            locked = get_site(lock=True)
+            _store(locked, checked, user, by_agent=True)
+        row = Ask.objects.create(text=text, say=say, changes=made, state=state_, created_by=user)
+    record("site.agent_asked", actor=user, request=request, obj=row,
+           data={"state": state_, "changes": len(made)})  # fmt: skip
+    return {"ask": _ask_out(row), "problems": fresh, "state": state(user)}
+
+
+def _ask_out(row: Ask) -> dict:
+    return {"id": row.pk, "text": row.text, "say": row.say, "changes": row.changes,
+            "state": row.state, "at": row.created_at, "by": _person(row.created_by)}  # fmt: skip
+
+
+def asks() -> list[dict]:
+    return [_ask_out(row) for row in Ask.objects.select_related("created_by")[:ASKS_SHOWN]]
+
+
+# --- Заявки с сайта ----------------------------------------------------------------
+
+
+def _lead_note(lead: Lead) -> str:
+    parts = [f"Заявка с сайта {timezone.localtime(lead.sent_at or lead.created_at):%d.%m.%Y %H:%M}"]
+    if lead.name:
+        parts.append(lead.name)
+    if lead.company:
+        parts.append(lead.company)
+    items = "; ".join(f"{item.get('name', '')} × {item.get('qty', 1)}" for item in lead.items)
+    if items:
+        parts.append(f"товары: {items}")
+    if lead.comment:
+        parts.append(f"комментарий: {lead.comment}")
+    return ". ".join(parts)
+
+
+def _clean_items(raw) -> list[dict]:
+    rows = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict):
+            qty = item.get("qty")
+            qty = qty if isinstance(qty, int) and 0 < qty <= 10000 else 1
+            rows.append({"id": str(item.get("id") or "")[:40],
+                         "name": str(item.get("name") or "")[:120], "qty": qty})  # fmt: skip
+    return rows[:60]
+
+
+def _take(raw: dict) -> Lead:
+    sent = raw.get("at")
+    lead = Lead(
+        key=str(raw["id"])[:80],
+        sent_at=parse_datetime(sent) if isinstance(sent, str) else None,
+        name=str(raw.get("name") or "")[:80],
+        phone=str(raw.get("phone") or "")[:40],
+        company=str(raw.get("company") or "")[:120],
+        comment=str(raw.get("comment") or "")[:1000],
+        items=_clean_items(raw.get("items")),
+        layout=str(raw.get("layout") or "")[:20],
+    )
+    with transaction.atomic():
+        try:
+            client = clients.find_by_phone(lead.phone)
+            if client is None:
+                card = {"name": lead.company or lead.name or lead.phone,
+                        "contacts": [{"phone": lead.phone, "name": lead.name}]}  # fmt: skip
+                try:
+                    client = clients.create_client(card, actor=None)
+                except ApiProblem:
+                    client = clients.create_client({**card, "name": lead.phone}, actor=None)
+            lead.client = client
+            lead.deal = deals.open_lead(client, source="site")
+        except ApiProblem as problem:
+            lead.problem = problem.code
+        lead.save()
+        if lead.client_id:
+            clients.append_note(lead.client_id, _lead_note(lead), actor=None)
+    data = {"client": lead.client_id, "deal": lead.deal_id, "problem": lead.problem}
+    record("site.lead_received", obj=lead, data=data)
+    return lead
+
+
+def take_leads() -> int:
+    """Опрос сайта: новые заявки → клиент, сделка «Новый клиент», заметка. Ответ — число новых."""
+    site = get_site()
+    if not site.url or not vault.get("site_key"):
+        return 0
+    try:
+        got = worker.call(site.url, "GET", "/api/crm/leads")
+    except worker.SiteError as problem:
+        Site.objects.filter(pk=site.pk).update(leads_error=problem.code)
+        return 0
+    raw_leads = got.get("leads") if isinstance(got.get("leads"), list) else []
+    done, new = [], 0
+    for raw in raw_leads[:50]:
+        if not isinstance(raw, dict) or not raw.get("id"):
+            continue
+        key = str(raw["id"])[:80]
+        if not Lead.objects.filter(key=key).exists():
+            _take(raw)
+            new += 1
+        done.append(key)
+    error = ""
+    if done:
+        try:
+            worker.call(site.url, "POST", "/api/crm/leads/ack", body={"ids": done})
+        except worker.SiteError as problem:
+            error = problem.code  # повтор опроса не даёт копию: заявка уже есть по номеру
+    Site.objects.filter(pk=site.pk).update(leads_at=timezone.now(), leads_error=error)
+    return new
+
+
+@jobs.handler(LEADS_JOB, every=LEADS_EVERY)
+def _leads_job(payload: dict) -> None:
+    take_leads()
+
+
+def leads() -> list[dict]:
+    rows = Lead.objects.select_related("client", "deal")[:LEADS_SHOWN]
+    return [
+        {
+            "id": row.pk,
+            "at": row.sent_at or row.created_at,
+            "name": row.name,
+            "phone": row.phone,
+            "company": row.company,
+            "comment": row.comment,
+            "items": row.items,
+            "client_id": row.client_id,
+            "client": row.client.name if row.client else "",
+            "deal_id": row.deal_id,
+            "problem": row.problem,
+        }  # fmt: skip
+        for row in rows
+    ]

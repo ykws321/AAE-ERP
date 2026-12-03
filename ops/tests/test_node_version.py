@@ -35,7 +35,8 @@ class NodeVersionTest(unittest.TestCase):
     def test_no_second_place_names_the_version(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertNotRegex(workflow, r"node-version:\s*['\"]?\d")
-        self.assertEqual(workflow.count("node-version: ${{ steps.node.outputs.version }}"), 2)
+        # Задания web, compose и site (W05): версия везде из шага ops/node_version.sh.
+        self.assertEqual(workflow.count("node-version: ${{ steps.node.outputs.version }}"), 3)
         self.assertFalse((ROOT / "web/.nvmrc").exists())
         self.assertNotIn('"engines"', (ROOT / "web/package.json").read_text())
 

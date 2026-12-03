@@ -86,6 +86,7 @@ INSTALLED_APPS = [
     "apps.ledger",
     "apps.agent",
     "apps.jobs",
+    "apps.website",
 ]
 
 MIDDLEWARE = [

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<meta name="description" content="">
+<link rel="icon" href="/media/aae-mark.png">
+<link rel="stylesheet" href="/shared/site.css">
+<link rel="stylesheet" href="/palette/palette.css">
+<script src="/shared/data.js"></script>
+</head>
+<body>
+<div class="pre" aria-hidden="true">
+  <i style="--c:#a8173b"></i><i style="--c:#5a3220"></i><i style="--c:#d99a1e"></i><i style="--c:#c93a10"></i><i style="--c:#2c2f3c"></i>
+  <img class="pre__logo" src="/media/aae-mark.png" alt="" width="104" height="104">
+</div>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="head">
+  <a class="head__logo" href="#top"><img src="/media/aae-mark.png" alt="" width="32" height="32"><span data-co="name">AlmatyAgroExport</span></a>
+  <nav aria-label="Разделы">
+    <a href="#task" data-t="palette.nav.task">Подбор</a>
+    <a href="#catalog" data-t="nav.catalog">Каталог</a>
+    <a href="#about" data-t="nav.about">О компании</a>
+    <a href="#contacts" data-t="nav.contacts">Контакты</a>
+  </nav>
+  <a class="cart" href="#catalog"><span data-t="cart.label">Заявка</span> <b id="cartN">0</b></a>
+</header>
+
+<main>
+<section class="hero" id="top">
+  <div class="wall"></div>
+  <canvas class="hero__dust" aria-hidden="true"></canvas>
+  <div class="hero__copy">
+    <h1 class="hero__title" data-t="palette.hero.title"></h1>
+    <div class="hero__side">
+      <p data-t="palette.hero.lead"></p>
+      <div class="btns"><a class="btn mag" href="#catalog" data-t="palette.hero.cta1"></a><a class="btn btn--ghost mag" href="#task" data-t="palette.hero.cta2"></a></div>
+    </div>
+  </div>
+</section>
+
+<div class="mq" aria-hidden="true">
+  <div class="mq__row" data-dir="-1"></div>
+  <div class="mq__row mq__row--b" data-dir="1"></div>
+</div>
+
+<section class="task" id="task" style="--c:#a8173b">
+  <div class="task__in">
+    <div class="task__flood"></div>
+    <div class="task__ghost" aria-hidden="true"><span id="ghost"></span></div>
+    <div class="task__left">
+      <h2 class="big" data-lines data-t="palette.task.title"></h2>
+      <ul class="opts" id="opts"></ul>
+    </div>
+    <div class="task__right">
+      <p class="task__cap"><b id="taskTitle"></b><span id="taskCount"></span></p>
+      <div id="taskList"></div>
+      <a class="btn btn--light mag" href="#catalog" id="taskGo" data-t="palette.task.go"></a>
+    </div>
+  </div>
+</section>
+
+<section class="say">
+  <p class="say__p" id="say" data-t="palette.say.text"></p>
+  <p class="say__note" data-t="palette.say.note"></p>
+</section>
+
+<section class="gal" id="hits" aria-label="Ходовые позиции">
+  <div class="gal__track" id="galTrack">
+    <div class="pan pan--intro"><h2 class="big" data-lines data-t="palette.hits.title"></h2><p data-t="palette.hits.lead"></p></div>
+  </div>
+  <div class="gal__bar" aria-hidden="true"><i></i></div>
+</section>
+
+<section class="cat" id="catalog" data-view="grid">
+  <div class="cat__head">
+    <h2 class="big" data-lines data-t="cat.title"></h2>
+    <div class="cat__tools">
+      <div class="seg" role="group" aria-label="Вид каталога"><button data-view="grid" aria-selected="true">Плитка</button><button data-view="list" aria-selected="false">Прайс</button><i class="seg__th"></i></div>
+      <label class="find"><span class="sr">Поиск по каталогу</span><input id="q" type="search" placeholder="Найти товар" autocomplete="off"></label>
+    </div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div class="thead" aria-hidden="true"><span>Товар</span><span>Фасовка</span><span>Цена за кг</span><span>За упаковку</span><span></span></div>
+  <div class="list" id="list"></div>
+  <p class="cat__note" data-t="cat.note"></p>
+</section>
+
+<section class="about" id="about">
+  <h2 class="big" data-lines data-t="about.title"></h2>
+  <div class="about__text" data-co="about"></div>
+</section>
+</main>
+
+<footer class="foot" id="contacts">
+  <div class="foot__cta"><h2 class="big" data-lines data-t="palette.foot.title"></h2><a class="btn btn--lime mag" href="#catalog" data-t="palette.foot.cta"></a></div>
+  <div class="foot__cols">
+    <div data-if="phone whatsapp email"><h3>Контакты</h3><p><a data-c="phone" data-href="phone" data-if="phone"></a><br data-if="phone"><a data-href="whatsapp" data-if="whatsapp">WhatsApp</a><br data-if="whatsapp"><a data-c="email" data-href="email" data-if="email"></a></p></div>
+    <div data-if="address hours"><h3>Склад</h3><p><span data-c="address" data-if="address"></span><br data-if="address"><span data-c="hours" data-if="hours"></span><br data-if="map"><a data-href="map" data-if="map">Открыть на карте</a></p></div>
+    <div><h3>Компания</h3><p><span data-co="legal"></span><br><span data-co="city"></span></p></div>
+  </div>
+  <div class="foot__word" aria-hidden="true"><b data-co="name"></b></div>
+</footer>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shName" hidden>
+  <div class="sheet__tex"></div>
+  <button class="sheet__x" id="shX" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+  <p class="sheet__cat" id="shCat"></p>
+  <h2 class="sheet__name" id="shName"></h2>
+  <p class="sheet__full" id="shFull"></p>
+  <dl class="sheet__dl">
+    <div><dt>Фасовка</dt><dd id="shPack"></dd></div>
+    <div><dt>Цена за кг</dt><dd id="shPrice"></dd></div>
+    <div><dt>За упаковку</dt><dd id="shTotal"></dd></div>
+    <div><dt>Примечание</dt><dd id="shNote"></dd></div>
+  </dl>
+  <button class="btn btn--light" id="shAdd">В заявку</button>
+</div>
+
+<div class="req" id="req" role="status"><span id="reqT"></span><button class="btn btn--lime" id="reqGo">Отправить заявку</button></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="cur" aria-hidden="true"></div>
+
+<script src="/vendor/gsap.min.js"></script>
+<script src="/vendor/ScrollTrigger.min.js"></script>
+<script src="/vendor/Flip.min.js"></script>
+<script src="/vendor/lenis.min.js"></script>
+<script src="/shared/fx.js"></script>
+<script src="/shared/flow.js"></script>
+<script src="/shared/lead.js"></script>
+<script src="/palette/palette.js"></script>
+</body>
+</html>
