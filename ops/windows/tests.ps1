@@ -154,6 +154,18 @@ if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
             [DateTimeOffset]::Parse($night.Trigger.StartBoundary).ToLocalTime().TimeOfDay -eq '20:00:00' -and
             $every.Settings.MultipleInstances -ceq 'IgnoreNew'
     }
+    Check 'задания без окна: conhost --headless, а не голый powershell.exe' {
+        $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'
+        $start = New-HiddenTaskAction -Script 'C:\CRM\ops\windows\start.ps1'
+        $all = @($tasks.Action) + $start
+        $good = @($all | Where-Object { $_.Execute -ceq 'conhost.exe' -and
+            $_.Arguments -cmatch '^--headless powershell\.exe -NoProfile -WindowStyle Hidden ' })
+        # Отрицательная проверка: действие без conhost правило не проходит.
+        $bare = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-File x.ps1'
+        $good.Count -eq 3 -and -not ($bare.Execute -ceq 'conhost.exe') -and
+            $tasks[0].Action.Arguments -cmatch ' -Changes$' -and
+            $start.Arguments -cmatch '"C:\\CRM\\ops\\windows\\start\.ps1"$'
+    }
 }
 
 Check 'все сценарии читаются без ошибок разбора' {

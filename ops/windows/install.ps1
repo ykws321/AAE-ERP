@@ -127,8 +127,7 @@ Say "Порт $httpsPort открыт для сети офиса."
 
 Step 'Запуск после входа в Windows'
 $start = Join-Path $PSScriptRoot 'start.ps1'
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$start`""
+$action = New-HiddenTaskAction -Script $start
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $trigger.Delay = 'PT2M'
 Register-ScheduledTask -TaskName 'AAE CRM' -Action $action -Trigger $trigger -RunLevel Highest `
