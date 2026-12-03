@@ -615,6 +615,19 @@ MUTATIONS = [
         "        rows = Run.objects.filter(skill=skill, probe__isnull=True)",
         "        rows = Run.objects.filter(skill=skill)",
     ),
+    # Сегменты от ИИ (S77): вид из списка, без повтора, «перестали брать» — без последних 90 дней.
+    (
+        "apps/campaigns/service.py",
+        '    if not isinstance(item, dict) or item.get("segment") not in SUGGESTED:',
+        "    if not isinstance(item, dict):",
+    ),
+    ("apps/campaigns/service.py", "    if key in taken or not found:", "    if not found:"),
+    (
+        "apps/campaigns/service.py",
+        "        return orders.product_buyers(ids, YEAR_DAYS) - orders.product_buyers("
+        "ids, PRODUCT_DAYS)",
+        "        return orders.product_buyers(ids, YEAR_DAYS)",
+    ),
     # Отчёты (S50): права панелей и выгрузки, скидка ниже прайса, текст «=» в Excel, журнал.
     (
         "apps/reports/service.py",

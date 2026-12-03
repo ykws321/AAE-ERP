@@ -2375,6 +2375,7 @@ export const t = {
       waitlist: "Лист ожидания: товара не было",
       product: "Покупатели товара за 90 дней",
       white_spot: "Белое пятно: берёт одну группу, не берёт другую",
+      stopped: "Перестали брать группу",
     } as Record<string, string>,
     segmentHints: {
       class_a:
@@ -2384,6 +2385,7 @@ export const t = {
       product: "Клиенты, которым товар отгружен за 90 дней.",
       white_spot:
         "Клиенты, которые за 365 дней брали товар 1 группы и не брали товар другой группы.",
+      stopped: "Клиенты, которые брали товар группы за 365 дней и не брали его последние 90 дней.",
     } as Record<string, string>,
     product: "Товар",
     productSearch: "Название, код или артикул",
@@ -2391,6 +2393,18 @@ export const t = {
     productNone: "Товар не найден. Измените поиск.",
     productChange: "Другой товар",
     groupHave: "Берёт группу",
+    groupStopped: "Группа товаров",
+    // Сегменты от ИИ (S77, D-138).
+    suggestButton: "Сегменты от ИИ",
+    suggestHint:
+      "Модель видит только числа: сколько клиентов в сегментах и группах товаров. Имён, телефонов и почты в запросе нет. Предложение — обычный фильтр: кампанию с ним создаёте и правите вы.",
+    suggestRun: "Предложить сегменты",
+    suggestAgain: "Предложить снова",
+    suggestBusy: "Модель считает сегменты…",
+    suggestEmpty: "Модель не нашла сегментов с клиентами.",
+    suggestCounts: (size: number, consent: number) =>
+      `В сегменте ${size}, с согласием на рассылку ${consent}`,
+    suggestUse: "Создать кампанию",
     groupWithout: "Не берёт группу",
     segmentProduct: (segment: string, product: string) => `${segment}: ${product}`,
     segmentWhite: (have: string, without: string) =>
@@ -2796,6 +2810,7 @@ export const t = {
     "campaigns.done": "Кампания разослана",
     "campaigns.launched": "Кампания запущена",
     "campaigns.saved": "Кампания сохранена",
+    "campaigns.segments_suggested": "Модель предложила сегменты",
     "campaigns.stopped": "Кампания остановлена",
     "chat.channel_changed": "Номер изменён",
     "chat.channel_created": "Номер добавлен",

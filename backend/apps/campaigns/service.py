@@ -12,6 +12,7 @@
 8. Лимит номера «номера с перепиской в день» и пауза между сообщениями (D-062).
 """
 
+import json
 import random
 import re
 from datetime import datetime, time, timedelta
@@ -22,6 +23,7 @@ from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
+from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
@@ -36,7 +38,7 @@ from config.errors import ApiProblem
 from .models import AutoMessage, AutoSent, Campaign, Recipient
 
 SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city", "class_a", "waitlist",
-            "product", "white_spot")  # fmt: skip
+            "product", "white_spot", "stopped")  # fmt: skip
 # Окна сегментов, дней: класс A и «белое пятно» — по году отгрузок, товар и лист ожидания — 90.
 YEAR_DAYS, PRODUCT_DAYS = 365, 90
 APPROVAL_FROM = 100  # больше 100 контактов — решение РОП
@@ -94,6 +96,11 @@ def _target(data: dict) -> dict:
         target["product_id"] = data["product_id"]
     if segment == "product" and target["product_id"] is None:
         raise ApiProblem(422, "product_required")
+    if segment == "stopped":
+        # Перестали брать группу (S77): брали за год, не брали 90 дней.
+        target["group"] = str(data.get("group") or "").strip()
+        if target["group"] not in set(catalog.group_names()):
+            raise ApiProblem(422, "group_required")
     if segment == "white_spot":
         target["group"] = str(data.get("group") or "").strip()
         target["group_without"] = str(data.get("group_without") or "").strip()
@@ -120,6 +127,9 @@ def segment_clients(target: dict) -> set[int] | None:
         return orders.missing_clients(PRODUCT_DAYS, target["product_id"])
     if segment == "product":
         return orders.product_buyers({target["product_id"]}, PRODUCT_DAYS)
+    if segment == "stopped":
+        ids = catalog.group_products(target["group"])
+        return orders.product_buyers(ids, YEAR_DAYS) - orders.product_buyers(ids, PRODUCT_DAYS)
     if segment == "white_spot":
         have = orders.product_buyers(catalog.group_products(target["group"]), YEAR_DAYS)
         without = orders.product_buyers(catalog.group_products(target["group_without"]), YEAR_DAYS)
@@ -151,6 +161,89 @@ def audience(target: dict, channel_id: int) -> dict:
         "no_dialog": len(agreed) - len(dialogs),
         "dialogs": dialogs,
     }
+
+
+# ---------- Сегменты от ИИ (S77, D-138) ----------
+
+SUGGEST_KIND = "segments"  # строка расхода модели
+# Виды сегментов, которые предлагает модель: параметры — только группы товаров из сводки.
+SUGGESTED = ("stopped", "white_spot", "class_a", "risk", "lost", "waitlist", "active", "leads")
+MAX_SUGGESTIONS = 5
+SUGGEST_SYSTEM = (
+    "Ты помогаешь маркетологу компании AlmatyAgroExport выбрать сегменты клиентов для рассылки. "
+    "Компания поставляет сырьё для пищевых производств: начинки, глазури, специи, орехи.\n"
+    "Тебе дана сводка: только числа клиентов по готовым сегментам и по группам товаров. "
+    "Данных о людях в сводке нет.\n"
+    "Предложи до 5 сегментов, где рассылка даст заказы. Каждый сегмент — 1 вид из списка:\n"
+    "- stopped: перестали брать группу (брали за год, не брали 90 дней); поле group;\n"
+    "- white_spot: берут группу group и не берут группу group_without за год;\n"
+    "- class_a, risk, lost, waitlist, active, leads: готовые сегменты без полей.\n"
+    "Группы бери только из сводки. Сегмент без клиентов не предлагай.\n"
+    'Ответь только объектом JSON: {"segments": [{"title": "название до 60 знаков", '
+    '"why": "1 предложение: почему этот сегмент", "segment": "stopped", "group": "", '
+    '"group_without": ""}]}.'
+)
+
+
+def _summary() -> str:
+    """Сводка для модели: числа клиентов по сегментам и группам. Имён, телефонов, городов нет."""
+    lines = ["# Готовые сегменты: клиентов"]
+    for kind in ("class_a", "risk", "lost", "waitlist", "active", "leads"):
+        lines.append(f"- {kind}: {len(segment_clients({'segment': kind, 'product_id': None}))}")
+    lines.append("\n# Группы товаров: клиентов за 90 дней; за год; перестали брать")
+    for name in catalog.group_names():
+        ids = catalog.group_products(name)
+        year = orders.product_buyers(ids, YEAR_DAYS)
+        if year:
+            recent = orders.product_buyers(ids, PRODUCT_DAYS)
+            lines.append(f"- {name}: {len(recent)}; {len(year)}; {len(year - recent)}")
+    return "\n".join(lines)
+
+
+def _proposal(item, taken: set) -> dict | None:
+    """1 предложение модели → фильтр сегмента. Фильтр проверяет та же функция, что и форму."""
+    if not isinstance(item, dict) or item.get("segment") not in SUGGESTED:
+        return None
+    try:
+        target = _target({"segment": item["segment"], "group": item.get("group"),
+                          "group_without": item.get("group_without")})  # fmt: skip
+    except ApiProblem:
+        return None  # группы нет в базе или группы совпали: такого сегмента нет
+    key = tuple(sorted(target.items(), key=lambda pair: pair[0]))
+    found = segment_clients(target)
+    if key in taken or not found:
+        return None
+    taken.add(key)
+    return {
+        "title": " ".join(str(item.get("title") or "").split())[:60],
+        "why": " ".join(str(item.get("why") or "").split())[:200],
+        "target": target,
+        "size": len(found),
+        "consent": len(clients.consenting(found)),
+    }
+
+
+def suggest(user, *, request=None) -> list[dict]:
+    """Сегменты от модели ИИ по кнопке маркетолога или РОП. Кампанию из них создаёт человек."""
+    _need(user, "campaigns.work")
+    text = agent.ask_text(SUGGEST_KIND, SUGGEST_SYSTEM, _summary(), max_tokens=1200)
+    found = re.search(r"\{.*\}", text, re.S)
+    try:
+        data = json.loads(found.group(0)) if found else {}
+    except ValueError:
+        data = {}
+    items = data.get("segments") if isinstance(data, dict) else None
+    taken: set = set()
+    result = []
+    for item in items if isinstance(items, list) else []:
+        made = _proposal(item, taken)
+        if made is not None:
+            result.append(made)
+        if len(result) == MAX_SUGGESTIONS:
+            break
+    record("campaigns.segments_suggested", actor=user, request=request,
+           data={"count": len(result)})  # fmt: skip
+    return result
 
 
 def _control(size: int) -> int:
