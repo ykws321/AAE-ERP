@@ -14,6 +14,7 @@ import Funnel from "./Funnel";
 import LeadForm from "./LeadForm";
 import ImportWizard from "./ImportWizard";
 import Pairs from "./Pairs";
+import Prospects from "./Prospects";
 import ClientCard, { Status } from "./ClientCard";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
@@ -43,6 +44,7 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
       { key: "clients", label: t.clients.views.clients },
       { key: "leads", label: t.clients.views.leads },
       ...(canDeal ? [{ key: "board", label: t.clients.views.board }] : []),
+      { key: "search", label: t.clients.views.search },
     ],
     view,
     setView,
@@ -83,30 +85,34 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
     <>
       <div className="section-head">
         <PageTitle />
-        <span className="head-actions">
-          {canDeal && (
-            <button className="ghost with-icon" type="button" onClick={() => setLeading(true)}>
-              <Plus aria-hidden="true" />
-              {t.deals.newLead}
-            </button>
-          )}
-          {canAnswer && (canMerge || questions > 0) && (
-            <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
-              <CopyCheck aria-hidden="true" />
-              {t.pairs.button(questions)}
-            </button>
-          )}
-          {canEdit && (
-            <button className="ghost with-icon" type="button" onClick={() => setCreating(true)}>
-              <Plus aria-hidden="true" />
-              {t.clients.newButton}
-            </button>
-          )}
-          {importButton}
-        </span>
+        {/* Поиск компаний (S78) — свои кнопки: кнопки карточек клиентов там не нужны. */}
+        {view !== "search" && (
+          <span className="head-actions">
+            {canDeal && (
+              <button className="ghost with-icon" type="button" onClick={() => setLeading(true)}>
+                <Plus aria-hidden="true" />
+                {t.deals.newLead}
+              </button>
+            )}
+            {canAnswer && (canMerge || questions > 0) && (
+              <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
+                <CopyCheck aria-hidden="true" />
+                {t.pairs.button(questions)}
+              </button>
+            )}
+            {canEdit && (
+              <button className="ghost with-icon" type="button" onClick={() => setCreating(true)}>
+                <Plus aria-hidden="true" />
+                {t.clients.newButton}
+              </button>
+            )}
+            {importButton}
+          </span>
+        )}
       </div>
       {view === "board" && <Funnel me={me} round={round} />}
-      {view !== "board" && (
+      {view === "search" && <Prospects />}
+      {view !== "board" && view !== "search" && (
         <>
           <div className="toolbar">
             <label className="search">

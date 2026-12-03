@@ -628,6 +628,38 @@ MUTATIONS = [
         "ids, PRODUCT_DAYS)",
         "        return orders.product_buyers(ids, YEAR_DAYS)",
     ),
+    # Поиск компаний (S78): второго касания нет, лимит номера, только подходящие, дубли с базой.
+    (
+        "apps/channels/service.py",
+        '        if never_answered(phone):\n            raise ApiProblem(409, "no_second_touch")\n',
+        "",
+    ),
+    (
+        "apps/channels/service.py",
+        "    return wrote.exists() and not answered.exists()",
+        "    return wrote.exists()",
+    ),
+    ("apps/prospects/service.py", '        if not left:\n            skip("new_limit")\n', ""),
+    (
+        "apps/prospects/service.py",
+        "        if row.state != Prospect.State.NEW or not row.fit:",
+        "        if row.state != Prospect.State.NEW:",
+    ),
+    (
+        "apps/prospects/service.py",
+        "                    state=Prospect.State.IN_BASE if known else Prospect.State.NEW,",
+        "                    state=Prospect.State.NEW,",
+    ),
+    (
+        "apps/prospects/service.py",
+        "    for row in criteria.prospects.filter(state=Prospect.State.NEW):",
+        "    for row in criteria.prospects.all():",
+    ),
+    (
+        "apps/prospects/service.py",
+        '    if version.need_whatsapp and not row["whatsapp"]:',
+        "    if False:",
+    ),
     # Отчёты (S50): права панелей и выгрузки, скидка ниже прайса, текст «=» в Excel, журнал.
     (
         "apps/reports/service.py",

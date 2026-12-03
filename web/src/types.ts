@@ -1529,3 +1529,74 @@ export type Claim = {
 };
 
 export type ClaimPage = { items: Claim[]; counts: Record<string, number>; total: number };
+
+// Поиск компаний (S78).
+export type ProspectRules = {
+  cities: string;
+  rubrics: string;
+  min_rating: number | null;
+  min_reviews: number;
+  min_followers: number;
+  max_branches: number | null;
+  need_whatsapp: boolean;
+  note: string;
+};
+
+export type ProspectHistory = {
+  version: number;
+  created_at: string;
+  rules: ProspectRules;
+  found: number;
+  fit: number;
+  in_base: number;
+  sent: number;
+  answered: number;
+  ordered: number;
+};
+
+export type ProspectCriteria = {
+  id: number;
+  name: string;
+  version: number | null;
+  rules: ProspectRules | null;
+  count: number;
+  history?: ProspectHistory[];
+};
+
+export type ProspectSetup = {
+  criteria: ProspectCriteria[];
+  channels: { id: number; title: string; limit: number; used: number }[];
+  can_manage: boolean;
+  can_touch: boolean;
+  reasons: string[];
+  name_mark: string;
+};
+
+export type Prospect = {
+  id: number;
+  name: string;
+  city: string;
+  rubric: string;
+  phone: string;
+  whatsapp: string;
+  instagram: string;
+  email: string;
+  site: string;
+  address: string;
+  rating: number | null;
+  reviews: number | null;
+  followers: number | null;
+  branches: number | null;
+  score: number;
+  fit: boolean;
+  reasons: string[];
+  state: "new" | "in_base" | "sent" | "rejected";
+  version: number | null;
+  client_id: number | null;
+  client: string;
+  dialog_id: number | null;
+  touched_by: string;
+  touched_at: string | null;
+};
+
+export type ProspectPage = { items: Prospect[]; total: number };

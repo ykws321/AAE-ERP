@@ -230,6 +230,10 @@ ACTIONS: dict[str, set[str]] = {
     },
     # Пару с 2 разными исполнителями и новый поиск решает руководитель.
     "clients.merge": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Поиск компаний (S78, D-139): критерии, файл 2ГИС и «Не подходит» — РОП.
+    "prospects.manage": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Первое касание найденной компании пишет отдел продаж в лимит своего номера.
+    "prospects.touch": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Выгрузка списков в Excel — право высокого риска (вкладка «Роли и экраны»). Менеджер
     # и руководитель группы списки не выгружают (S50, D-093).
     "reports.export": {Role.SALES_HEAD, Role.DIRECTOR, Role.ACCOUNTANT, Role.PLATFORM_OWNER},

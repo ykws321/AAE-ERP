@@ -83,6 +83,7 @@ def test_manager_reads_clients_but_cannot_import(client, make_user):
         "orders.work",
         "prices.history",
         "prices.send",
+        "prospects.touch",
         "samples.request",
         "samples.result",
     ]
@@ -120,6 +121,8 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "prices.edit",
         "prices.history",
         "prices.send",
+        "prospects.manage",
+        "prospects.touch",
         "reports.export",
         "samples.all",
         "samples.request",
