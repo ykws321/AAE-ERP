@@ -10,20 +10,26 @@
 | Очередь, цели, критерий готовности, статус | `program-director` |
 | Новый экран или правка дизайна | `frontend-design` |
 | Сервер MCP для агента (срезы 8 и 11) | `mcp-builder` |
+| Проверка защиты кода (W04) | `claude-security` |
 | Проект в беспорядке | `project-order-restoration` |
 
 ## Скиллы из открытого каталога skills.sh
 Поиск: `npx skills find <слово>`. Установка: `npx skills add <имя>`.
 Правило: чужой скилл работает с полными правами агента. Прочитай его текст до установки.
+Установка в проект (папки `.claude/skills/` и `.agents/` вне git):
+`npx -y skills add nutlope/hallmark --skill hallmark -y`
+`npx -y skills add usestrix/strix --skill web-app-penetration-testing --skill penetration-testing-with-strix -y`
 
 | Скилл | Для чего | Статус на 2026-11-30 |
 |---|---|---|
 | `getsentry/skills@django-access-review` | проверка прав доступа к объектам (IDOR) | прочитан; метод записан в `governance/standards/security.md`; брать перед срезами 4, 5 и 9 |
-| `nutlope/hallmark@hallmark` | качество экрана: «пол», проверка `sloplint` | прочитан; правила перенесены в `governance/standards/design.md`; скрипт не запускался |
+| `nutlope/hallmark@hallmark` | качество экрана: «пол», проверка `sloplint` | прочитан; правила перенесены в `governance/standards/design.md`; 2026-12-03 ставится в проект для сайта (W02) |
 | `leonxlnx/taste-skill@design-taste-frontend` | вкус в дизайне сайтов | прочитан; для сайтов; взяты правила движения и запреты |
 | `podo/design-agent-skills@awesome-design-skills` | каталог стилей (стекло, бенто и другие) | описание прочитано; не установлен |
 | `microsoft/playwright-cli@playwright-cli` | проверка экрана в браузере | описание прочитано; в проекте проверка идёт через Playwright |
-| `usestrix/strix@penetration-testing-with-strix` | проверка защиты атакой | описание прочитано; нужен Docker и ключ модели; не запускался: задача T13 |
+| `usestrix/strix@penetration-testing-with-strix` | проверка защиты атакой | прочитан 2026-12-03; нужен Docker и ключ модели или облако Strix; запуск: T13, W04 |
+| `usestrix/strix@web-app-penetration-testing` | атака на живой сайт по адресу | прочитан 2026-12-03; только свои адреса; запуск: W04 |
+| `unicodeveloper/shannon@shannon` | атака на веб-приложение по коду | описание прочитано; AGPL, нужен Docker и ключ Anthropic; не установлен |
 | `panniantong/agent-reach@agent-reach` | чтение соцсетей и сайтов | описание прочитано; для CRM не нужен; не установлен |
 | `getsentry/skills@django-perf-review` | скорость запросов Django | кандидат; текст не прочитан |
 | `supabase/agent-skills@supabase-postgres-best-practices` | правила PostgreSQL | кандидат; текст не прочитан |
