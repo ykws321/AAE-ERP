@@ -1353,6 +1353,21 @@ export interface ClientOrders {
   can_order: boolean;
 }
 
+// Сегмент от ИИ (S77): готовый фильтр сегмента и число клиентов в нём.
+export type CampaignSuggestion = {
+  title: string;
+  why: string;
+  target: {
+    segment: string;
+    city: string;
+    product_id: number | null;
+    group: string;
+    group_without: string;
+  };
+  size: number;
+  consent: number;
+};
+
 // Раздел «Кампании» (S40).
 export type CampaignSetup = {
   segments: string[];

@@ -168,6 +168,22 @@ class ProductOut(Schema):
     code: str
 
 
+class SuggestionOut(Schema):
+    title: str
+    why: str
+    target: dict
+    size: int
+    consent: int
+
+
+@router.post("/segments/suggest", response=list[SuggestionOut])
+@require_section("campaigns")
+@require_action("campaigns.work")
+def suggest(request):
+    """Сегменты от модели ИИ (S77): маркетолог или РОП берёт сегмент в кампанию и правит её."""
+    return service.suggest(request.user, request=request)
+
+
 @router.get("/products", response=list[ProductOut])
 @require_section("campaigns")
 @require_action("campaigns.work")

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Pencil, Plus, Send, Square } from "lucide-react";
+import { Pencil, Plus, Send, Sparkles, Square } from "lucide-react";
 import { getJson, postJson } from "../api";
 import {
   campaignMetric,
@@ -23,6 +23,7 @@ import type {
   CampaignPreview,
   CampaignResults,
   CampaignSetup,
+  CampaignSuggestion,
 } from "../types";
 import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
 
@@ -151,22 +152,25 @@ function ProductPick(props: {
 function CampaignEditor(props: {
   setup: CampaignSetup;
   campaign: Campaign | null;
+  // Сегмент от ИИ (S77): новая кампания начинается с его фильтра и названия.
+  idea?: CampaignSuggestion | null;
   onClose: (saved: Campaign | null) => void;
 }) {
-  const start = props.campaign;
+  const saved = props.campaign;
+  const start = saved ?? (props.idea ? { ...props.idea.target, name: props.idea.title } : null);
   const [name, setName] = useState(start?.name ?? "");
   const [segment, setSegment] = useState(start?.segment ?? "all");
   const [city, setCity] = useState(start?.city ?? "");
   const [channel, setChannel] = useState<number>(
-    start?.channel_id ?? props.setup.channels[0]?.id ?? 0,
+    saved?.channel_id ?? props.setup.channels[0]?.id ?? 0,
   );
-  const [text, setText] = useState(start?.text ?? "");
-  const [textB, setTextB] = useState(start?.text_b ?? "");
+  const [text, setText] = useState(saved?.text ?? "");
+  const [textB, setTextB] = useState(saved?.text_b ?? "");
   // Кампания с почтового ящика уходит письмом: у письма есть тема (S75).
-  const [subject, setSubject] = useState(start?.subject ?? "");
+  const [subject, setSubject] = useState(saved?.subject ?? "");
   const mailbox = props.setup.channels.find((row) => row.id === channel)?.kind === "email";
   const [product, setProduct] = useState<Picked | null>(
-    start?.product_id ? { id: start.product_id, name: start.product } : null,
+    saved?.product_id ? { id: saved.product_id, name: saved.product } : null,
   );
   const groups = props.setup.groups;
   const [group, setGroup] = useState(start?.group || groups[0] || "");
@@ -183,7 +187,8 @@ function CampaignEditor(props: {
   const waiting =
     (segment === "city" && !place) ||
     (segment === "product" && productId === null) ||
-    (segment === "white_spot" && (!group || !groupWithout || group === groupWithout));
+    (segment === "white_spot" && (!group || !groupWithout || group === groupWithout)) ||
+    (segment === "stopped" && !group);
 
   useEffect(() => {
     if (!channel || waiting) return;
@@ -221,8 +226,8 @@ function CampaignEditor(props: {
       subject: mailbox ? subject : "",
     };
     try {
-      const saved = await postJson<Campaign>(start ? `${API}/${start.id}` : API, body);
-      props.onClose(saved);
+      const made = await postJson<Campaign>(saved ? `${API}/${saved.id}` : API, body);
+      props.onClose(made);
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -231,7 +236,7 @@ function CampaignEditor(props: {
 
   const shown = waiting ? null : preview;
   return (
-    <Modal title={start ? c.editTitle : c.newTitle} wide sticky onClose={() => props.onClose(null)}>
+    <Modal title={saved ? c.editTitle : c.newTitle} wide sticky onClose={() => props.onClose(null)}>
       <form className="form campaign-form" onSubmit={save}>
         <TextField label={c.name} required value={name} onChange={setName} />
         <div className="pair">
@@ -289,6 +294,18 @@ function CampaignEditor(props: {
               </select>
             </label>
           </div>
+        )}
+        {segment === "stopped" && (
+          <label className="field">
+            {c.groupStopped}
+            <select value={group} onChange={(event) => setGroup(event.target.value)}>
+              {groups.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {segment === "white_spot" && group && group === groupWithout && (
           <p className="error">{t.errors.same_group}</p>
@@ -823,6 +840,9 @@ export default function Campaigns() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState<Campaign | "new" | null>(null);
+  // Сегменты от ИИ (S77): окно предложений и выбранный сегмент для новой кампании.
+  const [ideas, setIdeas] = useState(false);
+  const [idea, setIdea] = useState<CampaignSuggestion | null>(null);
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
 
@@ -877,14 +897,27 @@ export default function Campaigns() {
       <div className="section-head">
         <PageTitle />
         {setup?.can_work && !noChannels && !auto && (
-          <button
-            className="primary compact with-icon"
-            type="button"
-            onClick={() => setEditing("new")}
-          >
-            <Plus aria-hidden="true" />
-            {c.newButton}
-          </button>
+          <div className="head-actions">
+            <button
+              className="ghost compact with-icon"
+              type="button"
+              onClick={() => setIdeas(true)}
+            >
+              <Sparkles aria-hidden="true" />
+              {c.suggestButton}
+            </button>
+            <button
+              className="primary compact with-icon"
+              type="button"
+              onClick={() => {
+                setIdea(null);
+                setEditing("new");
+              }}
+            >
+              <Plus aria-hidden="true" />
+              {c.newButton}
+            </button>
+          </div>
         )}
       </div>
       <p className="muted hint-line">{auto ? c.autoHint : c.hints[view]}</p>
@@ -905,13 +938,25 @@ export default function Campaigns() {
         <CampaignEditor
           setup={setup}
           campaign={editing === "new" ? null : editing}
+          idea={editing === "new" ? idea : null}
           onClose={(saved) => {
             setEditing(null);
+            setIdea(null);
             setTurn((value) => value + 1);
             if (saved) {
               setView("draft");
               setOpen(saved.id);
             }
+          }}
+        />
+      )}
+      {ideas && (
+        <Suggestions
+          onClose={() => setIdeas(false)}
+          onUse={(row) => {
+            setIdeas(false);
+            setIdea(row);
+            setEditing("new");
           }}
         />
       )}
@@ -928,5 +973,74 @@ export default function Campaigns() {
         />
       )}
     </>
+  );
+}
+
+// Сегменты от ИИ (S77): модель видит только числа, предложение — фильтр новой кампании.
+function Suggestions(props: { onClose: () => void; onUse: (row: CampaignSuggestion) => void }) {
+  const [rows, setRows] = useState<CampaignSuggestion[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function run() {
+    setBusy(true);
+    setError("");
+    try {
+      setRows(await postJson<CampaignSuggestion[]>(`${API}/segments/suggest`, {}));
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function where(row: CampaignSuggestion): string {
+    const target = row.target;
+    const kind = c.segments[target.segment] ?? target.segment;
+    if (target.segment === "white_spot")
+      return `${kind}: ${target.group} → ${target.group_without}`;
+    return target.group ? `${kind}: ${target.group}` : kind;
+  }
+
+  return (
+    <Modal title={c.suggestButton} wide onClose={props.onClose}>
+      <div className="form">
+        <p className="form-hint">{c.suggestHint}</p>
+        <div className="toolbar">
+          <button
+            className="primary compact with-icon"
+            type="button"
+            disabled={busy}
+            onClick={() => void run()}
+          >
+            <Sparkles aria-hidden="true" />
+            {rows ? c.suggestAgain : c.suggestRun}
+          </button>
+        </div>
+        {busy && <p className="muted">{c.suggestBusy}</p>}
+        {error && <ErrorLine text={error} />}
+        {rows && !busy && rows.length === 0 && <Empty title={c.suggestEmpty} />}
+        {rows && rows.length > 0 && (
+          <ul className="numbers suggestion-cards">
+            {rows.map((row) => (
+              <li key={where(row)} className="number-card">
+                <header>
+                  <b>{row.title || where(row)}</b>
+                </header>
+                <p className="muted">{where(row)}</p>
+                {row.why && <p>{row.why}</p>}
+                <p className="muted num">{c.suggestCounts(row.size, row.consent)}</p>
+                <div className="version-actions">
+                  <button className="ghost compact" type="button" onClick={() => props.onUse(row)}>
+                    <Plus aria-hidden="true" />
+                    {c.suggestUse}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Modal>
   );
 }
