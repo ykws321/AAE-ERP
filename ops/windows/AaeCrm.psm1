@@ -198,21 +198,21 @@ function Test-LogTooBig {
 }
 
 function Get-ConnectorTasks {
-    # Задания планировщика для коннектора 1С (T15): изменения каждые 15 минут, ночное чтение в 20:00.
+    # Задания планировщика для коннектора 1С (T15, D-115): изменения каждые 5 минут, ночное чтение в 20:00.
     param([string]$Script)
     $common = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`""
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
         -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     $every = New-ScheduledTaskTrigger -Daily -At '00:00'
     $every.Repetition = (New-ScheduledTaskTrigger -Once -At '00:00' `
-        -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+        -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
     return @(
         [pscustomobject]@{
             Name = 'AAE CRM 1С изменения'
             Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "$common -Changes"
             Trigger = $every
             Settings = $settings
-            Description = 'Коннектор 1С: изменения товаров, контрагентов и цен каждые 15 минут'
+            Description = 'Коннектор 1С: изменения товаров, контрагентов, цен и остатков каждые 5 минут'
         },
         [pscustomobject]@{
             Name = 'AAE CRM 1С ночью'

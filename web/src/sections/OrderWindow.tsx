@@ -142,7 +142,11 @@ function Checks({ checks, draft }: { checks: OrderCheck[]; draft: boolean }) {
 }
 
 // Поиск товара для строки заказа: цена — тип цены заказа.
-function ProductSearch(props: { priceType: number | null; onPick: (row: OrderProduct) => void }) {
+function ProductSearch(props: {
+  priceType: number | null;
+  docs: string;
+  onPick: (row: OrderProduct) => void;
+}) {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [found, setFound] = useState<OrderProduct[] | null>(null);
@@ -153,13 +157,14 @@ function ProductSearch(props: { priceType: number | null; onPick: (row: OrderPro
     getJson<OrderProduct[]>(`${API}/products`, {
       q: query,
       price_type_id: props.priceType ?? undefined,
+      docs: props.docs,
     })
       .then((rows) => active && setFound(rows))
       .catch(() => active && setFound([]));
     return () => {
       active = false;
     };
-  }, [query, props.priceType]);
+  }, [query, props.priceType, props.docs]);
 
   const shown = query.length >= 2 ? found : null;
   return (
@@ -195,6 +200,9 @@ function ProductSearch(props: { priceType: number | null; onPick: (row: OrderPro
                       .filter(Boolean)
                       .join(" · ")}
                   </small>
+                  {stockText(row, row.unit) && (
+                    <small className="order-line-stock num">{stockText(row, row.unit)}</small>
+                  )}
                 </span>
                 <span className="num order-found-price">
                   {row.price ? money(row.price) : o.noListPrice}
@@ -360,6 +368,7 @@ function DraftEditor(props: {
 
       <ProductSearch
         priceType={kind ? kind.id : null}
+        docs={fields.docs}
         onPick={(row) => change(addLine(lines, row))}
       />
       {frequent.length > 0 && (
@@ -390,9 +399,7 @@ function DraftEditor(props: {
         </div>
       )}
 
-      {order.stock_at && lines.length > 0 && (
-        <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>
-      )}
+      {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
       {lines.length === 0 ? (
         <p className="muted">{o.noLines}</p>
       ) : (

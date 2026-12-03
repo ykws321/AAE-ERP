@@ -144,11 +144,11 @@ Check 'коннектор: журнал больше предела перено
 }
 
 if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
-    Check 'коннектор: задания — изменения каждые 15 минут весь день, ночное чтение в 20:00' {
+    Check 'коннектор: задания — изменения каждые 5 минут весь день, ночное чтение в 20:00' {
         $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'
         $every, $night = $tasks
         # Начало задания Windows хранит в UTC («…T15:00:00Z» при +05): сравниваем местное время.
-        $tasks.Count -eq 2 -and $every.Trigger.Repetition.Interval -ceq 'PT15M' -and
+        $tasks.Count -eq 2 -and $every.Trigger.Repetition.Interval -ceq 'PT5M' -and
             $every.Trigger.Repetition.Duration -ceq 'P1D' -and $every.Action.Arguments -cmatch ' -Changes$' -and
             $night.Action.Arguments -cnotmatch 'Changes' -and
             [DateTimeOffset]::Parse($night.Trigger.StartBoundary).ToLocalTime().TimeOfDay -eq '20:00:00' -and

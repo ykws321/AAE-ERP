@@ -142,12 +142,14 @@ class PriceLink(models.Model):
 
 class Warehouse(models.Model):
     """Склад 1С (S35, D-113). Режим документов задаёт владелец платформы: заказ берёт остаток
-    только складов своего режима (решение 7 проекта: 1 заказ не смешивает режимы)."""
+    складов своего режима и общих складов (решение 7 проекта: 1 заказ не смешивает режимы)."""
 
     class Docs(models.TextChoices):
         UNSET = "", "не задан"
         WITH = "with", "с документами"
         WITHOUT = "without", "без документов"
+        # 1 склад на оба режима: так у компании сейчас (ответ РОП, вопрос 23, 30.11.2026).
+        BOTH = "both", "общий"
 
     onec_ref = models.CharField(max_length=36, unique=True)
     name = models.CharField("склад", max_length=255, blank=True)

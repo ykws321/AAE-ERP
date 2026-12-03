@@ -824,9 +824,15 @@ MUTATIONS = [
     ("apps/onec/service.py", '        if read:\n            stats["read"] = read\n', ""),
     # Остаток 1С и резерв (S35): замок товаров при отправке, свой резерв, отгрузка снимает резерв.
     ("apps/orders/service.py", "        catalog.lock_products(", "        list("),
-    ("apps/orders/service.py", "        .exclude(order_id=exclude)\n", ""),
-    ("apps/orders/service.py", "            order__shipped_at=None,\n", ""),
-    ("apps/orders/service.py", "            order__docs=docs,\n", ""),
+    ("apps/orders/service.py", "rows.exclude(order_id=exclude)", "rows"),
+    ("apps/orders/service.py", "HELD, order__shipped_at=None\n", "HELD\n"),
+    ("apps/orders/service.py", "        rows = rows.filter(order__docs=docs)", "        pass"),
+    ("apps/orders/service.py", "    if not catalog.shared_stock():", "    if True:"),
+    (
+        "apps/catalog/service.py",
+        "filter(docs__in=[docs, Warehouse.Docs.BOTH])",
+        "filter(docs=docs)",
+    ),
     ("apps/catalog/service.py", "warehouse_ref__in=stores", "warehouse_ref__isnull=False"),
     ("apps/orders/service.py", "        elif short:", "        elif False:"),
 ]

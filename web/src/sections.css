@@ -3877,6 +3877,10 @@ p.order-cancelled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Остаток 1С в поиске переносится, а не режется: число «свободно» видно целиком (S35). */
+.order-found small.order-line-stock {
+  white-space: normal;
+}
 .order-found small,
 .order-found-price {
   font-size: var(--t-s);

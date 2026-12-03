@@ -4,7 +4,7 @@
   powershell -ExecutionPolicy Bypass -File ops\windows\connector.ps1 -Register   создать задания
   powershell -ExecutionPolicy Bypass -File ops\windows\connector.ps1 -Changes    1 чтение изменений
 
-Задание «AAE CRM 1С изменения» каждые 15 минут читает изменения товаров, контрагентов и срез цен.
+Задание «AAE CRM 1С изменения» каждые 5 минут читает изменения товаров, контрагентов, срез цен, склады и остатки (D-115).
 Задание «AAE CRM 1С ночью» в 20:00 читает документы за окно и раз в 7 дней всё целиком.
 Настройки: data\connector.env (CRM_URL, CRM_TOKEN, ONEC_ODATA_URL) и переменные пользователя
 ONEC_USER, ONEC_PASSWORD. Журнал без секретов: data\connector.log, больше 1 МБ — в connector.log.1.
