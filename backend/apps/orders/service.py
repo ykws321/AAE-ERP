@@ -438,10 +438,18 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int
     """Резерв CRM по товарам: строки заказов в резерве и дальше, ещё не отгруженных (S35).
 
     Склады режимов раздельны — считаются заказы режима docs. Есть общий склад — заказы обоих
-    режимов: их резерв уменьшает общий остаток (оценка с запасом при смешанных складах)."""
+    режимов: их резерв уменьшает общий остаток (оценка с запасом при смешанных складах).
+
+    Накладная 1С в заказе списывает товар в 1С (A-025). Срез 1С после накладной уже без этого
+    товара: резерв такого заказа не считается, иначе товар списан дважды. Срез до накладной
+    товар ещё держит: резерв остаётся."""
     rows = Line.objects.filter(
         product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
     )
+    read_at = onec.last_read_at()
+    if read_at is not None:
+        posted = File.objects.filter(kind=File.Kind.WAYBILL, added_at__lte=read_at)
+        rows = rows.exclude(order_id__in=posted.values("order_id"))
     if not catalog.shared_stock():
         rows = rows.filter(order__docs=docs)
     rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
