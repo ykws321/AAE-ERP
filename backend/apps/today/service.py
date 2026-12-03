@@ -14,6 +14,7 @@ from apps.campaigns import service as campaigns
 from apps.channels import service as channels
 from apps.claims import service as claims
 from apps.deals import service as deals
+from apps.demand import service as demand
 from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.reports import service as reports
@@ -29,6 +30,8 @@ def day(user) -> dict:
     if sales:
         out["dialogs"] = channels.unanswered(user)
         out["drafts"] = agent.ready_drafts(user)
+        # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
+        out["arrived"] = demand.arrived_count(user)
     money = reports.headline(user)
     if money:
         out["money"] = money
@@ -50,6 +53,6 @@ def day(user) -> dict:
         out["risk"] = deals.risk_count()
         out["missing"] = orders.missing_top(MISSING_DAYS)
         out["missing_days"] = MISSING_DAYS
-        # Лист ожидания: клиенты, чей товар склад отметил «Товара нет».
-        out["waiting"] = len(orders.missing_clients(MISSING_DAYS))
+        # Лист ожидания: открытые записи и отметки склада «Товара нет» (S35, D-141).
+        out["waiting"] = len(demand.waiting_clients(MISSING_DAYS))
     return out

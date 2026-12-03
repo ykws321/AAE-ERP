@@ -16,6 +16,7 @@ export type Kind =
   | "state"
   | "plan"
   | "qty"
+  | "reason"
   | "text";
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
@@ -54,6 +55,7 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
   if (kind === "plan") return t.reports.planStatus[text] ?? text;
+  if (kind === "reason") return t.reports.lostReasons[text] ?? text;
   if (kind === "qty") return quantity(text);
   return text;
 }

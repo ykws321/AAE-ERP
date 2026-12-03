@@ -25,6 +25,9 @@ const API = "/api/v1/reports";
 const r = t.reports;
 
 // Полосы: 1 цвет (величина), подпись и число рядом с полосой. Таблица ниже даёт те же числа.
+// Столбцы со словами, а не числами: выравнивание влево.
+const TEXT_KINDS = new Set(["text", "reason"]);
+
 function Bars({ bar }: { bar: ReportBar }) {
   const values = bar.items.map((item) => Number(item.value) || 0);
   const top = Math.max(...values, 0);
@@ -59,7 +62,7 @@ function Table({ table }: { table: ReportTable }) {
           <thead>
             <tr>
               {table.columns.map((column) => (
-                <th key={column.key} className={column.kind === "text" ? "" : "num"}>
+                <th key={column.key} className={TEXT_KINDS.has(column.kind) ? "" : "num"}>
                   {headLabel(column.key)}
                 </th>
               ))}
@@ -69,7 +72,7 @@ function Table({ table }: { table: ReportTable }) {
             {table.rows.map((row, index) => (
               <tr key={index}>
                 {table.columns.map((column) => (
-                  <td key={column.key} className={column.kind === "text" ? "" : "num"}>
+                  <td key={column.key} className={TEXT_KINDS.has(column.kind) ? "" : "num"}>
                     {cellText(column.key, column.kind, row[column.key])}
                   </td>
                 ))}

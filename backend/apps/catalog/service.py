@@ -455,6 +455,50 @@ def lock_products(ids) -> None:
     list(Product.objects.select_for_update().filter(pk__in=list(ids)).order_by("pk").values("pk"))
 
 
+# Замен у 1 товара не больше 10: форма заказа показывает их в 1 строке.
+SUBSTITUTES_MAX = 10
+
+
+def substitutes(ids) -> dict[int, list[Product]]:
+    """Замены товаров (S35, D-141): {товар: [активные главные записи по названию]}."""
+    rows = (
+        Product.substitutes.through.objects.filter(
+            from_product_id__in=list(ids), to_product__is_active=True, to_product__duplicate_of=None
+        )
+        .select_related("to_product")
+        .order_by("to_product__name_key", "to_product_id")
+    )
+    found: dict[int, list[Product]] = defaultdict(list)
+    for row in rows:
+        found[row.from_product_id].append(row.to_product)
+    return dict(found)
+
+
+def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Product]:
+    """Закуп задаёт замены товара вручную. Замена — активная главная запись, не сам товар."""
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > SUBSTITUTES_MAX:
+        raise ApiProblem(422, "too_many_substitutes")
+    with transaction.atomic():
+        product = (
+            Product.objects.select_for_update()
+            .filter(pk=product_id, is_active=True, is_service=False, duplicate_of=None)
+            .first()
+        )
+        if product is None:
+            raise ApiProblem(404, "not_found")
+        found = Product.objects.filter(
+            pk__in=ids, is_active=True, is_service=False, duplicate_of=None
+        ).exclude(pk=product.pk)
+        if found.count() != len(ids):
+            raise ApiProblem(422, "bad_substitute")
+        before = sorted(product.substitutes.values_list("pk", flat=True))
+        product.substitutes.set(ids)
+    record("catalog.substitutes_set", actor=actor, request=request, obj=product,
+           data={"before": before, "after": sorted(ids)})  # fmt: skip
+    return substitutes([product.pk]).get(product.pk, [])
+
+
 def order_products(ids) -> dict[int, Product]:
     """Товары для строк заказа: активные главные записи без услуг, с ценами всех типов."""
     rows = Product.objects.filter(

@@ -278,6 +278,7 @@ def test_head_answers_same_and_different(client, head):
         "agent.stop",
         "campaigns.approve",
         "campaigns.work",
+        "catalog.substitutes",
         "chat.all",
         "chat.numbers",
         "chat.work",

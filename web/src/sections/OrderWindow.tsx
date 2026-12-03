@@ -32,12 +32,14 @@ import {
   checkLevel,
   draftFrom,
   isManual,
+  isShort,
   lineAmount,
   lineBody,
   loadOrdersSetup,
   money,
   orderSum,
   plainNumber,
+  replaceLine,
   stepState,
   stepsOf,
   stockText,
@@ -51,8 +53,11 @@ import type {
   OrderLine,
   OrderProduct,
   OrdersSetup,
+  OrderSubstitute,
+  WaitingItem,
 } from "../types";
 import { ErrorLine, Modal } from "../ui";
+import { LineDemand, LostWindow } from "./Demand";
 
 const API = "/api/v1/orders";
 const o = t.orders;
@@ -239,6 +244,10 @@ function DraftEditor(props: {
     note: order.note,
   });
   const [frequent, setFrequent] = useState<ClientOrders["frequent"]>([]);
+  // Лист ожидания клиента (S35): товары, о поступлении которых менеджер уже попросил.
+  const [waiting, setWaiting] = useState<WaitingItem[]>([]);
+  const [lost, setLost] = useState<OrderLine | null>(null);
+  const [demandBusy, setDemandBusy] = useState(false);
   const [state, setState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
   const turn = useRef(0);
@@ -250,6 +259,16 @@ function DraftEditor(props: {
     let active = true;
     getJson<ClientOrders>(`${API}/clients/${order.client_id}`)
       .then((data) => active && setFrequent(data.frequent))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [order.client_id]);
+
+  useEffect(() => {
+    let active = true;
+    getJson<WaitingItem[]>("/api/v1/demand/waiting", { client_id: order.client_id })
+      .then((rows) => active && setWaiting(rows))
       .catch(() => undefined);
     return () => {
       active = false;
@@ -322,6 +341,37 @@ function DraftEditor(props: {
 
   function patch(index: number, values: Partial<DraftLine>) {
     change(lines.map((row, at) => (at === index ? { ...row, ...values } : row)));
+  }
+
+  // Замена (S35): товар строки меняется, количество в базовой единице остаётся.
+  async function replace(index: number, row: OrderSubstitute, quantity: string) {
+    setDemandBusy(true);
+    try {
+      const found = await getJson<OrderProduct[]>(`${API}/products`, {
+        id: row.product_id,
+        price_type_id: fields.price_type_id ?? undefined,
+      });
+      if (found[0]) change(replaceLine(lines, index, found[0], quantity));
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+    setDemandBusy(false);
+  }
+
+  // «Сообщить о поступлении»: запись в лист ожидания клиента с количеством строки.
+  async function wait(item: OrderLine) {
+    setDemandBusy(true);
+    try {
+      const row = await postJson<WaitingItem>("/api/v1/demand/waiting", {
+        order_id: order.id,
+        product_id: item.product_id,
+        quantity: item.quantity,
+      });
+      setWaiting((rows) => [row, ...rows.filter((other) => other.id !== row.id)]);
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+    setDemandBusy(false);
   }
 
   const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
@@ -407,9 +457,10 @@ function DraftEditor(props: {
           {lines.map((row, index) => {
             const base = baseQuantity(row);
             const amount = lineAmount(row);
-            const stock = stockText(
-              order.lines_items.find((item) => item.product_id === row.product_id),
-              row.unit,
+            const item = order.lines_items.find((saved) => saved.product_id === row.product_id);
+            const stock = stockText(item, row.unit);
+            const asked = waiting.some(
+              (entry) => entry.product_id === row.product_id && entry.docs === order.docs,
             );
             return (
               <li key={row.product_id} className="order-line">
@@ -514,10 +565,33 @@ function DraftEditor(props: {
                 >
                   <X aria-hidden="true" />
                 </button>
+                {item && isShort(item) && (
+                  <LineDemand
+                    item={item}
+                    waiting={asked}
+                    busy={demandBusy}
+                    onReplace={(swap) =>
+                      void replace(index, swap, baseQuantity(row) ?? item.quantity)
+                    }
+                    onWait={() => void wait(item)}
+                    onLost={() => setLost(item)}
+                  />
+                )}
               </li>
             );
           })}
         </ul>
+      )}
+      {lost && (
+        <LostWindow
+          orderId={order.id}
+          item={lost}
+          onClose={() => setLost(null)}
+          onDone={() => {
+            change(lines.filter((line) => line.product_id !== lost.product_id));
+            setLost(null);
+          }}
+        />
       )}
       <p className="order-total">
         <span>{o.total}</span>

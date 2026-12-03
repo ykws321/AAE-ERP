@@ -192,6 +192,11 @@ def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) 
     return number.quantize(places)
 
 
+def parse_quantity(value) -> Decimal:
+    """Количество в базовой единице: от 1 г до предела строки заказа, 3 знака после запятой."""
+    return _decimal(value, places=GRAM, low=GRAM, high=MAX_QUANTITY, code="bad_quantity")
+
+
 def _deferral(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_DEFERRAL:
         raise ApiProblem(422, "bad_deferral")
@@ -298,8 +303,7 @@ def _quantity(item: dict, base: Decimal | None) -> tuple[Decimal | None, Decimal
         return packs, quantity
     if item.get("quantity") is None:
         raise ApiProblem(422, "bad_quantity")
-    quantity = _decimal(item["quantity"], places=GRAM, low=GRAM, high=MAX_QUANTITY,
-                        code="bad_quantity")  # fmt: skip
+    quantity = parse_quantity(item["quantity"])
     return None, quantity
 
 
@@ -925,7 +929,8 @@ def file_of(user, order_id: int, file_id: int) -> tuple[Path, str, str]:
 # ---------- Списки ----------
 
 
-def _person(user) -> str:
+def person(user) -> str:
+    """Имя сотрудника для экрана и отчёта: полное имя, иначе почта."""
     return (user.get_full_name() or user.email) if user else ""
 
 
@@ -1015,7 +1020,7 @@ def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
         "id": order.pk,
         "client_id": order.client_id,
         "client_name": order.client.name,
-        "owner": _person(order.owner),
+        "owner": person(order.owner),
         "stage": order.stage,
         "stage_at": order.stage_at,
         "docs": order.docs,
@@ -1115,7 +1120,7 @@ def terms_view(terms: Terms | None) -> dict | None:
         "deferral_days": terms.deferral_days,
         "credit_limit": terms.credit_limit,
         "docs": terms.docs,
-        "updated_by": _person(terms.updated_by),
+        "updated_by": person(terms.updated_by),
         "updated_at": terms.updated_at,
     }
 
@@ -1261,7 +1266,30 @@ def allowed(user, order: Order) -> list[str]:
     return [action for action in ACTIONS if action in can]
 
 
-def _line_out(line: Line, *, prices: bool = True, stock=None) -> dict:
+def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
+    """Замены для строк черновика, где свободного остатка не хватает (S35, D-141).
+
+    Форма показывает только замены со свободным остатком того же режима документов."""
+    if order.stage != Stage.DRAFT:
+        return {}
+    short = [line.product_id for line in lines
+             if line.product_id in stock and stock[line.product_id][1] < line.quantity]  # fmt: skip
+    found = catalog.substitutes(short) if short else {}
+    ids = {item.pk for items in found.values() for item in items}
+    if not ids:
+        return {}
+    free = stock_view([SimpleNamespace(product_id=pk) for pk in ids], order.docs, exclude=order.pk)
+    out = {}
+    for product_id, items in found.items():
+        rows = [{"product_id": item.pk, "code": item.code, "name": item.name, "unit": item.unit,
+                 "free": free[item.pk][1]}
+                for item in items if item.pk in free and free[item.pk][1] > 0]  # fmt: skip
+        if rows:
+            out[product_id] = rows
+    return out
+
+
+def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None) -> dict:
     held = (stock or {}).get(line.product_id)
     return {
         "id": line.pk,
@@ -1284,6 +1312,8 @@ def _line_out(line: Line, *, prices: bool = True, stock=None) -> dict:
         # Остаток 1С и свободный остаток (S35). Среза остатков нет — None.
         "stock": held[0] if held else None,
         "free": held[1] if held else None,
+        # Замены со свободным остатком, когда товара не хватает (S35).
+        "substitutes": (swaps or {}).get(line.product_id, []),
     }
 
 
@@ -1296,6 +1326,7 @@ def view(user, order: Order) -> dict:
     stock = (
         stock_view(lines, order.docs, exclude=order.pk) if lines and not order.shipped_at else {}
     )
+    swaps = _swaps(order, lines, stock)
     return {
         **row_out(order, prices=prices),
         "client_city": order.client.city,
@@ -1307,23 +1338,23 @@ def view(user, order: Order) -> dict:
         "note": order.note,
         "checks": found,
         "approval_note": order.approval_note,
-        "approved_by": _person(order.approved_by),
+        "approved_by": person(order.approved_by),
         "approved_at": order.approved_at,
         "submitted_at": order.submitted_at,
         "docs_ready_at": order.docs_ready_at,
         "docs_handed_at": order.docs_handed_at,
         "paid_at": order.paid_at,
-        "paid_by": _person(order.paid_by),
+        "paid_by": person(order.paid_by),
         "shipped_at": order.shipped_at,
-        "shipped_by": _person(order.shipped_by),
+        "shipped_by": person(order.shipped_by),
         "ship_note": order.ship_note,
         "packed_at": order.packed_at,
-        "packed_by": _person(order.packed_by),
+        "packed_by": person(order.packed_by),
         "closed_at": order.closed_at,
         "cancel_reason": order.cancel_reason,
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
-        "lines_items": [_line_out(line, prices=prices, stock=stock) for line in lines],
+        "lines_items": [_line_out(line, prices=prices, stock=stock, swaps=swaps) for line in lines],
         # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).
         "stock_at": onec.last_read_at() if catalog.stock_state() == "ready" else None,
         "files": [
@@ -1332,9 +1363,9 @@ def view(user, order: Order) -> dict:
                 "kind": item.kind,
                 "name": item.name,
                 "size": item.size,
-                "added_by": _person(item.added_by),
+                "added_by": person(item.added_by),
                 "added_at": item.added_at,
-                "sent_by": _person(item.sent_by),
+                "sent_by": person(item.sent_by),
                 "sent_at": item.sent_at,
                 "state": states.get(item.message_id, "gone") if item.message_id else "",
             }
@@ -1343,7 +1374,7 @@ def view(user, order: Order) -> dict:
         "history": [
             {
                 "action": row.action,
-                "actor": _person(row.actor) or row.actor_email,
+                "actor": person(row.actor) or row.actor_email,
                 "at": row.created_at,
             }
             for row in history(order, limit=30)
@@ -1361,7 +1392,7 @@ def _paper(order: Order) -> dict:
         "city": order.client.city,
         "made_on": timezone.localdate(),
         "created_on": timezone.localtime(order.created_at).date(),
-        "manager": _person(order.owner),
+        "manager": person(order.owner),
         "docs": order.docs,
         "deferral_days": order.deferral_days,
         "currency": order.price_type.currency if order.price_type else "",
@@ -1396,7 +1427,7 @@ def _report_row(order: Order) -> dict:
     return {
         "id": order.pk,
         "owner_id": order.owner_id,
-        "owner": _person(order.owner),
+        "owner": person(order.owner),
         "client_id": order.client_id,
         "client": order.client.name,
         "total": order.total,
@@ -1437,7 +1468,7 @@ def _line_row(line: Line) -> dict:
     return {
         "order_id": order.pk,
         "owner_id": order.owner_id,
-        "owner": _person(order.owner),
+        "owner": person(order.owner),
         "client_id": order.client_id,
         "shipped_on": timezone.localtime(order.shipped_at).date() if order.shipped_at else None,
         "product_id": line.product_id,
@@ -1536,7 +1567,7 @@ def created_between(start, end) -> list[dict]:
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
         created_at__date__gte=start, created_at__date__lte=end
     )
-    return [{"person_id": order.owner_id, "person": _person(order.owner),
+    return [{"person_id": order.owner_id, "person": person(order.owner),
              "client_id": order.client_id}
             for order in rows.select_related("owner").order_by("created_at", "id")]  # fmt: skip
 

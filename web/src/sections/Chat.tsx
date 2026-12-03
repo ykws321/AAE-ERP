@@ -430,12 +430,14 @@ function Feed(props: {
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
+  // Черновик в поле ввода: «Написать» с экрана дня (S35).
+  startText?: string;
 }) {
   const { dialogId, onChange } = props;
   const [feed, setFeed] = useState<ChatFeed | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [more, setMore] = useState(true);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(props.startText ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLLIElement>(null);
@@ -975,7 +977,8 @@ function storage(): Storage | null {
 }
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
-export default function Chat({ me, startWith }: { me: Me; startWith?: number | null }) {
+export default function Chat(props: { me: Me; startWith?: number | null; startText?: string }) {
+  const { me, startWith, startText } = props;
   // Диалоги и номера — переключатель в шапке списка, а не колонка представлений:
   // ширина экрана уходит ленте и карточке клиента (S62).
   const [view, setView] = useState("dialogs");
@@ -1188,6 +1191,7 @@ export default function Chat({ me, startWith }: { me: Me; startWith?: number | n
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}
+              startText={open === startWith ? startText : undefined}
             />
           )}
         </div>

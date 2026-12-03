@@ -181,6 +181,40 @@ export function addLine(lines: DraftLine[], product: OrderProduct): DraftLine[] 
   });
 }
 
+// Товара не хватает (S35): свободный остаток меньше количества строки. Среза нет — false.
+export function isShort(line: Pick<OrderLine, "free" | "quantity"> | undefined): boolean {
+  if (!line || line.free === null) return false;
+  if (line.free.startsWith("-")) return true;
+  const free = scaled(line.free, 3);
+  const need = scaled(line.quantity, 3);
+  return free !== null && need !== null && free < need;
+}
+
+// Замена (S35): товар строки меняется на замену, количество в базовой единице то же.
+// Замена уже есть в заказе: строка уходит, её количество прибавляется к строке замены.
+export function replaceLine(
+  lines: DraftLine[],
+  index: number,
+  product: OrderProduct,
+  quantity: string,
+): DraftLine[] {
+  const need = scaled(quantity, 3) ?? 0n;
+  const at = lines.findIndex((line, place) => place !== index && line.product_id === product.id);
+  if (at < 0) {
+    return lines.map((line, place) =>
+      place === index
+        ? { ...lineFrom(product), mode: "quantity", amount: plainNumber(unscaled(need, 3), false) }
+        : line,
+    );
+  }
+  const known = scaled(baseQuantity(lines[at]) ?? "0", 3) ?? 0n;
+  return lines.flatMap((line, place) => {
+    if (place === index) return [];
+    if (place !== at) return [line];
+    return [{ ...line, mode: "quantity", amount: plainNumber(unscaled(known + need, 3), false) }];
+  });
+}
+
 // Шаги воронки для этого заказа: предоплата — оплата до отгрузки, отсрочка — после.
 export function stepsOf(order: Pick<Order, "deferral_days">): string[] {
   const tail = order.deferral_days > 0 ? ["shipment", "payment"] : ["payment", "shipment"];

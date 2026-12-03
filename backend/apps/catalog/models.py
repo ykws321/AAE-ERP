@@ -26,6 +26,11 @@ class Product(models.Model):
     )
     # Человек выбрал эту запись главной. Система этот выбор не меняет.
     main_fixed = models.BooleanField(default=False)
+    # Замены (S35, D-141): товары, которые закуп предлагает вместо этого товара, когда его нет.
+    # Связь в 1 сторону: «A заменяет B» не значит «B заменяет A».
+    substitutes = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="replaces"
+    )
     synced_at = models.DateTimeField()
 
     class Meta:

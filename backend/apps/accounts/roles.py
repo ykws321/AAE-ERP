@@ -116,6 +116,8 @@ ACTIONS: dict[str, set[str]] = {
     "campaigns.approve": {Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
     "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
+    # Замены товара задаёт закуп: ответственный за справочник и РОП (S35, D-141).
+    "catalog.substitutes": {Role.CATALOG_KEEPER, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.
     "prices.send": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # История отправок прайса: кому, кто, когда, какой прайс.

@@ -961,6 +961,45 @@ MUTATIONS = [
         '        rows = rows.exclude(order_id__in=posted.values("order_id"))',
         "        pass",
     ),
+    # Замены, лист ожидания, упущенный спрос (S35, D-141).
+    (
+        "apps/orders/service.py",
+        "if item.pk in free and free[item.pk][1] > 0]",
+        "if item.pk in free]",
+    ),
+    (
+        "apps/orders/service.py",
+        "stock[line.product_id][1] < line.quantity]",
+        "stock[line.product_id][1] <= line.quantity]",
+    ),
+    ("apps/catalog/service.py", "        ).exclude(pk=product.pk)\n", "        )\n"),
+    ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
+    (
+        "apps/demand/service.py",
+        "            if held is None or held[1] < row.quantity:",
+        "            if held is None:",
+    ),
+    (
+        "apps/demand/service.py",
+        "                if fresh is None:\n",
+        "                if False:\n",
+    ),
+    ("apps/demand/service.py", "        if row.state not in OPEN:", "        if False:"),
+    (
+        "apps/demand/service.py",
+        "        if reason != Lost.Reason.NOT_IN_RANGE:",
+        "        if False:",
+    ),
+    (
+        "apps/reports/metrics.py",
+        'parts[row["product_id"] or ("name", row["product"])]',
+        'parts[row["product_id"]]',
+    ),
+    (
+        "apps/demand/service.py",
+        'row.owner_id != user.pk and not has_action(user, "orders.all")',
+        "False",
+    ),
 ]
 
 

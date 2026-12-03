@@ -6,7 +6,7 @@ from decimal import Decimal
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_section
+from apps.accounts.permissions import require_action, require_section
 
 from . import service
 
@@ -20,6 +20,13 @@ class PriceOut(Schema):
     period: date
 
 
+class ProductRef(Schema):
+    id: int
+    code: str
+    name: str
+    unit: str
+
+
 class ProductOut(Schema):
     id: int
     code: str
@@ -31,6 +38,16 @@ class ProductOut(Schema):
     pack_unit: str
     other_codes: list[str]
     prices: list[PriceOut]
+    # Замены товара (S35): закуп задаёт их вручную.
+    substitutes: list[ProductRef]
+
+
+class SubstitutesIn(Schema):
+    ids: list[int]
+
+
+def _ref(product) -> dict:
+    return {"id": product.id, "code": product.code, "name": product.name, "unit": product.unit}
 
 
 class ProductPage(Schema):
@@ -47,6 +64,7 @@ def list_products(
 ):
     """Активные товары с последними ценами."""
     items, total = service.search_products(q, limit=limit, offset=offset)
+    swaps = service.substitutes(item.pk for item in items)
     return {
         "total": total,
         "synced_at": service.synced_at(),
@@ -56,8 +74,9 @@ def list_products(
                 **{
                     name: getattr(item, name)
                     for name in ProductOut.model_fields
-                    if name not in ("prices", "other_codes")
+                    if name not in ("prices", "other_codes", "substitutes")
                 },
+                "substitutes": [_ref(other) for other in swaps.get(item.pk, [])],
                 "other_codes": sorted(copy.code for copy in item.copies.all() if copy.is_active),
                 "prices": [
                     {
@@ -72,6 +91,15 @@ def list_products(
             for item in items
         ],
     }
+
+
+@router.post("/{product_id}/substitutes", response=list[ProductRef])
+@require_section("products")
+@require_action("catalog.substitutes")
+def set_substitutes(request, product_id: int, body: SubstitutesIn):
+    """Замены товара (S35, D-141): список заменяет прежний целиком."""
+    found = service.set_substitutes(product_id, body.ids, actor=request.user, request=request)
+    return [_ref(item) for item in found]
 
 
 class GroupItem(Schema):

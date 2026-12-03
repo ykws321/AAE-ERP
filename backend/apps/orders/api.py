@@ -137,6 +137,14 @@ class ClientOrdersOut(Schema):
     can_order: bool
 
 
+class SubstituteOut(Schema):
+    product_id: int
+    code: str
+    name: str
+    unit: str
+    free: Decimal
+
+
 class LineOut(Schema):
     id: int
     position: int
@@ -158,6 +166,7 @@ class LineOut(Schema):
     # Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
     stock: Decimal | None = None
     free: Decimal | None = None
+    substitutes: list[SubstituteOut] = []
 
 
 class FileOut(Schema):
