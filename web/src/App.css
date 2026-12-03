@@ -80,7 +80,7 @@
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
 }
 

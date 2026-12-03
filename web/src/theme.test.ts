@@ -2,6 +2,10 @@
 // Пара ниже порога — текст или метка плохо видны. Тест читает сам файл токенов.
 import { describe, expect, test } from "vitest";
 import css from "./theme.css?raw";
+import page from "../index.html?raw";
+import manifest from "../public/manifest.webmanifest?raw";
+import appCss from "./App.css?raw";
+import sectionsCss from "./sections.css?raw";
 
 function block(start: number): string {
   const open = css.indexOf("{", start);
@@ -58,6 +62,10 @@ const PAIRS: [string, string, number][] = [
   ["cat-2", "surface", 3],
   ["cat-3", "surface", 3],
   ["cat-4", "surface", 3],
+  // Рамка поля ввода — граница элемента управления: 3:1 (D-120, слабое зрение).
+  ["field-line", "field-bg", 3],
+  ["field-line", "surface", 3],
+  ["field-line", "bg", 3],
 ];
 
 describe.each([
@@ -93,9 +101,10 @@ test("тон считается верно: синий 240°, голубой 195
   expect(hue("#6941c6")).toBeGreaterThan(250);
 });
 
+// Метка 2 — спокойный синий по просьбе владельца 3 декабря 2026 (D-120): она вне этой проверки.
 test("акцент и метки без синего, голубого и мятного тона (владелец, 2 декабря 2026)", () => {
   for (const theme of [light, dark]) {
-    for (const name of ["accent", "rail-mark", "cat-1", "cat-2", "cat-3", "cat-4"]) {
+    for (const name of ["accent", "rail-mark", "cat-1", "cat-3", "cat-4"]) {
       const tone = hue(theme[name]);
       // Мятный 140–180°, голубой и синий 180–250°.
       expect(tone >= 140 && tone <= 250, `--${name} ${theme[name]} ${tone.toFixed(0)}°`).toBe(
@@ -103,4 +112,75 @@ test("акцент и метки без синего, голубого и мят
       );
     }
   }
+});
+
+test("акцент без фиолетового тона (владелец, 3 декабря 2026)", () => {
+  for (const theme of [light, dark]) {
+    for (const name of ["accent", "rail-mark"]) {
+      const tone = hue(theme[name]);
+      expect(tone >= 250 && tone <= 330, `--${name} ${theme[name]} ${tone.toFixed(0)}°`).toBe(
+        false,
+      );
+    }
+  }
+});
+
+test("строка браузера и манифест берут фон --bg своей темы", () => {
+  const meta = (scheme: string) =>
+    new RegExp(
+      `name="theme-color" content="(#[0-9a-f]{6})" media="\\(prefers-color-scheme: ${scheme}\\)"`,
+      "i",
+    ).exec(page)?.[1];
+  expect(meta("light")).toBe(light.bg);
+  expect(meta("dark")).toBe(dark.bg);
+  const app = JSON.parse(manifest) as { theme_color: string; background_color: string };
+  expect(app.theme_color).toBe(light.bg);
+  expect(app.background_color).toBe(light.bg);
+});
+
+test("метка 2 — спокойный синий: тон синего, не яркий (владелец, 3 декабря 2026)", () => {
+  for (const theme of [light, dark]) {
+    const tone = hue(theme["cat-2"]);
+    expect(tone >= 200 && tone <= 230, `--cat-2 ${theme["cat-2"]} ${tone.toFixed(0)}°`).toBe(true);
+    const [r, g, b] = [1, 3, 5].map((start) =>
+      parseInt(theme["cat-2"].slice(start, start + 2), 16),
+    );
+    // Насыщенность HSL не выше 55 %: синий спокойный, не ядовитый.
+    const high = Math.max(r, g, b) / 255;
+    const low = Math.min(r, g, b) / 255;
+    const saturation = (high - low) / (1 - Math.abs(high + low - 1));
+    expect(saturation, `--cat-2 ${theme["cat-2"]}`).toBeLessThanOrEqual(0.55);
+  }
+});
+
+// Правило CSS для поля ввода (input, select, textarea, строка сообщения) не ставит рамку --line:
+// рамка поля — --field-line (D-120).
+function fieldRulesWithLightBorder(text: string): string[] {
+  const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found: string[] = [];
+  for (const match of plain.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const selector = match[1].trim().replace(/\s+/g, " ");
+    const field = /(^|[\s,>+~(])(input|select|textarea)\b|\.composer-pill\b/.test(selector);
+    if (field && /border[^:;]*:[^;]*var\(--line\)/.test(match[2])) found.push(selector);
+  }
+  return found;
+}
+
+test("проверка рамки поля ловит --line и не трогает рамку --field-line", () => {
+  expect(fieldRulesWithLightBorder(".a input { border: 1px solid var(--line); }")).toEqual([
+    ".a input",
+  ]);
+  expect(fieldRulesWithLightBorder(".a input { border: 1px solid var(--field-line); }")).toEqual(
+    [],
+  );
+  expect(fieldRulesWithLightBorder(".selection { border: 1px solid var(--line); }")).toEqual([]);
+});
+
+test("рамка полей ввода — --field-line во всех правилах", () => {
+  // Пустой текст дал бы ложный успех: vitest отдаёт CSS пустым, если файла нет в css.include.
+  expect(appCss.length).toBeGreaterThan(1000);
+  expect(sectionsCss.length).toBeGreaterThan(10000);
+  expect([...fieldRulesWithLightBorder(appCss), ...fieldRulesWithLightBorder(sectionsCss)]).toEqual(
+    [],
+  );
 });

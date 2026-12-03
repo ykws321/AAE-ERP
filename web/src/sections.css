@@ -294,7 +294,7 @@ p.muted.hint {
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
   min-height: 96px;
   padding: 10px 14px;
@@ -505,7 +505,7 @@ p.muted.pair-note {
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
 }
 .field input:focus-visible,
@@ -604,7 +604,7 @@ p.ok-line {
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
 }
 .search input {
@@ -2370,7 +2370,7 @@ p.qr-done {
   min-width: 0;
   padding: 1px 4px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-l);
 }
 .composer-pill:focus-within {
@@ -3421,7 +3421,7 @@ fieldset.plain {
   font: inherit;
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-s);
 }
 .price-groups ul,
@@ -3971,7 +3971,7 @@ p.order-cancelled {
   color: var(--ink);
   text-align: right;
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-s);
 }
 .order-line input:focus-visible,
@@ -4360,7 +4360,7 @@ p.order-debt {
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-s);
 }
 .settings-row input {
@@ -4419,7 +4419,7 @@ p.order-debt {
   font-size: var(--t-m);
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-m);
 }
 .day-field input:focus-visible {
@@ -5038,7 +5038,7 @@ button.day-tile:hover {
   padding: 0 10px;
   color: var(--ink);
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-s);
 }
 .check-filter {
@@ -5134,7 +5134,7 @@ button.day-tile:hover {
   color: var(--ink);
   text-align: right;
   background: var(--field-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-s);
 }
 @media (max-width: 600px) {
