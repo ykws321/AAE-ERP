@@ -8,7 +8,7 @@ from ninja.files import UploadedFile
 from apps.accounts.permissions import has_action, require_action, require_section
 from apps.channels import service as channels
 
-from . import learning, profiles, service
+from . import catalog, learning, profiles, service, skillset
 
 router = Router(tags=["agent"])
 
@@ -145,7 +145,9 @@ class StateOut(Schema):
 
 
 class LaunchIn(Schema):
+    name: str | None = Field(None, max_length=200)
     skill: str | None = Field(None, max_length=40)
+    skill_ids: list[int] | None = Field(None, max_length=20)
     function: str | None = Field(None, max_length=20)
     circle: str | None = Field(None, max_length=20)
     channel_ids: list[int] | None = Field(None, max_length=50)
@@ -161,7 +163,12 @@ class LaunchIn(Schema):
 
 class LaunchOut(Schema):
     id: int
+    name: str
     skill: str
+    # Свои скиллы агента (S73): id и название.
+    skills: list[dict]
+    # Проба версии скилла (S73): скилл, номер версии. Пусто — обычный запуск.
+    probe: dict | None
     function: str
     circle: str
     channel_ids: list[int]
@@ -193,6 +200,8 @@ class LaunchesOut(Schema):
     # Сквозные скиллы: работают в каждом ответе агента (голос, правила, продавец).
     cross: list[str]
     channels: list[ChoiceOut]
+    # Свои скиллы с рабочей версией: их владелец выбирает в карточке запуска (S73).
+    own: list[ChoiceOut]
     can_edit: bool
 
 
@@ -203,6 +212,7 @@ class StateIn(Schema):
 class RunOut(Schema):
     id: int
     skill: str
+    probe: dict | None
     function: str
     status: str
     reason: str
@@ -245,9 +255,15 @@ class CostOut(Schema):
 
 def _launch(launch) -> dict:
     picked = list(launch.channels.all())
+    probe = launch.probe
     return {
         "id": launch.pk,
+        "name": launch.name,
         "skill": launch.skill,
+        "skills": [{"id": row.pk, "title": row.title} for row in launch.skills.order_by("id")],
+        "probe": {"skill_id": probe.skill_id, "title": probe.skill.title, "number": probe.number}
+        if probe
+        else None,
         "function": launch.function,
         "circle": launch.circle,
         "channel_ids": [row.pk for row in picked],
@@ -275,6 +291,10 @@ def _run(run) -> dict:
     return {
         "id": run.pk,
         "skill": run.skill,
+        # Ответ пробы версии скилла (S73): название скилла и номер версии.
+        "probe": {"title": run.probe.skill.title, "number": run.probe.number}
+        if run.probe_id
+        else None,
         "function": run.function,
         "status": run.status,
         "reason": run.reason,
@@ -332,6 +352,11 @@ def launches(request):
         "readiness": service.readiness(),
         "cross": service.cross_skills(),
         "channels": service.channel_choices(request.user),
+        "own": [
+            {"id": row.pk, "title": row.title}
+            for row in skillset.all_skills()
+            if row.part == "own" and row.active_id
+        ],
         "can_edit": has_action(request.user, "agent.launch"),
     }
 
@@ -593,3 +618,113 @@ def change_fact(request, fact_id: int, body: FactChangeIn):
     fact = profiles.set_fact(fact_id, value=body.value, state=body.state, actor=request.user,
                              request=request)  # fmt: skip
     return profiles.fact_view(fact)
+
+
+# --- Скиллы агента в базе (S73, D-137) ---------------------------------------------------------
+
+
+class SkillIn(Schema):
+    title: str = Field("", max_length=400)
+    text: str = Field("", max_length=40000)
+    note: str = Field("", max_length=1000)
+
+
+class VersionIn(Schema):
+    text: str = Field("", max_length=40000)
+    note: str = Field("", max_length=1000)
+
+
+class ProbeIn(Schema):
+    task: str = Field(..., max_length=40)
+
+
+def _version(version, active_id) -> dict:
+    return {
+        "id": version.pk,
+        "number": version.number,
+        "text": version.text,
+        "note": version.note,
+        "author": service._person(version.created_by),
+        "created_at": version.created_at,
+        "active": version.pk == active_id,
+        "was_active": version.activated_at is not None,
+        "probe": skillset.probe_out(version),
+    }
+
+
+def _skill(skill, *, full: bool = False) -> dict:
+    out = {
+        "id": skill.pk,
+        "code": skill.code,
+        "title": skill.title,
+        "part": skill.part,
+        "active": skill.active.number if skill.active else None,
+        "versions": skill.versions.count(),
+        "tasks": skillset.tasks_of(skill),
+    }
+    if full:
+        rows = skill.versions.select_related("created_by").order_by("-number")
+        out["history"] = [_version(row, skill.active_id) for row in rows]
+    return out
+
+
+class SkillsOut(Schema):
+    items: list[dict]
+    # Задачи, на которых идёт проба: скиллы задач ответа.
+    tasks: list[str]
+    can_edit: bool
+    can_activate: bool
+
+
+@router.get("/skills", response=SkillsOut)
+@require_section("agent")
+def skills(request):
+    """Скиллы агента: сквозные, задачи и свои. Номер рабочей версии у каждого."""
+    return {
+        "items": [_skill(row) for row in skillset.all_skills()],
+        "tasks": list(catalog.SKILLS),
+        "can_edit": has_action(request.user, "agent.skills"),
+        "can_activate": has_action(request.user, "agent.launch"),
+    }
+
+
+@router.get("/skills/{skill_id}", response=dict)
+@require_section("agent")
+def skill(request, skill_id: int):
+    """Скилл со всеми версиями: текст, автор, что изменено, проба."""
+    return _skill(skillset.get_skill(skill_id), full=True)
+
+
+@router.post("/skills", response=dict)
+@require_section("agent")
+@require_action("agent.skills")
+def create_skill(request, body: SkillIn):
+    made = skillset.create(request.user, body.dict(), request=request)
+    return _skill(made, full=True)
+
+
+@router.post("/skills/{skill_id}/versions", response=dict)
+@require_section("agent")
+@require_action("agent.skills")
+def add_version(request, skill_id: int, body: VersionIn):
+    """Новая версия текста. Рабочая версия остаётся, пока новая не пройдёт пробу."""
+    skillset.add_version(request.user, skill_id, body.dict(), request=request)
+    return _skill(skillset.get_skill(skill_id), full=True)
+
+
+@router.post("/skills/versions/{version_id}/probe", response=dict)
+@require_section("agent")
+@require_action("agent.skills")
+def probe(request, version_id: int, body: ProbeIn):
+    """Проба версии на 20 диалогах: ответы в стол, клиент их не видит."""
+    launch = skillset.start_probe(request.user, version_id, body.task, request=request)
+    return _skill(skillset.get_skill(launch.probe.skill_id), full=True)
+
+
+@router.post("/skills/versions/{version_id}/activate", response=dict)
+@require_section("agent")
+@require_action("agent.launch")
+def activate(request, version_id: int):
+    """Версия становится рабочей: новая — после пробы, прежняя рабочая — сразу."""
+    skill = skillset.activate(request.user, version_id, request=request)
+    return _skill(skillset.get_skill(skill.pk), full=True)

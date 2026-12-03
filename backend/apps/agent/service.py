@@ -17,7 +17,7 @@ from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
 
-from . import catalog, learning, llm, profiles, prompt, rules, runner
+from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Launch, LearnCall, Policy, Run
 
 # Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
@@ -218,7 +218,8 @@ def drop(user, dialog_id: int, *, request=None) -> None:
 # --- Запуски агента: карточка запуска, пауза, «Стоп» --------------------------------------
 
 LAUNCH_FIELDS = ("skill", "function", "circle", "channel_ids", "hours", "max_messages", "volume",
-                 "daily_dialogs", "intro", "stop_on_complaint", "model", "effort")  # fmt: skip
+                 "daily_dialogs", "intro", "stop_on_complaint", "model", "effort", "name",
+                 "skill_ids")  # fmt: skip
 # Черновики и «сам» пишут клиенту: в 1 круге скилла работает 1 такой запуск.
 TO_CLIENT = (Launch.Function.DRAFT, Launch.Function.AUTO)
 
@@ -268,6 +269,13 @@ def _clean_launch(data: dict, launch: Launch | None) -> dict:
         clean["model"] = _model(data["model"], empty=True)
     if "effort" in data:
         clean["effort"] = _effort(data["effort"])
+    if "name" in data:
+        name = " ".join(str(data["name"] or "").split())
+        if len(name) > 80:
+            raise ApiProblem(422, "too_long")
+        clean["name"] = name
+    if "skill_ids" in data:
+        clean["own"] = skillset.own_skills(data["skill_ids"])
     if "channel_ids" in data:
         ids = sorted({int(pk) for pk in data["channel_ids"] or []})
         found = channels.channels_by_ids(ids)
@@ -307,8 +315,12 @@ def save_launch(data: dict, *, actor, launch_id: int | None = None, request=None
             launch = Launch.objects.select_for_update().filter(pk=launch_id).first()
             if launch is None:
                 raise ApiProblem(404, "not_found")
+            # Проба скилла (S73) живёт по своим правилам: 20 диалогов, обучение, 1 версия.
+            if launch.probe_id is not None:
+                raise ApiProblem(409, "probe_launch")
         clean = _clean_launch(data, launch)
         picked = clean.pop("channels", None)
+        own = clean.pop("own", None)
         if launch is None:
             launch = Launch(created_by=actor)
         for name, value in clean.items():
@@ -319,6 +331,8 @@ def save_launch(data: dict, *, actor, launch_id: int | None = None, request=None
         launch.save()
         if picked is not None:
             launch.channels.set(picked)
+        if own is not None:
+            launch.skills.set(own)
         _conflict(launch)
     record("agent.launch_saved", actor=actor, request=request, obj=launch,
            data={"launch": launch.pk, "skill": launch.skill, "function": launch.function,
@@ -407,13 +421,13 @@ def launches() -> list[Launch]:
     """Работающие запуски и запуски на паузе по порядку создания, потом 20 последних выключенных."""
     return list(
         Launch.objects.exclude(state=Launch.State.OFF)
-        .select_related("created_by")
-        .prefetch_related("channels")
+        .select_related("created_by", "probe__skill")
+        .prefetch_related("channels", "skills")
         .order_by("id")
     ) + list(
         Launch.objects.filter(state=Launch.State.OFF)
-        .select_related("created_by")
-        .prefetch_related("channels")
+        .select_related("created_by", "probe__skill")
+        .prefetch_related("channels", "skills")
         .order_by("-updated_at")[:20]
     )
 
@@ -521,7 +535,7 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
     «noted» — ответы с комментарием разбора. Комментарий читает владелец платформы.
     """
     rows = Run.objects.select_related(
-        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson"
+        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson", "probe__skill"
     )
     if status:
         rows = rows.filter(status=status)
@@ -552,7 +566,8 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
 
     Комментарий учит агента (D-063): модель делает из него урок для скилла. Урок о деньгах,
     документах и «я человек» ждёт владельца платформы. Критичная ошибка — тормоз: запуски «сам»
-    этого скилла встают на паузу, паузу снимает владелец платформы.
+    этого скилла встают на паузу, паузу снимает владелец платформы. Ответ пробы (S73) тормоз
+    не включает: его ошибка закрывает путь в работу новой версии скилла.
     """
     if verdict not in Run.Review.values:
         raise ApiProblem(422, "bad_review")
@@ -570,14 +585,16 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
         learning.comment_lesson(run, author=user)
     record("agent.run_reviewed", actor=user, request=request, obj=run.dialog,
            data={"run": run.pk, "review": verdict})  # fmt: skip
-    if verdict == Run.Review.CRITICAL:
+    # Ошибка пробы (S73) — ошибка новой версии: она закрывает версии путь в работу, а рабочие
+    # запуски идут дальше.
+    if verdict == Run.Review.CRITICAL and run.probe_id is None:
         for launch in Launch.objects.filter(
             skill=run.skill, function=Launch.Function.AUTO, state=Launch.State.ON
         ):
             runner.pause(launch, "critical", actor=user, request=request)
     # Свежая запись: урок мог появиться или уйти.
     return Run.objects.select_related(
-        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson"
+        "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson", "probe__skill"
     ).get(pk=run.pk)
 
 
@@ -590,7 +607,7 @@ def readiness() -> list[dict]:
     """Показатели готовности каждого скилла. Это совет: функцию включают и без них."""
     result = []
     for skill in catalog.SKILLS:
-        rows = Run.objects.filter(skill=skill)
+        rows = Run.objects.filter(skill=skill, probe__isnull=True)  # проба — не рабочая версия
         shadow = rows.filter(function=Launch.Function.LEARN)
         reviewed = shadow.exclude(review="")
         last = list(rows.exclude(review="").order_by("-id").values_list("review", flat=True)[:50])

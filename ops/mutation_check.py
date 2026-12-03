@@ -568,6 +568,53 @@ MUTATIONS = [
         "    if message.kind == Message.Kind.CALL:",
     ),
     ("apps/channels/mail.py", "address == own_address.lower() or _robot(message)", "False"),
+    # Скиллы агента в базе (S73): проба до рабочей версии, проба вместо рабочей, свой скилл.
+    (
+        "apps/agent/skillset.py",
+        '            if probe is None or probe["dialogs"] < PROBE_DIALOGS:',
+        "            if False:",
+    ),
+    ("apps/agent/skillset.py", "        found[probe.skill.code] = probe.text", "        pass"),
+    (
+        "apps/agent/skillset.py",
+        "        if version.skill.active_id == version.pk:",
+        "        if False:",
+    ),
+    (
+        "apps/agent/skillset.py",
+        "        if version.probes.filter(state=Launch.State.ON).exists():",
+        "        if False:",
+    ),
+    (
+        "apps/agent/skillset.py",
+        "part=Skill.Part.OWN, active__isnull=False))",
+        "part=Skill.Part.OWN))",
+    ),
+    (
+        "apps/agent/runner.py",
+        "        groups.setdefault((own, probe.pk if probe else None), []).append(launch)",
+        "        groups.setdefault(((), None), []).append(launch)",
+    ),
+    (
+        "apps/agent/service.py",
+        "            if launch.probe_id is not None:",
+        "            if False:",
+    ),
+    (
+        "apps/agent/skillset.py",
+        '            if probe["reviews"].get(Run.Review.CRITICAL):',
+        "            if False:",
+    ),
+    (
+        "apps/agent/service.py",
+        "    if verdict == Run.Review.CRITICAL and run.probe_id is None:",
+        "    if verdict == Run.Review.CRITICAL:",
+    ),
+    (
+        "apps/agent/service.py",
+        "        rows = Run.objects.filter(skill=skill, probe__isnull=True)",
+        "        rows = Run.objects.filter(skill=skill)",
+    ),
     # Отчёты (S50): права панелей и выгрузки, скидка ниже прайса, текст «=» в Excel, журнал.
     (
         "apps/reports/service.py",

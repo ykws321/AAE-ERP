@@ -88,6 +88,64 @@ class Draft(models.Model):
         return f"{self.dialog_id}:{self.status}"
 
 
+class Skill(models.Model):
+    """Скилл агента в базе (S73). Текст живёт в версиях; агент берёт рабочую версию.
+
+    Скиллы из папки skills система заносит в базу версией 1 при первом чтении. Свой скилл
+    создаёт владелец платформы или РОП. Новая версия работает только после пробы на 20 диалогах.
+    """
+
+    class Part(models.TextChoices):
+        CROSS = "cross", "сквозной"
+        TASK = "task", "задачи"
+        OWN = "own", "свой"
+
+    code = models.CharField(max_length=40, unique=True)
+    title = models.CharField(max_length=120)
+    part = models.CharField(max_length=10, choices=Part.choices)
+    active = models.ForeignKey(
+        "SkillVersion", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "скилл агента"
+        verbose_name_plural = "скиллы агента"
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.code
+
+
+class SkillVersion(models.Model):
+    """Текст скилла. Правка не меняет старую версию: она даёт новую с номером на 1 больше."""
+
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveSmallIntegerField()
+    text = models.TextField()
+    note = models.CharField("что изменено", max_length=300, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Когда версия стала рабочей впервые. Такую версию можно вернуть без новой пробы.
+    activated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "версия скилла"
+        verbose_name_plural = "версии скиллов"
+        ordering = ["skill_id", "-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["skill", "number"], name="skill_version_number")
+        ]
+
+    def __str__(self):
+        return f"{self.skill_id}:v{self.number}"
+
+
 class Launch(models.Model):
     """Карточка запуска: скилл задач, функция агента и условия, с которыми он работает."""
 
@@ -113,7 +171,15 @@ class Launch(models.Model):
         WORK = "work", "рабочее время"
         OFF_HOURS = "off_hours", "нерабочее время"
 
+    # Имя агента для экрана (S73). Пусто — экран пишет скилл и функцию.
+    name = models.CharField(max_length=80, blank=True)
     skill = models.CharField(max_length=20)
+    # Свои скиллы агента (S73): их рабочие версии идут в каждый ответ запуска.
+    skills = models.ManyToManyField(Skill, blank=True, related_name="launches")
+    # Проба версии скилла (S73): запуск «обучение» на 20 диалогов с этой версией вместо рабочей.
+    probe = models.ForeignKey(
+        SkillVersion, null=True, blank=True, on_delete=models.CASCADE, related_name="probes"
+    )
     function = models.CharField(max_length=10, choices=Function.choices)
     circle = models.CharField(max_length=10, choices=Circle.choices, default=Circle.ALL)
     # Пустой список: все номера.
@@ -166,6 +232,10 @@ class Run(models.Model):
 
     launch = models.ForeignKey(Launch, null=True, on_delete=models.SET_NULL, related_name="runs")
     skill = models.CharField(max_length=20)
+    # Версия скилла, которую пробовал ответ (S73). Пусто — рабочие версии.
+    probe = models.ForeignKey(
+        SkillVersion, null=True, blank=True, on_delete=models.SET_NULL, related_name="runs"
+    )
     function = models.CharField(max_length=10)
     dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="agent_runs")
     # Сообщение клиента, на которое отвечал агент.

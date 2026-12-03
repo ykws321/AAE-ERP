@@ -1,0 +1,378 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { BadgeCheck, FlaskConical, Plus } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { formatMoment } from "../format";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
+import { ErrorLine, Modal } from "../ui";
+
+const API = "/api/v1/agent/skills";
+const p = t.agentPage;
+const PARTS = ["cross", "task", "own"] as const;
+
+// Вкладка «Скиллы» раздела «Агент» (S73): тексты скиллов с версиями и проба на 20 диалогах.
+export default function AgentSkillsTab() {
+  const [data, setData] = useState<AgentSkills | null>(null);
+  const [error, setError] = useState("");
+  const [turn, setTurn] = useState(0);
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentSkills>(API)
+      .then((answer) => {
+        if (!active) return;
+        setData(answer);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  if (!data) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  return (
+    <>
+      {data.can_edit && (
+        <div className="toolbar">
+          <button className="primary compact" type="button" onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            {p.newSkill}
+          </button>
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+      {PARTS.map((part) => {
+        const rows = data.items.filter((row) => row.part === part);
+        if (!rows.length) return null;
+        return (
+          <section key={part} className="agent-part">
+            <h2>{p.skillParts[part]}</h2>
+            <ul className="numbers agent-cards">
+              {rows.map((skill) => (
+                <li key={skill.id} className="number-card">
+                  <SkillCard skill={skill} />
+                  <div className="actions">
+                    <button
+                      className="ghost compact"
+                      type="button"
+                      onClick={() => setOpen(skill.id)}
+                    >
+                      {p.history}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {open !== null && (
+        <SkillWindow
+          id={open}
+          tasks={data.tasks}
+          canEdit={data.can_edit}
+          canActivate={data.can_activate}
+          onClose={() => {
+            setOpen(null);
+            setTurn((value) => value + 1);
+          }}
+        />
+      )}
+      {adding && (
+        <NewSkill
+          onClose={(made) => {
+            setAdding(false);
+            setTurn((value) => value + 1);
+            if (made) setOpen(made.id);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function SkillCard({ skill }: { skill: AgentSkill }) {
+  const tasks = skill.tasks.map((key) => t.agentSkills[key] ?? key).join(", ");
+  const where = skill.part === "own" ? p.skillOwnTasks : tasks ? p.skillTasks(tasks) : "";
+  return (
+    <>
+      <header>
+        <b>{skill.title}</b>
+        <span className={`badge ${skill.active ? "state-working" : ""}`}>
+          {skill.active ? p.skillVersion(skill.active) : p.skillNoActive}
+        </span>
+      </header>
+      {where && <p className="muted">{where}</p>}
+      <p className="muted num">{p.skillVersions(skill.versions)}</p>
+    </>
+  );
+}
+
+function SkillWindow(props: {
+  id: number;
+  tasks: string[];
+  canEdit: boolean;
+  canActivate: boolean;
+  onClose: () => void;
+}) {
+  const [skill, setSkill] = useState<AgentSkill | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getJson<AgentSkill>(`${API}/${props.id}`)
+      .then((answer) => {
+        if (!active) return;
+        setSkill(answer);
+        const working = answer.history?.find((row) => row.active) ?? answer.history?.[0];
+        setText(working?.text ?? "");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [props.id]);
+
+  async function send(path: string, body: object, ask = "") {
+    if (ask && !window.confirm(ask)) return;
+    setBusy(true);
+    try {
+      setSkill(await postJson<AgentSkill>(path, body));
+      setError("");
+      return true;
+    } catch (problem) {
+      setError(problemText(problem));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveVersion(event: FormEvent) {
+    event.preventDefault();
+    if (await send(`${API}/${props.id}/versions`, { text, note })) setNote("");
+  }
+
+  return (
+    <Modal title={skill?.title ?? p.history} onClose={props.onClose} wide sticky>
+      {!skill && !error && <p className="muted">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {skill && (
+        <div className="form">
+          <p className="form-hint">{p.activateHint}</p>
+          <ol className="skill-versions">
+            {skill.history?.map((version) => (
+              <VersionRow
+                key={version.id}
+                version={version}
+                tasks={props.tasks.length ? props.tasks : skill.tasks}
+                start={skill.tasks[0] ?? props.tasks[0] ?? ""}
+                busy={busy}
+                canEdit={props.canEdit}
+                canActivate={props.canActivate}
+                onProbe={(task) => void send(`${API}/versions/${version.id}/probe`, { task })}
+                onActivate={() =>
+                  void send(`${API}/versions/${version.id}/activate`, {}, p.activateAsk)
+                }
+              />
+            ))}
+          </ol>
+          {props.canEdit && (
+            <form className="form skill-new-version" onSubmit={saveVersion}>
+              <h3>{p.newVersion}</h3>
+              <p className="form-hint">{p.newVersionHint}</p>
+              <label className="field">
+                {p.skillText}
+                <textarea
+                  rows={12}
+                  required
+                  maxLength={20000}
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                {p.skillNote}
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+                <small className="form-hint">{p.skillNoteHint}</small>
+              </label>
+              <div className="actions">
+                <button className="primary" type="submit" disabled={busy}>
+                  {p.saveVersion}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function VersionRow(props: {
+  version: AgentSkillVersion;
+  tasks: string[];
+  start: string;
+  busy: boolean;
+  canEdit: boolean;
+  canActivate: boolean;
+  onProbe: (task: string) => void;
+  onActivate: () => void;
+}) {
+  const { version } = props;
+  const [task, setTask] = useState(props.start);
+  const probe = version.probe;
+  const running = probe?.state === "on";
+  // Критичная ошибка в разборе пробы закрывает версии путь в работу.
+  const done = probe !== null && probe.dialogs >= probe.of && !probe.reviews.critical;
+  const canProbe = props.canEdit && !running && !version.was_active;
+  const canActivate = props.canActivate && (version.was_active || done);
+  const mark = version.active
+    ? p.versionActive
+    : version.was_active
+      ? p.versionWasActive
+      : probe
+        ? p.probeState(probe.dialogs, probe.of)
+        : p.versionDraft;
+  return (
+    <li className="skill-version">
+      <header>
+        <b>{p.skillVersion(version.number)}</b>
+        <span className={`badge ${version.active ? "state-working" : ""}`}>{mark}</span>
+      </header>
+      <p className="muted">
+        {p.versionBy(version.author, formatMoment(version.created_at))}
+        {version.note ? ` · ${version.note}` : ""}
+      </p>
+      {probe && !version.active && (
+        <p className="muted num">
+          {p.probeReviews(
+            probe.reviews.match ?? 0,
+            probe.reviews.differs ?? 0,
+            probe.reviews.critical ?? 0,
+          )}
+        </p>
+      )}
+      <details>
+        <summary>{p.showText}</summary>
+        <pre className="skill-text">{version.text}</pre>
+      </details>
+      {!version.active && (canProbe || canActivate) && (
+        <div className="version-actions">
+          {canProbe && (
+            <>
+              <label className="field compact-field">
+                {p.probeTask}
+                <select value={task} onChange={(event) => setTask(event.target.value)}>
+                  {props.tasks.map((key) => (
+                    <option key={key} value={key}>
+                      {t.agentSkills[key] ?? key}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="ghost compact"
+                type="button"
+                disabled={props.busy || !task}
+                onClick={() => props.onProbe(task)}
+              >
+                <FlaskConical aria-hidden="true" />
+                {p.probeStart}
+              </button>
+            </>
+          )}
+          {canActivate && (
+            <button
+              className="primary compact"
+              type="button"
+              disabled={props.busy}
+              onClick={props.onActivate}
+            >
+              <BadgeCheck aria-hidden="true" />
+              {p.activate}
+            </button>
+          )}
+        </div>
+      )}
+      {props.canEdit && !version.active && !version.was_active && !probe && (
+        <p className="form-hint">{p.probeHint}</p>
+      )}
+    </li>
+  );
+}
+
+function NewSkill(props: { onClose: (made: AgentSkill | null) => void }) {
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      props.onClose(await postJson<AgentSkill>(API, { title, text, note }));
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={p.newSkill} onClose={() => props.onClose(null)} wide sticky>
+      <form className="form" onSubmit={save}>
+        <label className="field">
+          {p.skillTitle}
+          <input
+            type="text"
+            required
+            maxLength={120}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          {p.skillText}
+          <textarea
+            rows={12}
+            required
+            maxLength={20000}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          {p.skillNote}
+          <input
+            type="text"
+            maxLength={300}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        <p className="form-hint">{p.newVersionHint}</p>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary" type="submit" disabled={busy}>
+            {p.saveVersion}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
