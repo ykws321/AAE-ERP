@@ -1,0 +1,1409 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  Eye,
+  ImagePlus,
+  Link2,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  Unlink,
+  Upload,
+} from "lucide-react";
+import { getJson, postJson, upload } from "../api";
+import { formatMoment, formatPhone } from "../format";
+import { problemText } from "../hooks";
+import { useViews } from "../nav";
+import {
+  changeLabel,
+  changeValue,
+  fieldProblemText,
+  newCat,
+  newProduct,
+  newTask,
+  numberField,
+  pathLabel,
+  photoSrc,
+  priceText,
+  problemMap,
+  textGroups,
+} from "../site";
+import type {
+  SiteAsk,
+  SiteAskAnswer,
+  SiteCatalogItem,
+  SiteCat,
+  SiteContent,
+  SiteLead,
+  SitePreview,
+  SiteProduct,
+  SiteSchema,
+  SiteState,
+  SiteTask,
+} from "../site";
+import { errorText, t } from "../strings";
+import { Empty, ErrorLine, Modal, NoteLine, PageTitle } from "../ui";
+import type { Note } from "../ui";
+
+const API = "/api/v1/site";
+const s = t.site;
+
+type Problems = Map<string, string>;
+type Change = (next: SiteContent) => void;
+
+// Поле формы: подпись, счётчик знаков, текст ошибки под полем.
+function Line(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  max?: number;
+  problem?: string;
+  rows?: number;
+  hint?: string;
+  type?: "text" | "tel" | "email" | "url";
+  inputMode?: "decimal";
+}) {
+  const id = useId();
+  const tip = props.problem ? fieldProblemText(props.problem) : props.hint;
+  const over = props.max !== undefined && props.value.length > props.max;
+  return (
+    <label
+      className={["field", "site-field", props.problem && "has-problem"].filter(Boolean).join(" ")}
+    >
+      <span className="site-field-head">
+        <span>{props.label}</span>
+        {props.max !== undefined && (
+          <small className={over ? "num over" : "num"}>
+            {s.count(props.value.length, props.max)}
+          </small>
+        )}
+      </span>
+      {props.rows ? (
+        <textarea
+          rows={props.rows}
+          value={props.value}
+          aria-invalid={Boolean(props.problem)}
+          aria-describedby={tip ? id : undefined}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          type={props.type ?? "text"}
+          inputMode={props.inputMode}
+          value={props.value}
+          aria-invalid={Boolean(props.problem)}
+          aria-describedby={tip ? id : undefined}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      )}
+      {tip && (
+        <small id={id} className={props.problem ? "field-problem" : "form-hint"}>
+          {tip}
+        </small>
+      )}
+    </label>
+  );
+}
+
+function Choice(props: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  problem?: string;
+}) {
+  return (
+    <label
+      className={["field", "site-field", props.problem && "has-problem"].filter(Boolean).join(" ")}
+    >
+      <span className="site-field-head">
+        <span>{props.label}</span>
+      </span>
+      <select
+        value={props.value}
+        aria-invalid={Boolean(props.problem)}
+        onChange={(event) => props.onChange(event.target.value)}
+      >
+        {props.options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {props.problem && <small className="field-problem">{fieldProblemText(props.problem)}</small>}
+    </label>
+  );
+}
+
+function Part({
+  title,
+  hint,
+  actions,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="site-part">
+      <div className="site-part-head">
+        <h2>{title}</h2>
+        {actions}
+      </div>
+      {hint && <p className="muted hint">{hint}</p>}
+      {children}
+    </section>
+  );
+}
+
+// Образец товара: малая копия фото из CRM или цвет товара.
+function Swatch({ product }: { product: SiteProduct }) {
+  const src = photoSrc(product.photo);
+  return (
+    <span className="site-swatch" style={{ background: product.hex }} aria-hidden="true">
+      {src && <img src={src} alt="" loading="lazy" />}
+    </span>
+  );
+}
+
+function MainPart({
+  draft,
+  schema,
+  change,
+  problems,
+}: {
+  draft: SiteContent;
+  schema: SiteSchema;
+  change: Change;
+  problems: Problems;
+}) {
+  return (
+    <>
+      <Part title={s.layoutHead} hint={s.layoutHint}>
+        <div className="site-layouts" role="radiogroup" aria-label={s.layoutHead}>
+          {schema.layouts.map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="radio"
+              aria-checked={draft.layout === key}
+              className="site-layout"
+              onClick={() => change({ ...draft, layout: key })}
+            >
+              <b>{s.layouts[key]?.name ?? key}</b>
+              <span>{s.layouts[key]?.text}</span>
+            </button>
+          ))}
+        </div>
+      </Part>
+      <Part title={s.contactsHead} hint={s.contactsHint}>
+        <div className="site-grid">
+          {schema.contacts.map((field) => (
+            <Line
+              key={field.key}
+              label={t.siteContacts[field.key] ?? field.key}
+              value={draft.contacts[field.key] ?? ""}
+              max={field.max}
+              type={
+                field.kind === "phone"
+                  ? "tel"
+                  : field.kind === "email"
+                    ? "email"
+                    : field.kind === "url"
+                      ? "url"
+                      : "text"
+              }
+              problem={problems.get(`contacts.${field.key}`)}
+              onChange={(value) =>
+                change({ ...draft, contacts: { ...draft.contacts, [field.key]: value } })
+              }
+            />
+          ))}
+        </div>
+      </Part>
+      <Part title={s.companyHead}>
+        <div className="site-grid">
+          {schema.company.map((field) => (
+            <div key={field.key} className={field.kind === "multiline" ? "site-wide" : undefined}>
+              <Line
+                label={t.siteCompany[field.key] ?? field.key}
+                value={draft.company[field.key] ?? ""}
+                max={field.max}
+                rows={field.kind === "multiline" ? 8 : undefined}
+                problem={problems.get(`company.${field.key}`)}
+                onChange={(value) =>
+                  change({ ...draft, company: { ...draft.company, [field.key]: value } })
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </Part>
+    </>
+  );
+}
+
+function TextsPart({
+  draft,
+  schema,
+  change,
+  problems,
+}: {
+  draft: SiteContent;
+  schema: SiteSchema;
+  change: Change;
+  problems: Problems;
+}) {
+  const heads: Record<string, string> = {
+    both: s.textsBoth,
+    palette: s.textsPalette,
+    task: s.textsTask,
+  };
+  return (
+    <>
+      {textGroups(schema.texts).map((group) => (
+        <Part key={group.key} title={heads[group.key]}>
+          <div className="site-grid">
+            {group.fields.map((field) => (
+              <div
+                key={field.key}
+                className={
+                  field.format === "plain" || field.format === "say" ? undefined : "site-wide"
+                }
+              >
+                <Line
+                  label={t.siteTexts[field.key] ?? field.key}
+                  value={draft.texts[field.key] ?? ""}
+                  max={field.max}
+                  rows={field.format === "br" || field.format === "lines" ? 3 : undefined}
+                  hint={field.format === "say" ? s.sayHint : undefined}
+                  problem={problems.get(`texts.${field.key}`)}
+                  onChange={(value) =>
+                    change({ ...draft, texts: { ...draft.texts, [field.key]: value } })
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </Part>
+      ))}
+    </>
+  );
+}
+
+function CrmLink({
+  product,
+  onPick,
+}: {
+  product: SiteProduct;
+  onPick: (id: number | null) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<SiteCatalogItem[] | null>(null);
+  const [picked, setPicked] = useState<SiteCatalogItem | null>(null);
+  const [error, setError] = useState("");
+  const search = () => {
+    setError("");
+    getJson<SiteCatalogItem[]>(`${API}/catalog`, { q: query })
+      .then(setFound)
+      .catch((problem) => setError(problemText(problem)));
+  };
+  return (
+    <div className="site-crm">
+      <b>{s.crmHead}</b>
+      <p className="muted hint">{s.crmHint}</p>
+      {product.crm ? (
+        <p className="site-crm-linked">
+          {s.crmLinked}{" "}
+          {picked?.id === product.crm
+            ? `${picked.name} · ${priceText(picked.price)}`
+            : `№ ${product.crm}`}{" "}
+          <button className="ghost compact with-icon" type="button" onClick={() => onPick(null)}>
+            <Unlink aria-hidden="true" />
+            {s.crmUnlink}
+          </button>
+        </p>
+      ) : (
+        <form
+          className="site-crm-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            search();
+          }}
+        >
+          <input
+            aria-label={s.crmSearch}
+            placeholder={s.crmSearch}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <button className="ghost compact with-icon" type="submit">
+            <Search aria-hidden="true" />
+            {s.crmSearch}
+          </button>
+        </form>
+      )}
+      {error && <ErrorLine text={error} />}
+      {found && !product.crm && (
+        <ul className="site-crm-found">
+          {found.length === 0 && <li className="muted">{s.crmNone}</li>}
+          {found.map((item) => (
+            <li key={item.id}>
+              <button
+                className="link"
+                type="button"
+                onClick={() => {
+                  setPicked(item);
+                  onPick(item.id);
+                }}
+              >
+                <Link2 aria-hidden="true" /> {item.name}
+              </button>{" "}
+              <small className="num">{priceText(item.price)}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ProductForm(props: {
+  product: SiteProduct;
+  index: number;
+  isNew: boolean;
+  draft: SiteContent;
+  schema: SiteSchema;
+  problems: Problems;
+  onChange: (next: SiteProduct) => void;
+  onRemove: () => void;
+}) {
+  const { product, index, schema, problems } = props;
+  const [uploading, setUploading] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const at = (field: string) => problems.get(`products.${index}.${field}`);
+  const set = (field: keyof SiteProduct, value: SiteProduct[keyof SiteProduct]) =>
+    props.onChange({ ...product, [field]: value });
+  const sendPhoto = (picked: File | undefined) => {
+    if (!picked) return;
+    setUploading(true);
+    setNote(null);
+    upload<{ photo: string }>(`${API}/photos`, picked)
+      .then((answer) => set("photo", answer.photo))
+      .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
+      .finally(() => {
+        setUploading(false);
+        if (file.current) file.current.value = "";
+      });
+  };
+  const text = (field: "name" | "short" | "note" | "pack", rows?: number) => (
+    <Line
+      label={s.fields[field]}
+      value={product[field]}
+      max={schema.product_text[field]}
+      rows={rows}
+      problem={at(field)}
+      onChange={(value) => set(field, value)}
+    />
+  );
+  return (
+    <div className="site-form">
+      <div className="site-photo">
+        <Swatch product={product} />
+        <div>
+          <b>{s.photo}</b>
+          <p className="muted hint">
+            {product.photo && !photoSrc(product.photo) ? s.photoTexture : s.photoHint}
+          </p>
+          <input
+            ref={file}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            hidden
+            onChange={(event) => sendPhoto(event.target.files?.[0])}
+          />
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            disabled={uploading}
+            onClick={() => file.current?.click()}
+          >
+            <ImagePlus aria-hidden="true" />
+            {uploading ? s.photoUploading : s.photoUpload}
+          </button>
+          <NoteLine note={note} />
+          {at("photo") && <small className="field-problem">{fieldProblemText(at("photo"))}</small>}
+        </div>
+      </div>
+      <div className="site-grid">
+        {props.isNew ? (
+          <Line
+            label={s.newId}
+            value={product.id}
+            max={40}
+            problem={at("id")}
+            onChange={(value) => set("id", value.toLowerCase())}
+          />
+        ) : null}
+        {text("name")}
+        {text("short")}
+        {text("pack")}
+        <Line
+          label={s.fields.kg}
+          value={product.kg === null ? "" : String(product.kg)}
+          inputMode="decimal"
+          problem={at("kg")}
+          onChange={(value) => set("kg", numberField(value))}
+        />
+        <Line
+          label={s.fields.price}
+          value={product.price === null ? "" : String(product.price)}
+          inputMode="decimal"
+          problem={at("price")}
+          hint={product.crm ? s.crmHint : undefined}
+          onChange={(value) => set("price", numberField(value))}
+        />
+        <Choice
+          label={s.fields.cat}
+          value={product.cat}
+          problem={at("cat")}
+          options={props.draft.cats.map((cat) => ({ value: cat.id, label: cat.name || cat.id }))}
+          onChange={(value) => set("cat", value)}
+        />
+        <Choice
+          label={s.fields.mat}
+          value={product.mat}
+          problem={at("mat")}
+          options={schema.materials.map((key) => ({
+            value: key,
+            label: t.siteMaterials[key] ?? key,
+          }))}
+          onChange={(value) => set("mat", value)}
+        />
+        <label
+          className={["field", "site-field", at("hex") && "has-problem"].filter(Boolean).join(" ")}
+        >
+          <span className="site-field-head">
+            <span>{s.fields.hex}</span>
+          </span>
+          <span className="site-color">
+            <input
+              type="color"
+              aria-label={s.fields.hex}
+              value={/^#[0-9a-f]{6}$/i.test(product.hex) ? product.hex : "#000000"}
+              onChange={(event) => set("hex", event.target.value)}
+            />
+            <input
+              value={product.hex}
+              aria-invalid={Boolean(at("hex"))}
+              onChange={(event) => set("hex", event.target.value)}
+            />
+          </span>
+          {at("hex") && <small className="field-problem">{fieldProblemText(at("hex"))}</small>}
+        </label>
+        <div className="site-wide">{text("note", 2)}</div>
+        <label className="site-check">
+          <input
+            type="checkbox"
+            checked={product.hidden}
+            onChange={(event) => set("hidden", event.target.checked)}
+          />
+          {s.fields.hidden}
+        </label>
+      </div>
+      <CrmLink product={product} onPick={(id) => set("crm", id)} />
+      <div className="actions">
+        <button className="ghost danger with-icon" type="button" onClick={props.onRemove}>
+          <Trash2 aria-hidden="true" />
+          {s.removeProduct}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CatsPart({
+  draft,
+  schema,
+  change,
+  problems,
+}: {
+  draft: SiteContent;
+  schema: SiteSchema;
+  change: Change;
+  problems: Problems;
+}) {
+  const setCat = (index: number, next: SiteCat) =>
+    change({ ...draft, cats: draft.cats.map((row, at) => (at === index ? next : row)) });
+  return (
+    <Part
+      title={s.catsHead}
+      hint={s.catsHint}
+      actions={
+        draft.cats.length < schema.limits.cats && (
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            onClick={() => change({ ...draft, cats: [...draft.cats, newCat(draft)] })}
+          >
+            <Plus aria-hidden="true" />
+            {s.addCat}
+          </button>
+        )
+      }
+    >
+      <div className="site-rows">
+        {draft.cats.map((cat, index) => (
+          <div key={index} className="site-row-form">
+            <Line
+              label={s.fields.name}
+              value={cat.name}
+              max={schema.cat_text.name}
+              problem={problems.get(`cats.${index}.name`)}
+              onChange={(value) => setCat(index, { ...cat, name: value })}
+            />
+            <Choice
+              label={s.fields.band}
+              value={cat.band}
+              problem={problems.get(`cats.${index}.band`)}
+              options={draft.products.map((row) => ({ value: row.id, label: row.name || row.id }))}
+              onChange={(value) => setCat(index, { ...cat, band: value })}
+            />
+            <Choice
+              label={s.fields.flow}
+              value={cat.flow}
+              problem={problems.get(`cats.${index}.flow`)}
+              options={schema.flows.map((key) => ({ value: key, label: t.siteFlows[key] ?? key }))}
+              onChange={(value) => setCat(index, { ...cat, flow: value })}
+            />
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={s.removeCat}
+              title={s.removeCat}
+              onClick={() => change({ ...draft, cats: draft.cats.filter((_, at) => at !== index) })}
+            >
+              <Trash2 aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </Part>
+  );
+}
+
+function ProductsPart(props: {
+  draft: SiteContent;
+  saved: SiteContent;
+  schema: SiteSchema;
+  change: Change;
+  problems: Problems;
+}) {
+  const { draft, schema, change, problems } = props;
+  const [open, setOpen] = useState<number | null>(null);
+  const savedIds = new Set(props.saved.products.map((row) => row.id));
+  const catName = new Map(draft.cats.map((cat) => [cat.id, cat.name]));
+  const setProduct = (index: number, next: SiteProduct) =>
+    change({ ...draft, products: draft.products.map((row, at) => (at === index ? next : row)) });
+  return (
+    <>
+      <CatsPart draft={draft} schema={schema} change={change} problems={problems} />
+      <Part
+        title={s.productsHead}
+        actions={
+          draft.products.length < schema.limits.products && (
+            <button
+              className="ghost compact with-icon"
+              type="button"
+              onClick={() => {
+                change({ ...draft, products: [...draft.products, newProduct(draft)] });
+                setOpen(draft.products.length);
+              }}
+            >
+              <Plus aria-hidden="true" />
+              {s.addProduct}
+            </button>
+          )
+        }
+      >
+        <ul className="site-products">
+          {draft.products.map((product, index) => {
+            const bad = [...problems.keys()].some((path) => path.startsWith(`products.${index}.`));
+            return (
+              <li key={index} className={open === index ? "open" : undefined}>
+                <button
+                  className="site-product"
+                  type="button"
+                  aria-expanded={open === index}
+                  onClick={() => setOpen(open === index ? null : index)}
+                >
+                  <Swatch product={product} />
+                  <span className="site-product-name">
+                    <b>{product.name || product.id}</b>
+                    <small>{catName.get(product.cat) || product.cat}</small>
+                  </span>
+                  <span className="num">{priceText(product.price)}</span>
+                  {product.hidden && <span className="badge">{s.hiddenMark}</span>}
+                  {bad && <span className="badge site-bad">!</span>}
+                </button>
+                {open === index && (
+                  <ProductForm
+                    product={product}
+                    index={index}
+                    isNew={!savedIds.has(product.id) || problems.has(`products.${index}.id`)}
+                    draft={draft}
+                    schema={schema}
+                    problems={problems}
+                    onChange={(next) => setProduct(index, next)}
+                    onRemove={() => {
+                      setOpen(null);
+                      change({
+                        ...draft,
+                        products: draft.products.filter((_, at) => at !== index),
+                      });
+                    }}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Part>
+    </>
+  );
+}
+
+// Выбор товаров галочками: группа подборки, хиты.
+function ProductPicks({
+  draft,
+  picked,
+  onChange,
+  label,
+}: {
+  draft: SiteContent;
+  picked: string[];
+  onChange: (ids: string[]) => void;
+  label: string;
+}) {
+  const chosen = new Set(picked);
+  return (
+    <fieldset className="site-picks">
+      <legend>{label}</legend>
+      {draft.products.map((product) => (
+        <label key={product.id} className={chosen.has(product.id) ? "on" : undefined}>
+          <input
+            type="checkbox"
+            checked={chosen.has(product.id)}
+            onChange={(event) =>
+              onChange(
+                event.target.checked
+                  ? [...picked, product.id]
+                  : picked.filter((id) => id !== product.id),
+              )
+            }
+          />
+          {product.short || product.name || product.id}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function TaskForm(props: {
+  task: SiteTask;
+  index: number;
+  draft: SiteContent;
+  schema: SiteSchema;
+  problems: Problems;
+  onChange: (next: SiteTask) => void;
+  onRemove: () => void;
+}) {
+  const { task, index, schema, problems } = props;
+  const at = (field: string) => problems.get(`tasks.${index}.${field}`);
+  const text = (field: "title" | "short" | "cap" | "what" | "base") => (
+    <Line
+      label={s.fields[field]}
+      value={task[field]}
+      max={schema.task_text[field]}
+      problem={at(field)}
+      onChange={(value) => props.onChange({ ...task, [field]: value })}
+    />
+  );
+  const setGroup = (number: number, next: { name: string; ids: string[] }) =>
+    props.onChange({
+      ...task,
+      groups: task.groups.map((row, place) => (place === number ? next : row)),
+    });
+  return (
+    <div className="site-form">
+      <div className="site-grid">
+        {text("title")}
+        {text("short")}
+        {text("cap")}
+        {text("what")}
+        {text("base")}
+        <Choice
+          label={s.fields.scene}
+          value={task.scene}
+          problem={at("scene")}
+          options={schema.scenes.map((key) => ({
+            value: key,
+            label: t.siteScenes[key || "none"] ?? key,
+          }))}
+          onChange={(value) => props.onChange({ ...task, scene: value })}
+        />
+        <Line
+          label={s.fields.hex}
+          value={task.hex}
+          problem={at("hex")}
+          onChange={(value) => props.onChange({ ...task, hex: value })}
+        />
+      </div>
+      {task.groups.map((group, number) => (
+        <div key={number} className="site-group">
+          <div className="site-group-head">
+            <Line
+              label={s.groupName}
+              value={group.name}
+              max={schema.group_name}
+              problem={problems.get(`tasks.${index}.groups.${number}.name`)}
+              onChange={(value) => setGroup(number, { ...group, name: value })}
+            />
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={s.removeGroup}
+              title={s.removeGroup}
+              onClick={() =>
+                props.onChange({
+                  ...task,
+                  groups: task.groups.filter((_, place) => place !== number),
+                })
+              }
+            >
+              <Trash2 aria-hidden="true" />
+            </button>
+          </div>
+          <ProductPicks
+            draft={props.draft}
+            picked={group.ids}
+            label={s.groupItems}
+            onChange={(ids) => setGroup(number, { ...group, ids })}
+          />
+          {problems.get(`tasks.${index}.groups.${number}.ids`) && (
+            <small className="field-problem">
+              {fieldProblemText(problems.get(`tasks.${index}.groups.${number}.ids`))}
+            </small>
+          )}
+        </div>
+      ))}
+      <div className="actions">
+        {task.groups.length < schema.limits.groups && (
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            onClick={() =>
+              props.onChange({ ...task, groups: [...task.groups, { name: "", ids: [] }] })
+            }
+          >
+            <Plus aria-hidden="true" />
+            {s.addGroup}
+          </button>
+        )}
+        <button className="ghost danger with-icon" type="button" onClick={props.onRemove}>
+          <Trash2 aria-hidden="true" />
+          {s.removeTask}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TasksPart({
+  draft,
+  schema,
+  change,
+  problems,
+}: {
+  draft: SiteContent;
+  schema: SiteSchema;
+  change: Change;
+  problems: Problems;
+}) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <>
+      <Part title={s.hitsHead} hint={s.hitsHint}>
+        <ProductPicks
+          draft={draft}
+          picked={draft.hits}
+          label={s.hitsHead}
+          onChange={(ids) => change({ ...draft, hits: ids })}
+        />
+        {problems.get("hits") && (
+          <small className="field-problem">{fieldProblemText(problems.get("hits"))}</small>
+        )}
+      </Part>
+      <Part
+        title={s.tasksHead}
+        hint={s.tasksHint}
+        actions={
+          draft.tasks.length < schema.limits.tasks && (
+            <button
+              className="ghost compact with-icon"
+              type="button"
+              onClick={() => {
+                change({ ...draft, tasks: [...draft.tasks, newTask(draft)] });
+                setOpen(draft.tasks.length);
+              }}
+            >
+              <Plus aria-hidden="true" />
+              {s.addTask}
+            </button>
+          )
+        }
+      >
+        <ul className="site-products">
+          {draft.tasks.map((task, index) => (
+            <li key={index} className={open === index ? "open" : undefined}>
+              <button
+                className="site-product"
+                type="button"
+                aria-expanded={open === index}
+                onClick={() => setOpen(open === index ? null : index)}
+              >
+                <span className="site-swatch" style={{ background: task.hex }} aria-hidden="true" />
+                <span className="site-product-name">
+                  <b>{task.title || task.id}</b>
+                  <small>
+                    {task.groups
+                      .map((group) => group.name)
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+              </button>
+              {open === index && (
+                <TaskForm
+                  task={task}
+                  index={index}
+                  draft={draft}
+                  schema={schema}
+                  problems={problems}
+                  onChange={(next) =>
+                    change({
+                      ...draft,
+                      tasks: draft.tasks.map((row, at) => (at === index ? next : row)),
+                    })
+                  }
+                  onRemove={() => {
+                    setOpen(null);
+                    change({ ...draft, tasks: draft.tasks.filter((_, at) => at !== index) });
+                  }}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      </Part>
+    </>
+  );
+}
+
+function AgentPart({
+  dirty,
+  onAnswer,
+}: {
+  dirty: boolean;
+  onAnswer: (answer: SiteAskAnswer) => void;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [asks, setAsks] = useState<SiteAsk[] | null>(null);
+  const load = useCallback(() => {
+    getJson<SiteAsk[]>(`${API}/asks`)
+      .then(setAsks)
+      .catch((problem) => setError(problemText(problem)));
+  }, []);
+  useEffect(load, [load]);
+  const send = () => {
+    setBusy(true);
+    setError("");
+    postJson<SiteAskAnswer>(`${API}/ask`, { text })
+      .then((answer) => {
+        setText("");
+        onAnswer(answer);
+        load();
+      })
+      .catch((problem) => setError(problemText(problem)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Part title={s.agentHead} hint={s.agentHint}>
+      {dirty && <p className="muted">{s.dirty}</p>}
+      <form
+        className="site-agent"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim()) send();
+        }}
+      >
+        <textarea
+          rows={3}
+          aria-label={s.agentHead}
+          placeholder={s.agentPlaceholder}
+          value={text}
+          maxLength={1000}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <button
+          className="primary compact with-icon"
+          type="submit"
+          disabled={busy || !text.trim() || dirty}
+        >
+          <Sparkles aria-hidden="true" />
+          {busy ? s.agentWorking : s.agentSend}
+        </button>
+      </form>
+      {error && <ErrorLine text={error} />}
+      {asks && asks.length === 0 && <Empty title={s.agentEmpty} />}
+      <ul className="site-asks">
+        {(asks ?? []).map((row) => (
+          <li key={row.id}>
+            <div className="site-ask-head">
+              <b>{row.text}</b>
+              <span className={`badge site-ask-${row.state}`}>
+                {s.agentStates[row.state] ?? row.state}
+              </span>
+            </div>
+            {row.say && <p>{row.say}</p>}
+            {row.changes.length > 0 && (
+              <ul className="site-changes">
+                {row.changes.map((item, number) => (
+                  <li key={number}>
+                    <b>{changeLabel(item.path)}</b>{" "}
+                    {item.new === null
+                      ? s.agentRemoved
+                      : item.old === null
+                        ? s.agentAdded
+                        : `${s.agentWas}: ${changeValue(item.old)} → ${s.agentNow}: ${changeValue(item.new)}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <small className="muted">
+              {[formatMoment(row.at), row.by].filter(Boolean).join(" · ")}
+            </small>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+function VersionsPart({ state, onRestore }: { state: SiteState; onRestore: (id: number) => void }) {
+  if (state.versions.length === 0) return <Empty title={s.versionsEmpty} />;
+  return (
+    <Part title={s.versionsHead}>
+      <ul className="site-versions">
+        {state.versions.map((row) => (
+          <li key={row.id}>
+            <span>
+              <b>{s.version(row.number)}</b>{" "}
+              <small className="muted">
+                {[formatMoment(row.at), row.by].filter(Boolean).join(" · ")}
+              </small>
+              {row.note && <span className="site-version-note">{row.note}</span>}
+            </span>
+            <button
+              className="ghost compact with-icon"
+              type="button"
+              onClick={() => onRestore(row.id)}
+            >
+              <RotateCcw aria-hidden="true" />
+              {s.restore}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+function LeadsPart({ state }: { state: SiteState }) {
+  const [leads, setLeads] = useState<SiteLead[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  useEffect(() => {
+    getJson<SiteLead[]>(`${API}/leads`)
+      .then(setLeads)
+      .catch((problem) => setError(problemText(problem)));
+  }, []);
+  const poll = () => {
+    setBusy(true);
+    setNote(null);
+    postJson<{ new: number; leads: SiteLead[] }>(`${API}/leads/poll`)
+      .then((answer) => {
+        setLeads(answer.leads);
+        setNote({ ok: true, text: s.leadsTaken(answer.new) });
+      })
+      .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Part
+      title={s.leadsHead}
+      hint={s.leadsHint}
+      actions={
+        <button className="ghost compact with-icon" type="button" disabled={busy} onClick={poll}>
+          <RotateCcw aria-hidden="true" />
+          {s.leadsPoll}
+        </button>
+      }
+    >
+      <NoteLine note={note} />
+      {state.leads_at && (
+        <p className="muted">
+          {s.leadsAt} {formatMoment(state.leads_at)}
+          {state.leads_error && <> · {errorText(state.leads_error)}</>}
+        </p>
+      )}
+      {error && <ErrorLine text={error} />}
+      {leads && leads.length === 0 && <Empty title={s.leadsEmpty} />}
+      <ul className="site-asks">
+        {(leads ?? []).map((row) => (
+          <li key={row.id}>
+            <div className="site-ask-head">
+              <b>{[row.company, row.name].filter(Boolean).join(" · ") || formatPhone(row.phone)}</b>
+              <small className="muted">{formatMoment(row.at)}</small>
+            </div>
+            <p className="num">{formatPhone(row.phone)}</p>
+            {row.items.length > 0 && (
+              <p>{row.items.map((item) => `${item.name} × ${item.qty}`).join("; ")}</p>
+            )}
+            {row.comment && <p className="muted">{row.comment}</p>}
+            {row.problem ? (
+              <span className="badge site-bad">{s.leadNoCard}</span>
+            ) : (
+              row.client && <small>{row.client}</small>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+function SettingsPart({
+  state,
+  onSaved,
+}: {
+  state: SiteState;
+  onSaved: (next: SiteState) => void;
+}) {
+  const [url, setUrl] = useState(state.url);
+  const [priceType, setPriceType] = useState(
+    state.price_type_id ? String(state.price_type_id) : "",
+  );
+  const [note, setNote] = useState<Note>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Part title={s.settingsHead}>
+      <form
+        className="site-grid"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setBusy(true);
+          postJson<SiteState>(`${API}/settings`, {
+            url,
+            price_type_id: priceType ? Number(priceType) : null,
+          })
+            .then((next) => {
+              onSaved(next);
+              setNote({ ok: true, text: t.saved });
+            })
+            .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <Line label={s.url} value={url} type="url" max={200} hint={s.urlHint} onChange={setUrl} />
+        <Choice
+          label={s.priceType}
+          value={priceType}
+          options={[
+            { value: "", label: s.priceTypeNone },
+            ...state.price_types.map((row) => ({ value: String(row.id), label: row.name })),
+          ]}
+          onChange={setPriceType}
+        />
+        <div className="site-wide">
+          <b>{s.keyHead}</b>
+          <p className={state.key_set ? "ok-line" : "muted hint"}>
+            {state.key_set ? s.keySet : s.keyMissing}
+          </p>
+          <NoteLine note={note} />
+          <button className="primary compact" type="submit" disabled={busy}>
+            {s.saveSettings}
+          </button>
+        </div>
+      </form>
+    </Part>
+  );
+}
+
+function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; draft: SiteContent }) {
+  return (
+    <div className="site-status" role="status">
+      <p>
+        {state.version
+          ? s.live(state.version.number, formatMoment(state.version.at), state.version.by)
+          : s.notPublished}
+      </p>
+      {dirty && <p className="site-warn">{s.dirty}</p>}
+      {!dirty && state.unpublished.length > 0 && (
+        <p className="site-warn">
+          {s.unpublished} {state.unpublished.map((part) => s.parts[part] ?? part).join(", ")}
+        </p>
+      )}
+      {state.draft_by_agent && <p className="muted">{s.byAgent}</p>}
+      {state.push_error && (
+        <p className="error">
+          {s.pushError} {errorText(state.push_error)}
+        </p>
+      )}
+      {state.problems.length > 0 && (
+        <div className="site-problems" role="alert">
+          <b>{s.problemsHead}</b>
+          <ul>
+            {state.problems.slice(0, 12).map((row) => (
+              <li key={`${row.path}:${row.code}`}>
+                {pathLabel(row.path, draft)} — {fieldProblemText(row.code)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Site() {
+  const [view, setView] = useState("main");
+  const [state, setState] = useState<SiteState | null>(null);
+  const [draft, setDraft] = useState<SiteContent | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState<Note>(null);
+  const [error, setError] = useState("");
+  const [links, setLinks] = useState<SitePreview | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [publishNote, setPublishNote] = useState("");
+
+  const apply = useCallback((next: SiteState) => {
+    setState(next);
+    setDraft(next.draft);
+    setDirty(false);
+  }, []);
+  const load = useCallback(() => {
+    getJson<SiteState>(API)
+      .then((next) => {
+        setError("");
+        apply(next);
+      })
+      .catch((problem) => setError(problemText(problem)));
+  }, [apply]);
+  useEffect(load, [load]);
+
+  const views = useMemo(() => {
+    const keys = ["main", "texts", "products", "tasks", "agent", "versions", "leads"];
+    if (state?.can_settings) keys.push("settings");
+    const labels: Record<string, string> = {
+      main: s.tabMain,
+      texts: s.tabTexts,
+      products: s.tabProducts,
+      tasks: s.tabTasks,
+      agent: s.tabAgent,
+      versions: s.tabVersions,
+      leads: s.tabLeads,
+      settings: s.tabSettings,
+    };
+    return keys.map((key) => ({ key, label: labels[key] }));
+  }, [state?.can_settings]);
+  useViews(state ? views : null, view, setView);
+
+  const problems = useMemo(() => problemMap(state?.problems ?? []), [state]);
+  const change: Change = (next) => {
+    setDraft(next);
+    setDirty(true);
+    setNote(null);
+  };
+
+  const save = async (): Promise<SiteState> => {
+    const next = await postJson<SiteState>(`${API}/draft`, { draft });
+    apply(next);
+    return next;
+  };
+  const run = (name: string, work: () => Promise<void>) => {
+    setBusy(name);
+    setNote(null);
+    work()
+      .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
+      .finally(() => setBusy(""));
+  };
+
+  if (error) {
+    return (
+      <>
+        <PageTitle />
+        <ErrorLine text={error} onRetry={load} />
+      </>
+    );
+  }
+  if (!state || !draft) return <PageTitle />;
+  const formProps = { draft, schema: state.schema, change, problems };
+  return (
+    <>
+      <div className="section-head">
+        <PageTitle />
+        <div className="head-actions">
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            disabled={Boolean(busy) || !dirty}
+            onClick={() =>
+              run("save", async () => {
+                await save();
+                setNote({ ok: true, text: s.saved });
+              })
+            }
+          >
+            {s.save}
+          </button>
+          <button
+            className="ghost compact with-icon"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() =>
+              run("preview", async () => {
+                if (dirty) await save();
+                setLinks(await postJson<SitePreview>(`${API}/preview`));
+              })
+            }
+          >
+            <Eye aria-hidden="true" />
+            {s.preview}
+          </button>
+          {state.can_publish && (
+            <button
+              className="primary compact with-icon"
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => setPublishing(true)}
+            >
+              <Upload aria-hidden="true" />
+              {s.publish}
+            </button>
+          )}
+        </div>
+      </div>
+      <Status state={state} dirty={dirty} draft={draft} />
+      {!state.can_publish && <p className="muted hint">{s.publishBy}</p>}
+      <NoteLine note={note} />
+      {links && (
+        <div className="site-links">
+          <p className="muted">{s.previewHint}</p>
+          <a
+            className="ghost compact with-icon"
+            href={links.palette}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Eye aria-hidden="true" />
+            {s.previewPalette}
+          </a>
+          <a
+            className="ghost compact with-icon"
+            href={links.task}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Eye aria-hidden="true" />
+            {s.previewTask}
+          </a>
+        </div>
+      )}
+      {view === "main" && <MainPart {...formProps} />}
+      {view === "texts" && <TextsPart {...formProps} />}
+      {view === "products" && <ProductsPart {...formProps} saved={state.draft} />}
+      {view === "tasks" && <TasksPart {...formProps} />}
+      {view === "agent" && (
+        <AgentPart
+          dirty={dirty}
+          onAnswer={(answer) => {
+            apply(answer.state);
+            setNote(
+              answer.ask.state === "refused"
+                ? {
+                    ok: false,
+                    text: answer.problems
+                      .map(
+                        (row) =>
+                          `${pathLabel(row.path, answer.state.draft)} — ${fieldProblemText(row.code)}`,
+                      )
+                      .join("; "),
+                  }
+                : null,
+            );
+          }}
+        />
+      )}
+      {view === "versions" && (
+        <VersionsPart
+          state={state}
+          onRestore={(id) =>
+            run("restore", async () => {
+              apply(await postJson<SiteState>(`${API}/versions/${id}/restore`));
+              setNote({ ok: true, text: s.restored });
+            })
+          }
+        />
+      )}
+      {view === "leads" && <LeadsPart state={state} />}
+      {view === "settings" && state.can_settings && <SettingsPart state={state} onSaved={apply} />}
+      {publishing && (
+        <Modal title={s.publish} onClose={() => setPublishing(false)}>
+          <form
+            className="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              run("publish", async () => {
+                if (dirty) await save();
+                apply(await postJson<SiteState>(`${API}/publish`, { note: publishNote }));
+                setPublishNote("");
+                setPublishing(false);
+                setNote({ ok: true, text: s.published });
+              });
+            }}
+          >
+            <p>{s.publishConfirm}</p>
+            <Line label={s.publishNote} value={publishNote} max={200} onChange={setPublishNote} />
+            <NoteLine note={note} />
+            <div className="actions">
+              <button className="primary compact with-icon" type="submit" disabled={Boolean(busy)}>
+                <Upload aria-hidden="true" />
+                {busy === "publish" ? s.publishing : s.publish}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}

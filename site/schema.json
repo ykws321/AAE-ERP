@@ -1,0 +1,530 @@
+{
+ "version": 1,
+ "layouts": [
+  {
+   "id": "palette",
+   "name": "Палитра"
+  },
+  {
+   "id": "task",
+   "name": "По задаче"
+  }
+ ],
+ "contacts": [
+  {
+   "key": "phone",
+   "label": "Телефон",
+   "max": 30,
+   "kind": "phone"
+  },
+  {
+   "key": "whatsapp",
+   "label": "WhatsApp",
+   "max": 30,
+   "kind": "phone"
+  },
+  {
+   "key": "email",
+   "label": "Почта",
+   "max": 120,
+   "kind": "email"
+  },
+  {
+   "key": "address",
+   "label": "Адрес склада",
+   "max": 200,
+   "kind": "text"
+  },
+  {
+   "key": "hours",
+   "label": "Часы работы",
+   "max": 120,
+   "kind": "text"
+  },
+  {
+   "key": "map",
+   "label": "Ссылка на карту",
+   "max": 400,
+   "kind": "url"
+  },
+  {
+   "key": "instagram",
+   "label": "Instagram",
+   "max": 200,
+   "kind": "url"
+  }
+ ],
+ "company": [
+  {
+   "key": "name",
+   "label": "Название на сайте",
+   "max": 40,
+   "kind": "text"
+  },
+  {
+   "key": "legal",
+   "label": "Юридическое название",
+   "max": 120,
+   "kind": "text"
+  },
+  {
+   "key": "city",
+   "label": "Город и страна",
+   "max": 80,
+   "kind": "text"
+  },
+  {
+   "key": "about",
+   "label": "О компании",
+   "max": 3000,
+   "kind": "multiline"
+  }
+ ],
+ "texts": [
+  {
+   "key": "meta.title",
+   "label": "Заголовок вкладки браузера",
+   "max": 70,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "meta.description",
+   "label": "Описание для поиска Google и Яндекс",
+   "max": 160,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "nav.catalog",
+   "label": "Меню: каталог",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "nav.about",
+   "label": "Меню: о компании",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "nav.contacts",
+   "label": "Меню: контакты",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "cart.label",
+   "label": "Кнопка заявки в шапке",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "cat.title",
+   "label": "Каталог: заголовок",
+   "max": 40,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "cat.note",
+   "label": "Каталог: строка под списком",
+   "max": 200,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "about.title",
+   "label": "О компании: заголовок",
+   "max": 40,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "lead.title",
+   "label": "Заявка: заголовок окна",
+   "max": 40,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "lead.lead",
+   "label": "Заявка: текст под заголовком",
+   "max": 200,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "lead.send",
+   "label": "Заявка: кнопка отправки",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "lead.done",
+   "label": "Заявка: ответ после отправки",
+   "max": 200,
+   "format": "plain",
+   "layouts": [
+    "palette",
+    "task"
+   ],
+   "group": "Общее"
+  },
+  {
+   "key": "palette.nav.task",
+   "label": "Меню: подбор",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hero.title",
+   "label": "Главная: заголовок, 1 строка = 1 слово",
+   "max": 60,
+   "format": "lines",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hero.lead",
+   "label": "Главная: текст рядом с заголовком",
+   "max": 220,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hero.cta1",
+   "label": "Главная: кнопка 1",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hero.cta2",
+   "label": "Главная: кнопка 2",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.task.title",
+   "label": "Подбор: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.task.go",
+   "label": "Подбор: кнопка",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.say.text",
+   "label": "Фраза о компании. {код товара} ставит фото товара",
+   "max": 240,
+   "format": "say",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.say.note",
+   "label": "Строка под фразой",
+   "max": 200,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hits.title",
+   "label": "Ходовые позиции: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.hits.lead",
+   "label": "Ходовые позиции: текст",
+   "max": 200,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.foot.title",
+   "label": "Низ страницы: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "palette.foot.cta",
+   "label": "Низ страницы: кнопка",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "palette"
+   ],
+   "group": "Палитра"
+  },
+  {
+   "key": "task.nav.task",
+   "label": "Меню: задача",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.nav.build",
+   "label": "Меню: состав",
+   "max": 20,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.hero.title",
+   "label": "Главная: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.hero.cta1",
+   "label": "Главная: кнопка 1",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.hero.cta2",
+   "label": "Главная: кнопка 2",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.build.title",
+   "label": "Состав: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.build.lead",
+   "label": "Состав: текст",
+   "max": 220,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.build.add",
+   "label": "Состав: кнопка",
+   "max": 40,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.how.title",
+   "label": "Шаги: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.how.1",
+   "label": "Шаг 1",
+   "max": 80,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.how.2",
+   "label": "Шаг 2",
+   "max": 80,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.how.3",
+   "label": "Шаг 3",
+   "max": 80,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.foot.title",
+   "label": "Низ страницы: заголовок",
+   "max": 60,
+   "format": "br",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  },
+  {
+   "key": "task.foot.cta",
+   "label": "Низ страницы: кнопка",
+   "max": 30,
+   "format": "plain",
+   "layouts": [
+    "task"
+   ],
+   "group": "По задаче"
+  }
+ ],
+ "materials": {
+  "paste": "Паста, начинка",
+  "jam": "Повидло",
+  "glaze": "Глазурь",
+  "powder": "Порошок",
+  "poppy": "Мак",
+  "sesame": "Кунжут, семена",
+  "flakes": "Стружка",
+  "raisin": "Сухофрукты"
+ },
+ "flows": {
+  "drip": "Стекает (видео)",
+  "dust": "Пыль",
+  "seed": "Семена"
+ },
+ "scenes": {
+  "cakes": "Торт",
+  "bread": "Выпечка",
+  "meat": "Колбаса",
+  "cafe": "Блюдо",
+  "trade": "Поднос с товаром",
+  "": "Без сцены"
+ },
+ "limits": {
+  "products": 200,
+  "cats": 10,
+  "tasks": 8,
+  "groups": 4,
+  "group_items": 12,
+  "hits": 12,
+  "photo_bytes": 3000000
+ }
+}

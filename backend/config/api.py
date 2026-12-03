@@ -114,6 +114,7 @@ from apps.telegram.api import account as telegram_account  # noqa: E402
 from apps.telegram.api import console as telegram_console  # noqa: E402
 from apps.today.api import router as today_router  # noqa: E402
 from apps.vault.api import router as console_router  # noqa: E402
+from apps.website.api import router as website_router  # noqa: E402
 
 api.add_router("/account", account_router)
 api.add_router("/users", users_router)
@@ -131,6 +132,7 @@ api.add_router("/campaigns", campaigns_router)
 api.add_router("/clients", clients_router)
 api.add_router("/prospects", prospects_router)
 api.add_router("/demand", demand_router)
+api.add_router("/site", website_router)
 api.add_router("/deals", deals_router)
 api.add_router("/chat", chat_router)
 api.add_router("/console", console_router)

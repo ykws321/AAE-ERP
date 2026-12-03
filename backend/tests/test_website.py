@@ -1,0 +1,441 @@
+"""Раздел «Сайт» (W05, D-143–D-146): черновик, предпросмотр, публикация с версиями, фото,
+агент сайта и заявки с сайта. Сайт в тесте — запись запросов вместо Cloudflare Worker."""
+
+import io
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from django.utils import timezone
+from PIL import Image
+
+from apps.accounts.models import Role
+from apps.agent import service as agent
+from apps.audit.models import AuditLog
+from apps.catalog.models import Price, PriceType, Product
+from apps.clients.models import Client
+from apps.deals.models import Deal
+from apps.vault import service as vault
+from apps.website import content, worker
+from apps.website.models import Ask, Lead, Photo, Site, Version
+
+from .conftest import do_login, post_json
+
+URL = "/api/v1/site"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class FakeSite:
+    """Сайт: пишет каждый запрос CRM и отдаёт заготовленный ответ."""
+
+    def __init__(self):
+        self.calls = []
+        self.leads = []
+        self.fail = ""
+
+    def __call__(self, base, method, path, *, body=None, data=None, content_type=""):
+        self.calls.append({"base": base, "method": method, "path": path, "body": body,
+                           "data": data, "type": content_type})  # fmt: skip
+        if self.fail:
+            raise worker.SiteError(self.fail)
+        if path == "/api/crm/leads":
+            return {"leads": list(self.leads)}
+        return {"ok": True}
+
+    def paths(self):
+        return [call["path"] for call in self.calls]
+
+
+@pytest.fixture
+def site(monkeypatch, db):
+    fake = FakeSite()
+    monkeypatch.setattr(worker, "call", fake)
+    vault.set_value("site_key", "site-key-0123456789abcdef", actor=None)
+    Site.objects.update_or_create(pk=1, defaults={"url": "https://aae.example.kz"})
+    return fake
+
+
+def login(client, make_user, role, email=None):
+    make_user(email=email or f"{role}@example.kz", role=role)
+    do_login(client, email=email or f"{role}@example.kz")
+
+
+def test_site_files_are_the_same_as_in_the_site_folder():
+    """1 схема полей: CRM проверяет то же содержание, что показывает сайт."""
+    for mine, theirs in (("schema.json", "schema.json"), ("defaults.json", "content.json")):
+        here = (ROOT / "backend/apps/website" / mine).read_text(encoding="utf-8")
+        there = (ROOT / "site" / theirs).read_text(encoding="utf-8")
+        assert json.loads(here) == json.loads(there), mine
+
+
+def test_default_content_has_no_problems():
+    checked, problems = content.check(content.defaults())
+    assert problems == []
+    assert checked["layout"] == "palette"
+    assert all(row["crm"] is None for row in checked["products"])
+
+
+def test_check_names_each_bad_field():
+    raw = content.defaults()
+    raw["contacts"]["email"] = "sales(at)aae"
+    raw["contacts"]["phone"] = "звоните"
+    raw["contacts"]["map"] = "http://2gis.kz/x"
+    raw["company"]["name"] = ""
+    raw["texts"]["meta.title"] = "x" * 71
+    raw["texts"]["palette.say.text"] = "Мы {nosuch} везём"
+    raw["products"][1]["id"] = raw["products"][0]["id"]
+    raw["products"][2]["price"] = "дорого"
+    raw["products"][3]["hex"] = "red"
+    raw["hits"] = ["nosuch"]
+    raw["tasks"][0]["scene"] = "moon"
+    raw["layout"] = "label"
+    _, problems = content.check(raw)
+    found = {(row["path"], row["code"]) for row in problems}
+    assert {
+        ("contacts.email", "bad_email"),
+        ("contacts.phone", "bad_phone"),
+        ("contacts.map", "bad_url"),
+        ("company.name", "required"),
+        ("texts.meta.title", "too_long"),
+        ("texts.palette.say.text", "unknown_product"),
+        ("products.1.id", "duplicate"),
+        ("products.2.price", "bad_number"),
+        ("products.3.hex", "bad_color"),
+        ("hits", "unknown_product"),
+        ("tasks.0.scene", "bad_choice"),
+        ("layout", "bad_choice"),
+    } <= found
+
+
+def test_check_drops_unknown_fields_and_reads_numbers_from_text():
+    raw = content.defaults()
+    raw["secret"] = "x"
+    raw["products"][0]["price"] = "1 250"
+    raw["products"][0]["extra"] = "<script>"
+    checked, problems = content.check(raw)
+    assert problems == []
+    assert "secret" not in checked
+    assert checked["products"][0]["price"] == 1250
+    assert "extra" not in checked["products"][0]
+
+
+def test_section_belongs_to_marketer_director_and_owner(client, make_user, site):
+    login(client, make_user, Role.MANAGER)
+    assert client.get(URL).status_code == 403
+    client.logout()
+    login(client, make_user, Role.MARKETER)
+    state = client.get(URL).json()
+    assert state["draft"]["layout"] == "palette"
+    assert state["problems"] == []
+    assert state["key_set"] is True
+    assert (state["can_publish"], state["can_settings"]) == (False, False)
+    # Ключ сайта в ответ не идёт.
+    assert "site-key-0123456789abcdef" not in json.dumps(state)
+
+
+def test_marketer_saves_the_draft_and_the_site_does_not_change(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    draft = client.get(URL).json()["draft"]
+    draft["layout"] = "task"
+    draft["contacts"]["phone"] = "+7 701 111 22 33"
+    state = post_json(client, f"{URL}/draft", {"draft": draft}).json()
+    assert state["draft"]["layout"] == "task"
+    assert state["draft"]["contacts"]["phone"] == "+7 701 111 22 33"
+    assert site.calls == []
+    log = AuditLog.objects.get(action="site.draft_saved")
+    assert set(log.data["parts"]) == {"layout", "contacts"}
+    # Публикует директор: у маркетолога кнопки нет, маршрут отвечает 403.
+    assert post_json(client, f"{URL}/publish", {}).status_code == 403
+    assert Version.objects.count() == 0
+
+
+def test_draft_with_a_bad_field_is_kept_but_cannot_go_to_the_site(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    draft = client.get(URL).json()["draft"]
+    draft["contacts"]["email"] = "нет почты"
+    state = post_json(client, f"{URL}/draft", {"draft": draft}).json()
+    assert state["problems"] == [{"path": "contacts.email", "code": "bad_email"}]
+    answer = post_json(client, f"{URL}/preview")
+    assert (answer.status_code, answer.json()) == (422, {"error": "site_invalid"})
+    assert site.calls == []
+
+
+def test_preview_sends_the_draft_with_a_fresh_link(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    links = post_json(client, f"{URL}/preview").json()
+    assert set(links) == {"palette", "task"}
+    assert links["task"].startswith("https://aae.example.kz/preview?k=")
+    call = site.calls[0]
+    assert (call["method"], call["path"]) == ("POST", "/api/crm/draft")
+    token = call["body"]["token"]
+    assert len(token) >= 24 and f"k={token}&" in links["task"]
+    again = post_json(client, f"{URL}/preview").json()
+    assert again["task"] != links["task"]
+    # Токен предпросмотра в журнал не идёт.
+    assert token not in json.dumps(list(AuditLog.objects.values_list("data", flat=True)))
+
+
+def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
+    product = Product.objects.create(onec_ref="p1", name="Начинка яблоко (10кг)",
+                                     name_key="начинка яблоко 10кг",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    Price.objects.create(product=product, price_type=kind, value=Decimal("1390.00"),
+                         period=timezone.localdate())  # fmt: skip
+    Site.objects.filter(pk=1).update(price_type_id=kind.pk)
+    login(client, make_user, Role.DIRECTOR)
+    draft = client.get(URL).json()["draft"]
+    draft["products"][0]["crm"] = product.pk
+    post_json(client, f"{URL}/draft", {"draft": draft})
+    state = post_json(client, f"{URL}/publish", {"note": "Цены из 1С"}).json()
+    assert state["version"]["number"] == 1
+    assert state["unpublished"] == []
+    sent = site.calls[-1]
+    assert (sent["path"], sent["body"]["version"]) == ("/api/crm/publish", 1)
+    assert sent["body"]["content"]["products"][0]["price"] == 1390
+    found = client.get(f"{URL}/catalog", {"q": "яблоко"}).json()
+    assert found == [{"id": product.pk, "name": product.name, "code": "", "price": "1390.00"}]
+    # В версии — черновик, а не цена из 1С: откат вернёт связь с товаром, цену даст 1С снова.
+    assert Version.objects.get().content["products"][0]["crm"] == product.pk
+    assert AuditLog.objects.filter(action="site.published").count() == 1
+
+
+def test_site_refuses_and_no_version_appears(client, make_user, site):
+    login(client, make_user, Role.DIRECTOR)
+    site.fail = "site_key_wrong"
+    answer = post_json(client, f"{URL}/publish", {})
+    assert (answer.status_code, answer.json()) == (502, {"error": "site_key_wrong"})
+    assert Version.objects.count() == 0
+    assert client.get(URL).json()["push_error"] == "site_key_wrong"
+
+
+def test_site_without_address_asks_for_setup(client, make_user, site):
+    Site.objects.filter(pk=1).update(url="")
+    site.fail = "site_url_missing"
+    login(client, make_user, Role.DIRECTOR)
+    answer = post_json(client, f"{URL}/publish", {})
+    assert (answer.status_code, answer.json()) == (409, {"error": "site_url_missing"})
+
+
+def test_rollback_puts_the_version_into_the_draft(client, make_user, site):
+    login(client, make_user, Role.DIRECTOR)
+    post_json(client, f"{URL}/publish", {})
+    draft = client.get(URL).json()["draft"]
+    draft["company"]["about"] = "Новый текст о компании"
+    state = post_json(client, f"{URL}/draft", {"draft": draft}).json()
+    assert state["unpublished"] == ["company"]
+    version = Version.objects.get()
+    state = post_json(client, f"{URL}/versions/{version.pk}/restore").json()
+    assert state["draft"]["company"]["about"] == content.DEFAULTS["company"]["about"]
+    assert state["unpublished"] == []
+    assert post_json(client, f"{URL}/versions/999/restore").status_code == 404
+
+
+def test_only_owner_sets_the_site_address(client, make_user, site):
+    login(client, make_user, Role.DIRECTOR)
+    assert post_json(client, f"{URL}/settings", {"url": "https://a.kz"}).status_code == 403
+    client.logout()
+    login(client, make_user, Role.PLATFORM_OWNER)
+    bad = post_json(client, f"{URL}/settings", {"url": "javascript:alert(1)"})
+    assert (bad.status_code, bad.json()) == (422, {"error": "site_url_bad"})
+    state = post_json(client, f"{URL}/settings", {"url": "https://aae.kz/"}).json()
+    assert state["url"] == "https://aae.kz"
+    local = post_json(client, f"{URL}/settings", {"url": "http://localhost:8787"}).json()
+    assert local["url"] == "http://localhost:8787"
+    missing = post_json(client, f"{URL}/settings", {"url": "", "price_type_id": 999})
+    assert missing.status_code == 404
+
+
+def png(width=1200, height=900) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (200, 120, 40)).save(out, "PNG")
+    return out.getvalue()
+
+
+def test_photo_goes_to_the_site_in_two_sizes(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(png())})
+    path = answer.json()["photo"]
+    sha = path.removeprefix("/m/")
+    assert len(sha) == 32
+    puts = [call for call in site.calls if call["method"] == "PUT"]
+    assert [call["path"] for call in puts] == [f"/api/crm/media/{sha}-l.webp",
+                                               f"/api/crm/media/{sha}-s.webp"]  # fmt: skip
+    big = Image.open(io.BytesIO(puts[0]["data"]))
+    assert (big.format, big.size) == ("WEBP", (960, 1200))
+    assert Photo.objects.filter(sha=sha).exists()
+    thumb = client.get(f"{URL}/photos/{sha}")
+    assert (thumb.status_code, thumb["Content-Type"]) == (200, "image/webp")
+    # Фото с сайта — путь, который проверка содержания принимает.
+    draft = client.get(URL).json()["draft"]
+    draft["products"][0]["photo"] = path
+    assert post_json(client, f"{URL}/draft", {"draft": draft}).json()["problems"] == []
+
+
+def test_not_a_picture_is_refused(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(b"%PDF-1.4 not a picture")})
+    assert (answer.status_code, answer.json()) == (422, {"error": "photo_bad"})
+    assert site.calls == []
+
+
+class FakeAsk:
+    def __init__(self, answer):
+        self.answer = answer
+        self.prompts = []
+
+    def __call__(self, kind, system, user, *, max_tokens=0):
+        self.prompts.append((kind, system, user))
+        return self.answer
+
+
+def test_agent_edit_stays_in_the_draft_until_publish(client, make_user, site, monkeypatch):
+    """D-144: правка агента не видна на сайте до кнопки «Опубликовать»."""
+    answer = {"say": "Поставил телефон и адрес.", "changes": [
+        {"set": ["contacts", "phone"], "value": "+7 727 300 00 00"},
+        {"set": ["contacts", "address"], "value": "Алматы, ул. Складская 1"},
+        {"set": ["texts", "meta.title"], "value": "Сырьё для пекарен — AlmatyAgroExport"},
+    ]}  # fmt: skip
+    fake = FakeAsk("Готово:\n" + json.dumps(answer, ensure_ascii=False))
+    monkeypatch.setattr(agent, "ask_text", fake)
+    login(client, make_user, Role.MARKETER)
+    out = post_json(client, f"{URL}/ask", {"text": "Телефон +7 727 300 00 00, склад на "
+                                                    "Складской 1"}).json()  # fmt: skip
+    assert out["ask"]["state"] == "applied"
+    assert len(out["ask"]["changes"]) == 3
+    assert out["state"]["draft"]["contacts"]["phone"] == "+7 727 300 00 00"
+    assert out["state"]["draft_by_agent"] is True
+    assert site.calls == []
+    assert Version.objects.count() == 0
+    kind, system, prompt = fake.prompts[0]
+    assert kind == "site" and "Складской 1" in prompt
+    # В запрос к модели не идёт ключ сайта.
+    assert "site-key-0123456789abcdef" not in system + prompt
+
+
+def test_agent_does_not_change_prices(client, make_user, site, monkeypatch):
+    answer = {"say": "x", "changes": [
+        {"set": ["products", "apple", "price"], "value": 1},
+        {"add": "products", "value": {"id": "x", "price": 1}},
+    ]}  # fmt: skip
+    monkeypatch.setattr(agent, "ask_text", FakeAsk(json.dumps(answer)))
+    login(client, make_user, Role.MARKETER)
+    out = post_json(client, f"{URL}/ask", {"text": "Яблоко по 1 тенге"}).json()
+    assert out["ask"]["state"] == "empty"
+    assert out["state"]["draft"]["products"][0]["price"] == content.DEFAULTS["products"][0]["price"]
+
+
+def test_agent_edit_with_a_bad_field_is_refused(client, make_user, site, monkeypatch):
+    answer = {"say": "x", "changes": [{"set": ["contacts", "email"], "value": "нет"}]}
+    monkeypatch.setattr(agent, "ask_text", FakeAsk(json.dumps(answer)))
+    login(client, make_user, Role.MARKETER)
+    out = post_json(client, f"{URL}/ask", {"text": "почта нет"}).json()
+    assert out["ask"]["state"] == "refused"
+    assert out["problems"] == [{"path": "contacts.email", "code": "bad_email"}]
+    assert out["state"]["draft"]["contacts"]["email"] == ""
+    assert Ask.objects.get().state == "refused"
+    monkeypatch.setattr(agent, "ask_text", FakeAsk("не JSON"))
+    assert post_json(client, f"{URL}/ask", {"text": "?"}).json()["ask"]["state"] == "empty"
+
+
+def test_agent_without_a_model_key_says_so(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    answer = post_json(client, f"{URL}/ask", {"text": "Поменяй телефон"})
+    assert (answer.status_code, answer.json()) == (409, {"error": "ai_key_missing"})
+
+
+LEAD = {"id": "2026-12-03T10:00:00.000Z-ab12cd34", "at": "2026-12-03T10:00:00.000Z",
+        "name": "Айгерим", "phone": "+7 701 555 44 33", "company": "Пекарня Солнце",
+        "comment": "Нужна доставка", "layout": "task",
+        "items": [{"id": "apple", "name": "Начинка «Яблоко»", "qty": 3}]}  # fmt: skip
+
+
+def test_lead_from_the_site_gives_a_client_a_deal_and_a_note(site):
+    from apps.website import service
+
+    site.leads = [LEAD]
+    assert service.take_leads() == 1
+    lead = Lead.objects.get()
+    assert lead.client.name == "Пекарня Солнце"
+    assert Deal.objects.get(client=lead.client).source == "site"
+    assert "Начинка «Яблоко» × 3" in Client.objects.get(pk=lead.client_id).note
+    assert site.calls[-1]["body"] == {"ids": [LEAD["id"]]}
+    # Сайт не удалил заявку: повтор опроса не даёт копию.
+    assert service.take_leads() == 0
+    assert Lead.objects.count() == 1
+    assert Deal.objects.count() == 1
+
+
+def test_marketer_takes_leads_now(client, make_user, site):
+    site.leads = [LEAD]
+    login(client, make_user, Role.MARKETER)
+    answer = post_json(client, f"{URL}/leads/poll").json()
+    assert answer["new"] == 1
+    assert answer["leads"][0]["client"] == "Пекарня Солнце"
+    assert client.get(f"{URL}/leads").json()[0]["phone"] == LEAD["phone"]
+
+
+def test_lead_with_a_bad_phone_is_kept_without_a_card(site):
+    from apps.website import service
+
+    site.leads = [{**LEAD, "phone": "12"}]
+    assert service.take_leads() == 1
+    lead = Lead.objects.get()
+    assert (lead.client_id, lead.problem) == (None, "bad_phone")
+
+
+def test_poll_waits_for_the_site_address_and_key(site):
+    from apps.website import service
+
+    Site.objects.filter(pk=1).update(url="")
+    assert service.take_leads() == 0
+    assert site.calls == []
+    Site.objects.filter(pk=1).update(url="https://aae.example.kz")
+    site.fail = "site_unreachable"
+    assert service.take_leads() == 0
+    assert Site.objects.get().leads_error == "site_unreachable"
+
+
+def test_worker_sends_the_key_only_in_the_header(db, monkeypatch):
+    import urllib.request
+
+    from apps.website.worker import call as real_call
+
+    seen = {}
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, limit):
+            return b'{"ok": true}'
+
+    def fake_open(request, timeout):
+        seen["url"] = request.full_url
+        seen["auth"] = request.get_header("Authorization")
+        seen["body"] = request.data
+        return Answer()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_open)
+    with pytest.raises(worker.SiteError, match="site_key_missing"):
+        real_call("https://aae.kz", "GET", "/api/crm/leads")
+    vault.set_value("site_key", "site-key-0123456789abcdef", actor=None)
+    assert real_call("https://aae.kz/", "POST", "/api/crm/publish", body={"a": 1}) == {"ok": True}
+    assert seen["url"] == "https://aae.kz/api/crm/publish"
+    assert seen["auth"] == "Bearer site-key-0123456789abcdef"
+    assert b"site-key" not in seen["body"]
+
+
+def test_every_site_field_has_a_label_in_the_web_app():
+    from .test_web_contract import keys_of
+
+    assert keys_of("siteContacts") == {field["key"] for field in content.SCHEMA["contacts"]}
+    assert keys_of("siteCompany") == {field["key"] for field in content.SCHEMA["company"]}
+    assert keys_of("siteTexts") == set(content.TEXTS)
+    assert keys_of("siteMaterials") == set(content.SCHEMA["materials"])
+    assert keys_of("siteFlows") == set(content.SCHEMA["flows"])
+    assert keys_of("siteScenes") == {key or "none" for key in content.SCHEMA["scenes"]}

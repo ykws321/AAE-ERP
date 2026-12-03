@@ -1016,6 +1016,20 @@ MUTATIONS = [
         "filter(pk=line_id, missing=True).first()",
         "filter(pk=line_id).first()",
     ),
+    # Раздел «Сайт» (W05, D-146): публикует директор, адрес задаёт владелец, агент без цен,
+    # черновик с ошибкой не идёт на сайт, правка агента с ошибкой не идёт в черновик.
+    ("apps/website/api.py", '@require_action("site.publish")\n', ""),
+    ("apps/website/api.py", '@require_action("site.settings")\n', ""),
+    ("apps/website/service.py", 'LOCKED_FIELDS = {"price", "crm"}', "LOCKED_FIELDS = set()"),
+    ("apps/website/service.py", "    if url and not SITE_URL.match(url):", "    if False:"),
+    ("apps/website/service.py", "    elif fresh:\n", "    elif False:\n"),
+    ("apps/website/service.py", '        raise ApiProblem(422, "site_invalid")', "        pass"),
+    (
+        "apps/website/worker.py",
+        '    if not key:\n        raise SiteError("site_key_missing")\n',
+        "",
+    ),
+    ("apps/website/content.py", 'elif kind == "email" and not EMAIL.match(value):', "elif False:"),
 ]
 
 

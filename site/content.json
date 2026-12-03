@@ -1,0 +1,462 @@
+{
+ "layout": "palette",
+ "contacts": {
+  "phone": "",
+  "whatsapp": "",
+  "email": "",
+  "address": "",
+  "hours": "",
+  "map": "",
+  "instagram": ""
+ },
+ "company": {
+  "name": "AlmatyAgroExport",
+  "legal": "ТОО «AlmatyAgroExport»",
+  "city": "Алматы, Казахстан",
+  "about": "Поставляем сырьё для кондитерских цехов, пекарен, кафе и пищевых производств: начинки, повидло, глазури, какао, специи, семена и сухофрукты.\nСклад в Алматы. Работаем с Казахстаном и Кыргызстаном."
+ },
+ "texts": {
+  "meta.title": "AlmatyAgroExport — сырьё для кондитеров, пекарей и кухни оптом",
+  "meta.description": "Начинки, повидло, глазури, какао, специи, семена и сухофрукты оптом со склада в Алматы. Цены на сайте, заявка за 2 минуты.",
+  "nav.catalog": "Каталог",
+  "nav.about": "О компании",
+  "nav.contacts": "Контакты",
+  "cart.label": "Заявка",
+  "cat.title": "Каталог",
+  "cat.note": "Цены за 1 кг. Наличие и счёт подтверждает менеджер.",
+  "about.title": "О компании",
+  "lead.title": "Заявка",
+  "lead.lead": "Оставьте телефон. Менеджер перезвонит, подтвердит наличие и счёт.",
+  "lead.send": "Отправить заявку",
+  "lead.done": "Заявка отправлена. Менеджер свяжется с вами в рабочее время.",
+  "palette.nav.task": "Подбор",
+  "palette.hero.title": "Начинки\nглазури\nспеции",
+  "palette.hero.lead": "Сырьё для кондитеров, пекарей и кухни. Оптом из Алматы. Цены открыты, заявку собираете сами.",
+  "palette.hero.cta1": "Открыть каталог",
+  "palette.hero.cta2": "Подобрать сырьё",
+  "palette.task.title": "Что вы\nпроизводите?",
+  "palette.task.go": "Показать в каталоге",
+  "palette.say.text": "Мы поставляем {rasp} начинки, {gdark} глазури, {cocoa} какао и {paprika} специи тем, кто печёт, варит и глазирует каждый день.",
+  "palette.say.note": "Цены видно сразу. Заявку вы собираете сами. Наличие и счёт подтверждает менеджер.",
+  "palette.hits.title": "Палитра\nсклада",
+  "palette.hits.lead": "Ходовые позиции склада. Откройте карточку: фасовка, цена и сумма за упаковку.",
+  "palette.foot.title": "Соберите заявку\nза 2 минуты",
+  "palette.foot.cta": "Открыть каталог",
+  "task.nav.task": "Задача",
+  "task.nav.build": "Состав",
+  "task.hero.title": "Что вы\nпроизводите?",
+  "task.hero.cta1": "Смотреть состав",
+  "task.hero.cta2": "Весь прайс",
+  "task.build.title": "Состав\nнабора",
+  "task.build.lead": "Остальное есть на складе. Смотрите, как набор становится изделием.",
+  "task.build.add": "Добавить весь набор в заявку",
+  "task.how.title": "Заявка\nза 3 шага",
+  "task.how.1": "Выберите, что вы производите",
+  "task.how.2": "Соберите набор и отправьте заявку",
+  "task.how.3": "Менеджер подтверждает наличие и счёт",
+  "task.foot.title": "Соберите набор\nза 2 минуты",
+  "task.foot.cta": "Выбрать задачу"
+ },
+ "cats": [
+  {
+   "id": "jam",
+   "name": "Повидло",
+   "band": "rasp",
+   "flow": "drip"
+  },
+  {
+   "id": "glaze",
+   "name": "Глазури и какао",
+   "band": "cocoa",
+   "flow": "dust"
+  },
+  {
+   "id": "fill",
+   "name": "Начинки",
+   "band": "apple",
+   "flow": "drip"
+  },
+  {
+   "id": "spice",
+   "name": "Специи",
+   "band": "paprika",
+   "flow": "dust"
+  },
+  {
+   "id": "seed",
+   "name": "Семена и сухофрукты",
+   "band": "poppy",
+   "flow": "seed"
+  }
+ ],
+ "products": [
+  {
+   "id": "apple",
+   "cat": "fill",
+   "name": "Начинка «Яблоко»",
+   "short": "Яблоко",
+   "note": "Для слоёной и сдобной выпечки. Казахстан",
+   "pack": "ведро",
+   "kg": 10,
+   "price": 1250,
+   "hex": "#cf8418",
+   "mat": "paste",
+   "photo": "/media/tex/apple",
+   "hidden": false
+  },
+  {
+   "id": "banana",
+   "cat": "fill",
+   "name": "Начинка термостабильная «Банан»",
+   "short": "Банан",
+   "note": "Не вытекает при выпечке",
+   "pack": "ведро",
+   "kg": 18,
+   "price": 1480,
+   "hex": "#e2bf4e",
+   "mat": "paste",
+   "photo": "/media/tex/banana",
+   "hidden": false
+  },
+  {
+   "id": "choc",
+   "cat": "fill",
+   "name": "Начинка «Шоколад»",
+   "short": "Шоколад",
+   "note": "Для тортов и рулетов",
+   "pack": "ведро",
+   "kg": 13,
+   "price": 1650,
+   "hex": "#4a2416",
+   "mat": "paste",
+   "photo": "/media/tex/choc",
+   "hidden": false
+  },
+  {
+   "id": "rasp",
+   "cat": "jam",
+   "name": "Повидло «Малина»",
+   "short": "Малина",
+   "note": "Для пирогов и рулетов",
+   "pack": "барабан",
+   "kg": 12,
+   "price": 1120,
+   "hex": "#8e1c36",
+   "mat": "jam",
+   "photo": "/media/tex/rasp",
+   "hidden": false
+  },
+  {
+   "id": "ajam",
+   "cat": "jam",
+   "name": "Повидло «Яблоко»",
+   "short": "Яблоко",
+   "note": "Для пирогов и печенья",
+   "pack": "барабан",
+   "kg": 30,
+   "price": 980,
+   "hex": "#b96a1f",
+   "mat": "paste",
+   "photo": "/media/tex/ajam",
+   "hidden": false
+  },
+  {
+   "id": "gdark",
+   "cat": "glaze",
+   "name": "Глазурь шоколадная",
+   "short": "Глазурь",
+   "note": "Для тортов и печенья",
+   "pack": "короб",
+   "kg": 20,
+   "price": 1500,
+   "hex": "#36190f",
+   "mat": "glaze",
+   "photo": "/media/tex/gdark",
+   "hidden": false
+  },
+  {
+   "id": "gwhite",
+   "cat": "glaze",
+   "name": "Глазурь белая",
+   "short": "Белая",
+   "note": "Для тортов и пряников",
+   "pack": "короб",
+   "kg": 25,
+   "price": 1400,
+   "hex": "#efe2c6",
+   "mat": "glaze",
+   "photo": "/media/tex/gwhite",
+   "hidden": false
+  },
+  {
+   "id": "cocoa",
+   "cat": "glaze",
+   "name": "Какао алкализованное",
+   "short": "Какао",
+   "note": "Жирность 10–12%. Испания",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 3900,
+   "hex": "#5a3220",
+   "mat": "powder",
+   "photo": "/media/tex/cocoa",
+   "hidden": false
+  },
+  {
+   "id": "paprika",
+   "cat": "spice",
+   "name": "Паприка красная молотая",
+   "short": "Паприка",
+   "note": "ASTA 60. Китай",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 1900,
+   "hex": "#c93a10",
+   "mat": "powder",
+   "photo": "/media/tex/paprika",
+   "hidden": false
+  },
+  {
+   "id": "smoked",
+   "cat": "spice",
+   "name": "Паприка копчёная",
+   "short": "Копчёная",
+   "note": "Россия",
+   "pack": "мешок",
+   "kg": 20,
+   "price": 2400,
+   "hex": "#7d2007",
+   "mat": "powder",
+   "photo": "/media/tex/smoked",
+   "hidden": false
+  },
+  {
+   "id": "chili",
+   "cat": "spice",
+   "name": "Перец красный молотый чили",
+   "short": "Чили",
+   "note": "Индия",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 2100,
+   "hex": "#9c1c0e",
+   "mat": "powder",
+   "photo": "/media/tex/chili",
+   "hidden": false
+  },
+  {
+   "id": "coco",
+   "cat": "seed",
+   "name": "Кокосовая стружка «Файн»",
+   "short": "Кокос",
+   "note": "Жирность 45%",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 2300,
+   "hex": "#e4d8c2",
+   "mat": "flakes",
+   "photo": "/media/tex/coco",
+   "hidden": false
+  },
+  {
+   "id": "sesame",
+   "cat": "seed",
+   "name": "Кунжут белый",
+   "short": "Кунжут",
+   "note": "Индия",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 1700,
+   "hex": "#cfa968",
+   "mat": "sesame",
+   "photo": "/media/tex/sesame",
+   "hidden": false
+  },
+  {
+   "id": "poppy",
+   "cat": "seed",
+   "name": "Мак кондитерский",
+   "short": "Мак",
+   "note": "Для начинок и посыпки",
+   "pack": "мешок",
+   "kg": 25,
+   "price": 2600,
+   "hex": "#2c2f3c",
+   "mat": "poppy",
+   "photo": "/media/tex/poppy",
+   "hidden": false
+  },
+  {
+   "id": "raisin",
+   "cat": "seed",
+   "name": "Изюм коричневый крупный",
+   "short": "Изюм",
+   "note": "Китай",
+   "pack": "короб",
+   "kg": 10,
+   "price": 1150,
+   "hex": "#4c261a",
+   "mat": "raisin",
+   "photo": "/media/tex/raisin",
+   "hidden": false
+  }
+ ],
+ "tasks": [
+  {
+   "id": "cakes",
+   "title": "Торты и пирожные",
+   "short": "Торты",
+   "cap": "Сырьё для тортов и пирожных",
+   "what": "торт",
+   "base": "бисквит",
+   "hex": "#a8173b",
+   "scene": "cakes",
+   "groups": [
+    {
+     "name": "Начинка",
+     "ids": [
+      "choc",
+      "banana",
+      "rasp"
+     ]
+    },
+    {
+     "name": "Покрытие",
+     "ids": [
+      "gdark",
+      "gwhite"
+     ]
+    },
+    {
+     "name": "Декор и посыпка",
+     "ids": [
+      "coco",
+      "cocoa"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bread",
+   "title": "Хлеб и выпечка",
+   "short": "Хлеб",
+   "cap": "Сырьё для хлеба и выпечки",
+   "what": "выпечку",
+   "base": "тесто",
+   "hex": "#a2570f",
+   "scene": "bread",
+   "groups": [
+    {
+     "name": "Начинка",
+     "ids": [
+      "apple",
+      "ajam",
+      "poppy"
+     ]
+    },
+    {
+     "name": "Посыпка",
+     "ids": [
+      "sesame",
+      "raisin"
+     ]
+    },
+    {
+     "name": "Вкус и цвет",
+     "ids": [
+      "cocoa"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "meat",
+   "title": "Мясо и колбасы",
+   "short": "Мясо",
+   "cap": "Специи для мяса и колбас",
+   "what": "колбасу",
+   "base": "фарш",
+   "hex": "#bf3410",
+   "scene": "meat",
+   "groups": [
+    {
+     "name": "Цвет и вкус",
+     "ids": [
+      "paprika",
+      "smoked",
+      "chili"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cafe",
+   "title": "Кафе и рестораны",
+   "short": "Кафе",
+   "cap": "Сырьё для кафе и ресторанов",
+   "what": "меню",
+   "base": "блюдо",
+   "hex": "#2c2f3c",
+   "scene": "cafe",
+   "groups": [
+    {
+     "name": "Кухня",
+     "ids": [
+      "paprika",
+      "chili"
+     ]
+    },
+    {
+     "name": "Десерты",
+     "ids": [
+      "gdark",
+      "rasp",
+      "coco"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trade",
+   "title": "Опт и магазины",
+   "short": "Опт",
+   "cap": "Ходовые товары для опта",
+   "what": "полку",
+   "base": "полка",
+   "hex": "#3f6a00",
+   "scene": "trade",
+   "groups": [
+    {
+     "name": "Кондитерам",
+     "ids": [
+      "apple",
+      "gdark",
+      "cocoa"
+     ]
+    },
+    {
+     "name": "Специи",
+     "ids": [
+      "paprika",
+      "chili"
+     ]
+    },
+    {
+     "name": "Орехи и сухофрукты",
+     "ids": [
+      "coco",
+      "raisin"
+     ]
+    }
+   ]
+  }
+ ],
+ "hits": [
+  "rasp",
+  "cocoa",
+  "apple",
+  "paprika",
+  "coco",
+  "poppy"
+ ]
+}
