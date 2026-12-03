@@ -19,6 +19,7 @@
 Установка в проект (папки `.claude/skills/` и `.agents/` вне git):
 `npx -y skills add nutlope/hallmark --skill hallmark -y`
 `npx -y skills add usestrix/strix --skill web-app-penetration-testing --skill penetration-testing-with-strix -y`
+`npx -y skills add emilkowalski/skills -y`; `npx -y skills add greensock/gsap-skills -y`; `npx -y skills add kylezantos/design-motion-principles -y`
 
 | Скилл | Для чего | Статус на 2026-11-30 |
 |---|---|---|
@@ -29,6 +30,10 @@
 | `microsoft/playwright-cli@playwright-cli` | проверка экрана в браузере | описание прочитано; в проекте проверка идёт через Playwright |
 | `usestrix/strix@penetration-testing-with-strix` | проверка защиты атакой | прочитан 2026-12-03; нужен Docker и ключ модели или облако Strix; запуск: T13, W04 |
 | `usestrix/strix@web-app-penetration-testing` | атака на живой сайт по адресу | прочитан 2026-12-03; только свои адреса; запуск: W04 |
+| `emilkowalski/skills` (5 скиллов: `find-animation-opportunities`, `review-animations`, `improve-animations`, `animation-vocabulary`, `animation-performance`) | где нужно движение, где нет; проверка анимаций | прочитан `find-animation-opportunities` 2026-12-03; стоит в проекте; брать для сайта (W02) |
+| `greensock/gsap-skills` (`gsap-core`, `gsap-scrolltrigger`, `gsap-timeline`, `gsap-performance`) | официальные скиллы GSAP: движение по прокрутке, цепочки | описания прочитаны 2026-12-03; стоит в проекте; GSAP бесплатный |
+| `kylezantos/design-motion-principles` | рецепты движения и список плохих приёмов | прочитаны рецепты 2026-12-03; стоит в проекте |
+| `vercel-labs/agent-skills@web-design-guidelines` | проверка страницы по правилам веб-интерфейса | описание прочитано 2026-12-03; стоит в проекте; правила лежат внутри скилла, из сети не качать |
 | `unicodeveloper/shannon@shannon` | атака на веб-приложение по коду | описание прочитано; AGPL, нужен Docker и ключ Anthropic; не установлен |
 | `panniantong/agent-reach@agent-reach` | чтение соцсетей и сайтов | описание прочитано; для CRM не нужен; не установлен |
 | `getsentry/skills@django-perf-review` | скорость запросов Django | кандидат; текст не прочитан |
