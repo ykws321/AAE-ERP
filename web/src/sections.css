@@ -5304,3 +5304,115 @@ select:not([multiple]):not([size]) {
   margin: 8px 0 0;
   font-size: var(--t-m);
 }
+
+/* Замены, лист ожидания, отказ (S35, D-141): блок под строкой черновика, где товара не хватает.
+   Блок занимает всю ширину строки и на компьютере, и на телефоне. */
+.line-demand {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 6px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-radius: var(--r-s);
+}
+.line-demand-swaps,
+.line-demand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+/* Название замены и «свободно» видны целиком: чип переносит текст, а не режет его. */
+.line-demand .chip {
+  text-align: left;
+  white-space: normal;
+}
+.line-demand-swaps > span {
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+/* Экран дня: товар из листа ожидания пришёл. */
+.arrived-card {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: start;
+  padding: 12px;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.arrived-card > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.arrived-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.arrived-text b,
+.arrived-text span {
+  overflow-wrap: anywhere;
+}
+.arrived-text small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.arrived-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2;
+  gap: 4px 12px;
+  align-items: center;
+}
+/* Окно замен товара: текущие замены и найденные товары. */
+.swap-list {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.swap-list li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.swap-list.found li {
+  padding: 0;
+  border-style: dashed;
+}
+.swap-list.found .link {
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+}
+.swap-list.found .link svg {
+  color: var(--accent);
+}
+.swap-list.found .link:hover b {
+  color: var(--accent);
+}
+.swap-list span {
+  display: grid;
+  min-width: 0;
+}
+.swap-list small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}

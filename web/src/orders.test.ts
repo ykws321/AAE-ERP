@@ -7,10 +7,12 @@ import {
   cleanNumber,
   draftFrom,
   isManual,
+  isShort,
   lineAmount,
   lineBody,
   orderSum,
   plainNumber,
+  replaceLine,
   stepState,
   stepsOf,
   stockText,
@@ -212,5 +214,27 @@ describe("остаток 1С под строкой заказа (S35)", () => {
     expect(stockText({ stock: "6.000", free: "4.000" }, "")).toBe("Остаток 1С: 6, свободно 4");
     expect(stockText({ stock: null, free: null }, "кг")).toBeNull();
     expect(stockText(undefined, "кг")).toBeNull();
+  });
+});
+
+describe("замены и нехватка (S35)", () => {
+  it("видит нехватку по свободному остатку", () => {
+    expect(isShort({ free: "5.000", quantity: "52.000" })).toBe(true);
+    expect(isShort({ free: "52.000", quantity: "52.000" })).toBe(false);
+    expect(isShort({ free: "-3.000", quantity: "1.000" })).toBe(true);
+    expect(isShort({ free: null, quantity: "1.000" })).toBe(false);
+    expect(isShort(undefined)).toBe(false);
+  });
+
+  it("меняет товар строки и сохраняет количество в единицах", () => {
+    const [swapped] = replaceLine([line()], 0, product, "52.000");
+    expect([swapped.product_id, swapped.mode, swapped.amount]).toEqual([2, "quantity", "52"]);
+    expect(swapped.list_price).toBe("100.50");
+  });
+
+  it("складывает количество, когда замена уже есть в заказе", () => {
+    const known = line({ product_id: 2, mode: "quantity", amount: "3", pack_base: null });
+    const rows = replaceLine([line(), known], 0, product, "52.000");
+    expect(rows.map((row) => [row.product_id, row.amount])).toEqual([[2, "55"]]);
   });
 });

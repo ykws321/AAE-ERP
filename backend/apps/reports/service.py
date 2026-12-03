@@ -16,6 +16,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import funnels
 from apps.deals import service as deals
+from apps.demand import service as demand
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from apps.orders import service as orders
@@ -642,7 +643,10 @@ def _products(start, end, docs) -> dict:
     lines = orders.shipped_lines(start, end, docs=docs)
     sold = _margin_lines(start, end, docs)
     by_product = m.margin_by(sold or [], "product")
-    missing = orders.missing_between(start, end, docs=docs)
+    # Упущенный спрос: отметки склада «Товара нет» и отказы клиентов с причиной (S35, D-141).
+    missing = orders.missing_between(start, end, docs=docs) + demand.lost_between(
+        start, end, docs=docs
+    )
     last = orders.last_shipments(end - timedelta(days=YEAR_DAYS - 1), end, docs=docs)
     groups = m.by_group(lines)
     given = m.discount(lines)
@@ -675,8 +679,17 @@ def _products(start, end, docs) -> dict:
             },
             {
                 "key": "lost",
-                "columns": _columns("product", "group", "lost_clients", "lost_lines", "lost_sum"),
+                "columns": _columns(
+                    "product", "group", "lost_clients", "lost_lines", "lost_quantity", "lost_sum"
+                ),
                 "rows": m.lost_by_product(missing, TOP_LOST),
+            },
+            {
+                "key": "lost_reasons",
+                "columns": _columns(
+                    "reason", "lost_clients", "lost_lines", "lost_quantity", "lost_sum"
+                ),
+                "rows": m.lost_by_reason(missing),
             },
             {
                 "key": "discounts",

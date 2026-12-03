@@ -64,11 +64,16 @@ def test_discount_counts_only_prices_below_the_list():
 def test_lost_demand_ranks_products_by_clients_then_sum():
     lines = [line(1, "100", client=1), line(1, "100", client=2), line(2, "900", client=1),
              line(2, "100", client=1)]  # fmt: skip
-    assert m.lost(lines) == {"lost_sum": Decimal(1200), "lost_lines": 4, "lost_clients": 2}
+    assert m.lost(lines) == {"lost_sum": Decimal(1200), "lost_quantity": Decimal(4),
+                             "lost_lines": 4, "lost_clients": 2}  # fmt: skip
     ranked = m.lost_by_product(lines, 5)
     assert [(row["product"], row["lost_clients"], row["lost_sum"]) for row in ranked] == [
         ("Товар 1", 2, Decimal(200)), ("Товар 2", 1, Decimal(1000))]  # fmt: skip
     assert len(m.lost_by_product(lines, 1)) == 1
+    # Отказ с причиной (S35): «Товара нет» склада — причина «missing».
+    lines.append({**line(None, "50", client=3, quantity="2.5"), "reason": "price"})
+    assert [(row["reason"], row["lost_quantity"]) for row in m.lost_by_reason(lines)] == [
+        ("missing", Decimal(4)), ("price", Decimal("2.5"))]  # fmt: skip
 
 
 def test_still_products_have_an_exact_border():
@@ -177,6 +182,8 @@ def test_products_and_company_panels(client, staff, monkeypatch):  # noqa: F811
     assert found["still_products"] == 1  # мука: продажа 200 дней назад
     assert [row["group"] for row in table(data, "groups")["rows"]] == ["Глазурь", "Мак"]
     assert table(data, "lost")["rows"][0]["product"] == "Мука"
+    # Отметка склада «Товара нет» — своя причина рядом с причинами отказа (S35).
+    assert [row["reason"] for row in table(data, "lost_reasons")["rows"]] == ["missing"]
     assert table(data, "still")["rows"][0]["last_shipped"] == str(DAY - timedelta(days=200))
     assert [row["discount_lines"] for row in table(data, "discounts")["rows"]] == [1]
     assert data["bars"][0]["items"] == [{"key": "Глазурь", "value": "1400.00"},

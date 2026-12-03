@@ -12,7 +12,12 @@ const API = "/api/v1/chat";
 
 // «Написать клиенту» из карточки. Телефон система берёт из карточки клиента.
 // С клиентом уже переписывались — открывается тот диалог. Иначе — новый контакт.
-export default function WriteButton(props: { clientId: number; contactId?: number }) {
+// text — черновик сообщения в поле ввода: менеджер правит его и отправляет сам.
+export default function WriteButton(props: {
+  clientId: number;
+  contactId?: number;
+  text?: string;
+}) {
   const openDialog = useContext(OpenDialog);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,7 +33,7 @@ export default function WriteButton(props: { clientId: number; contactId?: numbe
         channel_id: channelId,
       };
       const answer = await postJson<{ dialog_id: number }>(`${API}/dialogs`, body);
-      openDialog(answer.dialog_id);
+      openDialog(answer.dialog_id, props.text);
     } catch (problem) {
       // Сотрудник ведёт несколько номеров: новый контакт идёт с номера, который он назовёт.
       if (problem instanceof ApiError && problem.code === "choose_number" && !channelId) {

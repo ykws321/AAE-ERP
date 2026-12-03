@@ -29,6 +29,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
+from apps.demand import service as demand
 from apps.jobs import service as jobs
 from apps.orders import service as orders
 from apps.printing import service as printing
@@ -124,7 +125,7 @@ def segment_clients(target: dict) -> set[int] | None:
     if segment == "class_a":
         return reports.grade_clients("A", YEAR_DAYS)
     if segment == "waitlist":
-        return orders.missing_clients(PRODUCT_DAYS, target["product_id"])
+        return demand.waiting_clients(PRODUCT_DAYS, target["product_id"])
     if segment == "product":
         return orders.product_buyers({target["product_id"]}, PRODUCT_DAYS)
     if segment == "stopped":

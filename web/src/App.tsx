@@ -432,9 +432,9 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const [section, setSection] = useState(me.menu[0] ?? "");
   const [views, setViews] = useState<SectionViews | null>(null);
   // Диалог, который раздел «Сообщения» открывает сразу: сотрудник нажал «Написать» в карточке.
-  const [chatStart, setChatStart] = useState<number | null>(null);
-  const openDialog = useCallback((dialogId: number) => {
-    setChatStart(dialogId);
+  const [chatStart, setChatStart] = useState<{ id: number; text: string } | null>(null);
+  const openDialog = useCallback((dialogId: number, text?: string) => {
+    setChatStart({ id: dialogId, text: text ?? "" });
     setSection("chat");
   }, []);
   const [error, setError] = useState("");
@@ -532,11 +532,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                   </p>
                 )}
                 {section === "clients" && <Clients me={me} startView={startView} />}
-                {section === "products" && <Products />}
+                {section === "products" && <Products me={me} />}
                 {section === "access" && <Access />}
                 {section === "catalog_queue" && <CatalogQueue />}
                 {section === "my_day" && <MyDay me={me} />}
-                {section === "chat" && <Chat me={me} startWith={chatStart} />}
+                {section === "chat" && (
+                  <Chat me={me} startWith={chatStart?.id} startText={chatStart?.text} />
+                )}
                 {section === "console" && <Console />}
                 {section === "agent" && <Agent me={me} />}
                 {section === "documents" && <Documents me={me} />}

@@ -2,14 +2,19 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
+import type { Me } from "../api";
 import { formatDate, formatMoney, formatPack } from "../format";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList } from "../hooks";
 import { Empty, ErrorLine, PageTitle } from "../ui";
+import { SubstitutesWindow } from "./Demand";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
-export default function Products() {
+// Замены товара задаёт закуп: справочник и РОП (S35, D-141).
+export default function Products({ me }: { me: Me }) {
+  const canSwap = me.actions.includes("catalog.substitutes");
+  const [swapping, setSwapping] = useState<Product | null>(null);
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const list = useList<Product, ProductPage>(
@@ -75,6 +80,16 @@ export default function Products() {
                     .filter(Boolean)
                     .join(" · ")}
                 </small>
+                {product.substitutes.length > 0 && (
+                  <small title={t.products.substitutes(product.substitutes.map((row) => row.name))}>
+                    {t.products.substitutes(product.substitutes.map((row) => row.name))}
+                  </small>
+                )}
+                {canSwap && (
+                  <button className="link" type="button" onClick={() => setSwapping(product)}>
+                    {t.demand.edit}
+                  </button>
+                )}
               </span>
               <span className="cell-code num" role="cell">
                 {product.code}
@@ -103,6 +118,16 @@ export default function Products() {
         </button>
       )}
       {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {swapping && (
+        <SubstitutesWindow
+          product={swapping}
+          onClose={() => setSwapping(null)}
+          onSaved={() => {
+            setSwapping(null);
+            list.reload();
+          }}
+        />
+      )}
     </>
   );
 }

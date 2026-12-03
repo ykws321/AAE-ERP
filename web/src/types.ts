@@ -88,6 +88,15 @@ export type Product = {
   pack_unit: string;
   other_codes: string[];
   prices: Price[];
+  // Замены товара (S35): закуп задаёт их вручную.
+  substitutes: ProductRef[];
+};
+
+export type ProductRef = {
+  id: number;
+  code: string;
+  name: string;
+  unit: string;
 };
 
 export type ProductPage = {
@@ -226,6 +235,8 @@ export type RoleDay = {
     items: { dialog_id: number; name: string; since: string; late: boolean }[];
   } | null;
   drafts: number | null;
+  // Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
+  arrived?: number | null;
   load:
     | {
         user_id: number;
@@ -1022,6 +1033,32 @@ export interface OrderLine {
   // Остаток 1С и свободный остаток в базовой единице (S35). Среза остатков нет — null.
   stock: string | null;
   free: string | null;
+  // Замены со свободным остатком, когда товара не хватает (S35).
+  substitutes: OrderSubstitute[];
+}
+
+export interface OrderSubstitute {
+  product_id: number;
+  code: string;
+  name: string;
+  unit: string;
+  free: string;
+}
+
+// Лист ожидания (S35): клиент ждёт товар; приход в 1С даёт задачу менеджеру.
+export interface WaitingItem {
+  id: number;
+  client_id: number;
+  client: string;
+  product_id: number;
+  product: string;
+  unit: string;
+  quantity: string;
+  docs: string;
+  order_id: number | null;
+  state: "waiting" | "arrived" | "done" | "cancelled";
+  created_at: string;
+  arrived_at: string | null;
 }
 
 export interface OrderFile {

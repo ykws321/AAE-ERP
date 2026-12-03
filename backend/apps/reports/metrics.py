@@ -44,6 +44,9 @@ CATALOG = {
     "lost_sum": "money",
     "lost_lines": "count",
     "lost_clients": "count",
+    "lost_quantity": "qty",
+    # Причина отказа (S35): подпись даёт веб.
+    "reason": "reason",
     "still_products": "count",
     "last_shipped": "date",
     # Качество данных (S50): карточки, справочник, обмен с 1С.
@@ -332,23 +335,40 @@ def discount(lines) -> dict:
 
 
 def lost(lines) -> dict:
-    """Упущенный спрос: сумма и число строк «Товара нет», число клиентов."""
+    """Упущенный спрос: сумма, количество, число строк (отказы и «Товара нет»), клиенты."""
     return {
         "lost_sum": sum((_part(row["amount"]) for row in lines), Decimal(0)),
+        "lost_quantity": sum((_part(row["quantity"]) for row in lines), Decimal(0)),
         "lost_lines": len(lines),
         "lost_clients": len({row["client_id"] for row in lines}),
     }
 
 
+# Отметка склада «Товара нет» при сборке — своя причина рядом с 5 причинами отказа.
+MISSING_REASON = "missing"
+
+
 def lost_by_product(lines, limit: int) -> list[dict]:
-    """Упущенный спрос по товарам: больше клиентов — выше, затем больше сумма."""
+    """Упущенный спрос по товарам: больше клиентов — выше, затем больше сумма.
+
+    Товар вне каталога («нет в ассортименте») — по названию, как его назвал клиент."""
     parts = defaultdict(list)
     for row in lines:
-        parts[row["product_id"]].append(row)
+        parts[row["product_id"] or ("name", row["product"])].append(row)
     found = [{"product": part[0]["product"], "group": part[0]["group"], **lost(part)}
              for part in parts.values()]  # fmt: skip
     found.sort(key=lambda row: (-row["lost_clients"], -row["lost_sum"], row["product"]))
     return found[:limit]
+
+
+def lost_by_reason(lines) -> list[dict]:
+    """Упущенный спрос по причинам (S35): больше сумма — выше."""
+    parts = defaultdict(list)
+    for row in lines:
+        parts[row.get("reason") or MISSING_REASON].append(row)
+    found = [{"reason": reason, **lost(part)} for reason, part in parts.items()]
+    found.sort(key=lambda row: (-row["lost_sum"], -row["lost_lines"], row["reason"]))
+    return found
 
 
 def still(last: dict, end: date, days: int) -> list[dict]:
