@@ -1028,7 +1028,7 @@ export interface OrderLine {
   price: string | null;
   manual: boolean;
   amount: string | null;
-  // Склад: товара нет.
+  // Товара нет: склад или отдел продаж (D-148).
   missing: boolean;
   missing_note: string;
   missing_at: string | null;

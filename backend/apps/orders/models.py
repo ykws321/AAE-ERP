@@ -151,7 +151,7 @@ class Line(models.Model):
     price = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
     manual = models.BooleanField(default=False)
     amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    # Склад: товара нет. Менеджер меняет строку или отменяет заказ.
+    # Товара нет: отмечает склад или, пока склад вне CRM, отдел продаж (D-148).
     missing = models.BooleanField(default=False)
     missing_note = models.CharField(max_length=200, blank=True)
     missing_at = models.DateTimeField(null=True, blank=True)

@@ -1654,7 +1654,7 @@ def shipped_lines(start, end, *, docs: str = "") -> list[dict]:
 
 
 def missing_between(start, end, *, docs: str = "") -> list[dict]:
-    """Упущенный спрос за период: строки, которые склад отметил «Товара нет».
+    """Упущенный спрос за период: строки с отметкой «Товара нет» (склад или отдел продаж, D-148).
 
     Отменённый заказ остаётся: клиент мог отказаться от заказа именно из-за нехватки."""
     rows = _report_lines(docs).filter(
@@ -1796,7 +1796,7 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
 
 
 def _missing_lines(days: int):
-    """Строки, которые склад отметил «Товара нет» за N дней."""
+    """Строки с отметкой «Товара нет» за N дней."""
     return Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))
 
 
@@ -1825,7 +1825,7 @@ def transfer_open(owner_id: int, to_id: int) -> int:
 
 
 def missing_clients(days: int, product_id: int | None = None) -> set[int]:
-    """Лист ожидания: клиенты, чью строку склад отметил «Товара нет» за N дней."""
+    """Лист ожидания: клиенты, чью строку отметили «Товара нет» за N дней."""
     rows = _missing_lines(days)
     if product_id is not None:
         rows = rows.filter(product_id=product_id)
