@@ -295,3 +295,77 @@ def test_bad_client_ref_from_the_connector_is_refused(client, key, ordered):
     answer = connector(client, key, f"{TASKS}/{task['id']}",
                        {"ref": REF, "client": "x' or 1"})  # fmt: skip
     assert answer.status_code == 422
+
+
+PDF = b"%PDF-1.4 waybill Z-2"
+
+
+def printed(client, key, ordered):
+    """Документ создан в 1С: задание выдано и закрыто ответом коннектора."""
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "00000004765"})
+    return task["id"]
+
+
+def send_file(client, key, task_id, data=PDF, name="Накладная 00000004765.pdf"):
+    import base64
+
+    body = {"name": name, "data": base64.b64encode(data).decode()}
+    return connector(client, key, f"{TASKS}/{task_id}/file", body)
+
+
+def test_waybill_form_from_1c_lands_in_the_order_once(client, key, ordered):
+    """S90 (A-043): созданный документ печатается в заказ файлом «накладная», 1 раз."""
+    from apps.orders.models import File
+
+    task_id = printed(client, key, ordered)
+    wanted = [t for t in connector(client, key, TASKS).json()["tasks"] if t["kind"] == "print"]
+    assert wanted == [{"id": task_id, "kind": "print", "ref": REF, "number": "00000004765"}]
+    answer = send_file(client, key, task_id)
+    assert answer.status_code == 200, answer.content
+    item = File.objects.get(pk=answer.json()["file"])
+    assert (item.kind, item.order_id, item.added_by) == ("waybill", ordered["id"], None)
+    view = client.get(f"{API}/{ordered['id']}").json()
+    assert view["stage"] == "documents"  # первый документ ведёт заказ к документам
+    assert connector(client, key, TASKS).json()["tasks"] == []
+    again = send_file(client, key, task_id)
+    assert again.json()["file"] == item.pk
+    assert File.objects.filter(order_id=ordered["id"], kind="waybill").count() == 1
+    assert AuditLog.objects.filter(action="orders.onec_file_added").count() == 1
+
+
+def test_print_is_asked_for_a_day_only(client, key, ordered):
+    task_id = printed(client, key, ordered)
+    WriteTask.objects.filter(pk=task_id).update(done_at=timezone.now() - timedelta(hours=25))
+    assert connector(client, key, TASKS).json()["tasks"] == []
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "code"),
+    [(b"MZ not a pdf", "Накладная.pdf", "attachment_type"),
+     (PDF, "Накладная.exe", "attachment_type"),
+     (b"", "Накладная.pdf", None)],
+)  # fmt: skip
+def test_file_that_is_not_a_pdf_is_refused(client, key, ordered, data, name, code):
+    from apps.orders.models import File
+
+    task_id = printed(client, key, ordered)
+    answer = send_file(client, key, task_id, data=data, name=name)
+    assert answer.status_code == 422
+    if code:
+        assert answer.json() == {"error": code}
+    assert File.objects.count() == 0
+
+
+def test_file_for_a_document_not_created_is_refused(client, key, ordered):
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert send_file(client, key, task["id"]).json() == {"error": "task_not_done"}
+    assert send_file(client, key, 99999).status_code == 404
+
+
+def test_file_route_needs_the_key(client, key, ordered):
+    task_id = printed(client, key, ordered)
+    answer = client.post(f"{TASKS}/{task_id}/file", data="{}", content_type="application/json")
+    assert answer.status_code == 401

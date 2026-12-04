@@ -1,5 +1,6 @@
 """Маршруты коннектора 1С. Вход по ключу коннектора, а не по сессии человека."""
 
+import base64
 from datetime import datetime
 from typing import Literal
 
@@ -10,6 +11,8 @@ from pydantic import Field
 from apps.accounts.permissions import require_action, require_section
 from apps.catalog import service as catalog
 from apps.ledger import service as ledger
+from apps.orders import service as orders
+from config.errors import ApiProblem
 
 from . import service
 
@@ -101,6 +104,23 @@ def task_result(request, task_id: int, body: ResultIn):
                                posted=body.posted, error=body.error, text=body.text,
                                client=body.client)  # fmt: skip
     return {"status": task.status}
+
+
+class PrintIn(Schema):
+    """Печатная форма документа задания: PDF в base64 (S90)."""
+
+    name: str = Field(min_length=1, max_length=255)
+    data: str = Field(min_length=1, max_length=28_000_000)
+
+
+@router.post("/tasks/{task_id}/file", auth=ConnectorAuth())
+def task_file(request, task_id: int, body: PrintIn):
+    try:
+        data = base64.b64decode(body.data, validate=True)
+    except ValueError:
+        raise ApiProblem(422, "bad_file") from None
+    item = orders.onec_file(request.auth, task_id, name=body.name, data=data)
+    return {"file": item.pk}
 
 
 def build(payloads) -> dict:

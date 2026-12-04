@@ -111,6 +111,7 @@ export const t = {
     line_without_price: "У строки заказа нет цены.",
     // Ответы коннектору 1С: человек их не видит, текст — для журнала.
     task_not_taken: "Задание записи в 1С не выдано коннектору.",
+    task_not_done: "Документ в 1С ещё не создан.",
     unknown_error: "Коннектор прислал незнакомый код ошибки.",
     // Замены, лист ожидания, упущенный спрос (S35).
     too_many_substitutes: "У товара может быть не больше 10 замен.",
@@ -3398,6 +3399,7 @@ export const t = {
     "orders.purchase_ordered": "Закуп: заказали у поставщика",
     "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
     "orders.onec_post_set": "Изменён режим накладной в 1С",
+    "orders.onec_file_added": "Печатная форма накладной из 1С в заказе",
     "prices.downloaded": "Прайс скачан",
     "reports.exported": "Отчёт выгружен в Excel",
     "reports.analysis": "Разбор ИИ по прогнозу компании",
@@ -3457,6 +3459,7 @@ export const t = {
     "orders.purchase_ordered": "Закуп: заказали у поставщика",
     "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
     "orders.onec_post_set": "Изменён режим накладной в 1С",
+    "orders.onec_file_added": "Печатная форма накладной из 1С в заказе",
   } as Record<string, string>,
   // Раздел «Прайс» (S34, D-069): сборка прайса под индустрию и отправка клиенту.
   prices: {

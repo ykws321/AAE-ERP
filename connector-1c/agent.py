@@ -4,13 +4,15 @@
 - страница не больше 500 записей, пауза между страницами;
 - ответ 1С медленнее 5 секунд останавливает чтение;
 - первое полное чтение идёт вне рабочего времени;
-- коннектор читает 1С; пишет только накладные по заданиям CRM (S10, writer.py).
+- коннектор читает 1С; пишет только накладные по заданиям CRM (S10, writer.py) и печатает
+  их форму в заказ (S90, printer.py).
 
 Запуск:  python agent.py                  читает 1С и шлёт записи в CRM
          python agent.py --changes        только изменения справочников и срез цен (T15)
          python agent.py --dump ПАПКА     читает 1С и пишет страницы в папку
          python agent.py --replay ПАПКА   шлёт в CRM страницы из папки
-Настройки берутся из окружения: ONEC_ODATA_URL, ONEC_USER, ONEC_PASSWORD, CRM_URL, CRM_TOKEN.
+Настройки берутся из окружения: ONEC_ODATA_URL, ONEC_USER, ONEC_PASSWORD, CRM_URL, CRM_TOKEN;
+ONEC_COM — база для печати форм через COM (S90, printer.py), без неё форм нет.
 Пароль и ключ не пишутся в журнал и в файлы.
 """
 
@@ -27,6 +29,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import printer
 import writer
 
 PAGE = 500
@@ -448,6 +451,18 @@ def read_changes(onec, sink, versions: dict, *, sleep=None, log=print) -> dict:
     return found
 
 
+def open_printer(env):
+    """Печать форм через COM (S90): ONEC_COM задан и 1С открылась. Иначе None и 1 строка."""
+    if not env.get("ONEC_COM"):
+        return None
+    try:
+        return printer.Printer.connect(env["ONEC_COM"], env.get("ONEC_USER", ""),
+                                       env.get("ONEC_PASSWORD", ""))  # fmt: skip
+    except printer.Unavailable as problem:
+        print("Печать форм 1С недоступна:", problem, file=sys.stderr)
+        return None
+
+
 def main(argv=None, *, now=None) -> int:
     parser = argparse.ArgumentParser(description="Коннектор 1С → CRM")
     parser.add_argument("--dump", metavar="ПАПКА", help="писать страницы в папку, а не в CRM")
@@ -544,7 +559,7 @@ def main(argv=None, *, now=None) -> int:
                 if crm is not None:
                     # Задания записи (S10) — до чтения: срез остатков уже видит новый документ.
                     try:
-                        writer.run_writes(onec, crm)
+                        writer.run_writes(onec, crm, printer=open_printer(env))
                     except Stop as problem:
                         print("Запись в 1С остановлена:", problem, file=sys.stderr)
                 if args.changes:
