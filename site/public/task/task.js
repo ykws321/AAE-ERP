@@ -10,7 +10,8 @@ A.initScroll(); A.grain($('.grain'));
 const hero = $('.hero'), head = $('.head');
 const BASE = '/media/task/scene/';
 /* сцены с видео превращения; у остальных — смена кадра */
-const SCENES = { cakes: { video: true }, bread: { video: true }, meat: { video: true }, cafe: { video: false }, trade: { video: false } };
+/* top: первая строка кадра (из 720), где струя уже чёткая. Выше струя идёт до верха раздела: льют сверху, из-за кадра. */
+const SCENES = { cakes: { video: true, top: 82 }, bread: { video: true, top: 64 }, meat: { video: true }, cafe: { video: false }, trade: { video: false } };
 const scene = (t) => SCENES[t.scene] ? Object.assign({ id: t.scene }, SCENES[t.scene]) : null;
 const still = (s, n) => `${BASE}${s.id}-${n}.webp`;
 const fromPrice = (ids) => { const v = ids.map((id) => byId[id].price).filter((x) => x != null); return v.length ? money(Math.min(...v)) : 'по запросу'; };
@@ -34,10 +35,27 @@ function dish(t, first) {
   old.forEach((o) => gsap.to(o, { opacity: 0, scale: 1.06, duration: .45, ease: 'power2.in', onComplete: () => o.remove() }));
 }
 const layout = (t) => { const n = t.ids.length, R = 40, s = n <= 3 ? 25 : n <= 5 ? 22 : n <= 7 ? 19 : 16.5; return t.ids.map((id, k) => { const a = (-90 + 180 / n + 360 / n * k) * Math.PI / 180; return { id, x: 50 + Math.cos(a) * R, y: 50 + Math.sin(a) * R, s, a }; }); };
+/* Labels and lines follow the real size of the stage, so they are placed again whenever it changes.
+   A label never runs past the page margin: near a side of a phone it moves in. A line that comes to a bowl from above
+   stops under its label and does not cut it. */
+let curL = null;
+function place() {
+  const L = curL, st = $('#stage').getBoundingClientRect(), labs = $$('.sat__lab', satsEl); if (!L || !st.width) return;
+  const vw = document.documentElement.clientWidth, m = 16;
+  /* from the end positions of the layout, not from the screen: the bowls may still be flying in */
+  labs.forEach((lb, i) => { const o = L[i], w = lb.offsetWidth, cx = st.left + st.width * o.x / 100; const dx = Math.max(0, m - (cx - w / 2)) - Math.max(0, cx + w / 2 - (vw - m)); lb.style.setProperty('--nx', dx.toFixed(1) + 'px'); });
+  linesEl.innerHTML = L.map((o, i) => {
+    const c = Math.cos(o.a), s = Math.sin(o.a); let r = 40 - o.s / 2 + 1;
+    if (s < -.35 && labs[i]) { const lb = o.y + o.s * .46 + labs[i].offsetHeight / st.height * 100 + 1.5; r = Math.max(29, Math.min(r, (lb - 50) / s)); }
+    return `<line pathLength="1" x1="${50 + c * 26}" y1="${50 + s * 26}" x2="${50 + c * r}" y2="${50 + s * r}"/>`;
+  }).join('');
+}
+if (window.ResizeObserver) new ResizeObserver(() => place()).observe($('#stage'));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
 function drawSats(t, first) {
   const L = layout(t);
   satsEl.innerHTML = L.map((o) => { const p = byId[o.id]; return `<button class="sat rb" data-open="${o.id}" data-cur="Открыть" aria-label="${esc(p.name)}, ${money(p.price)} за кг" style="left:${o.x}%;top:${o.y}%;width:${o.s}%">${bowl(p).replace(/^<span class="rb[^>]*>|<\/span>$/g, '')}<span class="sat__lab">${esc(p.name)}<span>${money(p.price)}${p.price == null ? '' : ' за кг'}</span></span></button>`; }).join('');
-  linesEl.innerHTML = L.map((o) => { const c = Math.cos(o.a), s = Math.sin(o.a); return `<line pathLength="1" x1="${50 + c * 26}" y1="${50 + s * 26}" x2="${50 + c * (40 - o.s / 2 + 1)}" y2="${50 + s * (40 - o.s / 2 + 1)}"/>`; }).join('');
+  curL = L; place();
   if (first || reduce) return;
   gsap.from('.sat', { scale: 0, left: '50%', top: '50%', duration: 1.1, ease: 'elastic.out(1,.62)', stagger: .05 });
   gsap.fromTo('#lines line', { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: .7, ease: 'power2.out', stagger: .05, delay: .3 });
@@ -95,9 +113,13 @@ function playBuild() {
     buildTw = gsap.to(b, { clipPath: 'circle(75% at 50% 50%)', duration: 1.8, ease: 'power2.inOut', onUpdate() { lightLegend(this.progress()); }, onComplete: () => { gsap.set(a, { opacity: 0 }); finish(true); } });
     return;
   }
-  if (!un) { const u = new AAEFlow.Unpack(720, 720); un = u.ok ? u : false; }
+  if (!un) { const u = new AAEFlow.Unpack(720, 720, { edge: 1.6, lo: .3 }); un = u.ok ? u : false; }
   if (!un) return finish(true);
-  cv.width = 720; cv.height = 720; const x = cv.getContext('2d');
+  /* струя: холст тянется вверх до верха раздела; раздел режет его по своему краю */
+  const box = sceneEl.closest('.build__in') || sceneEl, k = 720 / (sceneEl.clientWidth || 720);
+  const ext = s.top ? Math.max(0, Math.round((sceneEl.getBoundingClientRect().top - box.getBoundingClientRect().top) * k)) : 0;
+  cv.width = 720; cv.height = 720 + ext; const x = cv.getContext('2d');
+  if (ext) { cv.style.top = -(ext / k) + 'px'; cv.style.height = `calc(100% + ${ext / k}px)`; }
   vid = document.createElement('video'); vid.muted = true; vid.playsInline = true; vid.setAttribute('playsinline', ''); vid.preload = 'auto'; vid.src = `${BASE}${s.id}.mp4`;
   const v = vid;
   const fail = () => { if (v !== vid) return; stopVideo(); finish(false); };
@@ -106,7 +128,20 @@ function playBuild() {
   v.addEventListener('playing', () => {
     if (v !== vid) return;
     gsap.to(a, { opacity: 0, duration: .25, delay: .05 });
-    const tick = () => { if (v !== vid || !playing) return; if (un.frame(v)) { x.clearRect(0, 0, 720, 720); x.drawImage(un.cv, 0, 0); } if (v.duration) lightLegend(v.currentTime / v.duration); requestAnimationFrame(tick); };
+    const tick = () => {
+      if (v !== vid || !playing) return;
+      if (un.frame(v)) {
+        x.clearRect(0, 0, 720, 720 + ext);
+        if (!s.top) x.drawImage(un.cv, 0, ext);
+        else {
+          /* кадр без затухающего верха; над ним — чёткая строка струи, вытянутая вверх (2 раза: струя плотная) */
+          x.drawImage(un.cv, 0, s.top, 720, 720 - s.top, 0, ext + s.top, 720, 720 - s.top);
+          for (let i = 0; i < 2; i++) x.drawImage(un.cv, 0, s.top, 720, 2, 0, 0, 720, ext + s.top + 1);
+        }
+      }
+      if (v.duration) lightLegend(v.currentTime / v.duration);
+      requestAnimationFrame(tick);
+    };
     tick();
   }, { once: true });
   const p = v.play(); if (p && p.catch) p.catch(fail);

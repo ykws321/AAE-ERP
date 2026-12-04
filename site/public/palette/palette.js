@@ -45,7 +45,8 @@ function init() {
   $$('.band').forEach((b, i) => {
     const p = byId[b.dataset.p], items = P.filter((x) => x.cat === b.dataset.cat);
     b.style.setProperty('--c', p.hex); b.style.setProperty('--on', '#fff');
-    if (tex(p)) $('.band__tex', b).style.backgroundImage = `url(${tex(p, small ? 's' : 'l')})`;
+    /* a dry band shows its photo itself, so it takes the large one on a phone too (a 3x screen blurs the small one) */
+    if (tex(p)) $('.band__tex', b).style.backgroundImage = `url(${tex(p, small && b.dataset.flow === 'drip' ? 's' : 'l')})`;
     $('.band__label i', b).textContent = SITE.fromPrice(items);
     b.cols = [css(mix(p.hex, .04)), css(mix(p.hex, .22)), css(mix(p.hex, -.2))];
     b.addEventListener('click', (e) => { e.preventDefault(); setFilter({ cat: b.dataset.cat, set: null }); go('#catalog'); });
@@ -195,12 +196,13 @@ function init() {
 
   /* ---------- hero: real footage of the product on the wet bands, crumbs with depth on the dry ones */
   const heroEl = $('.hero'), wallEl = $('.wall'), bandEls = $$('.band');
-  /* Frame facts of each clip, in parts of the frame: the lip row and the lowest row of the product per column. */
+  /* Frame facts of each clip, in parts of the frame. lip: the row on the lower edge of the band, 4% above the product's own
+     wavy lip, so the band ends inside the mass. prof: the lowest row of the product per column (lip and drips). */
   const FLOWS = {
-    rasp: { id: 'rasp', base: '/media/flow/', vw: 688, vh: 1024, lip: .578, focus: [[.30, .504], [.56, .396]], focusSmall: .7123,
-      prof: [0.598,0.599,0.603,0.606,0.679,0.69,0.695,0.699,0.7,0.701,0.701,0.7,0.697,0.693,0.686,0.636,0.61,0.606,0.604,0.603,0.603,0.603,0.603,0.603,0.604,0.606,0.608,0.61,0.612,0.616,0.741,0.761,0.768,0.771,0.774,0.776,0.777,0.777,0.777,0.776,0.773,0.77,0.763,0.752,0.666,0.631,0.62,0.618,0.616,0.616,0.616,0.618,0.622,0.624,0.626,0.628,0.63,0.632,0.636,0.649,0.733,0.822,0.858,0.865,0.872,0.875,0.878,0.879,0.88,0.88,0.88,0.878,0.876,0.872,0.867,0.859,0.811,0.724,0.64,0.632,0.628,0.626,0.624,0.624,0.622,0.622,0.62,0.619,0.618,0.618,0.62,0.624,0.679,0.695,0.701,0.704,0.706,0.706,0.706,0.705,0.703,0.699,0.69,0.63,0.61,0.606,0.604,0.604,0.604,0.604,0.604,0.606,0.608,0.611,0.618,0.639,0.749,0.762,0.769,0.772,0.775,0.777,0.777,0.777,0.776,0.775,0.772,0.768,0.759,0.715,0.636,0.616,0.61,0.608,0.606,0.604,0.604,0.603] },
-    apple: { id: 'apple', base: '/media/flow/', vw: 688, vh: 1024, lip: .611, focus: [[.30, .315], [.60, .4395]], focusSmall: .0854,
-      prof: [0.632,0.634,0.64,0.645,0.663,0.702,0.731,0.735,0.741,0.742,0.743,0.743,0.743,0.741,0.738,0.734,0.722,0.678,0.656,0.647,0.638,0.638,0.638,0.64,0.642,0.644,0.644,0.646,0.653,0.662,0.679,0.698,0.722,0.803,0.897,0.905,0.912,0.916,0.919,0.92,0.921,0.921,0.921,0.919,0.917,0.913,0.906,0.897,0.812,0.751,0.715,0.698,0.683,0.673,0.657,0.647,0.642,0.638,0.636,0.632,0.63,0.63,0.63,0.631,0.631,0.631,0.63,0.63,0.631,0.634,0.636,0.636,0.638,0.64,0.646,0.648,0.655,0.665,0.681,0.71,0.755,0.769,0.777,0.782,0.786,0.787,0.788,0.788,0.788,0.788,0.786,0.782,0.777,0.771,0.755,0.671,0.655,0.653,0.651,0.647,0.646,0.644,0.645,0.646,0.646,0.646,0.646,0.646,0.646,0.646,0.647,0.647,0.649,0.653,0.663,0.673,0.687,0.702,0.733,0.75,0.757,0.761,0.764,0.765,0.765,0.765,0.763,0.761,0.755,0.745,0.692,0.681,0.658,0.646,0.634,0.63,0.628,0.626] }
+    rasp: { id: 'rasp', base: '/media/flow/', vw: 1032, vh: 1536, straight: true, lip: 0.552, focus: [[.30, .504], [.56, .396]], focusSmall: .7123,
+      prof: [0.598,0.599,0.602,0.611,0.685,0.693,0.698,0.701,0.701,0.701,0.701,0.699,0.695,0.687,0.635,0.611,0.607,0.605,0.603,0.603,0.603,0.603,0.605,0.607,0.609,0.609,0.611,0.617,0.738,0.76,0.768,0.773,0.775,0.777,0.777,0.777,0.777,0.775,0.771,0.766,0.757,0.7,0.632,0.622,0.618,0.617,0.617,0.617,0.62,0.623,0.625,0.628,0.63,0.631,0.634,0.647,0.696,0.822,0.858,0.865,0.871,0.876,0.878,0.88,0.88,0.88,0.879,0.877,0.874,0.87,0.863,0.846,0.725,0.65,0.632,0.628,0.626,0.624,0.623,0.622,0.621,0.62,0.618,0.618,0.62,0.624,0.633,0.695,0.701,0.704,0.706,0.706,0.706,0.705,0.702,0.697,0.682,0.615,0.609,0.605,0.605,0.603,0.605,0.605,0.607,0.609,0.612,0.619,0.676,0.755,0.766,0.771,0.775,0.777,0.778,0.778,0.777,0.776,0.773,0.768,0.76,0.712,0.633,0.613,0.61,0.607,0.605,0.605,0.603] },
+    apple: { id: 'apple', base: '/media/flow/', vw: 1032, vh: 1536, straight: true, lip: 0.585, focus: [[.30, .315], [.60, .4395]], focusSmall: .0854,
+      prof: [0.632,0.635,0.64,0.648,0.68,0.721,0.734,0.739,0.742,0.743,0.743,0.743,0.742,0.74,0.734,0.723,0.677,0.656,0.645,0.638,0.638,0.639,0.64,0.643,0.644,0.646,0.65,0.661,0.678,0.699,0.722,0.863,0.898,0.908,0.913,0.917,0.92,0.921,0.921,0.921,0.92,0.917,0.913,0.908,0.898,0.811,0.75,0.714,0.693,0.682,0.667,0.652,0.645,0.64,0.637,0.633,0.63,0.63,0.63,0.631,0.631,0.631,0.63,0.63,0.632,0.634,0.636,0.636,0.639,0.644,0.648,0.654,0.664,0.68,0.71,0.755,0.772,0.779,0.783,0.786,0.788,0.788,0.788,0.788,0.786,0.784,0.779,0.771,0.76,0.671,0.656,0.654,0.652,0.647,0.645,0.644,0.645,0.646,0.646,0.645,0.645,0.645,0.646,0.648,0.648,0.65,0.655,0.664,0.675,0.693,0.712,0.743,0.755,0.76,0.763,0.765,0.765,0.765,0.764,0.761,0.756,0.745,0.691,0.674,0.657,0.64,0.632,0.628,0.627] }
   };
   const flow = window.AAEFlow ? new AAEFlow.Flow(wallEl, { reduce, base: '/media/flow/' }) : null;
   if (flow) bandEls.forEach((b) => { const f = FLOWS[b.dataset.p]; if (b.dataset.flow === 'drip' && f) flow.add(b, f); });
@@ -208,17 +210,23 @@ function init() {
   const capGrow = () => { if (!flow) return; const W = wallEl.clientWidth; flow.items.forEach((it) => { const r = Math.min(.9, flow.frameWidth(it) * .985 / W); it.band.style.setProperty('--hg', Math.max(1, Math.min(1.9, 3.2 * r / (1 - r))).toFixed(3)); }); };
   capGrow();
   const crumbs = FX && !reduce ? new FX.Crumbs($('.hero__dust'), heroEl, { max: small ? 520 : 1500 }) : null;
-  if (FX) bandEls.forEach((b, i) => { const fl = b.dataset.flow, hex = byId[b.dataset.p].hex; if (fl === 'drip' && FLOWS[b.dataset.p]) return;
+  /* a dry band is one photo of the product that ends in its own heap edge (HEAPS); without such a photo the band photo
+     runs on to a drawn ragged edge (fx.js Edge). The flying crumbs take the colours of the photo. */
+  const HEAPS = { cocoa: { src: '/media/band/cocoa.webp', e: .6237 }, paprika: { src: '/media/band/paprika.webp', e: .7366 }, poppy: { src: '/media/band/poppy.webp', e: .7232 } };
+  const edges = [];
+  if (FX) bandEls.forEach((b, i) => { const fl = b.dataset.flow, p = byId[b.dataset.p], hex = p.hex, hp = HEAPS[b.dataset.p]; if (fl === 'drip' && FLOWS[b.dataset.p]) return;
     const type = fl === 'seed' ? 'seed' : 'powder'; if (crumbs) crumbs.add(b, { type, hex });
-    b.insertAdjacentHTML('beforeend', `<span class="band__crumb" style="background-image:url(${FX.edgeStrip(hex, type, i * 5 + 2)})"></span>`);
+    if (hp || tex(p)) { const e = hp ? new FX.Heap(b, hp.src, hp.e) : new FX.Edge(b, tex(p, 'l'), type, i * 5 + 2); edges.push(e);
+      e.img.addEventListener('load', () => { if (crumbs) crumbs.recolor(b, e.colors()); }, { once: true }); }
     if (fine && crumbs) b.addEventListener('pointerenter', () => crumbs.burst(b, type === 'seed' ? 14 : 70)); });
   if (fine) wallEl.addEventListener('pointermove', (e) => { for (const b of bandEls) { const r = b.getBoundingClientRect(); b.style.setProperty('--mx', (e.clientX - r.left) + 'px'); b.style.setProperty('--my', (e.clientY - r.top) + 'px'); } }, { passive: true });
   const heroFX = { start() { if (reduce) return; if (crumbs) crumbs.start(); }, stop() { if (crumbs) crumbs.stop(); } };
   const setLines = () => { if (crumbs) crumbs.setLines($$('.hero__title .ln__in')); };
 
   /* footage loop: the canvas is drawn again only when a frame, a fade or a band width changes */
-  const drawFlow = () => { if (flow) flow.draw(); };
-  if (flow) { flow.size(); drawFlow(); gsap.ticker.add(drawFlow); }
+  const drawFlow = () => { if (flow) flow.draw(); for (const e of edges) e.draw(); };
+  if (flow) flow.size();
+  drawFlow(); gsap.ticker.add(drawFlow);
   let rsz; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (flow) flow.size(); capGrow(); fitWord(); setLines(); }, 200); });
 
   /* ---------- hero: intro. The preloader bars shrink into the bands. */

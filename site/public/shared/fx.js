@@ -280,38 +280,153 @@ class Liquid {
 function sprite(size, draw) { const k = 3, c = document.createElement('canvas'); c.width = c.height = Math.ceil(size * k); const x = c.getContext('2d'); x.scale(k, k); x.translate(size / 2, size / 2); draw(x); return { c, s: size }; }
 function poly(R, r, n) { const pts = []; for (let i = 0; i < n; i++) { const a = i / n * 6.283 + R() * .5, rr = r * (.68 + R() * .5); pts.push([Math.cos(a) * rr, Math.sin(a) * rr]); } return pts; }
 function trace(x, pts) { x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); }
-function makeSprites(hex, type, seed) {
-  const R = rng(seed || 5), S = { crumb: [], near: [], cols: [], haze: null };
-  for (let i = 0; i < 6; i++) S.cols.push(css(mix(hex, (R() - .55) * .5)));
+function makeSprites(hex, type, seed, photo) {
+  const R = rng(seed || 5), S = { crumb: [], cols: [] };
+  for (let i = 0; i < 6; i++) S.cols.push(photo ? photo[i % photo.length] : css(mix(hex, (R() - .55) * .5)));
   for (let i = 0; i < 9; i++) {
-    const r = type === 'seed' ? 1.7 + R() * 1 : 1.8 + R() * 2.6, tone = (R() - .5) * .3;
+    const r = type === 'seed' ? 1.7 + R() * 1 : 1.1 + R() * 1.4, tone = (R() - .5) * .3;
     S.crumb.push(sprite(r * 2 + 5, (x) => {
       const pts = type === 'seed' ? null : poly(R, r, 6 + (R() * 4 | 0));
       const shape = (dx, dy) => { if (pts) { x.save(); x.translate(dx, dy); trace(x, pts); x.restore(); } else { x.beginPath(); x.ellipse(dx, dy, r, r * .84, .4, 0, 7); } };
       x.fillStyle = 'rgba(0,0,0,.2)'; shape(r * .14, r * .3); x.fill();
       const g = x.createRadialGradient(-r * .35, -r * .42, r * .08, 0, 0, r * 1.2);
-      const base = css(mix(hex, tone)).replace('rgba(', '').split(',').slice(0, 3).map(Number), hx = '#' + base.map((v) => v.toString(16).padStart(2, '0')).join('');
+      const base = css(mix(photo ? photo[i % photo.length] : hex, photo ? tone * .5 : tone)).replace('rgba(', '').split(',').slice(0, 3).map(Number), hx = '#' + base.map((v) => v.toString(16).padStart(2, '0')).join('');
       g.addColorStop(0, css(mix(hx, type === 'seed' ? .5 : .36))); g.addColorStop(.5, css(mix(hx, .02))); g.addColorStop(1, css(mix(hx, -.5)));
       x.fillStyle = g; shape(0, 0); x.fill();
       x.fillStyle = `rgba(255,255,255,${type === 'seed' ? .55 : .22})`; x.beginPath(); x.arc(-r * .32, -r * .38, r * (type === 'seed' ? .16 : .2), 0, 7); x.fill();
     }));
   }
-  for (let i = 0; i < 5; i++) { const r = 3 + R() * 5, sq = .7 + R() * .3, rot = R() * 3;
-    S.near.push(sprite(r * 2 + 2, (x) => { x.rotate(rot); x.scale(1, sq); const g = x.createRadialGradient(-r * .2, -r * .2, 0, 0, 0, r); g.addColorStop(0, css(mix(hex, .12), .8)); g.addColorStop(.45, css(mix(hex, -.05), .55)); g.addColorStop(1, css(mix(hex, -.1), 0)); x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 7); x.fill(); })); }
-  S.haze = sprite(220, (x) => { const g = x.createRadialGradient(0, 0, 0, 0, 0, 110); g.addColorStop(0, css(mix(hex, .1), .05)); g.addColorStop(1, css(mix(hex, .1), 0)); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 110, 0, 7); x.fill(); });
   return S;
 }
-/* the lower edge of a powder band falls apart into grains */
-function edgeStrip(hex, type, seed) {
-  const w = 720, h = 40, c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const x = c.getContext('2d'); x.scale(2, 2); const R = rng(seed || 3);
-  for (let i = 0, n = type === 'seed' ? 700 : 3600; i < n; i++) {
-    const y = -Math.log(1 - R() * .999) * (type === 'seed' ? 5 : 6.5); if (y > h - 2) continue;
-    const r = type === 'seed' ? 1.2 + R() * 1.1 : .35 + R() * R() * 1.5, px = R() * w;
-    if (type === 'seed') { x.fillStyle = css(mix(hex, -.4), .35); x.beginPath(); x.arc(px + .5, y + .9, r, 0, 7); x.fill(); const g = x.createRadialGradient(px - r * .3, y - r * .35, 0, px, y, r * 1.1); g.addColorStop(0, css(mix(hex, .45))); g.addColorStop(1, css(mix(hex, -.25))); x.fillStyle = g; }
-    else x.fillStyle = css(mix(hex, (R() - .55) * .55), Math.max(.25, 1 - y / h * .9));
-    x.beginPath(); x.arc(px, y, r, 0, 7); x.fill();
+/* The lower edge of a dry band (powder, seeds): the photo of the band runs on below the edge, mirrored at the
+   edge so the colours go on without a step, and ends in a ragged contour; then grains cut out of the same photo,
+   densest at the contour, with their own shade and a soft shadow. All of it lies on the page background, under
+   the band: nothing inside the band is cut. Grains are fixed to the left edge of the band, so they stay in place
+   while the band changes its width; a grain outside the band fades out, so there is no straight cut. */
+/* dz: how far the contour runs below the edge; ch: rows of grains below the edge; oct: [wavelength, weight] of
+   the contour noises; gr: grain radius; fall: how far the grains fall, px */
+/* dz: how deep the product runs on below the band (px at a wall 432 px high); the wet bands run on by about as much */
+const EDGE = { seed: { dz: 22, ch: 96, n: 1500, oct: [[34, .45], [12, .35], [5, .2]], gr: [1.4, 2.9], fall: 7 },
+  powder: { dz: 30, ch: 116, n: 7600, oct: [[48, .45], [15, .33], [5, .22]], gr: [.35, 1.9], fall: 11 } };
+class Edge {
+  constructor(band, src, type, seed) {
+    this.T = EDGE[type === 'seed' ? 'seed' : 'powder'];
+    this.type = type; this.band = band; this.pad = 16; this.seed = seed || 7; this.sig = ''; this.MW = 0;
+    const cv = this.cv = document.createElement('canvas'); cv.className = 'band__edge'; cv.setAttribute('aria-hidden', 'true');
+    band.append(cv);
+    this.x = cv.getContext('2d');
+    this.img = new Image(); this.img.decoding = 'async'; this.img.onload = () => { this.sig = ''; this.draw(); }; this.img.src = src;
   }
-  return c.toDataURL('image/png');
+  /* masks and grains in band coordinates, built once for the widest band */
+  build(W, d, z) {
+    const T = this.T, MW = Math.ceil(W + this.pad * 2), MH = Math.round(T.ch * z), R = rng(this.seed), dz = T.dz * z;
+    const layer = () => { const c = document.createElement('canvas'); c.width = Math.ceil(MW * d); c.height = Math.ceil(MH * d); const x = c.getContext('2d'); x.scale(d, d); return [c, x]; };
+    /* the contour: a ragged line made of 2 or 3 noises, below the edge */
+    const step = 1 / d, cols = Math.ceil(MW * d) + 1, yc = new Float32Array(cols), oct = T.oct;
+    const knots = oct.map(([lam]) => Array.from({ length: Math.ceil(MW / lam) + 3 }, () => R()));
+    for (let i = 0; i < cols; i++) {
+      const px = i * step; let v = 0;
+      oct.forEach(([lam, amp], o) => { const f = px / lam, k = Math.floor(f), t = f - k, w = (1 - Math.cos(t * Math.PI)) / 2; v += amp * (knots[o][k] * (1 - w) + knots[o][k + 1] * w); });
+      yc[i] = dz * (.15 + .85 * Math.pow(v, 1.3));
+    }
+    const [mA, a] = layer(); a.fillStyle = '#000';
+    a.beginPath(); a.moveTo(0, 0); for (let i = 0; i < cols; i++) a.lineTo(i * step, yc[i]); a.lineTo(MW, 0); a.closePath(); a.fill();
+    /* grains: densest at the contour, fewer further down; their mask, shade and shadow */
+    const [mG, gx] = layer(), [mS, sx] = layer(), [mH, hx] = layer(), gr = T.gr, n = Math.round(T.n * MW / 720);
+    for (const [o, al] of [[4, .05], [2, .09]]) { hx.fillStyle = `rgba(48,30,18,${al})`; hx.beginPath(); hx.moveTo(0, 0); for (let i = 0; i < cols; i++) hx.lineTo(i * step, yc[i] + o); hx.lineTo(MW, 0); hx.closePath(); hx.fill(); }   /* a soft shadow of the heap */
+    for (let i = 0; i < n; i++) {
+      const xg = R() * MW, dy = -Math.log(1 - R() * .999) * T.fall * z, r = this.type === 'seed' ? gr[0] + R() * (gr[1] - gr[0]) : gr[0] + R() * R() * (gr[1] - gr[0]);
+      const y = yc[Math.min(cols - 1, Math.round(xg * d))] + dy - r * .5; if (y > MH - 3) continue;
+      const rot = .5 + R() * .3, sides = 5 + (R() * 4 | 0), jit = Array.from({ length: sides }, () => .7 + R() * .45);
+      const shape = (c, ox, oy, k) => { c.beginPath(); if (this.type === 'seed') c.ellipse(xg + ox, y + oy, r * k, r * .82 * k, rot, 0, 7); else { for (let j = 0; j < sides; j++) { const t = j / sides * 6.283, rr = r * k * jit[j]; c[j ? 'lineTo' : 'moveTo'](xg + ox + Math.cos(t) * rr, y + oy + Math.sin(t) * rr); } c.closePath(); } };
+      gx.fillStyle = '#000'; shape(gx, 0, 0, 1); gx.fill();
+      if (r > .8) { const sg = sx.createRadialGradient(xg - r * .35, y - r * .4, r * .1, xg, y, r * 1.15); sg.addColorStop(0, `rgba(255,255,255,${this.type === 'seed' ? .14 : .07})`); sg.addColorStop(.5, 'rgba(0,0,0,0)'); sg.addColorStop(1, 'rgba(0,0,0,.24)'); sx.fillStyle = sg; sx.beginPath(); sx.arc(xg, y, r * 1.2, 0, 7); sx.fill(); }
+      hx.fillStyle = `rgba(48,30,18,${r > .8 ? .2 : .09})`; shape(hx, r * .3, r * .65, 1.15); hx.fill();
+    }
+    this.L = { mA, mG, mS, mH, MW, MH }; this.MW = W; this.d = d; this.z = z; this.cv.style.height = MH + 'px';
+    this.G = document.createElement('canvas');
+  }
+  draw() {
+    const b = this.band, bw = b.clientWidth, bh = b.clientHeight, img = this.img, W = (b.parentElement || b).clientWidth;
+    const d = Math.min(2, devicePixelRatio || 1);
+    if (!bw || !bh || !img.complete || !img.naturalWidth) return;
+    const sig = [bw, bh, W, d].join(',');
+    if (sig === this.sig) return; this.sig = sig;
+    const z = Math.round(Math.min(1.15, Math.max(.65, bh / 432)) * 20) / 20;   /* depth follows the wall height */
+    if (W > this.MW || d !== this.d || z !== this.z) this.build(Math.max(W, this.MW), d, z);
+    const L = this.L, pad = this.pad, cw = bw + pad * 2, ch = L.MH, cv = this.cv, x = this.x;
+    if (cv.width !== Math.round(cw * d) || cv.height !== Math.round(ch * d)) { cv.width = Math.round(cw * d); cv.height = Math.round(ch * d); }
+    /* the photo as CSS draws it: center/cover in a box as tall as the band and this canvas, so below the band the same
+       photo simply runs on (palette.css .band__tex) */
+    b.style.setProperty('--sp', L.MH + 'px');
+    const BH = bh + L.MH, s = Math.max(bw / img.naturalWidth, BH / img.naturalHeight), dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    const g = this.G; g.width = cv.width; g.height = cv.height; const k = g.getContext('2d'); k.setTransform(d, 0, 0, d, 0, 0); k.imageSmoothingQuality = 'high';
+    k.drawImage(img, pad + (bw - dw) / 2, (BH - dh) / 2 - bh, dw, dh);
+    /* the photo part down to the contour, inside the band columns; the grains anywhere */
+    x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, cw, ch);
+    x.globalCompositeOperation = 'source-over'; x.drawImage(L.mH, 0, 0, L.mH.width / d, L.mH.height / d);
+    const P = document.createElement('canvas'); P.width = g.width; P.height = g.height; const pk = P.getContext('2d');
+    pk.drawImage(g, 0, 0); pk.globalCompositeOperation = 'destination-in'; pk.setTransform(d, 0, 0, d, 0, 0); pk.drawImage(L.mA, 0, 0, L.mA.width / d, L.mA.height / d);
+    pk.setTransform(1, 0, 0, 1, 0, 0); pk.globalCompositeOperation = 'destination-in'; pk.fillRect(pad * d, 0, bw * d, P.height);
+    k.globalCompositeOperation = 'destination-in'; k.setTransform(d, 0, 0, d, 0, 0); k.drawImage(L.mG, 0, 0, L.mG.width / d, L.mG.height / d);
+    k.globalCompositeOperation = 'source-atop'; k.drawImage(L.mS, 0, 0, L.mS.width / d, L.mS.height / d);
+    x.drawImage(g, 0, 0, cw, ch); x.drawImage(P, 0, 0, cw, ch);
+    /* the contour shadow and the grains outside the band fade out */
+    x.globalCompositeOperation = 'destination-out';
+    for (const [x0, x1] of [[0, pad], [cw, cw - pad]]) { const f = x.createLinearGradient(x0, 0, x1, 0); f.addColorStop(0, '#000'); f.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = f; x.fillRect(Math.min(x0, x1), 0, pad, ch); }
+    x.globalCompositeOperation = 'source-over';
+  }
+  /* colours of the photo near its lower edge: the flying crumbs take them */
+  colors(k = 12) {
+    const img = this.img; if (!img.complete || !img.naturalWidth) return null;
+    const c = document.createElement('canvas'); c.width = 48; c.height = 12; const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, img.naturalHeight * .8, img.naturalWidth, img.naturalHeight * .2, 0, 0, 48, 12);
+    const px = x.getImageData(0, 0, 48, 12).data, out = [], R = rng(this.seed + 11);
+    for (let i = 0; i < k; i++) { const j = ((R() * 48 | 0) + (R() * 12 | 0) * 48) * 4; out.push('#' + [px[j], px[j + 1], px[j + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')); }
+    return out;
+  }
+}
+
+/* A dry band drawn from one photo of the product that ends in its own heap edge, the paper keyed out (tools/key_heap.py).
+   The layer fills the band; below the band the same photo shows the edge and the grains on the page. e: the row (part of
+   the height) where the layer ends. Below the band the sides thin out, except at the edge of the page. */
+class Heap {
+  constructor(band, src, e) {
+    this.band = band; this.e = e; this.sig = '';
+    const cv = this.cv = document.createElement('canvas'); cv.className = 'band__heap'; cv.setAttribute('aria-hidden', 'true'); band.append(cv);
+    this.x = cv.getContext('2d');
+    this.img = new Image(); this.img.decoding = 'async'; this.img.onload = () => { this.sig = ''; band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
+  }
+  draw() {
+    const b = this.band, bw = b.clientWidth, bh = b.clientHeight, img = this.img, W = (b.parentElement || b).clientWidth;
+    if (!bw || !bh || !img.complete || !img.naturalWidth) return;
+    const d = Math.min(2, devicePixelRatio || 1), outL = b.offsetLeft < .5, outR = b.offsetLeft + bw > W - .5;
+    const sig = [bw, bh, d, outL, outR].join(','); if (sig === this.sig) return; this.sig = sig;
+    const iw = img.naturalWidth, ih = img.naturalHeight, z = Math.min(1.15, Math.max(.65, bh / 432)), off = 6 * z;
+    const s = Math.max(bw / iw, (bh + off) / (this.e * ih)), top = bh + off - this.e * ih * s, H = Math.ceil(top + ih * s);
+    const cv = this.cv, x = this.x, cw = Math.ceil(bw * d), chh = Math.ceil(H * d);
+    if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
+    cv.style.height = H + 'px';
+    x.setTransform(d, 0, 0, d, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, bw, H); x.imageSmoothingQuality = 'high';
+    x.drawImage(img, (bw - iw * s) / 2, top, iw * s, ih * s);
+    /* below the band the sides thin out over F px; the thinning grows in over F px under the band, so the corner is soft */
+    const F = Math.min(18 * z, bw * .2);
+    if (!outL || !outR) {
+      const m = document.createElement('canvas'); m.width = cw; m.height = chh; const k = m.getContext('2d'); k.setTransform(d, 0, 0, d, 0, 0);
+      for (const [x0, on] of [[0, !outL], [bw, !outR]]) { if (!on) continue; const g = k.createLinearGradient(x0, 0, x0 === 0 ? F : bw - F, 0); g.addColorStop(0, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)'); k.fillStyle = g; k.fillRect(x0 === 0 ? 0 : bw - F, bh, F, H - bh); }
+      k.globalCompositeOperation = 'destination-in'; const v = k.createLinearGradient(0, bh, 0, bh + F); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, '#000'); k.fillStyle = v; k.fillRect(0, bh, bw, H - bh);
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-out'; x.drawImage(m, 0, 0); x.globalCompositeOperation = 'source-over';
+    }
+  }
+  /* colours of the layer just above its edge: the flying crumbs take them */
+  colors(k = 12) {
+    const img = this.img; if (!img.complete || !img.naturalWidth) return null;
+    const c = document.createElement('canvas'); c.width = 48; c.height = 12; const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, img.naturalHeight * (this.e - .1), img.naturalWidth, img.naturalHeight * .09, 0, 0, 48, 12);
+    const px = x.getImageData(0, 0, 48, 12).data, out = [], R = rng(17);
+    for (let i = 0; i < k; i++) { const j = ((R() * 48 | 0) + (R() * 12 | 0) * 48) * 4; out.push('#' + [px[j], px[j + 1], px[j + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')); }
+    return out;
+  }
 }
 
 class Crumbs {
@@ -323,7 +438,7 @@ class Crumbs {
     host.addEventListener('pointerleave', () => { this.m.x = this.m.y = -9e3; this.m.vx = this.m.vy = 0; });
   }
   size() { const d = Math.min(2, window.devicePixelRatio || 1); this.W = this.host.offsetWidth; this.H = this.host.offsetHeight; this.cv.width = this.W * d; this.cv.height = this.H * d; this.d = d; }
-  add(el, o) { const e = Object.assign({ el, type: 'powder', rate: 1, st: [], hz: [] }, o); e.S = makeSprites(e.hex, e.type, this.em.length * 7 + 3); for (let i = 0; i < 6; i++) e.st.push({ fx: Math.random(), w: .03 + Math.random() * .09, ph: Math.random() * 6.3, sp: .25 + Math.random() * .6 }); for (let i = 0; i < 4; i++) e.hz.push({ fx: Math.random(), y: Math.random() * 260, v: .12 + Math.random() * .2, ph: Math.random() * 6.3 }); this.em.push(e); return e; }
+  add(el, o) { const e = Object.assign({ el, type: 'powder', rate: 1, st: [] }, o); e.S = makeSprites(e.hex, e.type, this.em.length * 7 + 3); for (let i = 0; i < 6; i++) e.st.push({ fx: Math.random(), w: .03 + Math.random() * .09, ph: Math.random() * 6.3, sp: .25 + Math.random() * .6 }); this.em.push(e); return e; }
   /* letters catch the powder: a mask of each line of type, and a small canvas inside the line for what has settled */
   setLines(els) {
     this.lineEls = els || this.lineEls; this.lines.forEach((l) => l.cv.remove()); this.lines = [];
@@ -350,16 +465,17 @@ class Crumbs {
       for (let i = 0; i < Math.min(14, had); i++) this.L[1].push({ x: cx - hr.left + (Math.random() - .5) * 30, y: cy - hr.top + (Math.random() - .5) * 14, vx: this.m.vx * .25 + (Math.random() - .5) * 2, vy: this.m.vy * .25 - Math.random() * 1.6, g: .03, dr: .985, r: .6 + Math.random() * 1.2, rot: 0, vr: 0, sp: null, c: e.S.cols[(Math.random() * 6) | 0], a: .9, l: 0, m: 120 + Math.random() * 80, e, col: false, t: 0 });
     }
   }
+  /* the crumbs of a band take the colours of its photo */
+  recolor(el, photo) { const e = this.em.find((x) => x.el === el); if (e && photo) e.S = makeSprites(e.hex, e.type, this.em.indexOf(e) * 7 + 3, photo); }
   burst(el, n) { const e = this.em.find((x) => x.el === el); if (e) for (let i = 0; i < n; i++) this.spawn(e, true); }
   spawn(e, hot) {
     if (this.n > this.o.max) return;
     const r = e.el.getBoundingClientRect(), hr = this.host.getBoundingClientRect(), x0 = r.left - hr.left, w = r.width, y0 = r.bottom - hr.top;
     const st = e.st[(Math.random() * e.st.length) | 0], gs = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-    const x = Math.min(x0 + w - 2, Math.max(x0 + 2, x0 + (Math.random() < .3 ? Math.random() : st.fx + gs * st.w) * w)), q = Math.random(), lay = q < .035 ? 2 : q < .44 ? 0 : 1, seed = e.type === 'seed';
+    const x = Math.min(x0 + w - 2, Math.max(x0 + 2, x0 + (Math.random() < .3 ? Math.random() : st.fx + gs * st.w) * w)), q = Math.random(), lay = q < .44 ? 0 : 1, seed = e.type === 'seed';
     const big = seed || (lay === 1 && Math.random() < .09), S = e.S;
     const p = { x, y: y0 - 1 + Math.random() * 5, vx: (Math.random() - .5) * (seed ? .9 : .35), vy: seed ? .6 + Math.random() * 1.6 : .1 + Math.random() * .55 + (hot ? Math.random() * 1.4 : 0), l: 0, e, rot: Math.random() * 6.3, vr: (Math.random() - .5) * (seed ? .3 : .1), b: 0, t: seed ? 1 : 0 };
-    if (lay === 2) { p.sp = S.near[(Math.random() * S.near.length) | 0]; p.sc = (seed ? .55 : 1) * (.6 + Math.random() * .7); p.g = seed ? .16 : .03; p.dr = .99; p.a = .42; p.m = 240; p.col = false; }
-    else if (big) { p.sp = S.crumb[(Math.random() * S.crumb.length) | 0]; p.sc = (lay === 0 ? .62 : 1) * (.8 + Math.random() * .5); p.g = seed ? .1 : .05; p.dr = .992; p.a = lay === 0 ? .7 : 1; p.m = 400; p.col = lay === 1 && Math.random() < .7; }
+    if (big) { p.sp = S.crumb[(Math.random() * S.crumb.length) | 0]; p.sc = (lay === 0 ? .62 : 1) * (.8 + Math.random() * .5); p.g = seed ? .1 : .05; p.dr = .992; p.a = lay === 0 ? .7 : 1; p.m = 400; p.col = lay === 1 && Math.random() < .7; }
     else { p.sp = null; p.r = (lay === 0 ? .38 : .5) + Math.random() * Math.random() * 1.15; p.c = S.cols[(Math.random() * S.cols.length) | 0]; p.g = .011 + Math.random() * .009; p.dr = .9885; p.a = lay === 0 ? .5 : .92; p.m = 300 + Math.random() * 260; p.col = lay === 1 && Math.random() < .75; }
     this.L[lay].push(p);
   }
@@ -384,7 +500,6 @@ class Crumbs {
       for (const s of e.st) s.fx = (s.fx + Math.sin(t * s.sp + s.ph) * .0006 + 1) % 1;
       let want = e.rate * (e.type === 'seed' ? .34 : 4.4) * (w / 290) * this.k * (.45 + .85 * (.5 + .5 * Math.sin(t * .9 + e.st[0].ph)));
       while (want > 0) { if (Math.random() < want) this.spawn(e); want--; }
-      if (e.type !== 'seed') for (const hz of e.hz) { hz.y += hz.v; if (hz.y > 170) { hz.y = 0; hz.fx = Math.random(); } const a = Math.sin(hz.y / 170 * 3.1416); cx.globalAlpha = a; const hx = x0 + hz.fx * w + Math.sin(t * .4 + hz.ph) * 24; cx.drawImage(e.S.haze.c, hx - 110, y0 + hz.y - 80, 220, 220); }
     }
     let n = 0; const fadeY = H - 50;
     for (let lay = 0; lay < 3; lay++) {
@@ -424,5 +539,5 @@ class Runs {
   update(t) { const w = this.host.offsetWidth, k = this.ks * this.kh; this.geo.length = 0; if (this.grow > .02) for (const o of this.d) this.geo.push({ x: o.fx * w, L: Math.max(o.hw + 6, o.L * (k + .05 * Math.sin(t * o.sp + o.ph)) * this.grow), hw: o.hw, src: o }); }
 }
 
-window.AAEFX = { bake, releaseBaker, Liquid, Crumbs, Runs, edgeStrip, makeSprites, rgb01, rng, gl: () => !bakerFail };
+window.AAEFX = { bake, releaseBaker, Liquid, Crumbs, Runs, Edge, Heap, makeSprites, rgb01, rng, gl: () => !bakerFail };
 })();
