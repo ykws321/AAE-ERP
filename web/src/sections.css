@@ -3,12 +3,15 @@
  * Рабочая область — плотная поверхность. Стекло — только окно поверх экрана.
  */
 
+/* Строка заголовка раздела одной высоты на всех экранах: заголовок не прыгает
+   между разделами с кнопками и без них (D-164). */
 .section-head {
   display: flex;
   flex-wrap: wrap;
   gap: 12px var(--gap);
   align-items: center;
   justify-content: space-between;
+  min-height: 44px;
   margin-bottom: var(--gap);
 }
 .section-head h1 {
@@ -1125,14 +1128,36 @@ p.note {
 .inbox-numbers .inbox-head {
   padding-inline: 0;
 }
+/* Колонка списка диалогов стоит на месте колонки представлений и той же ширины (D-164). */
 .chat {
   display: grid;
   flex: 1;
-  grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr);
+  grid-template-columns: var(--views-w) minmax(0, 1fr);
   min-height: 0;
 }
 .chat.with-profile {
-  grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr) clamp(300px, 24vw, 360px);
+  grid-template-columns: var(--views-w) minmax(0, 1fr) clamp(300px, 24vw, 360px);
+}
+/* Компьютер: лента диалога и карточка клиента — окно раздела, как у остальных разделов:
+   поверхность с отступом 16 px от края (D-164). */
+@media (min-width: 861px) {
+  .page.workspace {
+    background: transparent;
+  }
+  .chat-list {
+    background: var(--surface);
+  }
+  .page.workspace .chat > .chat-feed,
+  .page.workspace .chat.with-profile > .client-panel {
+    margin: 16px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--r-l);
+    box-shadow: var(--surface-shadow);
+  }
+  .page.workspace .chat.with-profile > .chat-feed {
+    margin-right: 0;
+  }
 }
 .chat-list,
 .chat-feed {
@@ -1143,6 +1168,10 @@ p.note {
 }
 .chat-list {
   border-right: 1px solid var(--line);
+}
+/* Строка «Загрузка», «Диалогов нет» и ошибка стоят с отступом колонки, как поля над ними. */
+.chat-list > p {
+  padding: 0 16px;
 }
 .inbox-head {
   display: flex;
@@ -5573,13 +5602,10 @@ select:not([multiple]):not([size]) {
 .site-links a {
   text-decoration: none;
 }
+/* Часть формы сайта — участок окна раздела под чертой, без карточки в карточке (D-164). */
 .site-part {
-  padding: var(--gap);
-  margin-bottom: var(--gap);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-l);
-  box-shadow: var(--surface-shadow);
+  padding: var(--gap) 0;
+  border-top: 1px solid var(--line);
 }
 .site-part-head {
   display: flex;

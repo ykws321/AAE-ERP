@@ -1,5 +1,5 @@
-"""Создаёт значки приложения из логотипа компании: web/public/icon-192.png, icon-512.png
-и большой знак ops/brand/aae-mark-1024.png.
+"""Создаёт значки приложения из логотипа компании: web/public/icon-192.png, icon-512.png,
+большой знак ops/brand/aae-mark-1024.png и логотип CRM web/public/brand/ (знак и ярлык).
 
 Запуск из корня репозитория: python ops/make_icons.py
 Нужны пакеты Pillow, numpy, opencv-python-headless и scipy.
@@ -22,6 +22,12 @@ SOURCE = BRAND / "logo-instagram.jpg"
 MARK = BRAND / "aae-mark-1024.png"
 OUT = ROOT / "web" / "public"
 SIZES = (192, 512)
+# Логотип-ярлык компании с подписью (файл компании «AAE знак.png», 500 px, D-164).
+LABEL = BRAND / "aae-label.png"
+LABEL_TOLERANCE = 24  # белое поле исходника: до 24 единиц от чистого белого
+BRAND_OUT = OUT / "brand"
+BRAND_MARK = 96  # знак в колонке разделов: 40 px на экране с плотностью 2
+BRAND_LABEL = 240  # ярлык на экране входа: 120 px на экране с плотностью 2
 
 # Цвета логотипа, средние по точкам исходника: фон, светлый лист, белый.
 GREEN = (83, 142, 6)
@@ -148,6 +154,40 @@ def icon(size: int):
     return traced(size)
 
 
+def label(width: int):
+    """Логотип-ярлык с подписью «AlmatyAgroExport» (D-164): поле вокруг ярлыка прозрачное.
+    Белое поле исходника заливается от краёв: белые буквы внутри ярлыка остаются."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    image = Image.open(LABEL).convert("RGB")
+    near_white = 255 - LABEL_TOLERANCE
+    rgb = np.array(image).astype(np.int32)
+    box = np.where((rgb < near_white).any(axis=2))
+    top, bottom = box[0].min(), box[0].max() + 1
+    left, right = box[1].min(), box[1].max() + 1
+    image = image.crop((left - 2, top - 2, right + 2, bottom + 2))
+    marked = image.copy()
+    for corner in ((0, 0), (marked.width - 1, 0), (0, marked.height - 1), (marked.width - 1, marked.height - 1)):
+        ImageDraw.floodfill(marked, corner, (255, 0, 255), thresh=LABEL_TOLERANCE)
+    alpha = np.where((np.array(marked) == (255, 0, 255)).all(axis=2), 0, 255).astype(np.uint8)
+    rgba = image.convert("RGBA")
+    rgba.putalpha(Image.fromarray(alpha))
+    height = round(rgba.height * width / rgba.width)
+    return rgba.resize((width, height), Image.LANCZOS)
+
+
+def brand() -> list[Path]:
+    """Файлы логотипа для CRM: знак в колонке разделов, ярлык на экране входа (D-164)."""
+    from PIL import Image
+
+    BRAND_OUT.mkdir(parents=True, exist_ok=True)
+    mark = Image.open(MARK).convert("RGB").resize((BRAND_MARK, BRAND_MARK), Image.LANCZOS)
+    mark.save(BRAND_OUT / "aae-mark.png", optimize=True)
+    label(BRAND_LABEL).save(BRAND_OUT / "aae-label.png", optimize=True)
+    return [BRAND_OUT / "aae-mark.png", BRAND_OUT / "aae-label.png"]
+
+
 def main() -> list[Path]:
     written = []
     for size in SIZES:
@@ -156,6 +196,7 @@ def main() -> list[Path]:
         written.append(path)
     icon(1024).save(MARK, optimize=True)
     written.append(MARK)
+    written.extend(brand())
     return written
 
 

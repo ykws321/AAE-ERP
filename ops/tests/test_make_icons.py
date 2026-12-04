@@ -48,6 +48,17 @@ class IconTest(unittest.TestCase):
             width = struct.unpack(">I", path.read_bytes()[16:20])[0]
             self.assertEqual(width, size, path.name)
 
+    def test_crm_brand_files_come_from_the_logo(self):
+        # Знак колонки разделов: зелёный фон логотипа в углу (D-164).
+        mark = make_icons.BRAND_OUT / "aae-mark.png"
+        self.assertEqual(first_pixel(mark), make_icons.GREEN)
+        self.assertEqual(struct.unpack(">I", mark.read_bytes()[16:20])[0], make_icons.BRAND_MARK)
+        # Ярлык экрана входа: RGBA, угол вне ярлыка прозрачный, ширина из сценария.
+        label = (make_icons.BRAND_OUT / "aae-label.png").read_bytes()
+        width, _, depth, color = struct.unpack(">IIBB", label[16:26])
+        self.assertEqual((width, depth, color), (make_icons.BRAND_LABEL, 8, 6))
+        self.assertTrue(make_icons.LABEL.read_bytes().startswith(b"\x89PNG"), "исходник — PNG")
+
 
 if __name__ == "__main__":
     unittest.main()

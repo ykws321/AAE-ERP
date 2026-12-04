@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Bot,
+  Boxes,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  TrendingUp,
   FlaskConical,
   MessageSquareWarning,
   ChartColumn,
@@ -54,7 +59,16 @@ import SetupForm from "./sections/Setup";
 import { errorText, sectionName, sectionShort, t } from "./strings";
 import "./App.css";
 import "./sections.css";
-import { pageClass, pageTitle, railGroups } from "./shell";
+import {
+  hasViewsColumn,
+  moreGroups,
+  pageClass,
+  pageTitle,
+  railEntries,
+  readRailOpen,
+  saveRailOpen,
+} from "./shell";
+import type { RailEntry } from "./shell";
 import { Flyout, Modal, PageTitle, PasswordField } from "./ui";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -77,6 +91,21 @@ const ICONS: Record<string, LucideIcon> = {
   samples: FlaskConical,
   claims: MessageSquareWarning,
 };
+
+// Значки групп колонки разделов (D-164).
+const GROUP_ICONS: Record<string, LucideIcon> = {
+  goods: Boxes,
+  growth: TrendingUp,
+  admin: Settings,
+};
+
+function browserStore(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 type State =
   | { kind: "loading" }
@@ -149,11 +178,15 @@ function Brand() {
 }
 
 // Знак и имя компании в 1 строке: вход и первый запуск.
+// Логотип-ярлык компании и имя системы: вход и первый запуск (D-164).
 function BrandLine() {
   return (
     <div className="brand-line">
-      <Mark />
-      <Brand />
+      <img className="brand-label" src="/brand/aae-label.png" alt={t.company} />
+      <p className="brand">
+        {t.product}
+        <small>{t.company}</small>
+      </p>
     </div>
   );
 }
@@ -272,12 +305,9 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
 // Нижнее меню телефона: столько разделов, остальные — за кнопкой «Ещё».
 const PHONE_TABS = 4;
 
+// Знак компании: логотип «aae» без подписи (D-164).
 function Mark() {
-  return (
-    <span className="mark" aria-hidden="true">
-      {t.mark}
-    </span>
-  );
+  return <img className="mark" src="/brand/aae-mark.png" alt="" aria-hidden="true" />;
 }
 
 function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chips" }) {
@@ -314,8 +344,10 @@ function SectionButton(props: {
   role: string;
   current: boolean;
   onPick: (code: string) => void;
-  // Пункт меню «Управление»: полное имя раздела в строку.
+  // Пункт всплывающего меню группы: полное имя раздела в строку, без подсказки.
   full?: boolean;
+  // Развёрнутая колонка разделов: полное имя рядом со значком (D-164).
+  wide?: boolean;
 }) {
   const Icon = ICONS[props.code] ?? ListChecks;
   const name = sectionName(props.code, props.role);
@@ -327,7 +359,7 @@ function SectionButton(props: {
       onClick={() => props.onPick(props.code)}
     >
       <Icon aria-hidden="true" />
-      <span>{props.full ? name : sectionShort(props.code, props.role)}</span>
+      <span>{props.full || props.wide ? name : sectionShort(props.code, props.role)}</span>
     </button>
   );
 }
@@ -383,17 +415,54 @@ function Account(props: {
   );
 }
 
-// Пункт «Управление»: агент, консоль, доступы, журнал в 1 меню (S62).
-function AdminGroup(props: {
+// Группа колонки разделов (D-164). Свёрнутая колонка: 1 пункт с всплывающим меню.
+// Развёрнутая: заголовок группы раскрывает её разделы под собой, открыта 1 группа.
+function RailGroup(props: {
+  group: string;
   codes: string[];
   role: string;
   section: string;
+  wide: boolean;
+  open: boolean;
+  onToggle: () => void;
   onPick: (code: string) => void;
 }) {
   // Открытое меню помнит свою кнопку: меню встаёт рядом с ней.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   const current = props.codes.includes(props.section);
+  const Icon = GROUP_ICONS[props.group] ?? ListChecks;
+  const name = t.shell.groups[props.group] ?? props.group;
+  if (props.wide) {
+    return (
+      <div className={props.open ? "rail-group open" : "rail-group"}>
+        <button
+          type="button"
+          className="rail-group-head"
+          aria-expanded={props.open}
+          aria-current={current && !props.open ? "page" : undefined}
+          title={name}
+          data-group={props.group}
+          onClick={props.onToggle}
+        >
+          <Icon aria-hidden="true" />
+          <span>{name}</span>
+          <ChevronDown className="rail-chevron" aria-hidden="true" />
+        </button>
+        {props.open &&
+          props.codes.map((code) => (
+            <SectionButton
+              key={code}
+              code={code}
+              role={props.role}
+              current={code === props.section}
+              wide
+              onPick={props.onPick}
+            />
+          ))}
+      </div>
+    );
+  }
   return (
     <>
       <button
@@ -401,14 +470,15 @@ function AdminGroup(props: {
         aria-current={current ? "page" : undefined}
         aria-haspopup="true"
         aria-expanded={anchor !== null}
-        title={t.shell.admin}
+        title={name}
+        data-group={props.group}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
-        <Settings aria-hidden="true" />
-        <span>{t.shell.admin}</span>
+        <Icon aria-hidden="true" />
+        <span>{name}</span>
       </button>
       {anchor && (
-        <Flyout anchor={anchor} label={t.shell.admin} onClose={close}>
+        <Flyout anchor={anchor} label={name} onClose={close}>
           {props.codes.map((code) => (
             <SectionButton
               key={code}
@@ -423,6 +493,54 @@ function AdminGroup(props: {
             />
           ))}
         </Flyout>
+      )}
+    </>
+  );
+}
+
+// Пункты колонки разделов: разделы и группы (D-164).
+function RailItems(props: {
+  entries: RailEntry[];
+  role: string;
+  section: string;
+  wide: boolean;
+  onPick: (code: string) => void;
+}) {
+  // Раскрытая группа развёрнутой колонки. undefined — группа текущего раздела.
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const auto = props.entries.find(
+    (entry) => entry.kind === "group" && entry.codes.includes(props.section),
+  );
+  const open = chosen === undefined ? (auto?.kind === "group" ? auto.key : null) : chosen;
+  const pick = (code: string) => {
+    setChosen(undefined);
+    props.onPick(code);
+  };
+  return (
+    <>
+      {props.entries.map((entry) =>
+        entry.kind === "section" ? (
+          <SectionButton
+            key={entry.code}
+            code={entry.code}
+            role={props.role}
+            current={entry.code === props.section}
+            wide={props.wide}
+            onPick={pick}
+          />
+        ) : (
+          <RailGroup
+            key={entry.key}
+            group={entry.key}
+            codes={entry.codes}
+            role={props.role}
+            section={props.section}
+            wide={props.wide}
+            open={open === entry.key}
+            onToggle={() => setChosen(open === entry.key ? null : entry.key)}
+            onPick={pick}
+          />
+        ),
       )}
     </>
   );
@@ -469,11 +587,20 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const tabs = me.menu.length <= PHONE_TABS + 1 ? me.menu : me.menu.slice(0, PHONE_TABS);
   const rest = me.menu.slice(tabs.length);
   const role = t.roles[me.role] ?? me.role;
-  const groups = railGroups(me.menu);
+  const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
+  // Колонка представлений стоит у каждого раздела, кроме рабочего места (D-164).
+  const column = hasViewsColumn(section);
+  // Колонка разделов развёрнута: полные имена разделов. Выбор помнит браузер.
+  const [wide, setWide] = useState(() => readRailOpen(browserStore()));
+  const toggleWide = () => {
+    saveRailOpen(browserStore(), !wide);
+    setWide(!wide);
+  };
+  const shellClass = ["shell", column && "has-views", wide && "rail-wide"].filter(Boolean).join(" ");
 
   return (
-    <div className={views ? "shell has-views" : "shell"}>
+    <div className={shellClass}>
       <header className="topbar">
         <Mark />
         <Brand />
@@ -486,23 +613,29 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         />
       </header>
       <aside className="rail">
-        <span title={`${t.company} ${t.product}`}>
+        <div className="rail-brand" title={`${t.company} ${t.product}`}>
           <Mark />
-        </span>
+          <Brand />
+        </div>
         <nav className="nav" aria-label={t.navLabel}>
-          {groups.main.map((code) => (
-            <SectionButton
-              key={code}
-              code={code}
-              role={me.role}
-              current={code === section}
-              onPick={pick}
-            />
-          ))}
-          {groups.admin.length > 0 && (
-            <AdminGroup codes={groups.admin} role={me.role} section={section} onPick={pick} />
-          )}
+          <RailItems
+            entries={entries}
+            role={me.role}
+            section={section}
+            wide={wide}
+            onPick={pick}
+          />
         </nav>
+        <button
+          type="button"
+          className="rail-toggle"
+          aria-expanded={wide}
+          title={wide ? t.shell.railClose : t.shell.railOpen}
+          onClick={toggleWide}
+        >
+          {wide ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
+          <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
+        </button>
         <Account
           me={me}
           role={role}
@@ -511,10 +644,10 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           onLeave={() => void leave()}
         />
       </aside>
-      {views && (
+      {column && (
         <aside className="views" aria-label={t.shell.views}>
           <p className="views-title">{sectionName(section, me.role)}</p>
-          <ViewList views={views} kind="column" />
+          {views && <ViewList views={views} kind="column" />}
         </aside>
       )}
       {views && (
@@ -590,15 +723,22 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       </nav>
       {more && (
         <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
-          <nav className="more-grid" aria-label={t.navLabel}>
-            {rest.map((code) => (
-              <SectionButton
-                key={code}
-                code={code}
-                role={me.role}
-                current={code === section}
-                onPick={pick}
-              />
+          <nav className="more-groups" aria-label={t.navLabel}>
+            {moreGroups(rest).map((group) => (
+              <section key={group.key || "rest"}>
+                {group.key && <h3>{t.shell.groups[group.key] ?? group.key}</h3>}
+                <div className="more-grid">
+                  {group.codes.map((code) => (
+                    <SectionButton
+                      key={code}
+                      code={code}
+                      role={me.role}
+                      current={code === section}
+                      onPick={pick}
+                    />
+                  ))}
+                </div>
+              </section>
             ))}
           </nav>
         </Modal>
