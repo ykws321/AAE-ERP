@@ -824,8 +824,14 @@ def onec_sale(user, order_id: int, request=None) -> Order:
     order = get_order(user, order_id)
     if not _may_onec_sale(user, order, _may_work(user, order)):
         raise ApiProblem(409, "onec_sale_not_allowed")
-    if not order.client.onec_ref:
+    client = order.client
+    # Контрагент 1С: ссылка клиента, иначе связь по БИН из обмена. Нет — коннектор найдёт
+    # контрагента по проверенному БИН или создаст его (S92, A-027).
+    ref = client.onec_ref or ledger.client_onec_ref(client.pk)
+    if not ref and not client.bin:
         raise ApiProblem(422, "client_not_in_onec")
+    if not ref and not clients.bin_checked(client.bin):
+        raise ApiProblem(422, "bad_bin")
     lines = list(order.lines.select_related("product").order_by("position"))
     if not lines:
         raise ApiProblem(422, "empty_order")
@@ -833,7 +839,7 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         raise ApiProblem(422, "line_without_price")
     payload = {
         "order": order.pk,
-        "client": order.client.onec_ref,
+        "client": ref,
         "comment": f"CRM заказ №{order.pk}",
         # Режим на момент нажатия (A-022): True — коннектор проводит документ.
         "post": onec_post(),
@@ -846,6 +852,8 @@ def onec_sale(user, order_id: int, request=None) -> Order:
             for line in lines
         ],  # fmt: skip
     }
+    if not ref:
+        payload["client_new"] = {"id": client.pk, "bin": client.bin, "name": client.name}
     onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request)
     return order
 

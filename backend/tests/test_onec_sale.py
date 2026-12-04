@@ -202,3 +202,96 @@ def test_accountant_turns_on_posting_and_the_task_carries_it(client, key, people
               {"ref": REF, "number": "7", "posted": False, "text": "Нет товара"})  # fmt: skip
     sale = client.get(f"{API}/{ordered['id']}").json()["onec_sale"]
     assert (sale["status"], sale["posted"], sale["error_text"]) == ("done", False, "Нет товара")
+
+
+GOOD_BIN = "160440007161"  # контрольный разряд сходится
+NEW_PARTY = "99999999-ee57-11f1-9c1a-b047e9c3b29c"
+
+
+@pytest.mark.parametrize(
+    ("code", "good"),
+    [("160440007161", True), ("160440007162", False), ("16044000716", False),
+     ("16044000716x", False), ("１６０４４０００７１６１", False), ("000000000000", True)],
+)  # fmt: skip
+def test_bin_check_digit(code, good):
+    from apps.clients import service as clients
+
+    assert clients.bin_checked(code) is good
+
+
+def test_bin_second_pass_weights():
+    """Остаток 10 на первом проходе: контрольный разряд считают веса 3–11, 1, 2."""
+    from apps.clients import service as clients
+
+    def rest(code, weights):
+        return sum(int(d) * w for d, w in zip(code, weights, strict=True)) % 11
+
+    head = next(f"{n:011d}" for n in range(1, 10**6) if rest(f"{n:011d}", range(1, 12)) == 10)
+    second = rest(head, (3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2))
+    assert second != 10
+    assert clients.bin_checked(f"{head}{second}") is True
+    assert clients.bin_checked(f"{head}{(second + 1) % 10}") is False
+
+
+def test_client_without_ref_goes_by_bin_and_gets_the_party(
+    client,
+    key,
+    people,  # noqa: F811
+    kinds,  # noqa: F811
+    shop,  # noqa: F811
+    cafe,  # noqa: F811
+):
+    cafe.bin = GOOD_BIN
+    cafe.save()
+    order = confirmed(client, people, kinds, shop, cafe)
+    assert press(client, order["id"]).status_code == 200
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["client"] == ""
+    assert task["client_new"] == {"id": cafe.pk, "bin": GOOD_BIN, "name": cafe.name}
+    done = connector(client, key, f"{TASKS}/{task['id']}",
+                     {"ref": REF, "number": "7", "client": NEW_PARTY})  # fmt: skip
+    assert done.status_code == 200, done.content
+    cafe.refresh_from_db()
+    assert cafe.onec_ref == NEW_PARTY
+    log = AuditLog.objects.get(action="onec.sale_done")
+    assert log.data["client_linked"] is True
+
+
+def test_party_from_the_exchange_is_used_before_the_bin(client, key, people, kinds, shop, cafe):  # noqa: F811
+    from apps.ledger.models import Counterparty
+
+    cafe.bin = GOOD_BIN
+    cafe.save()
+    Counterparty.objects.create(onec_ref=NEW_PARTY, name="x", bin=GOOD_BIN, client=cafe,
+                                is_active=False)  # fmt: skip
+    Counterparty.objects.create(onec_ref=REF, name="x", bin=GOOD_BIN, client=cafe)
+    order = confirmed(client, people, kinds, shop, cafe)
+    press(client, order["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["client"] == REF  # неактивный контрагент не берётся
+    assert "client_new" not in task
+
+
+def test_client_with_a_ref_keeps_it_whatever_the_connector_says(client, key, ordered, cafe):  # noqa: F811
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "7",
+                                                    "client": NEW_PARTY})  # fmt: skip
+    cafe.refresh_from_db()
+    assert cafe.onec_ref == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
+
+
+def test_client_with_a_bad_bin_gets_no_task(client, people, kinds, shop, cafe):  # noqa: F811
+    cafe.bin = "160440007162"
+    cafe.save()
+    order = confirmed(client, people, kinds, shop, cafe)
+    assert press(client, order["id"]).json() == {"error": "bad_bin"}
+    assert WriteTask.objects.count() == 0
+
+
+def test_bad_client_ref_from_the_connector_is_refused(client, key, ordered):
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    answer = connector(client, key, f"{TASKS}/{task['id']}",
+                       {"ref": REF, "client": "x' or 1"})  # fmt: skip
+    assert answer.status_code == 422

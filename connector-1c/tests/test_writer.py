@@ -7,9 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import writer  # noqa: E402
-
 import agent  # noqa: E402
+import writer  # noqa: E402
 
 CLIENT = "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
 OTHER = "aaaaaaaa-ee57-11f1-9c1a-b047e9c3b29c"
@@ -19,6 +18,9 @@ GOOD_A = "fe869a53-ee57-11f1-9c1a-b047e9c3b29c"
 GOOD_B = "bbbbbbbb-ee57-11f1-9c1a-b047e9c3b29c"
 UNIT = "8f5adb56-3191-11f1-9be1-b047e9c3b29c"
 VAT = "e2dc3ff7-aa9b-11e8-b48e-7446a0a7d5c0"
+NEW_CLIENT = "99999999-ee57-11f1-9c1a-b047e9c3b29c"
+NEW_CONTRACT = "98989898-ee57-11f1-9c1a-b047e9c3b29c"
+BIN = "160440007161"
 NOW = datetime(2026, 12, 4, 15, 30)
 
 
@@ -90,13 +92,19 @@ class BuildSale(unittest.TestCase):
 
 
 class FakeOneC:
-    """1С в памяти: отвечает на чтения по имени сущности и запоминает созданные документы."""
+    """1С в памяти: отвечает на чтения по имени сущности и запоминает созданные объекты."""
 
     def __init__(self, *, found=(), clients=(CLIENT,), goods=(GOOD_A, GOOD_B), samples=None,
-                 contracts=(OTHER_CONTRACT,), refuse=None):  # fmt: skip
+                 contracts=None, refuse=None, bins=None, bin_filter_ignored=False,
+                 base_contract=True):  # fmt: skip
         self.found, self.clients, self.goods = list(found), clients, goods
         self.samples = [sample()] if samples is None else samples
-        self.contracts, self.refuse, self.created, self.paths = contracts, refuse, [], []
+        self.contracts = ([{"Ref_Key": OTHER_CONTRACT, "Owner": CLIENT, "ВидДоговора": "Прочее"}]
+                          if contracts is None else list(contracts))  # fmt: skip
+        self.bins, self.bin_filter_ignored = dict(bins or {}), bin_filter_ignored
+        self.base_contract = base_contract
+        self.refuse, self.created, self.paths = refuse, [], []
+        self.parties, self.new_contracts = [], []
         self.posted, self.refuse_post = [], None
 
     def get_json(self, path):
@@ -106,7 +114,11 @@ class FakeOneC:
         if name == writer.SALE and "Комментарий" in query:
             # Как 1С: условие по контрагенту работает, по тексту комментария — нет.
             rows = [row for row in self.found if row.get("client", CLIENT) in query]
-        elif name == "Catalog_Контрагенты":
+        elif name == writer.PARTY and "ИдентификационныйКодЛичности eq" in query:
+            rows = [{"Ref_Key": ref, "ИдентификационныйКодЛичности": code, "DeletionMark": False}
+                    for code, ref in self.bins.items()
+                    if self.bin_filter_ignored or f"'{code}'" in query]  # fmt: skip
+        elif name == writer.PARTY:
             rows = [{"Ref_Key": c, "DeletionMark": False} for c in self.clients if c in query]
         elif name == "Catalog_Номенклатура":
             rows = [{"Ref_Key": g, "БазоваяЕдиницаИзмерения_Key": UNIT} for g in self.goods
@@ -117,8 +129,22 @@ class FakeOneC:
                 for s in self.samples
                 if "Контрагент_Key" not in query or s["Контрагент_Key"] in query
             ][:1]
-        elif name == "Catalog_ДоговорыКонтрагентов":
-            rows = [{"Ref_Key": c} for c in self.contracts]
+        elif name == writer.CONTRACTS and "Owner_Key" in query:
+            rows = [row for row in self.contracts if row["Owner"] in query]
+        elif name == writer.CONTRACTS:
+            rows = [
+                {
+                    "Ref_Key": CONTRACT,
+                    "Description": "Договор образца",
+                    "ВидДоговора": "Прочее",
+                    "Организация_Key": sample()["Организация_Key"],
+                    "DataVersion": "AAA=",
+                    "ВалютаВзаиморасчетов_Key": "e2dc4012-aa9b-11e8-b48e-7446a0a7d5c0",
+                    "ВедениеВзаиморасчетов": "ПоДоговоруВЦелом",
+                    "Owner_Key": OTHER,
+                }
+            ]
+            rows = rows if self.base_contract and CONTRACT in query else []  # fmt: skip
         elif name == "Catalog_СтавкиНДС":
             rows = [{"Ref_Key": VAT, "Ставка": 12}]
         else:
@@ -126,13 +152,24 @@ class FakeOneC:
         return {"value": rows}, 0.01
 
     def post_json(self, path, body):
-        if "/Post()" in urllib.parse.unquote(path):
+        name = urllib.parse.unquote(path).partition("?")[0]
+        if "/Post()" in name:
             self.posted.append(urllib.parse.unquote(path))
             if self.refuse_post:
                 raise writer.Refused("onec_refused", self.refuse_post)
             return {}
         if self.refuse:
             raise writer.Refused("onec_refused", self.refuse)
+        if name == writer.PARTY:
+            self.parties.append(body)
+            self.bins[body["ИдентификационныйКодЛичности"]] = NEW_CLIENT
+            return {"Ref_Key": NEW_CLIENT}
+        if name == writer.CONTRACTS:
+            self.new_contracts.append(body)
+            self.contracts.append({"Ref_Key": NEW_CONTRACT, "Owner": body["Owner_Key"],
+                                   "ВидДоговора": body["ВидДоговора"]})  # fmt: skip
+            return {"Ref_Key": NEW_CONTRACT}
+        assert name == writer.SALE, name
         self.created.append(body)
         return {"Ref_Key": "11111111-2222-3333-4444-555555555555", "Number": "00000004762"}
 
@@ -182,7 +219,10 @@ class WriteSale(unittest.TestCase):
             (FakeOneC(clients=()), "client_not_in_onec"),
             (FakeOneC(goods=(GOOD_A,)), "product_not_in_onec"),
             (FakeOneC(samples=[]), "no_sample"),
-            (FakeOneC(samples=[sample(client=OTHER)], contracts=()), "no_contract"),
+            (
+                FakeOneC(samples=[sample(client=OTHER)], contracts=(), base_contract=False),
+                "no_contract",
+            ),
             (FakeOneC(refuse="Период закрыт"), "onec_refused"),
         ]
         for onec, code in cases:
@@ -194,6 +234,83 @@ class WriteSale(unittest.TestCase):
     def test_not_a_guid_never_reaches_the_address(self):
         with self.assertRaises(writer.Refused):
             self.write(FakeOneC(), client="x' or 1 eq 1")
+
+
+class NewClient(unittest.TestCase):
+    """S92 (A-027): клиента нет в 1С — поиск по БИН, иначе новый контрагент без дублей."""
+
+    def write(self, onec, task_id=7, **extra):
+        body = task(id=task_id, client="", client_new={"bin": BIN, "name": " ТОО  Ромашка "})
+        return writer.write_sale(onec, {**body, **extra}, now=NOW, log=lambda *_: None)
+
+    def test_new_client_gets_a_party_a_contract_and_the_document(self):
+        onec = FakeOneC(samples=[sample(client=OTHER)], contracts=())
+        result = self.write(onec)
+        self.assertEqual(onec.parties, [{
+            "Description": "ТОО Ромашка", "НаименованиеПолное": "ТОО Ромашка",
+            "ИдентификационныйКодЛичности": BIN, "ЮрФизЛицо": "ЮрЛицо",
+            "Комментарий": "Создан CRM [crm-task-7]"}])  # fmt: skip
+        contract = onec.new_contracts[0]
+        self.assertEqual((contract["Owner_Key"], contract["Description"], contract["ВидДоговора"]),
+                         (NEW_CLIENT, "Без договора", "Прочее"))  # fmt: skip
+        self.assertNotIn("DataVersion", contract)
+        self.assertEqual(contract["Организация_Key"], sample()["Организация_Key"])
+        doc = onec.created[0]
+        self.assertEqual(
+            (doc["Контрагент_Key"], doc["Грузополучатель_Key"], doc["ДоговорКонтрагента_Key"]),
+            (NEW_CLIENT, NEW_CLIENT, NEW_CONTRACT),
+        )
+        self.assertEqual(result["client"], NEW_CLIENT)
+
+    def test_two_tasks_of_one_bin_make_one_party(self):
+        onec = FakeOneC(samples=[sample(client=OTHER)], contracts=())
+        self.write(onec, task_id=7)
+        second = self.write(onec, task_id=8)
+        self.assertEqual((len(onec.parties), len(onec.new_contracts), len(onec.created)), (1, 1, 2))
+        self.assertEqual(second["client"], NEW_CLIENT)
+
+    def test_party_with_the_bin_is_found_and_nothing_is_created(self):
+        onec = FakeOneC(bins={BIN: OTHER}, samples=[sample(client=OTHER)])
+        result = self.write(onec)
+        self.assertEqual((onec.parties, onec.new_contracts), ([], []))
+        self.assertEqual(onec.created[0]["ДоговорКонтрагента_Key"], CONTRACT)
+        self.assertEqual(result["client"], OTHER)
+
+    def test_party_of_another_bin_does_not_count_when_1c_drops_the_filter(self):
+        onec = FakeOneC(bins={"111111111111": OTHER}, bin_filter_ignored=True,
+                        samples=[sample(client=OTHER)], contracts=())  # fmt: skip
+        self.assertEqual(self.write(onec)["client"], NEW_CLIENT)
+        self.assertEqual(len(onec.parties), 1)
+
+    def test_client_without_a_good_bin_is_refused_before_any_query(self):
+        for bad in ("", "12345", "16044000716x", "160440007161' or 1 eq 1"):
+            onec = FakeOneC()
+            with self.subTest(bin=bad), self.assertRaises(writer.Refused) as caught:
+                self.write(onec, client_new={"bin": bad, "name": "ТОО"})
+            self.assertEqual(caught.exception.code, "client_not_in_onec")
+            self.assertEqual((onec.paths, onec.parties), ([], []))
+
+    def test_known_client_result_has_no_client_field(self):
+        self.assertNotIn("client", writer.write_sale(FakeOneC(), task(), now=NOW,
+                                                     log=lambda *_: None))  # fmt: skip
+
+
+class Contract(unittest.TestCase):
+    """Договор: покупателя, потом «Прочее»; договор поставщика не годится — новый договор."""
+
+    def contract(self, kinds):
+        rows = [{"Ref_Key": f"{n}0000000-ee57-11f1-9c1a-b047e9c3b29c", "Owner": CLIENT,
+                 "ВидДоговора": kind} for n, kind in enumerate(kinds, start=1)]  # fmt: skip
+        onec = FakeOneC(samples=[sample(client=OTHER)], contracts=rows)
+        writer.write_sale(onec, task(), now=NOW, log=lambda *_: None)
+        return onec.created[0]["ДоговорКонтрагента_Key"][:1], onec.new_contracts
+
+    def test_buyer_contract_wins_then_other_then_a_new_one(self):
+        self.assertEqual(self.contract(["СПоставщиком", "Прочее", "СПокупателем"]), ("3", []))
+        self.assertEqual(self.contract(["СПоставщиком", "Прочее"]), ("2", []))
+        self.assertEqual(self.contract(["СПокупателем", "Прочее"]), ("1", []))
+        first, made = self.contract(["СПоставщиком"])
+        self.assertEqual((first, len(made)), ("9", 1))
 
 
 class PostMode(unittest.TestCase):

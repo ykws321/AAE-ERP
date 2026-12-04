@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.audit.service import record
 from apps.catalog import service as catalog
+from apps.clients import service as clients
 from config.errors import ApiProblem
 
 from .models import ConnectorToken, RawRecord, SyncRun, WriteTask
@@ -421,10 +422,13 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
 
 
 def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: str = "",
-                posted: bool = False, error: str = "", text: str = "") -> WriteTask:  # fmt: skip
+                posted: bool = False, error: str = "", text: str = "",
+                client: str = "") -> WriteTask:  # fmt: skip
     """Ответ коннектора: документ создан (ссылка, номер, проведён ли) или ошибка с кодом.
 
-    Документ создан, а провести 1С не дала: text — причина, документ проводит бухгалтерия."""
+    Документ создан, а провести 1С не дала: text — причина, документ проводит бухгалтерия.
+    client — контрагент, найденный по БИН или созданный (S92): клиент CRM получает ссылку,
+    только если задание шло без неё."""
     if bool(ref) == bool(error):
         raise ApiProblem(422, "bad_result")
     if error and error not in WRITE_ERRORS:
@@ -444,6 +448,9 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
         else:
             task.status, task.error, task.error_text = WriteTask.Status.FAILED, error, text[:500]
         task.save()
+        new = (task.payload or {}).get("client_new") or {}
+        linked = bool(ref and client and new.get("id")) and clients.set_onec_ref(new["id"], client)
     record("onec.sale_done" if ref else "onec.sale_failed", obj=task,
-           data={"order": task.order_id, "token": token.name, "error": error})  # fmt: skip
+           data={"order": task.order_id, "token": token.name, "error": error,
+                 "client_linked": linked})  # fmt: skip
     return task
