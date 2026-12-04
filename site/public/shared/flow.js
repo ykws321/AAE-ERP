@@ -2,19 +2,29 @@
    One flow = a start still, a packed video (colour on the left, alpha on the right) and an end still.
    All three share one frame space, so a change of source does not move a pixel.
 
-   Nothing is ever cut or faded at a band edge. The picture below the wall is drawn in thin columns, and each
-   column can be lifted under the band. A drip near an edge is lifted as a whole, so it slides out or back in
-   while the band changes its width. */
+   The band ends inside the mass of the product: below its edge the same footage runs on to the product's own
+   wavy lip, so there is no line where the band stops. Nothing is cut or faded at a band edge. The picture below
+   the wall is drawn in thin columns. A drip near a side of the band is drawn squeezed up to the lip, like a drop
+   that is still forming, while the band changes its width; the lip itself never moves and only rounds off at a
+   corner of the band. */
 (() => {
   'use strict';
   const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
-  const FS = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec2 u=vec2(v.x*.5,1.-v.y);vec3 c=texture2D(t,u).rgb;float a=smoothstep(.03,.97,texture2D(t,u+vec2(.5,0.)).g);gl_FragColor=vec4(min(c,vec3(a)),a);}';
+  /* e: how far the alpha is taken in at the edge, in parts of the packed frame; lo: where the alpha starts.
+     A keyed edge keeps a thin rim of the old background: taking the alpha in by 1-2 px removes it.
+     st: the colour half holds straight colour that runs on past the edge (the drip clips), so it is multiplied here. */
+  const FS = 'precision mediump float;varying vec2 v;uniform sampler2D t;uniform vec2 e;uniform float lo;uniform float st;'
+    + 'float al(vec2 u){return texture2D(t,u+vec2(.5,0.)).g;}'
+    + 'void main(){vec2 u=vec2(v.x*.5,1.-v.y);vec3 c=texture2D(t,u).rgb;float g=al(u);'
+    + 'if(e.x>0.){g=min(g,min(min(al(u+vec2(e.x,0.)),al(u-vec2(e.x,0.))),min(al(u+vec2(0.,e.y)),al(u-vec2(0.,e.y)))));}'
+    + 'float a=smoothstep(lo,.97,g);gl_FragColor=vec4(st>.5?c*a:min(c,vec3(a)),a);}';
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   /* Unpacks one video frame into an RGBA canvas. */
   class Unpack {
-    constructor(w, h) {
+    /* w, h: size of the colour half. edge: px of the frame to take the alpha in by; lo: alpha threshold; straight: see st */
+    constructor(w, h, { edge = 0, lo = .03, straight = false } = {}) {
       const cv = this.cv = document.createElement('canvas'); cv.width = w; cv.height = h;
       const gl = this.gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
       if (!gl) return;
@@ -26,6 +36,7 @@
       const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.uniform2f(gl.getUniformLocation(pr, 'e'), edge / (w * 2), edge / h); gl.uniform1f(gl.getUniformLocation(pr, 'lo'), lo); gl.uniform1f(gl.getUniformLocation(pr, 'st'), straight ? 1 : 0);
       gl.viewport(0, 0, w, h); this.ok = true;
     }
     frame(video) {
@@ -50,8 +61,8 @@
     add(band, d) {
       const it = Object.assign({ band, state: 'a', k: 0, imgA: new Image(), imgB: new Image(), video: null }, d);
       it.ar = d.vw / d.vh;
-      /* the drips: runs of columns where the product hangs well below the lip */
-      const p = d.prof, n = p.length, thr = d.lip + .065; it.segs = [];
+      /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile) */
+      const p = d.prof, n = p.length, thr = [...p].sort((a, b) => a - b)[Math.floor(n * .2)] + .045; it.segs = [];
       for (let i = 0; i < n; i++) if (p[i] > thr) { let j = i, D = 0; while (j < n && p[j] > thr) D = Math.max(D, p[j++]); it.segs.push({ x0: i / n, x1: j / n, D }); i = j; }
       const touch = () => { this.sig = ''; };
       it.imgB.onload = touch; it.imgB.src = this.base + d.id + '-b.webp';
@@ -68,7 +79,7 @@
     /* Starts the footage, one band after another. */
     play(stagger = .4) {
       if (this.reduce) return;
-      if (!this.un) { const d = this.items[0]; if (d) { const u = new Unpack(d.vw, d.vh); if (u.ok) this.un = u; } }
+      if (!this.un) { const d = this.items[0]; if (d) { const u = new Unpack(d.vw, d.vh, { straight: !!d.straight }); if (u.ok) this.un = u; } }
       this.items.forEach((it, i) => setTimeout(() => this.start(it), i * stagger * 1000));
     }
     start(it) {
@@ -126,28 +137,41 @@
         if (!layers.length) return;
         x.globalCompositeOperation = 'lighter';
         /* the body: inside the band */
-        const y0 = this.h, xa = Math.round(g.bx * d) / d, xb = Math.round((g.bx + g.bw) * d) / d;
+        /* the clip takes whole device pixels, so no light hairline stays between this band and the next one */
+        const y0 = this.h, xa = Math.floor(g.bx * d + .01) / d, xb = Math.ceil((g.bx + g.bw) * d - .01) / d;
+        const outL = g.bx < .5, outR = g.bx + g.bw > this.w - .5;   /* a side on the edge of the page: the product runs on past it */
         x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip();
         for (const [src, a] of layers) { x.globalAlpha = a; x.drawImage(src, g.fx, 0, g.fw, g.fh); }
         x.restore();
-        /* the lip and the drips: below the wall, in columns */
-        const pad = .026 * g.fh, ramp = Math.min(.13 * g.fw, .3 * g.bw), Z = Math.min(.07 * g.fw, .2 * g.bw), segs = it.segs;
-        for (const s of segs) { const inside = Math.min(g.fx + s.x0 * g.fw - g.bx, g.bx + g.bw - (g.fx + s.x1 * g.fw)); s.up = (1 - sstep(0, ramp, inside)) * Math.max(0, s.D * g.fh - y0 + pad); }
-        const lift = (px) => {
-          const u = (px - g.fx) / g.fw; let up = 0, k = 0;
+        /* the lip and the drips: below the wall, in columns. Near a side of the band a drip gets shorter: the part below
+           the lip around it (from yA down) is drawn squeezed, so it reads as a drop that is still forming. */
+        const ramp = Math.min(.13 * g.fw, .3 * g.bw), Z = Math.min(16, .2 * g.bw), segs = it.segs, e = .5 / it.prof.length;
+        for (const s of segs) {
+          const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw)), lip = Math.min(this.prof(it, s.x0 - e), this.prof(it, s.x1 + e));
+          const w = (s.x1 - s.x0) * g.fw;                         /* a drip cut by the side of the band goes up into the lip whole */
+          s.yA = lip * g.fh; s.sc = inside >= 0 ? 1 - .72 * (1 - sstep(0, ramp, inside)) : .28 * (1 - sstep(0, w * .5, -inside));
+        }
+        const col = (px) => {
+          const u = (px - g.fx) / g.fw; let k = 0;
           while (k < segs.length && segs[k].x1 < u) k++;
-          const R = segs[k], L = segs[k - 1];
-          if (R && u >= R.x0) up = R.up;                                              /* inside a drip: the whole drip moves as one */
-          else { const a = L ? L.x1 : 0, b = R ? R.x0 : 1, la = L ? L.up : 0, lb = R ? R.up : 0, t = sstep(a, b, u); up = la + (lb - la) * t; }
-          const de = Math.min(px - g.bx, g.bx + g.bw - px);                             /* at an edge of the band the lip goes under the band */
-          if (de < Z) up = Math.max(up, (this.prof(it, u) * g.fh - y0 + pad) * (1 - sstep(0, Z, de)));
-          return Math.max(0, up);
+          const S = segs[k] && u >= segs[k].x0 ? segs[k] : null, sc = S ? S.sc : 1, yA = S && sc < .999 ? S.yA : 0;
+          let lf = 0; const de = Math.min(outL ? 1e9 : px - g.bx, outR ? 1e9 : g.bx + g.bw - px);   /* at a corner of the band the lip rounds off */
+          if (de < Z) { const p = this.prof(it, u) * g.fh, len = Math.max(0, yA ? yA - y0 + (p - yA) * sc : p - y0), q = 1 - clamp(de / Z, 0, 1); lf = len * (1 - Math.sqrt(1 - q * q)); }
+          return [lf, yA, yA ? sc : 1];
         };
-        const strip = (x0, x1, up) => { for (const [src, a] of layers) { const kx = src.width / g.fw, ky = src.height / g.fh, sy = (y0 + up) * ky, sh = src.height - sy; if (sh <= 1) continue; x.globalAlpha = a; x.drawImage(src, (x0 - g.fx) * kx, sy, (x1 - x0) * kx, sh, x0, y0, x1 - x0, sh / ky); } };
-        let s0 = xa, u0 = lift(xa + x1px / 2);
+        const H = this.H, strip = (x0, x1, [lf, yA, sc]) => {
+          for (const [src, a] of layers) {
+            const kx = src.width / g.fw, ky = src.height / g.fh; x.globalAlpha = a;
+            /* source rows s0..s1 (canvas units) go to d0, squeezed by k */
+            const part = (d0, s0, s1, k) => { const sy = s0 * ky, sh = Math.min(src.height - sy, (s1 - s0) * ky); if (sh <= 1) return; x.drawImage(src, (x0 - g.fx) * kx, sy, (x1 - x0) * kx, sh, x0, d0, x1 - x0, sh / ky * k); };
+            if (yA) { part(y0, y0 + lf, yA + lf, 1); part(yA, yA + lf, H + lf, sc); } else part(y0, y0 + lf, H + lf, 1);
+          }
+        };
+        const same = (p, q) => Math.abs(p[0] - q[0]) < .2 && Math.abs(p[1] - q[1]) < .2 && Math.abs(p[2] - q[2]) < .2;
+        let s0 = xa, c0 = col(xa + x1px / 2);
         for (let px = xa + x1px; px <= xb + 1e-6; px += x1px) {
-          const up = px < xb - 1e-6 ? lift(px + x1px / 2) : NaN;
-          if (!(Math.abs(up - u0) < .2)) { strip(s0, Math.min(px, xb), u0); s0 = px; u0 = up; }
+          const c = px < xb - 1e-6 ? col(px + x1px / 2) : null;
+          if (!c || !same(c, c0)) { strip(s0, Math.min(px, xb), c0); s0 = px; c0 = c; }
         }
         x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
       });
