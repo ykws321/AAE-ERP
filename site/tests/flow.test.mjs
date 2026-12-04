@@ -61,3 +61,13 @@ test("an overloaded computer: the footage gives way to the end stills", () => {
   flow.calm();
   assert.equal(playing.state, "b"); // a band at its end stays there
 });
+
+test("a drip inside the band hangs whole; a drip the band side cuts goes up into the lip", () => {
+  const { Flow } = load();
+  assert.equal(Flow.dripScale(0, 30), 1); // touching the side, not cut: no stub
+  assert.equal(Flow.dripScale(2, 30), 1); // near the side: whole, not squeezed
+  const some = Flow.dripScale(-4, 30);
+  assert.ok(some > 0 && some < 1, String(some)); // partly cut: shorter
+  assert.equal(Flow.dripScale(-10, 30), 0); // a third cut: gone, no half drip with a straight edge
+  assert.equal(Flow.dripScale(-25, 30), 0);
+});
