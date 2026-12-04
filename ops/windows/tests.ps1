@@ -117,13 +117,14 @@ Check 'программа: строка в потоке ошибок при вы
     $plain -and $stopped
 }
 
-Check 'коннектор: из connector.env — только адрес и ключ CRM и адрес 1С, без кавычек' {
+Check 'коннектор: из connector.env — только адрес и ключ CRM, адрес 1С и база COM, без кавычек' {
     $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.env'
     Set-Content -LiteralPath $path -Encoding UTF8 -Value @('# ключ', 'CRM_URL="http://localhost:8080"',
-        'CRM_TOKEN=abc', 'ONEC_PASSWORD=не отсюда', 'ONEC_ODATA_URL=')
+        'CRM_TOKEN=abc', 'ONEC_PASSWORD=не отсюда', 'ONEC_ODATA_URL=', 'ONEC_COM=File="C:\1C\Base"')
     $values = Get-ConnectorEnv -Path $path
     Remove-Item -LiteralPath $path
-    ($values.Keys -join ',') -ceq 'CRM_URL,CRM_TOKEN' -and $values['CRM_URL'] -ceq 'http://localhost:8080' -and
+    ($values.Keys -join ',') -ceq 'CRM_URL,CRM_TOKEN,ONEC_COM' -and
+        $values['CRM_URL'] -ceq 'http://localhost:8080' -and $values['ONEC_COM'] -ceq 'File="C:\1C\Base"' -and
         (Get-ConnectorEnv -Path $path).Count -eq 0
 }
 
