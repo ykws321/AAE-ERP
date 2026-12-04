@@ -430,6 +430,21 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
     return tasks
 
 
+def done_sales(order_ids) -> dict[int, WriteTask]:
+    """Созданные коннектором документы по заказам: заказ → задание со ссылкой 1С."""
+    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, order_id__in=list(order_ids))
+    return {task.order_id: task for task in rows}
+
+
+def draft_files() -> dict[int, str]:
+    """Файлы заказа с формой непроведённого документа коннектора (S90): файл → ссылка 1С.
+
+    Черновик в 1С товар не списывает: такой файл не снимает резерв, пока документ не проведён."""
+    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, posted=False,
+                                    file_id__isnull=False)  # fmt: skip
+    return dict(rows.values_list("file_id", "onec_ref"))
+
+
 def print_task(task_id: int) -> WriteTask:
     """Задание, документ которого печатается в заказ (S90): только созданный документ.
 

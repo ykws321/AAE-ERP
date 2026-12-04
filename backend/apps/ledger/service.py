@@ -290,6 +290,12 @@ def client_sales(client_id: int) -> list[dict]:
     ]  # fmt: skip
 
 
+def sale_totals(refs) -> dict[str, Decimal]:
+    """Проведённые реализации 1С по ссылкам: ссылка → сумма документа."""
+    rows = Sale.objects.filter(kind=Sale.Kind.SALE, onec_ref__in=list(refs))
+    return dict(rows.values_list("onec_ref", "total"))
+
+
 def client_onec_ref(client_id: int) -> str:
     """Контрагент 1С клиента CRM, связанный по БИН (S92): живой, первый по порядку. Нет — пусто."""
     rows = Counterparty.objects.filter(client_id=client_id, is_active=True).order_by("pk")
