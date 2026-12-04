@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { EMOJI, REACTIONS } from "../compose";
 import { canDeleteForAll, canEdit, canForward, canReply, plainText } from "../messages";
+import { useLeave } from "../motion";
 import { t } from "../strings";
 import type { ChatMessage } from "../types";
 
@@ -39,6 +40,7 @@ export default function MessageMenu(props: {
   const [more, setMore] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(props.onClose);
+  useLeave(box);
   // Сроки правки и удаления считаются от момента, когда человек открыл меню.
   const [now] = useState(() => Date.now());
   const mine = message.reactions.company ?? "";

@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Eye, EyeOff, X } from "lucide-react";
+import { useLeave } from "./motion";
 import { PageHeading } from "./nav";
 import { t } from "./strings";
 
@@ -22,6 +23,7 @@ export function Flyout(props: {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const { anchor, onClose } = props;
+  useLeave(box);
 
   useEffect(() => {
     const menu = box.current;
@@ -87,6 +89,7 @@ export function Modal(props: {
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  useLeave(box);
 
   useEffect(() => {
     const dialog = box.current;

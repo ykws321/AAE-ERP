@@ -1,4 +1,4 @@
-// Карта «Графит» (D-110): контраст пар цвета в светлой и тёмной теме.
+// Карта «Шалфей» (D-149): контраст пар цвета в светлой и тёмной теме.
 // Пара ниже порога — текст или метка плохо видны. Тест читает сам файл токенов.
 import { describe, expect, test } from "vitest";
 import css from "./theme.css?raw";
@@ -56,7 +56,10 @@ const PAIRS: [string, string, number][] = [
   ["ok", "ok-soft", 4.5],
   ["warn", "warn-soft", 4.5],
   ["rail-ink", "rail", 4.5],
+  ["rail-ink-on", "rail", 4.5],
   ["rail-mark", "rail", 3],
+  // Знак компании на колонке — элемент без текста: 3:1.
+  ["brand", "rail", 3],
   ["brand-ink", "brand", 4.5],
   ["cat-1", "surface", 3],
   ["cat-2", "surface", 3],
@@ -111,6 +114,14 @@ test("акцент и метки без синего, голубого и мят
         false,
       );
     }
+  }
+});
+
+// Колонка разделов — зелёный «Шалфей» в обеих темах (владелец, 4 декабря 2026, D-149).
+test("колонка разделов зелёная, не графит", () => {
+  for (const theme of [light, dark]) {
+    const tone = hue(theme.rail);
+    expect(tone >= 90 && tone <= 140, `--rail ${theme.rail} ${tone.toFixed(0)}°`).toBe(true);
   }
 });
 

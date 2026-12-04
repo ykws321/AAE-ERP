@@ -785,13 +785,27 @@ p.ok-line {
 .modal.wide {
   width: min(920px, calc(100vw - 32px));
 }
+/* Движение окна (D-150): появляется с лёгким подъёмом, фон темнеет плавно; уходит быстрее. */
 .modal[open] {
   display: flex;
   flex-direction: column;
-  animation: modal-in var(--slow) var(--ease) both;
+  animation: modal-in var(--enter) var(--ease-out) both;
 }
 .modal::backdrop {
   background: var(--veil);
+}
+.modal[open]::backdrop {
+  animation: veil-in var(--enter) var(--ease-out) both;
+}
+/* Уходящая копия окна — слой popover (motion.ts): та же раскладка, что у открытого окна. */
+.modal.leaving {
+  display: flex;
+  flex-direction: column;
+  animation: modal-out var(--exit) var(--ease-in) both;
+}
+.modal.leaving::backdrop {
+  background: var(--veil);
+  animation: veil-out var(--exit) var(--ease-in) both;
 }
 .modal-head {
   display: flex;
@@ -815,8 +829,69 @@ p.ok-line {
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
+    transform: translateY(10px) scale(0.97);
   }
+}
+@keyframes modal-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes veil-out {
+  to {
+    opacity: 0;
+  }
+}
+/* Лист на телефоне выезжает снизу и уезжает вниз. */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+/* Меню раскрывается от кнопки и сворачивается к ней. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+/* Панель и открытый диалог въезжают сбоку. */
+@keyframes push-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.msg-menu.leaving,
+.composer-menu.leaving,
+.composer-emoji.leaving {
+  animation: pop-out var(--exit) var(--ease-in) both;
+}
+/* Строка итога действия появляется мягко. */
+p[role="status"] {
+  animation: fade-in var(--enter) var(--ease-out) both;
 }
 
 /* Карточка клиента */
@@ -1212,6 +1287,7 @@ p.note {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  animation: push-in var(--enter) var(--ease-out) both;
   background: var(--surface);
   border-left: 1px solid var(--line);
 }
@@ -1810,12 +1886,21 @@ p.qr-done {
 }
 
 @media (max-width: 860px) {
-  /* Телефон: верхняя строка и нижнее меню остаются, рабочее место — между ними. */
+  /* Телефон: рабочее место идёт от верхней строки до низа экрана. Список прокручивается
+     под стеклом нижнего меню: строки видны сквозь размытие (владелец, 4 декабря 2026). */
   .page.workspace {
-    height: calc(100dvh - 51px - 88px - env(safe-area-inset-bottom));
+    height: calc(100dvh - var(--topbar-h));
   }
   .inbox-numbers {
-    padding: 0 16px 20px;
+    padding: 0 16px calc(98px + env(safe-area-inset-bottom));
+  }
+  .chat-rows {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  /* Открытый диалог: меню прячется, поле ответа стоит у нижнего края (как в WhatsApp).
+     Назад к списку — кнопка «Назад» в шапке диалога. */
+  .chat-feed .composer {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
   .chat,
   .chat.with-profile {
@@ -1827,6 +1912,13 @@ p.qr-done {
   .chat.opened .chat-list,
   .chat:not(.opened) .chat-feed {
     display: none;
+  }
+  /* Открытый диалог въезжает справа, список возвращается плавно (D-150). */
+  .chat.opened .chat-feed {
+    animation: push-in var(--enter) var(--ease-out) both;
+  }
+  .chat:not(.opened) .chat-list {
+    animation: fade-in var(--enter) var(--ease-out) both;
   }
   /* Карточка клиента на телефоне — лист поверх рабочего места, между верхней строкой
      и нижним меню. */
@@ -1976,6 +2068,12 @@ p.qr-done {
     max-height: 92dvh;
     margin: auto 0 0;
     border-radius: var(--r-l) var(--r-l) 0 0;
+  }
+  .modal[open] {
+    animation: sheet-in var(--slow) var(--ease-out) both;
+  }
+  .modal.leaving {
+    animation: sheet-out var(--exit) var(--ease-in) both;
   }
   .modal-head {
     padding: 16px 12px 10px 18px;
@@ -2381,9 +2479,24 @@ p.qr-done {
 .composer {
   position: relative;
   display: grid;
+  /* Колонка не шире строки: длинное слово без пробелов переносится, а не растягивает поле. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
+}
+/* Счётчик знаков у поля ответа: виден с 80 % предела, за пределом — красный. */
+.composer-limit {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: flex-end;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.composer-limit.over {
+  justify-content: space-between;
+  color: var(--danger);
 }
 .composer-row {
   display: flex;
@@ -2419,6 +2532,7 @@ p.qr-done {
   padding: 10px 4px;
   font: inherit;
   color: var(--ink);
+  overflow-wrap: anywhere;
   resize: none;
   field-sizing: content;
   background: none;
@@ -2468,6 +2582,8 @@ p.qr-done {
   bottom: calc(100% - 4px);
   left: 12px;
   z-index: 5;
+  transform-origin: bottom left;
+  animation: pop-in var(--enter) var(--ease-out) both;
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -2687,6 +2803,8 @@ p.qr-done {
   top: calc(100% + 4px);
   left: 0;
   z-index: 6;
+  transform-origin: top left;
+  animation: pop-in var(--enter) var(--ease-out) both;
   display: grid;
   min-width: 248px;
   padding: 6px;

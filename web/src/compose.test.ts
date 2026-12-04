@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  textLimit,
   addFiles,
   EMOJI,
   fileGroup,
@@ -91,5 +92,16 @@ describe("строки прайса", () => {
       text: "Добрый\nA\n день",
       caret: 9,
     });
+  });
+});
+
+describe("предел текста у поля ответа", () => {
+  it("счётчик виден с 80 % предела, набор за пределом не обрывается", () => {
+    expect(textLimit(799, 1000)).toEqual({ show: false, over: 0 });
+    expect(textLimit(800, 1000)).toEqual({ show: true, over: 0 });
+    expect(textLimit(1000, 1000)).toEqual({ show: true, over: 0 });
+    expect(textLimit(1012, 1000)).toEqual({ show: true, over: 12 });
+    expect(textLimit(3199, 4000).show).toBe(false);
+    expect(textLimit(3200, 4000).show).toBe(true);
   });
 });
