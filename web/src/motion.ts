@@ -22,20 +22,26 @@ export function exitMs(raw: string): number {
 // вместе со своим затемнением; другой узел встаёт на прежнее место экрана (rect).
 export function playLeave(node: HTMLElement, rect: DOMRect | null): void {
   if (reduced()) return;
-  const ghost = node.cloneNode(true) as HTMLElement;
+  let ghost: HTMLElement;
+  if (node instanceof HTMLDialogElement) {
+    // Окно уходит слоем popover: он поверх всего и с затемнением, но не блокирует страницу,
+    // как модальное окно: клик сразу после закрытия доходит до цели.
+    ghost = document.createElement("div");
+    if (typeof ghost.showPopover !== "function") return;
+    ghost.className = node.className;
+    ghost.innerHTML = node.innerHTML;
+    ghost.setAttribute("popover", "manual");
+  } else {
+    ghost = node.cloneNode(true) as HTMLElement;
+    ghost.removeAttribute("id");
+  }
   ghost.classList.add("leaving");
   ghost.setAttribute("aria-hidden", "true");
   ghost.inert = true;
-  ghost.removeAttribute("id");
-  if (ghost instanceof HTMLDialogElement) {
-    ghost.removeAttribute("open");
+  if (ghost.hasAttribute("popover")) {
+    ghost.style.pointerEvents = "none";
     document.body.append(ghost);
-    try {
-      ghost.showModal();
-    } catch {
-      ghost.remove();
-      return;
-    }
+    ghost.showPopover();
   } else {
     if (!rect || rect.width === 0) return;
     Object.assign(ghost.style, {
@@ -56,7 +62,6 @@ export function playLeave(node: HTMLElement, rect: DOMRect | null): void {
   const done = () => {
     if (finished) return;
     finished = true;
-    if (ghost instanceof HTMLDialogElement && ghost.open) ghost.close();
     ghost.remove();
   };
   ghost.addEventListener("animationend", done, { once: true });

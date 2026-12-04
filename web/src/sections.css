@@ -797,10 +797,14 @@ p.ok-line {
 .modal[open]::backdrop {
   animation: veil-in var(--enter) var(--ease-out) both;
 }
-.modal.leaving[open] {
+/* Уходящая копия окна — слой popover (motion.ts): та же раскладка, что у открытого окна. */
+.modal.leaving {
+  display: flex;
+  flex-direction: column;
   animation: modal-out var(--exit) var(--ease-in) both;
 }
-.modal.leaving[open]::backdrop {
+.modal.leaving::backdrop {
+  background: var(--veil);
   animation: veil-out var(--exit) var(--ease-in) both;
 }
 .modal-head {
@@ -2068,7 +2072,7 @@ p.qr-done {
   .modal[open] {
     animation: sheet-in var(--slow) var(--ease-out) both;
   }
-  .modal.leaving[open] {
+  .modal.leaving {
     animation: sheet-out var(--exit) var(--ease-in) both;
   }
   .modal-head {
