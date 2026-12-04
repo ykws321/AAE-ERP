@@ -31,5 +31,5 @@ USER app
 
 EXPOSE 8090
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
-    CMD ["python", "-c", "import json,urllib.request as u; raise SystemExit(0 if json.load(u.urlopen('http://127.0.0.1:8090/health', timeout=3))['loaded'] else 1)"]
+    CMD ["python", "-c", "import json,urllib.request as u; raise SystemExit(0 if json.load(u.urlopen('http://127.0.0.1:8090/health', timeout=3))['ready'] else 1)"]
 CMD ["python", "server.py", "8090"]

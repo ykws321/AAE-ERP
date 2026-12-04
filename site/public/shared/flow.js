@@ -47,9 +47,10 @@
   }
 
   class Flow {
-    /* wall: the element that holds the bands. reduce: no motion, the end still only. */
-    constructor(wall, { reduce = false, dprMax = 2, base = 'flow/' } = {}) {
-      this.wall = wall; this.reduce = reduce; this.dprMax = dprMax; this.base = base; this.items = []; this.sig = '';
+    /* wall: the element that holds the bands. reduce: no motion, the end still only.
+       still: no footage, the start still fades into the end still (a phone or a slow device: no video, no WebGL). */
+    constructor(wall, { reduce = false, still = false, dprMax = 2, base = 'flow/' } = {}) {
+      this.wall = wall; this.reduce = reduce; this.still = still; this.dprMax = dprMax; this.base = base; this.items = []; this.sig = '';
       const cv = this.cv = document.createElement('canvas'); cv.className = 'wall__flow'; cv.setAttribute('aria-hidden', 'true'); wall.append(cv);
       this.x = cv.getContext('2d');
       this.un = null;
@@ -69,6 +70,7 @@
       if (this.reduce) it.state = 'b';
       else {
         it.imgA.onload = touch; it.imgA.src = this.base + d.id + '-a.webp';
+        if (this.still) { this.items.push(it); return it; }
         const v = it.video = document.createElement('video');
         v.muted = true; v.defaultMuted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto'; v.crossOrigin = 'anonymous';
         v.className = 'wall__vid'; v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1;
@@ -80,7 +82,7 @@
     /* Starts the footage, one band after another. */
     play(stagger = .4) {
       if (this.reduce) return;
-      if (!this.un) { const d = this.items[0]; if (d) { const u = new Unpack(d.vw, d.vh, { straight: !!d.straight }); if (u.ok) this.un = u; } }
+      if (!this.un && !this.still) { const d = this.items[0]; if (d) { const u = new Unpack(d.vw, d.vh, { straight: !!d.straight }); if (u.ok) this.un = u; } }
       this.items.forEach((it, i) => setTimeout(() => this.start(it), i * stagger * 1000));
     }
     start(it) {

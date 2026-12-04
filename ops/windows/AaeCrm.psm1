@@ -106,6 +106,57 @@ function New-EnvValues {
     return $values
 }
 
+function Get-WslMemoryGb {
+    # Предел памяти WSL для ПК с TotalGb ГБ памяти. CRM без голосовых берёт 0,9 ГБ,
+    # модели голосовых ещё 2,7 ГБ на время работы. Windows и 1С остаётся не меньше половины.
+    param([double]$TotalGb)
+    if ($TotalGb -le 8.5) { return 4 }
+    if ($TotalGb -le 12.5) { return 5 }
+    if ($TotalGb -le 16.5) { return 6 }
+    return 8
+}
+
+function Merge-WslConfig {
+    # Текст файла %UserProfile%\.wslconfig: предел памяти и возврат свободной памяти Windows.
+    # Другие строки файла остаются. Ключ из раздела ставится на место прежнего значения.
+    param([string]$Text, [int]$MemoryGb)
+    $want = [ordered]@{
+        'wsl2' = [ordered]@{ memory = "${MemoryGb}GB"; swap = '2GB' }
+        'experimental' = [ordered]@{ autoMemoryReclaim = 'gradual'; sparseVhd = 'true' }
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    if ($Text) { foreach ($line in ($Text -split "`r?`n")) { $lines.Add($line) } }
+    while ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') { $lines.RemoveAt($lines.Count - 1) }
+    foreach ($section in $want.Keys) {
+        $start = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].Trim() -ieq "[$section]") { $start = $i; break }
+        }
+        if ($start -lt 0) {
+            if ($lines.Count -gt 0) { $lines.Add('') }
+            $lines.Add("[$section]"); $start = $lines.Count - 1
+        }
+        $end = $lines.Count
+        for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].Trim().StartsWith('[')) { $end = $i; break }
+        }
+        foreach ($key in $want[$section].Keys) {
+            $line = "$key=$($want[$section][$key])"
+            $found = $false
+            for ($i = $start + 1; $i -lt $end; $i++) {
+                if ($lines[$i] -match "^\s*$([regex]::Escape($key))\s*=") { $lines[$i] = $line; $found = $true; break }
+            }
+            if (-not $found) {
+                # Новый ключ идёт после последней строки раздела с текстом.
+                $at = $end
+                while ($at -gt $start + 1 -and $lines[$at - 1].Trim() -eq '') { $at -= 1 }
+                $lines.Insert($at, $line); $end += 1
+            }
+        }
+    }
+    return ($lines -join "`r`n") + "`r`n"
+}
+
 function Format-EnvText {
     # Текст файла .env. Порядок строк постоянный: файл удобно сравнить с прошлым.
     param([System.Collections.IDictionary]$Values)
@@ -250,4 +301,5 @@ function Get-ConnectorTasks {
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
-    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask
+    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
+    Get-WslMemoryGb, Merge-WslConfig

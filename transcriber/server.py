@@ -6,8 +6,13 @@
 
 Набор моделей задаёт WHISPER_MODEL (см. catalog.py). Основная модель определяет язык
 среди языков компании (WHISPER_LANGUAGES). Язык со своей моделью расшифровывает она.
+
+Модели занимают 2,7 ГБ памяти (набор duo). После простоя WHISPER_IDLE_MINUTES служба
+выгружает их, следующий звук загружает снова. 0: модели всегда в памяти.
 """
 
+import ctypes
+import gc
 import hmac
 import json
 import os
@@ -23,6 +28,9 @@ KEY = os.environ.get("TRANSCRIBER_KEY", "")
 MODEL = os.environ.get("WHISPER_MODEL", "duo")
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 THREADS = int(os.environ.get("WHISPER_THREADS", "4"))
+# Простой в секундах, после которого модели уходят из памяти. 0: модели всегда в памяти.
+IDLE_SECONDS = 60 * float(os.environ.get("WHISPER_IDLE_MINUTES", "15"))
+IDLE_CHECK = 30  # секунд между проверками простоя
 # Языки компании. Служба выбирает язык звука только из этого списка.
 LANGUAGES = tuple(
     code.strip() for code in os.environ.get("WHISPER_LANGUAGES", "ru,kk").split(",") if code.strip()
@@ -45,8 +53,9 @@ DECODE = {
 }
 # Модель занимает процессор: служба расшифровывает 1 сообщение за раз.
 LOCK = threading.Lock()
-# Загруженные модели: {"main": модель, "<код языка>": модель}.
-STATE = {"models": None}
+# models: загруженные модели {"main": модель, "<код языка>": модель}.
+# ready: модели хоть раз прочитали звук. used: время последней расшифровки (time.monotonic).
+STATE = {"models": None, "ready": False, "used": 0.0}
 
 
 class Refused(Exception):
@@ -115,26 +124,62 @@ def warm() -> bool:
     Каждая модель читает 1 секунду тишины: служба здорова, когда модели готовы к работе.
     """
     with LOCK:
-        if STATE["models"] is None:
-            try:
-                models = load_models()
-                for role in models:
-                    read({"main": models[role]}, silence())
-                STATE["models"] = models
-            except Exception as problem:
-                print(f"model load failed: {type(problem).__name__}", file=sys.stderr, flush=True)
-                return False
+        return _load()
+
+
+def _load() -> bool:
+    """Загрузка моделей под замком LOCK. Ошибка не роняет службу."""
+    if STATE["models"] is not None:
+        return True
+    try:
+        models = load_models()
+        for role in models:
+            read({"main": models[role]}, silence())
+    except Exception as problem:
+        print(f"model load failed: {type(problem).__name__}", file=sys.stderr, flush=True)
+        return False
+    STATE["models"], STATE["ready"], STATE["used"] = models, True, time.monotonic()
     return True
+
+
+def release_idle() -> bool:
+    """Выгружает модели после простоя IDLE_SECONDS. Идущую расшифровку не трогает."""
+    if IDLE_SECONDS <= 0 or STATE["models"] is None or not LOCK.acquire(blocking=False):
+        return False
+    try:
+        if STATE["models"] is None or time.monotonic() - STATE["used"] < IDLE_SECONDS:
+            return False
+        STATE["models"] = None
+        return_memory()
+        return True
+    finally:
+        LOCK.release()
+
+
+def return_memory() -> None:
+    """Отдаёт память моделей системе. Без malloc_trim glibc держит 1,7 ГБ из 2,7 ГБ (замер)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:  # не Linux: библиотеки libc.so.6 нет
+        pass
+
+
+def keep_idle_free() -> None:
+    while True:
+        time.sleep(IDLE_CHECK)
+        release_idle()
 
 
 def transcribe(path: str, *, wait: float | None = None, work: float | None = None) -> dict:
     if not LOCK.acquire(timeout=MAX_WAIT if wait is None else wait):
         raise Refused(503, "busy")
     try:
-        models = STATE["models"]
-        if models is None:
-            raise Refused(503, "no_model")
+        # Загрузка моделей после простоя входит во время работы.
         deadline = time.monotonic() + (MAX_WORK if work is None else work)
+        if not _load():
+            raise Refused(503, "no_model")
+        models = STATE["models"]
         try:
             audio = decode(path)
             seconds = len(audio) / RATE
@@ -148,6 +193,7 @@ def transcribe(path: str, *, wait: float | None = None, work: float | None = Non
             print(f"transcribe failed: {type(problem).__name__}", file=sys.stderr, flush=True)
             raise Refused(422, "bad_audio") from None
     finally:
+        STATE["used"] = time.monotonic()
         LOCK.release()
     return {"text": text, "language": language, "seconds": round(seconds, 1)}
 
@@ -172,7 +218,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.answer(
-                200, {"status": "ok", "model": MODEL, "loaded": bool(STATE["models"])}
+                200,
+                {
+                    "status": "ok",
+                    "model": MODEL,
+                    "loaded": STATE["models"] is not None,
+                    "ready": STATE["ready"],
+                },
             )
         return self.answer(404, {"error": "not_found"})
 
@@ -205,5 +257,8 @@ def serve(port: int) -> ThreadingHTTPServer:
 
 
 if __name__ == "__main__":
+    # Загрузка при старте проверяет модели: Docker видит здоровье по полю ready.
     threading.Thread(target=warm, daemon=True).start()
+    if IDLE_SECONDS > 0:
+        threading.Thread(target=keep_idle_free, daemon=True).start()
     serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8090).serve_forever()

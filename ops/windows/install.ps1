@@ -12,6 +12,7 @@
   5. Ставит задание «AAE CRM» в планировщик: запуск CRM после входа в Windows.
   6. По ключу -KeepAwake выключает сон ПК при питании от сети.
   7. Готовит папку data\staff для сотрудников: сертификат, ярлык и сценарий staff.ps1.
+  8. Ставит предел памяти WSL в файле %UserProfile%\.wslconfig: Docker не забирает память Windows и 1С.
 
 -Plan: только показать план. Ничего не меняется.
 -EnvFrom <путь>: взять ключи из старого файла .env (перенос CRM с другого ПК).
@@ -90,6 +91,11 @@ $values = New-EnvValues -Address $address -ComputerName $env:COMPUTERNAME -HttpP
     -HttpsPort $httpsPort -BackupPath $BackupPath -Profiles $profilesText
 $values = Merge-EnvValues -Old $old -New $values
 $url = Get-CrmUrl -Address $address -HttpsPort $httpsPort
+$totalGb = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+$wslGb = Get-WslMemoryGb -TotalGb $totalGb
+$wslPath = Join-Path $env:USERPROFILE '.wslconfig'
+$wslOld = if (Test-Path -LiteralPath $wslPath) { [IO.File]::ReadAllText($wslPath) } else { '' }
+$wslNew = Merge-WslConfig -Text $wslOld -MemoryGb $wslGb
 
 Step 'План'
 Say "Папка системы:    $Root"
@@ -100,6 +106,7 @@ Say "Службы:           $profilesText"
 Say "Файл .env:        $(if (Test-Path $EnvPath) { 'дополнить' } else { 'создать' }) (ключи не печатаются)"
 Say "Брандмауэр:       правило «AAE CRM HTTPS», порт $httpsPort, профиль «Частная»"
 Say 'Планировщик:      задание «AAE CRM» — запуск CRM после входа в Windows'
+Say "Память WSL:       $wslGb ГБ из $([math]::Round($totalGb)) ГБ ПК, свободная память возвращается Windows"
 Say "Сон ПК:           $(if ($KeepAwake) { 'выключить при питании от сети' } else { 'не менять (ключ -KeepAwake)' })"
 if ($Plan) { Say "`nКлюч -Plan: ничего не изменено."; return }
 if (-not $Yes) {
@@ -114,6 +121,18 @@ $text = Format-EnvText -Values $values
 # Файл читает только администратор и сам Windows: в нём пароли.
 & icacls $EnvPath /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${env:USERNAME}:F" | Out-Null
 Say 'Файл .env готов.'
+
+Step 'Память WSL'
+if ($wslNew -ceq $wslOld) {
+    Say "Предел памяти WSL уже стоит: $wslGb ГБ."
+} else {
+    [System.IO.File]::WriteAllText($wslPath, $wslNew, (New-Object System.Text.UTF8Encoding $false))
+    Say "Файл $wslPath готов: $wslGb ГБ. Предел действует после перезагрузки ПК."
+}
+if ($totalGb -le 8.5 -and -not $NoVoice) {
+    Say "Внимание: у ПК $([math]::Round($totalGb)) ГБ памяти, у WSL $wslGb ГБ. Модели голосовых берут 2,7 ГБ."
+    Say 'Ставьте CRM с ключом -NoVoice или задайте в .env WHISPER_MODEL=small.'
+}
 
 Step 'Запуск CRM'
 Push-Location $Root

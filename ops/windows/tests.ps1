@@ -173,6 +173,28 @@ if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
     }
 }
 
+Check 'память WSL: половина памяти и больше остаётся Windows и 1С' {
+    ((Get-WslMemoryGb -TotalGb 7.9) -eq 4) -and ((Get-WslMemoryGb -TotalGb 8.5) -eq 4) -and
+        ((Get-WslMemoryGb -TotalGb 8.6) -eq 5) -and ((Get-WslMemoryGb -TotalGb 15.8) -eq 6) -and
+        ((Get-WslMemoryGb -TotalGb 16.6) -eq 8) -and ((Get-WslMemoryGb -TotalGb 63.7) -eq 8)
+}
+
+Check '.wslconfig: пустой файл получает предел и возврат памяти' {
+    $text = Merge-WslConfig -Text '' -MemoryGb 4
+    $text -ceq "[wsl2]`r`nmemory=4GB`r`nswap=2GB`r`n`r`n[experimental]`r`nautoMemoryReclaim=gradual`r`nsparseVhd=true`r`n"
+}
+
+Check '.wslconfig: чужие строки остаются, прежний предел заменён, ключ не дублируется' {
+    $old = "[wsl2]`nprocessors=4`nMemory = 12GB`n`n[network]`nmode=nat`n"
+    $text = Merge-WslConfig -Text $old -MemoryGb 6
+    $again = Merge-WslConfig -Text $text -MemoryGb 6
+    $rows = $text -split "`r`n"
+    ($rows -ccontains 'processors=4') -and ($rows -ccontains 'mode=nat') -and ($rows -ccontains 'memory=6GB') -and
+        -not ($text -match '12GB') -and @($rows | Where-Object { $_ -match '^memory=' }).Count -eq 1 -and
+        ([array]::IndexOf($rows, 'memory=6GB') -lt [array]::IndexOf($rows, '[network]')) -and
+        ($again -ceq $text)
+}
+
 Check 'все сценарии читаются без ошибок разбора' {
     $bad = 0
     foreach ($file in Get-ChildItem -Path $PSScriptRoot -Include '*.ps1', '*.psm1' -Recurse) {

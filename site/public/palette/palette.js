@@ -41,6 +41,10 @@ function init() {
 
   /* ---------- build: hero bands, 1 band = 1 group of the catalogue */
   const small = innerWidth < 900;
+  /* lite: a phone, a slow processor or the Save-Data mode. The hero keeps its stills and drops the 4.7 MB of footage
+     and the per-frame WebGL work: on a phone that footage made the first screen stutter (Lighthouse 67). */
+  const conn = navigator.connection || {};
+  const lite = small || conn.saveData === true || (navigator.hardwareConcurrency || 8) <= 4;
   $('.wall').innerHTML = SITE.cats.map((c) => `<a class="band" href="#catalog" data-cat="${c.id}" data-p="${c.band}" data-flow="${c.flow}"><span class="band__tex"></span><span class="band__label"><b>${SITE.esc(c.name)}</b><i></i></span></a>`).join('');
   $$('.band').forEach((b, i) => {
     const p = byId[b.dataset.p], items = P.filter((x) => x.cat === b.dataset.cat);
@@ -204,12 +208,12 @@ function init() {
     apple: { id: 'apple', base: '/media/flow/', rev: 'ca7b6b6d', vw: 1032, vh: 1536, straight: true, lip: 0.585, focus: [[.30, .315], [.60, .4395]], focusSmall: .0854,
       prof: [0.632,0.635,0.64,0.648,0.68,0.721,0.734,0.739,0.742,0.743,0.743,0.743,0.742,0.74,0.734,0.723,0.677,0.656,0.645,0.638,0.638,0.639,0.64,0.643,0.644,0.646,0.65,0.661,0.678,0.699,0.722,0.863,0.898,0.908,0.913,0.917,0.92,0.921,0.921,0.921,0.92,0.917,0.913,0.908,0.898,0.811,0.75,0.714,0.693,0.682,0.667,0.652,0.645,0.64,0.637,0.633,0.63,0.63,0.63,0.631,0.631,0.631,0.63,0.63,0.632,0.634,0.636,0.636,0.639,0.644,0.648,0.654,0.664,0.68,0.71,0.755,0.772,0.779,0.783,0.786,0.788,0.788,0.788,0.788,0.786,0.784,0.779,0.771,0.76,0.671,0.656,0.654,0.652,0.647,0.645,0.644,0.645,0.646,0.646,0.645,0.645,0.645,0.646,0.648,0.648,0.65,0.655,0.664,0.675,0.693,0.712,0.743,0.755,0.76,0.763,0.765,0.765,0.765,0.764,0.761,0.756,0.745,0.691,0.674,0.657,0.64,0.632,0.628,0.627] }
   };
-  const flow = window.AAEFlow ? new AAEFlow.Flow(wallEl, { reduce, base: '/media/flow/' }) : null;
+  const flow = window.AAEFlow ? new AAEFlow.Flow(wallEl, { reduce, still: lite, base: '/media/flow/' }) : null;
   if (flow) bandEls.forEach((b) => { const f = FLOWS[b.dataset.p]; if (b.dataset.flow === 'drip' && f) flow.add(b, f); });
   /* A band with footage grows on hover only as wide as its frame, so the footage is never stretched. */
   const capGrow = () => { if (!flow) return; const W = wallEl.clientWidth; flow.items.forEach((it) => { const r = Math.min(.9, flow.frameWidth(it) * .985 / W); it.band.style.setProperty('--hg', Math.max(1, Math.min(1.9, 3.2 * r / (1 - r))).toFixed(3)); }); };
   capGrow();
-  const crumbs = FX && !reduce ? new FX.Crumbs($('.hero__dust'), heroEl, { max: small ? 520 : 1500 }) : null;
+  const crumbs = FX && !reduce ? new FX.Crumbs($('.hero__dust'), heroEl, { max: lite ? 220 : 1500 }) : null;
   /* a dry band is one photo of the product that ends in its own heap edge (HEAPS); without such a photo the band photo
      runs on to a drawn ragged edge (fx.js Edge). The flying crumbs take the colours of the photo. */
   const HEAPS = { cocoa: { src: '/media/band/cocoa.webp', e: .6237 }, paprika: { src: '/media/band/paprika.webp', e: .7366 }, poppy: { src: '/media/band/poppy.webp', e: .7232 } };
