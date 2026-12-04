@@ -8,6 +8,7 @@ from django.http import FileResponse, HttpResponse
 from django.utils.http import content_disposition_header
 from ninja import File, Form, Query, Router, Schema
 from ninja.files import UploadedFile
+from pydantic import StrictBool
 
 from apps.accounts.permissions import require_action, require_section
 from apps.channels import service as channels
@@ -33,6 +34,9 @@ class SetupOut(Schema):
     can_documents: bool
     can_pay: bool
     can_ship: bool
+    # «Склад работает в CRM» (S65, D-148) и право его переключать.
+    warehouse_active: bool
+    can_settings: bool
     reserve_days: int
 
 
@@ -145,6 +149,13 @@ class SubstituteOut(Schema):
     free: Decimal
 
 
+class ReceiptOut(Schema):
+    """Поступление 1С, которое закрыло задачу закупа."""
+
+    day: date
+    number: str
+
+
 class LineOut(Schema):
     id: int
     position: int
@@ -163,10 +174,11 @@ class LineOut(Schema):
     missing: bool
     missing_note: str
     missing_at: datetime | None
-    # Задача бухгалтерии на закуп по отметке склада (S65).
-    purchase_done_at: datetime | None = None
-    purchase_done_by: str = ""
+    # Задача закупа (S65, D-147): «Заказали у поставщика» и поступление 1С.
+    purchase_ordered_at: datetime | None = None
+    purchase_ordered_by: str = ""
     purchase_note: str = ""
+    purchase_received: ReceiptOut | None = None
     # Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
     stock: Decimal | None = None
     free: Decimal | None = None
@@ -294,6 +306,9 @@ class PurchaseOut(Schema):
     missing_at: datetime | None
     missing_by: str
     missing_note: str
+    ordered_at: datetime | None
+    ordered_by: str
+    note: str
 
 
 class ProductOut(Schema):
@@ -334,6 +349,23 @@ def setup(request):
     return service.setup(request.user)
 
 
+class WarehouseIn(Schema):
+    warehouse_active: StrictBool  # «да» или 1 — не ответ: 422
+
+
+class WarehouseOut(Schema):
+    warehouse_active: bool
+
+
+@router.post("/settings/warehouse", response=WarehouseOut)
+@require_section("orders")
+@require_action("orders.settings")
+def warehouse(request, body: WarehouseIn):
+    """«Склад работает в CRM»: выключено — «Отгружен» и «Товара нет» отмечает отдел продаж."""
+    active = service.set_warehouse(request.user, body.warehouse_active, request=request)
+    return {"warehouse_active": active}
+
+
 @router.get("/list", response=ListOut)
 @require_section("orders")
 def list_orders(request, filters: Query[ListFilter]):
@@ -350,9 +382,9 @@ def attention(request):
 
 @router.get("/purchases", response=list[PurchaseOut])
 @require_section("orders")
-@require_action("orders.documents")
+@require_action("orders.purchase")
 def purchases(request):
-    """Задачи бухгалтерии на закуп (S65): строки «товара нет», закуп не сделан."""
+    """Задачи закупа (S65, D-147): строки «товара нет», поступления 1С ещё нет."""
     return service.purchase_tasks(request.user)
 
 
@@ -500,7 +532,7 @@ def paid(request, order_id: int):
 
 @router.post("/{order_id}/shipped", response=OrderOut)
 @require_section("orders")
-@require_action("orders.ship")
+@require_action("orders.ship_mark")
 def shipped(request, order_id: int, body: ShipIn):
     order = service.mark_shipped(request.user, order_id, note=body.note, request=request)
     return _out(request, order)
@@ -516,20 +548,20 @@ def packed(request, order_id: int, body: PackIn):
 
 @router.post("/{order_id}/missing", response=OrderOut)
 @require_section("orders")
-@require_action("orders.ship")
+@require_action("orders.ship_mark")
 def missing(request, order_id: int, body: MissingIn):
     order = service.mark_missing(request.user, order_id, body.line_id, missing=body.missing,
                                  note=body.note, request=request)  # fmt: skip
     return _out(request, order)
 
 
-@router.post("/{order_id}/purchased", response=OrderOut)
+@router.post("/{order_id}/purchase-ordered", response=OrderOut)
 @require_section("orders")
-@require_action("orders.documents")
-def purchased(request, order_id: int, body: PurchaseIn):
-    """Бухгалтерия: закуп по строке «товара нет» сделан."""
-    order = service.purchase_done(request.user, order_id, body.line_id, note=body.note,
-                                  request=request)  # fmt: skip
+@require_action("orders.purchase")
+def purchase_ordered(request, order_id: int, body: PurchaseIn):
+    """Закупщик: «Заказали у поставщика» по строке «товара нет»."""
+    order = service.purchase_ordered(request.user, order_id, body.line_id, note=body.note,
+                                     request=request)  # fmt: skip
     return _out(request, order)
 
 

@@ -237,7 +237,7 @@ export type RoleDay = {
   drafts: number | null;
   // Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
   arrived?: number | null;
-  // Задачи бухгалтерии на закуп (S65).
+  // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
   load:
     | {
@@ -1037,13 +1037,14 @@ export interface OrderLine {
   free: string | null;
   // Замены со свободным остатком, когда товара не хватает (S35).
   substitutes: OrderSubstitute[];
-  // Задача бухгалтерии на закуп по отметке склада (S65).
-  purchase_done_at: string | null;
-  purchase_done_by: string;
+  // Задача закупа (S65, D-147): «Заказали у поставщика», затем поступление 1С.
+  purchase_ordered_at: string | null;
+  purchase_ordered_by: string;
   purchase_note: string;
+  purchase_received: { day: string; number: string } | null;
 }
 
-// Задача бухгалтерии на закуп: строка «товара нет», закуп не сделан (S65).
+// Задача закупа: строка «товара нет», поступления 1С ещё нет (S65, D-147).
 export interface PurchaseTask {
   order_id: number;
   line_id: number;
@@ -1057,6 +1058,9 @@ export interface PurchaseTask {
   missing_at: string | null;
   missing_by: string;
   missing_note: string;
+  ordered_at: string | null;
+  ordered_by: string;
+  note: string;
 }
 
 export interface OrderSubstitute {
@@ -1372,6 +1376,9 @@ export interface OrdersSetup {
   can_documents: boolean;
   can_pay: boolean;
   can_ship: boolean;
+  // «Склад работает в CRM» (S65, D-148) и право менять эту настройку.
+  warehouse_active: boolean;
+  can_settings: boolean;
   reserve_days: number;
 }
 

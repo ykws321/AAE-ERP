@@ -116,12 +116,14 @@ ORDER_ACTIONS = {
     ("/orders/{order_id}/decide", "POST"): "orders.approve",
     ("/orders/{order_id}/files", "POST"): "orders.documents",
     ("/orders/{order_id}/paid", "POST"): "orders.pay",
-    ("/orders/{order_id}/shipped", "POST"): "orders.ship",
+    ("/orders/{order_id}/shipped", "POST"): "orders.ship_mark",
     ("/orders/{order_id}/packed", "POST"): "orders.ship",
-    ("/orders/{order_id}/missing", "POST"): "orders.ship",
-    # Закуп по отметке склада (S65): список и «Закуп сделан» — бухгалтерия.
-    ("/orders/purchases", "GET"): "orders.documents",
-    ("/orders/{order_id}/purchased", "POST"): "orders.documents",
+    ("/orders/{order_id}/missing", "POST"): "orders.ship_mark",
+    # «Склад работает в CRM» (S65, D-148): РОП, директор, владелец платформы.
+    ("/orders/settings/warehouse", "POST"): "orders.settings",
+    # Закуп по отметке «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
+    ("/orders/purchases", "GET"): "orders.purchase",
+    ("/orders/{order_id}/purchase-ordered", "POST"): "orders.purchase",
 }
 
 

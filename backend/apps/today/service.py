@@ -37,7 +37,8 @@ def day(user) -> dict:
         out["money"] = money
     if has_action(user, "orders.documents"):
         out["exchange"] = onec.exchange_state()
-        # Закуп по отметкам склада «Товара нет» (S65).
+    # Закуп по отметкам «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
+    if has_action(user, "orders.purchase"):
         out["purchases"] = orders.purchase_task_count()
     if sales and has_action(user, "deals.all"):
         out["load"] = deals.load()

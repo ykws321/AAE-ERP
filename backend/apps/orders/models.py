@@ -158,9 +158,10 @@ class Line(models.Model):
     missing_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
-    # Задача бухгалтерии на закуп (S65, D-142): открыта, пока строка «товара нет» и закуп не сделан.
-    purchase_done_at = models.DateTimeField(null=True, blank=True)
-    purchase_done_by = models.ForeignKey(
+    # Задача закупа (S65, D-147): РОП или менеджер по закупу отмечает «Заказали у поставщика».
+    # Поступление 1С товара после этой отметки закрывает задачу само.
+    purchase_ordered_at = models.DateTimeField(null=True, blank=True)
+    purchase_ordered_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     purchase_note = models.CharField(max_length=200, blank=True)
@@ -209,3 +210,23 @@ class File(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class OrderSetting(models.Model):
+    """Настройка заказов без программиста (S65, D-148): «Склад работает в CRM».
+
+    Журнал действий хранит каждую правку."""
+
+    key = models.CharField(max_length=80, unique=True)
+    value = models.JSONField(null=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "настройка заказов"
+        verbose_name_plural = "настройки заказов"
+
+    def __str__(self):
+        return self.key

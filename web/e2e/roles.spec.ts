@@ -20,6 +20,7 @@ const ROLES = [
   "accountant",
   "storekeeper",
   "catalog_keeper",
+  "purchaser",
 ];
 
 type Me = { email: string; role: string; menu: string[]; second_factor_setup: boolean };
