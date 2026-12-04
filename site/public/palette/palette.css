@@ -229,6 +229,7 @@ ul{list-style:none;padding:0}
 .foot__cta{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:26px;padding-bottom:clamp(40px,7vh,80px)}
 .foot__cta .big{max-width:12em}
 .foot__cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;padding:26px 0 clamp(30px,5vh,56px);border-top:1.5px solid rgba(255,255,255,.5)}
+.foot__brand img{display:block;width:96px;height:auto}
 .foot__cols h3{font:500 14px var(--body);margin-bottom:6px}
 .foot__cols p{font:500 17px/1.45 var(--body)}
 .foot__word{display:block;overflow:hidden;line-height:0}

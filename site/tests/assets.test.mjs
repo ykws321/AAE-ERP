@@ -51,3 +51,18 @@ test("dry bands: every heap photo is there and its edge row is inside the photo"
     assert.ok(h.e > .4 && h.e < .9, `${h.id}: edge row`);
   }
 });
+
+// The company logo (D-164): both layouts show the company's own label in the footer and name it as the
+// organisation logo, and the file they name is a PNG whose width matches the page's 96 px at density 2.5.
+test("company logo: the label sits in both footers, og:image and Organization.logo", () => {
+  const png = readFileSync(file("/media/aae-label.png"));
+  assert.equal(png.toString("ascii", 1, 4), "PNG");
+  assert.equal(png.readUInt32BE(16), 240, "label width");
+  for (const page of ["_l/palette.html", "_l/task.html"]) {
+    const html = readFileSync(file(page), "utf8");
+    assert.match(html, /class="foot__brand"><img src="\/media\/aae-label\.png"/, `${page}: footer logo`);
+    assert.match(html, /property="og:image" content="https:\/\/almatyagroexport\.kz\/media\/aae-label\.png"/, `${page}: og:image`);
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1]);
+    assert.equal(ld.logo, "https://almatyagroexport.kz/media/aae-label.png", `${page}: Organization.logo`);
+  }
+});

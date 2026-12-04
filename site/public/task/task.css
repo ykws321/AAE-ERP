@@ -131,6 +131,7 @@ a{color:inherit;text-decoration:none}img{max-width:100%;display:block}
 .foot{background:var(--lime);color:var(--ink);padding:clamp(70px,12vh,140px) var(--pad) 0;overflow:hidden}
 .foot__cta{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:26px;padding-bottom:clamp(40px,7vh,80px)}
 .foot__cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;padding:26px 0 clamp(30px,5vh,56px);border-top:1.5px solid rgba(15,26,18,.4)}
+.foot__brand img{display:block;width:96px;height:auto}
 .foot__cols h3{font:500 14px var(--body);opacity:.8;margin-bottom:6px}
 .foot__cols p{font:600 17px/1.45 var(--body)}
 .foot__word{display:block;overflow:hidden;line-height:0}
