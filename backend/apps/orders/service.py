@@ -532,8 +532,9 @@ POST_WAIT = timedelta(days=1)
 def onec_reconcile() -> dict:
     """Сверка CRM и 1С после обмена (A-033): документы, суммы, остатки.
 
-    Документы: заказ «с документами» отгружен без накладной из CRM; накладная из CRM не
-    проведена в 1С дольше суток. Суммы: сумма проведённой накладной не равна сумме заказа.
+    Документы: заказ «с документами» отгружен без накладной (ни из CRM, ни файлом A-025);
+    накладная из CRM не проведена в 1С дольше суток. Суммы: сумма проведённой накладной
+    не равна сумме заказа.
     Остатки: резерв CRM больше остатка 1С по товару. Данные 1С — из последнего обмена."""
     now = timezone.now()
     orders = list(
@@ -546,13 +547,18 @@ def onec_reconcile() -> dict:
     )
     tasks = onec.done_sales(order.pk for order in orders)
     totals = ledger.sale_totals(task.onec_ref for task in tasks.values())
+    filed = set(
+        File.objects.filter(
+            kind=File.Kind.WAYBILL, order_id__in=[order.pk for order in orders]
+        ).values_list("order_id", flat=True)
+    )
     docs = []
     for order in orders:
         task = tasks.get(order.pk)
         row = {"order": order.pk, "client_name": order.client.name, "crm_sum": order.total,
                "onec_sum": None, "number": task.onec_number if task else ""}  # fmt: skip
         if task is None:
-            if order.shipped_at is not None:
+            if order.shipped_at is not None and order.pk not in filed:
                 docs.append({**row, "issue": "no_waybill"})
             continue
         posted = totals.get(task.onec_ref)

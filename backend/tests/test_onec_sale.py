@@ -410,6 +410,12 @@ def test_reconcile_finds_unposted_wrong_sum_and_waybill_less_shipment(client, ke
     WriteTask.objects.filter(pk=task_id).update(status="failed")
     Order.objects.filter(pk=order.pk).update(shipped_at=timezone.now())
     assert [row["issue"] for row in orders.onec_reconcile()["docs"]] == ["no_waybill"]
+    from apps.orders.models import File
+
+    File.objects.create(order_id=order.pk, kind="waybill", name="Накладная.pdf", path="x", size=1,
+                        mime="application/pdf", digest="0" * 64)  # fmt: skip
+    assert orders.onec_reconcile()["docs"] == []  # накладная вложена вручную (A-025)
+    File.objects.filter(order_id=order.pk).delete()
     Order.objects.filter(pk=order.pk).update(docs=Order.Docs.WITHOUT)
     assert orders.onec_reconcile()["docs"] == []  # «без документов» в 1С не идёт
 
