@@ -19,6 +19,7 @@
 Коннектор не ставит свой код внутрь 1С (D-022): запись идёт снаружи, через OData.
 """
 
+import base64
 import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -259,10 +260,16 @@ def _posted(onec, task: dict, done: dict, posted: bool, log) -> dict:
     return {**done, "posted": True}
 
 
-def run_writes(onec, crm, *, log=print) -> int:
-    """Берёт задания CRM, пишет их в 1С и шлёт итог. Отдаёт число заданий."""
+def run_writes(onec, crm, *, log=print, printer=None) -> int:
+    """Берёт задания CRM, пишет их в 1С и шлёт итог. Отдаёт число заданий.
+
+    Задание print (S90): печатная форма созданного документа в заказ. printer — printer.Printer;
+    нет печати на этом ПК — задание ждёт другой запуск, CRM просит его сутки."""
     tasks = crm.get("tasks").get("tasks", [])
     for task in tasks:
+        if task.get("kind") == "print":
+            _print(crm, task, printer, log)
+            continue
         if task.get("kind") != "sale":
             continue
         try:
@@ -273,3 +280,19 @@ def run_writes(onec, crm, *, log=print) -> int:
             continue
         crm.post(f"tasks/{int(task['id'])}", result)
     return len(tasks)
+
+
+def _print(crm, task: dict, printer, log) -> None:
+    """Печать 1 документа в заказ. Сбой печати не останавливает остальные задания."""
+    if printer is None:
+        log(f"  Задание {task['id']}: печати на этом ПК нет (ONEC_COM), форма позже")
+        return
+    try:
+        data = printer.pdf(task["ref"])
+    except Exception as problem:  # сбой 1С при печати: следующий запуск повторит
+        log(f"  Задание {task['id']}: 1С не напечатала форму — {problem}")
+        return
+    name = f"Накладная {re.sub(r'[^0-9A-Za-zА-Яа-я-]', '', str(task.get('number', '')))}.pdf"
+    crm.post(f"tasks/{int(task['id'])}/file",
+             {"name": name, "data": base64.b64encode(data).decode("ascii")})  # fmt: skip
+    log(f"  Задание {task['id']}: форма в заказе")

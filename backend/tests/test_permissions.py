@@ -26,6 +26,8 @@ MACHINE_ROUTES = {
     # Задания записи в 1С (S10): коннектор берёт задание и шлёт итог.
     "/onec/tasks": ConnectorAuth,
     "/onec/tasks/{task_id}": ConnectorAuth,
+    # Печатная форма накладной в заказ (S90).
+    "/onec/tasks/{task_id}/file": ConnectorAuth,
     "/chat/hook": HookAuth,
 }
 # Право на действие для маршрутов раздела «Сообщения». Первое совпадение по концу пути.

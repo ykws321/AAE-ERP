@@ -358,6 +358,8 @@ def switch_off(*, token_id: int, request) -> None:
 # Коннектор взял задание и пропал: через RETAKE_MINUTES задание выдаётся снова. Повтор не даёт
 # второго документа: коннектор сначала ищет документ задания в 1С по метке в комментарии.
 RETAKE_MINUTES = 15
+# Печатная форма созданного документа (S90): коннектор просит её столько часов после создания.
+PRINT_HOURS = 24
 WRITE_ERRORS = {
     "client_not_in_onec",
     "product_not_in_onec",
@@ -418,7 +420,31 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
         for task in rows:
             task.status, task.taken_at = WriteTask.Status.TAKEN, now
             task.save(update_fields=["status", "taken_at"])
-    return [{"id": task.pk, "kind": "sale", **task.payload} for task in rows]
+    tasks = [{"id": task.pk, "kind": "sale", **task.payload} for task in rows]
+    # Печать (S90): созданный документ без файла в заказе. Сбой печати даёт повтор сам.
+    since = timezone.now() - timedelta(hours=PRINT_HOURS)
+    unprinted = WriteTask.objects.filter(status=WriteTask.Status.DONE, file_id__isnull=True,
+                                         done_at__gte=since).order_by("id")[:20]  # fmt: skip
+    tasks += [{"id": task.pk, "kind": "print", "ref": task.onec_ref, "number": task.onec_number}
+              for task in unprinted]  # fmt: skip
+    return tasks
+
+
+def print_task(task_id: int) -> WriteTask:
+    """Задание, документ которого печатается в заказ (S90): только созданный документ.
+
+    Вызывать внутри транзакции: строка задания блокируется до записи файла."""
+    task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
+    if task is None:
+        raise ApiProblem(404, "not_found")
+    if task.status != WriteTask.Status.DONE:
+        raise ApiProblem(409, "task_not_done")
+    return task
+
+
+def set_print_file(task: WriteTask, file_id: int) -> None:
+    task.file_id = file_id
+    task.save(update_fields=["file_id"])
 
 
 def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: str = "",

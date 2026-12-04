@@ -786,21 +786,53 @@ def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, requ
     try:
         with transaction.atomic():
             order = get_order(user, order_id, lock=True)
-            _stage(order, *HELD, Stage.CLOSED)
-            item = File.objects.create(order=order, kind=kind, name=name, path=path,
-                                       size=len(data), mime=mime,
-                                       digest=hashlib.sha256(data).hexdigest(),
-                                       added_by=user)  # fmt: skip
-            if order.stage == Stage.RESERVE:
-                _enter(order, Stage.DOCUMENTS)
-                order.docs_ready_at = timezone.now()
-                order.save()
+            item = _attach(order, kind=kind, name=name, path=path, mime=mime, data=data, user=user)
     except Exception:
         files.remove(path)
         raise
     # Имя файла в журнал не идёт: в нём бывает имя клиента.
     record("orders.document_added", actor=user, request=request, obj=order,
            data={"file": item.pk, "kind": kind, "size": len(data)})  # fmt: skip
+    return item
+
+
+def _attach(order: Order, *, kind: str, name: str, path: str, mime: str, data: bytes,
+            user) -> File:  # fmt: skip
+    """Файл документа в заказе под замком заказа. Первый документ ведёт заказ к документам."""
+    _stage(order, *HELD, Stage.CLOSED)
+    item = File.objects.create(order=order, kind=kind, name=name, path=path, size=len(data),
+                               mime=mime, digest=hashlib.sha256(data).hexdigest(),
+                               added_by=user)  # fmt: skip
+    if order.stage == Stage.RESERVE:
+        _enter(order, Stage.DOCUMENTS)
+        order.docs_ready_at = timezone.now()
+        order.save()
+    return item
+
+
+def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
+    """Печатная форма накладной из 1С в заказ (S90, A-043): файл «накладная» от коннектора.
+
+    Повтор задания печати отдаёт уже записанный файл. Только PDF."""
+    if not data.startswith(b"%PDF-"):
+        raise ApiProblem(422, "attachment_type")
+    name, mime = channels.check_upload(name, data)
+    path = files.save("orders", name, data)
+    try:
+        with transaction.atomic():
+            task = onec.print_task(task_id)
+            if task.file_id:
+                files.remove(path)
+                return File.objects.get(pk=task.file_id)
+            order = Order.objects.select_for_update().get(pk=task.order_id)
+            item = _attach(order, kind=File.Kind.WAYBILL, name=name, path=path, mime=mime,
+                           data=data, user=None)  # fmt: skip
+            onec.set_print_file(task, item.pk)
+    except Exception:
+        files.remove(path)
+        raise
+    record("orders.onec_file_added", obj=order, data={
+        "file": item.pk, "task": task.pk, "token": token.name, "size": len(data)})  # fmt: skip
     return item
 
 
