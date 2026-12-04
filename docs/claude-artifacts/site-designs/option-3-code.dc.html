@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант 3. Этикетка — вход по коду</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:wght@600;700;800&family=Golos+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1b1a17}a:hover{color:#2f5303}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #2f5303;outline-offset:2px}
+label:focus-within .cells{outline:3px solid #2f5303;outline-offset:3px}
+@keyframes rise{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+@keyframes drop{from{opacity:0;transform:translateY(-18px)}to{opacity:1;transform:none}}
+@keyframes blink{50%{opacity:0}}
+@keyframes stamp{0%{opacity:0;transform:scale(2.6) rotate(-22deg)}55%{opacity:1;transform:scale(.93) rotate(-8deg)}to{opacity:1;transform:rotate(-8deg)}}
+@keyframes hit{30%{transform:translateY(5px) rotate(.5deg)}60%{transform:translateY(-2px)}}
+@keyframes run{to{transform:translateX(-50%)}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) backwards}
+.drop{animation:drop .25s cubic-bezier(.2,.8,.2,1) backwards}
+.stamp{animation:stamp .5s cubic-bezier(.3,1.4,.5,1) .15s backwards}
+.hit{animation:hit .4s ease-out .4s}
+.run{animation:run 30s linear infinite}
+.caret{animation:blink 1s steps(1) infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="min-height: 820px; background: #efeee9; color: #1b1a17; font-family: 'Golos Text', system-ui, sans-serif; display: flex; flex-direction: column">
+<header style="padding: 16px 32px; display: flex; align-items: center; gap: 10px">
+<img src="/_blob/1682891e1cdff58110eeb1890b455fe9" alt="" style="width: 40px; height: 40px; border-radius: 4px">
+<span style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-weight: 800; font-size: 28px; text-transform: uppercase; flex: 1">AlmatyAgroExport</span>
+<a href="V3-label.dc.html" style="font-size: 15px; padding: 12px 0">Каталог без цен</a>
+</header>
+<main style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 32px">
+<div class="{{ labelCls }}" style="position: relative; width: 100%; max-width: 780px; background: #d6c29c; border-radius: 4px; padding: 10px; box-sizing: border-box">
+<div style="border: 1.5px solid #1b1a17">
+<div style="padding: 16px 22px; border-bottom: 1.5px solid #1b1a17">
+<div style="font-size: 13px; color: #4a4740">документ</div>
+<h1 style="margin: 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 112px; line-height: 0.9; font-weight: 800; text-transform: uppercase">Прайс по коду</h1>
+</div>
+<label style="position: relative; display: block; padding: 14px 22px 18px; border-bottom: 1.5px solid #1b1a17">
+<span style="display: block; font-size: 13px; color: #4a4740; margin-bottom: 8px">код доступа, 6 символов</span>
+<span class="cells" style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1.5px solid #1b1a17; background: #e4d5b6">
+<sc-for list="{{ cells }}" as="c" hint-placeholder-count="6">
+<span style="height: 96px; border-left: {{ c.sep }}; display: flex; align-items: center; justify-content: center; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 76px; line-height: 1; font-weight: 800">
+<sc-if value="{{ c.active }}" hint-placeholder-val="{{ false }}"><span class="caret" style="width: 3px; height: 52px; background: #1b1a17"></span></sc-if>
+<sc-if value="{{ c.filled }}" hint-placeholder-val="{{ false }}"><span class="drop">{{ c.ch }}</span></sc-if>
+</span>
+</sc-for>
+</span>
+<input type="text" value="{{ code }}" onChange="{{ onType }}" maxlength="6" autocomplete="one-time-code" style="position: absolute; left: 22px; right: 22px; bottom: 18px; height: 99px; opacity: 0; cursor: text; font-size: 16px">
+</label>
+<sc-if value="{{ wait }}" hint-placeholder-val="{{ true }}">
+<div style="padding: 16px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px">
+<p style="flex: 1 1 280px; margin: 0; font-size: 17px; line-height: 1.5">Код пришёл вам в WhatsApp. Логин и пароль не нужны.</p>
+<button type="button" onClick="{{ demo }}" style="min-height: 52px; padding: 0 22px; border: 0; border-radius: 4px; background: #1b1a17; color: #ffffff; font-size: 16px; font-weight: 600">Показать пример ввода</button>
+<a href="#top" style="font-size: 16px; padding: 12px 0">Нет кода? Напишите нам</a>
+</div>
+</sc-if>
+<sc-if value="{{ ok }}" hint-placeholder-val="{{ false }}">
+<div class="rise" style="animation-delay: 0.7s; padding: 16px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px">
+<p style="flex: 1 1 280px; margin: 0; font-size: 17px; line-height: 1.5">Для компании [название клиента]. Код действует [срок действия].</p>
+<a href="V3-label.dc.html" style="background: #1b1a17; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; padding: 15px 22px; border-radius: 4px">Открыть каталог с ценами</a>
+<button type="button" onClick="{{ reset }}" style="min-height: 48px; padding: 0; border: 0; background: none; color: #1b1a17; font-size: 16px; text-decoration: underline; text-underline-offset: 5px">Ввести другой код</button>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{ ok }}" hint-placeholder-val="{{ false }}">
+<div class="stamp" style="position: absolute; left: 50%; top: 42%; width: 600px; max-width: 86%; margin: -80px 0 0 -300px; box-sizing: border-box; text-align: center; border: 8px solid #2f5303; color: #2f5303; background: #dccba6; border-radius: 10px; padding: 10px 0 6px; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 128px; line-height: 0.95; font-weight: 800; text-transform: uppercase; transform: rotate(-8deg); pointer-events: none">Цены открыты</div>
+</sc-if>
+</div>
+</main>
+<div aria-hidden="true" style="overflow: hidden; border-top: 1.5px solid #1b1a17; padding: 10px 0">
+<div class="run" style="display: flex; width: max-content; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 34px; line-height: 1.1; font-weight: 700; text-transform: uppercase; white-space: nowrap">
+<sc-for list="{{ ticker }}" as="t" hint-placeholder-count="8"><span style="padding-right: 56px">{{ t.name }}</span></sc-for>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":820}}'>
+class Component extends DCLogic {
+  state = { code: '', ok: false };
+  renderVals() {
+    const st = this.state || {};
+    const code = st.code || '';
+    const set = (v) => {
+      const c = String(v).toUpperCase().replace(/[^A-Z0-9А-Я]/g, '').slice(0, 6);
+      this.setState({ code: c, ok: c.length === 6 });
+    };
+    const cells = [0, 1, 2, 3, 4, 5].map((i) => ({
+      ch: code[i] || '', filled: i < code.length, active: i === code.length && !st.ok,
+      sep: i ? '1.5px solid #1b1a17' : '0'
+    }));
+    const names = ['Начинка «Яблоко»', 'Глазурь шоколадная', 'Какао алкализованное', 'Паприка красная', 'Кокосовая стружка', 'Повидло «Малина»', 'Кунжут белый', 'Мак кондитерский'];
+    const sample = 'AAE482';
+    return {
+      code, cells, ok: !!st.ok, wait: !st.ok, labelCls: st.ok ? 'hit' : 'rise',
+      ticker: names.concat(names).map((name) => ({ name })),
+      onType: (e) => set(e.target.value),
+      demo: () => { set(''); sample.split('').forEach((_, i) => setTimeout(() => set(sample.slice(0, i + 1)), 220 * (i + 1))); },
+      reset: () => this.setState({ code: '', ok: false })
+    };
+  }
+}
+</script>
+</body>
+</html>

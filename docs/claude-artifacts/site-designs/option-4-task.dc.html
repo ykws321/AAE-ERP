@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант 4. По задаче — компьютер</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#14201a}a:hover{color:#2f5a1a}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #c5dc74;outline-offset:2px}
+@keyframes rise{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+@keyframes rowA{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes rowB{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) backwards}
+@keyframes fade{from{opacity:0}}
+.hl{animation:fade .8s .2s backwards;transition:transform .55s cubic-bezier(.32,.72,0,1)}
+.tile{transition:color .35s,border-color .35s}.tile:hover{border-color:#c5dc74!important}
+.row{transition:background-color .2s}.row:hover{background-color:#f6f8f2}
+.see{animation:rise linear both;animation-timeline:view();animation-range:entry 0% entry 60%}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div id="top" style="background: #f4f5f1; color: #14201a; font-family: 'Onest', system-ui, sans-serif; min-height: 1640px">
+<div style="background: #173220; color: #ffffff">
+<header style="max-width: 1240px; margin: 0 auto; padding: 18px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<a href="#top" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: #ffffff">
+<img src="/_blob/1682891e1cdff58110eeb1890b455fe9" alt="" style="width: 40px; height: 40px; border-radius: 12px">
+<span style="font-weight: 700; font-size: 17px">AlmatyAgroExport</span>
+</a>
+<nav style="display: flex; flex-wrap: wrap; gap: 26px; font-size: 15px; flex: 1 1 320px">
+<a href="#set" style="text-decoration: none; color: #ffffff">Подбор</a>
+<a href="#top" style="text-decoration: none; color: #ffffff">Весь каталог</a>
+<a href="#top" style="text-decoration: none; color: #ffffff">Доставка и оплата</a>
+<a href="#foot" style="text-decoration: none; color: #ffffff">Контакты</a>
+</nav>
+<div style="display: flex; gap: 12px; font-size: 14px"><a href="#top" style="text-decoration: none; font-weight: 600; color: #ffffff">Рус</a><a href="#top" style="text-decoration: none; color: #c9d3c8">Қаз</a></div>
+<a href="#top" style="background: #c5dc74; color: #14201a; text-decoration: none; font-size: 15px; font-weight: 600; padding: 12px 20px; border-radius: 12px">Написать в WhatsApp</a>
+</header>
+<section style="max-width: 1240px; margin: 0 auto; padding: 44px 32px 56px">
+<h1 class="rise" style="margin: 0; font-size: 68px; line-height: 1; letter-spacing: -0.03em; font-weight: 600">Что вы производите?</h1>
+<p class="rise" style="animation-delay: 0.12s; margin: 18px 0 0; font-size: 19px; line-height: 1.5; color: #c9d3c8; max-width: 560px">Выберите производство. Сайт покажет подходящее сырьё и цены.</p>
+<div style="overflow-x: auto; margin-top: 34px">
+<div style="position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; min-width: 900px">
+<div class="hl" aria-hidden="true" style="grid-column: 1; grid-row: 1; border-radius: 16px; background: #c5dc74; transform: translateX({{ hlX }})"></div>
+<sc-for list="{{ tasks }}" as="t" hint-placeholder-count="5">
+<button type="button" class="rise tile" onClick="{{ t.pick }}" style="animation-delay: {{ t.delay }}; grid-row: 1; grid-column: {{ t.col }}; position: relative; min-height: 148px; padding: 18px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; border-radius: 16px; border: 1px solid {{ t.line }}; background: transparent; color: {{ t.ink }}">
+<span style="font-size: 14px; color: {{ t.sub }}">{{ t.count }}</span>
+<span style="font-size: 24px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 600">{{ t.title }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</section>
+</div>
+<main id="set" style="max-width: 1240px; margin: 0 auto; padding: 56px 32px 64px">
+<div style="display: flex; flex-wrap: wrap; gap: 32px 56px; align-items: flex-start">
+<div style="flex: 1 1 300px; min-width: 0">
+<h2 style="animation: {{ rowAnim }} 0.5s ease-out backwards; margin: 0; font-size: 40px; line-height: 1.05; letter-spacing: -0.02em; font-weight: 600">{{ setTitle }}</h2>
+<p style="margin: 16px 0 0; font-size: 17px; line-height: 1.55; color: #4f5a52">Подборка собрана по этапам вашей работы. Цена указана за 1 кг.</p>
+<a href="#top" style="display: inline-block; margin-top: 24px; background: #173220; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; padding: 15px 22px; border-radius: 12px">Отправить подборку в WhatsApp</a>
+<p style="margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: #4f5a52">Менеджер уточнит объём и предложит замену, если товара нет.</p>
+</div>
+<div style="flex: 2 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 28px">
+<sc-for list="{{ stages }}" as="s" hint-placeholder-count="3">
+<section style="animation: {{ rowAnim }} 0.5s ease-out backwards; animation-delay: {{ s.delay }}">
+<h3 style="margin: 0 0 10px; font-size: 20px; font-weight: 600">{{ s.title }}</h3>
+<div style="background: #ffffff; border-radius: 16px; overflow: hidden">
+<sc-for list="{{ s.items }}" as="p" hint-placeholder-count="2">
+<div class="row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 18px; border-top: 1px solid #edefe9">
+<sc-if value="{{ showPhotos }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; width: 64px; height: 64px; border-radius: 12px; background: #e8ebe3; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #4f5a52">фото</div>
+</sc-if>
+<div style="flex: 1 1 240px; min-width: 0">
+<div style="font-size: 17px; font-weight: 600; line-height: 1.3">{{ p.name }}</div>
+<div style="font-size: 14px; color: #4f5a52; margin-top: 3px">{{ p.note }}</div>
+</div>
+<div style="font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums">{{ p.price }}</div>
+<button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #173220; background: #ffffff; color: #173220; font-size: 15px; font-weight: 600">В заявку</button>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</div>
+<section class="see" style="margin-top: 64px; background: #e3ead8; border-radius: 20px; padding: 36px 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px 40px">
+<div style="flex: 1 1 420px; min-width: 0">
+<h2 style="margin: 0; font-size: 30px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 600">Нет вашего производства в списке?</h2>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.5; color: #3d4840">Опишите, что вы делаете. Мы соберём список сырья под вашу рецептуру.</p>
+</div>
+<a href="#top" style="background: #173220; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; padding: 15px 24px; border-radius: 12px">Описать задачу</a>
+</section>
+</main>
+<footer id="foot" style="max-width: 1240px; margin: 0 auto; padding: 26px 32px 40px; display: flex; flex-wrap: wrap; gap: 14px 48px; font-size: 14px; color: #4f5a52; border-top: 1px solid #d9ddd3">
+<span style="color: #14201a; font-weight: 600">ТОО «AlmatyAgroExport»</span>
+<span>[адрес склада в Алматы]</span>
+<span>[телефон отдела продаж]</span>
+<a href="#top" style="text-decoration: none">Instagram: almaty_agro_export</a>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"photos":{"editor":"boolean","default":false},"$preview":{"width":1360,"height":1640}}'>
+class Component extends DCLogic {
+  state = { task: 'cakes', tick: 0 };
+  renderVals() {
+    const st = this.state || {};
+    const showPhotos = !!(this.props.photos ?? false);
+    const P = {
+      choc: ['Начинка «Шоколад»', 'ведро 13 кг', '1 650 ₸'],
+      banana: ['Начинка термостабильная «Банан»', 'ведро 18 кг, не вытекает при выпечке', '1 480 ₸'],
+      apple: ['Начинка «Яблоко»', 'ведро 10 кг, Казахстан', '1 250 ₸'],
+      rasp: ['Повидло «Малина»', 'барабан 12 кг', '1 120 ₸'],
+      jam: ['Повидло «Яблоко»', '30 кг', '980 ₸'],
+      gdark: ['Глазурь шоколадная', '20 кг', '1 500 ₸'],
+      gwhite: ['Глазурь белая', '25 кг', '1 400 ₸'],
+      coco: ['Кокосовая стружка «Файн»', 'мешок 25 кг, жирность 45%', '2 300 ₸'],
+      cocoa: ['Какао алкализованное', 'мешок 25 кг, Испания', '3 900 ₸'],
+      sesame: ['Кунжут белый', 'мешок 25 кг, Индия', '1 700 ₸'],
+      poppy: ['Мак кондитерский', 'мешок 25 кг', '2 600 ₸'],
+      raisin: ['Изюм коричневый крупный', 'короб 10 кг, Китай', '1 150 ₸'],
+      paprika: ['Паприка красная молотая', 'мешок 25 кг, ASTA 60, Китай', '1 900 ₸'],
+      smoked: ['Паприка копчёная', '20 кг, Россия', '2 400 ₸'],
+      chili: ['Перец красный молотый чили', 'мешок 25 кг, Индия', '2 100 ₸'],
+      coriander: ['Кориандр', '[фасовка]', '[цена]'],
+      cinnamon: ['Корица', '[фасовка]', '[цена]'],
+      curry: ['Приправа карри острая', '1 кг', '[цена]']
+    };
+    const T = [
+      ['cakes', 'Торты и пирожные', 'Сырьё для тортов и пирожных', [['Начинка', ['choc', 'banana', 'rasp']], ['Покрытие', ['gdark', 'gwhite']], ['Декор и посыпка', ['coco', 'cocoa']]]],
+      ['bread', 'Хлеб и выпечка', 'Сырьё для хлеба и выпечки', [['Начинка', ['apple', 'jam', 'poppy']], ['Посыпка', ['sesame', 'raisin']], ['Вкус и аромат', ['cinnamon', 'cocoa']]]],
+      ['meat', 'Мясо и колбасы', 'Специи для мяса и колбас', [['Цвет и вкус', ['paprika', 'smoked', 'chili']], ['Пряности', ['coriander', 'curry']]]],
+      ['cafe', 'Кафе и рестораны', 'Сырьё для кафе и ресторанов', [['Кухня', ['paprika', 'chili', 'curry']], ['Десерты', ['gdark', 'rasp', 'coco']]]],
+      ['trade', 'Опт и магазины', 'Ходовые товары для опта', [['Кондитерам', ['apple', 'gdark', 'cocoa']], ['Специи', ['paprika', 'chili']], ['Орехи и сухофрукты', ['coco', 'raisin']]]]
+    ];
+    const cur = T.find((t) => t[0] === st.task) || T[0];
+    const tasks = T.map((t, i) => {
+      const sel = t[0] === cur[0];
+      const n = t[3].reduce((a, s) => a + s[1].length, 0);
+      return {
+        title: t[1], count: 'товаров в подборке: ' + n, delay: (0.2 + i * 0.07).toFixed(2) + 's',
+        pick: () => this.setState({ task: t[0], tick: (st.tick || 0) + 1 }),
+        col: i + 1, ink: sel ? '#14201a' : '#ffffff', line: sel ? 'transparent' : '#4c6b55', sub: sel ? '#2c3a22' : '#c9d3c8'
+      };
+    });
+    const stages = cur[3].map((s, i) => ({ title: s[0], delay: (0.08 + i * 0.1).toFixed(2) + 's', items: s[1].map((id) => ({ name: P[id][0], note: P[id][1], price: P[id][2] })) }));
+    return { showPhotos, tasks, stages, setTitle: cur[2], hlX: 'calc(' + T.indexOf(cur) + ' * (100% + 14px))', rowAnim: (st.tick || 0) % 2 ? 'rowB' : 'rowA' };
+  }
+}
+</script>
+</body>
+</html>

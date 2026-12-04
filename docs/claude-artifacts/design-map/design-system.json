@@ -1,0 +1,170 @@
+{
+ "v": 3,
+ "layout": "files",
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-03T05:29:49Z"
+ },
+ "title": "AAE CRM — карта дизайна",
+ "namespace": "AAE",
+ "libraries": [],
+ "sections": {},
+ "groups": [
+  "Screens",
+  "Logos"
+ ],
+ "assetGroups": {
+  "Screens": {
+   "name": "Screens",
+   "tile": "l",
+   "order": [
+    "desktop-light-1-day.png",
+    "desktop-light-2-messages.png",
+    "desktop-light-3-orders.png",
+    "desktop-light-4-order.png",
+    "desktop-dark-1-day.png",
+    "desktop-dark-2-messages.png",
+    "desktop-dark-3-orders.png",
+    "desktop-dark-4-order.png",
+    "phone-light-1-day.png",
+    "phone-light-2-messages.png",
+    "phone-light-3-orders.png",
+    "phone-light-4-order.png",
+    "phone-dark-1-day.png",
+    "phone-dark-2-messages.png",
+    "phone-dark-3-orders.png",
+    "phone-dark-4-order.png"
+   ],
+   "files": {
+    "desktop-light-1-day.png": {
+     "blob": "76008980ff945d500bb29bea839c1a0d",
+     "name": "desktop-light-1-day.png",
+     "size": 161104,
+     "type": "image/png"
+    },
+    "desktop-light-2-messages.png": {
+     "blob": "931aeae3505c2971974fa67d21fc5b71",
+     "name": "desktop-light-2-messages.png",
+     "size": 134894,
+     "type": "image/png"
+    },
+    "desktop-light-3-orders.png": {
+     "blob": "3283f180f863fb4160b24ad45908ec02",
+     "name": "desktop-light-3-orders.png",
+     "size": 165892,
+     "type": "image/png"
+    },
+    "desktop-light-4-order.png": {
+     "blob": "cbda3c2579c412b75f5f6c32dae37440",
+     "name": "desktop-light-4-order.png",
+     "size": 201877,
+     "type": "image/png"
+    },
+    "desktop-dark-1-day.png": {
+     "blob": "6459389408d631b93249fc7be47f8fc3",
+     "name": "desktop-dark-1-day.png",
+     "size": 161998,
+     "type": "image/png"
+    },
+    "desktop-dark-2-messages.png": {
+     "blob": "6d1f6d9ddd38796610c9b7a8d4be21e5",
+     "name": "desktop-dark-2-messages.png",
+     "size": 134750,
+     "type": "image/png"
+    },
+    "desktop-dark-3-orders.png": {
+     "blob": "50cdc2cabc22d6e21a3fe9a4ff01e215",
+     "name": "desktop-dark-3-orders.png",
+     "size": 167582,
+     "type": "image/png"
+    },
+    "desktop-dark-4-order.png": {
+     "blob": "148a6036b28afc1ce73178f43dbce5c6",
+     "name": "desktop-dark-4-order.png",
+     "size": 194820,
+     "type": "image/png"
+    },
+    "phone-light-1-day.png": {
+     "blob": "1347b5c595728e03a97e19f171e92d2e",
+     "name": "phone-light-1-day.png",
+     "size": 218720,
+     "type": "image/png"
+    },
+    "phone-light-2-messages.png": {
+     "blob": "33458872d1d830d23a551f6e35f1cf00",
+     "name": "phone-light-2-messages.png",
+     "size": 247343,
+     "type": "image/png"
+    },
+    "phone-light-3-orders.png": {
+     "blob": "f7c471b7ff332ccad66364c3f8897d06",
+     "name": "phone-light-3-orders.png",
+     "size": 254395,
+     "type": "image/png"
+    },
+    "phone-light-4-order.png": {
+     "blob": "4f39393c261aa28118f7574034cf411d",
+     "name": "phone-light-4-order.png",
+     "size": 193426,
+     "type": "image/png"
+    },
+    "phone-dark-1-day.png": {
+     "blob": "c569a1ffb0fea95433dd9a8b921a36b1",
+     "name": "phone-dark-1-day.png",
+     "size": 234906,
+     "type": "image/png"
+    },
+    "phone-dark-2-messages.png": {
+     "blob": "12b2db9a09e5cb5dcc6cfc9cb982dea2",
+     "name": "phone-dark-2-messages.png",
+     "size": 247930,
+     "type": "image/png"
+    },
+    "phone-dark-3-orders.png": {
+     "blob": "de891d0dd971c17cd99a784da5b8f97a",
+     "name": "phone-dark-3-orders.png",
+     "size": 271696,
+     "type": "image/png"
+    },
+    "phone-dark-4-order.png": {
+     "blob": "18dc04fef9ae270527392646f05226a8",
+     "name": "phone-dark-4-order.png",
+     "size": 189978,
+     "type": "image/png"
+    }
+   }
+  },
+  "Logos": {
+   "name": "Logos",
+   "tile": "m",
+   "order": [
+    "aae-logo-instagram.jpg",
+    "aae-app-icon.png"
+   ],
+   "files": {
+    "aae-app-icon.png": {
+     "blob": "59af9161b2679711368f8868cb9df8d9",
+     "name": "aae-app-icon.png",
+     "size": 40534,
+     "type": "image/png"
+    },
+    "aae-logo-instagram.jpg": {
+     "blob": "0ffbe903ef458a9222f23242324b0c01",
+     "name": "aae-logo-instagram.jpg",
+     "size": 4889,
+     "type": "image/jpeg"
+    }
+   }
+  }
+ },
+ "blobs": {},
+ "docs": {
+  "sections": []
+ },
+ "lastChange": {
+  "by": "Ерасыл",
+  "at": "2026-12-03T05:56:18Z",
+  "via": "GitHub · ykws321/AAE-ERP@design-sage",
+  "note": "Метка 2 — спокойный синий, рамка поля field-line, значок из логотипа, новые снимки"
+ }
+}

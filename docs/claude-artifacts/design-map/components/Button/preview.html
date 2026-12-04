@@ -1,0 +1,29 @@
+<!-- @dsCard group="Действия" height=210 subtitle="Главная, вторичная, опасная" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .primary { display: inline-flex; gap: 8px; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; font-weight: 600; color: var(--action-ink); background: var(--action); border: 0; border-radius: var(--r-m); cursor: pointer; }
+  .primary svg, .ghost svg { width: 18px; height: 18px; }
+  .primary:hover { filter: brightness(1.08); }
+  .primary:disabled { cursor: progress; filter: saturate(0.5); opacity: 0.7; }
+  .primary.danger { color: var(--accent-ink); background: var(--danger); }
+  .ghost { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 18px; font-weight: 600; color: var(--ink); background: none; border: 1px solid var(--line); border-radius: var(--r-m); cursor: pointer; }
+  .ghost:hover { background: var(--accent-soft); }
+  .ghost.danger { color: var(--danger); }
+  .focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+<div class="ds">
+  <div class="row">
+    <div><button class="primary" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>Отправить заказ</button><span class="cap">Главная: графит action</span></div>
+    <div><button class="primary focus" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Новый заказ</button><span class="cap">Фокус клавиатуры: кольцо accent</span></div>
+    <div><button class="primary" type="button" disabled>Отправить заказ</button><span class="cap">Идёт отправка</span></div>
+  </div>
+  <div class="row" style="margin-top: 20px">
+    <div><button class="ghost" type="button">Копия заказа PDF</button><span class="cap">Вторичная</span></div>
+    <div><button class="ghost danger" type="button">Отменить заказ</button><span class="cap">Опасная: текст danger</span></div>
+    <div><button class="primary danger" type="button">Стоп</button><span class="cap">Только «Стоп» агента</span></div>
+  </div>
+</div>

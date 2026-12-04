@@ -1,0 +1,39 @@
+<!-- @dsCard height=288 -->
+<style>
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; font-family: var(--font-sans); background: var(--bg); }
+  .cover svg { position: absolute; inset: 0; }
+  .slab { fill: var(--action); }
+  .sage { fill: var(--accent); rx: var(--r-l); }
+  .tint { fill: var(--rail-mark); rx: var(--r-l); }
+  .signal { fill: var(--warn); rx: var(--r-s); }
+  .cell { fill: var(--bg); rx: var(--r-s); }
+  .row { fill: var(--accent-ink); rx: var(--r-s); opacity: 0.9; }
+  .name { position: absolute; left: 40px; bottom: 64px; max-width: 440px; margin: 0; font-size: 100px; font-weight: 700; line-height: 0.95; letter-spacing: -0.02em; color: var(--ink); }
+  .tagline { position: absolute; left: 44px; bottom: 32px; max-width: 440px; margin: 0; font-size: 14px; color: var(--ink-2); }
+</style>
+<div class="cover">
+  <svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
+    <!--
+      blocks: action slab 144×288 (9 × gap), accent 208×144 (r-l), rail-mark tint 288×112 bleeding right and bottom (r-l), warn signal 48×48 (r-s)
+      arrangement: one tall graphite slab with satellites right of x = 512, as the rail column sits beside the work area
+      pattern: dense modular UI → tiles cut by radius tokens; cells cut from the slab like rail items, list rows inside the sage block, some merged two-wide
+      steps and radii: gap 16 (pitch 32 = 2 × gap), r-s 6 for cells and rows, r-l 12 for blocks
+    -->
+    <rect class="slab" x="512" y="-12" width="144" height="312" />
+    <rect class="cell" x="536" y="24" width="96" height="20" />
+    <rect class="cell" x="536" y="56" width="44" height="20" />
+    <rect class="cell" x="588" y="56" width="44" height="20" />
+    <rect class="cell" x="536" y="88" width="96" height="20" />
+    <rect class="cell" x="536" y="120" width="44" height="20" />
+    <rect class="cell" x="588" y="120" width="44" height="20" />
+    <rect class="sage" x="672" y="32" width="208" height="144" />
+    <rect class="row" x="688" y="56" width="120" height="12" />
+    <rect class="row" x="688" y="88" width="176" height="12" />
+    <rect class="row" x="688" y="120" width="88" height="12" />
+    <rect class="row" x="784" y="120" width="80" height="12" />
+    <rect class="tint" x="672" y="192" width="300" height="112" />
+    <rect class="signal" x="896" y="32" width="48" height="48" />
+  </svg>
+  <h1 class="name">AAE CRM</h1>
+  <p class="tagline">Графит и Шалфей: данные важнее оформления.</p>
+</div>

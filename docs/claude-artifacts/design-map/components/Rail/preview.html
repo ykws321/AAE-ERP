@@ -1,0 +1,23 @@
+<!-- @dsCard group="Каркас" height=330 subtitle="Тёмная колонка разделов, компьютер" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .ds { display: flex; gap: 24px; background: var(--bg); }
+  .rail { display: flex; flex-direction: column; gap: 12px; align-items: center; width: var(--rail-w); padding: 14px 6px 12px; color: var(--rail-ink); background: var(--rail); border-radius: var(--r-l); }
+  .mark { display: grid; place-items: center; width: 40px; height: 40px; font-size: 13px; font-weight: 700; color: var(--brand-ink); background: var(--brand); border-radius: var(--r-m); }
+  .nav { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+  .nav button { position: relative; display: flex; flex-direction: column; gap: 3px; align-items: center; width: 100%; min-height: 48px; padding: 6px 2px; font-size: 11px; font-weight: 500; line-height: 1.15; color: var(--rail-ink); background: none; border: 0; border-radius: var(--r-m); cursor: pointer; }
+  .nav button:hover { color: var(--rail-ink-on); background: var(--rail-hover); }
+  .nav button[aria-current="page"] { color: var(--rail-ink-on); background: var(--rail-on); }
+  .nav button[aria-current="page"]::before { position: absolute; top: 12px; bottom: 12px; left: 0; width: 3px; content: ""; background: var(--rail-mark); border-radius: 0 3px 3px 0; }
+  .nav svg { width: 20px; height: 20px; }
+  .note { max-width: 300px; font-size: 13px; color: var(--ink-2); }
+  .note b { color: var(--ink); }
+</style>
+<div class="ds">
+  <nav class="rail" aria-label="Разделы"><div class="mark" aria-label="AlmatyAgroExport">AAE</div><div class="nav"><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><span>Мой день</span></button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg><span>Сообщения</span></button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span>Клиенты</span></button><button type="button" aria-current="page"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg><span>Заказы</span></button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg><span>Товары</span></button></div></nav>
+  <div class="note"><p><b>Активный раздел</b> — светлый текст, фон rail-on и полоса rail-mark 3 px слева.</p><p><b>Знак AAE</b> — плитка brand с буквами brand-ink.</p><p>Колонка 84 px. Экран ниже 820 px показывает только значки, имя — в подсказке.</p></div>
+</div>

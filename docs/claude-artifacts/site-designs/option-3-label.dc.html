@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант 3. Этикетка — компьютер</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:wght@600;700;800&family=Golos+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1b1a17}a:hover{color:#2f5303}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #2f5303;outline-offset:2px}
+@keyframes rise{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+@keyframes tag{from{opacity:0;transform:translateY(-22px) rotate(-6deg)}to{opacity:1;transform:none}}
+@keyframes stamp{0%{opacity:0;transform:scale(2.1) rotate(-18deg)}60%{opacity:1;transform:scale(.9) rotate(-4deg)}to{opacity:1;transform:rotate(-4deg)}}
+@keyframes run{to{transform:translateX(-50%)}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) backwards}
+.tag{transform-origin:50% 0;animation:tag .7s cubic-bezier(.2,.8,.2,1) backwards;transition:transform .3s cubic-bezier(.2,.7,.2,1)}.tag:hover{transform:rotate(-1.5deg) translateY(-4px)}
+.stamp{animation:stamp .5s cubic-bezier(.3,1.5,.5,1) backwards}
+.run{animation:run 30s linear infinite}.band:hover .run{animation-play-state:paused}
+@keyframes stamp2{0%{opacity:0;transform:scale(2.4) rotate(-20deg)}55%{opacity:1;transform:scale(.92) rotate(-9deg)}to{opacity:1;transform:rotate(-9deg)}}
+.stamp2{animation:stamp2 .45s cubic-bezier(.3,1.4,.5,1) backwards}
+.grp{transition:transform .3s cubic-bezier(.2,.7,.2,1)}.grp:hover{transform:translateX(12px)}
+.btn{transition:transform .15s}.btn:active{transform:scale(.94)}
+.see{animation:rise linear both;animation-timeline:view();animation-range:entry 0% entry 60%}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div id="top" style="background: #efeee9; color: #1b1a17; font-family: 'Golos Text', system-ui, sans-serif; min-height: 2080px">
+<header style="max-width: 1240px; margin: 0 auto; padding: 16px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<a href="#top" style="display: flex; align-items: center; gap: 10px; text-decoration: none">
+<img src="/_blob/1682891e1cdff58110eeb1890b455fe9" alt="" style="width: 40px; height: 40px; border-radius: 4px">
+<span style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-weight: 800; font-size: 28px; text-transform: uppercase">AlmatyAgroExport</span>
+</a>
+<nav style="display: flex; flex-wrap: wrap; gap: 26px; font-size: 15px; flex: 1 1 320px">
+<a href="#catalog" style="text-decoration: none">Каталог</a>
+<a href="#top" style="text-decoration: none">Доставка и оплата</a>
+<a href="#top" style="text-decoration: none">О компании</a>
+<a href="#foot" style="text-decoration: none">Контакты</a>
+</nav>
+<div style="display: flex; gap: 12px; font-size: 14px"><a href="#top" style="text-decoration: none; font-weight: 600">Рус</a><a href="#top" style="text-decoration: none; color: #55524b">Қаз</a></div>
+<a href="#top" style="background: #1b1a17; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 600; padding: 13px 20px; border-radius: 4px">Написать в WhatsApp</a>
+</header>
+<main style="max-width: 1240px; margin: 0 auto; padding: 0 32px 64px">
+<section style="background: #1b1a17; color: #ffffff; border-radius: 6px; padding: 52px 52px 48px; display: flex; flex-wrap: wrap; gap: 40px 56px; align-items: flex-end">
+<div style="flex: 1.4 1 480px; min-width: 0">
+<h1 class="rise" style="margin: 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 104px; line-height: 0.9; font-weight: 800; text-transform: uppercase; overflow-wrap: break-word">Сырьё мешками, вёдрами, коробами</h1>
+<p class="rise" style="animation-delay: 0.12s; margin: 24px 0 0; font-size: 19px; line-height: 1.5; color: #d9d6cd; max-width: 480px">Начинки, глазури, какао и специи оптом со склада в Алматы.</p>
+<div class="rise" style="animation-delay: 0.24s; display: flex; flex-wrap: wrap; align-items: center; gap: 24px; margin-top: 30px">
+<a href="#catalog" style="background: #d6c29c; color: #1b1a17; text-decoration: none; font-size: 16px; font-weight: 600; padding: 16px 26px; border-radius: 4px">Смотреть каталог</a>
+<a href="#top" style="color: #ffffff; font-size: 16px; font-weight: 500; padding: 12px 0">Скачать прайс</a>
+</div>
+</div>
+<nav aria-label="Группы товаров" style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column">
+<a class="rise grp" href="#catalog" style="animation-delay: 0.28s; color: #ffffff; text-decoration: none; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 700; text-transform: uppercase; padding: 9px 0; border-top: 1px solid #55524b">Начинки и повидло</a>
+<a class="rise grp" href="#catalog" style="animation-delay: 0.36s; color: #ffffff; text-decoration: none; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 700; text-transform: uppercase; padding: 9px 0; border-top: 1px solid #55524b">Глазури и какао</a>
+<a class="rise grp" href="#catalog" style="animation-delay: 0.44s; color: #ffffff; text-decoration: none; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 700; text-transform: uppercase; padding: 9px 0; border-top: 1px solid #55524b">Орехи и сухофрукты</a>
+<a class="rise grp" href="#catalog" style="animation-delay: 0.52s; color: #ffffff; text-decoration: none; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 700; text-transform: uppercase; padding: 9px 0; border-top: 1px solid #55524b">Специи</a>
+<a class="rise grp" href="#catalog" style="animation-delay: 0.60s; color: #ffffff; text-decoration: none; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 700; text-transform: uppercase; padding: 9px 0; border-top: 1px solid #55524b; border-bottom: 1px solid #55524b">Для выпечки</a>
+</nav>
+</section>
+<div class="band" aria-hidden="true" style="overflow: hidden; margin-top: 20px; border-top: 1.5px solid #1b1a17; border-bottom: 1.5px solid #1b1a17; padding: 10px 0">
+<div class="run" style="display: flex; width: max-content; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 34px; line-height: 1.1; font-weight: 700; text-transform: uppercase; white-space: nowrap">
+<sc-for list="{{ ticker }}" as="t" hint-placeholder-count="8"><span style="padding-right: 56px">{{ t.name }}</span></sc-for>
+</div>
+</div>
+<section id="catalog" style="margin-top: 48px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 32px; margin-bottom: 22px">
+<h2 style="margin: 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 64px; line-height: 1; font-weight: 800; text-transform: uppercase">Ходовые товары</h2>
+<a href="#catalog" style="font-size: 16px; font-weight: 500; padding: 12px 0">Весь каталог</a>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="8">
+<article class="tag" style="animation-delay: {{ c.delay }}; background: #d6c29c; border-radius: 4px; padding: 8px; display: flex">
+<div style="position: relative; flex: 1; min-width: 0; border: 1.5px solid #1b1a17; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<sc-if value="{{ c.picked }}" hint-placeholder-val="{{ false }}"><div class="stamp2" aria-hidden="true" style="position: absolute; left: 50%; top: 40%; margin: -34px 0 0 -96px; width: 192px; text-align: center; border: 4px solid #2f5303; color: #2f5303; background: #dccba6; border-radius: 6px; padding: 6px 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 46px; line-height: 1; font-weight: 800; text-transform: uppercase; transform: rotate(-9deg); pointer-events: none">в заявке</div></sc-if>
+<sc-if value="{{ showPhotos }}" hint-placeholder-val="{{ false }}">
+<div style="height: 132px; background: #ece4d2; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #55524b">Фото товара</div>
+</sc-if>
+<div style="display: flex; align-items: flex-start; gap: 10px">
+<div style="flex: 1">
+<div style="font-size: 13px; font-weight: 500">нетто</div>
+<div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 62px; line-height: 0.9; font-weight: 800; text-transform: uppercase">{{ c.weight }}</div>
+</div>
+<div class="stamp" style="animation-delay: {{ c.stampDelay }}; border: 2px solid {{ c.stockInk }}; color: {{ c.stockInk }}; border-radius: 4px; padding: 2px 8px; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 19px; font-weight: 700; text-transform: uppercase; transform: rotate(-4deg)">{{ c.stock }}</div>
+</div>
+<h3 style="margin: 0; min-height: 68px; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 34px; line-height: 1; font-weight: 700; text-transform: uppercase">{{ c.name }}</h3>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 14px; border-top: 1.5px solid #1b1a17; border-bottom: 1.5px solid #1b1a17; padding: 8px 0">
+<div><div style="font-size: 12px; color: #4a4740">тара</div>{{ c.box }}</div>
+<div><div style="font-size: 12px; color: #4a4740">откуда</div>{{ c.origin }}</div>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; margin-top: auto">
+<div style="flex: 1; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; line-height: 1; font-weight: 800">{{ c.price }}<span style="font-family: 'Golos Text', sans-serif; font-size: 13px; font-weight: 500"> за 1 кг</span></div>
+<button type="button" class="btn" onClick="{{ c.toggle }}" style="min-height: 44px; padding: 0 14px; border: 1.5px solid #1b1a17; border-radius: 4px; background: {{ c.btnBg }}; color: {{ c.btnInk }}; font-size: 14px; font-weight: 600">{{ c.btn }}</button>
+</div>
+</div>
+</article>
+</sc-for>
+</div>
+</section>
+<section class="see" style="margin-top: 64px; display: flex; flex-wrap: wrap; gap: 32px 48px; align-items: stretch">
+<div style="flex: 1 1 420px; min-width: 0; background: #d6c29c; border-radius: 4px; padding: 10px; display: flex">
+<div style="flex: 1; border: 1.5px solid #1b1a17; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">
+<div style="grid-column: span 2; padding: 16px 18px; border-bottom: 1.5px solid #1b1a17"><div style="font-size: 12px; color: #4a4740">наименование</div><div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 58px; line-height: 0.95; font-weight: 800; text-transform: uppercase">Какао алкализованное</div></div>
+<div style="padding: 12px 18px; border-bottom: 1.5px solid #1b1a17; border-right: 1.5px solid #1b1a17"><div style="font-size: 12px; color: #4a4740">масса нетто</div><div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 800">25 КГ</div></div>
+<div style="padding: 12px 18px; border-bottom: 1.5px solid #1b1a17"><div style="font-size: 12px; color: #4a4740">страна</div><div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 800; text-transform: uppercase">Испания</div></div>
+<div style="padding: 12px 18px; border-right: 1.5px solid #1b1a17"><div style="font-size: 12px; color: #4a4740">жирность</div><div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 40px; font-weight: 800">10–12%</div></div>
+<div style="padding: 12px 18px"><div style="font-size: 12px; color: #4a4740">срок хранения</div><div style="font-size: 16px; padding-top: 10px">[уточнить]</div></div>
+</div>
+</div>
+<div style="flex: 1.2 1 440px; min-width: 0; display: flex; flex-direction: column; justify-content: center">
+<h2 style="margin: 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 64px; line-height: 0.95; font-weight: 800; text-transform: uppercase">Всё о товаре на одном ярлыке</h2>
+<p style="margin: 18px 0 0; font-size: 17px; line-height: 1.55; color: #4a4740; max-width: 520px">Страница товара повторяет ярлык на мешке: название, масса, страна и главный показатель. Ниже идут применение, документы и цена.</p>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin-top: 24px">
+<div style="font-family: 'Sofia Sans Extra Condensed', sans-serif; font-size: 56px; line-height: 1; font-weight: 800">3 900 ₸<span style="font-family: 'Golos Text', sans-serif; font-size: 15px; font-weight: 500"> за 1 кг</span></div>
+<a href="#top" style="background: #1b1a17; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; padding: 15px 24px; border-radius: 4px">Добавить в заявку</a>
+</div>
+</div>
+</section>
+</main>
+<footer id="foot" style="background: #1b1a17; color: #d9d6cd">
+<div style="max-width: 1240px; margin: 0 auto; padding: 28px 32px; display: flex; flex-wrap: wrap; gap: 14px 48px; font-size: 14px">
+<span style="color: #ffffff; font-weight: 600">ТОО «AlmatyAgroExport»</span>
+<span>[адрес склада в Алматы]</span>
+<span>[телефон отдела продаж]</span>
+<a href="#top" style="color: #d9d6cd; text-decoration: none">Instagram: almaty_agro_export</a>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"photos":{"editor":"boolean","default":false},"$preview":{"width":1360,"height":2080}}'>
+class Component extends DCLogic {
+  state = { picked: {} };
+  renderVals() {
+    const st = this.state || {};
+    const picked = st.picked || {};
+    const showPhotos = !!(this.props.photos ?? false);
+    const cards = [
+      ['Начинка «Яблоко»', '10 кг', 'ведро', 'Казахстан', '1 250 ₸', true],
+      ['Начинка термо «Банан»', '18 кг', 'ведро', '[уточнить]', '1 480 ₸', true],
+      ['Повидло «Малина»', '12 кг', 'барабан', '[уточнить]', '1 120 ₸', false],
+      ['Глазурь шоколадная', '20 кг', 'короб', '[уточнить]', '1 500 ₸', true],
+      ['Какао алкализованное', '25 кг', 'мешок', 'Испания', '3 900 ₸', true],
+      ['Кокосовая стружка «Файн»', '25 кг', 'мешок', '[уточнить]', '2 300 ₸', true],
+      ['Паприка красная ASTA 60', '25 кг', 'мешок', 'Китай', '1 900 ₸', false],
+      ['Кунжут белый', '25 кг', 'мешок', 'Индия', '1 700 ₸', true]
+    ].map((a, i) => ({
+      name: a[0], weight: a[1], box: a[2], origin: a[3], price: a[4],
+      stock: a[5] ? 'в наличии' : 'под заказ', stockInk: a[5] ? '#2f5303' : '#4a4740',
+      delay: (0.1 + i * 0.07).toFixed(2) + 's', stampDelay: (0.7 + i * 0.07).toFixed(2) + 's',
+      toggle: () => this.setState({ picked: { ...picked, [i]: !picked[i] } }),
+      picked: !!picked[i], btn: picked[i] ? 'Убрать' : 'В заявку', btnBg: picked[i] ? '#d6c29c' : '#1b1a17', btnInk: picked[i] ? '#1b1a17' : '#ffffff'
+    }));
+    const names = ['Начинка «Яблоко»', 'Глазурь шоколадная', 'Какао алкализованное', 'Паприка красная', 'Кокосовая стружка', 'Повидло «Малина»', 'Кунжут белый', 'Мак кондитерский'];
+    const ticker = names.concat(names).map((name) => ({ name }));
+    return { showPhotos, cards, ticker };
+  }
+}
+</script>
+</body>
+</html>

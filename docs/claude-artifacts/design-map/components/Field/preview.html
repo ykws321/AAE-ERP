@@ -1,0 +1,26 @@
+<!-- @dsCard group="Ввод" height=250 subtitle="Подпись над полем, ошибка под полем" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .field { display: grid; align-content: start; gap: 6px; font-size: 13px; color: var(--ink-2); }
+  .field input, .field select { width: 100%; min-height: 46px; padding: 0 14px; font-size: 14px; color: var(--ink); background: var(--field-bg); border: 1px solid var(--field-line); border-radius: var(--r-m); }
+  .field .focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 4px var(--accent-soft); }
+  .field .bad { border-color: var(--danger); }
+  .field .error { margin: 0; color: var(--danger); }
+  .search { margin-top: 16px; }
+  .search .box { position: relative; display: block; }
+  .search svg { position: absolute; top: 14px; left: 14px; width: 18px; height: 18px; color: var(--ink-2); }
+  .search input { padding-left: 42px; }
+</style>
+<div class="ds">
+  <div class="grid">
+    <label class="field">Тип цены<select><option>Проба опт</option></select></label>
+    <label class="field">Отсрочка, дней<input class="focus" inputmode="numeric" value="0" /><span>0 — предоплата.</span></label>
+    <label class="field">Количество, шт<input class="bad" inputmode="numeric" value="" aria-invalid="true" /><p class="error">Укажите количество больше 0.</p></label>
+  </div>
+  <label class="field search">Поиск товара<span class="box"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><input placeholder="Название, код или артикул товара" /></span></label>
+</div>

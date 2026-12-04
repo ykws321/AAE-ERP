@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант 4. По задаче — телефон</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#14201a}a:hover{color:#2f5a1a}
+button{font:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; background: #f4f5f1; color: #14201a; font-family: 'Onest', system-ui, sans-serif; display: flex; flex-direction: column">
+<div style="background: #173220; color: #ffffff; padding-bottom: 20px">
+<header style="padding: 10px 16px; display: flex; align-items: center; gap: 10px">
+<img src="/_blob/1682891e1cdff58110eeb1890b455fe9" alt="" style="width: 36px; height: 36px; border-radius: 10px">
+<span style="font-weight: 700; font-size: 16px; flex: 1">AlmatyAgroExport</span>
+<button type="button" aria-label="Меню" style="width: 44px; height: 44px; border: 0; background: none; color: #ffffff">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h16M3 11h16M3 16h16"></path></svg>
+</button>
+</header>
+<div style="padding: 8px 16px 0">
+<h1 style="margin: 0; font-size: 36px; line-height: 1; letter-spacing: -0.03em; font-weight: 600">Что вы производите?</h1>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px">
+<button type="button" style="min-height: 68px; padding: 12px 14px; text-align: left; font-size: 17px; line-height: 1.15; font-weight: 600; border-radius: 14px; border: 1px solid #c5dc74; background: #c5dc74; color: #14201a">Торты и пирожные</button>
+<button type="button" style="min-height: 68px; padding: 12px 14px; text-align: left; font-size: 17px; line-height: 1.15; font-weight: 600; border-radius: 14px; border: 1px solid #4c6b55; background: none; color: #ffffff">Хлеб и выпечка</button>
+<button type="button" style="min-height: 68px; padding: 12px 14px; text-align: left; font-size: 17px; line-height: 1.15; font-weight: 600; border-radius: 14px; border: 1px solid #4c6b55; background: none; color: #ffffff">Мясо и колбасы</button>
+<button type="button" style="min-height: 68px; padding: 12px 14px; text-align: left; font-size: 17px; line-height: 1.15; font-weight: 600; border-radius: 14px; border: 1px solid #4c6b55; background: none; color: #ffffff">Кафе и рестораны</button>
+</div>
+</div>
+</div>
+<div style="flex: 1; min-height: 0; overflow: hidden; padding: 18px 16px 0">
+<h2 style="margin: 0; font-size: 24px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 600">Сырьё для тортов и пирожных</h2>
+<h3 style="margin: 16px 0 8px; font-size: 16px; font-weight: 600; color: #4f5a52">Начинка</h3>
+<div style="background: #ffffff; border-radius: 14px; overflow: hidden">
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid #edefe9">
+<div style="flex: 1; min-width: 0">
+<div style="font-size: 16px; font-weight: 600; line-height: 1.25">{{ r.name }}</div>
+<div style="font-size: 13px; color: #4f5a52; margin-top: 2px">{{ r.note }}</div>
+</div>
+<div style="font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums">{{ r.price }}</div>
+<button type="button" aria-label="Добавить в заявку" style="flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid #173220; background: #ffffff; color: #173220">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 3v12M3 9h12"></path></svg>
+</button>
+</div>
+</sc-for>
+</div>
+<h3 style="margin: 16px 0 8px; font-size: 16px; font-weight: 600; color: #4f5a52">Покрытие</h3>
+<div style="background: #ffffff; border-radius: 14px; padding: 11px 14px; display: flex; align-items: center; gap: 10px">
+<div style="flex: 1; min-width: 0"><div style="font-size: 16px; font-weight: 600">Глазурь шоколадная</div><div style="font-size: 13px; color: #4f5a52; margin-top: 2px">20 кг</div></div>
+<div style="font-size: 17px; font-weight: 600">1 500 ₸</div>
+</div>
+</div>
+<div style="padding: 12px 16px; background: #f4f5f1">
+<a href="#top" style="display: block; text-align: center; background: #173220; color: #ffffff; text-decoration: none; font-size: 16px; font-weight: 600; padding: 15px 18px; border-radius: 12px">Отправить подборку в WhatsApp</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const rows = [
+      ['Начинка «Шоколад»', 'ведро 13 кг', '1 650 ₸'],
+      ['Начинка термостабильная «Банан»', 'ведро 18 кг', '1 480 ₸'],
+      ['Повидло «Малина»', 'барабан 12 кг', '1 120 ₸']
+    ].map((a) => ({ name: a[0], note: a[1], price: a[2] }));
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

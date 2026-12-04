@@ -1,0 +1,18 @@
+<!-- @dsCard group="Заказ" height=190 width=900 subtitle="Этапы заказа" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .stage-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+  .stage-step { width: 100%; min-height: 44px; padding: 6px 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); background: var(--field-bg); border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+  .stage-step.past { color: var(--ink); }
+  .stage-step.now { color: var(--accent-ink); cursor: default; background: var(--accent); border-color: var(--accent); }
+</style>
+<div class="ds">
+  <div class="stage-steps"><button type="button" class="stage-step now" aria-current="step">Черновик</button><button type="button" class="stage-step ">Проверка</button><button type="button" class="stage-step ">Резерв</button><button type="button" class="stage-step ">Документы</button><button type="button" class="stage-step ">Оплата</button><button type="button" class="stage-step ">Отгрузка</button><button type="button" class="stage-step ">Закрыт</button></div>
+  <span class="cap">Новый заказ: этап «Черновик»</span>
+  <div class="stage-steps" style="margin-top: 16px"><button type="button" class="stage-step past">Черновик</button><button type="button" class="stage-step past">Проверка</button><button type="button" class="stage-step now" aria-current="step">Резерв</button><button type="button" class="stage-step ">Документы</button><button type="button" class="stage-step ">Оплата</button><button type="button" class="stage-step ">Отгрузка</button><button type="button" class="stage-step ">Закрыт</button></div>
+  <span class="cap">Заказ в резерве: пройденные этапы — текст ink, текущий — заливка accent</span>
+</div>

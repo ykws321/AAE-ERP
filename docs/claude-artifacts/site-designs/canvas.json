@@ -1,0 +1,131 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-03T08:05:00Z"
+ },
+ "title": "Сайт AlmatyAgroExport: 5 вариантов дизайна",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "V2-palette.dc.html": {
+   "x": 0,
+   "y": 2020,
+   "w": 1360,
+   "h": 2100,
+   "title": "2. Палитра — компьютер",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "V2-phone.dc.html": {
+   "x": 1440,
+   "y": 2020,
+   "w": 390,
+   "h": 844,
+   "title": "2. Палитра — телефон"
+  },
+  "V3-label.dc.html": {
+   "x": 0,
+   "y": 4500,
+   "w": 1360,
+   "h": 2080,
+   "title": "3. Этикетка — компьютер",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "V3-phone.dc.html": {
+   "x": 1440,
+   "y": 4500,
+   "w": 390,
+   "h": 844,
+   "title": "3. Этикетка — телефон"
+  },
+  "V4-task.dc.html": {
+   "x": 0,
+   "y": 6880,
+   "w": 1360,
+   "h": 1640,
+   "title": "4. По задаче — компьютер",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "V4-phone.dc.html": {
+   "x": 1440,
+   "y": 6880,
+   "w": 390,
+   "h": 844,
+   "title": "4. По задаче — телефон"
+  },
+  "V2-code.dc.html": {
+   "x": 1910,
+   "y": 2020,
+   "w": 1360,
+   "h": 820,
+   "title": "2. Палитра — вход по коду",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "V3-code.dc.html": {
+   "x": 1910,
+   "y": 4500,
+   "w": 1360,
+   "h": 820,
+   "title": "3. Этикетка — вход по коду",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "V4-code.dc.html": {
+   "x": 1910,
+   "y": 6880,
+   "w": 1360,
+   "h": 820,
+   "title": "4. По задаче — вход по коду",
+   "expand": "fill",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "V2-palette.dc.html",
+  "V2-phone.dc.html",
+  "V3-label.dc.html",
+  "V3-phone.dc.html",
+  "V4-task.dc.html",
+  "V4-phone.dc.html",
+  "V2-code.dc.html",
+  "V3-code.dc.html",
+  "V4-code.dc.html"
+ ],
+ "notes": {
+  "t2": {
+   "x": 0,
+   "y": 1760,
+   "text": "2. Палитра: товар показан своим цветом",
+   "kind": "title1",
+   "maxW": 1830
+  },
+  "t3": {
+   "x": 0,
+   "y": 4240,
+   "text": "3. Этикетка: карточка как ярлык на мешке",
+   "kind": "title1",
+   "maxW": 1830
+  },
+  "t4": {
+   "x": 0,
+   "y": 6620,
+   "text": "4. По задаче: каталог под ваше производство",
+   "kind": "title1",
+   "maxW": 1830
+  },
+  "n1": {
+   "x": 1910,
+   "y": 1440,
+   "w": 380,
+   "text": "Цены в макетах — примеры, не настоящие. Названия товаров взяты из 1С.\n\nФото: переключатель «Фото» во вкладке Tweaks показывает страницу с местами под фото и без них.\n\nДвижение: нажмите Play на макете. Наведите курсор на карточки, нажмите фильтры, товары и кнопки. На странице кода нажмите «Показать пример ввода».",
+   "fill": "green"
+  }
+ },
+ "designSystems": []
+}

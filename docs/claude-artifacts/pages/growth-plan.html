@@ -1,0 +1,486 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>План роста Almaty Agro Export</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Unbounded:wght@500;700&display=swap">
+<style>
+/* Layout: one narrow column of short "slides" for busy directors; each block = one idea + one picture. */
+:root{
+  --bg:#F3F5EE; --surface:#FFFFFF; --ink:#1B2113; --muted:#5D6555; --line:#DCE1D2;
+  --green:#4C7D1C; --green-soft:#E2ECD3; --caramel:#B3651C; --caramel-soft:#F5E4CF;
+  --pepper:#3B4233; --pepper-soft:#E6E9E0; --bad:#B23A2C; --bad-soft:#F6DEDA;
+  --band:#1C2713; --band-ink:#EEF2E3; --band-muted:#B9C3A8;
+  --f-display:"Unbounded","Arial Black",system-ui,sans-serif;
+  --f-body:"Golos Text","Segoe UI",system-ui,-apple-system,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#10140C; --surface:#182013; --ink:#E8ECDF; --muted:#A1AA95; --line:#2C3524;
+  --green:#8CC152; --green-soft:#22311A; --caramel:#E39A4F; --caramel-soft:#3A2817;
+  --pepper:#C9CFBE; --pepper-soft:#262D20; --bad:#E2705F; --bad-soft:#3A1E1A;
+  --band:#0A0E07; --band-ink:#EEF2E3; --band-muted:#A9B39A; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#10140C; --surface:#182013; --ink:#E8ECDF; --muted:#A1AA95; --line:#2C3524;
+  --green:#8CC152; --green-soft:#22311A; --caramel:#E39A4F; --caramel-soft:#3A2817;
+  --pepper:#C9CFBE; --pepper-soft:#262D20; --bad:#E2705F; --bad-soft:#3A1E1A;
+  --band:#0A0E07; --band-ink:#EEF2E3; --band-muted:#A9B39A; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:16px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 48px}
+.wrap{max-width:980px;margin:0 auto}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;letter-spacing:-.01em}
+h2{font-size:clamp(22px,3.4vw,30px);line-height:1.2}
+h3{font-size:17px;line-height:1.3}
+p{margin:0}
+.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--muted)}
+.lead{color:var(--muted);max-width:62ch}
+.num{font-variant-numeric:tabular-nums}
+
+/* hero band */
+.hero{background:var(--band);color:var(--band-ink);border-radius:0 0 22px 22px;margin-inline:calc(-1 * max(16px,env(safe-area-inset-left,0px)));
+  padding-inline:max(16px,env(safe-area-inset-left,0px));padding-block:40px 34px}
+.hero .wrap{display:grid;gap:22px}
+.hero .eyebrow{color:var(--band-muted)}
+.hero h1{font-size:clamp(28px,5.4vw,52px);line-height:1.08;font-weight:700}
+.hero h1 em{font-style:normal;color:#9FD45F}
+.hero .sub{color:var(--band-muted);max-width:60ch;font-size:17px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.stat{border:1px solid rgba(238,242,227,.16);border-radius:14px;padding:14px 16px;display:grid;gap:4px}
+.stat b{font-family:var(--f-display);font-size:30px;font-weight:700;line-height:1}
+.stat span{color:var(--band-muted);font-size:14px}
+.stat.warn b{color:#F0A866}
+
+section{padding-block:44px 8px;display:grid;gap:18px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.min0{min-width:0}
+
+/* now vs need: two phone grids */
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.phone{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:14px;display:grid;gap:10px}
+.phone .cap{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.tag{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
+.tag.bad{background:var(--bad-soft);color:var(--bad)}
+.tag.good{background:var(--green-soft);color:var(--green)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.tile{aspect-ratio:1;border-radius:6px;display:grid;place-items:center;text-align:center;font-size:11px;line-height:1.2;padding:4px;max-width:100%}
+.tile.flyer{background:repeating-linear-gradient(0deg,var(--pepper-soft) 0 5px,var(--line) 5px 6px);color:var(--muted);border:1px solid var(--line)}
+.tile.live{background:var(--green-soft);color:var(--ink);border:1px solid var(--green);font-weight:500}
+.tile.live.c{background:var(--caramel-soft);border-color:var(--caramel)}
+.phone ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px;display:grid;gap:2px}
+
+/* bar charts */
+.chart{display:grid;gap:10px}
+.chart h3{margin-bottom:2px}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:minmax(96px,150px) 1fr 54px;gap:10px;align-items:center;font-size:14px}
+.bar .lbl{overflow-wrap:anywhere}
+.track{height:22px;background:var(--pepper-soft);border-radius:6px;overflow:hidden}
+.fill{height:100%;background:var(--pepper);border-radius:6px;transform-origin:left;animation:grow 1s cubic-bezier(.2,.8,.2,1) both}
+.fill.me{background:var(--bad)}
+.fill.go{background:var(--green)}
+.fill.dim{background:var(--line)}
+.bar .v{text-align:right;font-weight:600}
+.note{font-size:13px;color:var(--muted)}
+@keyframes grow{from{transform:scaleX(.04)}to{transform:scaleX(1)}}
+
+/* matrix */
+.matrix-wrap{overflow-x:auto}
+table.mx{border-collapse:separate;border-spacing:0;width:100%;min-width:620px;font-size:14px}
+.mx th,.mx td{padding:9px 8px;text-align:center;border-bottom:1px solid var(--line)}
+.mx th{font-weight:600;font-size:12px;color:var(--muted);vertical-align:bottom}
+.mx td:first-child,.mx th:first-child{text-align:left}
+.mx tr.us td{font-weight:600}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--green)}
+.dash{display:inline-block;width:14px;height:2px;background:var(--line);vertical-align:middle}
+.mx .free{background:var(--caramel-soft)}
+.mx th.free{color:var(--caramel)}
+.ring{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px dashed var(--caramel);animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
+
+/* positioning */
+.promise{display:grid;gap:8px;padding:20px;border-radius:16px;background:var(--surface);border:1px solid var(--line)}
+.promise b{font-family:var(--f-display);font-size:20px}
+.promise .proof{font-size:14px;color:var(--muted)}
+.promise svg{width:40px;height:40px}
+.bigline{font-family:var(--f-display);font-size:clamp(20px,3vw,26px);line-height:1.25;padding:22px;border-radius:16px;background:var(--green-soft);color:var(--ink)}
+
+/* customer path */
+.path{position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.path svg.flow{position:absolute;left:0;top:26px;width:100%;height:4px;overflow:visible}
+.flow line{stroke:var(--green);stroke-width:3;stroke-dasharray:6 8;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+.step{position:relative;display:grid;justify-items:center;text-align:center;gap:6px}
+.step .c{width:54px;height:54px;border-radius:50%;background:var(--surface);border:2px solid var(--green);display:grid;place-items:center;font-family:var(--f-display);font-weight:700;color:var(--green)}
+.step.money .c{background:var(--green);color:var(--surface)}
+.step b{font-size:14px}
+.step span{font-size:12px;color:var(--muted)}
+
+/* video cards */
+.vcard{display:grid;gap:10px;padding:18px;border-radius:16px;background:var(--surface);border:1px solid var(--line)}
+.vcard .hook{font-size:14px;color:var(--muted)}
+.vcard .meta{display:flex;gap:6px;flex-wrap:wrap}
+.oven{height:70px;border-radius:12px;background:var(--pepper);position:relative;overflow:hidden}
+.oven i{position:absolute;bottom:-10px;width:10px;height:60px;border-radius:50%;background:linear-gradient(transparent,rgba(255,255,255,.35));filter:blur(3px);animation:steam 3s ease-in-out infinite}
+.oven i:nth-child(1){left:20%}.oven i:nth-child(2){left:45%;animation-delay:.8s}.oven i:nth-child(3){left:70%;animation-delay:1.6s}
+@keyframes steam{0%{transform:translateY(20px) scaleY(.6);opacity:.2}50%{opacity:.8}100%{transform:translateY(-40px) scaleY(1.2);opacity:0}}
+.oven .lbl{position:absolute;left:12px;top:10px;color:#F0A866;font-family:var(--f-display);font-size:22px;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:13px;padding:6px 11px;border-radius:999px;background:var(--surface);border:1px solid var(--line)}
+
+/* calendar */
+.cal-wrap{overflow-x:auto}
+.cal{display:grid;grid-template-columns:150px repeat(5,minmax(120px,1fr));gap:6px;min-width:780px}
+.cal .h{font-size:12px;color:var(--muted);font-weight:600;padding:4px}
+.cal .wk{padding:8px;border-radius:10px;background:var(--pepper-soft);display:grid;gap:2px}
+.cal .wk b{font-size:13px}
+.cal .wk span{font-size:12px;color:var(--muted)}
+.ev{border-radius:10px;padding:8px;font-size:12.5px;line-height:1.3;display:grid;gap:4px;border:1px solid transparent}
+.ev small{font-size:11px;font-weight:600;opacity:.85}
+.ev.sell{background:var(--green-soft);border-color:var(--green)}
+.ev.trust{background:var(--caramel-soft);border-color:var(--caramel)}
+.ev.use{background:var(--surface);border-color:var(--line)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+
+/* roadmap */
+.road{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;position:relative}
+.phase{border-radius:16px;padding:16px;background:var(--surface);border:1px solid var(--line);display:grid;gap:8px;align-content:start}
+.phase .yr{font-size:12px;font-weight:600;color:var(--muted)}
+.phase b{font-family:var(--f-display);font-size:16px;line-height:1.25}
+.phase ul{margin:0;padding-left:16px;font-size:13.5px;color:var(--muted);display:grid;gap:3px}
+.phase.now{border:2px solid var(--green)}
+.phase.goal{background:var(--green-soft);border-color:var(--green)}
+.here{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--green)}
+.here::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 var(--green);animation:beacon 1.8s infinite}
+@keyframes beacon{0%{box-shadow:0 0 0 0 rgba(76,125,28,.55)}100%{box-shadow:0 0 0 12px rgba(76,125,28,0)}}
+.gate{font-size:12px;color:var(--muted);border-top:1px dashed var(--line);padding-top:8px}
+
+/* decisions */
+.todo{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.todo li{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:start;padding:12px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.todo li::before{content:"";width:18px;height:18px;border:2px solid var(--green);border-radius:5px;margin-top:2px}
+
+details{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px}
+details summary{cursor:pointer;font-weight:600}
+details ul{padding-left:18px;color:var(--muted);display:grid;gap:4px}
+a{color:var(--green)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--caramel);outline-offset:2px}
+.foot{font-size:13px;color:var(--muted);padding-top:24px}
+
+
+.why{padding:12px 14px;border-radius:12px;background:var(--bad-soft);font-size:14.5px}
+.why b{color:var(--bad)}
+.ladder{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;align-items:end}
+.rung{display:grid;gap:4px;padding:14px;border-radius:12px 12px 4px 4px;background:var(--green-soft);border:1px solid var(--green);font-size:13.5px;position:relative}
+.rung .lvl{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--green)}
+.rung b{font-size:14.5px}
+.rung span:last-child{color:var(--muted)}
+.rung.r0{min-height:120px;background:var(--surface);border-color:var(--line)}
+.rung.r1{min-height:150px}
+.rung.r2{min-height:180px}
+.rung.r3{min-height:210px;background:var(--green);color:var(--surface)}
+.rung.r3 .lvl,.rung.r3 span:last-child{color:var(--surface);opacity:.9}
+.rung.r0::after{content:"";position:absolute;right:12px;top:12px;width:12px;height:12px;border-radius:50%;background:var(--caramel);animation:pulse 2.4s ease-in-out infinite}
+@media (max-width:720px){.ladder{grid-template-columns:1fr}.rung.r0,.rung.r1,.rung.r2,.rung.r3{min-height:0}}
+@media (max-width:720px){
+  .path{grid-template-columns:repeat(3,1fr);row-gap:18px}
+  .path svg.flow{display:none}
+  .road{grid-template-columns:1fr}
+  .bar{grid-template-columns:96px 1fr 44px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+</style>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Almaty Agro Export · Instagram и рост · 3 ноября 2026</span>
+    <h1>Из склада сырья — в&nbsp;<em>ингредиентного партнёра</em> пищевого цеха</h1>
+    <p class="sub">Пекарь покупает не ведро начинки, а полную витрину. Покажем ему это — и он напишет в WhatsApp.</p>
+    <div class="stats">
+      <div class="stat"><b class="num">949</b><span>постов в Instagram</span></div>
+      <div class="stat warn"><b class="num">1–6</b><span>лайков на последних 10 постах, 0 комментариев</span></div>
+      <div class="stat"><b class="num">20 лет</b><span>на рынке: свой склад на Емцова 20 и свой молотый перец</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section aria-labelledby="s-now">
+  <span class="eyebrow">Сейчас и как надо</span>
+  <h2 id="s-now">Аккаунт показывает ведро. Надо показывать витрину</h2>
+  <div class="phones">
+    <div class="phone">
+      <div class="cap"><b>Сейчас</b><span class="tag bad">1–6 лайков</span></div>
+      <div class="tiles" aria-hidden="true">
+        <div class="tile flyer">Листовка</div><div class="tile flyer">Листовка</div><div class="tile flyer">Новое поступление</div>
+        <div class="tile flyer">Ведро 13 кг</div><div class="tile flyer">Листовка</div><div class="tile flyer">Стоковый склад</div>
+      </div>
+      <ul><li>2–4 одинаковых баннера в день</li><li>Нет людей, нет готовых изделий</li><li>Нет цены и пробника</li></ul>
+    </div>
+    <div class="phone">
+      <div class="cap"><b>Как надо</b><span class="tag good">4 ролика в неделю</span></div>
+      <div class="tiles" aria-hidden="true">
+        <div class="tile live">Тест печи 220°C</div><div class="tile live c">Цех клиента</div><div class="tile live">Перец своего помола</div>
+        <div class="tile live c">Лицо бренда</div><div class="tile live">Согым: специи для казы</div><div class="tile live">Прайс «от»</div>
+      </div>
+      <ul><li>Продукт в работе: печь, разрез, витрина</li><li>Живые люди: технолог, клиенты</li><li>Казахский и русский язык</li></ul>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-market">
+  <span class="eyebrow">Рынок</span>
+  <h2 id="s-market">Конкуренты выигрывают сервисом. Видео «в печи» не снимает никто</h2>
+  <div class="grid2">
+    <div class="card chart min0">
+      <h3>Ролик конкурента собирает 11–40 лайков, наш — 1–6</h3>
+      <div class="bars">
+        <div class="bar"><span class="lbl">Caramel'ka</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="v num">40</span></div>
+        <div class="bar"><span class="lbl">ArtFood</span><div class="track"><div class="fill" style="width:87.5%"></div></div><span class="v num">35</span></div>
+        <div class="bar"><span class="lbl">Daumak</span><div class="track"><div class="fill" style="width:70%"></div></div><span class="v num">28</span></div>
+        <div class="bar"><span class="lbl">Sweet Trade</span><div class="track"><div class="fill" style="width:60%"></div></div><span class="v num">24</span></div>
+        <div class="bar"><span class="lbl">Элита Трейд</span><div class="track"><div class="fill" style="width:27.5%"></div></div><span class="v num">11</span></div>
+        <div class="bar"><span class="lbl"><b>Almaty Agro Export</b></span><div class="track"><div class="fill me" style="width:15%"></div></div><span class="v num">6</span></div>
+      </div>
+      <p class="note">Лайки на одном свежем посте каждой компании, ноябрь 2026. У нас — лучший из последних 10.</p>
+    </div>
+    <div class="card chart min0">
+      <h3>Наша бесплатная доставка начинается с самого высокого порога</h3>
+      <div class="bars">
+        <div class="bar"><span class="lbl"><b>Almaty Agro Export</b></span><div class="track"><div class="fill me" style="width:100%"></div></div><span class="v num">100 кг</span></div>
+        <div class="bar"><span class="lbl">Food Ingredients</span><div class="track"><div class="fill" style="width:50%"></div></div><span class="v num">50 кг</span></div>
+      </div>
+      <p class="note">Другие считают порог в тенге: Horecom — от 30 000 ₸, Арсенал Кондитера — от 40 000 ₸, Sweet Trade — от 50 000 ₸. Малую пекарню наш порог отсекает.</p>
+    </div>
+  </div>
+  <div class="card matrix-wrap">
+    <table class="mx">
+      <caption class="eyebrow" style="text-align:left;padding-bottom:8px">Что каждая компания даёт клиенту</caption>
+      <thead><tr><th>Компания</th><th>Технолог, мастер-классы</th><th>Бесплатные пробники</th><th>Цены открыто</th><th>Контент для мясных цехов</th><th class="free">Видео «в печи → разрез»</th></tr></thead>
+      <tbody>
+        <tr><td>Элита Трейд (Puratos)</td><td><span class="dot" title="есть"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr><td>Sweet Trade</td><td><span class="dot" title="есть"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr><td>Food Ingredients</td><td><span class="dot" title="есть"></span></td><td><span class="dot" title="есть"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr><td>Арсенал Кондитера</td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dot" title="есть"></span></td><td><span class="dash"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr><td>Daumak</td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dot" title="есть"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr><td>ArtFood</td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td><span class="dash"></span></td><td class="free"><span class="dash"></span></td></tr>
+        <tr class="us"><td>Almaty Agro Export — план</td><td><span class="ring" title="будет"></span></td><td><span class="ring" title="будет"></span></td><td><span class="ring" title="будет"></span></td><td><span class="ring" title="будет"></span></td><td class="free"><span class="ring" title="будет"></span></td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:10px">Зелёный — есть сейчас. Пунктир — будет у нас. Последнюю колонку не закрыл никто: это наше место.</p>
+  </div>
+</section>
+
+<section aria-labelledby="s-pos">
+  <span class="eyebrow">Позиционирование</span>
+  <h2 id="s-pos">Три обещания, и под каждым — доказательство</h2>
+  <p class="bigline">Ингредиентный партнёр для пекарен, кондитерских и мясных цехов Казахстана.</p>
+  <div class="grid3">
+    <div class="promise">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="9" width="30" height="24" rx="4" fill="none" stroke="var(--green)" stroke-width="2.5"/><rect x="10" y="15" width="20" height="12" rx="2" fill="var(--green-soft)" stroke="var(--green)" stroke-width="2"/><circle cx="31" cy="12.5" r="1.4" fill="var(--green)"/></svg>
+      <b>Не потечёт</b><span>Проверено в печи на камеру</span><span class="proof">Доказательство: тест-ролики и паспорт продукта</span>
+    </div>
+    <div class="promise">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M6 17 20 8l14 9v15H6z" fill="var(--green-soft)" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round"/><rect x="15" y="22" width="10" height="10" fill="none" stroke="var(--green)" stroke-width="2"/></svg>
+      <b>Не подведёт</b><span>Выпечка и мясной цех в одном заказе</span><span class="proof">Доказательство: склад на Емцова 20, 20 лет, свой перец</span>
+    </div>
+    <div class="promise">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="4" y="13" width="20" height="14" rx="2" fill="var(--green-soft)" stroke="var(--green)" stroke-width="2.5"/><path d="M24 17h7l5 5v5H24z" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round"/><circle cx="11" cy="29" r="3" fill="var(--surface)" stroke="var(--green)" stroke-width="2.2"/><circle cx="30" cy="29" r="3" fill="var(--surface)" stroke="var(--green)" stroke-width="2.2"/></svg>
+      <b>Не опоздает</b><span>Доставка по Алматы и Казахстану</span><span class="proof">Доказательство: реальное время доставки в роликах</span>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-ch">
+  <span class="eyebrow">Каналы Казахстана</span>
+  <h2 id="s-ch">Клиенты в TikTok, Instagram и WhatsApp. LinkedIn не нужен</h2>
+  <div class="grid2">
+    <div class="card chart min0">
+      <h3>Рекламная аудитория, млн человек</h3>
+      <div class="bars">
+        <div class="bar"><span class="lbl">TikTok (18+)</span><div class="track"><div class="fill go" style="width:100%"></div></div><span class="v num">16,9</span></div>
+        <div class="bar"><span class="lbl">Instagram</span><div class="track"><div class="fill go" style="width:77.5%"></div></div><span class="v num">13,1</span></div>
+        <div class="bar"><span class="lbl">Facebook</span><div class="track"><div class="fill dim" style="width:14.8%"></div></div><span class="v num">2,5</span></div>
+        <div class="bar"><span class="lbl">LinkedIn*</span><div class="track"><div class="fill dim" style="width:11.2%"></div></div><span class="v num">1,9</span></div>
+      </div>
+      <p class="note">DataReportal, конец 2025. *LinkedIn — регистрации, а не активные люди; пекарей там нет.</p>
+    </div>
+    <div class="card chart min0">
+      <h3>Заказы идут через WhatsApp</h3>
+      <div class="bars">
+        <div class="bar"><span class="lbl">WhatsApp</span><div class="track"><div class="fill go" style="width:89.4%"></div></div><span class="v num">89%</span></div>
+        <div class="bar"><span class="lbl">Telegram</span><div class="track"><div class="fill dim" style="width:24.6%"></div></div><span class="v num">25%</span></div>
+      </div>
+      <p class="note">Доля молодёжи, которая пользуется мессенджером (опрос «Молодёжь Казахстана», 2024). Второй канал — 2GIS: там пекарь проверяет компанию после ролика.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-path">
+  <span class="eyebrow">Путь к деньгам</span>
+  <h2 id="s-path">Ролик даёт разговор. Пробник и менеджер дают заказ</h2>
+  <div class="card">
+    <div class="path">
+      <svg class="flow" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 4"><line x1="8" y1="2" x2="92" y2="2" vector-effect="non-scaling-stroke"/></svg>
+      <div class="step"><div class="c">1</div><b>Ролик</b><span>просмотры</span></div>
+      <div class="step"><div class="c">2</div><b>Профиль и 2GIS</b><span>переходы</span></div>
+      <div class="step"><div class="c">3</div><b>WhatsApp</b><span>новые чаты</span></div>
+      <div class="step"><div class="c">4</div><b>Пробник</b><span>выдано</span></div>
+      <div class="step money"><div class="c">₸</div><b>Первый заказ</b><span>сумма</span></div>
+      <div class="step money"><div class="c">↻</div><b>Повтор</b><span>за 30 дней</span></div>
+    </div>
+    <p class="note" style="margin-top:14px">Каждую неделю считаем 6 чисел. Главное — сколько новых цехов сделали первый заказ. Источник каждого клиента — ярлык в WhatsApp Business: ролик, 2GIS, рекомендация, обзвон.</p>
+  </div>
+</section>
+
+<section aria-labelledby="s-vid">
+  <span class="eyebrow">Ролики</span>
+  <h2 id="s-vid">Три ролика для старта: их нельзя повторить, заменив логотип</h2>
+  <div class="grid3">
+    <div class="vcard">
+      <div class="oven" aria-hidden="true"><span class="lbl num">220°C</span><i></i><i></i><i></i></div>
+      <h3>Тест печи</h3>
+      <p class="hook">«Вытекла или нет?» Две слойки, разрез крупно. Технолог объясняет выбор.</p>
+      <div class="meta"><span class="tag good">20 с · реальная съёмка</span></div>
+    </div>
+    <div class="vcard">
+      <div class="oven" aria-hidden="true" style="background:var(--caramel)"><span class="lbl" style="color:var(--surface)">3 сорта</span></div>
+      <h3>Перец своего помола</h3>
+      <p class="hook">Перец сыплется из мельницы. Склад, помол, фасовка 5 кг. Кому какой сорт.</p>
+      <div class="meta"><span class="tag good">20 с · мясные цеха</span></div>
+    </div>
+    <div class="vcard">
+      <div class="oven" aria-hidden="true" style="background:var(--green)"><span class="lbl num" style="color:var(--surface)">10:00 → ?</span></div>
+      <h3>Заказ в 10:00</h3>
+      <p class="hook">Сообщение в WhatsApp → сборка → погрузка → выгрузка в пекарне. Время только реальное.</p>
+      <div class="meta"><span class="tag good">20 с · доверие</span></div>
+    </div>
+  </div>
+  <div class="chips" aria-label="Другие идеи роликов">
+    <span class="chip">Согым: специи для казы</span><span class="chip">Той-торт на 150 гостей</span><span class="chip">Халал: что внутри желатина</span><span class="chip">Цех нашего клиента</span><span class="chip">Технолог отвечает</span><span class="chip">Начинка на 100 круассанов</span><span class="chip">Медовик за 30 секунд</span><span class="chip">Новогодний набор пекаря</span><span class="chip">Слепой тест «Глобус»</span><span class="chip">Топ-5 со склада</span><span class="chip">Откуда это приехало</span>
+  </div>
+  <p class="note">Правило: всё, что доказывает свойства продукта, снимаем на телефон по-настоящему. AI — только для заставок, карт и графики. Голос на русском, субтитры на казахском и русском.</p>
+</section>
+
+<section aria-labelledby="s-plan">
+  <span class="eyebrow">Месяц · 9 ноября — 4 декабря</span>
+  <h2 id="s-plan">20 постов в месяц вместо 60–120: каждый по делу</h2>
+  <div class="legend"><span><i style="background:var(--green-soft);border:1px solid var(--green)"></i>Продажа</span><span><i style="background:var(--caramel-soft);border:1px solid var(--caramel)"></i>Доверие</span><span><i style="background:var(--surface);border:1px solid var(--line)"></i>Польза</span><span>Р — рилс, К — карусель, KZ — ролик на казахском</span></div>
+  <div class="cal-wrap card">
+    <div class="cal">
+      <div class="h">Неделя</div><div class="h">Пн</div><div class="h">Вт</div><div class="h">Ср</div><div class="h">Чт</div><div class="h">Пт</div>
+      <div class="wk"><b>Знакомство</b><span>9–13 ноября</span></div>
+      <div class="ev sell"><small>Р</small>Тест печи 220°C</div><div class="ev use"><small>К</small>Как выбрать начинку</div><div class="ev sell"><small>Р</small>Перец своего помола</div><div class="ev trust"><small>Р · KZ</small>Лицо бренда</div><div class="ev use"><small>Р</small>Топ-5 со склада</div>
+      <div class="wk"><b>Согым</b><span>16–20 ноября</span></div>
+      <div class="ev sell"><small>Р · KZ</small>Специи для казы и шужука</div><div class="ev sell"><small>К</small>Прайс «от»</div><div class="ev use"><small>Р</small>Почему начинка горит</div><div class="ev trust"><small>Р</small>Цех клиента: мясной</div><div class="ev trust"><small>Р</small>Заказ в 10:00</div>
+      <div class="wk"><b>Той и Новый год</b><span>23–27 ноября</span></div>
+      <div class="ev sell"><small>Р</small>Той-торт на 150 гостей</div><div class="ev sell"><small>К</small>5 новогодних изделий</div><div class="ev sell"><small>Р</small>Начинка на 100 круассанов</div><div class="ev trust"><small>Р · KZ</small>Халал: желатин</div><div class="ev use"><small>Р</small>Слепой тест «Глобус»</div>
+      <div class="wk"><b>Пик сезона</b><span>30 ноября — 4 декабря</span></div>
+      <div class="ev sell"><small>Р</small>Новогодний набор пекаря</div><div class="ev sell"><small>К</small>Последние дни заказа</div><div class="ev trust"><small>Р</small>Цех клиента: кондитерская</div><div class="ev use"><small>Р · KZ</small>Медовик за 30 секунд</div><div class="ev sell"><small>Р</small>Предложение первого заказа</div>
+    </div>
+  </div>
+  <p class="note">Сторис — каждый день: что пришло на склад, опрос, закулисье, вопрос технологу, отгрузки дня, «склад до 13:00 в субботу». Каждый ролик идёт и в Instagram, и в TikTok.</p>
+</section>
+
+<section aria-labelledby="s-fin">
+  <span class="eyebrow">Деньги и отсрочка</span>
+  <h2 id="s-fin">Отсрочку дать можно. Риск — отдать банку</h2>
+  <p class="lead">Сейчас компания работает только по 100% предоплате или с оплатой при получении. Конкуренты дают товар под реализацию: клиент платит через 30–60 дней. Наш ответ: клиент получает отсрочку от банка, а мы — деньги сразу. Политика компании не меняется.</p>
+  <div class="grid2">
+    <div class="card chart min0">
+      <h3>Реализация, как у конкурентов, стоила бы нам около 7 ₸ с каждых 100 ₸ отгрузки</h3>
+      <div class="bars">
+        <div class="bar"><span class="lbl">Если бы давали реализацию, как конкуренты</span><div class="track"><div class="fill me" style="width:100%"></div></div><span class="v num">72 тыс.</span></div>
+        <div class="bar"><span class="lbl">Своя отсрочка по лестнице (по желанию)</span><div class="track"><div class="fill" style="width:48%"></div></div><span class="v num">35 тыс.</span></div>
+        <div class="bar"><span class="lbl">Отсрочка через Kaspi или Halyk</span><div class="track"><div class="fill go" style="width:2%"></div></div><span class="v num">≈0</span></div>
+        <div class="bar"><span class="lbl"><b>Сейчас: предоплата или оплата при получении</b></span><div class="track"><div class="fill go" style="width:2%"></div></div><span class="v num">0</span></div>
+      </div>
+      <p class="note">Наши потери и стоимость денег на 1 млн ₸ отгрузки с оплатой через 30 дней (оценка). Деньги — 24% годовых, НДС 16% платим при отгрузке, не платит 1 клиент из 20. Если не платит 1 из 50 — 42 тыс. ₸, если 1 из 10 — 122 тыс. ₸. Через банк риска для нас нет; комиссию для поставщика уточнить у Kaspi и Halyk. Сейчас потерь тоже нет, но клиент, которому нужна отсрочка, уходит к конкуренту.</p>
+    </div>
+    <div class="card min0" style="display:grid;gap:12px;align-content:start">
+      <h3>Почему компания права, что не даёт реализацию</h3>
+      <div class="why"><b>Вернуть нечего.</b> Пекарня перерабатывает начинку. По закону это не комиссия, а поставка с отсрочкой, то есть кредит товаром.</div>
+      <div class="why"><b>НДС платим сразу.</b> 16% уходит в бюджет в день отгрузки, а деньги клиента приходят через 30–60 дней.</div>
+      <div class="why"><b>Застраховать нельзя.</b> Страховки от обычной просрочки ИП на рынке Казахстана нет.</div>
+    </div>
+  </div>
+
+  <div class="card" style="display:grid;gap:14px">
+    <h3>По желанию — лестница доверия: своя отсрочка только для проверенных клиентов</h3>
+    <div class="ladder">
+      <div class="rung r0"><span class="lvl">Ступень 0</span><b>Новый клиент</b><span>Как сейчас: предоплата или оплата при получении. Плюс отсрочка через Kaspi и Halyk</span></div>
+      <div class="rung r1"><span class="lvl">Ступень 1</span><b>3 заказа оплачены вовремя</b><span>14 дней, лимит = средний заказ, поручительство владельца</span></div>
+      <div class="rung r2"><span class="lvl">Ступень 2</span><b>6 месяцев без просрочки</b><span>30 дней, лимит ×2, гарантийный взнос 30%</span></div>
+      <div class="rung r3"><span class="lvl">Ступень 3</span><b>Сети и фабрики</b><span>30–45 дней под банковскую гарантию</span></div>
+    </div>
+    <p class="note"><b style="color:var(--bad)">Просрочка больше 3 дней — клиент снова на ступени 0.</b> Перед ступенью 1 клиент присылает свой кредитный отчёт (Первое кредитное бюро) и проходит проверку на kompra.kz или adata.kz. Свою отсрочку финансируем кредитной линией под гарантию фонда «Даму» (до 85% кредита, комиссия 1,5%).</p>
+  </div>
+
+  <div class="grid2">
+    <div class="vcard">
+      <span class="eyebrow">Банк берёт риск</span>
+      <h3>Kaspi «Закуп в рассрочку»</h3>
+      <p class="hook">Клиент платит через 14 дней. Комиссия клиента — 0,95%. Погашение списывается из его продаж через Kaspi Pay. Нам нужно подключиться к «Платежам на Kaspi.kz».</p>
+    </div>
+    <div class="vcard">
+      <span class="eyebrow">Банк берёт риск</span>
+      <h3>Halyk OnlineDuken «Отсрочка платежа»</h3>
+      <p class="hook">7, 14, 21 или 30 дней, только для ИП, лимит до 3–5 млн ₸. Для клиента — от 0,72% за 7 дней до 3,09% за 30 дней. Нам — заявка партнёра.</p>
+    </div>
+  </div>
+  <div class="chips" aria-label="Ещё идеи">
+    <span class="chip"><b>Две цены:</b> предоплата и «30 дней» на 3–3,5% дороже</span>
+    <span class="chip"><b>Пробная партия:</b> 1 новинка, 1 раз, оплата через 14 дней</span>
+    <span class="chip"><b>Оффер для роликов:</b> «Берите сегодня — платите через 14–30 дней»</span>
+  </div>
+  <p class="note">Оффер «платите через 14–30 дней» включаем в ролики только после подключения Kaspi и Halyk. Условия для ТОО, пекарен и кафе уточнить у банков.</p>
+</section>
+
+
+<section aria-labelledby="s-road">
+  <span class="eyebrow">10 лет</span>
+  <h2 id="s-road">От склада в Алматы к мировому бренду вкусов Центральной Азии</h2>
+  <div class="road">
+    <div class="phase now"><span class="here">Мы здесь</span><span class="yr num">2026–2027</span><b>Партнёр-технолог для пекарен Алматы</b><ul><li>Ролики на двух языках</li><li>WhatsApp Business и 2GIS</li><li>Пробники, кейсы клиентов</li></ul><p class="gate">Дальше, когда ролики и 2GIS каждую неделю дают заказы</p></div>
+    <div class="phase"><span class="yr num">2028–2029</span><b>Партнёр №1 в Казахстане</b><ul><li>Тестовая кухня и учебный центр</li><li>Склады в Астане и Шымкенте</li><li>Своя марка специй и начинок</li></ul><p class="gate">Дальше, когда своя марка даёт заметную долю продаж и есть халал</p></div>
+    <div class="phase"><span class="yr num">2030–2032</span><b>Центральная Азия</b><ul><li>Узбекистан и Кыргызстан</li><li>Отчёт «Тренды выпечки Центральной Азии»</li><li>Начинки из апорта, кураги, облепихи</li></ul><p class="gate">Дальше, когда экспорт окупается</p></div>
+    <div class="phase goal"><span class="yr num">2033–2036</span><b>Мировой бренд вкусов Центральной Азии</b><ul><li>Китай, страны Залива, затем ЕС и США</li><li>Дистрибьюторы за рубежом, поддержка QazTrade</li><li>Своё производство вкусов</li></ul></div>
+  </div>
+</section>
+
+<section aria-labelledby="s-do">
+  <span class="eyebrow">Решения владельца</span>
+  <h2 id="s-do">7 решений, и можно начинать в понедельник</h2>
+  <ul class="todo">
+    <li>Кто лицо бренда в кадре и кто из них говорит на казахском</li>
+    <li>Предложение для первого заказа: что, сколько, на каких условиях</li>
+    <li>Порог бесплатной доставки: оставить 100 кг или снизить для первого заказа</li>
+    <li>Цены «от» по 5 главным категориям для прайса и роликов</li>
+    <li>2–3 клиента, у которых снимаем цех и тесты</li>
+    <li>Имя в соцсетях: Almaty Agro Export или короткое AAE</li>
+    <li>Подать заявки поставщика в Kaspi «Платежи» и Halyk OnlineDuken; утвердить лестницу доверия</li>
+  </ul>
+</section>
+
+<section aria-labelledby="s-src">
+  <details id="s-src">
+    <summary>Источники и полная версия</summary>
+    <ul>
+      <li>Полный документ с деталями, 14 идеями роликов и разбором конкурентов: <a href="https://claude.ai/artifact/NM4MSEEKZEL4KYiucJjNPi" target="_blank" rel="noopener">открыть</a></li>
+      <li>Аккаунт: <a href="https://www.instagram.com/almaty_agro_export/" target="_blank" rel="noopener">@almaty_agro_export</a>; отзывы <a href="https://2gis.kz/almaty/firm/70000001034040089/tab/reviews" target="_blank" rel="noopener">2GIS</a></li>
+      <li>Конкуренты: <a href="https://www.instagram.com/artfood.almaty/" target="_blank" rel="noopener">ArtFood</a>, <a href="https://www.instagram.com/arsenalkonditera/" target="_blank" rel="noopener">Арсенал Кондитера</a>, <a href="https://elitetrade.kz/" target="_blank" rel="noopener">Элита Трейд</a>, <a href="https://sweettrade.kz/o-kompanii" target="_blank" rel="noopener">Sweet Trade</a>, <a href="https://www.instagram.com/caramelka_qazaqstan/" target="_blank" rel="noopener">Caramel'ka</a>, <a href="https://fdi.kz/" target="_blank" rel="noopener">Food Ingredients</a>, <a href="https://www.instagram.com/daumakkz/" target="_blank" rel="noopener">Daumak</a>, <a href="https://horecom.kz/" target="_blank" rel="noopener">Horecom</a></li>
+      <li>Каналы: <a href="https://datareportal.com/reports/digital-2026-kazakhstan" target="_blank" rel="noopener">DataReportal 2026</a>, <a href="https://energyprom.kz/en/articles-en/which-social-networks-and-messengers-do-kazakhstans-young-people-prefer/" target="_blank" rel="noopener">опрос «Молодёжь Казахстана»</a></li>
+      <li>Халал: <a href="https://forbes.kz/news/newsid_296751" target="_blank" rel="noopener">Forbes.kz</a>; согым: <a href="https://tengrinews.kz/article/sogyim-obyichay-obyedinyal-kazahov-ranshe-pochemu-doshl-3560/" target="_blank" rel="noopener">Tengrinews</a>; экспорт: <a href="https://www.gov.kz/memleket/entities/mti/press/news/details/1267587?lang=ru" target="_blank" rel="noopener">QazTrade</a></li>
+      <li>Отсрочка и деньги: <a href="https://guide.kaspi.kz/partner/ru/installment/conditions/q3570" target="_blank" rel="noopener">Kaspi «Закуп в рассрочку»</a>, <a href="https://halykbank.kz/business/other/onlineduken" target="_blank" rel="noopener">Halyk OnlineDuken</a>, <a href="https://adkulan.kz/news/117" target="_blank" rel="noopener">AD Kulan о комиссии Halyk</a>, <a href="https://nationalbank.kz/ru/news/press-relizy/20503" target="_blank" rel="noopener">базовая ставка 15,75%</a>, <a href="https://www.zakon.kz/finansy/6524244-malyy-biznes-kazakhstana-proigryvaet-borbu-za-bankovskie-kredity-.html" target="_blank" rel="noopener">ставки для МСБ</a>, <a href="https://www.bcc.kz/business/loans/payment-guarantee/" target="_blank" rel="noopener">гарантия ЦентрКредит</a>, <a href="https://buhgpt.kz/nk-rk-2026/statya-452" target="_blank" rel="noopener">НК РК ст. 452</a>, <a href="https://www.1cb.kz/product-buy/kko" target="_blank" rel="noopener">отчёт ПКБ</a>, <a href="https://investa.kz/blog/damu-kredit-2026" target="_blank" rel="noopener">гарантии «Даму»</a></li>
+    </ul>
+  </details>
+  <p class="foot">Подготовлено Bloomday Studio · данные на 3 ноября 2026</p>
+</section>
+
+</main>
+
+</body></html>

@@ -1,0 +1,17 @@
+<!-- @dsCard group="Состояние" height=190 subtitle="Метка канала и номера" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .labels { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .labels li { display: flex; gap: 10px; align-items: center; }
+  .dot { flex: none; width: 10px; height: 10px; border-radius: var(--r-pill); }
+  .labels small { margin-left: auto; font-size: 13px; color: var(--ink-2); }
+  .ds { max-width: 420px; }
+</style>
+<div class="ds">
+  <ul class="labels"><li><span class="dot" style="background: var(--cat-1)"></span>Проба: общий номер<small>cat-1</small></li><li><span class="dot" style="background: var(--cat-2)"></span>Проба: почта продаж<small>cat-2</small></li><li><span class="dot" style="background: var(--cat-3)"></span>Проба: номер РОП<small>cat-3</small></li><li><span class="dot" style="background: var(--cat-4)"></span>Проба: номер склада<small>cat-4</small></li></ul>
+  <span class="cap">Точка цвета рядом с нейтральным текстом. Порядок постоянный: олива, синий, охра, медь.</span>
+</div>

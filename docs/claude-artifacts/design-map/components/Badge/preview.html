@@ -1,0 +1,22 @@
+<!-- @dsCard group="Состояние" height=96 subtitle="Капсула состояния" -->
+<style>
+  .ds { box-sizing: border-box; min-height: 100vh; font-family: var(--font-sans); font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); padding: 20px; }
+  .ds * { box-sizing: border-box; }
+  :where(.ds) :where(button, input, select) { font: inherit; color: inherit; }
+  .ds .cap { display: block; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ds .row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  .badge { display: inline-block; padding: 3px 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-pill); }
+  .badge.accent { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+  .badge.danger { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
+</style>
+<div class="ds">
+  <div class="row">
+    <div><span class="badge">Черновик</span><span class="cap">Нейтральное</span></div>
+    <div><span class="badge accent">В работе</span><span class="cap">Идёт сейчас: accent</span></div>
+    <div><span class="badge ok">Работает</span><span class="cap">Успех: ok</span></div>
+    <div><span class="badge warn">Ждёт РОП</span><span class="cap">Внимание: warn</span></div>
+    <div><span class="badge danger">Просрочка</span><span class="cap">Опасность: danger</span></div>
+  </div>
+</div>

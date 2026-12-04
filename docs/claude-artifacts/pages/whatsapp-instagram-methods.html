@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Методы связи WhatsApp и Instagram</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: a sticky index on the left, one reading column on the right; flows are numbered rails, the shop is 4 bands of stage rows. */
+  --bg:#FAF8F4;--surface:#FFFFFF;--ink:#121016;--muted:#6B6672;--line:#E3DDD3;--soft:#F1ECE4;
+  --accent:#FF4F2E;--accent-ink:#C2391C;--accent-bg:#FFE9E3;--check:#0F7A6C;--check-bg:#DDF3EF;--warn:#8A6400;--warn-bg:#FBEFC6;
+  --display:"Sora","Segoe UI",system-ui,sans-serif;--text:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;--mono:ui-monospace,"Cascadia Mono","Consolas",monospace;
+  color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#121016;--surface:#1C1922;--ink:#FAF8F4;--muted:#A39FAA;--line:#2F2A37;--soft:#18151D;
+  --accent:#FF4F2E;--accent-ink:#FF7A5E;--accent-bg:#3A1912;--check:#6FD6C8;--check-bg:#12302D;--warn:#F2C94C;--warn-bg:#3A3110;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121016;--surface:#1C1922;--ink:#FAF8F4;--muted:#A39FAA;--line:#2F2A37;--soft:#18151D;
+  --accent:#FF4F2E;--accent-ink:#FF7A5E;--accent-bg:#3A1912;--check:#6FD6C8;--check-bg:#12302D;--warn:#F2C94C;--warn-bg:#3A3110;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 var(--text);-webkit-font-smoothing:antialiased}
+a{color:var(--accent-ink);text-underline-offset:3px}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+code{font:500 .86em/1.4 var(--mono);background:var(--soft);border:1px solid var(--line);border-radius:5px;padding:.08em .36em;overflow-wrap:anywhere}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px 96px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:56px}
+.top{max-width:1180px;margin:0 auto;padding:22px 24px 0;display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.brand{display:flex;gap:10px;align-items:center;font:600 15px/1 var(--display);letter-spacing:.01em}
+.brand svg{width:22px;height:22px;flex:none}
+.top nav{display:flex;gap:6px;flex-wrap:wrap}
+.top nav a{font:500 13px/1 var(--text);text-decoration:none;color:var(--muted);padding:8px 12px;border:1px solid var(--line);border-radius:999px}
+.top nav a[aria-current="page"]{color:var(--ink);border-color:var(--ink)}
+.top nav a:hover{color:var(--ink)}
+.hero{max-width:1180px;margin:0 auto;padding:56px 24px 40px}
+.eyebrow{font:600 12px/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 18px}
+h1{font:600 clamp(32px,5vw,54px)/1.08 var(--display);letter-spacing:-.02em;margin:0 0 18px;max-width:17ch;text-wrap:balance}
+.lead{font-size:18px;line-height:1.55;color:var(--muted);max-width:62ch;margin:0}
+.stats{display:flex;flex-wrap:wrap;gap:0;margin:36px 0 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stats div{flex:1 1 150px;padding:18px 20px 16px 0;margin-right:20px;border-right:1px solid var(--line)}
+.stats div:last-child{border-right:0;margin-right:0}
+.stats b{display:block;font:600 34px/1 var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stats span{display:block;margin-top:8px;font-size:13px;line-height:1.35;color:var(--muted)}
+.idx{position:sticky;top:24px;align-self:start;font-size:13.5px;line-height:1.3;padding-top:8px}
+.idx b{display:block;font:600 11px/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.idx a{display:block;padding:7px 0 7px 12px;border-left:2px solid var(--line);color:var(--muted);text-decoration:none}
+.idx a:hover{color:var(--ink);border-left-color:var(--accent)}
+main{min-width:0}
+section{padding:8px 0 44px;scroll-margin-top:20px}
+h2{font:600 26px/1.2 var(--display);letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+h3{font:600 17px/1.3 var(--display);margin:0 0 6px}
+.intro{color:var(--muted);max-width:68ch;margin:0 0 22px}
+p{margin:0 0 12px;max-width:72ch}
+/* a numbered rail of steps */
+.flow{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.flow li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px;position:relative;padding-bottom:22px}
+.flow li::before{content:"";position:absolute;left:21px;top:44px;bottom:0;width:2px;background:var(--line)}
+.flow li:last-child{padding-bottom:0}
+.flow li:last-child::before{display:none}
+.flow .n{width:44px;height:44px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center;font:600 16px/1 var(--display);font-variant-numeric:tabular-nums;background:var(--bg)}
+.flow li.key .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.flow .b{padding-top:8px}
+.flow p{color:var(--muted);margin:0 0 8px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag{font:500 12px/1.2 var(--text);padding:5px 9px;border-radius:6px;background:var(--soft);border:1px solid var(--line);color:var(--muted)}
+/* bands of the shop */
+.band{border:1px solid var(--line);border-radius:14px;background:var(--surface);margin:0 0 18px;overflow:hidden}
+.band>header{display:flex;gap:14px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--soft)}
+.band>header h3{margin:0;font-size:19px}
+.band>header span{font-size:13px;color:var(--muted)}
+.st{display:grid;grid-template-columns:34px minmax(0,1.05fr) minmax(0,1.6fr) minmax(0,.9fr);gap:14px;align-items:start;padding:12px 20px;border-bottom:1px solid var(--line)}
+.st:last-child{border-bottom:0}
+.st .n{font:600 14px/1.5 var(--display);color:var(--muted);font-variant-numeric:tabular-nums}
+.st .t{font-weight:600;line-height:1.35}
+.st .d{color:var(--muted);font-size:14.5px;line-height:1.45}
+.st .r{font-size:13px;line-height:1.35;color:var(--muted);text-align:right}
+.st.gate{background:linear-gradient(90deg,var(--accent-bg),transparent 55%)}
+.gate-b{display:inline-flex;align-items:center;gap:6px;margin-top:5px;font:600 11.5px/1 var(--text);letter-spacing:.06em;text-transform:uppercase;color:var(--accent-ink)}
+.gate-b::before{content:"";width:8px;height:8px;background:var(--accent);transform:rotate(45deg);border-radius:1px}
+/* tables */
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin:0 0 18px}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14.5px;line-height:1.45}
+th{font:600 11.5px/1.3 var(--text);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:left;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--soft);white-space:nowrap}
+td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600}
+/* cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:0 0 18px}
+.card{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:18px 18px 16px}
+.card .k{font:600 11px/1 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--accent-ink);margin:0 0 10px}
+.card p{font-size:14.5px;line-height:1.5;color:var(--muted);margin:0}
+.card ul{margin:8px 0 0;padding-left:18px;font-size:14.5px;color:var(--muted)}
+/* folder tree */
+.tree{border:1px solid var(--line);border-radius:14px;background:var(--surface);margin:0 0 18px;overflow:hidden}
+.tree div{display:grid;grid-template-columns:minmax(0,230px) 84px minmax(0,1fr);gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);font-size:14.5px;line-height:1.45}
+.tree div:last-child{border-bottom:0}
+.tree .p{font:500 13.5px/1.5 var(--mono);overflow-wrap:anywhere}
+.tree .s{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;font-size:13.5px;line-height:1.6}
+.tree .d{color:var(--muted)}
+.note{border-left:3px solid var(--accent);background:var(--soft);padding:14px 18px;border-radius:0 10px 10px 0;margin:0 0 18px;max-width:76ch}
+.note.ok{border-left-color:var(--check)}
+.note p{margin:0}
+ul.plain{margin:0 0 18px;padding-left:20px;max-width:74ch}
+ul.plain li{margin-bottom:7px}
+footer{max-width:1180px;margin:0 auto;padding:22px 24px 40px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.5}
+@media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr);gap:8px}.idx{position:static;display:flex;flex-wrap:wrap;gap:6px;padding:0 0 18px}.idx b{flex-basis:100%;margin-bottom:4px}.idx a{border:1px solid var(--line);border-radius:999px;padding:7px 12px}
+  .st{grid-template-columns:30px minmax(0,1fr);row-gap:4px}.st .d,.st .r{grid-column:2;text-align:left}
+  .tree div{grid-template-columns:minmax(0,1fr) auto}.tree .d{grid-column:1/-1}}
+@media (max-width:520px){.hero{padding-top:36px}.stats div{flex-basis:45%}.lead{font-size:16.5px}}
+</style></head><body>
+<div class="top"><div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="none" stroke="var(--accent)" stroke-width="2.2"/><circle cx="12" cy="12" r="3.6" fill="var(--accent)"/></svg><span>bloomday studio</span></div><nav aria-label="Страницы"><a href="https://claude.ai/artifact/6CTiyXrsPaFPrkTfrx4fzN">Студия</a><a href="https://claude.ai/artifact/KNujdErVHyVBAaTd1w57Ru">Производство</a><a href="#scheme" aria-current="page">Методы связи</a></nav></div>
+<header class="hero"><p class="eyebrow">Метод Bloomday - для этого и других проектов</p><h1>WhatsApp через Green API и Instagram: как подключить</h1><p class="lead">Способ, который работает в студии каждый день. Сообщения клиентов из всех каналов приходят в одно место. Черновик ответа пишет агент. Отправляет человек. Ключи живут только в секретах облака.</p><div class="stats"><div><b>2</b><span>номера WhatsApp, у каждого свой инстанс</span></div><div><b>20 с</b><span>от сообщения клиента до черновика ответа</span></div><div><b>1 / с</b><span>предел служебных запросов Green API на инстанс</span></div><div><b>9-19</b><span>окно первых сообщений, понедельник - суббота</span></div></div></header>
+<div class="wrap"><nav class="idx" aria-label="Разделы"><b>На странице</b><a href="#scheme">Схема</a><a href="#wa">WhatsApp: подключение</a><a href="#cold">WhatsApp: рассылка</a><a href="#ig">Instagram: подключение</a><a href="#reuse">Для других проектов</a><a href="#where">Где лежит</a></nav><main><section id="scheme"><h2>Общая схема</h2><p class="intro">Одна схема для WhatsApp и Instagram. Меняется только источник веб-хука.</p><ol class="flow"><li><span class="n">1</span><div class="b"><h3>Канал шлёт веб-хук</h3><p>Green API шлёт каждое событие номера. Meta шлёт сообщения Direct и комментарии. Адрес веб-хука - своя облачная функция.</p></div></li><li class="key"><span class="n">2</span><div class="b"><h3>Функция проверяет отправителя</h3><p>WhatsApp: запрос принимается только с секретом. Instagram: запрос принимается только с верной подписью Meta. Без этого функция отвечает 401.</p></div></li><li><span class="n">3</span><div class="b"><h3>Сообщение ложится в свои таблицы</h3><p>Чат, сообщение, файл, статус исходящего, состояние номера. Приложение и агенты читают только свою базу, а не Green API.</p></div></li><li><span class="n">4</span><div class="b"><h3>Агент пишет черновик</h3><p>Примерно через 20 секунд после последнего сообщения клиента. В черновике есть причина ответа, чего не хватает и насколько агент уверен.</p></div></li><li><span class="n">5</span><div class="b"><h3>Человек отправляет</h3><p>Отправить, поправить, отклонить или сказать агенту, что изменить. Чат можно закрыть для автоответов.</p></div></li><li><span class="n">6</span><div class="b"><h3>Очередь исходящих</h3><p>Ответ встаёт в очередь. Задание раз в минуту отправляет его с номера этого чата и ждёт статус: отправлено, доставлено, прочитано или ошибка.</p></div></li></ol></section><section id="wa"><h2>WhatsApp через Green API: подключение</h2><p class="intro">Десять шагов. Порядок важен: сначала ключи и веб-хук, потом таблицы, потом отправка.</p><ol class="flow"><li><span class="n">1</span><div class="b"><h3>Инстанс на каждый номер</h3><p>Платный тариф Green API. Один номер - один инстанс. Номер привязывается к инстансу один раз, с телефона.</p></div></li><li class="key"><span class="n">2</span><div class="b"><h3>Ключи только в секретах</h3><p>Токен инстанса вставляет владелец: в секреты облака и в закрытый файл на рабочем компьютере. В код, чат и документы токен не попадает.</p></div></li><li><span class="n">3</span><div class="b"><h3>Веб-хук на свою функцию</h3><p>В настройках инстанса указан адрес своей функции и секрет. Функция сверяет секрет и узнаёт номер по данным инстанса в запросе.</p></div></li><li><span class="n">4</span><div class="b"><h3>Включить нужные события</h3><p>Входящие сообщения. Сообщения, отправленные с телефона и через API. Статусы исходящих. Состояние инстанса. Звонки. Удалённые и изменённые сообщения.</p></div></li><li><span class="n">5</span><div class="b"><h3>Не выдавать присутствие</h3><p>Сообщения не помечаются прочитанными. Статус онлайн не держится.</p></div></li><li><span class="n">6</span><div class="b"><h3>Свои таблицы сообщений и статусов</h3><p>Каждое сообщение чата, статус каждого исходящего, состояние каждого номера. Новый чат получает прежние сообщения из своей базы.</p></div></li><li><span class="n">7</span><div class="b"><h3>Беречь предел запросов</h3><p>Служебные запросы (история чата, очередь, состояние) Green API принимает не чаще 1 в секунду на инстанс, иначе отвечает 429. Их делает только скрипт рассылки. Всё остальное читает свою базу.</p></div></li><li><span class="n">8</span><div class="b"><h3>Копия файлов клиента</h3><p>Картинки, видео, голосовые и документы клиента копируются в своё хранилище, до 50 МБ на файл, по неугадываемому пути. Ссылка Green API на файл со временем перестаёт работать.</p></div></li><li><span class="n">9</span><div class="b"><h3>Голосовые в текст</h3><p>До черновика голосовое превращается в текст. Сервису передаются слова-подсказки: имя владельца, название компании. Нечёткий текст идёт человеку.</p></div></li><li><span class="n">10</span><div class="b"><h3>Проверка перед работой</h3><p>Состояние инстанса должно быть authorized. Каждый номер получателя проверяется: есть ли на нём WhatsApp.</p></div></li></ol><div class="cards"><div class="card"><p class="k">Два номера</p><h3>Один чат - один номер</h3><p>Тот же человек на двух номерах - это два чата, их не сливают. Ответ уходит только с номера своего чата.</p></div><div class="card"><p class="k">Личный номер</p><h3>Хранить не всё</h3><p>На личном номере владельца хранятся только чаты, которые начала рассылка, и чаты, которые уже есть в приложении. Остальная его переписка не хранится и не читается.</p></div><div class="card"><p class="k">Изменения</p><h3>Удалено и изменено</h3><p>Удаление и правка не создают новое сообщение. Они отмечаются на исходном: кто удалил, какой был прежний текст.</p></div></div></section><section id="cold"><h2>Первые сообщения: темп как у человека</h2><p class="intro">Правила, которые берегут номер. Очередь дня - это файл данных, а не отдельный скрипт на каждый день.</p><div class="tw"><table><thead><tr><th>Правило</th><th>Как сделано</th></tr></thead><tbody><tr><td>Сообщение под компанию</td><td>В тексте есть факт о компании и его источник: рейтинг, число отзывов, тема её рекламы. Варианты второго абзаца чередуются, чтобы сообщения не были одинаковыми.</td></tr><tr><td>Окно</td><td>С понедельника по субботу, с 9:00 до 19:00 по местному времени. После 19:00 ничего не уходит.</td></tr><tr><td>Дневной предел</td><td>У каждого номера свой предел сообщений в день в чаты, где собеседник ещё не писал.</td></tr><tr><td>Паузы</td><td>Между сообщениями случайная пауза в заданных пределах.</td></tr><tr><td>Проверка номера</td><td>Черновик очереди проверяется: номер без WhatsApp убирается или заменяется из запаса.</td></tr><tr><td>Не писать дважды</td><td>Перед каждым сообщением скрипт читает свою базу. Номер, в чате с которым уже есть сообщения, пропускается. Отправка останавливается в конце окна, на дневном пределе и на первой ошибке.</td></tr><tr><td>Запуск без приложения</td><td>Отправку запускает задание Windows в назначенное время. Журнал лежит рядом с очередью.</td></tr><tr><td>Пробный прогон</td><td>Режим dry печатает тексты и ничего не отправляет.</td></tr></tbody></table></div><div class="cards"><div class="card"><p class="k">Автоматика</p><h3>Дали контакт</h3><p>Компания прислала карточку контакта или номер нужного человека. В её чате - короткое спасибо. Этому человеку примерно через 5 минут уходит одно сообщение с того же номера.</p></div><div class="card"><p class="k">Автоматика</p><h3>Сменили номер</h3><p>Автоответ сообщает новый номер компании. Старый чат закрывается. Первое сообщение уходит на новый номер.</p></div><div class="card"><p class="k">Автоматика</p><h3>Передам руководству</h3><p>Компания обещала передать и молчит до 14:00 следующего рабочего дня. В тот же чат уходит одно напоминание. После него - ничего.</p></div></div></section><section id="ig"><h2>Instagram: подключение</h2><p class="intro">Работает без проверки приложения в Meta: приложение получает сообщения только тех аккаунтов, у которых есть роль в нём.</p><ol class="flow"><li><span class="n">1</span><div class="b"><h3>Приложение Meta</h3><p>Бизнес-приложение со стандартным доступом. В нём включена работа с сообщениями Instagram и, если нужны заявки из форм, с рекламными заявками.</p></div></li><li><span class="n">2</span><div class="b"><h3>Роль для аккаунта</h3><p>Аккаунт Instagram добавлен в роли приложения как Instagram Tester и принял приглашение.</p></div></li><li><span class="n">3</span><div class="b"><h3>Разрешение в Instagram</h3><p>В приложении Instagram: Сообщения, Подключённые инструменты, Разрешить доступ к сообщениям. Настройка должна оставаться включённой.</p></div></li><li class="key"><span class="n">4</span><div class="b"><h3>Системный пользователь</h3><p>В бизнес-аккаунте создан системный пользователь с полным доступом к Странице, к аккаунту Instagram и к приложению. Его токен не истекает. Владелец сам вставляет токен в секреты облака.</p></div></li><li><span class="n">5</span><div class="b"><h3>Подписки</h3><p>Страница подписана на messages, messaging_postbacks, message_reactions, message_reads, messaging_referrals. Аккаунт Instagram - на messages, messaging_postbacks, messaging_referral, comments.</p></div></li><li><span class="n">6</span><div class="b"><h3>Веб-хук</h3><p>Своя функция отвечает на проверочный запрос Meta и принимает события только с верной подписью. С комментарием приходит его источник: пост, Reels, сторис или реклама.</p></div></li><li><span class="n">7</span><div class="b"><h3>Служебные действия</h3><p>Подключить заново, обновить токен Страницы, подписать Страницу. Каждое запускается одноразовым кодом и не возвращает токен.</p></div></li></ol><div class="cards"><div class="card"><p class="k">Публикация</p><h3>Reels через Graph API</h3><p>Шаг create делает контейнер из видео, обложки и подписи. Файлы лежат на открытом хосте. Шаг publish публикует готовый контейнер не позже 24 часов после create и возвращает ссылку на пост.</p></div><div class="card"><p class="k">Публикация</p><h3>Карусель 3:4 - вручную</h3><p>Graph API принимает картинки только от 4:5 до 1.91:1. Карусель 3:4 публикуется через сайт Instagram в браузере.</p></div><div class="card"><p class="k">Заявки</p><h3>Мгновенные формы</h3><p>Страница шлёт поле leadgen. Функция читает заявку токеном Страницы, сохраняет её и примерно через минуту отправляет первое письмо. Нужны права leads_retrieval и pages_manage_ads.</p></div></div></section><section id="reuse"><h2>Что взять в другой проект</h2><ul class="plain"><li><b>Один вход.</b> Все каналы приходят в одну вкладку сообщений. Человек видит источник и номер каждого чата.</li><li><b>Агент пишет, человек отправляет.</b> Автоответ включается отдельно, по решению владельца, и чат можно из него исключить.</li><li><b>Своя база - источник правды.</b> Приложение не ходит в Green API и Meta за историей. Оно читает свои таблицы.</li><li><b>Секреты вставляет владелец.</b> Токены лежат в секретах облака. Служебные действия идут по одноразовому коду.</li><li><b>Каждое действие - событие.</b> Отправка, статус, смена состояния номера записаны и видны следующему, кто откроет чат.</li><li><b>Проверка защиты.</b> Запрос на веб-хук без секрета или подписи должен получить отказ. В студии это проверено: WhatsApp отвечает 401, Instagram отвечает 401 bad signature.</li></ul></section><section id="where"><h2>Где это лежит в Bloomday</h2><div class="tw"><table><thead><tr><th>Что</th><th>Где</th></tr></thead><tbody><tr><td>Скрипты WhatsApp</td><td><code>leads\tools\</code>: <code>wa.py</code>, <code>wa_queue.py</code>, <code>wa_send.py</code>, <code>wa_run.py</code>, <code>wa_task.ps1</code>, <code>send_package.py</code></td></tr><tr><td>Описание скриптов</td><td><code>leads\tools\README.md</code></td></tr><tr><td>Облачные функции</td><td>wa-webhook, wa-outbox, wa-referral, ig-webhook, inbox-send, inbox-draft, lead-form</td></tr><tr><td>Описание базы и сообщений</td><td><code>supabase\README.md</code>, раздел Messages</td></tr><tr><td>Правила первых сообщений и тексты</td><td><code>strategy\operations-whatsapp.md</code></td></tr><tr><td>Instagram: подключение и публикация</td><td><code>strategy\operations-ads.md</code></td></tr><tr><td>Очереди и волны</td><td><code>leads\kz\</code></td></tr></tbody></table></div></section></main></div>
+<footer>Собрано 3 декабря 2026 по рабочей системе Bloomday Studio. На странице нет ключей, номеров инстансов и токенов: они хранятся в секретах и не переносятся в документы.</footer>
+</body></html>

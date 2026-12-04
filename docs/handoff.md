@@ -15,7 +15,7 @@
 3. **Проект Claude «AlmatyAgroExport» (T32).** В нём инструкции проекта и 2 файла: `claude/crm-project-brief.md`, `claude/agent-skills-v0.1.md`. Инструкции дублируют `AGENTS.md`. Владелец переносит проект или делится им с новым аккаунтом.
 4. **Память Claude** прежнего аккаунта не переходит. Правила и решения лежат в репозитории: `AGENTS.md`, `governance/`, `claude/lessons.md`.
 5. **Плановые задачи Claude** прежнего аккаунта — только Bloomday Studio (3 задачи), для CRM их нет. Описание лежит на ПК: `C:\Startups\bloomday studio\strategy\scheduled-tasks.md`.
-6. **Документы и страницы Claude** прежнего аккаунта по CRM (T33). Владелец делится ими с новым аккаунтом или выгружает:
+6. **Документы и страницы Claude** прежнего аккаунта по CRM. Страницы и макеты скопированы в `docs/claude-artifacts/`. 3 документа выгружает владелец (T33):
    - «Проект CRM-системы AlmatyAgroExport», документ, 18 вкладок: https://claude.ai/artifact/NH8ptuBgqk4nEdME7Yk8La
    - «AAE CRM — карта дизайна», дизайн-система (устарела, T34): https://claude.ai/artifact/KmsTjc41fTjF9FfZFqpeE3
    - «Правила агента продаж: откуда они и что в них», документ: https://claude.ai/artifact/M2sHi4hNPRGBcbUpnAJfR3
