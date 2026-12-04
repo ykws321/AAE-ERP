@@ -25,7 +25,7 @@ function load() {
 
 const clip = { id: "rasp", vw: 10, vh: 20, lip: 0.5, prof: Array.from({ length: 40 }, (_, i) => (i % 9 ? 0.6 : 0.9)), focus: [[0.3, 0.5]] };
 
-test("hero on a phone: stills only, no 4.7 MB footage and no WebGL", () => {
+test("hero on a phone: stills only, no 3.9 MB footage and no WebGL", () => {
   const { Flow, made, wall, timers } = load();
   const flow = new Flow(wall, { still: true });
   const it = flow.add({}, clip);
@@ -47,4 +47,17 @@ test("hero on a computer keeps its footage", () => {
   assert.equal(made.video, 1);
   assert.equal(made.webgl, 1);
   assert.match(it.video.src, /rasp\.mp4\?abc$/);
+});
+
+test("an overloaded computer: the footage gives way to the end stills", () => {
+  const { Flow, wall } = load();
+  const flow = new Flow(wall, {});
+  const playing = flow.add({}, clip), waiting = flow.add({}, { ...clip, id: "apple" });
+  playing.state = "v";
+  flow.calm();
+  assert.equal(playing.state, "vb"); // the video fades into the end still
+  assert.equal(waiting.state, "ab"); // the start still fades into the end still
+  playing.state = "b";
+  flow.calm();
+  assert.equal(playing.state, "b"); // a band at its end stays there
 });

@@ -92,6 +92,16 @@
       const go = () => { if (it.state !== 'a') return; const p = v.play(); it.state = 'v'; it.t0 = performance.now(); if (p && p.catch) p.catch(fail); };
       if (v.readyState >= 3) go(); else { v.addEventListener('canplay', go, { once: true }); v.addEventListener('error', fail, { once: true }); setTimeout(() => { if (it.state === 'a') fail(); }, 5000); }
     }
+    /* An overloaded computer cannot keep the footage smooth: every band goes to its end still at once.
+       A band that plays fades out of its video; a band that waits fades from its start still. */
+    calm() {
+      const now = performance.now();
+      for (const it of this.items) {
+        if (it.state === 'v') { it.state = 'vb'; it.t0 = now; it.dur = 600; }
+        else if (it.state === 'a') { it.state = 'ab'; it.t0 = now; it.dur = 1800; }
+      }
+      this.sig = '';
+    }
     /* The widest a band may grow so that the footage is never stretched: the width of its frame. */
     frameWidth(it) { return this.wall.clientHeight / it.lip * it.ar; }
     size() {
