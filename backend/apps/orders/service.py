@@ -128,6 +128,8 @@ ACTIONS = (
 # «Склад работает в CRM» (S65, D-148). Выключено: склад работает по-старому, вне CRM, и отдел
 # продаж сам отмечает «Отгружен» и «Товара нет» по своим заказам. Функции склада остаются.
 WAREHOUSE_KEY = "warehouse_active"
+# Режим накладной в 1С (A-022): False — черновик, проводит бухгалтер; True — CRM проводит.
+ONEC_POST_KEY = "onec_post"
 
 
 def warehouse_active() -> bool:
@@ -147,6 +149,26 @@ def set_warehouse(user, active, *, request=None) -> bool:
         record("orders.warehouse_set", actor=user, request=request,
                data={"before": before, "after": active})  # fmt: skip
     return active
+
+
+def onec_post() -> bool:
+    row = OrderSetting.objects.filter(key=ONEC_POST_KEY).first()
+    return bool(row and row.value)
+
+
+def set_onec_post(user, post, *, request=None) -> bool:
+    """Режим накладной в 1С: черновик или проведение. Меняет бухгалтерия (A-022)."""
+    if not has_action(user, "orders.onec_post"):
+        raise ApiProblem(403, "forbidden")
+    if not isinstance(post, bool):
+        raise ApiProblem(422, "bad_setting")
+    before = onec_post()
+    OrderSetting.objects.update_or_create(key=ONEC_POST_KEY,
+                                          defaults={"value": post, "updated_by": user})  # fmt: skip
+    if before != post:
+        record("orders.onec_post_set", actor=user, request=request,
+               data={"before": before, "after": post})  # fmt: skip
+    return post
 
 
 def can_ship(user) -> bool:
@@ -813,6 +835,8 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         "order": order.pk,
         "client": order.client.onec_ref,
         "comment": f"CRM заказ №{order.pk}",
+        # Режим на момент нажатия (A-022): True — коннектор проводит документ.
+        "post": onec_post(),
         "lines": [
             {
                 "product": line.product.onec_ref,
@@ -1633,6 +1657,9 @@ def setup(user) -> dict:
         # Склад работает в CRM (D-148); переключатель — РОП, директор, владелец платформы.
         "warehouse_active": warehouse_active(),
         "can_settings": has_action(user, "orders.settings"),
+        # Режим накладной в 1С (A-022) и право его менять — бухгалтерия.
+        "onec_post": onec_post(),
+        "can_onec_post": has_action(user, "orders.onec_post"),
         "reserve_days": RESERVE_DAYS,
     }
 

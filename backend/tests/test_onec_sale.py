@@ -55,6 +55,7 @@ def test_manager_queues_the_waybill_and_the_connector_writes_it(client, key, ord
     assert len(got) == 1
     task = got[0]
     assert task["kind"] == "sale" and task["order"] == ordered["id"]
+    assert task["post"] is False  # режим по умолчанию: черновик (A-022)
     assert task["client"] == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
     assert task["comment"] == f"CRM заказ №{ordered['id']}"
     assert task["lines"] == [{"product": shop["glaze"].onec_ref, "quantity": "26.000",
@@ -180,3 +181,24 @@ def test_two_presses_at_once_give_one_task(db, monkeypatch, make_user):
     # Отказ не мешает новому заданию после ошибки 1С.
     WriteTask.objects.filter(order_id=5).update(status=WriteTask.Status.FAILED)
     onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+
+
+def test_accountant_turns_on_posting_and_the_task_carries_it(client, key, people, ordered):  # noqa: F811
+    """Режим A-022: бухгалтерия выбирает «CRM проводит»; задание несёт режим на момент нажатия."""
+    url = f"{API}/settings/onec-post"
+    assert post_json(client, url, {"onec_post": True}).status_code == 403  # менеджер
+    client.logout()
+    chat.login(client, people["accountant"])
+    setup = client.get(f"{API}/setup").json()
+    assert (setup["onec_post"], setup["can_onec_post"]) == (False, True)
+    assert post_json(client, url, {"onec_post": "да"}).status_code == 422
+    assert post_json(client, url, {"onec_post": True}).json() == {"onec_post": True}
+    assert AuditLog.objects.filter(action="orders.onec_post_set").count() == 1
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["post"] is True
+    # 1С создала документ, но провести не дала: документ есть, причина видна в заказе.
+    connector(client, key, f"{TASKS}/{task['id']}",
+              {"ref": REF, "number": "7", "posted": False, "text": "Нет товара"})  # fmt: skip
+    sale = client.get(f"{API}/{ordered['id']}").json()["onec_sale"]
+    assert (sale["status"], sale["posted"], sale["error_text"]) == ("done", False, "Нет товара")

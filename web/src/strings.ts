@@ -1904,6 +1904,10 @@ export const t = {
     warehouseOff:
       "Склад работает вне CRM. «Отгружен» и «Товара нет» отмечает менеджер заказа или РОП.",
     warehouseSaved: "Настройка сохранена.",
+    // Режим накладной в 1С (A-022): выбирает бухгалтерия.
+    onecPost: "CRM проводит накладную в 1С",
+    onecPostOn: "Кнопка в заказе создаёт и проводит документ в 1С.",
+    onecPostOff: "Кнопка в заказе создаёт черновик в 1С. Документ проводит бухгалтер.",
     missingCount: (count: number) => `Товара нет: ${count}`,
     packedMark: "Собран",
     packedBy: (who: string, when: string) => (who ? `Собрал ${who}, ${when}` : `Собран ${when}`),
@@ -1957,6 +1961,9 @@ export const t = {
       queued: "Накладная в 1С: ждёт обмена с 1С, до 5 минут",
       taken: "Накладная в 1С: коннектор создаёт документ",
       done: (number: string) => `Накладная в 1С № ${number}: создана, ждёт проведения бухгалтерией`,
+      posted: (number: string) => `Накладная в 1С № ${number}: создана и проведена`,
+      notPosted: (number: string, reason: string) =>
+        `Накладная в 1С № ${number}: создана, 1С не провела: ${reason}`,
       failed: (reason: string) => `Накладная в 1С не создана: ${reason}`,
       reasons: {
         client_not_in_onec: "клиента нет в 1С",
@@ -3390,6 +3397,7 @@ export const t = {
     "orders.line_found": "Склад: товар есть",
     "orders.purchase_ordered": "Закуп: заказали у поставщика",
     "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
+    "orders.onec_post_set": "Изменён режим накладной в 1С",
     "prices.downloaded": "Прайс скачан",
     "reports.exported": "Отчёт выгружен в Excel",
     "reports.analysis": "Разбор ИИ по прогнозу компании",
@@ -3448,6 +3456,7 @@ export const t = {
     "orders.line_found": "Склад: товар есть",
     "orders.purchase_ordered": "Закуп: заказали у поставщика",
     "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
+    "orders.onec_post_set": "Изменён режим накладной в 1С",
   } as Record<string, string>,
   // Раздел «Прайс» (S34, D-069): сборка прайса под индустрию и отправка клиенту.
   prices: {

@@ -97,6 +97,7 @@ class FakeOneC:
         self.found, self.clients, self.goods = list(found), clients, goods
         self.samples = [sample()] if samples is None else samples
         self.contracts, self.refuse, self.created, self.paths = contracts, refuse, [], []
+        self.posted, self.refuse_post = [], None
 
     def get_json(self, path):
         name, _, query = path.partition("?")
@@ -125,6 +126,11 @@ class FakeOneC:
         return {"value": rows}, 0.01
 
     def post_json(self, path, body):
+        if "/Post()" in urllib.parse.unquote(path):
+            self.posted.append(urllib.parse.unquote(path))
+            if self.refuse_post:
+                raise writer.Refused("onec_refused", self.refuse_post)
+            return {}
         if self.refuse:
             raise writer.Refused("onec_refused", self.refuse)
         self.created.append(body)
@@ -139,7 +145,7 @@ class WriteSale(unittest.TestCase):
         onec = FakeOneC()
         result = self.write(onec)
         self.assertEqual(result, {"ref": "11111111-2222-3333-4444-555555555555",
-                                  "number": "00000004762"})  # fmt: skip
+                                  "number": "00000004762", "posted": False})  # fmt: skip
         self.assertEqual(len(onec.created), 1)
         self.assertEqual(onec.created[0]["ДоговорКонтрагента_Key"], CONTRACT)
         self.assertIs(onec.created[0]["Posted"], False)
@@ -149,7 +155,8 @@ class WriteSale(unittest.TestCase):
             {"Ref_Key": "r0", "Number": "1", "Комментарий": "Нагрузка T28", "DeletionMark": False},
             {"Ref_Key": "r1", "Number": "00000004762", "Комментарий": "CRM [crm-task-7]",
              "DeletionMark": False}])  # fmt: skip
-        self.assertEqual(self.write(onec), {"ref": "r1", "number": "00000004762"})
+        self.assertEqual(self.write(onec), {"ref": "r1", "number": "00000004762",
+                                            "posted": False})  # fmt: skip
         self.assertEqual(onec.created, [])
 
     def test_document_of_another_task_does_not_count(self):
@@ -189,6 +196,41 @@ class WriteSale(unittest.TestCase):
             self.write(FakeOneC(), client="x' or 1 eq 1")
 
 
+class PostMode(unittest.TestCase):
+    """Режим «CRM проводит» (A-022): документ проводится сразу; отказ — без проведения."""
+
+    def write(self, onec, **extra):
+        return writer.write_sale(onec, task(post=True, **extra), now=NOW, log=lambda *_: None)
+
+    def test_new_document_is_posted(self):
+        onec = FakeOneC()
+        self.assertIs(self.write(onec)["posted"], True)
+        self.assertEqual(len(onec.posted), 1)
+        self.assertIn("11111111-2222-3333-4444-555555555555", onec.posted[0])
+
+    def test_refused_posting_keeps_the_document_and_names_the_reason(self):
+        onec = FakeOneC()
+        onec.refuse_post = "Недостаточно товара на складе"
+        result = self.write(onec)
+        self.assertEqual((result["posted"], result["text"]),
+                         (False, "Недостаточно товара на складе"))  # fmt: skip
+        self.assertEqual(len(onec.created), 1)
+
+    def test_repeat_posts_an_unposted_document_once(self):
+        draft = {"Ref_Key": "aaaaaaaa-1111-2222-3333-444444444444", "Number": "5",
+                 "Комментарий": "[crm-task-7]", "Posted": False, "DeletionMark": False}  # fmt: skip
+        onec = FakeOneC(found=[draft])
+        self.assertIs(self.write(onec)["posted"], True)
+        posted = FakeOneC(found=[{**draft, "Posted": True}])
+        self.assertIs(self.write(posted)["posted"], True)
+        self.assertEqual((onec.created, posted.posted), ([], []))
+
+    def test_draft_mode_never_posts(self):
+        onec = FakeOneC()
+        writer.write_sale(onec, task(), now=NOW, log=lambda *_: None)
+        self.assertEqual(onec.posted, [])
+
+
 class FakeCrm:
     def __init__(self, tasks):
         self.tasks, self.posts = tasks, []
@@ -210,7 +252,8 @@ class RunWrites(unittest.TestCase):
         self.assertEqual(crm.posts[0][0], "tasks/1")
         self.assertEqual(crm.posts[0][1]["error"], "client_not_in_onec")
         self.assertEqual(crm.posts[1], ("tasks/2", {"ref": "11111111-2222-3333-4444-555555555555",
-                                                    "number": "00000004762"}))  # fmt: skip
+                                                    "number": "00000004762",
+                                                    "posted": False}))  # fmt: skip
 
 
 class AgentPost(unittest.TestCase):

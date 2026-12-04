@@ -82,6 +82,8 @@ class WriteTask(models.Model):
     payload = models.JSONField()
     onec_ref = models.CharField(max_length=36, blank=True)
     onec_number = models.CharField(max_length=40, blank=True)
+    # Документ проведён коннектором (режим A-022). Не проведён — проводит бухгалтерия.
+    posted = models.BooleanField(default=False)
     error = models.CharField(max_length=40, blank=True)
     error_text = models.CharField(max_length=500, blank=True)
     created_by = models.ForeignKey(

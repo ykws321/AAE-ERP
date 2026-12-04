@@ -1150,6 +1150,7 @@ export interface Order extends OrderRow {
 export interface OnecSale {
   status: "queued" | "taken" | "done" | "failed";
   number: string;
+  posted: boolean;
   error: string;
   error_text: string;
   created_at: string;
@@ -1390,6 +1391,9 @@ export interface OrdersSetup {
   // «Склад работает в CRM» (S65, D-148) и право менять эту настройку.
   warehouse_active: boolean;
   can_settings: boolean;
+  // Режим накладной в 1С (A-022) и право его менять — бухгалтерия.
+  onec_post: boolean;
+  can_onec_post: boolean;
   reserve_days: number;
 }
 

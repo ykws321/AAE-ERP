@@ -310,14 +310,14 @@ class OneC:
         status, _, raw = self.http.request("POST", "/" + path, body)
         if status == 401:
             raise Stop("1С не приняла имя или пароль (ONEC_USER, ONEC_PASSWORD).")
-        if status not in (200, 201):
+        if status not in (200, 201, 204):
             text = raw.decode("utf-8", errors="replace")
             try:
                 text = json.loads(text)["odata.error"]["message"]["value"]
             except (ValueError, KeyError, TypeError):
                 pass
             raise writer.Refused("onec_refused", f"1С отказала ({status}): {text}"[:500])
-        return json.loads(raw)
+        return json.loads(raw) if raw.strip() else {}
 
     def close(self):
         if "Cookie" in self.http.headers:

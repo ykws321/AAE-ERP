@@ -37,6 +37,8 @@ class SetupOut(Schema):
     # «Склад работает в CRM» (S65, D-148) и право его переключать.
     warehouse_active: bool
     can_settings: bool
+    onec_post: bool
+    can_onec_post: bool
     reserve_days: int
 
 
@@ -206,6 +208,7 @@ class HistoryOut(Schema):
 class OnecSaleOut(Schema):
     status: str
     number: str
+    posted: bool
     error: str
     error_text: str
     created_at: datetime
@@ -374,6 +377,18 @@ def warehouse(request, body: WarehouseIn):
     """«Склад работает в CRM»: выключено — «Отгружен» и «Товара нет» отмечает отдел продаж."""
     active = service.set_warehouse(request.user, body.warehouse_active, request=request)
     return {"warehouse_active": active}
+
+
+class OnecPostIn(Schema):
+    onec_post: StrictBool
+
+
+@router.post("/settings/onec-post", response=OnecPostIn)
+@require_section("orders")
+@require_action("orders.onec_post")
+def onec_post(request, body: OnecPostIn):
+    """Режим накладной в 1С (A-022): черновик или CRM проводит документ."""
+    return {"onec_post": service.set_onec_post(request.user, body.onec_post, request=request)}
 
 
 @router.get("/list", response=ListOut)

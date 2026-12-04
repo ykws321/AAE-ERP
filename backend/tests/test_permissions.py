@@ -119,6 +119,7 @@ ORDER_ACTIONS = {
     ("/orders/{order_id}/decide", "POST"): "orders.approve",
     ("/orders/{order_id}/files", "POST"): "orders.documents",
     ("/orders/{order_id}/onec-sale", "POST"): "orders.onec_sale",
+    ("/orders/settings/onec-post", "POST"): "orders.onec_post",
     ("/orders/{order_id}/paid", "POST"): "orders.pay",
     ("/orders/{order_id}/shipped", "POST"): "orders.ship_mark",
     ("/orders/{order_id}/packed", "POST"): "orders.ship",

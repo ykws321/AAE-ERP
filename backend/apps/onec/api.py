@@ -83,6 +83,7 @@ class ResultIn(Schema):
 
     ref: str = Field("", max_length=36, pattern=r"^([0-9a-f-]{36})?$")
     number: str = Field("", max_length=40)
+    posted: bool = False
     error: str = Field("", max_length=40)
     text: str = Field("", max_length=2000)
 
@@ -96,7 +97,7 @@ def tasks(request):
 @router.post("/tasks/{task_id}", auth=ConnectorAuth())
 def task_result(request, task_id: int, body: ResultIn):
     task = service.finish_task(request.auth, task_id, ref=body.ref, number=body.number,
-                               error=body.error, text=body.text)  # fmt: skip
+                               posted=body.posted, error=body.error, text=body.text)  # fmt: skip
     return {"status": task.status}
 
 

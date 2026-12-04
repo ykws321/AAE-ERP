@@ -8,7 +8,8 @@
   «С покупателем». Договора нет — 1С не получает документ, CRM видит причину;
 - строка товара берёт счета из строки образца с тем же товаром, иначе из первой строки образца.
   Количество и цена — из заказа CRM; сумма = количество × цена; НДС — по ставке строки;
-- документ не проводится: проводит бухгалтерия (D-121);
+- документ не проводится: проводит бухгалтерия (D-121). Режим «CRM проводит» (A-022, задание
+  с post) проводит документ сразу; отказ 1С в проведении — документ остаётся, причина идёт в CRM;
 - метка задания в комментарии: повтор задания находит готовый документ и не создаёт второй.
 
 Коннектор не ставит свой код внутрь 1С (D-022): запись идёт снаружи, через OData.
@@ -107,13 +108,14 @@ def write_sale(onec, task: dict, *, now=None, log=print) -> dict:
     tag, moment = marker(task["id"]), now or datetime.now()
     since = (moment - timedelta(days=SEEN_DAYS)).strftime("%Y-%m-%dT00:00:00")
     found, _ = onec.get_json(odata_path(SALE, {
-        "$format": "json", "$select": "Ref_Key,Number,DeletionMark,Комментарий",
+        "$format": "json", "$select": "Ref_Key,Number,Posted,DeletionMark,Комментарий",
         "$filter": f"Контрагент_Key eq guid'{client}' and Date ge datetime'{since}'"}))  # fmt: skip
     alive = [row for row in found.get("value", [])
              if tag in (row.get("Комментарий") or "") and not row.get("DeletionMark")]  # fmt: skip
     if alive:
         log(f"  Задание {task['id']}: документ уже есть, № {alive[0]['Number']}")
-        return {"ref": alive[0]["Ref_Key"], "number": alive[0]["Number"]}
+        done = {"ref": alive[0]["Ref_Key"], "number": alive[0]["Number"]}
+        return _posted(onec, task, done, bool(alive[0].get("Posted")), log)
 
     data, _ = onec.get_json(odata_path("Catalog_Контрагенты", {
         "$format": "json", "$select": "Ref_Key,DeletionMark",
@@ -168,7 +170,24 @@ def write_sale(onec, task: dict, *, now=None, log=print) -> dict:
                       now=moment)  # fmt: skip
     created = onec.post_json(odata_path(SALE, {"$format": "json"}), body)
     log(f"  Задание {task['id']}: создан документ № {created.get('Number', '')}")
-    return {"ref": created["Ref_Key"], "number": created.get("Number", "")}
+    done = {"ref": created["Ref_Key"], "number": created.get("Number", "")}
+    return _posted(onec, task, done, False, log)
+
+
+def _posted(onec, task: dict, done: dict, posted: bool, log) -> dict:
+    """Режим «CRM проводит» (A-022): проводит документ. Отказ — документ без проведения."""
+    from agent import odata_path
+
+    if not task.get("post") or posted:
+        return {**done, "posted": posted}
+    path = odata_path(f"{SALE}(guid'{guid(done['ref'], 'Документ')}')/Post()",
+                      {"PostingModeOperational": "false"}, safe="/()'")  # fmt: skip
+    try:
+        onec.post_json(path, {})
+    except Refused as problem:
+        log(f"  Задание {task['id']}: 1С не провела документ — {problem.text}")
+        return {**done, "posted": False, "text": problem.text}
+    return {**done, "posted": True}
 
 
 def run_writes(onec, crm, *, log=print) -> int:

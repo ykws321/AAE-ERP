@@ -378,6 +378,7 @@ def sale_view(task: WriteTask | None) -> dict | None:
     return {
         "status": task.status,
         "number": task.onec_number,
+        "posted": task.posted,
         "error": task.error,
         "error_text": task.error_text,
         "created_at": task.created_at,
@@ -420,8 +421,10 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
 
 
 def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: str = "",
-                error: str = "", text: str = "") -> WriteTask:  # fmt: skip
-    """Ответ коннектора: документ создан (ссылка и номер 1С) или ошибка с кодом."""
+                posted: bool = False, error: str = "", text: str = "") -> WriteTask:  # fmt: skip
+    """Ответ коннектора: документ создан (ссылка, номер, проведён ли) или ошибка с кодом.
+
+    Документ создан, а провести 1С не дала: text — причина, документ проводит бухгалтерия."""
     if bool(ref) == bool(error):
         raise ApiProblem(422, "bad_result")
     if error and error not in WRITE_ERRORS:
@@ -437,7 +440,7 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
         task.done_at = timezone.now()
         if ref:
             task.status, task.onec_ref, task.onec_number = WriteTask.Status.DONE, ref, number
-            task.error = task.error_text = ""
+            task.posted, task.error, task.error_text = posted, "", text[:500]
         else:
             task.status, task.error, task.error_text = WriteTask.Status.FAILED, error, text[:500]
         task.save()

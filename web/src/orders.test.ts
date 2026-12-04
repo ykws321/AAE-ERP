@@ -244,6 +244,7 @@ describe("накладная в 1С (S10)", () => {
   const sale = (extra: Partial<OnecSale>): OnecSale => ({
     status: "queued",
     number: "",
+    posted: false,
     error: "",
     error_text: "",
     created_at: "2026-12-04T10:00:00Z",
@@ -256,6 +257,15 @@ describe("накладная в 1С (S10)", () => {
     expect(onecSaleText(sale({ status: "taken" }))).toContain("создаёт");
     expect(onecSaleText(sale({ status: "done", number: "00000004762" }))).toBe(
       "Накладная в 1С № 00000004762: создана, ждёт проведения бухгалтерией",
+    );
+  });
+
+  it("различает проведённую накладную и отказ 1С в проведении (A-022)", () => {
+    expect(onecSaleText(sale({ status: "done", number: "7", posted: true }))).toBe(
+      "Накладная в 1С № 7: создана и проведена",
+    );
+    expect(onecSaleText(sale({ status: "done", number: "7", error_text: "Нет товара" }))).toBe(
+      "Накладная в 1С № 7: создана, 1С не провела: Нет товара",
     );
   });
 

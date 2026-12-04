@@ -179,6 +179,8 @@ ACTIONS: dict[str, set[str]] = {
         Role.ACCOUNTANT,
         Role.PLATFORM_OWNER,
     },
+    # Режим накладной в 1С (A-022): черновик или CRM проводит. Выбирает бухгалтерия.
+    "orders.onec_post": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     # Документ 1С в заказе и отметка оплаты — бухгалтерия.
     "orders.documents": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     "orders.pay": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
