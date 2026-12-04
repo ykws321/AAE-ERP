@@ -77,15 +77,13 @@
 - Форма заявки: `POST /api/lead`, поле-ловушка, предел 300 заявок в день, Turnstile по желанию.
 - Проверки: `cd site && npm test` (Worker на локальном workerd), CI-задание `site`. Проба всей связки в браузере: `web/e2e/site.spec.ts`.
 
-### Как выпустить сайт (делает владелец)
-1. Cloudflare: войти, добавить домен `almatyagroexport.kz` (DNS уже переносится).
-2. На своём компьютере: `cd site && npm ci && npx wrangler login && npm run deploy`. KV создаётся сам.
-3. Секрет сайта: `npx wrangler secret put SITE_KEY` — длинная случайная строка. Строку вводит владелец, в чат её не пишут.
-4. Тот же ключ: CRM → «Консоль» → «Ключи» → «Ключ сайта».
-5. CRM → «Сайт» → «Настройки»: адрес сайта `https://almatyagroexport.kz`, тип цен для сайта.
-6. Cloudflare → Workers → aae-site → «Domains & Routes»: домен `almatyagroexport.kz`.
-7. Turnstile по желанию: секрет `TURNSTILE_SECRET` и переменная `TURNSTILE_SITEKEY`.
-8. CRM → «Сайт» → «Опубликовать». Затем заявка с сайта и «Забрать заявки сейчас» в разделе «Заявки».
+### Как выпустить сайт
+Вход в Cloudflare делает владелец (кнопка «Allow» в окне wrangler). Остальное делает Claude по согласию владельца.
+1. `cd site && npm ci && npx wrangler login && npm run deploy`. KV создаётся сам. Домен `almatyagroexport.kz` и `www` привязываются из `wrangler.toml` (`custom_domain`); www ведёт на основной адрес.
+2. Ключ сайта: длинная случайная строка, создаётся командой и сразу уходит в `wrangler secret put SITE_KEY` и в хранилище ключей CRM («Ключ сайта»). Строку не показывают и в чат не пишут.
+3. CRM → «Сайт» → «Настройки»: адрес `https://almatyagroexport.kz`, тип цен для сайта.
+4. Turnstile по желанию: секрет `TURNSTILE_SECRET` и переменная `TURNSTILE_SITEKEY`.
+5. CRM → «Сайт» → «Опубликовать». Затем заявка с сайта и «Забрать заявки сейчас» в разделе «Заявки».
 
 ## 9. Защита
 1. Регистратор и Cloudflare: второй фактор входа, запрет переноса домена.

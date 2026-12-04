@@ -169,4 +169,13 @@ export function checkLead(body, content) {
   };
 }
 
+// Адрес с www ведёт на основной адрес: 1 сайт — 1 адрес для поисковиков (W02).
+export function canonicalUrl(url) {
+  if (!url.hostname.startsWith("www.")) return null;
+  const target = new URL(url);
+  target.hostname = url.hostname.slice(4);
+  target.protocol = "https:";
+  return target.toString();
+}
+
 export const today = (now = new Date()) => now.toISOString().slice(0, 10);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkLead, contactHref, embedJson, merge, renderParagraphs, renderText } from "../worker/core.js";
+import { canonicalUrl, checkLead, contactHref, embedJson, merge, renderParagraphs, renderText } from "../worker/core.js";
 import defaults from "../content.json" with { type: "json" };
 
 test("text formats escape the text", () => {
@@ -51,4 +51,10 @@ test("lead: phone is required, items come from the catalogue", () => {
 
 test("about text becomes paragraphs", () => {
   assert.equal(renderParagraphs("a\n\n<b>"), "<p>a</p><p>&lt;b&gt;</p>");
+});
+
+test("www leads to the main address", () => {
+  assert.equal(canonicalUrl(new URL("https://www.almatyagroexport.kz/preview?k=1")), "https://almatyagroexport.kz/preview?k=1");
+  assert.equal(canonicalUrl(new URL("http://www.almatyagroexport.kz/")), "https://almatyagroexport.kz/");
+  assert.equal(canonicalUrl(new URL("https://almatyagroexport.kz/")), null);
 });

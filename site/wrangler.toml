@@ -3,6 +3,14 @@
 name = "aae-site"
 main = "worker/index.js"
 compatibility_date = "2026-11-18"
+# Сайт живёт только на своём домене (W02): без адреса *.workers.dev и ссылок на версии.
+# Зона almatyagroexport.kz — в той же учётной записи Cloudflare. www ведёт на основной адрес.
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "almatyagroexport.kz", custom_domain = true },
+  { pattern = "www.almatyagroexport.kz", custom_domain = true },
+]
 
 [assets]
 directory = "./dist"
