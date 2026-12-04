@@ -1337,32 +1337,46 @@ def frequent(client_id: int) -> list[dict]:
 
 
 def purchases(client_id: int) -> list[dict]:
-    """История покупок клиента для ритма: отгруженные заказы системы. История 1С придёт в S06."""
+    """История покупок клиента для ритма (A-045): реализации 1С и отгрузки CRM без двойного счёта.
+
+    1С — главная книга: заказ «с документами» уже есть в 1С реализацией. Отгрузка CRM считается,
+    если заказ «без документов» или отгружен позже последней реализации 1С (обмен ещё не дошёл).
+    Ответственный — менеджер последнего заказа CRM клиента; у реализации 1С менеджера нет."""
     rows = list(
         Order.objects.filter(client_id=client_id, shipped_at__isnull=False)
         .exclude(stage=Stage.CANCELLED)
         .prefetch_related("lines")
         .order_by("shipped_at", "id")
     )
-    ids = {line.product_id for order in rows for line in order.lines.all()}
-    groups = catalog.groups_of(ids)
-    return [
-        {
-            "day": timezone.localtime(order.shipped_at).date(),
-            "total": order.total,
-            "groups": frozenset(
-                groups[line.product_id] for line in order.lines.all() if groups.get(line.product_id)
-            ),
-            "owner_id": order.owner_id,
-        }
+    sales = ledger.client_sales(client_id)
+    last_1c = sales[-1]["day"] if sales else None
+    shipped = [
+        (timezone.localtime(order.shipped_at).date(), order)
         for order in rows
-    ]
+        if order.docs == Order.Docs.WITHOUT or last_1c is None
+        or timezone.localtime(order.shipped_at).date() > last_1c
+    ]  # fmt: skip
+    ids = {line.product_id for _, order in shipped for line in order.lines.all()}
+    ids |= {pk for sale in sales for pk in sale["product_ids"]}
+    groups = catalog.groups_of(ids)
+    owner = rows[-1].owner_id if rows else None
+    found = [
+        {"day": day, "total": order.total, "owner_id": order.owner_id,
+         "groups": frozenset(groups[line.product_id] for line in order.lines.all()
+                             if groups.get(line.product_id))}
+        for day, order in shipped
+    ] + [
+        {"day": sale["day"], "total": sale["total"], "owner_id": owner,
+         "groups": frozenset(groups[pk] for pk in sale["product_ids"] if groups.get(pk))}
+        for sale in sales
+    ]  # fmt: skip
+    return sorted(found, key=lambda item: item["day"])
 
 
 def purchase_clients() -> list[int]:
-    """Клиенты, у которых есть отгруженный заказ."""
+    """Клиенты с отгруженным заказом CRM или реализацией 1С."""
     rows = Order.objects.filter(shipped_at__isnull=False).exclude(stage=Stage.CANCELLED)
-    return sorted(set(rows.values_list("client_id", flat=True)))
+    return sorted(set(rows.values_list("client_id", flat=True)) | ledger.sale_client_ids())
 
 
 # ---------- Поиск товара и клиента для формы ----------
