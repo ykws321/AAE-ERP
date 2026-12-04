@@ -152,3 +152,31 @@ def test_order_without_documents_or_without_client_in_1c_gets_no_document(
     view = client.get(f"{API}/{order['id']}").json()
     assert "onec_sale" not in view["actions"]
     assert WriteTask.objects.count() == 0
+
+
+def test_two_presses_at_once_give_one_task(db, monkeypatch, make_user):
+    """2 нажатия разом: проверка обоих видит пустоту, база пускает только 1 задание."""
+    from django.db import IntegrityError, transaction
+
+    from config.errors import ApiProblem
+
+    user = make_user(email="acc@example.kz")
+    onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        WriteTask.objects.create(order_id=5, payload={}, status=WriteTask.Status.DONE)
+
+    class Blind:  # второй запрос не увидел первое задание: оно ещё не записано
+        def __getattr__(self, name):
+            return lambda *a, **k: self if name != "first" else None
+
+    real = WriteTask.objects
+    monkeypatch.setattr(WriteTask, "objects", type("M", (), {
+        "select_for_update": lambda self: Blind(), "create": real.create})())  # fmt: skip
+    with pytest.raises(ApiProblem) as caught:
+        onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+    assert caught.value.code == "onec_sale_pending"
+    monkeypatch.undo()
+    assert WriteTask.objects.filter(order_id=5).count() == 1
+    # Отказ не мешает новому заданию после ошибки 1С.
+    WriteTask.objects.filter(order_id=5).update(status=WriteTask.Status.FAILED)
+    onec.queue_sale(order_id=5, payload={"lines": []}, user=user)

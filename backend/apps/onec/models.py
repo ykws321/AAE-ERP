@@ -93,6 +93,14 @@ class WriteTask(models.Model):
 
     class Meta:
         ordering = ["-id"]
+        # 1 живое задание на заказ: 2 нажатия разом не дают 2 документа в 1С.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order_id"],
+                condition=models.Q(status__in=["queued", "taken", "done"]),
+                name="onec_writetask_one_alive",
+            )
+        ]
         verbose_name = "задание записи в 1С"
         verbose_name_plural = "задания записи в 1С"
 

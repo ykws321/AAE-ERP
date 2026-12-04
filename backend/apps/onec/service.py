@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from datetime import date, timedelta
 from statistics import median
 
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -393,7 +393,12 @@ def queue_sale(*, order_id: int, payload: dict, user, request=None) -> WriteTask
             raise ApiProblem(409, "onec_sale_pending")
         if last is not None and last.status == WriteTask.Status.DONE:
             raise ApiProblem(409, "onec_sale_exists")
-        task = WriteTask.objects.create(order_id=order_id, payload=payload, created_by=user)
+        try:
+            with transaction.atomic():
+                task = WriteTask.objects.create(order_id=order_id, payload=payload,
+                                                created_by=user)  # fmt: skip
+        except IntegrityError as problem:  # второе нажатие в ту же секунду
+            raise ApiProblem(409, "onec_sale_pending") from problem
     record("onec.sale_queued", actor=user, request=request, obj=task,
            data={"order": order_id, "lines": len(payload.get("lines", []))})  # fmt: skip
     return task
