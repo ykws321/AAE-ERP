@@ -92,6 +92,8 @@ class WriteTask(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     taken_at = models.DateTimeField(null=True, blank=True)
     done_at = models.DateTimeField(null=True, blank=True)
+    # Печатная форма документа в заказе (S90): файл заказа модуля orders.
+    file_id = models.BigIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-id"]
