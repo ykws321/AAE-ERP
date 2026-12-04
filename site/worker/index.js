@@ -5,7 +5,7 @@ import schema from "../schema.json";
 import defaults from "../content.json";
 import {
   LAYOUTS, LEADS_PER_DAY, MAX_CONTENT, MAX_MEDIA, MEDIA_TYPES, PAGE_CSP, SECURITY_HEADERS,
-  bearer, checkLead, contactHref, embedJson, escapeHtml, json, merge, problem, renderParagraphs,
+  bearer, canonicalUrl, checkLead, contactHref, embedJson, escapeHtml, json, merge, problem, renderParagraphs,
   renderText, sameSecret, sha256hex, today,
 } from "./core.js";
 
@@ -209,6 +209,8 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;
+    const canonical = canonicalUrl(url);
+    if (canonical) return Response.redirect(canonical, 301);
 
     if (path === "/" && (method === "GET" || method === "HEAD")) return page(request, env, await published(env));
     if (path === "/preview" && method === "GET") return draftPage(request, env);
