@@ -13,7 +13,7 @@ backend/staticfiles/
 backend/media/
 
 # Node
-# Без косой черты: ссылка node_modules (файл) тоже не попадает в git (урок 179).
+# Без косой черты: ссылка node_modules (файл) тоже не попадает в git (урок 180).
 node_modules
 web/dist/
 web/test-results/

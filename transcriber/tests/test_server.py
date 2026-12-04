@@ -84,7 +84,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         self.seconds = 12.34
         self.model, self.kazakh = FakeModel(), FakeModel("kk")
-        server.STATE["models"] = {"main": self.model, "kk": self.kazakh}
+        server.STATE.update(models={"main": self.model, "kk": self.kazakh}, used=0.0)
         server.LANGUAGES = ("ru", "kk")
         server.decode = lambda path: FakeAudio(Path(path).read_bytes(), self.seconds)
         server.silence = lambda: FakeAudio(b"", 1)
@@ -238,13 +238,53 @@ class ServerTest(unittest.TestCase):
         finally:
             server.load_models = real
 
+    def health(self):
+        with urllib.request.urlopen(self.url + "/health", timeout=10) as response:
+            return json.loads(response.read())
+
     def test_health(self):
-        with urllib.request.urlopen(self.url + "/health", timeout=10) as response:
-            body = json.loads(response.read())
-        self.assertEqual(body, {"status": "ok", "model": server.MODEL, "loaded": True})
+        server.STATE["ready"] = True
+        wanted = {"status": "ok", "model": server.MODEL, "loaded": True, "ready": True}
+        self.assertEqual(self.health(), wanted)
+        # Модели выгружены после простоя: служба здорова, модели загрузятся к следующему звуку.
         server.STATE["models"] = None
-        with urllib.request.urlopen(self.url + "/health", timeout=10) as response:
-            self.assertFalse(json.loads(response.read())["loaded"])
+        self.assertEqual(self.health(), {**wanted, "loaded": False})
+        server.STATE["ready"] = False  # модели ни разу не прочитали звук: служба не готова
+        self.assertFalse(self.health()["ready"])
+
+    def test_idle_models_leave_memory_and_come_back(self):
+        loads, frees = [], []
+        real = (server.load_models, server.IDLE_SECONDS, server.time, server.return_memory)
+        models = {"main": self.model, "kk": self.kazakh}
+        server.load_models = lambda: loads.append(1) or models
+        server.return_memory = lambda: frees.append(1)
+        clock = server.time = FakeTime()
+        server.IDLE_SECONDS = 600
+        try:
+            self.assertEqual(self.post()[0], 200)  # модели в памяти: загрузки нет
+            self.assertEqual(loads, [])
+            clock.now += 599
+            self.assertFalse(server.release_idle())  # простой короче границы
+            clock.now += 1
+            with server.LOCK:  # идёт расшифровка: модели не трогаем
+                self.assertFalse(server.release_idle())
+            self.assertTrue(server.release_idle())
+            self.assertIsNone(server.STATE["models"])
+            self.assertEqual(frees, [1])  # память ушла системе, а не осталась у процесса
+            self.assertFalse(server.release_idle())  # выгружать уже нечего
+
+            self.assertEqual(self.post()[0], 200)  # следующий звук загружает модели снова
+            self.assertEqual(loads, [1])
+            self.assertIs(server.STATE["models"], models)
+            clock.now += 599
+            self.assertFalse(server.release_idle())  # время простоя идёт от последнего звука
+
+            server.IDLE_SECONDS = 0  # 0: модели всегда в памяти
+            clock.now += 10**6
+            self.assertFalse(server.release_idle())
+            self.assertIs(server.STATE["models"], models)
+        finally:
+            server.load_models, server.IDLE_SECONDS, server.time, server.return_memory = real
 
 
 class CatalogTest(unittest.TestCase):
