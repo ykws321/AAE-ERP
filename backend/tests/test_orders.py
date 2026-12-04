@@ -424,7 +424,8 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     stored = Path(settings.MEDIA_ROOT) / "orders"
     assert len(list(stored.rglob("*.*"))) == 1  # только копия заказа: отказ не оставил файл
     order = upload(client, number).json()
-    assert order["stage"] == "documents" and order["actions"] == ["upload", "pay", "picking"]
+    assert order["stage"] == "documents"
+    assert order["actions"] == ["upload", "onec_sale", "pay", "picking"]
     assert len(list(stored.rglob("*.*"))) == 2
     invoice = next(item for item in order["files"] if item["kind"] == "invoice")
     log = AuditLog.objects.get(action="orders.document_added")
@@ -563,7 +564,8 @@ def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop
     post_json(client, f"{API}/{second['id']}/paid")
     chat.login(client, people["manager"])
     paid = client.get(f"{API}/{second['id']}").json()
-    assert paid["stage"] == "reserve" and paid["actions"] == ["extend", "send", "repeat"]
+    assert paid["stage"] == "reserve"
+    assert paid["actions"] == ["extend", "onec_sale", "send", "repeat"]
     assert post_json(client, f"{API}/{second['id']}/cancel", {"reason": "other"}).json() == {
         "error": "bad_stage"
     }  # оплаченный заказ: возврат денег — решение людей, не кнопка отмены
@@ -576,7 +578,7 @@ def test_prepaid_order_paid_early_goes_straight_to_shipment(client, people, kind
     number = order["id"]
     chat.login(client, people["accountant"])
     early = post_json(client, f"{API}/{number}/paid").json()
-    assert (early["stage"], early["actions"]) == ("reserve", ["upload", "picking"])
+    assert (early["stage"], early["actions"]) == ("reserve", ["upload", "onec_sale", "picking"])
     upload(client, number)
     chat.login(client, people["manager"])
     order = post_json(client, f"{API}/{number}/handed").json()

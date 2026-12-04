@@ -23,6 +23,9 @@ OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email", "/accoun
 MACHINE_ROUTES = {
     "/onec/ingest": ConnectorAuth,
     "/onec/finish": ConnectorAuth,
+    # Задания записи в 1С (S10): коннектор берёт задание и шлёт итог.
+    "/onec/tasks": ConnectorAuth,
+    "/onec/tasks/{task_id}": ConnectorAuth,
     "/chat/hook": HookAuth,
 }
 # Право на действие для маршрутов раздела «Сообщения». Первое совпадение по концу пути.
@@ -115,6 +118,7 @@ ORDER_ACTIONS = {
     ("/orders/clients/{client_id}/terms", "POST"): "orders.terms",
     ("/orders/{order_id}/decide", "POST"): "orders.approve",
     ("/orders/{order_id}/files", "POST"): "orders.documents",
+    ("/orders/{order_id}/onec-sale", "POST"): "orders.onec_sale",
     ("/orders/{order_id}/paid", "POST"): "orders.pay",
     ("/orders/{order_id}/shipped", "POST"): "orders.ship_mark",
     ("/orders/{order_id}/packed", "POST"): "orders.ship",

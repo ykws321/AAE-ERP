@@ -110,6 +110,7 @@ ACTIONS = (
     "cancel",
     "extend",
     "upload",
+    "onec_sale",
     "send",
     "handed",
     "pay",
@@ -781,6 +782,50 @@ def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, requ
     return item
 
 
+def _may_onec_sale(user, order: Order, work: bool) -> bool:
+    """Кнопка «Сформировать накладную в 1С» (S10): подтверждённый заказ с документами.
+
+    Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ: идёт задание или
+    документ уже создан — кнопки нет."""
+    if not has_action(user, "orders.onec_sale") or order.docs != Order.Docs.WITH:
+        return False
+    if order.stage not in HELD or order.shipped_at:
+        return False
+    if not (work or has_action(user, "orders.documents")):
+        return False
+    task = onec.sale_task(order.pk)
+    return task is None or task.status == "failed"
+
+
+def onec_sale(user, order_id: int, request=None) -> Order:
+    """Задание коннектору: непроведённая реализация в 1С по строкам заказа (S10, D-121)."""
+    order = get_order(user, order_id)
+    if not _may_onec_sale(user, order, _may_work(user, order)):
+        raise ApiProblem(409, "onec_sale_not_allowed")
+    if not order.client.onec_ref:
+        raise ApiProblem(422, "client_not_in_onec")
+    lines = list(order.lines.select_related("product").order_by("position"))
+    if not lines:
+        raise ApiProblem(422, "empty_order")
+    if any(line.price is None for line in lines):
+        raise ApiProblem(422, "line_without_price")
+    payload = {
+        "order": order.pk,
+        "client": order.client.onec_ref,
+        "comment": f"CRM заказ №{order.pk}",
+        "lines": [
+            {
+                "product": line.product.onec_ref,
+                "quantity": str(line.quantity),
+                "price": str(line.price),
+            }
+            for line in lines
+        ],  # fmt: skip
+    }
+    onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request)
+    return order
+
+
 def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
          request=None) -> File:  # fmt: skip
     """Файл заказа клиенту в его диалог: копия заказа или документ 1С.
@@ -1384,6 +1429,8 @@ def allowed(user, order: Order) -> list[str]:
         can.add("extend")
     if has_action(user, "orders.documents") and stage in (*HELD, Stage.CLOSED):
         can.add("upload")
+    if _may_onec_sale(user, order, work):
+        can.add("onec_sale")
     if work and stage != Stage.CANCELLED:
         can.add("send")
     if work and stage == Stage.DOCUMENTS:
@@ -1531,6 +1578,8 @@ def view(user, order: Order) -> dict:
             for row in history(order, limit=30)
         ],  # fmt: skip
         "terms": terms_view(terms_of(order.client_id)) if prices else None,
+        # Накладная в 1С (S10): задание коннектору и его итог.
+        "onec_sale": onec.sale_view(onec.sale_task(order.pk)),
         "actions": allowed(user, order),
     }
 

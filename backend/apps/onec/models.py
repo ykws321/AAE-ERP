@@ -1,5 +1,6 @@
 """Сырой слой 1С: записи как их отдал коннектор, ключи коннектора и прогоны."""
 
+from django.conf import settings
 from django.db import models
 
 
@@ -61,3 +62,39 @@ class SyncRun(models.Model):
 
     def __str__(self):
         return self.run
+
+
+class WriteTask(models.Model):
+    """Задание записи в 1С (S10, D-121): накладная из заказа CRM.
+
+    CRM кладёт задание. Коннектор на ПК с 1С берёт его, создаёт в 1С непроведённый документ
+    и шлёт ответ. Документ проводит бухгалтерия."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "ждёт обмена"
+        TAKEN = "taken", "коннектор пишет"
+        DONE = "done", "создан в 1С"
+        FAILED = "failed", "ошибка 1С"
+
+    order_id = models.PositiveIntegerField(db_index=True)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    # Что записать: клиент, строки, комментарий. Ссылки 1С, а не данные людей.
+    payload = models.JSONField()
+    onec_ref = models.CharField(max_length=36, blank=True)
+    onec_number = models.CharField(max_length=40, blank=True)
+    error = models.CharField(max_length=40, blank=True)
+    error_text = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    taken_at = models.DateTimeField(null=True, blank=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "задание записи в 1С"
+        verbose_name_plural = "задания записи в 1С"
+
+    def __str__(self):
+        return f"заказ {self.order_id}: {self.status}"

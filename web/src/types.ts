@@ -1141,8 +1141,19 @@ export interface Order extends OrderRow {
   files: OrderFile[];
   history: { action: string; actor: string; at: string }[];
   terms: OrderTerms | null;
+  // Накладная в 1С (S10): задание коннектору и его итог.
+  onec_sale?: OnecSale | null;
   actions: string[];
   skipped: number;
+}
+
+export interface OnecSale {
+  status: "queued" | "taken" | "done" | "failed";
+  number: string;
+  error: string;
+  error_text: string;
+  created_at: string;
+  done_at: string | null;
 }
 
 // Запись журнала действий.

@@ -374,12 +374,17 @@ def test_stock_snapshot_marks_a_sold_out_line_gone(client, key):
 def test_every_entity_of_the_connector_is_accepted():
     """Коннектор 1С и сервер знают одни сущности: новая сущность коннектора без сервера — 422."""
     import importlib.util
+    import sys
     from pathlib import Path
 
     path = Path(__file__).resolve().parents[2] / "connector-1c" / "agent.py"
-    spec = importlib.util.spec_from_file_location("connector_agent", path)
-    agent = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(agent)
+    sys.path.insert(0, str(path.parent))  # agent импортирует writer из своей папки (S10)
+    try:
+        spec = importlib.util.spec_from_file_location("connector_agent", path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+    finally:
+        sys.path.remove(str(path.parent))
     sent = {entity for entity, *_ in agent.ENTITIES} | {agent.WAREHOUSES[0], agent.STOCK}
     assert sent <= service.ENTITIES
     assert {entity for entity, *_, day in agent.ENTITIES if day} == set(service.WINDOW_FIELDS)

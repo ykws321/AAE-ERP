@@ -1,7 +1,7 @@
 """Связь с 1С: приём записей от коннектора в сырой слой.
 
 Коннектор читает 1С и шлёт записи сюда. 1С остаётся главной книгой учёта:
-этот модуль в 1С не пишет.
+модуль пишет в 1С только накладные по заданиям (S10, D-121): документ создаёт коннектор.
 """
 
 import hashlib
@@ -12,14 +12,14 @@ from datetime import date, timedelta
 from statistics import median
 
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from config.errors import ApiProblem
 
-from .models import ConnectorToken, RawRecord, SyncRun
+from .models import ConnectorToken, RawRecord, SyncRun, WriteTask
 
 MAX_RECORDS = 500  # столько записей принимает 1 запрос
 BUILD_LOCK = 7303  # номер замка базы на время сборки таблиц из сырого слоя
@@ -351,3 +351,91 @@ def switch_off(*, token_id: int, request) -> None:
         token.is_active = False
         token.save(update_fields=["is_active"])
         record("onec.token_off", request=request, obj=token, data={"name": token.name})
+
+
+# ---------- Запись в 1С (S10, D-121) ----------
+# Коннектор взял задание и пропал: через RETAKE_MINUTES задание выдаётся снова. Повтор не даёт
+# второго документа: коннектор сначала ищет документ задания в 1С по метке в комментарии.
+RETAKE_MINUTES = 15
+WRITE_ERRORS = {
+    "client_not_in_onec",
+    "product_not_in_onec",
+    "no_sample",
+    "no_contract",
+    "closed_period",
+    "onec_refused",
+}
+
+
+def sale_task(order_id: int) -> WriteTask | None:
+    """Последнее задание накладной заказа."""
+    return WriteTask.objects.filter(order_id=order_id).first()
+
+
+def sale_view(task: WriteTask | None) -> dict | None:
+    if task is None:
+        return None
+    return {
+        "status": task.status,
+        "number": task.onec_number,
+        "error": task.error,
+        "error_text": task.error_text,
+        "created_at": task.created_at,
+        "done_at": task.done_at,
+    }
+
+
+def queue_sale(*, order_id: int, payload: dict, user, request=None) -> WriteTask:
+    """Задание: создать в 1С непроведённую реализацию по заказу. 1 документ на заказ."""
+    with transaction.atomic():
+        last = WriteTask.objects.select_for_update().filter(order_id=order_id).first()
+        if last is not None and last.status in (WriteTask.Status.QUEUED, WriteTask.Status.TAKEN):
+            raise ApiProblem(409, "onec_sale_pending")
+        if last is not None and last.status == WriteTask.Status.DONE:
+            raise ApiProblem(409, "onec_sale_exists")
+        task = WriteTask.objects.create(order_id=order_id, payload=payload, created_by=user)
+    record("onec.sale_queued", actor=user, request=request, obj=task,
+           data={"order": order_id, "lines": len(payload.get("lines", []))})  # fmt: skip
+    return task
+
+
+def take_tasks(token: ConnectorToken) -> list[dict]:
+    """Задания для коннектора: новые и взятые давно, но без ответа."""
+    edge = timezone.now() - timedelta(minutes=RETAKE_MINUTES)
+    with transaction.atomic():
+        open_ = Q(status=WriteTask.Status.QUEUED) | Q(
+            status=WriteTask.Status.TAKEN, taken_at__lt=edge
+        )
+        rows = list(WriteTask.objects.select_for_update().filter(open_).order_by("id")[:20])
+        now = timezone.now()
+        for task in rows:
+            task.status, task.taken_at = WriteTask.Status.TAKEN, now
+            task.save(update_fields=["status", "taken_at"])
+    return [{"id": task.pk, "kind": "sale", **task.payload} for task in rows]
+
+
+def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: str = "",
+                error: str = "", text: str = "") -> WriteTask:  # fmt: skip
+    """Ответ коннектора: документ создан (ссылка и номер 1С) или ошибка с кодом."""
+    if bool(ref) == bool(error):
+        raise ApiProblem(422, "bad_result")
+    if error and error not in WRITE_ERRORS:
+        raise ApiProblem(422, "unknown_error")
+    with transaction.atomic():
+        task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
+        if task is None:
+            raise ApiProblem(404, "not_found")
+        if task.status == WriteTask.Status.DONE and task.onec_ref == ref:
+            return task  # повтор того же ответа
+        if task.status != WriteTask.Status.TAKEN:
+            raise ApiProblem(409, "task_not_taken")
+        task.done_at = timezone.now()
+        if ref:
+            task.status, task.onec_ref, task.onec_number = WriteTask.Status.DONE, ref, number
+            task.error = task.error_text = ""
+        else:
+            task.status, task.error, task.error_text = WriteTask.Status.FAILED, error, text[:500]
+        task.save()
+    record("onec.sale_done" if ref else "onec.sale_failed", obj=task,
+           data={"order": task.order_id, "token": token.name, "error": error})  # fmt: skip
+    return task

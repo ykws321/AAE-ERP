@@ -203,6 +203,15 @@ class HistoryOut(Schema):
     at: datetime
 
 
+class OnecSaleOut(Schema):
+    status: str
+    number: str
+    error: str
+    error_text: str
+    created_at: datetime
+    done_at: datetime | None
+
+
 class OrderOut(RowOut):
     client_city: str
     owner_id: int | None
@@ -235,6 +244,7 @@ class OrderOut(RowOut):
     files: list[FileOut]
     history: list[HistoryOut]
     terms: TermsOut | None
+    onec_sale: OnecSaleOut | None = None
     actions: list[str]
     skipped: int = 0
 
@@ -505,6 +515,14 @@ def add_document(request, order_id: int, file: File[UploadedFile], kind: Form[st
 def download(request, order_id: int, file_id: int):
     path, name, mime = service.file_of(request.user, order_id, file_id)
     return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+
+
+@router.post("/{order_id}/onec-sale", response=OrderOut)
+@require_section("orders")
+@require_action("orders.onec_sale")
+def onec_sale(request, order_id: int):
+    """Накладная в 1С (S10): задание коннектору; 1С получает непроведённый документ."""
+    return _out(request, service.onec_sale(request.user, order_id, request=request))
 
 
 @router.post("/{order_id}/send", response=OrderOut)

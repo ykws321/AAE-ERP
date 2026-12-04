@@ -341,6 +341,9 @@ class MainTest(unittest.TestCase):
                 calls.append((path, body))
                 return {}
 
+            def get(self, path):  # задания записи в 1С (S10): их нет
+                return {"tasks": []}
+
         env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
         with mock.patch.object(agent, "Crm", FakeCrm):
             self.run_main(["--replay", self.dump], env=env)
@@ -518,6 +521,9 @@ class ChangesMainTest(unittest.TestCase):
             def post(self, path, body):
                 calls.append((path, body))
                 return {}
+
+            def get(self, path):  # задания записи в 1С (S10): их нет
+                return {"tasks": []}
 
         env = {**self.env, "CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
         before = len(self.onec.paths)

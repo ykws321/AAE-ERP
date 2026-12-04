@@ -4,7 +4,7 @@
 - страница не больше 500 записей, пауза между страницами;
 - ответ 1С медленнее 5 секунд останавливает чтение;
 - первое полное чтение идёт вне рабочего времени;
-- коннектор только читает 1С.
+- коннектор читает 1С; пишет только накладные по заданиям CRM (S10, writer.py).
 
 Запуск:  python agent.py                  читает 1С и шлёт записи в CRM
          python agent.py --changes        только изменения справочников и срез цен (T15)
@@ -26,6 +26,8 @@ import urllib.parse
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+import writer
 
 PAGE = 500
 PAUSE_SECONDS = 0.3
@@ -267,6 +269,10 @@ class Meter:
         self.slowest = max(self.slowest, seconds)
         return data, seconds
 
+    def post_json(self, path: str, body: dict) -> dict:
+        self.requests += 1
+        return self.onec.post_json(path, body)
+
     def close(self):
         self.onec.close()
 
@@ -298,6 +304,20 @@ class OneC:
         if status != 200:
             raise Stop(f"1С ответила кодом {status} на {urllib.parse.unquote(path)[:80]}")
         return json.loads(body), seconds
+
+    def post_json(self, path: str, body: dict) -> dict:
+        """Создание записи 1С (S10). Отказ 1С — writer.Refused с текстом 1С для человека."""
+        status, _, raw = self.http.request("POST", "/" + path, body)
+        if status == 401:
+            raise Stop("1С не приняла имя или пароль (ONEC_USER, ONEC_PASSWORD).")
+        if status not in (200, 201):
+            text = raw.decode("utf-8", errors="replace")
+            try:
+                text = json.loads(text)["odata.error"]["message"]["value"]
+            except (ValueError, KeyError, TypeError):
+                pass
+            raise writer.Refused("onec_refused", f"1С отказала ({status}): {text}"[:500])
+        return json.loads(raw)
 
     def close(self):
         if "Cookie" in self.http.headers:
@@ -334,6 +354,14 @@ class Crm:
         self.http = Http(
             url, {"Authorization": "Bearer " + token, "Accept": "application/json"}, "CRM"
         )
+
+    def get(self, path: str) -> dict:
+        status, _, raw = self.http.request("GET", "/api/v1/onec/" + path)
+        if status != 200:
+            raise Stop(
+                f"CRM ответила кодом {status} на {path}: {raw[:120].decode(errors='replace')}"
+            )
+        return json.loads(raw)
 
     def post(self, path: str, body: dict) -> dict:
         status, _, raw = self.http.request("POST", "/api/v1/onec/" + path, body)
@@ -513,6 +541,12 @@ def main(argv=None, *, now=None) -> int:
             )
             meter = onec
             try:
+                if crm is not None:
+                    # Задания записи (S10) — до чтения: срез остатков уже видит новый документ.
+                    try:
+                        writer.run_writes(onec, crm)
+                    except Stop as problem:
+                        print("Запись в 1С остановлена:", problem, file=sys.stderr)
                 if args.changes:
                     # Изменения: справочники по версиям, срез цен. Целиком — только склады и
                     # остатки: CRM ищет пропавшие записи только у них.

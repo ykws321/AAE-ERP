@@ -78,6 +78,28 @@ def finish(request, body: FinishIn):
     )
 
 
+class ResultIn(Schema):
+    """Итог задания записи: ссылка и номер документа 1С или код ошибки."""
+
+    ref: str = Field("", max_length=36, pattern=r"^([0-9a-f-]{36})?$")
+    number: str = Field("", max_length=40)
+    error: str = Field("", max_length=40)
+    text: str = Field("", max_length=2000)
+
+
+@router.get("/tasks", auth=ConnectorAuth())
+def tasks(request):
+    """Задания записи в 1С (S10). Коннектор берёт их в начале прогона."""
+    return {"tasks": service.take_tasks(request.auth)}
+
+
+@router.post("/tasks/{task_id}", auth=ConnectorAuth())
+def task_result(request, task_id: int, body: ResultIn):
+    task = service.finish_task(request.auth, task_id, ref=body.ref, number=body.number,
+                               error=body.error, text=body.text)  # fmt: skip
+    return {"status": task.status}
+
+
 def build(payloads) -> dict:
     """Таблицы из сырого слоя: сначала каталог (товары нужны строкам), потом продажи 1С."""
     return {**catalog.rebuild(payloads), **ledger.rebuild(payloads)}

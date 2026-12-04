@@ -269,6 +269,7 @@ def test_orders_texts_match_the_server():
     events = set(re.findall(r'"(orders\.\w+)"', text)) - {
         "orders.work", "orders.all", "orders.approve", "orders.terms", "orders.documents",
         "orders.pay", "orders.ship", "orders.reserve", "orders.purchase", "orders.settings",
+        "orders.onec_sale",
     }  # fmt: skip
     events |= {"orders.approved", "orders.rejected"}  # действие решения собирается в коде
     assert keys_of("orderEvents") == events
