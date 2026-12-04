@@ -57,6 +57,22 @@ class Printer:
         except Exception as problem:  # COM отдаёт свои исключения; текст без строки соединения
             raise Unavailable(f"1С не открыла COM-соединение: {type(problem).__name__}") from None
 
+    def closed_until(self):
+        """Дата запрета изменения 1С (S91, A-034) или None, если запрета нет.
+
+        Берётся самая поздняя дата запрета из всех строк: строгий выбор, без разбора разделов
+        и пользователей. OData регистр не отдаёт, а 1С отвечает на запись в закрытый период
+        только «Ошибка … ПередЗаписью» (проба 04.12)."""
+        conn = self.conn
+        if not conn.Константы.ИспользоватьДатыЗапретаИзменения.Получить():
+            return None
+        query = conn.NewObject("Запрос")
+        query.Текст = ("ВЫБРАТЬ МАКСИМУМ(ДатаЗапрета) КАК Дата "
+                       "ИЗ РегистрСведений.ДатыЗапретаИзменения")  # fmt: skip
+        table = query.Выполнить().Выгрузить()
+        value = table.Получить(0).Дата if table.Количество() else None
+        return value.date() if hasattr(value, "date") and value.year > 1980 else None
+
     def pdf(self, ref: str, forms: str = FORMS) -> bytes:
         """PDF первой непустой формы документа. Пустой печати — исключение ValueError."""
         if not GUID.match(str(ref)):

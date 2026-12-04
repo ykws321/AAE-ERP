@@ -115,6 +115,51 @@ class PrinterPdf(unittest.TestCase):
         self.assertIsNone(agent.open_printer({}))
 
 
+class Const:
+    def __init__(self, value):
+        self.value = value
+
+    def Получить(self):
+        return self.value
+
+
+class BanCom:
+    """COM 1С с регистром дат запрета: константа и МАКСИМУМ(ДатаЗапрета)."""
+
+    def __init__(self, used, value):
+        self.Константы = type("C", (), {"ИспользоватьДатыЗапретаИзменения": Const(used)})()
+        self.value, self.texts = value, []
+
+    def NewObject(self, kind):
+        com = self
+
+        class Query:
+            Текст = ""
+
+            def Выполнить(self):
+                com.texts.append(self.Текст)
+                row = type("Row", (), {"Дата": com.value})()
+                table = type("T", (), {"Количество": lambda _: 1, "Получить": lambda _, i: row})()
+                return type("R", (), {"Выгрузить": lambda _: table})()
+
+        return Query()
+
+
+class ClosedUntil(unittest.TestCase):
+    def test_ban_date_comes_from_the_register_when_bans_are_on(self):
+        from datetime import date, datetime
+
+        com = BanCom(True, datetime(2026, 11, 30))
+        self.assertEqual(printer.Printer(com).closed_until(), date(2026, 11, 30))
+        self.assertIn("ДатыЗапретаИзменения", com.texts[0])
+
+    def test_no_ban_when_bans_are_off_or_the_date_is_the_empty_default(self):
+        from datetime import datetime
+
+        self.assertIsNone(printer.Printer(BanCom(False, datetime(2026, 11, 30))).closed_until())
+        self.assertIsNone(printer.Printer(BanCom(True, datetime(1979, 12, 31))).closed_until())
+
+
 class FakeCrm:
     def __init__(self, tasks):
         self.tasks, self.posts = tasks, []

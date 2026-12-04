@@ -14,7 +14,8 @@
   Количество и цена — из заказа CRM; сумма = количество × цена; НДС — по ставке строки;
 - документ не проводится: проводит бухгалтерия (D-121). Режим «CRM проводит» (A-022, задание
   с post) проводит документ сразу; отказ 1С в проведении — документ остаётся, причина идёт в CRM;
-- метка задания в комментарии: повтор задания находит готовый документ и не создаёт второй.
+- метка задания в комментарии: повтор задания находит готовый документ и не создаёт второй;
+- дата документа не позже даты запрета изменения 1С — отказ closed_period до любой записи (S91).
 
 Коннектор не ставит свой код внутрь 1С (D-022): запись идёт снаружи, через OData.
 """
@@ -111,16 +112,18 @@ def build_sale(task: dict, *, sample: dict, contract: str, units: dict, rates: d
     return head
 
 
-def write_sale(onec, task: dict, *, now=None, log=print) -> dict:
+def write_sale(onec, task: dict, *, now=None, log=print, guard=None) -> dict:
     """Создаёт документ задания в 1С. Отдаёт {"ref", "number"}; отказ — исключение Refused.
 
-    onec.get_json(path) и onec.post_json(path, body) — как у agent.OneC."""
+    onec.get_json(path) и onec.post_json(path, body) — как у agent.OneC. guard — COM-доступ
+    printer.Printer: дата запрета изменения 1С (S91). Без него запрет проверяет сама 1С."""
     from agent import odata_path  # общий адрес OData; импорт здесь: agent импортирует writer
 
+    moment = now or datetime.now()
     client, found = ensure_client(onec, task, log=log)
     # Повтор задания: документ с меткой у этого контрагента за SEEN_DAYS. 1С не применяет
     # substringof к комментарию и отдаёт все строки (проба 04.12), поэтому метку ищем здесь.
-    tag, moment = marker(task["id"]), now or datetime.now()
+    tag = marker(task["id"])
     since = (moment - timedelta(days=SEEN_DAYS)).strftime("%Y-%m-%dT00:00:00")
     found_docs, _ = onec.get_json(odata_path(SALE, {
         "$format": "json", "$select": "Ref_Key,Number,Posted,DeletionMark,Комментарий",
@@ -133,6 +136,7 @@ def write_sale(onec, task: dict, *, now=None, log=print) -> dict:
         done = {"ref": alive[0]["Ref_Key"], "number": alive[0]["Number"], **extra}
         return _posted(onec, task, done, bool(alive[0].get("Posted")), log)
 
+    _open_period(guard, moment, log)  # до записи в 1С; повтор выше находит готовый документ
     products = sorted({guid(line["product"], "Товар") for line in task["lines"]})
     keys = " or ".join(f"Ref_Key eq guid'{key}'" for key in products)
     data, _ = onec.get_json(odata_path("Catalog_Номенклатура", {
@@ -172,6 +176,19 @@ def write_sale(onec, task: dict, *, now=None, log=print) -> dict:
     log(f"  Задание {task['id']}: создан документ № {created.get('Number', '')}")
     done = {"ref": created["Ref_Key"], "number": created.get("Number", ""), **extra}
     return _posted(onec, task, done, False, log)
+
+
+def _open_period(guard, moment: datetime, log) -> None:
+    """Закрытый период 1С (S91, A-034): документ на дату не позже даты запрета не создаётся."""
+    if guard is None:
+        return
+    try:
+        until = guard.closed_until()
+    except Exception as problem:  # сбой COM: проверку делает сама 1С при записи
+        log(f"  Дата запрета 1С не прочитана: {type(problem).__name__}")
+        return
+    if until is not None and moment.date() <= until:
+        raise Refused("closed_period", f"Период по {until:%d.%m.%Y} закрыт в 1С")
 
 
 def ensure_client(onec, task: dict, *, log=print) -> tuple[str, bool]:
@@ -273,7 +290,7 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
         if task.get("kind") != "sale":
             continue
         try:
-            result = write_sale(onec, task, log=log)
+            result = write_sale(onec, task, log=log, guard=printer)
         except Refused as problem:
             log(f"  Задание {task['id']}: отказ — {problem.text}")
             crm.post(f"tasks/{int(task['id'])}", {"error": problem.code, "text": problem.text})

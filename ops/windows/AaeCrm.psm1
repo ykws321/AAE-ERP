@@ -222,13 +222,20 @@ function Invoke-Native {
 }
 
 function Get-ConnectorEnv {
-    # Настройки коннектора 1С из data\connector.env (T15): адрес и ключ CRM, адрес OData 1С.
-    # Кавычки вокруг значения снимаются. Имя и пароль 1С берутся из переменных пользователя.
+    # Настройки коннектора 1С из data\connector.env (T15): адрес и ключ CRM, адрес OData 1С,
+    # база для печати форм через COM (ONEC_COM, S90). Кавычки снимаются, только если ими
+    # обёрнуто всё значение: в ONEC_COM кавычки внутри (File="C:\1C\Base") остаются.
+    # Имя и пароль 1С берутся из переменных пользователя.
     param([string]$Path)
     $values = Read-EnvFile -Path $Path
     $result = [ordered]@{}
-    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL')) {
-        if ($values.Contains($name) -and $values[$name]) { $result[$name] = $values[$name].Trim('"') }
+    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL', 'ONEC_COM')) {
+        if (-not ($values.Contains($name) -and $values[$name])) { continue }
+        $value = $values[$name]
+        if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $result[$name] = $value
     }
     return $result
 }

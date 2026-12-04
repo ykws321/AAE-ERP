@@ -41,7 +41,8 @@ AUDIT_HEADER = [
     "задача", "дата",
 ]  # fmt: skip
 AUDIT_OPEN = {"не проверено", "расхождение"}
-AUDIT_STATUSES = AUDIT_OPEN | {"совпало", "ждёт владельца"}
+# «вне CRM»: владелец вывел требование из CRM решением; номер решения — в «доказательстве».
+AUDIT_STATUSES = AUDIT_OPEN | {"совпало", "ждёт владельца", "вне CRM"}
 RISKS_HEADER = [
     "риск",
     "вероятность",
@@ -166,7 +167,8 @@ def check_decisions(root: Path, problems: list[str]) -> None:
 
 def check_audit(root: Path, problems: list[str]) -> None:
     """Реестр проверок: «совпало» — только с доказательством и датой; «расхождение» — только
-    с задачей из очереди; «ждёт владельца» — с вопросом в поле «доказательство»."""
+    с задачей из очереди; «ждёт владельца» — с вопросом в поле «доказательство»; «вне CRM» —
+    с номером решения D-… в поле «доказательство» и датой."""
     rows = read_csv(root / "registry/audit.csv", AUDIT_HEADER, problems)
     tasks = set()
     if (root / "registry/queue.csv").is_file():
@@ -188,6 +190,10 @@ def check_audit(root: Path, problems: list[str]) -> None:
             problems.append(f"{name}: расхождение без задачи из очереди")
         if row["статус"] == "ждёт владельца" and not row["доказательство"]:
             problems.append(f"{name}: «ждёт владельца» без вопроса в поле «доказательство»")
+        if row["статус"] == "вне CRM" and not (
+            re.search(r"\bD-\d+", row["доказательство"]) and is_date(row["дата"])
+        ):
+            problems.append(f"{name}: «вне CRM» без решения D-… или без даты")
         if row["задача"] and row["задача"] not in tasks:
             problems.append(f"{name}: задача {row['задача']!r} не найдена в очереди")
         if row["дата"] and not is_date(row["дата"]):
