@@ -253,10 +253,11 @@ function init() {
   intro.to('.pre__logo', { scale: 1, opacity: 1, duration: .55, ease: 'back.out(1.8)' })
     .to('.pre__logo', { scale: .5, opacity: 0, duration: .35, ease: 'power2.in' }, '+=.3')
     .addLabel('bars', '<.05')
-    .to('.pre i', { height: () => $('.wall').offsetHeight, duration: 1, ease: 'power4.inOut', stagger: .07 }, 'bars')
+    /* the bars do not stop and fade: in 1 move each goes up to the top edge and opens the page under it */
+    .to('.pre i', { height: 0, duration: 1.35, ease: 'power3.inOut', stagger: .07 }, 'bars')
     .to('.hero .ln__in', { yPercent: 0, duration: 1.15, ease: 'expo.out', stagger: .1 }, 'bars+=.6')
     .to('.hero__side > *', { y: 0, opacity: 1, duration: .8, ease: 'power3.out', stagger: .09 }, 'bars+=1')
-    .to('.pre', { autoAlpha: 0, duration: .3 }, 'bars+=1.25')
+    .set('.pre', { autoAlpha: 0 }, 'bars+=1.7')
     .add(() => heroFX.start(), 'bars+=1.25')
     .add(() => { if (flow) flow.play(.45); }, 'bars+=1.45')
     .to('.band__label', { y: 0, opacity: 1, duration: .8, ease: 'power3.out', stagger: .06 }, 'bars+=1.25')
