@@ -167,6 +167,9 @@ def test_morning_summary_once_a_day(client, staff, fake, monkeypatch):  # noqa: 
     for user, chat_id in (("head", "1"), ("director", "2"), ("m1", "3")):
         Link.objects.create(user=staff[user], chat_id=chat_id)
     Link.objects.create(user=staff["boss"], chat_id="4", morning=False)
+    # Строка обновлена: в таблице она теперь последняя. Отправка всё равно идёт по порядку
+    # подключения (без order_by база отдала бы «2» раньше «1»).
+    Link.objects.filter(chat_id="1").update(chat_id="1")
 
     moment = {"now": at(date(2026, 12, 2), 7)}
     monkeypatch.setattr(timezone, "now", lambda: moment["now"])
