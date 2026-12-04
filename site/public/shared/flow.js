@@ -102,6 +102,9 @@
       }
       this.sig = '';
     }
+    /* How long a drip hangs, 0-1. inside: px from the drip to the side of the band (below 0: the side cuts the drip);
+       w: px width of the drip. Inside the band it hangs whole; a cut drip goes up into the lip, gone at a third cut. */
+    static dripScale(inside, w) { return inside >= 0 ? 1 : 1 - sstep(0, w / 3, -inside); }
     /* The widest a band may grow so that the footage is never stretched: the width of its frame. */
     frameWidth(it) { return this.wall.clientHeight / it.lip * it.ar; }
     size() {
@@ -156,13 +159,13 @@
         x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip();
         for (const [src, a] of layers) { x.globalAlpha = a; x.drawImage(src, g.fx, 0, g.fw, g.fh); }
         x.restore();
-        /* the lip and the drips: below the wall, in columns. Near a side of the band a drip gets shorter: the part below
-           the lip around it (from yA down) is drawn squeezed, so it reads as a drop that is still forming. */
-        const ramp = Math.min(.13 * g.fw, .3 * g.bw), Z = Math.min(16, .2 * g.bw), segs = it.segs, e = .5 / it.prof.length;
+        /* the lip and the drips: below the wall, in columns. A drip inside the band hangs whole. A drip the side of the
+           band cuts goes up into the lip (the part below the lip from yA down is drawn squeezed), so no half drip with a
+           straight cut edge shows. */
+        const Z = Math.min(16, .2 * g.bw), segs = it.segs, e = .5 / it.prof.length;
         for (const s of segs) {
           const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw)), lip = Math.min(this.prof(it, s.x0 - e), this.prof(it, s.x1 + e));
-          const w = (s.x1 - s.x0) * g.fw;                         /* a drip cut by the side of the band goes up into the lip whole */
-          s.yA = lip * g.fh; s.sc = inside >= 0 ? 1 - .72 * (1 - sstep(0, ramp, inside)) : .28 * (1 - sstep(0, w * .5, -inside));
+          s.yA = lip * g.fh; s.sc = Flow.dripScale(inside, (s.x1 - s.x0) * g.fw);
         }
         const col = (px) => {
           const u = (px - g.fx) / g.fw; let k = 0;
