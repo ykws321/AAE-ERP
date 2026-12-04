@@ -548,6 +548,15 @@
     padding-bottom: calc(88px + env(safe-area-inset-bottom));
   }
 
+  /* Рабочее место «Сообщений» само держит отступ под меню; открытый диалог прячет меню. */
+  .shell:has(.page.workspace) {
+    padding-bottom: 0;
+  }
+
+  .shell:has(.chat.opened) .tabbar {
+    display: none;
+  }
+
   .rail,
   .views {
     display: none;
@@ -560,6 +569,7 @@
     display: flex;
     gap: 10px;
     align-items: center;
+    height: var(--topbar-h);
     padding: 8px 6px 8px 12px;
     background: var(--surface);
     border-bottom: 1px solid var(--line);

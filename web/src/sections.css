@@ -1810,12 +1810,21 @@ p.qr-done {
 }
 
 @media (max-width: 860px) {
-  /* Телефон: верхняя строка и нижнее меню остаются, рабочее место — между ними. */
+  /* Телефон: рабочее место идёт от верхней строки до низа экрана. Список прокручивается
+     под стеклом нижнего меню: строки видны сквозь размытие (владелец, 4 декабря 2026). */
   .page.workspace {
-    height: calc(100dvh - 51px - 88px - env(safe-area-inset-bottom));
+    height: calc(100dvh - var(--topbar-h));
   }
   .inbox-numbers {
-    padding: 0 16px 20px;
+    padding: 0 16px calc(98px + env(safe-area-inset-bottom));
+  }
+  .chat-rows {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  /* Открытый диалог: меню прячется, поле ответа стоит у нижнего края (как в WhatsApp).
+     Назад к списку — кнопка «Назад» в шапке диалога. */
+  .chat-feed .composer {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
   .chat,
   .chat.with-profile {

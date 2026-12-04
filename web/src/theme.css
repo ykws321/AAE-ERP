@@ -64,7 +64,7 @@
   --rail-line: rgb(255 255 255 / 16%);
 
   /* Стекло: только нижнее меню телефона. */
-  --glass-bg: rgb(255 255 255 / 72%);
+  --glass-bg: rgb(255 255 255 / 58%);
   --glass-bg-strong: rgb(255 255 255 / 94%);
   --glass-rim: linear-gradient(
     140deg,
@@ -73,7 +73,7 @@
     rgb(255 255 255 / 65%)
   );
   --glass-blur: blur(22px) saturate(180%);
-  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 18px 44px -22px rgb(20 28 20 / 40%);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 12px 32px -18px rgb(20 28 20 / 26%);
 
   /* Форма: сдержанные скругления. */
   --r-s: 6px;
@@ -97,6 +97,8 @@
   /* Размер каркаса */
   --rail-w: 84px;
   --views-w: 232px;
+  /* Верхняя строка телефона: рабочее место «Сообщений» считает высоту от неё. */
+  --topbar-h: 56px;
 
   /* Движение */
   --fast: 140ms;
@@ -142,7 +144,7 @@
     --rail-on: rgb(255 255 255 / 12%);
     --rail-hover: rgb(255 255 255 / 7%);
     --rail-line: rgb(255 255 255 / 9%);
-    --glass-bg: rgb(19 24 19 / 66%);
+    --glass-bg: rgb(19 24 19 / 52%);
     --glass-bg-strong: rgb(19 24 19 / 94%);
     --glass-rim: linear-gradient(
       140deg,
@@ -150,7 +152,7 @@
       rgb(255 255 255 / 5%) 42%,
       rgb(255 255 255 / 12%)
     );
-    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 18px 44px -22px rgb(0 0 0 / 80%);
+    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 12px 32px -18px rgb(0 0 0 / 50%);
   }
 }
 
