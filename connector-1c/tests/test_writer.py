@@ -3,7 +3,7 @@
 import sys
 import unittest
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -311,6 +311,47 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.contract(["СПокупателем", "Прочее"]), ("1", []))
         first, made = self.contract(["СПоставщиком"])
         self.assertEqual((first, len(made)), ("9", 1))
+
+
+class Guard:
+    def __init__(self, until=None, fail=False):
+        self.until, self.fail, self.calls = until, fail, 0
+
+    def closed_until(self):
+        self.calls += 1
+        if self.fail:
+            raise OSError("COM")
+        return self.until
+
+
+class ClosedPeriod(unittest.TestCase):
+    """S91 (A-034): документ на дату не позже даты запрета 1С не создаётся."""
+
+    def write(self, onec, guard, **extra):
+        return writer.write_sale(onec, task(**extra), now=NOW, log=lambda *_: None, guard=guard)
+
+    def test_date_inside_the_closed_period_is_refused_before_any_write(self):
+        for until in (NOW.date(), NOW.date() + timedelta(days=3)):
+            onec = FakeOneC()
+            with self.subTest(until=until), self.assertRaises(writer.Refused) as caught:
+                self.write(onec, Guard(until))
+            self.assertEqual(caught.exception.code, "closed_period")
+            self.assertIn(f"{until:%d.%m.%Y}", caught.exception.text)
+            self.assertEqual((onec.created, onec.parties, onec.new_contracts), ([], [], []))
+
+    def test_open_period_no_ban_or_a_com_failure_let_the_document_through(self):
+        for guard in (Guard(NOW.date() - timedelta(days=1)), Guard(None), Guard(fail=True), None):
+            onec = FakeOneC()
+            with self.subTest(guard=guard):
+                self.write(onec, guard)
+                self.assertEqual(len(onec.created), 1)
+
+    def test_repeat_finds_its_document_even_in_a_closed_period(self):
+        onec = FakeOneC(found=[{"Ref_Key": "r1", "Number": "5", "Комментарий": "[crm-task-7]",
+                                "DeletionMark": False}])  # fmt: skip
+        guard = Guard(NOW.date())
+        self.assertEqual(self.write(onec, guard)["ref"], "r1")
+        self.assertEqual(guard.calls, 0)
 
 
 class PostMode(unittest.TestCase):
