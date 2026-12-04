@@ -2,12 +2,15 @@
 # Шлюз WhatsApp (2 контейнера) и расшифровку голосовых (1 контейнер) включает строка
 # COMPOSE_PROFILES в файле .env.
 # Значения берутся из файла .env (образец: .env.example).
+# mem_limit: предел памяти службы. Служба с ошибкой не забирает память всего ПК (слабый сервер офиса).
+# Пределы = замер 04.12.2026 с запасом в 3 раза: CRM без голосовых 0,9 ГБ, модели голосовых 2,7 ГБ.
 name: aae-crm
 
 services:
   db:
     image: postgres:17
     restart: unless-stopped
+    mem_limit: 1g
     environment:
       POSTGRES_DB: ${DB_NAME:-aae_crm}
       POSTGRES_USER: ${DB_USER:-aae}
@@ -65,6 +68,7 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+    mem_limit: 1g
 
   # Служба фоновых заданий: тот же образ, что и сервер. Она расшифровывает голосовые
   # и ведёт очередь отправки (D-044). Настройки и том вложений общие с сервером.
@@ -72,6 +76,7 @@ services:
     build: ./backend
     restart: unless-stopped
     command: ["python", "manage.py", "runjobs"]
+    mem_limit: 768m
     depends_on:
       backend:
         condition: service_healthy
@@ -94,6 +99,7 @@ services:
       context: .
       dockerfile: ops/Dockerfile.web
     restart: unless-stopped
+    mem_limit: 256m
     depends_on:
       backend:
         condition: service_healthy
@@ -121,6 +127,7 @@ services:
         condition: service_healthy
     entrypoint: ["bash", "/ops/backups.sh"]
     command: ["loop"]
+    mem_limit: 512m
     environment: &backup-env
       TZ: Asia/Almaty
       PGHOST: db
@@ -167,6 +174,7 @@ services:
     image: evoapicloud/evolution-api:${GATEWAY_VERSION:-v2.3.7}
     profiles: ["whatsapp"]
     restart: unless-stopped
+    mem_limit: 768m
     depends_on:
       gateway-db:
         condition: service_healthy
@@ -226,6 +234,9 @@ services:
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
       WHISPER_THREADS: ${WHISPER_THREADS:-4}
       WHISPER_LANGUAGES: ${WHISPER_LANGUAGES:-ru,kk}
+      # Простой, после которого модели уходят из памяти. 0: модели всегда в памяти.
+      WHISPER_IDLE_MINUTES: ${WHISPER_IDLE_MINUTES:-15}
+    mem_limit: 4g
     networks:
       - voice
 
@@ -233,6 +244,7 @@ services:
     image: postgres:17
     profiles: ["whatsapp"]
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_DB: gateway
       POSTGRES_USER: gateway
