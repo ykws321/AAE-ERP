@@ -1141,8 +1141,20 @@ export interface Order extends OrderRow {
   files: OrderFile[];
   history: { action: string; actor: string; at: string }[];
   terms: OrderTerms | null;
+  // Накладная в 1С (S10): задание коннектору и его итог.
+  onec_sale?: OnecSale | null;
   actions: string[];
   skipped: number;
+}
+
+export interface OnecSale {
+  status: "queued" | "taken" | "done" | "failed";
+  number: string;
+  posted: boolean;
+  error: string;
+  error_text: string;
+  created_at: string;
+  done_at: string | null;
 }
 
 // Запись журнала действий.
@@ -1379,6 +1391,9 @@ export interface OrdersSetup {
   // «Склад работает в CRM» (S65, D-148) и право менять эту настройку.
   warehouse_active: boolean;
   can_settings: boolean;
+  // Режим накладной в 1С (A-022) и право его менять — бухгалтерия.
+  onec_post: boolean;
+  can_onec_post: boolean;
   reserve_days: number;
 }
 

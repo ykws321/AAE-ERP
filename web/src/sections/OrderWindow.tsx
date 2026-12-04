@@ -6,6 +6,7 @@ import {
   CloudOff,
   Copy,
   FileDown,
+  FileOutput,
   FileUp,
   Minus,
   PackageCheck,
@@ -33,6 +34,7 @@ import {
   draftFrom,
   isManual,
   isShort,
+  onecSaleText,
   lineAmount,
   lineBody,
   loadOrdersSetup,
@@ -48,6 +50,7 @@ import type { DraftLine } from "../orders";
 import { t } from "../strings";
 import type {
   ClientOrders,
+  OnecSale,
   Order,
   OrderCheck,
   OrderLine,
@@ -950,6 +953,18 @@ export default function OrderWindow(props: {
                 {o.actions.upload}
               </button>
             )}
+            {can("onec_sale") && (
+              <button
+                className="ghost with-icon"
+                type="button"
+                disabled={busy}
+                title={o.actionHints.onec_sale}
+                onClick={() => void run("/onec-sale")}
+              >
+                <FileOutput aria-hidden="true" />
+                {o.actions.onec_sale}
+              </button>
+            )}
             {can("handed") && (
               <button
                 className="ghost with-icon"
@@ -1133,6 +1148,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
   return (
     <section className="card-part">
       <h3>{o.files}</h3>
+      {order.onec_sale && <OnecSaleLine sale={order.onec_sale} />}
       {order.files.length === 0 ? (
         <p className="muted">{o.noFiles}</p>
       ) : (
@@ -1167,6 +1183,15 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
         </button>
       )}
     </section>
+  );
+}
+
+function OnecSaleLine({ sale }: { sale: OnecSale }) {
+  return (
+    <p className={sale.status === "failed" ? "order-note" : "muted"} role="status">
+      {onecSaleText(sale)}
+      {sale.status === "failed" && sale.error_text && <small> {sale.error_text}</small>}
+    </p>
   );
 }
 

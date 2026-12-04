@@ -159,7 +159,7 @@ function drawRows(first) {
   rowsEl.innerHTML = html || '<p class="empty">Ничего не найдено. Измените запрос.</p>'; A.sync(); gsap.set(rowsHl, { opacity: 0 });
   if (!first && !reduce) gsap.fromTo($$('.row,.gh', rowsEl), { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: .5, ease: 'power3.out', stagger: .025, clearProps: 'transform,opacity', onComplete: () => ScrollTrigger.refresh() }); else ScrollTrigger.refresh();
 }
-$$('.seg button').forEach((b) => b.addEventListener('click', () => { if (view === b.dataset.view) return; view = b.dataset.view; catEl.dataset.view = view; $$('.seg button').forEach((x) => x.setAttribute('aria-selected', String(x === b))); drawRows(); }));
+$$('.seg button').forEach((b) => b.addEventListener('click', () => { if (view === b.dataset.view) return; view = b.dataset.view; catEl.dataset.view = view; $$('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); drawRows(); }));
 $('#q').addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); drawRows(); });
 if (fine && !reduce) { rowsEl.addEventListener('pointerover', (e) => { const r = e.target.closest('.row'); if (r) gsap.to(rowsHl, { y: r.offsetTop, height: r.offsetHeight, opacity: 1, duration: .4, ease: 'power3.out', overwrite: true }); }); $('#rows').addEventListener('pointerleave', () => gsap.to(rowsHl, { opacity: 0, duration: .3, overwrite: true })); }
 

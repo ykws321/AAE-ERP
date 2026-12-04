@@ -317,3 +317,63 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     assert set(Setting.objects.values_list("key", flat=True)) == {
         "stage:new_client:terms", "rhythm:new_days"
     }  # fmt: skip
+
+
+# --- Ритм по продажам 1С (A-045) ---------------------------------------------------------------
+
+
+def sold_in_1c(cafe, ago, total="1000", product=None, ref=None):
+    """Проведённая реализация 1С клиента: контрагент связан с клиентом по БИН."""
+    from apps.ledger.models import Counterparty, Sale, SaleLine
+
+    party, _ = Counterparty.objects.get_or_create(
+        onec_ref=f"party-{cafe.pk}", defaults={"name": cafe.name, "client": cafe}
+    )
+    sale = Sale.objects.create(onec_ref=ref or f"sale-{cafe.pk}-{ago}", kind=Sale.Kind.SALE,
+                               day=timezone.localdate() - timedelta(days=ago), counterparty=party,
+                               total=Decimal(total), digest="x")  # fmt: skip
+    if product is not None:
+        SaleLine.objects.create(
+            sale=sale, line=1, product_ref=product.onec_ref, product=product,
+            quantity=Decimal(1), revenue=Decimal(total), vat=0, cost=0,
+        )  # fmt: skip
+    return sale
+
+
+def test_client_with_only_1c_sales_gets_a_rhythm_and_a_return_deal(staff, shop):
+    cafe = Client.objects.create(name="Проба 1С", name_key="проба 1с")
+    for ago in (70, 60, 50, 40):
+        sold_in_1c(cafe, ago, product=shop)
+    from apps.ledger.models import Sale
+
+    party = Sale.objects.first().counterparty
+    Sale.objects.create(onec_ref="ret-1", kind=Sale.Kind.RETURN, day=timezone.localdate(),
+                        counterparty=party, total=-500, digest="r")  # fmt: skip
+    from apps.orders import service as orders
+
+    assert cafe.pk in orders.purchase_clients()
+    row = service.refresh_rhythm(cafe.pk)
+    # Возврат сегодня — не покупка: клиент спит 40 дней при ритме 10.
+    assert (row.orders, row.interval_days, row.days, row.status) == (4, 10, 40, "sleeping")
+    assert Deal.objects.get(funnel="return").client == cafe
+    history = orders.purchases(cafe.pk)
+    assert history[-1]["groups"] == frozenset({"Глазури"})
+
+
+def test_order_already_in_1c_is_counted_once(staff, shop):
+    from apps.orders import service as orders
+
+    cafe = Client.objects.create(name="Проба", name_key="проба")
+    # Заказы «с документами» на 30 и 20 дней есть в 1С реализациями: считаются 1 раз.
+    shipped(cafe, staff["other"], 30, shop)
+    shipped(cafe, staff["other"], 20, shop)  # день последней реализации 1С
+    sold_in_1c(cafe, 30)
+    sold_in_1c(cafe, 20)
+    plain = shipped(cafe, staff["other"], 25, shop)
+    Order.objects.filter(pk=plain.pk).update(docs=Order.Docs.WITHOUT)  # не идёт в 1С
+    shipped(cafe, staff["manager"], 5, shop)  # 1С ещё не прочитана после отгрузки
+    history = orders.purchases(cafe.pk)
+    assert [(timezone.localdate() - item["day"]).days for item in history] == [30, 25, 20, 5]
+    # У реализации 1С ответственный — менеджер последнего заказа CRM.
+    mine, other = staff["manager"].pk, staff["other"].pk
+    assert [item["owner_id"] for item in history] == [mine, other, mine, mine]

@@ -25,6 +25,17 @@ test("home page: texts from defaults, security headers, site data", async () => 
   assert.match(html, /data-layout="palette"/);
 });
 
+test("empty contacts leave no hidden links without an address", async () => {
+  const c = content();
+  c.contacts = Object.fromEntries(Object.keys(c.contacts).map((k) => [k, ""]));
+  assert.equal((await crm("/api/crm/publish", { content: c, version: 2 })).status, 200);
+  const html = await (await w.fetch("/")).text();
+  assert.doesNotMatch(html, /<[^>]+data-if=/);
+  const anchors = [...html.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
+  assert.ok(anchors.length > 3, `checked ${anchors.length} links`);
+  for (const a of anchors) assert.match(a, /\bhref=/, a);
+});
+
 test("CRM routes need the site key", async () => {
   assert.equal((await w.fetch("/api/crm/publish", { method: "POST", body: "{}" })).status, 401);
   const bad = await w.fetch("/api/crm/leads", { headers: { authorization: "Bearer wrong" } });

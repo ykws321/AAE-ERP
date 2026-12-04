@@ -37,6 +37,8 @@ class SetupOut(Schema):
     # «Склад работает в CRM» (S65, D-148) и право его переключать.
     warehouse_active: bool
     can_settings: bool
+    onec_post: bool
+    can_onec_post: bool
     reserve_days: int
 
 
@@ -203,6 +205,16 @@ class HistoryOut(Schema):
     at: datetime
 
 
+class OnecSaleOut(Schema):
+    status: str
+    number: str
+    posted: bool
+    error: str
+    error_text: str
+    created_at: datetime
+    done_at: datetime | None
+
+
 class OrderOut(RowOut):
     client_city: str
     owner_id: int | None
@@ -235,6 +247,7 @@ class OrderOut(RowOut):
     files: list[FileOut]
     history: list[HistoryOut]
     terms: TermsOut | None
+    onec_sale: OnecSaleOut | None = None
     actions: list[str]
     skipped: int = 0
 
@@ -364,6 +377,18 @@ def warehouse(request, body: WarehouseIn):
     """«Склад работает в CRM»: выключено — «Отгружен» и «Товара нет» отмечает отдел продаж."""
     active = service.set_warehouse(request.user, body.warehouse_active, request=request)
     return {"warehouse_active": active}
+
+
+class OnecPostIn(Schema):
+    onec_post: StrictBool
+
+
+@router.post("/settings/onec-post", response=OnecPostIn)
+@require_section("orders")
+@require_action("orders.onec_post")
+def onec_post(request, body: OnecPostIn):
+    """Режим накладной в 1С (A-022): черновик или CRM проводит документ."""
+    return {"onec_post": service.set_onec_post(request.user, body.onec_post, request=request)}
 
 
 @router.get("/list", response=ListOut)
@@ -505,6 +530,14 @@ def add_document(request, order_id: int, file: File[UploadedFile], kind: Form[st
 def download(request, order_id: int, file_id: int):
     path, name, mime = service.file_of(request.user, order_id, file_id)
     return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+
+
+@router.post("/{order_id}/onec-sale", response=OrderOut)
+@require_section("orders")
+@require_action("orders.onec_sale")
+def onec_sale(request, order_id: int):
+    """Накладная в 1С (S10): задание коннектору; 1С получает непроведённый документ."""
+    return _out(request, service.onec_sale(request.user, order_id, request=request))
 
 
 @router.post("/{order_id}/send", response=OrderOut)

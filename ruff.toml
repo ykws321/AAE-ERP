@@ -10,3 +10,6 @@ select = ["E", "F", "I", "B", "UP", "DJ"]
 # Модули сервера CRM: ops/e2e_users.py идёт в manage.py shell и берёт их как свои.
 [lint.isort]
 known-first-party = ["apps", "config"]
+# Модули коннектора 1С в его тестах — сторонние везде: папка agent/ вне git на ПК разработки
+# иначе делает «agent» своим, и порядок импортов на ПК и в CI расходится (урок 182).
+known-third-party = ["agent", "writer"]

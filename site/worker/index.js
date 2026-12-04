@@ -69,7 +69,8 @@ async function page(request, env, content, { preview = false, layout = null } = 
     .on("[data-if]", {
       element(el) {
         const keys = el.getAttribute("data-if").split(/\s+/);
-        if (!keys.some((k) => String(contacts[k] || "").trim())) el.setAttribute("hidden", "");
+        // Пустой контакт убирает элемент целиком: скрытая ссылка без адреса ломает доступность и обход поисковиком.
+        if (!keys.some((k) => String(contacts[k] || "").trim())) el.remove();
       },
     })
     .on("[data-co]", {

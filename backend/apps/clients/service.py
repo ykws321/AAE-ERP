@@ -774,6 +774,27 @@ def card_quality() -> dict:
     }
 
 
+# Веса контрольного разряда БИН и ИИН: первый проход, второй — если остаток 10.
+BIN_WEIGHTS = (tuple(range(1, 12)), (3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2))
+
+
+def bin_checked(code: str) -> bool:
+    """БИН или ИИН Казахстана: 12 цифр, последняя — контрольная по весам BIN_WEIGHTS."""
+    if len(code) != 12 or not code.isascii() or not code.isdigit():
+        return False
+    digits = [int(char) for char in code]
+    for weights in BIN_WEIGHTS:
+        rest = sum(digit * weight for digit, weight in zip(digits, weights, strict=False)) % 11
+        if rest != 10:
+            return rest == digits[11]
+    return False
+
+
+def set_onec_ref(client_id: int, ref: str) -> bool:
+    """Ссылка 1С клиента, если её ещё нет (S92): контрагент создан или найден по БИН."""
+    return bool(Client.objects.filter(pk=client_id, onec_ref="").update(onec_ref=ref))
+
+
 def ids_by_bin() -> dict[str, int]:
     """БИН или ИИН → клиент CRM (S58): контрагент 1С находит свою карточку. Пустой БИН — нет."""
     rows = Client.objects.exclude(bin="").order_by("pk").values_list("bin", "pk")

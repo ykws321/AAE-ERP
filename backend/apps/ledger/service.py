@@ -276,6 +276,32 @@ def sale_docs(end) -> list[tuple]:
     return list(rows.values_list("pk", "counterparty__client_id", "counterparty_id", "day"))
 
 
+def client_sales(client_id: int) -> list[dict]:
+    """Реализации 1С клиента CRM для ритма (A-045): день, сумма, товары. Возврат — не покупка."""
+    rows = (
+        Sale.objects.filter(kind=Sale.Kind.SALE, counterparty__client_id=client_id)
+        .prefetch_related("lines")
+        .order_by("day", "id")
+    )
+    return [
+        {"day": row.day, "total": row.total,
+         "product_ids": {line.product_id for line in row.lines.all() if line.product_id}}
+        for row in rows
+    ]  # fmt: skip
+
+
+def client_onec_ref(client_id: int) -> str:
+    """Контрагент 1С клиента CRM, связанный по БИН (S92): живой, первый по порядку. Нет — пусто."""
+    rows = Counterparty.objects.filter(client_id=client_id, is_active=True).order_by("pk")
+    return rows.values_list("onec_ref", flat=True).first() or ""
+
+
+def sale_client_ids() -> set[int]:
+    """Клиенты CRM, у которых есть реализация 1С."""
+    rows = Sale.objects.filter(kind=Sale.Kind.SALE, counterparty__client__isnull=False)
+    return set(rows.values_list("counterparty__client_id", flat=True))
+
+
 def has_sales() -> bool:
     """Продажи 1С уже прочитаны: до первого чтения панели не показывают нули маржи."""
     return Sale.objects.exists()

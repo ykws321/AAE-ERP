@@ -110,6 +110,7 @@ ACTIONS = (
     "cancel",
     "extend",
     "upload",
+    "onec_sale",
     "send",
     "handed",
     "pay",
@@ -127,6 +128,8 @@ ACTIONS = (
 # «Склад работает в CRM» (S65, D-148). Выключено: склад работает по-старому, вне CRM, и отдел
 # продаж сам отмечает «Отгружен» и «Товара нет» по своим заказам. Функции склада остаются.
 WAREHOUSE_KEY = "warehouse_active"
+# Режим накладной в 1С (A-022): False — черновик, проводит бухгалтер; True — CRM проводит.
+ONEC_POST_KEY = "onec_post"
 
 
 def warehouse_active() -> bool:
@@ -146,6 +149,26 @@ def set_warehouse(user, active, *, request=None) -> bool:
         record("orders.warehouse_set", actor=user, request=request,
                data={"before": before, "after": active})  # fmt: skip
     return active
+
+
+def onec_post() -> bool:
+    row = OrderSetting.objects.filter(key=ONEC_POST_KEY).first()
+    return bool(row and row.value)
+
+
+def set_onec_post(user, post, *, request=None) -> bool:
+    """Режим накладной в 1С: черновик или проведение. Меняет бухгалтерия (A-022)."""
+    if not has_action(user, "orders.onec_post"):
+        raise ApiProblem(403, "forbidden")
+    if not isinstance(post, bool):
+        raise ApiProblem(422, "bad_setting")
+    before = onec_post()
+    OrderSetting.objects.update_or_create(key=ONEC_POST_KEY,
+                                          defaults={"value": post, "updated_by": user})  # fmt: skip
+    if before != post:
+        record("orders.onec_post_set", actor=user, request=request,
+               data={"before": before, "after": post})  # fmt: skip
+    return post
 
 
 def can_ship(user) -> bool:
@@ -781,6 +804,60 @@ def add_document(user, order_id: int, *, kind: str, name: str, data: bytes, requ
     return item
 
 
+def _may_onec_sale(user, order: Order, work: bool) -> bool:
+    """Кнопка «Сформировать накладную в 1С» (S10): подтверждённый заказ с документами.
+
+    Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ: идёт задание или
+    документ уже создан — кнопки нет."""
+    if not has_action(user, "orders.onec_sale") or order.docs != Order.Docs.WITH:
+        return False
+    if order.stage not in HELD or order.shipped_at:
+        return False
+    if not (work or has_action(user, "orders.documents")):
+        return False
+    task = onec.sale_task(order.pk)
+    return task is None or task.status == "failed"
+
+
+def onec_sale(user, order_id: int, request=None) -> Order:
+    """Задание коннектору: непроведённая реализация в 1С по строкам заказа (S10, D-121)."""
+    order = get_order(user, order_id)
+    if not _may_onec_sale(user, order, _may_work(user, order)):
+        raise ApiProblem(409, "onec_sale_not_allowed")
+    client = order.client
+    # Контрагент 1С: ссылка клиента, иначе связь по БИН из обмена. Нет — коннектор найдёт
+    # контрагента по проверенному БИН или создаст его (S92, A-027).
+    ref = client.onec_ref or ledger.client_onec_ref(client.pk)
+    if not ref and not client.bin:
+        raise ApiProblem(422, "client_not_in_onec")
+    if not ref and not clients.bin_checked(client.bin):
+        raise ApiProblem(422, "bad_bin")
+    lines = list(order.lines.select_related("product").order_by("position"))
+    if not lines:
+        raise ApiProblem(422, "empty_order")
+    if any(line.price is None for line in lines):
+        raise ApiProblem(422, "line_without_price")
+    payload = {
+        "order": order.pk,
+        "client": ref,
+        "comment": f"CRM заказ №{order.pk}",
+        # Режим на момент нажатия (A-022): True — коннектор проводит документ.
+        "post": onec_post(),
+        "lines": [
+            {
+                "product": line.product.onec_ref,
+                "quantity": str(line.quantity),
+                "price": str(line.price),
+            }
+            for line in lines
+        ],  # fmt: skip
+    }
+    if not ref:
+        payload["client_new"] = {"id": client.pk, "bin": client.bin, "name": client.name}
+    onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request)
+    return order
+
+
 def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
          request=None) -> File:  # fmt: skip
     """Файл заказа клиенту в его диалог: копия заказа или документ 1С.
@@ -1292,32 +1369,46 @@ def frequent(client_id: int) -> list[dict]:
 
 
 def purchases(client_id: int) -> list[dict]:
-    """История покупок клиента для ритма: отгруженные заказы системы. История 1С придёт в S06."""
+    """История покупок клиента для ритма (A-045): реализации 1С и отгрузки CRM без двойного счёта.
+
+    1С — главная книга: заказ «с документами» уже есть в 1С реализацией. Отгрузка CRM считается,
+    если заказ «без документов» или отгружен позже последней реализации 1С (обмен ещё не дошёл).
+    Ответственный — менеджер последнего заказа CRM клиента; у реализации 1С менеджера нет."""
     rows = list(
         Order.objects.filter(client_id=client_id, shipped_at__isnull=False)
         .exclude(stage=Stage.CANCELLED)
         .prefetch_related("lines")
         .order_by("shipped_at", "id")
     )
-    ids = {line.product_id for order in rows for line in order.lines.all()}
-    groups = catalog.groups_of(ids)
-    return [
-        {
-            "day": timezone.localtime(order.shipped_at).date(),
-            "total": order.total,
-            "groups": frozenset(
-                groups[line.product_id] for line in order.lines.all() if groups.get(line.product_id)
-            ),
-            "owner_id": order.owner_id,
-        }
+    sales = ledger.client_sales(client_id)
+    last_1c = sales[-1]["day"] if sales else None
+    shipped = [
+        (timezone.localtime(order.shipped_at).date(), order)
         for order in rows
-    ]
+        if order.docs == Order.Docs.WITHOUT or last_1c is None
+        or timezone.localtime(order.shipped_at).date() > last_1c
+    ]  # fmt: skip
+    ids = {line.product_id for _, order in shipped for line in order.lines.all()}
+    ids |= {pk for sale in sales for pk in sale["product_ids"]}
+    groups = catalog.groups_of(ids)
+    owner = rows[-1].owner_id if rows else None
+    found = [
+        {"day": day, "total": order.total, "owner_id": order.owner_id,
+         "groups": frozenset(groups[line.product_id] for line in order.lines.all()
+                             if groups.get(line.product_id))}
+        for day, order in shipped
+    ] + [
+        {"day": sale["day"], "total": sale["total"], "owner_id": owner,
+         "groups": frozenset(groups[pk] for pk in sale["product_ids"] if groups.get(pk))}
+        for sale in sales
+    ]  # fmt: skip
+    return sorted(found, key=lambda item: item["day"])
 
 
 def purchase_clients() -> list[int]:
-    """Клиенты, у которых есть отгруженный заказ."""
+    """Клиенты с отгруженным заказом CRM или реализацией 1С."""
     rows = Order.objects.filter(shipped_at__isnull=False).exclude(stage=Stage.CANCELLED)
-    return sorted(set(rows.values_list("client_id", flat=True)))
+    return sorted(set(rows.values_list("client_id", flat=True)) | ledger.sale_client_ids())
 
 
 # ---------- Поиск товара и клиента для формы ----------
@@ -1384,6 +1475,8 @@ def allowed(user, order: Order) -> list[str]:
         can.add("extend")
     if has_action(user, "orders.documents") and stage in (*HELD, Stage.CLOSED):
         can.add("upload")
+    if _may_onec_sale(user, order, work):
+        can.add("onec_sale")
     if work and stage != Stage.CANCELLED:
         can.add("send")
     if work and stage == Stage.DOCUMENTS:
@@ -1531,6 +1624,8 @@ def view(user, order: Order) -> dict:
             for row in history(order, limit=30)
         ],  # fmt: skip
         "terms": terms_view(terms_of(order.client_id)) if prices else None,
+        # Накладная в 1С (S10): задание коннектору и его итог.
+        "onec_sale": onec.sale_view(onec.sale_task(order.pk)),
         "actions": allowed(user, order),
     }
 
@@ -1570,6 +1665,9 @@ def setup(user) -> dict:
         # Склад работает в CRM (D-148); переключатель — РОП, директор, владелец платформы.
         "warehouse_active": warehouse_active(),
         "can_settings": has_action(user, "orders.settings"),
+        # Режим накладной в 1С (A-022) и право его менять — бухгалтерия.
+        "onec_post": onec_post(),
+        "can_onec_post": has_action(user, "orders.onec_post"),
         "reserve_days": RESERVE_DAYS,
     }
 

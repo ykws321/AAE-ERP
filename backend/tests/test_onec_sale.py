@@ -1,0 +1,297 @@
+"""Накладная в 1С из заказа (S10, D-121): кнопка в заказе, задание коннектору, итог в заказе."""
+
+import json
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.audit.models import AuditLog
+from apps.onec import service as onec
+from apps.onec.models import WriteTask
+from apps.orders.models import Order
+
+from . import test_channels as chat
+from .conftest import post_json
+from .test_orders import API, cafe, confirmed, kinds, people, shop  # noqa: F401
+
+TASKS = "/api/v1/onec/tasks"
+REF = "c958d2af-ee5a-11f1-9c1a-b047e9c3b29c"
+
+
+@pytest.fixture
+def key(db):
+    return onec.issue_token("office-pc")
+
+
+def connector(client, key, url, body=None):
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {key}"}
+    if body is None:
+        return client.get(url, **auth)
+    return client.post(url, data=json.dumps(body), content_type="application/json", **auth)
+
+
+@pytest.fixture
+def ordered(client, people, kinds, shop, cafe):  # noqa: F811
+    cafe.onec_ref = "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
+    cafe.save()
+    return confirmed(client, people, kinds, shop, cafe)
+
+
+def press(client, order_id):
+    return post_json(client, f"{API}/{order_id}/onec-sale")
+
+
+def test_manager_queues_the_waybill_and_the_connector_writes_it(client, key, ordered, shop):  # noqa: F811
+    assert "onec_sale" in ordered["actions"]
+    answer = press(client, ordered["id"])
+    assert answer.status_code == 200, answer.json()
+    order = answer.json()
+    assert order["onec_sale"]["status"] == "queued"
+    assert "onec_sale" not in order["actions"]  # 1 документ на заказ
+    assert press(client, ordered["id"]).json() == {"error": "onec_sale_not_allowed"}
+
+    got = connector(client, key, TASKS).json()["tasks"]
+    assert len(got) == 1
+    task = got[0]
+    assert task["kind"] == "sale" and task["order"] == ordered["id"]
+    assert task["post"] is False  # режим по умолчанию: черновик (A-022)
+    assert task["client"] == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
+    assert task["comment"] == f"CRM заказ №{ordered['id']}"
+    assert task["lines"] == [{"product": shop["glaze"].onec_ref, "quantity": "26.000",
+                              "price": "1000.00"}]  # fmt: skip
+    # Взятое задание второй раз не выдаётся, пока коннектор не пропал.
+    assert connector(client, key, TASKS).json()["tasks"] == []
+
+    done = connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "00000004762"})
+    assert done.status_code == 200, done.content
+    view = client.get(f"{API}/{ordered['id']}").json()
+    assert view["onec_sale"]["status"] == "done"
+    assert view["onec_sale"]["number"] == "00000004762"
+    assert "onec_sale" not in view["actions"]
+    # Повтор того же ответа ничего не ломает.
+    again = connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "00000004762"})
+    assert again.status_code == 200
+    actions = set(AuditLog.objects.values_list("action", flat=True))
+    assert {"onec.sale_queued", "onec.sale_done"} <= actions
+
+
+def test_failed_waybill_shows_the_reason_and_can_be_pressed_again(client, key, ordered):
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    bad = connector(client, key, f"{TASKS}/{task['id']}",
+                    {"error": "no_contract", "text": "У контрагента нет договора"})  # fmt: skip
+    assert bad.status_code == 200
+    view = client.get(f"{API}/{ordered['id']}").json()
+    assert view["onec_sale"]["status"] == "failed"
+    assert view["onec_sale"]["error"] == "no_contract"
+    assert "onec_sale" in view["actions"]
+    assert press(client, ordered["id"]).json()["onec_sale"]["status"] == "queued"
+
+
+def test_lost_connector_gets_the_task_again_after_the_pause(client, key, ordered):
+    press(client, ordered["id"])
+    first = connector(client, key, TASKS).json()["tasks"]
+    WriteTask.objects.update(taken_at=timezone.now() - timedelta(minutes=onec.RETAKE_MINUTES + 1))
+    assert [t["id"] for t in connector(client, key, TASKS).json()["tasks"]] == [first[0]["id"]]
+
+
+@pytest.mark.parametrize(
+    "body, code",
+    [
+        ({}, "bad_result"),
+        ({"ref": REF, "error": "no_contract"}, "bad_result"),
+        ({"error": "made_up"}, "unknown_error"),
+    ],
+)
+def test_bad_result_is_refused(client, key, ordered, body, code):
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    answer = connector(client, key, f"{TASKS}/{task['id']}", body)
+    assert answer.status_code == 422
+    assert answer.json() == {"error": code}
+
+
+def test_result_for_a_task_not_taken_is_refused(client, key, ordered):
+    press(client, ordered["id"])
+    task = WriteTask.objects.get()
+    answer = connector(client, key, f"{TASKS}/{task.pk}", {"ref": REF, "number": "1"})
+    assert answer.status_code == 409
+
+
+def test_connector_routes_need_the_key(client, ordered):
+    assert client.get(TASKS).status_code == 401
+    assert client.get(TASKS, HTTP_AUTHORIZATION="Bearer wrong").status_code == 401
+
+
+def test_who_sees_the_button(client, people, ordered):  # noqa: F811
+    oid = ordered["id"]
+    for role, sees in [("other", False), ("accountant", True), ("head", True),
+                       ("storekeeper", False), ("director", False)]:  # fmt: skip
+        client.logout()
+        chat.login(client, people[role])
+        view = client.get(f"{API}/{oid}")
+        if view.status_code != 200:
+            assert not sees, role
+            continue
+        assert ("onec_sale" in view.json()["actions"]) is sees, role
+        if not sees:
+            assert press(client, oid).status_code in (403, 404, 409), role
+
+
+def test_order_without_documents_or_without_client_in_1c_gets_no_document(
+    client,
+    people,  # noqa: F811
+    kinds,  # noqa: F811
+    shop,  # noqa: F811
+    cafe,  # noqa: F811
+):
+    order = confirmed(client, people, kinds, shop, cafe)
+    assert "onec_sale" in order["actions"]
+    assert press(client, order["id"]).json() == {"error": "client_not_in_onec"}
+    Order.objects.filter(pk=order["id"]).update(docs=Order.Docs.WITHOUT)
+    view = client.get(f"{API}/{order['id']}").json()
+    assert "onec_sale" not in view["actions"]
+    assert WriteTask.objects.count() == 0
+
+
+def test_two_presses_at_once_give_one_task(db, monkeypatch, make_user):
+    """2 нажатия разом: проверка обоих видит пустоту, база пускает только 1 задание."""
+    from django.db import IntegrityError, transaction
+
+    from config.errors import ApiProblem
+
+    user = make_user(email="acc@example.kz")
+    onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        WriteTask.objects.create(order_id=5, payload={}, status=WriteTask.Status.DONE)
+
+    class Blind:  # второй запрос не увидел первое задание: оно ещё не записано
+        def __getattr__(self, name):
+            return lambda *a, **k: self if name != "first" else None
+
+    real = WriteTask.objects
+    monkeypatch.setattr(WriteTask, "objects", type("M", (), {
+        "select_for_update": lambda self: Blind(), "create": real.create})())  # fmt: skip
+    with pytest.raises(ApiProblem) as caught:
+        onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+    assert caught.value.code == "onec_sale_pending"
+    monkeypatch.undo()
+    assert WriteTask.objects.filter(order_id=5).count() == 1
+    # Отказ не мешает новому заданию после ошибки 1С.
+    WriteTask.objects.filter(order_id=5).update(status=WriteTask.Status.FAILED)
+    onec.queue_sale(order_id=5, payload={"lines": []}, user=user)
+
+
+def test_accountant_turns_on_posting_and_the_task_carries_it(client, key, people, ordered):  # noqa: F811
+    """Режим A-022: бухгалтерия выбирает «CRM проводит»; задание несёт режим на момент нажатия."""
+    url = f"{API}/settings/onec-post"
+    assert post_json(client, url, {"onec_post": True}).status_code == 403  # менеджер
+    client.logout()
+    chat.login(client, people["accountant"])
+    setup = client.get(f"{API}/setup").json()
+    assert (setup["onec_post"], setup["can_onec_post"]) == (False, True)
+    assert post_json(client, url, {"onec_post": "да"}).status_code == 422
+    assert post_json(client, url, {"onec_post": True}).json() == {"onec_post": True}
+    assert AuditLog.objects.filter(action="orders.onec_post_set").count() == 1
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["post"] is True
+    # 1С создала документ, но провести не дала: документ есть, причина видна в заказе.
+    connector(client, key, f"{TASKS}/{task['id']}",
+              {"ref": REF, "number": "7", "posted": False, "text": "Нет товара"})  # fmt: skip
+    sale = client.get(f"{API}/{ordered['id']}").json()["onec_sale"]
+    assert (sale["status"], sale["posted"], sale["error_text"]) == ("done", False, "Нет товара")
+
+
+GOOD_BIN = "160440007161"  # контрольный разряд сходится
+NEW_PARTY = "99999999-ee57-11f1-9c1a-b047e9c3b29c"
+
+
+@pytest.mark.parametrize(
+    ("code", "good"),
+    [("160440007161", True), ("160440007162", False), ("16044000716", False),
+     ("16044000716x", False), ("１６０４４０００７１６１", False), ("000000000000", True)],
+)  # fmt: skip
+def test_bin_check_digit(code, good):
+    from apps.clients import service as clients
+
+    assert clients.bin_checked(code) is good
+
+
+def test_bin_second_pass_weights():
+    """Остаток 10 на первом проходе: контрольный разряд считают веса 3–11, 1, 2."""
+    from apps.clients import service as clients
+
+    def rest(code, weights):
+        return sum(int(d) * w for d, w in zip(code, weights, strict=True)) % 11
+
+    head = next(f"{n:011d}" for n in range(1, 10**6) if rest(f"{n:011d}", range(1, 12)) == 10)
+    second = rest(head, (3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2))
+    assert second != 10
+    assert clients.bin_checked(f"{head}{second}") is True
+    assert clients.bin_checked(f"{head}{(second + 1) % 10}") is False
+
+
+def test_client_without_ref_goes_by_bin_and_gets_the_party(
+    client,
+    key,
+    people,  # noqa: F811
+    kinds,  # noqa: F811
+    shop,  # noqa: F811
+    cafe,  # noqa: F811
+):
+    cafe.bin = GOOD_BIN
+    cafe.save()
+    order = confirmed(client, people, kinds, shop, cafe)
+    assert press(client, order["id"]).status_code == 200
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["client"] == ""
+    assert task["client_new"] == {"id": cafe.pk, "bin": GOOD_BIN, "name": cafe.name}
+    done = connector(client, key, f"{TASKS}/{task['id']}",
+                     {"ref": REF, "number": "7", "client": NEW_PARTY})  # fmt: skip
+    assert done.status_code == 200, done.content
+    cafe.refresh_from_db()
+    assert cafe.onec_ref == NEW_PARTY
+    log = AuditLog.objects.get(action="onec.sale_done")
+    assert log.data["client_linked"] is True
+
+
+def test_party_from_the_exchange_is_used_before_the_bin(client, key, people, kinds, shop, cafe):  # noqa: F811
+    from apps.ledger.models import Counterparty
+
+    cafe.bin = GOOD_BIN
+    cafe.save()
+    Counterparty.objects.create(onec_ref=NEW_PARTY, name="x", bin=GOOD_BIN, client=cafe,
+                                is_active=False)  # fmt: skip
+    Counterparty.objects.create(onec_ref=REF, name="x", bin=GOOD_BIN, client=cafe)
+    order = confirmed(client, people, kinds, shop, cafe)
+    press(client, order["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert task["client"] == REF  # неактивный контрагент не берётся
+    assert "client_new" not in task
+
+
+def test_client_with_a_ref_keeps_it_whatever_the_connector_says(client, key, ordered, cafe):  # noqa: F811
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    connector(client, key, f"{TASKS}/{task['id']}", {"ref": REF, "number": "7",
+                                                    "client": NEW_PARTY})  # fmt: skip
+    cafe.refresh_from_db()
+    assert cafe.onec_ref == "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
+
+
+def test_client_with_a_bad_bin_gets_no_task(client, people, kinds, shop, cafe):  # noqa: F811
+    cafe.bin = "160440007162"
+    cafe.save()
+    order = confirmed(client, people, kinds, shop, cafe)
+    assert press(client, order["id"]).json() == {"error": "bad_bin"}
+    assert WriteTask.objects.count() == 0
+
+
+def test_bad_client_ref_from_the_connector_is_refused(client, key, ordered):
+    press(client, ordered["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    answer = connector(client, key, f"{TASKS}/{task['id']}",
+                       {"ref": REF, "client": "x' or 1"})  # fmt: skip
+    assert answer.status_code == 422

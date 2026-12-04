@@ -10,6 +10,7 @@ import {
   isShort,
   lineAmount,
   lineBody,
+  onecSaleText,
   orderSum,
   plainNumber,
   replaceLine,
@@ -18,7 +19,7 @@ import {
   stockText,
 } from "./orders";
 import type { DraftLine } from "./orders";
-import type { Order, OrderProduct } from "./types";
+import type { OnecSale, Order, OrderProduct } from "./types";
 
 const NBSP = "\u00a0";
 
@@ -236,5 +237,44 @@ describe("замены и нехватка (S35)", () => {
     const known = line({ product_id: 2, mode: "quantity", amount: "3", pack_base: null });
     const rows = replaceLine([line(), known], 0, product, "52.000");
     expect(rows.map((row) => [row.product_id, row.amount])).toEqual([[2, "55"]]);
+  });
+});
+
+describe("накладная в 1С (S10)", () => {
+  const sale = (extra: Partial<OnecSale>): OnecSale => ({
+    status: "queued",
+    number: "",
+    posted: false,
+    error: "",
+    error_text: "",
+    created_at: "2026-12-04T10:00:00Z",
+    done_at: null,
+    ...extra,
+  });
+
+  it("называет состояние задания", () => {
+    expect(onecSaleText(sale({}))).toContain("ждёт обмена");
+    expect(onecSaleText(sale({ status: "taken" }))).toContain("создаёт");
+    expect(onecSaleText(sale({ status: "done", number: "00000004762" }))).toBe(
+      "Накладная в 1С № 00000004762: создана, ждёт проведения бухгалтерией",
+    );
+  });
+
+  it("различает проведённую накладную и отказ 1С в проведении (A-022)", () => {
+    expect(onecSaleText(sale({ status: "done", number: "7", posted: true }))).toBe(
+      "Накладная в 1С № 7: создана и проведена",
+    );
+    expect(onecSaleText(sale({ status: "done", number: "7", error_text: "Нет товара" }))).toBe(
+      "Накладная в 1С № 7: создана, 1С не провела: Нет товара",
+    );
+  });
+
+  it("переводит код отказа в причину, незнакомый код — в общую", () => {
+    expect(onecSaleText(sale({ status: "failed", error: "no_contract" }))).toBe(
+      "Накладная в 1С не создана: у клиента в 1С нет договора, образца договора нет",
+    );
+    expect(onecSaleText(sale({ status: "failed", error: "new_code" }))).toBe(
+      "Накладная в 1С не создана: 1С отказала",
+    );
   });
 });

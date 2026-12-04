@@ -170,6 +170,17 @@ ACTIONS: dict[str, set[str]] = {
     "orders.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Условия клиента: тип цены, отсрочка, кредитный лимит, отметка о документах.
     "orders.terms": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # Накладная в 1С из заказа (S10, D-121, D-156): менеджер своего заказа, руководители отдела
+    # продаж и бухгалтерия. 1С получает непроведённый документ; проводит бухгалтерия.
+    "orders.onec_sale": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.ACCOUNTANT,
+        Role.PLATFORM_OWNER,
+    },
+    # Режим накладной в 1С (A-022): черновик или CRM проводит. Выбирает бухгалтерия.
+    "orders.onec_post": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     # Документ 1С в заказе и отметка оплаты — бухгалтерия.
     "orders.documents": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     "orders.pay": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},

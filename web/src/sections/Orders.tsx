@@ -309,19 +309,20 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
   );
 }
 
-// «Склад работает в CRM» (S65, D-148). Пока склад вне CRM, «Отгружен» и «Товара нет»
-// отмечает менеджер заказа или РОП. Меняют РОП, директор и владелец платформы.
-function OrderSettings(props: { active: boolean; onClose: () => void; onChanged: () => void }) {
+// Настройки заказов. «Склад работает в CRM» (S65, D-148): РОП, директор, владелец платформы.
+// Режим накладной в 1С (A-022): черновик или CRM проводит — бухгалтерия.
+function OrderSettings(props: { setup: OrdersSetup; onClose: () => void; onChanged: () => void }) {
+  const { setup } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
 
-  async function change(active: boolean) {
+  async function change(path: string, body: object) {
     setBusy(true);
     setError("");
     setNote("");
     try {
-      await postJson(`${API}/settings/warehouse`, { warehouse_active: active });
+      await postJson(`${API}/settings/${path}`, body);
       setNote(o.warehouseSaved);
       props.onChanged();
     } catch (problem) {
@@ -333,16 +334,36 @@ function OrderSettings(props: { active: boolean; onClose: () => void; onChanged:
   return (
     <Modal title={o.settings} onClose={props.onClose}>
       <div className="form card-form">
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={props.active}
-            disabled={busy}
-            onChange={(event) => void change(event.target.checked)}
-          />
-          {o.warehouse}
-        </label>
-        <p className="form-hint">{props.active ? o.warehouseOn : o.warehouseOff}</p>
+        {setup.can_settings && (
+          <>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={setup.warehouse_active}
+                disabled={busy}
+                onChange={(event) =>
+                  void change("warehouse", { warehouse_active: event.target.checked })
+                }
+              />
+              {o.warehouse}
+            </label>
+            <p className="form-hint">{setup.warehouse_active ? o.warehouseOn : o.warehouseOff}</p>
+          </>
+        )}
+        {setup.can_onec_post && (
+          <>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={setup.onec_post}
+                disabled={busy}
+                onChange={(event) => void change("onec-post", { onec_post: event.target.checked })}
+              />
+              {o.onecPost}
+            </label>
+            <p className="form-hint">{setup.onec_post ? o.onecPostOn : o.onecPostOff}</p>
+          </>
+        )}
         {error && <ErrorLine text={error} />}
         {note && (
           <p className="muted" role="status">
@@ -419,7 +440,7 @@ export default function Orders({ me }: { me: Me }) {
       <div className="section-head">
         <PageTitle />
         <div className="head-actions">
-          {setup?.can_settings && (
+          {(setup?.can_settings || setup?.can_onec_post) && (
             <button className="ghost compact" type="button" onClick={() => setSettings(true)}>
               <Settings aria-hidden="true" />
               {o.settings}
@@ -448,7 +469,7 @@ export default function Orders({ me }: { me: Me }) {
       )}
       {settings && setup && (
         <OrderSettings
-          active={setup.warehouse_active}
+          setup={setup}
           onClose={() => setSettings(false)}
           onChanged={() => {
             resetOrdersSetup();

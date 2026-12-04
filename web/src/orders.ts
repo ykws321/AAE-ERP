@@ -3,7 +3,7 @@
 import { getJson } from "./api";
 import { formatMoney } from "./format";
 import { t } from "./strings";
-import type { Order, OrderCheck, OrderLine, OrderProduct, OrdersSetup } from "./types";
+import type { OnecSale, Order, OrderCheck, OrderLine, OrderProduct, OrdersSetup } from "./types";
 
 let setupCache: Promise<OrdersSetup> | null = null;
 
@@ -251,4 +251,14 @@ export function checkLevel(checks: { level: string }[]): "block" | "approval" | 
   if (checks.some((item) => item.level === "block")) return "block";
   if (checks.some((item) => item.level === "approval")) return "approval";
   return "ok";
+}
+
+// Строка итога накладной в 1С (S10): ждёт обмена, создаётся, создана с номером, отказ с причиной.
+export function onecSaleText(sale: OnecSale): string {
+  const s = t.orders.onecSale;
+  if (sale.status === "done" && sale.posted) return s.posted(sale.number);
+  if (sale.status === "done" && sale.error_text) return s.notPosted(sale.number, sale.error_text);
+  if (sale.status === "done") return s.done(sale.number);
+  if (sale.status === "failed") return s.failed(s.reasons[sale.error] ?? s.reasons.onec_refused);
+  return s[sale.status];
 }
