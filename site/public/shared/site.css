@@ -16,7 +16,9 @@ html.lead-open{overflow:hidden}
 .preview-bar a{color:#cbdb72;text-decoration:underline}
 
 /* ---------- о компании */
-.about{max-width:1560px;margin:auto;padding:clamp(70px,12vh,140px) clamp(18px,6vw,110px);display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(24px,5vw,90px);align-items:start}
+/* side margins as in the other sections (--pad of the layout); the heading column is never narrower than its longest
+   word: the title comes from the CRM and is not cut */
+.about{max-width:none;margin:auto;padding:clamp(70px,12vh,140px) var(--pad,clamp(18px,6vw,110px));display:grid;grid-template-columns:minmax(min-content,.8fr) minmax(0,1.2fr);gap:clamp(24px,5vw,90px);align-items:start}
 .about__text{display:grid;gap:1em;font-size:clamp(1.05rem,1.45vw,1.35rem);line-height:1.5;max-width:60ch}
 @media(max-width:899px){.about{grid-template-columns:1fr}}
 

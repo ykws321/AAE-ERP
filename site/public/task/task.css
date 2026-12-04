@@ -65,7 +65,7 @@ a{color:inherit;text-decoration:none}img{max-width:100%;display:block}
 #sats{position:absolute;inset:0}
 .sat{translate:-50% -50%;transition:scale .45s var(--ease)}
 .sat:hover{scale:1.06}
-.sat__lab{position:absolute;left:50%;top:96%;text-shadow:0 1px 10px rgba(0,0,0,.8);translate:-50% 0;width:max-content;max-width:164px;text-align:center;font:600 13.5px/1.25 var(--body)}
+.sat__lab{position:absolute;left:50%;top:96%;text-shadow:0 1px 10px rgba(0,0,0,.8);translate:-50% 0;margin-left:var(--nx,0px);width:max-content;max-width:164px;text-align:center;font:600 13.5px/1.25 var(--body)}
 .sat__lab span{display:block;font-weight:500;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
 
 /* build */
@@ -84,6 +84,8 @@ a{color:inherit;text-decoration:none}img{max-width:100%;display:block}
 .scene__a,.scene__b{background:center/contain no-repeat}
 .scene__b{opacity:0}
 .scene canvas{pointer-events:none}
+/* доска лежит на столе: мягкая тень по форме кадра */
+.scene>i,.scene canvas,.dish i{filter:drop-shadow(0 16px 22px rgba(56,38,20,.22)) drop-shadow(0 3px 4px rgba(56,38,20,.18))}
 .scene--bowls{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;align-content:center;aspect-ratio:auto}
 .scene--bowls>*{position:relative;inset:auto;height:auto}
 .leg{transition:opacity .5s var(--ease)}

@@ -57,18 +57,24 @@ ul{list-style:none;padding:0}
 .wall{position:relative;z-index:3;display:flex;height:48vh;height:48svh;min-height:280px}
 .band{position:relative;flex:1 1 0;min-width:0;background:var(--c);color:var(--on);transition:flex-grow .9s var(--ease)}
 @media(hover:hover) and (min-width:900px){.wall:hover .band{flex-grow:.8}.wall .band:hover{flex-grow:var(--hg,1.9)}}
-.band__tex{position:absolute;inset:0;background:center/cover}
-.band::after{content:"";position:absolute;inset:0;z-index:2;background:linear-gradient(to top,transparent,rgba(22,12,8,.4) 8%,rgba(22,12,8,.3) 20%,transparent 50%);pointer-events:none}
+/* --sp: how far the photo of a dry band runs on below it (fx.js Edge); the box is that much taller and clipped to the band */
+.band__tex{position:absolute;left:0;right:0;top:0;height:calc(100% + var(--sp,0px));background:center/cover;clip-path:inset(0 0 var(--sp,0px) 0)}
+/* the shade for the label is 0 at the lower edge: the band and what runs out of it below have one tone */
+.band::after{content:"";position:absolute;inset:0;z-index:2;background:linear-gradient(to top,rgba(22,12,8,0),rgba(22,12,8,.04) 3%,rgba(22,12,8,.15) 7%,rgba(22,12,8,.28) 12%,rgba(22,12,8,.3) 18%,rgba(22,12,8,.2) 30%,rgba(22,12,8,.07) 42%,rgba(22,12,8,0) 54%);pointer-events:none}
 .wall__flow{position:absolute;left:0;top:0;width:100%;z-index:1;pointer-events:none}
 .wall__vid{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 .band__label{position:absolute;z-index:3;left:clamp(10px,1.5vw,24px);right:10px;bottom:22px;display:grid;gap:3px}
 .band__label b{font:700 clamp(.9rem,1.22vw,1.2rem)/1.15 var(--display);letter-spacing:-.01em}
-.band__label{text-shadow:0 1px 12px rgba(20,10,6,.6)}
+.band__label{text-shadow:0 1px 2px rgba(20,10,6,.45),0 2px 16px rgba(20,10,6,.6)}
 .band__label i{font-style:normal;font-size:14px;line-height:1.3;opacity:.9}
 .hero__dust{position:absolute;inset:0;width:100%;height:100%;z-index:4;pointer-events:none}
-.wall::after{content:"";position:absolute;left:0;right:0;top:100%;height:18px;background:linear-gradient(rgba(26,19,16,.17),transparent);pointer-events:none}
-.band::before{content:"";position:absolute;inset:0;z-index:2;background:radial-gradient(460px circle at var(--mx,28%) var(--my,18%),rgba(255,255,255,.34),transparent 62%);mix-blend-mode:soft-light;pointer-events:none}
-.band__crumb{position:absolute;left:0;right:0;top:100%;height:40px;margin-top:-4px;background:repeat-x 0 0/720px 40px;pointer-events:none;z-index:1}
+.band::before{content:"";position:absolute;inset:0;z-index:2;background:radial-gradient(460px circle at var(--mx,28%) var(--my,18%),rgba(255,255,255,.34),transparent 62%);mix-blend-mode:soft-light;pointer-events:none;-webkit-mask:linear-gradient(to top,transparent,#000 24%);mask:linear-gradient(to top,transparent,#000 24%)}
+/* dry band: below its edge the same photo runs on to a ragged edge and falls apart into grains (fx.js Edge) */
+.band__edge{position:absolute;left:-16px;top:100%;width:calc(100% + 32px);z-index:1;pointer-events:none}
+/* dry band from one photo with its own heap edge (fx.js Heap): the canvas covers the band and runs on below it */
+.band__heap{position:absolute;left:0;top:0;width:100%;z-index:1;pointer-events:none}
+/* the band shows the page through the thin parts of the layer, the same as below it, so its lower edge leaves no line */
+.band.has-heap{background:none}.band.has-heap .band__tex{display:none}
 .ln__in{position:relative}
 .hero__copy{position:relative;z-index:2;flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,350px);align-items:end;gap:36px;padding:clamp(40px,6.2vh,70px) var(--pad) clamp(26px,4.6vh,48px)}
 .hero__title{font:800 clamp(2.7rem,9.3vw,10.4rem)/.93 var(--display);text-transform:uppercase;letter-spacing:-.025em}
@@ -93,6 +99,7 @@ ul{list-style:none;padding:0}
 .task__left,.task__right{position:relative}
 .big{font:800 clamp(2rem,5.6vw,5.9rem)/1 var(--display);letter-spacing:-.03em}
 .task .big{font-size:clamp(1.9rem,4.5vw,4.8rem)}
+.about .big{font-size:clamp(2rem,4.4vw,4.6rem)}
 .task__ghost{position:absolute;left:0;right:0;bottom:-.19em;padding-left:clamp(10px,2.4vw,40px);overflow:hidden;font:800 clamp(6rem,23vw,25rem)/.92 var(--display);letter-spacing:-.045em;text-transform:uppercase;white-space:nowrap;color:rgba(255,255,255,.13);pointer-events:none}
 .task__ghost span{display:inline-block}
 .opts{margin-top:clamp(20px,4vh,42px);display:grid}
