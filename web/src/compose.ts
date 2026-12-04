@@ -139,3 +139,9 @@ export function insertBlock(
 // Предел текста сообщения из системы. Instagram принимает не больше 1000 знаков (S71, D-123).
 export const MAX_TEXT = 4000;
 export const INSTAGRAM_MAX_TEXT = 1000;
+
+// Счётчик знаков у поля ответа: виден с 80 % предела. Набор не обрывается: за пределом
+// счётчик красный, над полем строка «Лишних: N», «Отправить» неактивна (владелец, 4 декабря 2026).
+export function textLimit(length: number, max: number): { show: boolean; over: number } {
+  return { show: length >= Math.ceil(max * 0.8), over: Math.max(0, length - max) };
+}

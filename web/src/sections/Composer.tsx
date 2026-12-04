@@ -31,6 +31,7 @@ import {
   insertBlock,
   INSTAGRAM_MAX_TEXT,
   MAX_TEXT,
+  textLimit,
   PICKS,
 } from "../compose";
 import { t } from "../strings";
@@ -135,6 +136,7 @@ export default function Composer(props: {
   function send(event?: FormEvent) {
     event?.preventDefault();
     if (props.busy) return;
+    if (limit.over > 0) return;
     if (editing) {
       const changed = text;
       if (!changed.trim()) return;
@@ -248,6 +250,7 @@ export default function Composer(props: {
   }
 
   const hasContent = Boolean(text.trim()) || files.length > 0 || Boolean(voice);
+  const limit = textLimit(text.length, maxText);
   const waves = [
     ...new Array<number>(LIVE_BARS - recorder.levels.length).fill(0),
     ...recorder.levels,
@@ -282,6 +285,18 @@ export default function Composer(props: {
     <>
       {windows}
       <form className="composer" onSubmit={send}>
+        {limit.show && (
+          <div
+            id="composer-limit"
+            className={limit.over > 0 ? "composer-limit over" : "composer-limit"}
+            role={limit.over > 0 ? "alert" : undefined}
+          >
+            {limit.over > 0 && (
+              <span>{t.chat.textOver(Boolean(props.textOnly), maxText, limit.over)}</span>
+            )}
+            <span className="num">{t.chat.textCount(text.length, maxText)}</span>
+          </div>
+        )}
         {(reply || editing) && (
           <div className="composer-quote">
             {editing ? <Pencil aria-hidden="true" /> : <Reply aria-hidden="true" />}
@@ -509,7 +524,6 @@ export default function Composer(props: {
                 ref={field}
                 rows={1}
                 value={text}
-                maxLength={maxText}
                 aria-label={t.chat.editing}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={onKey}
@@ -520,7 +534,7 @@ export default function Composer(props: {
               type="submit"
               aria-label={t.chat.saveEdit}
               title={t.chat.saveEdit}
-              disabled={props.busy || !text.trim()}
+              disabled={props.busy || !text.trim() || limit.over > 0}
             >
               <Check aria-hidden="true" />
             </button>
@@ -554,15 +568,9 @@ export default function Composer(props: {
                 ref={field}
                 rows={1}
                 value={text}
-                maxLength={maxText}
                 aria-label={files.length > 0 ? t.chat.caption : t.chat.message}
-                placeholder={
-                  files.length > 0
-                    ? t.chat.caption
-                    : props.textOnly
-                      ? t.chat.instagramLimit
-                      : t.chat.message
-                }
+                aria-describedby={limit.show ? "composer-limit" : undefined}
+                placeholder={files.length > 0 ? t.chat.caption : t.chat.message}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={onKey}
               />
@@ -584,7 +592,7 @@ export default function Composer(props: {
                 type="submit"
                 aria-label={t.chat.send}
                 title={t.chat.send}
-                disabled={props.busy || !hasContent || props.blocked}
+                disabled={props.busy || !hasContent || props.blocked || limit.over > 0}
               >
                 <Send aria-hidden="true" />
               </button>

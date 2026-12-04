@@ -2390,9 +2390,24 @@ p.qr-done {
 .composer {
   position: relative;
   display: grid;
+  /* Колонка не шире строки: длинное слово без пробелов переносится, а не растягивает поле. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
+}
+/* Счётчик знаков у поля ответа: виден с 80 % предела, за пределом — красный. */
+.composer-limit {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: flex-end;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.composer-limit.over {
+  justify-content: space-between;
+  color: var(--danger);
 }
 .composer-row {
   display: flex;
@@ -2428,6 +2443,7 @@ p.qr-done {
   padding: 10px 4px;
   font: inherit;
   color: var(--ink);
+  overflow-wrap: anywhere;
   resize: none;
   field-sizing: content;
   background: none;

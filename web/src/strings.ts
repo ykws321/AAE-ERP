@@ -4000,7 +4000,10 @@ export const t = {
     instagramLogoutAsk: "Система перестанет читать Instagram. Диалоги останутся. Продолжить?",
     instagramRead:
       "Система спрашивает Meta о новых сообщениях раз в минуту. Сообщения до подключения она не читает. Из системы уходит только текст до 1000 знаков.",
-    instagramLimit: "Instagram: только текст, не больше 1000 знаков.",
+    // Предел текста у поля ответа: счётчик и строка над полем за пределом.
+    textCount: (length: number, max: number) => `${length} / ${max}`,
+    textOver: (instagram: boolean, max: number, over: number) =>
+      `${instagram ? "Instagram принимает" : "Сообщение принимает"} до ${max} знаков. Лишних: ${over}.`,
     numberTitle: "Название номера",
     numberHint: "Пример: «Тимур, рабочий» или «Общий, отдел продаж».",
     owner: "Ответственный за номер",
