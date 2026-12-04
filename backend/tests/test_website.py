@@ -417,6 +417,7 @@ def test_worker_sends_the_key_only_in_the_header(db, monkeypatch):
     def fake_open(request, timeout):
         seen["url"] = request.full_url
         seen["auth"] = request.get_header("Authorization")
+        seen["agent"] = request.get_header("User-agent")
         seen["body"] = request.data
         return Answer()
 
@@ -427,6 +428,8 @@ def test_worker_sends_the_key_only_in_the_header(db, monkeypatch):
     assert real_call("https://aae.kz/", "POST", "/api/crm/publish", body={"a": 1}) == {"ok": True}
     assert seen["url"] == "https://aae.kz/api/crm/publish"
     assert seen["auth"] == "Bearer site-key-0123456789abcdef"
+    # Cloudflare не пускает подпись Python-urllib: у CRM своя подпись.
+    assert seen["agent"].startswith("AAE-CRM/")
     assert b"site-key" not in seen["body"]
 
 
@@ -439,3 +442,18 @@ def test_every_site_field_has_a_label_in_the_web_app():
     assert keys_of("siteMaterials") == set(content.SCHEMA["materials"])
     assert keys_of("siteFlows") == set(content.SCHEMA["flows"])
     assert keys_of("siteScenes") == {key or "none" for key in content.SCHEMA["scenes"]}
+
+
+def test_cloudflare_block_has_its_own_code(db, monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from apps.website.worker import call as real_call
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    vault.set_value("site_key", "site-key-0123456789abcdef", actor=None)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(worker.SiteError, match="site_blocked"):
+        real_call("https://aae.kz", "GET", "/api/crm/leads")

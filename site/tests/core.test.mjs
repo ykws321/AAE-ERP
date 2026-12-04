@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canonicalUrl, checkLead, contactHref, embedJson, merge, renderParagraphs, renderText } from "../worker/core.js";
+import { PAGE_CSP, canonicalUrl, checkLead, contactHref, embedJson, merge, renderParagraphs, renderText } from "../worker/core.js";
 import defaults from "../content.json" with { type: "json" };
 
 test("text formats escape the text", () => {
@@ -57,4 +57,10 @@ test("www leads to the main address", () => {
   assert.equal(canonicalUrl(new URL("https://www.almatyagroexport.kz/preview?k=1")), "https://almatyagroexport.kz/preview?k=1");
   assert.equal(canonicalUrl(new URL("http://www.almatyagroexport.kz/")), "https://almatyagroexport.kz/");
   assert.equal(canonicalUrl(new URL("https://almatyagroexport.kz/")), null);
+});
+
+test("page policy lets in Cloudflare analytics and nothing else new", () => {
+  assert.match(PAGE_CSP, /script-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/static\.cloudflareinsights\.com;/);
+  assert.match(PAGE_CSP, /connect-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/cloudflareinsights\.com;/);
+  assert.doesNotMatch(PAGE_CSP, /unsafe-eval|\*/);
 });

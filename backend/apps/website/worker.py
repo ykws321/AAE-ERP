@@ -12,6 +12,8 @@ from apps.vault import service as vault
 
 TIMEOUT = 20
 MAX_ANSWER = 2_000_000
+# Своя подпись запроса: защита Cloudflare не пускает подпись Python-urllib (ошибка 1010, W02).
+USER_AGENT = "AAE-CRM/1.0 (+https://almatyagroexport.kz)"
 
 
 class SiteError(Exception):
@@ -34,6 +36,7 @@ def call(base: str, method: str, path: str, *, body=None, data: bytes | None = N
         data = json.dumps(body, ensure_ascii=False).encode()
     request = urllib.request.Request(base.rstrip("/") + path, data=data, method=method)
     request.add_header("Authorization", f"Bearer {key}")
+    request.add_header("User-Agent", USER_AGENT)
     request.add_header("Accept", "application/json")
     if data is not None:
         request.add_header("Content-Type", content_type)
@@ -56,6 +59,8 @@ def call(base: str, method: str, path: str, *, body=None, data: bytes | None = N
 def _code(status: int) -> str:
     if status == 401:
         return "site_key_wrong"
+    if status == 403:
+        return "site_blocked"
     if status == 503:
         return "site_key_not_set"
     if status == 413:
