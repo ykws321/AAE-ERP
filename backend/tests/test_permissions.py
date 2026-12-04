@@ -28,6 +28,7 @@ MACHINE_ROUTES = {
     "/onec/tasks/{task_id}": ConnectorAuth,
     # Печатная форма накладной в заказ (S90).
     "/onec/tasks/{task_id}/file": ConnectorAuth,
+    "/onec/acts/{act_id}": ConnectorAuth,
     "/chat/hook": HookAuth,
 }
 # Право на действие для маршрутов раздела «Сообщения». Первое совпадение по концу пути.

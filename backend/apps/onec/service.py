@@ -18,9 +18,10 @@ from django.utils import timezone
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
+from config import files
 from config.errors import ApiProblem
 
-from .models import ConnectorToken, RawRecord, SyncRun, WriteTask
+from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
 
 MAX_RECORDS = 500  # столько записей принимает 1 запрос
 BUILD_LOCK = 7303  # номер замка базы на время сборки таблиц из сырого слоя
@@ -427,7 +428,7 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
                                          done_at__gte=since).order_by("id")[:20]  # fmt: skip
     tasks += [{"id": task.pk, "kind": "print", "ref": task.onec_ref, "number": task.onec_number}
               for task in unprinted]  # fmt: skip
-    return tasks
+    return tasks + _take_acts()
 
 
 def done_sales(order_ids) -> dict[int, WriteTask]:
@@ -495,3 +496,95 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
            data={"order": task.order_id, "token": token.name, "error": error,
                  "client_linked": linked})  # fmt: skip
     return task
+
+
+# Акт сверки (A-031, D-165): период не длиннее 2 лет; код ошибки коннектора — из списка.
+ACT_YEARS = 2
+ACT_ERRORS = {"client_not_in_onec", "no_organization", "closed_period", "onec_refused"}
+
+
+def request_act(client_id: int, client_ref: str, start: date, end: date, *, user,
+                request=None) -> ActTask:  # fmt: skip
+    """Задание «акт сверки» для коннектора. Акт уже в работе — отдаёт его, второго нет."""
+    today = timezone.localdate()
+    if not client_ref:
+        raise ApiProblem(422, "client_not_in_onec")
+    if start > end or end > today or start < end.replace(year=end.year - ACT_YEARS):
+        raise ApiProblem(422, "bad_period")
+    alive = [ActTask.Status.QUEUED, ActTask.Status.TAKEN]
+    try:
+        with transaction.atomic():
+            act = ActTask.objects.create(client_id=client_id, client_ref=client_ref, start=start,
+                                         end=end, created_by=user)  # fmt: skip
+    except IntegrityError:
+        return ActTask.objects.get(client_id=client_id, status__in=alive)
+    record("onec.act_queued", actor=user, request=request, obj=act,
+           data={"client": client_id, "start": start.isoformat(),
+                 "end": end.isoformat()})  # fmt: skip
+    return act
+
+
+def acts_of(client_id: int, limit: int = 5) -> list[ActTask]:
+    """Последние акты сверки клиента: новые первыми."""
+    return list(ActTask.objects.filter(client_id=client_id).order_by("-id")[:limit])
+
+
+def _take_acts() -> list[dict]:
+    """Акты для коннектора: новые и взятые давно, но без ответа (как задания записи)."""
+    edge = timezone.now() - timedelta(minutes=RETAKE_MINUTES)
+    with transaction.atomic():
+        open_ = Q(status=ActTask.Status.QUEUED) | Q(status=ActTask.Status.TAKEN, taken_at__lt=edge)
+        rows = list(ActTask.objects.select_for_update().filter(open_).order_by("id")[:20])
+        now = timezone.now()
+        for act in rows:
+            act.status, act.taken_at = ActTask.Status.TAKEN, now
+            act.save(update_fields=["status", "taken_at"])
+    return [{"id": act.pk, "kind": "act", "client": act.client_ref, "start": act.start.isoformat(),
+             "end": act.end.isoformat()} for act in rows]  # fmt: skip
+
+
+def finish_act(token: ConnectorToken, act_id: int, *, number: str = "", name: str = "",
+               data: bytes = b"", error: str = "", text: str = "") -> ActTask:  # fmt: skip
+    """Ответ коннектора по акту: PDF формы 1С или код ошибки. Повтор готового акта — без записи."""
+    if bool(data) == bool(error):
+        raise ApiProblem(422, "bad_result")
+    if error and error not in ACT_ERRORS:
+        raise ApiProblem(422, "unknown_error")
+    if data and not data.startswith(b"%PDF-"):
+        raise ApiProblem(422, "attachment_type")
+    path = files.save("acts", name, data) if data else ""
+    try:
+        with transaction.atomic():
+            act = ActTask.objects.select_for_update().filter(pk=act_id).first()
+            if act is None:
+                raise ApiProblem(404, "not_found")
+            if act.status == ActTask.Status.DONE:
+                if path:
+                    files.remove(path)
+                return act  # повтор того же ответа
+            if act.status != ActTask.Status.TAKEN:
+                raise ApiProblem(409, "task_not_taken")
+            act.done_at = timezone.now()
+            if data:
+                act.status, act.onec_number, act.name, act.path = (ActTask.Status.DONE, number,
+                                                                    name, path)  # fmt: skip
+                act.size, act.digest = len(data), hashlib.sha256(data).hexdigest()
+            else:
+                act.status, act.error, act.error_text = ActTask.Status.FAILED, error, text[:500]
+            act.save()
+    except Exception:
+        if path:
+            files.remove(path)
+        raise
+    record("onec.act_done" if data else "onec.act_failed", obj=act,
+           data={"client": act.client_id, "token": token.name, "error": error,
+                 "size": len(data)})  # fmt: skip
+    return act
+
+
+def act_file(client_id: int, act_id: int) -> tuple[str, str]:
+    """Файл готового акта клиента: путь и имя. Чужой клиент или акт без файла — 404."""
+    act = ActTask.objects.filter(pk=act_id, client_id=client_id, status=ActTask.Status.DONE).first()
+    if act is None or not act.path:
+        raise ApiProblem(404, "not_found")
+    return act.path, act.name

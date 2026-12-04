@@ -1681,3 +1681,15 @@ export type Prospect = {
 };
 
 export type ProspectPage = { items: Prospect[]; total: number };
+
+// Акт сверки клиента (A-031): задание коннектору 1С и итог.
+export type ClientAct = {
+  id: number;
+  start: string;
+  end: string;
+  status: "queued" | "taken" | "done" | "failed";
+  number: string;
+  error: string;
+  created_at: string;
+  done_at: string | null;
+};

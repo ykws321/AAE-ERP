@@ -110,3 +110,50 @@ class WriteTask(models.Model):
 
     def __str__(self):
         return f"заказ {self.order_id}: {self.status}"
+
+
+class ActTask(models.Model):
+    """Акт сверки по запросу менеджера (A-031, D-165).
+
+    CRM кладёт задание: клиент и период. Коннектор на ПК с 1С заполняет документ «Акт сверки
+    взаиморасчетов» по проводкам счетов расчётов, записывает его без проведения и печатает
+    форму 1С в PDF. Файл ложится в задание: менеджер скачивает его в карточке клиента."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "ждёт обмена"
+        TAKEN = "taken", "коннектор печатает"
+        DONE = "done", "готов"
+        FAILED = "failed", "ошибка 1С"
+
+    client_id = models.PositiveIntegerField(db_index=True)
+    client_ref = models.CharField(max_length=36)
+    start = models.DateField()
+    end = models.DateField()
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    onec_number = models.CharField(max_length=40, blank=True)
+    error = models.CharField(max_length=40, blank=True)
+    error_text = models.CharField(max_length=500, blank=True)
+    name = models.CharField(max_length=255, blank=True)
+    path = models.CharField(max_length=255, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    digest = models.CharField(max_length=64, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    taken_at = models.DateTimeField(null=True, blank=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        # 1 акт в работе на клиента: 2 нажатия разом не дают 2 документа в 1С.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client_id"],
+                condition=models.Q(status__in=["queued", "taken"]),
+                name="onec_acttask_one_alive",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Акт сверки {self.pk}: клиент {self.client_id}, {self.start}–{self.end}"

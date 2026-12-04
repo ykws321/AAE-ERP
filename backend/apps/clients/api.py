@@ -3,11 +3,15 @@
 from datetime import date, datetime
 from typing import Literal
 
+from django.http import FileResponse
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
 from apps.deals import service as deals
+from apps.ledger import service as ledger
+from apps.onec import service as onec
+from config import files
 
 from . import dedup, importer, service
 
@@ -352,3 +356,59 @@ def update_client(request, client_id: int, body: ClientIn):
 def read_client(request, client_id: int):
     """Карточка клиента. Клиента видит каждая роль с разделом «Клиенты»."""
     return _client(service.get_client(client_id))
+
+
+class ActIn(Schema):
+    """Период акта сверки (A-031)."""
+
+    start: date
+    end: date
+
+
+class ActOut(Schema):
+    id: int
+    start: date
+    end: date
+    status: str
+    number: str
+    error: str
+    created_at: datetime
+    done_at: datetime | None
+
+
+def _act(act) -> dict:
+    return {"id": act.pk, "start": act.start, "end": act.end, "status": act.status,
+            "number": act.onec_number, "error": act.error, "created_at": act.created_at,
+            "done_at": act.done_at}  # fmt: skip
+
+
+@router.get("/{client_id}/acts", response=list[ActOut])
+@require_section("clients")
+@require_action("clients.act")
+def list_acts(request, client_id: int):
+    """Последние акты сверки клиента (A-031)."""
+    service.get_client(client_id)
+    return [_act(act) for act in onec.acts_of(client_id)]
+
+
+@router.post("/{client_id}/acts", response=ActOut)
+@require_section("clients")
+@require_action("clients.act")
+def request_act(request, client_id: int, body: ActIn):
+    """Акт сверки за период: коннектор 1С печатает форму 1С и кладёт PDF в карточку."""
+    client = service.get_client(client_id)
+    ref = client.onec_ref or ledger.client_onec_ref(client_id)
+    act = onec.request_act(client_id, ref, body.start, body.end, user=request.user,
+                           request=request)  # fmt: skip
+    return _act(act)
+
+
+@router.get("/{client_id}/acts/{act_id}/file")
+@require_section("clients")
+@require_action("clients.act")
+def act_file(request, client_id: int, act_id: int):
+    service.get_client(client_id)
+    relative, name = onec.act_file(client_id, act_id)
+    path = files.path_of(relative)
+    return FileResponse(path.open("rb"), as_attachment=True, filename=name,
+                        content_type="application/pdf")  # fmt: skip
