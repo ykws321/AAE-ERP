@@ -1000,21 +1000,41 @@ MUTATIONS = [
         'row.owner_id != user.pk and not has_action(user, "orders.all")',
         "False",
     ),
-    # Закуп по отметке склада (S65, D-142): новая отметка — новая задача, закрытие 1 раз.
+    # Закуп (S65, D-147): новая отметка — новая задача; поступление 1С после «Заказали» закрывает.
     (
         "apps/orders/service.py",
-        'line.purchase_done_at, line.purchase_done_by, line.purchase_note = None, None, ""',
+        'line.purchase_ordered_at, line.purchase_ordered_by, line.purchase_note = None, None, ""',
         'line.purchase_note = ""',
     ),
-    (
-        "apps/orders/service.py",
-        "filter(missing=True, purchase_done_at=None)",
-        "filter(missing=True)",
-    ),
+    ("apps/orders/service.py", "if line.pk not in received]", "]"),
+    ("apps/orders/service.py", 'if row["day"] >= day), None)', "), None)"),
     (
         "apps/orders/service.py",
         "filter(pk=line_id, missing=True).first()",
         "filter(pk=line_id).first()",
+    ),
+    # «Склад работает в CRM» (S65, D-148): выключен — отметки у отдела продаж, включён — у склада.
+    (
+        "apps/orders/service.py",
+        '    return has_action(user, "orders.work") and not warehouse_active()',
+        '    return has_action(user, "orders.work")',
+    ),
+    (
+        "apps/orders/service.py",
+        '    ship = has_action(user, "orders.ship") or (work and can_ship(user))',
+        '    ship = has_action(user, "orders.ship")',
+    ),
+    ("apps/orders/service.py", "    if before != active:", "    if True:"),
+    ("apps/orders/service.py", "    if not isinstance(active, bool):", "    if False:"),
+    (
+        "apps/orders/service.py",
+        "    _need_ship(user)\n    note = _text(note, MAX_NOTE)\n",
+        "    note = _text(note, MAX_NOTE)\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "    _need_ship(user)\n    note = _text(note, MAX_MISSING_NOTE)\n",
+        "    note = _text(note, MAX_MISSING_NOTE)\n",
     ),
     # Раздел «Сайт» (W05, D-146): публикует директор, адрес задаёт владелец, агент без цен,
     # черновик с ошибкой не идёт на сайт, правка агента с ошибкой не идёт в черновик.

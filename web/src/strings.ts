@@ -44,6 +44,7 @@ export const t = {
     sales_head: "Отдел сегодня",
     director: "Компания",
     accountant: "Документы и оплаты",
+    purchaser: "Закуп",
   } as Record<string, string>,
   // Состояние обмена с 1С (S47): коды onec.EXCHANGE_STATES.
   exchangeStates: {
@@ -57,6 +58,7 @@ export const t = {
     sales_head: "Отдел",
     director: "Компания",
     accountant: "Оплаты",
+    purchaser: "Закуп",
   } as Record<string, string>,
   loading: "Загрузка…",
   loadError: "Система не отвечает. Проверьте связь и обновите страницу.",
@@ -106,6 +108,7 @@ export const t = {
     waiting_closed: "Запись листа ожидания уже закрыта. Обновите экран.",
     lost_name_required: "Введите название товара, как его назвал клиент.",
     purchase_closed: "Закуп по этой строке уже отмечен. Обновите экран.",
+    warehouse_marks: "Склад работает в CRM: «Отгружен» и «Товара нет» отмечает склад.",
     connector_name_taken: "Ключ с таким именем уже есть. Назовите коннектор по-другому.",
     connector_name_required: "Назовите коннектор, например office-pc.",
     // Второй фактор (T12).
@@ -459,6 +462,7 @@ export const t = {
     accountant: "Бухгалтер",
     storekeeper: "Кладовщик",
     catalog_keeper: "Ответственный за справочник",
+    purchaser: "Менеджер по закупу",
     platform_owner: "Владелец платформы",
     agent: "Агент",
   } as Record<string, string>,
@@ -919,7 +923,7 @@ export const t = {
     agentDrafts: "Агент дал черновики",
     today: "сегодня",
     missing: (days: number) => `Товара не было за ${days} дн.`,
-    missingHint: "Склад отметил «Товара нет» при сборке заказа. Это спрос для закупа.",
+    missingHint: "Строки заказов с отметкой «Товара нет» при сборке. Это спрос для закупа.",
     missingLine: (clients: number, lines: number) => `клиентов: ${clients} · строк: ${lines}`,
     missingNone: "Склад не отмечал «Товара нет».",
     waitingList: (count: number) => `Лист ожидания: клиентов ждут товар — ${count}.`,
@@ -1877,10 +1881,19 @@ export const t = {
     manual: "вне прайса",
     // Склад (S38): строка без товара, сборка.
     missingMark: "нет на складе",
-    // Задача бухгалтерии на закуп по отметке склада (S65).
-    purchaseWaiting: "Закуп: ждёт бухгалтерию",
-    purchaseDone: (moment: string, who: string, note: string) =>
-      [`Закуп сделан ${moment}`, who, note].filter(Boolean).join(" · "),
+    // Задача закупа по отметке «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
+    purchaseWaiting: "Закуп: ждёт закупщика",
+    purchaseOrdered: (moment: string, who: string, note: string) =>
+      [`Заказали у поставщика ${moment}`, who, note].filter(Boolean).join(" · "),
+    purchaseReceived: (day: string, number: string) =>
+      number ? `Пришло в 1С ${day}, поступление № ${number}` : `Пришло в 1С ${day}`,
+    // «Склад работает в CRM» (S65, D-148).
+    settings: "Настройки заказов",
+    warehouse: "Склад работает в CRM",
+    warehouseOn: "Склад сам отмечает «Собран», «Отгружен» и «Товара нет».",
+    warehouseOff:
+      "Склад работает вне CRM. «Отгружен» и «Товара нет» отмечает менеджер заказа или РОП.",
+    warehouseSaved: "Настройка сохранена.",
     missingCount: (count: number) => `Товара нет: ${count}`,
     packedMark: "Собран",
     packedBy: (who: string, when: string) => (who ? `Собрал ${who}, ${when}` : `Собран ${when}`),
@@ -2197,7 +2210,7 @@ export const t = {
     hours: (value: string) => `${value} ч`,
     // Причина упущенного спроса (S35): 5 причин отказа и отметка склада.
     lostReasons: {
-      missing: "Склад: товара нет при сборке",
+      missing: "Товара нет при сборке",
       no_stock: "Нет на складе",
       no_docs: "Нет с документами",
       not_in_range: "Нет в ассортименте",
@@ -2796,7 +2809,7 @@ export const t = {
       class_a:
         "Клиенты, которые дают 80% суммы отгрузок системы за 365 дней. По марже класс посчитаем после чтения продаж 1С.",
       waitlist:
-        "Клиенты, чью строку заказа склад отметил «Товара нет» за 90 дней. Товар можно не выбирать: тогда — все такие клиенты.",
+        "Клиенты, чью строку заказа отметили «Товара нет» за 90 дней. Товар можно не выбирать: тогда — все такие клиенты.",
       product: "Клиенты, которым товар отгружен за 90 дней.",
       white_spot:
         "Клиенты, которые за 365 дней брали товар 1 группы и не брали товар другой группы.",
@@ -3341,9 +3354,10 @@ export const t = {
     "orders.terms_changed": "Условия клиента изменены",
     "orders.packed": "Заказ собран на складе",
     "orders.unpacked": "Заказ возвращён в сборку",
-    "orders.line_missing": "Склад: товара нет",
+    "orders.line_missing": "Заказ: товара нет",
     "orders.line_found": "Склад: товар есть",
-    "orders.purchase_done": "Бухгалтерия: закуп сделан",
+    "orders.purchase_ordered": "Закуп: заказали у поставщика",
+    "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
     "prices.downloaded": "Прайс скачан",
     "reports.exported": "Отчёт выгружен в Excel",
     "reports.analysis": "Разбор ИИ по прогнозу компании",
@@ -3398,9 +3412,10 @@ export const t = {
     "orders.terms_changed": "Условия клиента изменены",
     "orders.packed": "Собран на складе",
     "orders.unpacked": "Возвращён в сборку",
-    "orders.line_missing": "Склад: товара нет",
+    "orders.line_missing": "Заказ: товара нет",
     "orders.line_found": "Склад: товар есть",
-    "orders.purchase_done": "Бухгалтерия: закуп сделан",
+    "orders.purchase_ordered": "Закуп: заказали у поставщика",
+    "orders.warehouse_set": "Изменена настройка «Склад работает в CRM»",
   } as Record<string, string>,
   // Раздел «Прайс» (S34, D-069): сборка прайса под индустрию и отправка клиенту.
   prices: {
@@ -4146,17 +4161,22 @@ export const t = {
     searchHint: "Найти товар для замены",
     add: (name: string) => `Добавить «${name}»`,
     saveList: "Сохранить замены",
-    // Экран бухгалтера: закуп по отметкам склада «Товара нет» (S65).
+    // Экран закупа (S65, D-147): РОП и менеджеры по закупу.
     purchases: "Закуп: товара нет",
+    purchasesNone: "Задач закупа нет. Отметка «Товара нет» в заказе даст задачу здесь.",
     purchaseLine: (product: string, quantity: string, unit: string) =>
       `${product}: ${quantity} ${unit}`.trim(),
     purchaseFrom: (order: number, client: string) => `Заказ № ${order} · ${client}`,
     purchaseMark: (moment: string, who: string, note: string) =>
-      [`склад ${moment}`, who, note].filter(Boolean).join(" · "),
-    purchaseDone: "Закуп сделан",
-    purchaseTitle: (product: string) => `Закуп сделан: ${product}`,
-    purchaseNote: "Заметка для менеджера",
-    purchaseHint: "Менеджер увидит отметку в строке заказа.",
+      [`товара нет с ${moment}`, who, note].filter(Boolean).join(" · "),
+    purchaseOrdered: (moment: string, who: string, note: string) =>
+      [`заказали ${moment}`, who, note].filter(Boolean).join(" · "),
+    purchaseDone: "Заказали у поставщика",
+    purchaseTitle: (product: string) => `Заказали у поставщика: ${product}`,
+    purchaseNote: "Заметка: поставщик, срок прихода",
+    purchaseHint:
+      "Менеджер увидит отметку в строке заказа. Задача закроется сама, когда бухгалтер оприходует товар в 1С.",
+    purchaseWaitReceipt: "Ждём поступление в 1С",
     openOrder: "Открыть заказ",
   },
 };

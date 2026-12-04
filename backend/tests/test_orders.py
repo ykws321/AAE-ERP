@@ -17,7 +17,7 @@ from apps.clients.models import Client, Contact
 from apps.deals.models import Deal
 from apps.jobs import service as jobs
 from apps.orders import render, service
-from apps.orders.models import File, Line, Order, Terms
+from apps.orders.models import File, Line, Order, OrderSetting, Terms
 from apps.printing import service as printing
 
 from . import test_channels as chat
@@ -39,7 +39,14 @@ def people(make_user):
         "accountant": make_user(email="acc@example.kz", role=Role.ACCOUNTANT),
         "storekeeper": make_user(email="store@example.kz", role=Role.STOREKEEPER),
         "marketer": make_user(email="mark@example.kz", role=Role.MARKETER),
+        "purchaser": make_user(email="buy@example.kz", role=Role.PURCHASER, first_name="Айдос"),
     }
+
+
+@pytest.fixture
+def warehouse(db):
+    """Склад работает в CRM (D-148): «Отгружен» и «Товара нет» отмечает только склад."""
+    return OrderSetting.objects.create(key=service.WAREHOUSE_KEY, value=True)
 
 
 @pytest.fixture
@@ -532,7 +539,8 @@ def test_reserve_expires_and_the_manager_extends_it(client, people, kinds, shop,
     assert again["stage"] == "reserve" and again["reserve_released"] is False
 
 
-def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop, cafe):
+def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop, cafe,
+                                                     warehouse):  # fmt: skip
     order = confirmed(client, people, kinds, shop, cafe)
     number = order["id"]
     back = post_json(client, f"{API}/{number}/draft").json()
@@ -659,7 +667,8 @@ def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe
 # --- Файлы ------------------------------------------------------------------------------------
 
 
-def test_order_copy_and_picking_list_have_the_right_content(client, people, kinds, shop, cafe):
+def test_order_copy_and_picking_list_have_the_right_content(client, people, kinds, shop, cafe,
+                                                            warehouse):  # fmt: skip
     import pypdf
 
     order = confirmed(client, people, kinds, shop, cafe)
@@ -672,6 +681,87 @@ def test_order_copy_and_picking_list_have_the_right_content(client, people, kind
     sheet = client.get(f"{API}/{order['id']}/picking")
     text = "".join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(sheet.content)).pages)
     assert "Склад с документами" in text and "P-1" in text and "26 000" not in text
+
+
+def test_sales_marks_shipment_while_the_warehouse_works_outside_the_crm(client, people, kinds,
+                                                                        shop, cafe):  # fmt: skip
+    """Склад пока вне CRM (S65, D-148): «Отгружен» и «Товара нет» отмечает тот, кто ведёт заказ.
+
+    РОП включает склад: эти отметки снова делает только склад. Сделанное для склада осталось."""
+    order = confirmed(client, people, kinds, shop, cafe, deferral_days=7,
+                      credit_limit=Decimal("100000"))  # fmt: skip
+    number, line = order["id"], order["lines_items"][0]["id"]
+    assert client.get(f"{API}/setup").json()["warehouse_active"] is False
+    assert "missing" in order["actions"] and "picking" in order["actions"]
+    # Чужой менеджер заказ не видит и отметить не может.
+    chat.login(client, people["other"])
+    assert post_json(client, f"{API}/{number}/missing", {"line_id": line}).status_code == 404
+    chat.login(client, people["manager"])
+    marked = post_json(client, f"{API}/{number}/missing", {"line_id": line, "note": "Нет"}).json()
+    assert marked["lines_items"][0]["missing"] is True
+    chat.login(client, people["purchaser"])
+    assert [row["line_id"] for row in client.get(f"{API}/purchases").json()] == [line]
+    chat.login(client, people["manager"])
+    found = post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False})
+    assert found.json()["lines_items"][0]["missing"] is False
+
+    to_shipment(client, people, number)
+    rows = client.get(f"{API}/attention").json()
+    assert (number, "ship") in [(row["id"], row["reason"]) for row in rows]
+    assert "ship" in client.get(f"{API}/{number}").json()["actions"]
+    # Склад и сейчас может отметить: роль и права склада не убраны.
+    chat.login(client, people["storekeeper"])
+    assert client.get(f"{API}/{number}").json()["actions"] == ["pack", "missing", "ship", "picking"]
+
+    # Настройку меняют РОП, директор и владелец платформы. Менеджер — нет.
+    chat.login(client, people["manager"])
+    setting = f"{API}/settings/warehouse"
+    assert post_json(client, setting, {"warehouse_active": True}).status_code == 403
+    chat.login(client, people["head"])
+    wrong = post_json(client, setting, {"warehouse_active": "yes"})
+    assert wrong.json() == {"error": "bad_request"}
+    turned = post_json(client, setting, {"warehouse_active": True})
+    assert turned.json() == {"warehouse_active": True}
+    post_json(client, setting, {"warehouse_active": True})  # без изменения — без записи в журнал
+    log = AuditLog.objects.get(action="orders.warehouse_set")
+    assert (log.data, log.actor_id) == ({"before": False, "after": True}, people["head"].pk)
+    assert client.get(f"{API}/setup").json()["warehouse_active"] is True
+    with pytest.raises(service.ApiProblem):
+        service.set_warehouse(people["head"], "yes")
+
+    chat.login(client, people["manager"])
+    seen = client.get(f"{API}/{number}").json()
+    assert "ship" not in seen["actions"] and "missing" not in seen["actions"]
+    assert client.get(f"{API}/setup").json()["can_ship"] is False
+    assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "warehouse_marks"}
+    missing = post_json(client, f"{API}/{number}/missing", {"line_id": line})
+    assert missing.json() == {"error": "warehouse_marks"}
+    assert (number, "ship") not in [
+        (row["id"], row["reason"]) for row in client.get(f"{API}/attention").json()
+    ]
+    chat.login(client, people["storekeeper"])
+    done = post_json(client, f"{API}/{number}/shipped").json()
+    assert (done["stage"], done["shipped_by"]) == ("payment", "store@example.kz")
+
+
+def to_shipment(client, people, number):
+    """Заказ с отсрочкой: бухгалтер кладёт накладную, менеджер отдаёт её водителю."""
+    chat.login(client, people["accountant"])
+    upload(client, number, "Накладная.pdf", "waybill")
+    chat.login(client, people["manager"])
+    assert post_json(client, f"{API}/{number}/handed").json()["stage"] == "shipment"
+
+
+def test_manager_ships_own_order_while_the_warehouse_is_off(client, people, kinds, shop, cafe):
+    """Выключенный склад: менеджер сам отмечает «Отгружен», отсрочка идёт от этого дня."""
+    order = confirmed(client, people, kinds, shop, cafe, deferral_days=7,
+                      credit_limit=Decimal("100000"))  # fmt: skip
+    to_shipment(client, people, order["id"])
+    done = post_json(client, f"{API}/{order['id']}/shipped", {"note": "Забрал клиент"}).json()
+    assert (done["stage"], done["shipped_by"], done["ship_note"]) == (
+        "payment", "Тимур", "Забрал клиент"
+    )  # fmt: skip
+    assert done["due_on"] == str(timezone.localdate() + timedelta(days=7))
 
 
 def test_render_text_helpers():

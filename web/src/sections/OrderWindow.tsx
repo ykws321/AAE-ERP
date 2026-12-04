@@ -640,13 +640,18 @@ function Lines(props: {
                   <span className="badge status-refused">{o.missingMark}</span>
                   {row.missing_note && <small>{row.missing_note}</small>}
                   <small>
-                    {row.purchase_done_at
-                      ? o.purchaseDone(
-                          formatMoment(row.purchase_done_at),
-                          row.purchase_done_by,
-                          row.purchase_note,
+                    {row.purchase_received
+                      ? o.purchaseReceived(
+                          formatDate(row.purchase_received.day),
+                          row.purchase_received.number,
                         )
-                      : o.purchaseWaiting}
+                      : row.purchase_ordered_at
+                        ? o.purchaseOrdered(
+                            formatMoment(row.purchase_ordered_at),
+                            row.purchase_ordered_by,
+                            row.purchase_note,
+                          )
+                        : o.purchaseWaiting}
                   </small>
                 </span>
               )}

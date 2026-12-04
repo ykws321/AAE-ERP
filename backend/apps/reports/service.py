@@ -40,16 +40,16 @@ PANELS = {
     "clients": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "chat": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     "marketing": {Role.MARKETER, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
-    # S50: «Компания» — директор; «Товары» — РОП (он ведёт и закуп); «Качество данных» —
+    # S50: «Компания» — директор; «Товары» — РОП и закуп (S65); «Качество данных» —
     # администратор системы, то есть владелец платформы.
     "company": {Role.DIRECTOR, Role.PLATFORM_OWNER},
-    "products": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "products": {Role.SALES_HEAD, Role.DIRECTOR, Role.PURCHASER, Role.PLATFORM_OWNER},
     "quality": {Role.PLATFORM_OWNER},
     # S52: «Работа с клиентами» — отработанные клиенты и звонки (ответы отделов: первый набор).
     "work": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
-    # S57: прогноз компании — директор, РОП; закуп по прогнозу спроса — РОП (он ведёт закуп).
+    # S57: прогноз компании — директор, РОП; закуп по прогнозу спроса — РОП и менеджеры по закупу.
     "forecast": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
-    "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PURCHASER, Role.PLATFORM_OWNER},
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S60: «Рынок» — сегменты клиентов, закуп в месяц и потенциал роста.

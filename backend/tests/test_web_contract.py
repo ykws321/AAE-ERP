@@ -99,6 +99,17 @@ def test_every_report_table_has_a_title():
     assert server <= titles, server - titles
 
 
+def test_browser_probe_covers_every_role_of_people():
+    """Проба в браузере (T04) входит под каждой ролью людей: новая роль не выпадает из пробы."""
+    from apps.accounts.models import Role
+
+    spec = (ROOT / "web" / "e2e" / "roles.spec.ts").read_text(encoding="utf-8")
+    block = spec.split("const ROLES = [", 1)[1].split("];", 1)[0]
+    roles = re.findall(r'"([a-z_]+)"', block)
+    assert len(roles) == len(set(roles))
+    assert set(roles) == set(Role.values) - {Role.AGENT}
+
+
 def test_role_home_texts_match_the_server():
     """Главный экран роли (S47): имя экрана по роли и состояния обмена с 1С имеют подписи."""
     from apps.accounts.models import Role
@@ -257,7 +268,7 @@ def test_orders_texts_match_the_server():
     text = (BACKEND / "apps/orders/service.py").read_text(encoding="utf-8")
     events = set(re.findall(r'"(orders\.\w+)"', text)) - {
         "orders.work", "orders.all", "orders.approve", "orders.terms", "orders.documents",
-        "orders.pay", "orders.ship", "orders.reserve",
+        "orders.pay", "orders.ship", "orders.reserve", "orders.purchase", "orders.settings",
     }  # fmt: skip
     events |= {"orders.approved", "orders.rejected"}  # действие решения собирается в коде
     assert keys_of("orderEvents") == events

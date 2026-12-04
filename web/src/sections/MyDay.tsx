@@ -222,8 +222,13 @@ export default function MyDay({ me }: { me: Me }) {
       <div className="day-grid">
         {role && <DayBlocks day={role} onChanged={reload} />}
         {sales && (role?.arrived ?? 0) > 0 && <ArrivedBlock turn={turn} onChanged={reload} />}
-        {(role?.purchases ?? 0) > 0 && (
-          <PurchaseBlock turn={turn} onChanged={reload} onOpen={setOrder} />
+        {role?.purchases != null && (role.purchases > 0 || me.role === "purchaser") && (
+          <PurchaseBlock
+            turn={turn}
+            onChanged={reload}
+            onOpen={setOrder}
+            showEmpty={me.role === "purchaser"}
+          />
         )}
         {seesOrders && orders.length > 0 && (
           <section className="day-block">

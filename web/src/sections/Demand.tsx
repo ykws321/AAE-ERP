@@ -346,12 +346,14 @@ export function SubstitutesWindow(props: {
   );
 }
 
-// Экран бухгалтера (S65): отметка склада «Товара нет» — задача на закуп.
-// «Закуп сделан» закрывает задачу; менеджер видит отметку в строке заказа.
+// Экран закупа (S65, D-147): РОП и менеджеры по закупу. Отметка «Товара нет» в заказе
+// даёт задачу. «Заказали у поставщика» видит менеджер в строке заказа. Задачу закрывает
+// поступление товара в 1С, его оприходует бухгалтер.
 export function PurchaseBlock(props: {
   turn: number;
   onChanged: () => void;
   onOpen: (orderId: number) => void;
+  showEmpty?: boolean;
 }) {
   const [rows, setRows] = useState<PurchaseTask[]>([]);
   const [error, setError] = useState("");
@@ -368,7 +370,7 @@ export function PurchaseBlock(props: {
     };
   }, [turn]);
 
-  if (rows.length === 0 && !error) return null;
+  if (rows.length === 0 && !error && !props.showEmpty) return null;
   return (
     <section className="day-block">
       <h2>
@@ -376,6 +378,7 @@ export function PurchaseBlock(props: {
         <span className="num">{rows.length}</span>
       </h2>
       {error && <ErrorLine text={error} />}
+      {rows.length === 0 && !error && <p className="muted">{d.purchasesNone}</p>}
       {rows.map((row) => (
         <article key={row.line_id} className="arrived-card">
           <PackageX aria-hidden="true" />
@@ -391,11 +394,20 @@ export function PurchaseBlock(props: {
                 row.missing_note,
               )}
             </small>
+            {row.ordered_at && (
+              <small className="num">
+                {d.purchaseOrdered(formatMoment(row.ordered_at), row.ordered_by, row.note)}
+              </small>
+            )}
           </div>
           <span className="arrived-actions">
-            <button className="primary compact" type="button" onClick={() => setClosing(row)}>
-              {d.purchaseDone}
-            </button>
+            {row.ordered_at ? (
+              <span className="badge">{d.purchaseWaitReceipt}</span>
+            ) : (
+              <button className="primary compact" type="button" onClick={() => setClosing(row)}>
+                {d.purchaseDone}
+              </button>
+            )}
             <button
               className="ghost compact"
               type="button"
@@ -430,7 +442,7 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
     setBusy(true);
     setError("");
     try {
-      await postJson(`/api/v1/orders/${props.row.order_id}/purchased`, {
+      await postJson(`/api/v1/orders/${props.row.order_id}/purchase-ordered`, {
         line_id: props.row.line_id,
         note,
       });

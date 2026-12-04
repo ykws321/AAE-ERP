@@ -18,6 +18,11 @@ export function loadOrdersSetup(): Promise<OrdersSetup> {
   return setupCache;
 }
 
+// После смены настройки заказов (S65, D-148) права экрана читаются заново.
+export function resetOrdersSetup(): void {
+  setupCache = null;
+}
+
 // Сумма в тенге. Складу цены не приходят: прочерк.
 export function money(value: string | null): string {
   return value === null ? "—" : `${formatMoney(value)}\u00a0₸`;

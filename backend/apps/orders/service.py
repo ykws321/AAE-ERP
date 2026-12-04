@@ -33,13 +33,14 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
 from config.errors import ApiProblem
 from config.text import number_text
 
 from . import render
-from .models import File, Line, Order, Terms
+from .models import File, Line, Order, OrderSetting, Terms
 
 Stage = Order.Stage
 # Открытые этапы: заказ ещё в работе.
@@ -122,6 +123,42 @@ ACTIONS = (
 
 
 # ---------- Доступ ----------
+
+# «Склад работает в CRM» (S65, D-148). Выключено: склад работает по-старому, вне CRM, и отдел
+# продаж сам отмечает «Отгружен» и «Товара нет» по своим заказам. Функции склада остаются.
+WAREHOUSE_KEY = "warehouse_active"
+
+
+def warehouse_active() -> bool:
+    row = OrderSetting.objects.filter(key=WAREHOUSE_KEY).first()
+    return bool(row and row.value)
+
+
+def set_warehouse(user, active, *, request=None) -> bool:
+    if not has_action(user, "orders.settings"):
+        raise ApiProblem(403, "forbidden")
+    if not isinstance(active, bool):
+        raise ApiProblem(422, "bad_setting")
+    before = warehouse_active()
+    values = {"value": active, "updated_by": user}
+    OrderSetting.objects.update_or_create(key=WAREHOUSE_KEY, defaults=values)
+    if before != active:
+        record("orders.warehouse_set", actor=user, request=request,
+               data={"before": before, "after": active})  # fmt: skip
+    return active
+
+
+def can_ship(user) -> bool:
+    """«Отгружен» и «Товара нет»: склад, а пока склад не работает в CRM — отдел продаж."""
+    if has_action(user, "orders.ship"):
+        return True
+    return has_action(user, "orders.work") and not warehouse_active()
+
+
+def _need_ship(user) -> None:
+    if not can_ship(user):
+        # Склад работает в CRM: эти отметки делает он.
+        raise ApiProblem(403, "warehouse_marks")
 
 
 def visible(user):
@@ -820,7 +857,10 @@ def mark_paid(user, order_id: int, *, request=None) -> Order:
 
 
 def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
-    """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки."""
+    """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки.
+
+    Склад не работает в CRM (D-148) — отгрузку отмечает отдел продаж по своему заказу."""
+    _need_ship(user)
     note = _text(note, MAX_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
@@ -870,7 +910,10 @@ def pack(user, order_id: int, *, packed: bool = True, request=None) -> Order:
 
 def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, note: str = "",
                  request=None) -> Order:  # fmt: skip
-    """Склад отмечает строку: товара нет. Сборка снимается, менеджер видит повод."""
+    """Склад отмечает строку: товара нет. Сборка снимается, менеджер видит повод.
+
+    Склад не работает в CRM (D-148) — отметку делает отдел продаж по своему заказу."""
+    _need_ship(user)
     note = _text(note, MAX_MISSING_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
@@ -884,11 +927,11 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
         line.missing_note = note if missing else ""
         line.missing_at = timezone.now() if missing else None
         line.missing_by = user if missing else None
-        # Новая отметка «товара нет» — новая задача бухгалтерии на закуп (S65, D-142).
-        line.purchase_done_at, line.purchase_done_by, line.purchase_note = None, None, ""
+        # Новая отметка «товара нет» — новая задача закупа (S65, D-147).
+        line.purchase_ordered_at, line.purchase_ordered_by, line.purchase_note = None, None, ""
         line.save(
             update_fields=["missing", "missing_note", "missing_at", "missing_by",
-                           "purchase_done_at", "purchase_done_by", "purchase_note"]
+                           "purchase_ordered_at", "purchase_ordered_by", "purchase_note"]
         )  # fmt: skip
         if missing and order.packed_at:
             order.packed_at, order.packed_by = None, None
@@ -898,23 +941,50 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
     return order
 
 
-# ---------- Закуп по отметке склада (S65, D-142) ----------
+# ---------- Закуп по отметке «Товара нет» (S65, D-147) ----------
+# Закуп ведут РОП и менеджеры по закупу. Состояния задачи: «ждёт закупа» → «заказан у поставщика»
+# (отметка закупщика) → «пришло в 1С» (бухгалтер оприходовал товар; CRM видит поступление сама).
 
 
-def _open_purchases():
-    """Задачи бухгалтерии на закуп: строки «товара нет», закуп по которым не сделан."""
-    return Line.objects.filter(missing=True, purchase_done_at=None)
+def _receipts(lines) -> dict[int, dict]:
+    """Поступления 1С по строкам с отметкой «Заказали»: {строка: {"day", "number"}}."""
+    since = {}
+    for line in lines:
+        if line.missing and line.purchase_ordered_at is not None:
+            day = timezone.localtime(line.purchase_ordered_at).date()
+            since[line.product_id] = min(day, since.get(line.product_id, day))
+    found = ledger.receipts_after(since)
+    out = {}
+    for line in lines:
+        if not line.missing or line.purchase_ordered_at is None:
+            continue
+        day = timezone.localtime(line.purchase_ordered_at).date()
+        # Первое поступление не раньше дня отметки этой строки.
+        got = next((row for row in found.get(line.product_id, []) if row["day"] >= day), None)
+        if got:
+            out[line.pk] = got
+    return out
+
+
+def _purchase_lines() -> list[Line]:
+    """Строки «товара нет», закуп по которым не пришёл в 1С. Старые отметки — выше."""
+    rows = list(
+        Line.objects.filter(missing=True)
+        .select_related("order", "order__client", "missing_by", "purchase_ordered_by")
+        .order_by("missing_at", "id")
+    )
+    received = _receipts(rows)
+    return [line for line in rows if line.pk not in received]
 
 
 def purchase_task_count() -> int:
-    return _open_purchases().count()
+    return len(_purchase_lines())
 
 
 def purchase_tasks(user) -> list[dict]:
-    """Список бухгалтерии: товар, количество, заказ, клиент, отметка склада. Старые — выше."""
-    if not has_action(user, "orders.documents"):
+    """Список закупа: товар, количество, заказ, клиент, отметка склада, отметка «Заказали»."""
+    if not has_action(user, "orders.purchase"):
         raise ApiProblem(403, "forbidden")
-    rows = _open_purchases().select_related("order", "order__client", "missing_by")
     return [
         {
             "order_id": line.order_id,
@@ -929,14 +999,17 @@ def purchase_tasks(user) -> list[dict]:
             "missing_at": line.missing_at,
             "missing_by": person(line.missing_by),
             "missing_note": line.missing_note,
+            "ordered_at": line.purchase_ordered_at,
+            "ordered_by": person(line.purchase_ordered_by),
+            "note": line.purchase_note,
         }
-        for line in rows.order_by("missing_at", "id")
+        for line in _purchase_lines()
     ]
 
 
-def purchase_done(user, order_id: int, line_id: int, *, note: str = "", request=None) -> Order:
-    """Бухгалтерия закрыла задачу на закуп. Менеджер видит это в строке заказа."""
-    if not has_action(user, "orders.documents"):
+def purchase_ordered(user, order_id: int, line_id: int, *, note: str = "", request=None) -> Order:
+    """Закупщик: «Заказали у поставщика». Менеджер видит это в строке заказа."""
+    if not has_action(user, "orders.purchase"):
         raise ApiProblem(403, "forbidden")
     note = _text(note, MAX_MISSING_NOTE)
     with transaction.atomic():
@@ -944,12 +1017,12 @@ def purchase_done(user, order_id: int, line_id: int, *, note: str = "", request=
         line = order.lines.filter(pk=line_id, missing=True).first()
         if line is None:
             raise ApiProblem(404, "not_found")
-        if line.purchase_done_at is not None:
+        if line.purchase_ordered_at is not None:
             raise ApiProblem(409, "purchase_closed")
-        line.purchase_done_at, line.purchase_done_by = timezone.now(), user
+        line.purchase_ordered_at, line.purchase_ordered_by = timezone.now(), user
         line.purchase_note = note
-        line.save(update_fields=["purchase_done_at", "purchase_done_by", "purchase_note"])
-    record("orders.purchase_done", actor=user, request=request, obj=order,
+        line.save(update_fields=["purchase_ordered_at", "purchase_ordered_by", "purchase_note"])
+    record("orders.purchase_ordered", actor=user, request=request, obj=order,
            data={"line": line.position, "code": line.code})  # fmt: skip
     return order
 
@@ -957,7 +1030,7 @@ def purchase_done(user, order_id: int, line_id: int, *, note: str = "", request=
 def picking(user, order_id: int) -> tuple[bytes, str]:
     """Лист сборки для склада: товар, упаковки, количество, режим документов. Без цен."""
     order = get_order(user, order_id)
-    if not (has_action(user, "orders.ship") or has_action(user, "orders.all")):
+    if not (can_ship(user) or has_action(user, "orders.all")):
         raise ApiProblem(403, "forbidden")
     _stage(order, *SHIP_VIEW)
     return render.picking_pdf(_paper(order)), f"Сборка {order.pk}.pdf"
@@ -1142,6 +1215,9 @@ def attention(user) -> list[dict]:
         add("pack", rows.filter(stage__in=early, shipped_at=None, packed_at=None)
             .exclude(_has_missing()))  # fmt: skip
         add("ship", rows.filter(stage=Stage.SHIPMENT))
+    elif can_ship(user):
+        # Склад не работает в CRM: отгрузку своих заказов отмечает отдел продаж (D-148).
+        add("ship", rows.filter(stage=Stage.SHIPMENT))
     prices = sees_prices(user)
     return [row_out(order, reason, prices=prices) for reason, order in found]
 
@@ -1293,6 +1369,8 @@ def allowed(user, order: Order) -> list[str]:
     """Действия, которые этот сотрудник может сделать с заказом сейчас."""
     work = _may_work(user, order)
     stage = order.stage
+    # «Отгружен» и «Товара нет»: склад или, пока склад не работает в CRM, кто ведёт заказ.
+    ship = has_action(user, "orders.ship") or (work and can_ship(user))
     can = set()
     if work and stage == Stage.DRAFT:
         can |= {"edit", "submit"}
@@ -1318,9 +1396,11 @@ def allowed(user, order: Order) -> list[str]:
         elif not order.lines.filter(missing=True).exists():
             can.add("pack")
         can.add("missing")
-    if has_action(user, "orders.ship") and stage == Stage.SHIPMENT:
+    elif ship and stage in HELD and not order.shipped_at:
+        can.add("missing")
+    if ship and stage == Stage.SHIPMENT:
         can.add("ship")
-    if (has_action(user, "orders.ship") or has_action(user, "orders.all")) and stage in SHIP_VIEW:
+    if (ship or has_action(user, "orders.all")) and stage in SHIP_VIEW:
         can.add("picking")
     if has_action(user, "orders.work") and stage != Stage.DRAFT:
         can.add("repeat")
@@ -1350,7 +1430,8 @@ def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
     return out
 
 
-def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None) -> dict:
+def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
+              received=None) -> dict:  # fmt: skip
     held = (stock or {}).get(line.product_id)
     return {
         "id": line.pk,
@@ -1370,10 +1451,11 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None) -> dic
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
-        # Задача бухгалтерии на закуп (S65): пока строка «товара нет».
-        "purchase_done_at": line.purchase_done_at,
-        "purchase_done_by": person(line.purchase_done_by),
+        # Задача закупа (S65, D-147): «Заказали у поставщика», затем поступление 1С.
+        "purchase_ordered_at": line.purchase_ordered_at,
+        "purchase_ordered_by": person(line.purchase_ordered_by),
         "purchase_note": line.purchase_note,
+        "purchase_received": (received or {}).get(line.pk),
         # Остаток 1С и свободный остаток (S35). Среза остатков нет — None.
         "stock": held[0] if held else None,
         "free": held[1] if held else None,
@@ -1387,11 +1469,12 @@ def view(user, order: Order) -> dict:
     states = channels.message_states([item.message_id for item in files])
     found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
     prices = sees_prices(user)
-    lines = list(order.lines.select_related("purchase_done_by"))
+    lines = list(order.lines.select_related("purchase_ordered_by"))
     stock = (
         stock_view(lines, order.docs, exclude=order.pk) if lines and not order.shipped_at else {}
     )
     swaps = _swaps(order, lines, stock)
+    received = _receipts(lines)
     return {
         **row_out(order, prices=prices),
         "client_city": order.client.city,
@@ -1419,7 +1502,10 @@ def view(user, order: Order) -> dict:
         "cancel_reason": order.cancel_reason,
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
-        "lines_items": [_line_out(line, prices=prices, stock=stock, swaps=swaps) for line in lines],
+        "lines_items": [
+            _line_out(line, prices=prices, stock=stock, swaps=swaps, received=received)
+            for line in lines
+        ],
         # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).
         "stock_at": onec.last_read_at() if catalog.stock_state() == "ready" else None,
         "files": [
@@ -1480,7 +1566,10 @@ def setup(user) -> dict:
         "can_terms": has_action(user, "orders.terms"),
         "can_documents": has_action(user, "orders.documents"),
         "can_pay": has_action(user, "orders.pay"),
-        "can_ship": has_action(user, "orders.ship"),
+        "can_ship": can_ship(user),
+        # Склад работает в CRM (D-148); переключатель — РОП, директор, владелец платформы.
+        "warehouse_active": warehouse_active(),
+        "can_settings": has_action(user, "orders.settings"),
         "reserve_days": RESERVE_DAYS,
     }
 
@@ -1565,7 +1654,7 @@ def shipped_lines(start, end, *, docs: str = "") -> list[dict]:
 
 
 def missing_between(start, end, *, docs: str = "") -> list[dict]:
-    """Упущенный спрос за период: строки, которые склад отметил «Товара нет».
+    """Упущенный спрос за период: строки с отметкой «Товара нет» (склад или отдел продаж, D-148).
 
     Отменённый заказ остаётся: клиент мог отказаться от заказа именно из-за нехватки."""
     rows = _report_lines(docs).filter(
@@ -1707,7 +1796,7 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
 
 
 def _missing_lines(days: int):
-    """Строки, которые склад отметил «Товара нет» за N дней."""
+    """Строки с отметкой «Товара нет» за N дней."""
     return Line.objects.filter(missing=True, missing_at__gte=timezone.now() - timedelta(days=days))
 
 
@@ -1736,7 +1825,7 @@ def transfer_open(owner_id: int, to_id: int) -> int:
 
 
 def missing_clients(days: int, product_id: int | None = None) -> set[int]:
-    """Лист ожидания: клиенты, чью строку склад отметил «Товара нет» за N дней."""
+    """Лист ожидания: клиенты, чью строку отметили «Товара нет» за N дней."""
     rows = _missing_lines(days)
     if product_id is not None:
         rows = rows.filter(product_id=product_id)

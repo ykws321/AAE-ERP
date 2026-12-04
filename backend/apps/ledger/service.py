@@ -240,6 +240,27 @@ def last_purchases() -> dict[int, dict]:
     return found
 
 
+def receipts_after(since: dict[int, date]) -> dict[int, list[dict]]:
+    """Поступления 1С с самого раннего дня since (S65, D-147): {товар: [{"day", "number"}]}.
+
+    Строка заказа сама выбирает первое поступление не раньше своего дня отметки «Заказали»."""
+    if not since:
+        return {}
+    rows = (
+        PurchaseLine.objects.filter(
+            product_id__in=list(since), purchase__day__gte=min(since.values())
+        )
+        .select_related("purchase")
+        .order_by("purchase__day", "purchase_id", "line")
+    )
+    found: dict[int, list[dict]] = {}
+    for row in rows:
+        found.setdefault(row.product_id, []).append(
+            {"day": row.purchase.day, "number": row.purchase.number}
+        )
+    return found
+
+
 def bought_between(start, end) -> Decimal:
     """Закупки за период без НДС: сумма строк проведённых поступлений 1С."""
     total = PurchaseLine.objects.filter(purchase__day__gte=start, purchase__day__lte=end).aggregate(

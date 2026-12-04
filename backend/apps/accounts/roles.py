@@ -40,6 +40,7 @@ HOME: dict[str, str] = {
     Role.ACCOUNTANT: "my_day",  # «Документы и оплаты»
     Role.STOREKEEPER: "stock",  # «Сборка и отгрузка»
     Role.CATALOG_KEEPER: "catalog_queue",  # «Очередь справочника»
+    Role.PURCHASER: "my_day",  # «Закуп»
     Role.PLATFORM_OWNER: "console",  # «Консоль платформы»
 }
 SECTIONS: dict[str, set[str]] = {
@@ -68,6 +69,8 @@ SECTIONS: dict[str, set[str]] = {
     Role.ACCOUNTANT: {"my_day", "orders", "claims", "documents", "reports"},
     Role.STOREKEEPER: {"stock", "orders", "claims"},
     Role.CATALOG_KEEPER: {"catalog_queue", "products", "prices", "documents"},
+    # Закуп (S65, D-147): задачи «Товара нет», заказы, товары, отчёты «Товары» и «Закуп».
+    Role.PURCHASER: {"my_day", "orders", "products", "reports", "audit"},
     Role.PLATFORM_OWNER: set(ALL_SECTIONS),
 }  # fmt: skip
 
@@ -123,7 +126,12 @@ ACTIONS: dict[str, set[str]] = {
     # База файлов: загрузка, правка, архив. Окно сообщений и агент файлы только читают.
     "library.edit": {Role.CATALOG_KEEPER, Role.TECHNOLOGIST, Role.PLATFORM_OWNER},
     # Замены товара задаёт закуп: ответственный за справочник и РОП (S35, D-141).
-    "catalog.substitutes": {Role.CATALOG_KEEPER, Role.SALES_HEAD, Role.PLATFORM_OWNER},
+    "catalog.substitutes": {
+        Role.CATALOG_KEEPER,
+        Role.SALES_HEAD,
+        Role.PURCHASER,
+        Role.PLATFORM_OWNER,
+    },
     # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.
     "prices.send": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # История отправок прайса: кому, кто, когда, какой прайс.
@@ -146,14 +154,18 @@ ACTIONS: dict[str, set[str]] = {
     "prices.discount": {Role.SALES_HEAD, Role.DIRECTOR},
     # Заказы (S09, D-072). Заказ собирает и ведёт отдел продаж. Менеджер видит свои заказы.
     "orders.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
-    # Все заказы: руководители, директор и бухгалтерия. Оба режима документов видны всем им.
+    # Все заказы: руководители, директор, бухгалтерия и закуп. Оба режима документов видны им.
     "orders.all": {
         Role.TEAM_LEAD,
         Role.SALES_HEAD,
         Role.DIRECTOR,
         Role.ACCOUNTANT,
+        Role.PURCHASER,
         Role.PLATFORM_OWNER,
     },
+    # Закуп по отметке «Товара нет» (S65, D-147): РОП и менеджеры по закупу. Бухгалтер
+    # оприходует товар в 1С; CRM видит поступление сама.
+    "orders.purchase": {Role.SALES_HEAD, Role.PURCHASER, Role.PLATFORM_OWNER},
     # Заказ вне условий клиента: цена вне прайса, отсрочка, лимит — решает РОП (limits.md, п. 6).
     "orders.approve": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Условия клиента: тип цены, отсрочка, кредитный лимит, отметка о документах.
@@ -163,6 +175,17 @@ ACTIONS: dict[str, set[str]] = {
     "orders.pay": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     # Лист сборки и отметка отгрузки — склад.
     "orders.ship": {Role.STOREKEEPER, Role.PLATFORM_OWNER},
+    # «Отгружен» и «Товара нет» (S65, D-148): склад; пока склад не работает в CRM — отдел
+    # продаж по своим заказам. Сервис сужает право по настройке orders.warehouse_active().
+    "orders.ship_mark": {
+        Role.STOREKEEPER,
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.PLATFORM_OWNER,
+    },
+    # Настройки заказов: «Склад работает в CRM» (S65, D-148).
+    "orders.settings": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Диалоги с клиентами читает и ведёт отдел продаж. Менеджер видит диалоги своего номера.
     "chat.work": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # Образцы (S44): заявку создаёт менеджер из сделки, выдаёт склад, отзыв пишет менеджер

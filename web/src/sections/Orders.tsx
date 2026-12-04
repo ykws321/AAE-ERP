@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
 import { useViews } from "../nav";
 import type { ViewItem } from "../nav";
-import { loadOrdersSetup, money, OPEN_STAGES, stepsOf, stepState } from "../orders";
+import {
+  loadOrdersSetup,
+  money,
+  OPEN_STAGES,
+  resetOrdersSetup,
+  stepsOf,
+  stepState,
+} from "../orders";
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
@@ -302,12 +309,58 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
   );
 }
 
+// «Склад работает в CRM» (S65, D-148). Пока склад вне CRM, «Отгружен» и «Товара нет»
+// отмечает менеджер заказа или РОП. Меняют РОП, директор и владелец платформы.
+function OrderSettings(props: { active: boolean; onClose: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  async function change(active: boolean) {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      await postJson(`${API}/settings/warehouse`, { warehouse_active: active });
+      setNote(o.warehouseSaved);
+      props.onChanged();
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Modal title={o.settings} onClose={props.onClose}>
+      <div className="form card-form">
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={props.active}
+            disabled={busy}
+            onChange={(event) => void change(event.target.checked)}
+          />
+          {o.warehouse}
+        </label>
+        <p className="form-hint">{props.active ? o.warehouseOn : o.warehouseOff}</p>
+        {error && <ErrorLine text={error} />}
+        {note && (
+          <p className="muted" role="status">
+            {note}
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 // Раздел «Заказы»: «Ждут вас», все заказы, воронка 2 по этапам.
 export default function Orders({ me }: { me: Me }) {
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
   const [tab, setTab] = useState<Tab>("attention");
   const [open, setOpen] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [turn, setTurn] = useState(0);
   const [counts, setCounts] = useState<OrderCounts | null>(null);
   const [error, setError] = useState("");
@@ -339,6 +392,7 @@ export default function Orders({ me }: { me: Me }) {
   ];
   useViews(views, tab, pick);
 
+  const [setupTurn, setSetupTurn] = useState(0);
   useEffect(() => {
     let active = true;
     loadOrdersSetup()
@@ -347,7 +401,7 @@ export default function Orders({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [setupTurn]);
 
   async function create(clientId: number) {
     setPicking(false);
@@ -364,12 +418,20 @@ export default function Orders({ me }: { me: Me }) {
     <>
       <div className="section-head">
         <PageTitle />
-        {setup?.can_work && (
-          <button className="primary compact" type="button" onClick={() => setPicking(true)}>
-            <Plus aria-hidden="true" />
-            {o.newOrder}
-          </button>
-        )}
+        <div className="head-actions">
+          {setup?.can_settings && (
+            <button className="ghost compact" type="button" onClick={() => setSettings(true)}>
+              <Settings aria-hidden="true" />
+              {o.settings}
+            </button>
+          )}
+          {setup?.can_work && (
+            <button className="primary compact" type="button" onClick={() => setPicking(true)}>
+              <Plus aria-hidden="true" />
+              {o.newOrder}
+            </button>
+          )}
+        </div>
       </div>
       <p className="muted hint-line">{o.hint}</p>
       {error && <ErrorLine text={error} />}
@@ -383,6 +445,17 @@ export default function Orders({ me }: { me: Me }) {
             {tab === "board" && <BoardTab turn={turn} onOpen={setOpen} />}
           </div>
         </>
+      )}
+      {settings && setup && (
+        <OrderSettings
+          active={setup.warehouse_active}
+          onClose={() => setSettings(false)}
+          onChanged={() => {
+            resetOrdersSetup();
+            setSetupTurn((value) => value + 1);
+            setTurn((value) => value + 1);
+          }}
+        />
       )}
       {picking && <ClientPick onPick={(id) => void create(id)} onClose={() => setPicking(false)} />}
       {open !== null && (
