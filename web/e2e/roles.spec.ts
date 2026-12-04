@@ -217,7 +217,10 @@ for (const role of ROLES) {
         );
     const labels = order.map((code) => sectionName(code, me.role));
     expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
-    expect(await menuTitles(page)).toEqual(labels);
+    // Телефон: «Все разделы» раскладывает разделы по группам колонки (D-164), порядок другой.
+    const seen = await menuTitles(page);
+    if (phone(page)) expect([...seen].sort()).toEqual([...labels].sort());
+    else expect(seen).toEqual(labels);
     for (const label of labels) {
       await openSection(page, label);
       await openViews(page);

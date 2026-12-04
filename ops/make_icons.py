@@ -168,7 +168,8 @@ def label(width: int):
     left, right = box[1].min(), box[1].max() + 1
     image = image.crop((left - 2, top - 2, right + 2, bottom + 2))
     marked = image.copy()
-    for corner in ((0, 0), (marked.width - 1, 0), (0, marked.height - 1), (marked.width - 1, marked.height - 1)):
+    right, bottom = marked.width - 1, marked.height - 1
+    for corner in ((0, 0), (right, 0), (0, bottom), (right, bottom)):
         ImageDraw.floodfill(marked, corner, (255, 0, 255), thresh=LABEL_TOLERANCE)
     alpha = np.where((np.array(marked) == (255, 0, 255)).all(axis=2), 0, 255).astype(np.uint8)
     rgba = image.convert("RGBA")
