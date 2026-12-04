@@ -201,3 +201,33 @@ for (const role of ROLES) {
     expect(problems).toEqual([]);
   });
 }
+
+// Тема экрана (D-153): public/theme.js работает под политикой содержимого Caddy, выбор в профиле
+// сильнее темы системы и переживает перезагрузку. тема «Системная» снова следует за системой.
+test("тема: выбор в профиле, перезагрузка, возврат к системе", async ({ page }) => {
+  const problems = watch(page);
+  const bg = () =>
+    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  await page.emulateMedia({ colorScheme: "light" });
+  await login(page, "manager");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.locator(phone(page) ? ".topbar .avatar" : ".rail .avatar").click();
+  await page.locator(".flyout button", { hasText: t.shell.myProfile }).click();
+  const choice = (name: string) => page.getByRole("button", { name, exact: true });
+  await choice(t.profile.themes.dark).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  expect(await bg()).toBe("#161718");
+  await page.reload();
+  await expect(page.locator(".shell")).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.locator(phone(page) ? ".topbar .avatar" : ".rail .avatar").click();
+  await page.locator(".flyout button", { hasText: t.shell.myProfile }).click();
+  await expect(choice(t.profile.themes.dark)).toHaveAttribute("aria-pressed", "true");
+  await choice(t.profile.themes.system).click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  expect(await bg()).toBe("#161718");
+  expect(problems).toEqual([]);
+});
