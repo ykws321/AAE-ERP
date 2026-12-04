@@ -34,6 +34,7 @@ import {
   textLimit,
   PICKS,
 } from "../compose";
+import { useLeave } from "../motion";
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
@@ -79,6 +80,11 @@ export default function Composer(props: {
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
   const [win, setWin] = useState<"" | "contact" | "price" | "library" | "pricelist">("");
   const field = useRef<HTMLTextAreaElement>(null);
+  // Меню «+» и смайлы уходят анимацией (D-150).
+  const plusBox = useRef<HTMLDivElement>(null);
+  const emojiBox = useRef<HTMLDivElement>(null);
+  useLeave(plusBox, menu === "plus");
+  useLeave(emojiBox, menu === "emoji");
   const pickers = useRef<Record<Pick, HTMLInputElement | null>>({
     doc: null,
     media: null,
@@ -355,7 +361,7 @@ export default function Composer(props: {
           />
         ))}
         {menu === "plus" && (
-          <div className="composer-menu" role="menu" aria-label={t.chat.attach}>
+          <div ref={plusBox} className="composer-menu" role="menu" aria-label={t.chat.attach}>
             {filesOk &&
               (
                 [
@@ -436,7 +442,7 @@ export default function Composer(props: {
         )}
 
         {menu === "emoji" && (
-          <div className="composer-emoji" role="menu" aria-label={t.chat.emoji}>
+          <div ref={emojiBox} className="composer-emoji" role="menu" aria-label={t.chat.emoji}>
             {EMOJI.map((piece) => (
               <button
                 key={piece}

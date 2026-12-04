@@ -785,13 +785,23 @@ p.ok-line {
 .modal.wide {
   width: min(920px, calc(100vw - 32px));
 }
+/* Движение окна (D-150): появляется с лёгким подъёмом, фон темнеет плавно; уходит быстрее. */
 .modal[open] {
   display: flex;
   flex-direction: column;
-  animation: modal-in var(--slow) var(--ease) both;
+  animation: modal-in var(--enter) var(--ease-out) both;
 }
 .modal::backdrop {
   background: var(--veil);
+}
+.modal[open]::backdrop {
+  animation: veil-in var(--enter) var(--ease-out) both;
+}
+.modal.leaving[open] {
+  animation: modal-out var(--exit) var(--ease-in) both;
+}
+.modal.leaving[open]::backdrop {
+  animation: veil-out var(--exit) var(--ease-in) both;
 }
 .modal-head {
   display: flex;
@@ -815,8 +825,69 @@ p.ok-line {
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
+    transform: translateY(10px) scale(0.97);
   }
+}
+@keyframes modal-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes veil-out {
+  to {
+    opacity: 0;
+  }
+}
+/* Лист на телефоне выезжает снизу и уезжает вниз. */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+/* Меню раскрывается от кнопки и сворачивается к ней. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+/* Панель и открытый диалог въезжают сбоку. */
+@keyframes push-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.msg-menu.leaving,
+.composer-menu.leaving,
+.composer-emoji.leaving {
+  animation: pop-out var(--exit) var(--ease-in) both;
+}
+/* Строка итога действия появляется мягко. */
+p[role="status"] {
+  animation: fade-in var(--enter) var(--ease-out) both;
 }
 
 /* Карточка клиента */
@@ -1212,6 +1283,7 @@ p.note {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  animation: push-in var(--enter) var(--ease-out) both;
   background: var(--surface);
   border-left: 1px solid var(--line);
 }
@@ -1837,6 +1909,13 @@ p.qr-done {
   .chat:not(.opened) .chat-feed {
     display: none;
   }
+  /* Открытый диалог въезжает справа, список возвращается плавно (D-150). */
+  .chat.opened .chat-feed {
+    animation: push-in var(--enter) var(--ease-out) both;
+  }
+  .chat:not(.opened) .chat-list {
+    animation: fade-in var(--enter) var(--ease-out) both;
+  }
   /* Карточка клиента на телефоне — лист поверх рабочего места, между верхней строкой
      и нижним меню. */
   .client-panel {
@@ -1985,6 +2064,12 @@ p.qr-done {
     max-height: 92dvh;
     margin: auto 0 0;
     border-radius: var(--r-l) var(--r-l) 0 0;
+  }
+  .modal[open] {
+    animation: sheet-in var(--slow) var(--ease-out) both;
+  }
+  .modal.leaving[open] {
+    animation: sheet-out var(--exit) var(--ease-in) both;
   }
   .modal-head {
     padding: 16px 12px 10px 18px;
@@ -2493,6 +2578,8 @@ p.qr-done {
   bottom: calc(100% - 4px);
   left: 12px;
   z-index: 5;
+  transform-origin: bottom left;
+  animation: pop-in var(--enter) var(--ease-out) both;
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -2712,6 +2799,8 @@ p.qr-done {
   top: calc(100% + 4px);
   left: 0;
   z-index: 6;
+  transform-origin: top left;
+  animation: pop-in var(--enter) var(--ease-out) both;
   display: grid;
   min-width: 248px;
   padding: 6px;
