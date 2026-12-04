@@ -647,6 +647,29 @@ export const t = {
       consentHint:
         "Запишите согласие, если клиент сам попросил присылать новинки и акции. Слово «стоп» снимает согласие.",
     },
+    // Акт сверки (A-031): 1С формирует форму, файл ложится сюда.
+    acts: {
+      title: "Акт сверки",
+      start: "С",
+      end: "По",
+      ask: "Запросить акт",
+      hint: "1С сформирует акт сверки за период. Файл появится здесь через 5–15 минут.",
+      empty: "Актов ещё не было.",
+      period: (start: string, end: string) => `${start} – ${end}`,
+      status: {
+        queued: "ждёт обмена с 1С",
+        taken: "1С формирует акт",
+        done: (number: string) => (number ? `готов, № ${number} в 1С` : "готов"),
+        failed: (reason: string) => `не сформирован: ${reason}`,
+      },
+      reasons: {
+        client_not_in_onec: "клиента нет в 1С",
+        no_organization: "в 1С нет организации",
+        closed_period: "период в 1С закрыт",
+        onec_refused: "1С отказала",
+      } as Record<string, string>,
+      download: "Скачать PDF",
+    },
   },
   clientStatus: {
     unknown: "Нет статуса",
@@ -3397,6 +3420,9 @@ export const t = {
     "onec.sale_queued": "Накладная в 1С: задание",
     "onec.sale_done": "Накладная в 1С создана",
     "onec.sale_failed": "Накладная в 1С не создана",
+    "onec.act_queued": "Запрошен акт сверки",
+    "onec.act_done": "Акт сверки готов",
+    "onec.act_failed": "Акт сверки не сформирован",
     "orders.approved": "Заказ согласован",
     "orders.cancelled": "Заказ отменён",
     "orders.changed": "Заказ изменён",

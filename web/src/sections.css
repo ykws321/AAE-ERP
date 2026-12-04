@@ -5967,3 +5967,49 @@ select:not([multiple]):not([size]) {
     height: 90px;
   }
 }
+
+/* Акт сверки в карточке клиента (A-031): даты и кнопка в 1 строку, на телефоне — в колонку. */
+.act-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.act-part p.muted {
+  margin: 8px 0 0;
+  font-size: var(--t-s);
+}
+.act-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+}
+.act-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.act-list .muted {
+  color: var(--ink-2);
+}
+.act-list .act-failed {
+  color: var(--danger);
+}
+@media (max-width: 860px) {
+  .act-form .day-field {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 4px;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .act-form button {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+}

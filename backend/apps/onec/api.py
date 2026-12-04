@@ -10,6 +10,7 @@ from pydantic import Field
 
 from apps.accounts.permissions import require_action, require_section
 from apps.catalog import service as catalog
+from apps.channels import service as channels
 from apps.ledger import service as ledger
 from apps.orders import service as orders
 from config.errors import ApiProblem
@@ -121,6 +122,30 @@ def task_file(request, task_id: int, body: PrintIn):
         raise ApiProblem(422, "bad_file") from None
     item = orders.onec_file(request.auth, task_id, name=body.name, data=data)
     return {"file": item.pk}
+
+
+class ActIn(Schema):
+    """Итог акта сверки (A-031): PDF формы 1С в base64 или код ошибки."""
+
+    number: str = Field("", max_length=40)
+    name: str = Field("", max_length=255)
+    data: str = Field("", max_length=28_000_000)
+    error: str = Field("", max_length=40)
+    text: str = Field("", max_length=2000)
+
+
+@router.post("/acts/{act_id}", auth=ConnectorAuth())
+def act_result(request, act_id: int, body: ActIn):
+    try:
+        data = base64.b64decode(body.data, validate=True) if body.data else b""
+    except ValueError:
+        raise ApiProblem(422, "bad_file") from None
+    name = body.name
+    if data:
+        name, _mime = channels.check_upload(name or "Акт сверки.pdf", data)
+    act = service.finish_act(request.auth, act_id, number=body.number, name=name, data=data,
+                             error=body.error, text=body.text)  # fmt: skip
+    return {"status": act.status}
 
 
 def build(payloads) -> dict:
