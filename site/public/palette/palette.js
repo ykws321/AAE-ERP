@@ -61,14 +61,14 @@ function init() {
 
   /* ---------- build: task scene */
   const optsEl = $('#opts');
-  optsEl.innerHTML = T.map((t, i) => `<li><button class="opt" data-i="${i}" aria-selected="false"><i class="opt__dot"></i><span>${SITE.esc(t.title)}</span><em>${pos(t.groups.reduce((a, g) => a + g[1].length, 0))}</em></button></li>`).join('');
+  optsEl.innerHTML = T.map((t, i) => `<li><button class="opt" data-i="${i}" aria-pressed="false"><i class="opt__dot"></i><span>${SITE.esc(t.title)}</span><em>${pos(t.groups.reduce((a, g) => a + g[1].length, 0))}</em></button></li>`).join('');
   const opts = $$('.opt', optsEl), taskEl = $('.task'), flood = $('.task__flood'), taskList = $('#taskList');
   let curTask = -1, floodTw = null;
   const rowHTML = (id) => { const p = byId[id]; return `<a class="trow" href="#catalog" data-open="${id}"><i class="trow__sw" style="--c:${p.hex};${bg(p)}"></i><span class="trow__name">${SITE.esc(p.name)}</span><span class="trow__pack">${SITE.esc(p.pack)} ${p.kg} кг</span><b class="trow__price">${money(p.price)}</b></a>`; };
   function setTask(i) {
     if (i === curTask || !T[i]) return;
     const prev = curTask, t = T[i]; curTask = i;
-    opts.forEach((o, k) => o.setAttribute('aria-selected', String(k === i)));
+    opts.forEach((o, k) => o.setAttribute('aria-pressed', String(k === i)));
     if (floodTw) floodTw.progress(1);
     if (prev < 0 || reduce) taskEl.style.setProperty('--c', t.hex);
     else {
@@ -121,9 +121,9 @@ function init() {
   const segBtns = $$('.seg button');
   function setView(v) {
     if (catEl.dataset.view === v) return;
-    if (reduce) { catEl.dataset.view = v; segBtns.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v))); return; }
+    if (reduce) { catEl.dataset.view = v; segBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v))); return; }
     const sws = $$('.item:not(.is-out) .item__sw', listEl), st = Flip.getState(sws, { props: 'borderRadius' });
-    catEl.dataset.view = v; segBtns.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v)));
+    catEl.dataset.view = v; segBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
     Flip.from(st, { duration: .85, ease: 'power3.inOut', scale: true, zIndex: 5, stagger: { amount: .22 }, onComplete: () => ScrollTrigger.refresh() });
     gsap.fromTo($$('.item:not(.is-out) :is(.item__txt,.item__pack,.item__price,.item__total,.item__add)', listEl), { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: .45, ease: 'power2.out', delay: .42, stagger: .005, clearProps: 'transform,opacity' });
     if (v === 'list') gsap.fromTo('.thead', { opacity: 0 }, { opacity: 1, duration: .5, delay: .3 });
