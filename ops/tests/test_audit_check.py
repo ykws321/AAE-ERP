@@ -42,7 +42,8 @@ class AuditCheckTest(unittest.TestCase):
         self.assertEqual(lines[1], "Склад — ждёт владельца: 1")
         self.assertEqual(
             lines[-1],
-            "Проверок: 2. Ждёт владельца: 1. Не проверено: 0. Расхождение: 0. Совпало: 1.",
+            "Проверок: 2. Вне CRM: 0. Ждёт владельца: 1. Не проверено: 0. Расхождение: 0. "
+            "Совпало: 1.",
         )
 
     def test_open_rows_are_counted(self):

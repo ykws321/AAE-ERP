@@ -31,7 +31,7 @@ def report(root: Path) -> tuple[list[str], int]:
     }
     lines.append(
         f"Проверок: {total}. "
-        + ". ".join(f"{status.capitalize()}: {count}" for status, count in sums.items())
+        + ". ".join(f"{status[:1].upper()}{status[1:]}: {count}" for status, count in sums.items())
         + "."
     )
     return lines, opened
