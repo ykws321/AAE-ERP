@@ -72,7 +72,8 @@
         const v = it.video = document.createElement('video');
         v.muted = true; v.defaultMuted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto'; v.crossOrigin = 'anonymous';
         v.className = 'wall__vid'; v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1;
-        v.src = this.base + d.id + '.mp4'; this.wall.append(v);
+        /* rev: the start of the file's sha256; a new clip gets a new address, so a week-long browser cache never keeps the old one */
+        v.src = this.base + d.id + '.mp4' + (d.rev ? '?' + d.rev : ''); this.wall.append(v);
       }
       this.items.push(it); return it;
     }

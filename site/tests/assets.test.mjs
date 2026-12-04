@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const root = new URL("../public/", import.meta.url);
 const src = readFileSync(new URL("palette/palette.js", root), "utf8");
@@ -25,8 +26,8 @@ function mp4Size(buf) {
   return [buf.readUInt32BE(at) / 65536, buf.readUInt32BE(at + 4) / 65536];
 }
 
-const flows = [...src.matchAll(/(\w+): \{ id: '(\w+)', base: '([^']+)', vw: (\d+), vh: (\d+)(, straight: true)?, lip: ([\d.]+)/g)]
-  .map((m) => ({ id: m[2], base: m[3], vw: +m[4], vh: +m[5], lip: +m[7] }));
+const flows = [...src.matchAll(/(\w+): \{ id: '(\w+)', base: '([^']+)', rev: '(\w+)', vw: (\d+), vh: (\d+)(, straight: true)?, lip: ([\d.]+)/g)]
+  .map((m) => ({ id: m[2], base: m[3], rev: m[4], vw: +m[5], vh: +m[6], lip: +m[8] }));
 const heaps = [...src.matchAll(/(\w+): \{ src: '([^']+)', e: ([\d.]+) \}/g)].map((m) => ({ id: m[1], src: m[2], e: +m[3] }));
 
 test("drip bands: the clip and both stills share the frame size the page uses", () => {
@@ -36,6 +37,8 @@ test("drip bands: the clip and both stills share the frame size the page uses", 
     assert.deepEqual([w, h], [f.vw * 2, f.vh], `${f.id}.mp4: colour and alpha side by side`);
     for (const s of ["a", "b"]) assert.deepEqual(webpSize(readFileSync(file(`${f.base}${f.id}-${s}.webp`))), [f.vw, f.vh], `${f.id}-${s}.webp`);
     assert.ok(f.lip > .3 && f.lip < .9, `${f.id}: the band edge sits inside the frame`);
+    const sha = createHash("sha256").update(readFileSync(file(`${f.base}${f.id}.mp4`))).digest("hex");
+    assert.equal(f.rev, sha.slice(0, 8), `${f.id}.mp4: rev follows the file, so browsers fetch a new clip`);
   }
 });
 
