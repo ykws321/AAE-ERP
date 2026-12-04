@@ -506,18 +506,75 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int
 
     Накладная 1С в заказе списывает товар в 1С (A-025). Срез 1С после накладной уже без этого
     товара: резерв такого заказа не считается, иначе товар списан дважды. Срез до накладной
-    товар ещё держит: резерв остаётся."""
+    товар ещё держит: резерв остаётся. Форма черновика от коннектора (S90) товар не списывает,
+    пока срез 1С не знает документ проведённым."""
     rows = Line.objects.filter(
         product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
     )
     read_at = onec.last_read_at()
     if read_at is not None:
         posted = File.objects.filter(kind=File.Kind.WAYBILL, added_at__lte=read_at)
+        drafts = onec.draft_files()
+        done = ledger.sale_totals(drafts.values())
+        posted = posted.exclude(pk__in=[pk for pk, ref in drafts.items() if ref not in done])
         rows = rows.exclude(order_id__in=posted.values("order_id"))
     if not catalog.shared_stock():
         rows = rows.filter(order__docs=docs)
     rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
     return {row["product_id"]: row["total"] for row in rows}
+
+
+# Сверка CRM и 1С (A-033): заказы за столько дней; документ без проведения дольше суток — сигнал.
+RECONCILE_DAYS = 90
+POST_WAIT = timedelta(days=1)
+
+
+def onec_reconcile() -> dict:
+    """Сверка CRM и 1С после обмена (A-033): документы, суммы, остатки.
+
+    Документы: заказ «с документами» отгружен без накладной из CRM; накладная из CRM не
+    проведена в 1С дольше суток. Суммы: сумма проведённой накладной не равна сумме заказа.
+    Остатки: резерв CRM больше остатка 1С по товару. Данные 1С — из последнего обмена."""
+    now = timezone.now()
+    orders = list(
+        Order.objects.filter(
+            docs=Order.Docs.WITH, created_at__gte=now - timedelta(days=RECONCILE_DAYS)
+        )
+        .exclude(stage__in=[Stage.DRAFT, Stage.CHECK, Stage.CANCELLED])
+        .select_related("client")
+        .order_by("id")
+    )
+    tasks = onec.done_sales(order.pk for order in orders)
+    totals = ledger.sale_totals(task.onec_ref for task in tasks.values())
+    docs = []
+    for order in orders:
+        task = tasks.get(order.pk)
+        row = {"order": order.pk, "client_name": order.client.name, "crm_sum": order.total,
+               "onec_sum": None, "number": task.onec_number if task else ""}  # fmt: skip
+        if task is None:
+            if order.shipped_at is not None:
+                docs.append({**row, "issue": "no_waybill"})
+            continue
+        posted = totals.get(task.onec_ref)
+        if posted is None:
+            if task.done_at and now - task.done_at > POST_WAIT:
+                docs.append({**row, "issue": "not_posted"})
+        elif abs(posted - order.total) > Decimal("0.01"):
+            docs.append({**row, "onec_sum": posted, "issue": "sum_differs"})
+    stock = []
+    if catalog.stock_state() == "ready":
+        for docs_mode in (Order.Docs.WITH, Order.Docs.WITHOUT):
+            open_lines = Line.objects.filter(order__stage__in=HELD, order__shipped_at=None,
+                                             order__docs=docs_mode)  # fmt: skip
+            names = dict(open_lines.values_list("product_id", "product__name"))
+            held = _reserved(names, docs_mode)
+            have = catalog.stock_of(names, docs_mode)
+            stock += [
+                {"product": names.get(pid, ""), "docs_mode": docs_mode, "reserved": qty,
+                 "onec_stock": have.get(pid, Decimal(0))}
+                for pid, qty in sorted(held.items()) if qty > have.get(pid, Decimal(0))
+            ]  # fmt: skip
+    return {"docs": docs, "stock": stock}
 
 
 def stock_view(

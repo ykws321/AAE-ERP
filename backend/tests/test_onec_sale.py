@@ -369,3 +369,56 @@ def test_file_route_needs_the_key(client, key, ordered):
     task_id = printed(client, key, ordered)
     answer = client.post(f"{TASKS}/{task_id}/file", data="{}", content_type="application/json")
     assert answer.status_code == 401
+
+
+def test_draft_form_keeps_the_reserve_until_1c_posts_the_document(client, key, ordered, shop):  # noqa: F811
+    """Форма черновика от коннектора (S90) товар в 1С не списывает: резерв держится, пока срез
+    1С не знает документ проведённым. Проведённый документ снимает резерв, как накладная A-025."""
+    from apps.ledger.models import Sale
+    from apps.onec.models import SyncRun
+    from apps.orders import service as orders
+
+    glaze = shop["glaze"].pk
+    task_id = printed(client, key, ordered)
+    assert send_file(client, key, task_id).status_code == 200
+    token = onec.check_token(key)
+    SyncRun.objects.create(run="r9", token=token, finished_at=timezone.now() + timedelta(seconds=1))
+    held = orders._reserved({glaze}, "with")
+    assert held[glaze] > 0  # черновик: резерв на месте
+    Sale.objects.create(onec_ref=REF, kind="sale", number="7", day=timezone.localdate(),
+                        total=1, digest="0")  # fmt: skip
+    assert orders._reserved({glaze}, "with").get(glaze) is None  # проведён: товар списан в 1С
+
+
+def test_reconcile_finds_unposted_wrong_sum_and_waybill_less_shipment(client, key, ordered):
+    """A-033: сверка CRM и 1С — накладная не проведена сутки, сумма другая, отгрузка без неё."""
+    from apps.ledger.models import Sale
+    from apps.orders import service as orders
+
+    task_id = printed(client, key, ordered)
+    order = Order.objects.get(pk=ordered["id"])
+    assert orders.onec_reconcile()["docs"] == []  # создана только что: ждём проведения
+    WriteTask.objects.filter(pk=task_id).update(done_at=timezone.now() - timedelta(days=2))
+    found = orders.onec_reconcile()["docs"]
+    assert [(row["order"], row["issue"]) for row in found] == [(order.pk, "not_posted")]
+    sale = Sale.objects.create(onec_ref=REF, kind="sale", number="7", day=timezone.localdate(),
+                               total=order.total, digest="0")  # fmt: skip
+    assert orders.onec_reconcile()["docs"] == []  # проведена, сумма та же
+    Sale.objects.filter(pk=sale.pk).update(total=order.total + 1)
+    row = orders.onec_reconcile()["docs"][0]
+    assert (row["issue"], row["onec_sum"]) == ("sum_differs", order.total + 1)
+    WriteTask.objects.filter(pk=task_id).update(status="failed")
+    Order.objects.filter(pk=order.pk).update(shipped_at=timezone.now())
+    assert [row["issue"] for row in orders.onec_reconcile()["docs"]] == ["no_waybill"]
+    Order.objects.filter(pk=order.pk).update(docs=Order.Docs.WITHOUT)
+    assert orders.onec_reconcile()["docs"] == []  # «без документов» в 1С не идёт
+
+
+def test_reconcile_panel_is_for_accounting_and_heads(client, people, ordered):  # noqa: F811
+    chat.login(client, people["manager"])
+    assert client.get("/api/v1/reports/reconcile").status_code == 403
+    chat.login(client, people["accountant"])
+    panel = client.get("/api/v1/reports/reconcile").json()
+    assert [tile["key"] for tile in panel["tiles"]] == [
+        "exchange", "no_waybill", "not_posted", "sum_differs", "over_stock"]  # fmt: skip
+    assert [table["key"] for table in panel["tables"]] == ["reconcile_docs", "reconcile_stock"]

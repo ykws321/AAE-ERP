@@ -50,6 +50,8 @@ PANELS = {
     # S57: прогноз компании — директор, РОП; закуп по прогнозу спроса — РОП и менеджеры по закупу.
     "forecast": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PURCHASER, Role.PLATFORM_OWNER},
+    # A-033: «Сверка с 1С» — бухгалтерия и руководство видят расхождения CRM и 1С после обмена.
+    "reconcile": {Role.ACCOUNTANT, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S60: «Рынок» — сегменты клиентов, закуп в месяц и потенциал роста.
@@ -60,7 +62,7 @@ PANELS = {
 # Фильтр «режим документов» есть у панелей с заказами.
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products", "market")
 # Панели на сегодня: период на них не влияет.
-UNDATED_PANELS = ("debts", "quality", "forecast", "purchase")
+UNDATED_PANELS = ("debts", "quality", "forecast", "purchase", "reconcile")
 TOP_CLIENTS = 10
 TOP_PRODUCTS = 10
 TOP_LOST = 20
@@ -1116,6 +1118,37 @@ def _agents(start, end) -> dict:
     }
 
 
+def _reconcile() -> dict:
+    """Сверка CRM и 1С (A-033): документы и суммы заказов, резерв против остатка 1С."""
+    found = orders.onec_reconcile()
+    docs, stock = found["docs"], found["stock"]
+    exchange = onec.exchange_state()
+    return {
+        "tiles": [
+            _tile("exchange", exchange["state"]),
+            _tile("no_waybill", sum(row["issue"] == "no_waybill" for row in docs)),
+            _tile("not_posted", sum(row["issue"] == "not_posted" for row in docs)),
+            _tile("sum_differs", sum(row["issue"] == "sum_differs" for row in docs)),
+            _tile("over_stock", len(stock)),
+        ],
+        "tables": [
+            {
+                "key": "reconcile_docs",
+                "columns": _columns(
+                    "issue", "order", "client_name", "number", "crm_sum", "onec_sum"
+                ),
+                "rows": docs,
+            },
+            {
+                "key": "reconcile_stock",
+                "columns": _columns("product", "docs_mode", "reserved", "onec_stock"),
+                "rows": stock,
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
 def _quality() -> dict:
     """Качество данных (администратор): карточки клиентов, справочник товаров, обмен с 1С."""
     cards = clients.card_quality()
@@ -1432,6 +1465,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _purchase()
     elif name == "market":
         data = _market(start, end, docs)
+    elif name == "reconcile":
+        data = _reconcile()
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}

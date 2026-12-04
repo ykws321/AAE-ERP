@@ -46,6 +46,12 @@ describe("подписи панели", () => {
     expect(cellText("group", "text", "Мак")).toBe("Мак");
     expect(cellText("field", "text", "bin")).toBe("БИН или ИИН");
     expect(cellText("owner", "text", "")).toBe("Без менеджера");
+    // A-033: сверка с 1С — код расхождения, режим документов, суммы 1С нет.
+    expect(cellText("issue", "text", "not_posted")).toBe(
+      "Накладная не проведена в 1С больше суток",
+    );
+    expect(cellText("docs_mode", "text", "with")).toBe("С документами");
+    expect(cellText("onec_sum", "money", null)).toBe("—");
     // S58: строка продажи 1С без товара в справочнике и закупка без поставщика.
     expect(cellText("product", "text", "")).toBe("Нет в справочнике товаров");
     expect(cellText("product", "text", "Мак")).toBe("Мак");
