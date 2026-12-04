@@ -727,7 +727,7 @@ CRM работает на 1 ПК офиса. Сотрудники открыва
 
 ### Что нужно до установки
 - Windows 10 или 11, процессор 4 ядра, диск SSD от 256 ГБ.
-- Память: 8 ГБ без службы расшифровки (ключ `-NoVoice`) или с набором `small`; 16 ГБ с набором `duo`.
+- Память: 8 ГБ. Голосовые по умолчанию расшифровывает ElevenLabs (D-155). Свои модели (ключ установки `-Voice`) требуют 16 ГБ с набором `duo` или 8 ГБ с набором `small`.
 - Docker Desktop. В настройках Docker Desktop включите «Start Docker Desktop when you sign in».
 - Код системы в папке, например `C:\AAE-CRM` (git clone или пакет git от Claude).
 - Сеть офиса с профилем «Частная».
@@ -739,7 +739,7 @@ CRM работает на 1 ПК офиса. Сотрудники открыва
    ```
    powershell -ExecutionPolicy Bypass -File ops\windows\install.ps1 -Plan
    ```
-3. Запустите установку. Ключ `-KeepAwake` выключает сон ПК при питании от сети:
+3. Запустите установку. Ключ `-KeepAwake` выключает сон ПК при питании от сети. Ключ `-Voice` ставит свою службу расшифровки:
    ```
    powershell -ExecutionPolicy Bypass -File ops\windows\install.ps1 -KeepAwake
    ```

@@ -74,7 +74,7 @@ Check 'значения .env для сети офиса' {
     ($values['APP_ENV'] -eq 'prod') -and ($values['CADDY_CERTS'] -eq 'local_certs') -and
     ($values['ALLOWED_HOSTS'] -eq '192.168.1.10,office-pc,localhost') -and
     ($values['CSRF_TRUSTED_ORIGINS'] -eq 'https://192.168.1.10:8443,https://office-pc:8443,https://localhost:8443') -and
-    ($values['COMPOSE_PROFILES'] -eq 'whatsapp,voice') -and (-not $values.Contains('COOKIE_SECURE'))
+    ($values['COMPOSE_PROFILES'] -ceq 'whatsapp') -and (-not $values.Contains('COOKIE_SECURE'))
 }
 
 Check 'текст .env: строки по порядку, перевод строки в значении запрещён' {

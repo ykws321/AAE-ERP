@@ -88,7 +88,7 @@ function Get-Origins {
 function New-EnvValues {
     # Значения .env для работы в сети офиса по HTTPS со своим центром сертификации Caddy.
     param([string]$Address, [string]$ComputerName, [int]$HttpPort, [int]$HttpsPort,
-        [string]$BackupPath, [string]$Profiles = 'whatsapp,voice')
+        [string]$BackupPath, [string]$Profiles = 'whatsapp')
     $hosts = @($Address, $ComputerName.ToLowerInvariant(), 'localhost') | Where-Object { $_ }
     $values = [ordered]@{
         APP_ENV = 'prod'

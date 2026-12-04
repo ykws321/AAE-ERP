@@ -16,6 +16,7 @@
 
 -Plan: только показать план. Ничего не меняется.
 -EnvFrom <путь>: взять ключи из старого файла .env (перенос CRM с другого ПК).
+-Voice: поставить свою службу расшифровки голосовых (2,7 ГБ памяти). Без ключа голосовые расшифровывает ElevenLabs.
 #>
 [CmdletBinding()]
 param(
@@ -24,7 +25,7 @@ param(
     [string]$EnvFrom = '',
     [switch]$KeepAwake,
     [switch]$Yes,
-    [switch]$NoVoice
+    [switch]$Voice
 )
 
 $ErrorActionPreference = 'Stop'
@@ -86,7 +87,8 @@ if (-not $BackupPath) {
     }
 }
 
-$profilesText = if ($NoVoice) { 'whatsapp' } else { 'whatsapp,voice' }
+# Голосовые по умолчанию расшифровывает ElevenLabs (D-155). Ключ -Voice ставит свои модели: 2,7 ГБ памяти.
+$profilesText = if ($Voice) { 'whatsapp,voice' } else { 'whatsapp' }
 $values = New-EnvValues -Address $address -ComputerName $env:COMPUTERNAME -HttpPort $httpPort `
     -HttpsPort $httpsPort -BackupPath $BackupPath -Profiles $profilesText
 $values = Merge-EnvValues -Old $old -New $values
@@ -129,9 +131,9 @@ if ($wslNew -ceq $wslOld) {
     [System.IO.File]::WriteAllText($wslPath, $wslNew, (New-Object System.Text.UTF8Encoding $false))
     Say "Файл $wslPath готов: $wslGb ГБ. Предел действует после перезагрузки ПК."
 }
-if ($totalGb -le 8.5 -and -not $NoVoice) {
+if ($totalGb -le 8.5 -and $Voice) {
     Say "Внимание: у ПК $([math]::Round($totalGb)) ГБ памяти, у WSL $wslGb ГБ. Модели голосовых берут 2,7 ГБ."
-    Say 'Ставьте CRM с ключом -NoVoice или задайте в .env WHISPER_MODEL=small.'
+    Say 'Ставьте CRM без ключа -Voice или задайте в .env WHISPER_MODEL=small.'
 }
 
 Step 'Запуск CRM'
