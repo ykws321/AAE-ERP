@@ -185,7 +185,7 @@ ul{list-style:none;padding:0}
 .item__name{font:600 17px/1.25 var(--body)}
 .item__note{font-size:14px;line-height:1.35;color:var(--muted);margin-top:2px}
 .item__pack{grid-area:pack;font-size:14px;color:var(--muted);align-self:end;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item__price{grid-area:price;text-align:right;display:grid}
+.item__price{grid-area:price;display:flex;justify-content:flex-end;align-items:baseline;gap:5px;white-space:nowrap}
 .item__price b{font:700 17px/1.15 var(--display);font-variant-numeric:tabular-nums}
 .item__price span{font-size:12.5px;color:var(--muted)}
 .item__total{display:none}
@@ -203,7 +203,7 @@ ul{list-style:none;padding:0}
 .cat[data-view=list] .item__add span{display:inline}
 .cat[data-view=list] .item__note{display:inline;margin:0}
 .cat[data-view=list] .item__pack{align-self:center;font-size:15px;color:var(--ink)}
-.cat[data-view=list] .item__price{text-align:left;grid-auto-flow:column;justify-content:start;align-items:baseline;gap:6px}
+.cat[data-view=list] .item__price{justify-content:start;gap:6px}
 .cat[data-view=list] .item__price span{display:none}
 .cat[data-view=list] .item__total{display:block;grid-area:total;font-size:15px;font-variant-numeric:tabular-nums}
 .cat__note{margin-top:34px;color:var(--muted);font-size:14.5px}
@@ -278,7 +278,7 @@ ul{list-style:none;padding:0}
   .item__name{font-size:15.5px}
   .item__note{font-size:13.5px}
   .item__pack{font-size:13.5px;margin-top:4px}
-  .item__price{text-align:left;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}
+  .item__price{justify-content:flex-start}
   .item__price b{font-size:15px}
   .item__add{right:8px;bottom:8px;height:42px;min-width:42px}
   .trow{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}

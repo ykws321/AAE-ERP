@@ -67,3 +67,14 @@ test("company logo: the whole mark in the head, the sign in both footers", () =>
   }
   assert.match(readFileSync(file("_l/palette.html"), "utf8"), /<img class="pre__logo" src="\/media\/aae-mark\.png"/, "palette: preloader logo");
 });
+
+test("tile price: the sum and «за кг» stay on one line on every screen (owner 07.12)", () => {
+  const css = readFileSync(file("palette/palette.css"), "utf8");
+  const rules = [...css.matchAll(/\.item__price\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(rules.length >= 2, "price rules found");
+  assert.match(rules[0], /display:flex/);
+  assert.match(rules[0], /white-space:nowrap/);
+  for (const r of rules) {
+    assert.doesNotMatch(r, /display:grid|flex-wrap:wrap/, r);
+  }
+});
