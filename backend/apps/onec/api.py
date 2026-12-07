@@ -184,6 +184,7 @@ class RunOut(Schema):
 class TokenOut(Schema):
     id: int
     name: str
+    base: str
     is_active: bool
     created_at: datetime
     last_seen_at: datetime | None
@@ -192,6 +193,7 @@ class TokenOut(Schema):
 class WarehouseOut(Schema):
     id: int
     name: str
+    base: str
     docs: str
     lines: int
 
@@ -214,6 +216,8 @@ class OverviewOut(Schema):
 
 class TokenIn(Schema):
     name: str = Field(min_length=1, max_length=80)
+    # База 1С коннектора (D-169): main — официальная, second — вторая.
+    base: Literal["main", "second"] = "main"
 
 
 class IssuedOut(Schema):
@@ -235,7 +239,7 @@ def issue(request, body: TokenIn):
     """Новый ключ коннектора. Ответ несёт ключ 1 раз: база хранит только хеш."""
     return {
         "name": body.name.strip(),
-        "key": service.issue_for_console(name=body.name, request=request),
+        "key": service.issue_for_console(name=body.name, base=body.base, request=request),
     }
 
 

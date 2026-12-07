@@ -102,7 +102,8 @@ def test_owner_issues_a_key_once_and_switches_it_off(client, make_user):
     assert service.check_token(key) == token
     # Журнал пишет имя ключа, а не сам ключ.
     log = AuditLog.objects.get(action="onec.token_issued")
-    assert log.data == {"name": "office-pc"} and key not in json.dumps(log.data)
+    assert log.data == {"name": "office-pc", "base": "main"} and key not in json.dumps(log.data)
+    assert token.base == "main" and client.get(OVERVIEW).json()["tokens"][0]["base"] == "main"
     assert post_json(client, TOKENS, {"name": "office-pc"}).json() == {
         "error": "connector_name_taken"
     }
@@ -135,7 +136,9 @@ def test_owner_sets_the_docs_mode_of_a_warehouse(client, make_user):
     store = Warehouse.objects.create(onec_ref="w1", name="Основной")
     Warehouse.objects.create(onec_ref="w0", name="Старый", is_active=False)
     page = client.get("/api/v1/console/onec").json()
-    assert page["warehouses"] == [{"id": store.pk, "name": "Основной", "docs": "", "lines": 0}]
+    assert page["warehouses"] == [
+        {"id": store.pk, "name": "Основной", "base": "main", "docs": "", "lines": 0}
+    ]
     url = f"/api/v1/console/onec/warehouses/{store.pk}"
     answer = post_json(client, url, {"docs": "with"})
     assert answer.status_code == 200 and answer.json()["warehouses"][0]["docs"] == "with"

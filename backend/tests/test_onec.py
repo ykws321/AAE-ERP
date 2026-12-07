@@ -166,6 +166,8 @@ def test_finish_builds_products_and_prices(client, key):
         "gone": 0, "raw": 13, "products": 4, "products_new": 4, "products_changed": 0,
         "products_hidden": 0, "price_types": 2, "prices": 3,
         "duplicate_groups": 0, "duplicate_copies": 0,
+        # Коннектора второй базы нет: её товаров тоже нет (D-169).
+        "second_products": 0,
         # Остатков 1С в этом прогоне нет (S35).
         "stock_lines": 0,
         # Продаж и закупок 1С в этом прогоне нет (S58).

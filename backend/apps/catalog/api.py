@@ -77,7 +77,9 @@ def list_products(
                     if name not in ("prices", "other_codes", "substitutes")
                 },
                 "substitutes": [_ref(other) for other in swaps.get(item.pk, [])],
-                "other_codes": sorted(copy.code for copy in item.copies.all() if copy.is_active),
+                "other_codes": sorted(
+                    copy.code for copy in service.same_base_copies(item) if copy.is_active
+                ),
                 "prices": [
                     {
                         "type": price.price_type.name,
@@ -154,7 +156,7 @@ def list_groups(request, limit: int = Query(50, ge=1, le=100), offset: int = Que
                     _item(main, True),
                     *(
                         _item(copy, False)
-                        for copy in sorted(main.copies.all(), key=lambda c: c.code)
+                        for copy in sorted(service.same_base_copies(main), key=lambda c: c.code)
                     ),
                 ],
             }

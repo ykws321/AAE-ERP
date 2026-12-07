@@ -36,6 +36,7 @@ from apps.jobs import service as jobs
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
+from config.bases import Base
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -498,7 +499,8 @@ def run_checks(order: Order) -> list[dict]:
     return found
 
 
-def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int, Decimal]:
+def _reserved(product_ids, docs: str, *, exclude: int | None = None,
+              every_mode: bool = False) -> dict[int, Decimal]:  # fmt: skip
     """Резерв CRM по товарам: строки заказов в резерве и дальше, ещё не отгруженных (S35).
 
     Склады режимов раздельны — считаются заказы режима docs. Есть общий склад — заказы обоих
@@ -507,7 +509,10 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int
     Накладная 1С в заказе списывает товар в 1С (A-025). Срез 1С после накладной уже без этого
     товара: резерв такого заказа не считается, иначе товар списан дважды. Срез до накладной
     товар ещё держит: резерв остаётся. Форма черновика от коннектора (S90) товар не списывает,
-    пока срез 1С не знает документ проведённым."""
+    пока срез 1С не знает документ проведённым.
+
+    every_mode: заказы обоих режимов — товар на складе второй базы 1С один на всех (D-169). При
+    2 базах резерв «с документами» — только заказы с документами: общий склад не в счёт."""
     rows = Line.objects.filter(
         product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
     )
@@ -518,7 +523,7 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None) -> dict[int
         done = ledger.sale_totals(drafts.values())
         posted = posted.exclude(pk__in=[pk for pk, ref in drafts.items() if ref not in done])
         rows = rows.exclude(order_id__in=posted.values("order_id"))
-    if not catalog.shared_stock():
+    if not every_mode and (catalog.two_bases() or not catalog.shared_stock()):
         rows = rows.filter(order__docs=docs)
     rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
     return {row["product_id"]: row["total"] for row in rows}
@@ -570,11 +575,12 @@ def onec_reconcile() -> dict:
     stock = []
     if catalog.stock_state() == "ready":
         for docs_mode in (Order.Docs.WITH, Order.Docs.WITHOUT):
-            open_lines = Line.objects.filter(order__stage__in=HELD, order__shipped_at=None,
-                                             order__docs=docs_mode)  # fmt: skip
+            open_lines = Line.objects.filter(order__stage__in=HELD, order__shipped_at=None)
+            # 2 базы 1С: склад второй базы держит товар заказов обоих режимов (D-169).
+            if not (catalog.two_bases() and docs_mode == Order.Docs.WITHOUT):
+                open_lines = open_lines.filter(order__docs=docs_mode)
             names = dict(open_lines.values_list("product_id", "product__name"))
-            held = _reserved(names, docs_mode)
-            have = catalog.stock_of(names, docs_mode)
+            have, held = _supply(names, docs_mode)
             stock += [
                 {"product": names.get(pid, ""), "docs_mode": docs_mode, "reserved": qty,
                  "onec_stock": have.get(pid, Decimal(0))}
@@ -630,13 +636,50 @@ def stock_view(
     """Остаток 1С и свободный остаток по товарам строк: {товар: (остаток, свободно)}.
 
     Остаток — только склады режима документов заказа. Свободно = остаток минус резерв других
-    заказов того же режима. Остатки не готовы (catalog.stock_state) — пустой словарь."""
+    заказов того же режима. Остатки не готовы (catalog.stock_state) — пустой словарь.
+    2 базы 1С (D-169): заказ с документами берёт меньшее из «с документами» и «на складе»."""
     if catalog.stock_state() != "ready":
         return {}
     ids = {line.product_id for line in lines}
-    stock = catalog.stock_of(ids, docs)
-    held = _reserved(ids, docs, exclude=exclude)
-    return {pid: (stock[pid], stock[pid] - held.get(pid, Decimal(0))) for pid in ids}
+    stock, held = _supply(ids, docs, exclude=exclude)
+    out = {pid: (stock[pid], stock[pid] - held.get(pid, Decimal(0))) for pid in ids}
+    if docs == Order.Docs.WITH and catalog.two_bases():
+        shelf, every = _supply(ids, Order.Docs.WITHOUT, exclude=exclude)
+        out = {
+            pid: (min(have, shelf[pid]), min(free, shelf[pid] - every.get(pid, Decimal(0))))
+            for pid, (have, free) in out.items()
+        }
+    return out
+
+
+def _supply(ids, docs: str, *, exclude: int | None = None) -> tuple[dict, dict]:
+    """Остаток 1С и резерв CRM режима документов (S35).
+
+    2 базы 1С (S69, D-169): «без документов» — весь товар второй базы и резерв заказов обоих
+    режимов (товар на складе один); «с документами» — официальная база и резерв заказов
+    с документами. 1 база — склады режима по выбору владельца платформы (D-113)."""
+    if catalog.two_bases():
+        if docs == Order.Docs.WITHOUT:
+            stock = catalog.base_stock(ids, Base.SECOND)
+            return stock, _reserved(ids, docs, exclude=exclude, every_mode=True)
+        return catalog.base_stock(ids, Base.MAIN), _reserved(ids, docs, exclude=exclude)
+    return catalog.stock_of(ids, docs), _reserved(ids, docs, exclude=exclude)
+
+
+def stock_both(ids, *, exclude: int | None = None) -> dict[int, tuple[Decimal, Decimal]]:
+    """2 базы 1С (S69, D-169): свободно на складе и свободно с документами — оба числа для
+    менеджера, чтобы не спрашивать бухгалтерию о документах. «С документами» не больше склада.
+    1 база или остатки не готовы — пустой словарь."""
+    if catalog.stock_state() != "ready" or not catalog.two_bases():
+        return {}
+    ids = set(ids)
+    shelf, every = _supply(ids, Order.Docs.WITHOUT, exclude=exclude)
+    papers, held = _supply(ids, Order.Docs.WITH, exclude=exclude)
+    out = {}
+    for pid in ids:
+        on_shelf = shelf[pid] - every.get(pid, Decimal(0))
+        out[pid] = (on_shelf, min(papers[pid] - held.get(pid, Decimal(0)), on_shelf))
+    return out
 
 
 def _levels(found: list[dict]) -> set[str]:
@@ -924,7 +967,7 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
     path = files.save("orders", name, data)
     try:
         with transaction.atomic():
-            task = onec.print_task(task_id)
+            task = onec.print_task(task_id, token)
             if task.file_id:
                 files.remove(path)
                 return File.objects.get(pk=task.file_id)
@@ -973,6 +1016,9 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         raise ApiProblem(422, "empty_order")
     if any(line.price is None for line in lines):
         raise ApiProblem(422, "line_without_price")
+    # Товар только второй базы (D-169) в накладную официальной базы не идёт: там его нет.
+    if any(line.product.base != Base.MAIN for line in lines):
+        raise ApiProblem(422, "product_not_in_onec")
     payload = {
         "order": order.pk,
         "client": ref,
@@ -1597,15 +1643,20 @@ def find_products(query: str, price_type_id: int | None, *, product_id: int | No
     else:
         rows, _ = catalog.search_products(query, limit=20)
     view = stock_view([SimpleNamespace(product_id=row.pk) for row in rows], docs) if rows else {}
-    return [product_out(product, price_type_id, view.get(product.pk)) for product in rows]
+    both = stock_both([row.pk for row in rows]) if rows else {}
+    return [product_out(product, price_type_id, view.get(product.pk), both.get(product.pk))
+            for product in rows]  # fmt: skip
 
 
-def product_out(product, price_type_id: int | None, stock=None) -> dict:
+def product_out(product, price_type_id: int | None, stock=None, both=None) -> dict:
     price, period = catalog.price_of(product, price_type_id)
     base = pack_base(product)
     return {
         "stock": stock[0] if stock else None,
         "free": stock[1] if stock else None,
+        # 2 базы 1С (D-169): свободно на складе и с документами. 1 база — None.
+        "free_shelf": both[0] if both else None,
+        "free_docs": both[1] if both else None,
         "id": product.pk,
         "code": product.code,
         "name": product.name,
@@ -1694,8 +1745,9 @@ def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
 
 
 def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
-              received=None) -> dict:  # fmt: skip
+              received=None, both=None) -> dict:  # fmt: skip
     held = (stock or {}).get(line.product_id)
+    pair = (both or {}).get(line.product_id)
     return {
         "id": line.pk,
         "position": line.position,
@@ -1722,6 +1774,9 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
         # Остаток 1С и свободный остаток (S35). Среза остатков нет — None.
         "stock": held[0] if held else None,
         "free": held[1] if held else None,
+        # 2 базы 1С (D-169): свободно на складе и с документами — менеджер видит оба числа.
+        "free_shelf": pair[0] if pair else None,
+        "free_docs": pair[1] if pair else None,
         # Замены со свободным остатком, когда товара не хватает (S35).
         "substitutes": (swaps or {}).get(line.product_id, []),
     }
@@ -1738,6 +1793,7 @@ def view(user, order: Order) -> dict:
     )
     swaps = _swaps(order, lines, stock)
     received = _receipts(lines)
+    both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
     return {
         **row_out(order, prices=prices),
         "client_city": order.client.city,
@@ -1766,7 +1822,7 @@ def view(user, order: Order) -> dict:
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
         "lines_items": [
-            _line_out(line, prices=prices, stock=stock, swaps=swaps, received=received)
+            _line_out(line, prices=prices, stock=stock, swaps=swaps, received=received, both=both)
             for line in lines
         ],
         # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).

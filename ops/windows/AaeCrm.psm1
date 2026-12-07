@@ -226,10 +226,11 @@ function Get-ConnectorEnv {
     # база для печати форм через COM (ONEC_COM, S90). Кавычки снимаются, только если ими
     # обёрнуто всё значение: в ONEC_COM кавычки внутри (File="C:\1C\Base") остаются.
     # Имя и пароль 1С берутся из переменных пользователя.
+    # ONEC_USER (имя, не пароль) можно задать в файле: у второй базы 1С бывает свой пользователь.
     param([string]$Path)
     $values = Read-EnvFile -Path $Path
     $result = [ordered]@{}
-    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL', 'ONEC_COM')) {
+    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL', 'ONEC_COM', 'ONEC_USER')) {
         if (-not ($values.Contains($name) -and $values[$name])) { continue }
         $value = $values[$name]
         if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
@@ -240,11 +241,27 @@ function Get-ConnectorEnv {
     return $result
 }
 
+function Get-ConnectorPaths {
+    # Файлы коннектора базы 1С (S69, D-169): официальная — data\connector.*, вторая — data\connector-second.*.
+    # У каждой базы свои настройки, состояние, журнал и замок: прогоны баз друг друга не пропускают.
+    param([string]$Root, [ValidateSet('main', 'second')][string]$Base = 'main')
+    $suffix = if ($Base -ceq 'second') { '-second' } else { '' }
+    $data = Join-Path $Root 'data'
+    return [pscustomobject]@{
+        Env = Join-Path $data "connector$suffix.env"
+        State = Join-Path $data "connector-state$suffix.json"
+        Log = Join-Path $data "connector$suffix.log"
+        Out = Join-Path $data "connector$suffix-out.txt"
+        Err = Join-Path $data "connector$suffix-err.txt"
+        Mutex = "AaeCrmConnector$suffix"
+    }
+}
+
 function Get-ConnectorArguments {
-    # Аргументы py для коннектора: версия Python, сценарий, файл состояния, режим изменений.
-    param([string]$Root, [switch]$Changes)
-    $list = @('-3.12', "`"$(Join-Path $Root 'connector-1c\agent.py')`"", '--state',
-        "`"$(Join-Path $Root 'data\connector-state.json')`"")
+    # Аргументы py для коннектора: версия Python, сценарий, файл состояния базы, режим изменений.
+    param([string]$Root, [switch]$Changes, [ValidateSet('main', 'second')][string]$Base = 'main')
+    $state = (Get-ConnectorPaths -Root $Root -Base $Base).State
+    $list = @('-3.12', "`"$(Join-Path $Root 'connector-1c\agent.py')`"", '--state', "`"$state`"")
     if ($Changes) { $list += '--changes' }
     return ,$list
 }
@@ -281,7 +298,12 @@ function Get-StartTask {
 
 function Get-ConnectorTasks {
     # Задания планировщика для коннектора 1С (T15, D-115): изменения каждые 5 минут, ночное чтение в 20:00.
-    param([string]$Script)
+    # Вторая база (S69, D-169): свои задания с ключом -Base second, ночное чтение в 20:30.
+    param([string]$Script, [ValidateSet('main', 'second')][string]$Base = 'main')
+    $second = $Base -ceq 'second'
+    $title = if ($second) { 'AAE CRM 1С вторая база' } else { 'AAE CRM 1С' }
+    $extra = if ($second) { '-Base second ' } else { '' }
+    $nightAt = if ($second) { '20:30' } else { '20:00' }
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
         -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     $every = New-ScheduledTaskTrigger -Daily -At '00:00'
@@ -289,16 +311,16 @@ function Get-ConnectorTasks {
         -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
     return @(
         [pscustomobject]@{
-            Name = 'AAE CRM 1С изменения'
-            Action = New-HiddenTaskAction -Script $Script -Extra '-Changes'
+            Name = "$title изменения"
+            Action = New-HiddenTaskAction -Script $Script -Extra "$($extra)-Changes"
             Trigger = $every
             Settings = $settings
             Description = 'Коннектор 1С: изменения товаров, контрагентов, цен и остатков каждые 5 минут'
         },
         [pscustomobject]@{
-            Name = 'AAE CRM 1С ночью'
-            Action = New-HiddenTaskAction -Script $Script
-            Trigger = New-ScheduledTaskTrigger -Daily -At '20:00'
+            Name = "$title ночью"
+            Action = New-HiddenTaskAction -Script $Script -Extra $extra.Trim()
+            Trigger = New-ScheduledTaskTrigger -Daily -At $nightAt
             Settings = $settings
             Description = 'Коннектор 1С: документы за окно, полное чтение раз в 7 дней'
         }
@@ -308,5 +330,5 @@ function Get-ConnectorTasks {
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
-    Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
+    Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
     Get-WslMemoryGb, Merge-WslConfig

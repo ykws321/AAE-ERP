@@ -3,12 +3,15 @@
 from django.conf import settings
 from django.db import models
 
+from config.bases import Base
+
 
 class ConnectorToken(models.Model):
-    """Ключ коннектора. База хранит только хеш ключа."""
+    """Ключ коннектора. База хранит только хеш ключа. Ключ знает свою базу 1С (D-169)."""
 
     name = models.CharField(max_length=80, unique=True)
     token_hash = models.CharField(max_length=64, unique=True)
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     last_seen_at = models.DateTimeField(null=True, blank=True)
@@ -24,6 +27,8 @@ class ConnectorToken(models.Model):
 class RawRecord(models.Model):
     """1 запись 1С без изменений. Остальные таблицы строятся из этих записей."""
 
+    # База 1С записи — база ключа коннектора. Ссылки двух баз могут совпасть (копия базы).
+    base = models.CharField(max_length=10, choices=Base.choices, default=Base.MAIN)
     entity = models.CharField(max_length=120)
     key = models.CharField(max_length=160)
     payload = models.JSONField()
@@ -35,7 +40,7 @@ class RawRecord(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["entity", "key"], name="onec_rawrecord_uniq")
+            models.UniqueConstraint(fields=["base", "entity", "key"], name="onec_rawrecord_uniq")
         ]
         verbose_name = "запись 1С"
         verbose_name_plural = "записи 1С"

@@ -12,18 +12,19 @@ from .models import AuditLog
 
 router = Router(tags=["audit"])
 
-# Область журнала по вкладке «Роли и экраны»: менеджер и кассир (T32) — свои действия,
-# руководитель группы и РОП — действия отдела продаж, директор и владелец платформы — все.
+# Область журнала по вкладке «Роли и экраны»: менеджер, кассир (T32) и менеджер по закупу
+# (T37, D-172) — свои действия, руководитель группы и РОП — действия отдела продаж, директор
+# и владелец платформы — все. Другая роль с журналом по правам — только свои действия.
 SALES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
-OWN = (Role.MANAGER, Role.CASHIER)
+ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)
 
 
 def _scope(rows, user):
-    if user.role in OWN:
-        return rows.filter(actor=user)
+    if user.role in ALL:
+        return rows
     if user.role in (Role.TEAM_LEAD, Role.SALES_HEAD):
         return rows.filter(actor__role__in=SALES)
-    return rows
+    return rows.filter(actor=user)
 
 
 class AuditOut(Schema):

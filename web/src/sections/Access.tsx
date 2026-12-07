@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { formatDate } from "../format";
 import { problemText, useList } from "../hooks";
+import { actionGroups, rightNotes } from "../rights";
+import type { Right, RoleRights } from "../rights";
+import { useViews } from "../nav";
 import { t } from "../strings";
 import { ErrorLine, Modal, NoteLine, PageTitle, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
@@ -52,6 +55,16 @@ function RoleSelect(props: {
 
 // Раздел «Доступы»: сотрудники, их роли и доступ. Пароль сотрудника система не показывает.
 export default function Access() {
+  const [view, setView] = useState("people");
+  useViews(
+    ["people", "rights"].map((key) => ({ key, label: t.access.views[key] })),
+    view,
+    setView,
+  );
+  return view === "rights" ? <Rights /> : <Staff />;
+}
+
+function Staff() {
   const list = useList<Person, People>(async () => {
     const data = await getJson<Omit<People, "total">>("/api/v1/users");
     return { ...data, total: data.items.length };
@@ -59,16 +72,20 @@ export default function Access() {
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<Person | null>(null);
   const roles = list.data?.roles ?? [];
+  // РОП видит список ради прав ролей: сотрудников заводит директор или владелец (D-172).
+  const manages = roles.length > 0;
   const columns = t.access.columns;
 
   return (
     <>
       <div className="section-head">
         <PageTitle />
-        <button className="primary compact" type="button" onClick={() => setAdding(true)}>
-          <UserPlus aria-hidden="true" />
-          {t.access.add}
-        </button>
+        {manages && (
+          <button className="primary compact" type="button" onClick={() => setAdding(true)}>
+            <UserPlus aria-hidden="true" />
+            {t.access.add}
+          </button>
+        )}
       </div>
       {list.data && <p className="muted num">{t.access.count(list.items.length)}</p>}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
@@ -88,6 +105,7 @@ export default function Access() {
               role="row"
               type="button"
               key={person.id}
+              disabled={!manages}
               onClick={() => setOpen(person)}
             >
               <span className="cell-name" role="cell">
@@ -349,5 +367,95 @@ function EditPerson(props: {
         </section>
       )}
     </Modal>
+  );
+}
+
+// Права ролей: раздел или действие включено у роли. Изменение действует со следующего
+// запроса сотрудника и пишется в журнал действий. Опасное право меняет владелец платформы.
+function Rights() {
+  const [roles, setRoles] = useState<RoleRights[] | null>(null);
+  const [role, setRole] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    getJson<{ roles: RoleRights[] }>("/api/v1/rights")
+      .then((data) => {
+        setRoles(data.roles);
+        setError("");
+      })
+      .catch((problem: unknown) => setError(problemText(problem)));
+  }, [round]);
+
+  const current = roles?.find((row) => row.role === role) ?? roles?.[0];
+
+  async function change(item: Right, allowed: boolean) {
+    if (!current) return;
+    setBusy(`${item.kind}:${item.code}`);
+    setError("");
+    try {
+      const body = { role: current.role, kind: item.kind, code: item.code, allowed };
+      setRoles((await postJson<{ roles: RoleRights[] }>("/api/v1/rights", body)).roles);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function line(item: Right, label: string) {
+    return (
+      <label key={`${item.kind}:${item.code}`}>
+        <input
+          type="checkbox"
+          checked={item.allowed}
+          disabled={!item.editable || busy !== ""}
+          onChange={(event) => void change(item, event.target.checked)}
+        />
+        <span>
+          {label}
+          {rightNotes(item).map((note) => (
+            <small key={note}> · {note}</small>
+          ))}
+        </span>
+      </label>
+    );
+  }
+
+  const groups = actionGroups(current?.items ?? []);
+
+  return (
+    <>
+      <div className="section-head">
+        <PageTitle />
+      </div>
+      {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
+      {!roles && !error && <p className="muted">{t.loading}</p>}
+      {roles && !current && <p className="muted">{t.access.rightsNone}</p>}
+      {current && (
+        <div className="form">
+          <RoleSelect
+            value={current.role}
+            roles={roles?.map((row) => row.role) ?? []}
+            onChange={setRole}
+          />
+          <p className="form-hint">{t.access.rightsHint}</p>
+          <fieldset className="checks">
+            <legend>{t.access.rightsSections}</legend>
+            {current.items
+              .filter((item) => item.kind === "section")
+              .map((item) => line(item, t.menu[item.code] ?? item.code))}
+          </fieldset>
+          <h3>{t.access.rightsActions}</h3>
+          {groups.map(({ group, items }) => (
+            <fieldset className="checks" key={group}>
+              <legend>{t.access.rightGroups[group] ?? group}</legend>
+              {items.map((item) => line(item, t.rightNames[item.code] ?? item.code))}
+            </fieldset>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

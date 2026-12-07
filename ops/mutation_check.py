@@ -31,7 +31,6 @@ MUTATIONS = [
         "failures",
     ),
     ("apps/accounts/views.py", "data__email=email, ", ""),
-    ("apps/accounts/permissions.py", "if section not in menu_for(request.user.role):", "if False:"),
     ("apps/accounts/permissions.py", "        wrapper.section = section\n", ""),
     ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
     ("apps/audit/api.py", "rows.filter(id__lt=filters.before)", "rows"),
@@ -289,7 +288,6 @@ MUTATIONS = [
         "        if False:",
     ),
     # Меню и области (T06): свой журнал, журнал отдела, свои показатели.
-    ("apps/audit/api.py", "        return rows.filter(actor=user)", "        return rows"),
     (
         "apps/audit/api.py",
         "        return rows.filter(actor__role__in=SALES)",
@@ -704,8 +702,8 @@ MUTATIONS = [
     ),
     (
         "apps/onec/service.py",
-        "                RawRecord.objects.filter(entity=entity, gone=False, **{field: day})",
-        "                RawRecord.objects.filter(entity=entity, gone=False)",
+        "            window = mine.filter(entity=entity, **{field: day})",
+        "            window = mine.filter(entity=entity)",
     ),
     (
         "apps/ledger/service.py",
@@ -926,8 +924,8 @@ MUTATIONS = [
     ),
     (
         "apps/onec/service.py",
-        '    record("onec.token_issued", request=request, obj=token, data={"name": name})',
-        '    record("onec.token_issued", request=request, obj=token, data={"k": plain})',
+        'data={"name": name, "base": base})',
+        'data={"k": plain})',
     ),
     (
         "apps/onec/service.py",
@@ -945,13 +943,21 @@ MUTATIONS = [
     ("apps/orders/service.py", "rows.exclude(order_id=exclude)", "rows"),
     ("apps/orders/service.py", "HELD, order__shipped_at=None\n", "HELD\n"),
     ("apps/orders/service.py", "        rows = rows.filter(order__docs=docs)", "        pass"),
-    ("apps/orders/service.py", "    if not catalog.shared_stock():", "    if True:"),
+    (
+        "apps/orders/service.py",
+        "(catalog.two_bases() or not catalog.shared_stock()):",
+        "True:",
+    ),
     (
         "apps/catalog/service.py",
         "filter(docs__in=[docs, Warehouse.Docs.BOTH])",
         "filter(docs=docs)",
     ),
-    ("apps/catalog/service.py", "warehouse_ref__in=stores", "warehouse_ref__isnull=False"),
+    (
+        "apps/catalog/service.py",
+        "Q(product__duplicate_of_id__in=ids), stores\n",
+        "Q(product__duplicate_of_id__in=ids)\n",
+    ),
     ("apps/orders/service.py", "        elif short:", "        elif False:"),
     # Накладная 1С снимает резерв CRM только после среза 1С (A-025).
     ("apps/orders/service.py", "WAYBILL, added_at__lte=read_at)", "WAYBILL)"),
@@ -1070,7 +1076,11 @@ MUTATIONS = [
         "new = list(strong)",
     ),
     ("apps/payments/service.py", "paid >= row.total - CENT", "paid > ZERO"),
-    ("apps/audit/api.py", "OWN = (Role.MANAGER, Role.CASHIER)", "OWN = (Role.MANAGER,)"),
+    (
+        "apps/audit/api.py",
+        "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)",
+        "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER, Role.CASHIER, Role.PURCHASER)",
+    ),
     (
         "apps/orders/service.py",
         "if order.stage not in (Stage.CLOSED, Stage.SHIPMENT, Stage.PAYMENT):",
@@ -1092,6 +1102,187 @@ MUTATIONS = [
         "    _need_check(user)\n    orders.get_order(user, order_id)\n",
         "    _need_check(user)\n",
     ),
+    # 2 базы 1С (S69, D-169): записи, пропажа, товары, задания и остатки — каждая в своей базе.
+    (
+        "apps/onec/service.py",
+        "                base=token.base, entity=entity, key__in=keys\n",
+        "                entity=entity, key__in=keys\n",
+    ),
+    (
+        "apps/onec/service.py",
+        "        mine = RawRecord.objects.filter(base=token.base, gone=False)\n",
+        "        mine = RawRecord.objects.filter(gone=False)\n",
+    ),
+    ("apps/onec/service.py", "    if token.base != Base.MAIN:\n        return []\n", ""),
+    (
+        "apps/onec/service.py",
+        '    if token.base != Base.MAIN:\n        raise ApiProblem(403, "wrong_base")\n',
+        "",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    products = {row.onec_ref: row for row in Product.objects.filter(base=base)}\n",
+        "    products = {row.onec_ref: row for row in Product.objects.all()}\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        Product.objects.filter(base=base, is_active=True)\n",
+        "        Product.objects.filter(is_active=True)\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        pool = [item for item in items if item.base == Base.MAIN] or items\n",
+        "        pool = items\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        extra = sum(1 for item in items if item is not main and item.base == main.base)\n",
+        "        extra = len(items) - 1\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        '    return rows.exclude(duplicate_of=None).filter(base=F("duplicate_of__base"))\n',
+        "    return rows.exclude(duplicate_of=None)\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    return [copy for copy in product.copies.all() if copy.base == product.base]\n",
+        "    return list(product.copies.all())\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "WITHOUT if base == Base.SECOND else Warehouse.Docs.UNSET\n",
+        "UNSET if base == Base.SECOND else Warehouse.Docs.UNSET\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        stores |= Q(base=base, warehouse_ref=ref)\n",
+        "        stores |= Q(warehouse_ref=ref)\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    if row.base == Base.SECOND and docs != Warehouse.Docs.WITHOUT:\n",
+        "    if False:\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "    if any(line.product.base != Base.MAIN for line in lines):\n",
+        "    if False:\n",
+    ),
+    # Остаток по схеме владельца (D-169): без документов — склад второй базы и резерв всех
+    # заказов; с документами — меньшее из официальной базы и склада.
+    (
+        "apps/catalog/service.py",
+        "    return Warehouse.objects.filter(base=Base.SECOND, is_active=True).exists()\n",
+        "    return False\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "docs = Warehouse.Docs.WITHOUT if base == Base.SECOND else Warehouse.Docs.UNSET\n",
+        "docs = Warehouse.Docs.UNSET\n",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    return _stock_on(ids, Q(base=base))\n",
+        "    return _stock_on(ids, Q())\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "    if not every_mode and (catalog.two_bases() or not catalog.shared_stock()):\n",
+        "    if not every_mode and not catalog.shared_stock():\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "    if not every_mode and (catalog.two_bases() or not catalog.shared_stock()):\n",
+        "    if catalog.two_bases() or not catalog.shared_stock():\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "            return stock, _reserved(ids, docs, exclude=exclude, every_mode=True)\n",
+        "            return stock, _reserved(ids, docs, exclude=exclude)\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "pid: (min(have, shelf[pid]), min(free, shelf[pid] - every.get(pid, Decimal(0))))",
+        "pid: (have, free)",
+    ),
+    (
+        "apps/orders/service.py",
+        "        out[pid] = (on_shelf, min(papers[pid] - held.get(pid, Decimal(0)), on_shelf))\n",
+        "        out[pid] = (on_shelf, papers[pid] - held.get(pid, Decimal(0)))\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "            if not (catalog.two_bases() and docs_mode == Order.Docs.WITHOUT):\n",
+        "            if True:\n",
+    ),
+    # Права ролей (T37, D-172): поправки руководителя поверх умолчаний и пределы правки.
+    (
+        "apps/accounts/permissions.py",
+        "            if section not in sections_of(request.user):\n",
+        "            if False:\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "            if not has_action(request.user, action):\n",
+        "            if request.user.role not in ACTIONS[action]:\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "                sections.discard(code)\n",
+        "                pass\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "                sections.add(code)\n",
+        "                pass\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "    if found is not None:\n        return found\n",
+        "",
+    ),
+    (
+        "apps/accounts/roles.py",
+        "    return [home, *rest] if home in sections else rest\n",
+        "    return [home, *rest]\n",
+    ),
+    ("apps/accounts/roles.py", "    if role in LEADS:\n", "    if role:\n"),
+    (
+        "apps/accounts/service.py",
+        "    if _locked(kind, code) and actor.role != OWNER:\n",
+        "    if False:\n",
+    ),
+    (
+        "apps/accounts/service.py",
+        "        if wanted != was and not _may_set(actor, kind, code, wanted):\n",
+        "        if False:\n",
+    ),
+    ("apps/accounts/service.py", "    return has_action(actor, code)\n", "    return True\n"),
+    (
+        "apps/accounts/service.py",
+        "    if role not in editable_roles(actor.role):\n"
+        '        raise ApiProblem(403, "forbidden")\n',
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "        if wanted == default:\n            if row is not None:\n"
+        "                row.delete()\n        elif",
+        "        if",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if actor.role == Role.SALES_HEAD:\n        return []\n",
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if wanted != was:\n        data = ",
+        "    if False:\n        data = ",
+    ),
+    ("apps/audit/api.py", "    return rows.filter(actor=user)\n", "    return rows\n"),
+    ("config/api.py", '        "menu": menu_of(user),\n', '        "menu": [],\n'),
 ]
 
 
@@ -1112,16 +1303,16 @@ def main() -> int:
     bad = 0
     for path, old, new in MUTATIONS:
         target = BACKEND / path
-        source = target.read_text(encoding="utf-8")
+        source = target.read_bytes().decode("utf-8")
         if old not in source:
             print(f"STALE     {path}: text not found: {old[:50]!r}")
             bad += 1
             continue
-        target.write_text(source.replace(old, new), encoding="utf-8")
+        target.write_bytes(source.replace(old, new).encode("utf-8"))
         try:
             survived = run_tests()
         finally:
-            target.write_text(source, encoding="utf-8")
+            target.write_bytes(source.encode("utf-8"))
         print(f"{'SURVIVED' if survived else 'killed  '}  {path}: {old[:50]!r}")
         bad += 1 if survived else 0
     print(f"Mutations: {len(MUTATIONS)}. Problems: {bad}.")

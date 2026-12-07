@@ -51,6 +51,8 @@ const product: OrderProduct = {
   price_date: null,
   stock: null,
   free: null,
+  free_shelf: null,
+  free_docs: null,
 };
 
 describe("ввод количества и цены", () => {
@@ -214,6 +216,11 @@ describe("остаток 1С под строкой заказа (S35)", () => {
     // Товар без единицы: без лишнего пробела.
     expect(stockText({ stock: "6.000", free: "4.000" }, "")).toBe("Остаток 1С: 6, свободно 4");
     expect(stockText({ stock: null, free: null }, "кг")).toBeNull();
+    // 2 базы 1С (S69): оба числа, меньше нуля — 0; 1 база (null) — прежняя строка.
+    const both = { stock: "5.000", free: "2.000", free_shelf: "9.000", free_docs: "-1.000" };
+    expect(stockText(both, "кг")).toBe("На складе 9 кг · с документами 0 кг");
+    const one = { stock: "6.000", free: "4.000", free_shelf: null, free_docs: null };
+    expect(stockText(one, "")).toBe("Остаток 1С: 6, свободно 4");
     expect(stockText(undefined, "кг")).toBeNull();
   });
 });
