@@ -148,6 +148,8 @@ def test_manager_sends_a_file_from_the_library(client, people, gw, settings):
     assert [row["id"] for row in listed["items"]] == [item.pk]  # архив окно не видит
     preview = client.get(f"/api/v1/chat/library/{item.pk}/file")
     assert preview.status_code == 200 and preview["Content-Disposition"].startswith("inline")
+    # Ответ с файлом читается до конца: открытый файл Windows не даёт удалить ниже (T31).
+    assert b"".join(preview.streaming_content) == PNG
     assert client.get(f"/api/v1/chat/library/{archived.pk}/file").json() == {
         "error": "file_archived"
     }
