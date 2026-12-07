@@ -1,4 +1,4 @@
-"""Тесты значков приложения: значок построен из логотипа компании (D-122).
+"""Тесты значков: знак построен из логотипа-ярлыка компании целиком, с полями (D-122, D-170).
 
 Запуск из корня репозитория: python -m unittest discover -s ops/tests
 Тест читает PNG без Pillow: в задаче «order» пакета Pillow нет.
@@ -15,31 +15,74 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import make_icons  # noqa: E402
 
 
-def first_pixel(path: Path) -> tuple[int, int, int]:
-    """Первая точка первой строки PNG (RGB, 8 бит). У первой точки первой строки
-    фильтр строки не меняет байты: слева и сверху от неё нули."""
+def pixels(path: Path) -> list[list[tuple[int, int, int]]]:
+    """Точки PNG (RGB, 8 бит, без чересстрочности) по строкам: распаковка и 5 фильтров строк."""
     data = path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n", path
     offset, chunks = 8, b""
-    width = depth = color = None
+    width = height = depth = color = None
     while offset < len(data):
         length, kind = struct.unpack(">I4s", data[offset : offset + 8])
         body = data[offset + 8 : offset + 8 + length]
         if kind == b"IHDR":
-            width, _, depth, color = struct.unpack(">IIBB", body[:10])
+            width, height, depth, color = struct.unpack(">IIBB", body[:10])
         elif kind == b"IDAT":
             chunks += body
         offset += 12 + length
     assert (depth, color) == (8, 2), f"{path}: нужен RGB 8 бит, а не {depth}/{color}"
-    raw = zlib.decompress(chunks)
-    assert width
-    return (raw[1], raw[2], raw[3])
+    assert width and height
+    raw, stride, rows, prev = zlib.decompress(chunks), width * 3, [], bytearray(width * 3)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        for i in range(stride):
+            left = line[i - 3] if i >= 3 else 0
+            up, corner = prev[i], (prev[i - 3] if i >= 3 else 0)
+            if kind == 1:
+                line[i] = (line[i] + left) & 255
+            elif kind == 2:
+                line[i] = (line[i] + up) & 255
+            elif kind == 3:
+                line[i] = (line[i] + (left + up) // 2) & 255
+            elif kind == 4:
+                guess = left + up - corner
+                pa, pb, pc = abs(guess - left), abs(guess - up), abs(guess - corner)
+                near = left if pa <= pb and pa <= pc else (up if pb <= pc else corner)
+                line[i] = (line[i] + near) & 255
+        rows.append([tuple(line[i : i + 3]) for i in range(0, stride, 3)])
+        prev = line
+    return rows
+
+
+def first_pixel(path: Path) -> tuple[int, int, int]:
+    return pixels(path)[0][0]
 
 
 class IconTest(unittest.TestCase):
     def test_source_logo_is_in_the_repository(self):
-        data = make_icons.SOURCE.read_bytes()
-        self.assertEqual(data[:3], b"\xff\xd8\xff", "логотип — файл JPEG")
+        self.assertTrue(
+            make_icons.LABEL.read_bytes().startswith(b"\x89PNG"), "ярлык компании — PNG"
+        )
+
+    def test_mark_is_whole_with_green_margins(self):
+        # Лист не срезан краем (снимок владельца 07.12):
+        # кольцо 8% по краю знака — только зелёный фон.
+        site_mark = make_icons.SITE_OUT / "aae-mark.png"
+        for path in (make_icons.OUT / "icon-192.png", site_mark):
+            rows = pixels(path)
+            side, ring = len(rows), round(len(rows) * 0.08)
+            edge = [
+                rows[y][x]
+                for y in range(side)
+                for x in range(side)
+                if min(x, y, side - 1 - x, side - 1 - y) < ring
+            ]
+            green = make_icons.GREEN
+            off = [p for p in edge if max(abs(a - b) for a, b in zip(p, green, strict=True)) > 6]
+            self.assertTrue(edge, path.name)
+            self.assertEqual(off, [], f"{path.name}: знак касается края")
+            light = sum(1 for row in rows for p in row if p[0] > 150)
+            self.assertGreater(light, side * side * 0.12, f"{path.name}: лист, ладонь и «aae»")
 
     def test_committed_icons_are_built_from_the_logo(self):
         files = [(make_icons.OUT / f"icon-{size}.png", size) for size in make_icons.SIZES]

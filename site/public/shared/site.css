@@ -18,6 +18,9 @@ html.lead-open{overflow:hidden}
 .preview-bar{position:fixed;left:50%;bottom:14px;translate:-50% 0;z-index:200;display:flex;gap:14px;align-items:center;padding:10px 16px;border-radius:999px;background:#1a1310;color:#fff;font:600 14px/1.2 "Onest",system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.3)}
 .preview-bar a{color:#cbdb72;text-decoration:underline}
 
+/* ---------- знак компании в подвале: маска знака без фона, цвет даёт макет (color) */
+.foot__sign{display:block;width:clamp(64px,6vw,88px);aspect-ratio:320/378;background:currentColor;-webkit-mask:url(/media/aae-sign.png) center/contain no-repeat;mask:url(/media/aae-sign.png) center/contain no-repeat}
+
 /* ---------- о компании */
 /* side margins as in the other sections (--pad of the layout); the heading column is never narrower than its longest
    word: the title comes from the CRM and is not cut */

@@ -252,5 +252,6 @@ info = {
     "tip_step": np.diff(tips).tolist(),
     "bytes": os.path.getsize(dst),
 }
-json.dump(info, open(os.path.join(out, pid + ".json"), "w"))
+with open(os.path.join(out, pid + ".json"), "w", encoding="utf-8") as file:
+    json.dump(info, file)
 print(json.dumps({k: v for k, v in info.items() if k not in ("prof",)}))

@@ -8,6 +8,7 @@ const { $, $$, reduce, fine, P, byId, T, CATS, esc, money, pos, bowl } = A;
 gsap.registerPlugin(ScrollTrigger);
 A.initScroll(); A.grain($('.grain'));
 const hero = $('.hero'), head = $('.head');
+let headCtl = null;
 const BASE = '/media/task/scene/';
 /* сцены с видео превращения; у остальных — смена кадра */
 /* top: первая строка кадра (из 720), где струя уже чёткая. Выше струя идёт до верха раздела: льют сверху, из-за кадра. */
@@ -34,19 +35,20 @@ function dish(t, first) {
   gsap.fromTo(el, { opacity: 0, scale: .86, rotation: -10 }, { opacity: 1, scale: 1, rotation: 0, duration: .9, ease: 'expo.out' });
   old.forEach((o) => gsap.to(o, { opacity: 0, scale: 1.06, duration: .45, ease: 'power2.in', onComplete: () => o.remove() }));
 }
-const layout = (t) => { const n = t.ids.length, R = 40, s = n <= 3 ? 25 : n <= 5 ? 22 : n <= 7 ? 19 : 16.5; return t.ids.map((id, k) => { const a = (-90 + 180 / n + 360 / n * k) * Math.PI / 180; return { id, x: 50 + Math.cos(a) * R, y: 50 + Math.sin(a) * R, s, a }; }); };
+/* up: a bowl above the dish, its label goes over it */
+const layout = (t) => { const n = t.ids.length, R = 40, s = n <= 3 ? 25 : n <= 5 ? 22 : n <= 7 ? 19 : 16.5; return t.ids.map((id, k) => { const a = (-90 + 180 / n + 360 / n * k) * Math.PI / 180; return { id, x: 50 + Math.cos(a) * R, y: 50 + Math.sin(a) * R, s, a, up: Math.sin(a) < -.35 }; }); };
 /* Labels and lines follow the real size of the stage, so they are placed again whenever it changes.
-   A label never runs past the page margin: near a side of a phone it moves in. A line that comes to a bowl from above
-   stops under its label and does not cut it. */
+   A label never runs past the page margin: near a side of a phone it moves in. A bowl above the dish has its label over
+   it (sat--up): under it the label lay on the dish and its line cut the words (snapshot of the owner, 07.12). So every
+   line runs from the dish to the edge of its bowl and meets no label. */
 let curL = null;
 function place() {
   const L = curL, st = $('#stage').getBoundingClientRect(), labs = $$('.sat__lab', satsEl); if (!L || !st.width) return;
   const vw = document.documentElement.clientWidth, m = 16;
   /* from the end positions of the layout, not from the screen: the bowls may still be flying in */
   labs.forEach((lb, i) => { const o = L[i], w = lb.offsetWidth, cx = st.left + st.width * o.x / 100; const dx = Math.max(0, m - (cx - w / 2)) - Math.max(0, cx + w / 2 - (vw - m)); lb.style.setProperty('--nx', dx.toFixed(1) + 'px'); });
-  linesEl.innerHTML = L.map((o, i) => {
-    const c = Math.cos(o.a), s = Math.sin(o.a); let r = 40 - o.s / 2 + 1;
-    if (s < -.35 && labs[i]) { const lb = o.y + o.s * .46 + labs[i].offsetHeight / st.height * 100 + 1.5; r = Math.max(29, Math.min(r, (lb - 50) / s)); }
+  linesEl.innerHTML = L.map((o) => {
+    const c = Math.cos(o.a), s = Math.sin(o.a), r = 40 - o.s / 2 + 1;
     return `<line pathLength="1" x1="${50 + c * 26}" y1="${50 + s * 26}" x2="${50 + c * r}" y2="${50 + s * r}"/>`;
   }).join('');
 }
@@ -54,7 +56,7 @@ if (window.ResizeObserver) new ResizeObserver(() => place()).observe($('#stage')
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
 function drawSats(t, first) {
   const L = layout(t);
-  satsEl.innerHTML = L.map((o) => { const p = byId[o.id]; return `<button class="sat rb" data-open="${o.id}" data-cur="Открыть" aria-label="${esc(p.name)}, ${money(p.price)} за кг" style="left:${o.x}%;top:${o.y}%;width:${o.s}%">${bowl(p).replace(/^<span class="rb[^>]*>|<\/span>$/g, '')}<span class="sat__lab">${esc(p.name)}<span>${money(p.price)}${p.price == null ? '' : ' за кг'}</span></span></button>`; }).join('');
+  satsEl.innerHTML = L.map((o) => { const p = byId[o.id]; return `<button class="sat rb${o.up ? ' sat--up' : ''}" data-open="${o.id}" data-cur="Открыть" aria-label="${esc(p.name)}, ${money(p.price)} за кг" style="left:${o.x}%;top:${o.y}%;width:${o.s}%">${bowl(p).replace(/^<span class="rb[^>]*>|<\/span>$/g, '')}<span class="sat__lab">${esc(p.name)}<span>${money(p.price)}${p.price == null ? '' : ' за кг'}</span></span></button>`; }).join('');
   curL = L; place();
   if (first || reduce) return;
   gsap.from('.sat', { scale: 0, left: '50%', top: '50%', duration: 1.1, ease: 'elastic.out(1,.62)', stagger: .05 });
@@ -166,7 +168,7 @@ if (fine && !reduce) { rowsEl.addEventListener('pointerover', (e) => { const r =
 /* ---------- полоса заявки */
 const req = $('#req'); let atFoot = false;
 const openLead = () => window.AAELead.open([...A.cart], { onSent: () => { A.cart.clear(); A.sync(); } });
-A.onCart((c) => { $('#reqT').textContent = `В заявке ${pos(c.size)}`; const show = c.size && !atFoot; gsap.to(req, { y: show ? '0%' : '140%', duration: .7, ease: show ? 'back.out(1.4)' : 'power3.in', overwrite: true }); if (c.size) gsap.to(head, { yPercent: 0, duration: .4, overwrite: true }); });
+A.onCart((c) => { $('#reqT').textContent = `В заявке ${pos(c.size)}`; const show = c.size && !atFoot; gsap.to(req, { y: show ? '0%' : '140%', duration: .7, ease: show ? 'back.out(1.4)' : 'power3.in', overwrite: true }); if (c.size && headCtl) headCtl.show(true); });
 $('#reqGo').addEventListener('click', openLead);
 $('.cart').addEventListener('click', (e) => { if (!A.cart.size) return; e.preventDefault(); e.stopPropagation(); openLead(); });
 
@@ -190,7 +192,8 @@ if (!reduce) {
   gsap.to('#dish', { yPercent: -8, scale: 1.04, ease: 'none', scrollTrigger: { trigger: hero, start: 'top top', end: 'bottom top', scrub: true } });
   gsap.to('#sats, #lines', { yPercent: 6, ease: 'none', scrollTrigger: { trigger: hero, start: 'top top', end: 'bottom top', scrub: true } });
 }
-ScrollTrigger.create({ start: 0, end: 'max', onUpdate: (s) => { if (intro.isActive()) return; gsap.to(head, { yPercent: s.direction === 1 && s.scroll() > 240 ? -180 : 0, duration: .45, ease: 'power3.out', overwrite: true }); } });
+/* the header hides on the way down and comes back on the way up (shared/head.js) */
+headCtl = window.AAEHead(head, { reduce, busy: () => intro.isActive() });
 
 A.reveal('[data-lines]');
 if (!reduce) {

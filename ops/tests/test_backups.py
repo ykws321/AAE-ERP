@@ -219,8 +219,10 @@ class Backup(unittest.TestCase):
             self.assertIn("--single-transaction", line)
             self.assertIn("--set=ON_ERROR_STOP=1", line)
             self.assertIn("DROP SCHEMA IF EXISTS public CASCADE", line)
-        self.assertEqual((self.restored / "aae_crm.sql").read_text(), "DUMP aae_crm\n")
-        self.assertEqual((self.restored / "gateway.sql").read_text(), "DUMP gateway\n")
+        crm_dump = (self.restored / "aae_crm.sql").read_text(encoding="utf-8")
+        self.assertEqual(crm_dump, "DUMP aae_crm\n")
+        gateway_dump = (self.restored / "gateway.sql").read_text(encoding="utf-8")
+        self.assertEqual(gateway_dump, "DUMP gateway\n")
 
     def test_failed_base_restore_leaves_files_alone(self):
         copy = self.make_copy()

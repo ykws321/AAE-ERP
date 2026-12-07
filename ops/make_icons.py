@@ -1,16 +1,20 @@
-"""Создаёт значки приложения из логотипа компании: web/public/icon-192.png, icon-512.png,
-большой знак ops/brand/aae-mark-1024.png и логотип CRM web/public/brand/ (знак и ярлык).
+"""Создаёт знаки компании из её логотипа-ярлыка:
+- web/public/icon-192.png, icon-512.png — значки приложения CRM;
+- ops/brand/aae-mark-1024.png — большой знак;
+- web/public/brand/aae-mark.png, aae-label.png — знак колонки разделов и ярлык экрана входа CRM;
+- site/public/media/aae-mark.png — знак сайта: значок вкладки, заставка, шапка, og:image;
+- site/public/media/aae-sign.png — знак сайта без фона: маска, цвет даёт страница (подвал).
 
 Запуск из корня репозитория: python ops/make_icons.py
 Нужны пакеты Pillow, numpy, opencv-python-headless и scipy.
 
-Источник (D-122):
-- ops/brand/logo.png — большой исходный логотип от компании, квадрат от 512 px. Если файл
-  есть, значки берут его как есть, только меняют размер.
-- Иначе ops/brand/logo-instagram.jpg — логотип из Instagram @almaty_agro_export, 150 px.
-  Сценарий увеличивает его обводкой: строит контуры форм, сглаживает их сплайнами и
-  заливает 3 цветами логотипа. Мелкая подпись «AlmatyAgroExport» на значке не читается:
-  значок её не берёт, буквы «aae» стоят по центру свободного места.
+Источник (D-122, D-166, D-170):
+- ops/brand/logo.png — большой квадратный знак от компании. Если файл есть, значки берут его
+  как есть, только меняют размер.
+- Иначе ops/brand/aae-label.png — ярлык компании «AAE знак.png», 500 px. Знак берёт с ярлыка
+  лист, ладонь и «aae» целиком: контуры обводятся, сглаживаются сплайнами и заливаются 3 цветами
+  логотипа на квадрате с полями. Мелкая подпись «AlmatyAgroExport» на знаке не читается: знак
+  её не берёт.
 """
 
 from pathlib import Path
@@ -18,7 +22,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BRAND = ROOT / "ops" / "brand"
 ORIGINAL = BRAND / "logo.png"
-SOURCE = BRAND / "logo-instagram.jpg"
 MARK = BRAND / "aae-mark-1024.png"
 OUT = ROOT / "web" / "public"
 SIZES = (192, 512)
@@ -28,25 +31,31 @@ LABEL_TOLERANCE = 24  # белое поле исходника: до 24 един
 BRAND_OUT = OUT / "brand"
 BRAND_MARK = 96  # знак в колонке разделов: 40 px на экране с плотностью 2
 BRAND_LABEL = 240  # ярлык на экране входа: 120 px на экране с плотностью 2
+SITE_OUT = ROOT / "site" / "public" / "media"
+SITE_MARK = 512  # заставка 104 px на экране с плотностью 3, og:image
+SITE_SIGN = 320  # знак подвала 88 px на экране с плотностью 3
 
-# Цвета логотипа, средние по точкам исходника: фон, светлый лист, белый.
-GREEN = (83, 142, 6)
-PALE = (194, 220, 112)
-WHITE = (253, 254, 249)
+# Цвета ярлыка, самые частые точки исходника: фон, светлый лист, белый.
+GREEN = (80, 143, 0)
+PALE = (201, 220, 108)
+WHITE = (255, 255, 255)
 
-# Полосы строк исходника 150 px: лист и ладонь 0–60, «aae» 77–112, подпись 120–130.
-AAE_ROWS = (77, 113)
-AAE_SHIFT = 10
+# Части знака на ярлыке, точки исходника 500 px (лево, верх, право, низ):
+# лист и ладонь — строки 139–248, «aae» — строки 273–324. Подпись (строки 336–352) и зубцы
+# низа ярлыка в знак не входят.
+SHAPES_BOX = (166, 133, 332, 256)
+LETTERS_BOX = (166, 266, 332, 330)
+MARK_FILL = 0.68  # высота знака — доля стороны квадрата; остальное — поля
+SIGN_PAD = 0.02  # поле знака без фона: доля его ширины, чтобы край не срезался
 # Сглаживание контура: лист и ладонь — сильное, буквы — слабое, углы букв остаются.
 SMOOTH_SHAPES = 0.03
 SMOOTH_LETTERS = 0.004
-WORK = 16  # увеличение исходника перед обводкой
+WORK = 8  # увеличение исходника перед обводкой
 
 
 def _masks(np, source):
     """Маски исходника 0..1: светлое (лист, ладонь, буквы) и светлый лист."""
     rgb = source.astype(np.float32)
-    rgb[:, -1] = rgb[:, -2]  # правый столбец — след уменьшения в Instagram
 
     def lum(value):
         return value[..., 0] * 0.299 + value[..., 1] * 0.587 + value[..., 2] * 0.114
@@ -55,15 +64,6 @@ def _masks(np, source):
     light = np.clip((lum(rgb) - low) / (high - low), 0, 1)
     pale = ((light > 0.5) & (rgb[..., 2] < (PALE[2] + WHITE[2]) / 2)).astype(np.float32)
     return light, pale
-
-
-def _layout(np, mask):
-    """Убирает подпись и опускает «aae» к центру свободного места."""
-    out = np.zeros_like(mask)
-    out[: AAE_ROWS[0]] = mask[: AAE_ROWS[0]]
-    top = AAE_ROWS[0] + AAE_SHIFT
-    out[top : top + AAE_ROWS[1] - AAE_ROWS[0]] = mask[AAE_ROWS[0] : AAE_ROWS[1]]
-    return out
 
 
 def _binary(cv2, np, mask):
@@ -110,15 +110,41 @@ def _drop_specks(cv2, np, binary, min_area: float = 12.0):
     return keep
 
 
-def traced(size: int):
-    """Значок size × size из логотипа Instagram: обводка, сглаживание, 3 цвета."""
+def _square(np, light):
+    """Квадрат исходника с знаком в центре: (верх, лево, сторона) в точках исходника."""
+    rows, cols = np.where(light > 0.5)
+    top, bottom, left, right = rows.min(), rows.max() + 1, cols.min(), cols.max() + 1
+    side = int(np.ceil((bottom - top) / MARK_FILL))
+    corner_top = int(round((top + bottom - side) / 2))
+    corner_left = int(round((left + right - side) / 2))
+    return corner_top, corner_left, side
+
+
+def _fills(size: int):
+    """Заливки знака на квадрате size × size с полями: (светлое, светлый лист), 0..1."""
     import cv2
     import numpy as np
     from PIL import Image
 
-    source = np.array(Image.open(SOURCE).convert("RGB"))
-    width = source.shape[1]
-    light, pale = (_layout(np, mask) for mask in _masks(np, source))
+    source = np.array(Image.open(LABEL).convert("RGB"))
+    light, pale = _masks(np, source)
+    keep = np.zeros_like(light)
+    for left, top, right, bottom in (SHAPES_BOX, LETTERS_BOX):
+        keep[top:bottom, left:right] = 1
+    light, pale = light * keep, pale * keep
+    corner_top, corner_left, side = _square(np, light)
+
+    def crop(mask):
+        out = np.zeros((side, side), np.float32)
+        top, left = max(0, corner_top), max(0, corner_left)
+        bottom = min(mask.shape[0], corner_top + side)
+        right = min(mask.shape[1], corner_left + side)
+        out[top - corner_top : bottom - corner_top, left - corner_left : right - corner_left] = (
+            mask[top:bottom, left:right]
+        )
+        return out
+
+    light, pale = crop(light), crop(pale)
     light_bin = _binary(cv2, np, light)
     pale_bin = _binary(cv2, np, pale)
     opening = np.ones((int(1.6 * WORK) | 1,) * 2, np.uint8)
@@ -126,24 +152,54 @@ def traced(size: int):
     grow = np.ones((int(0.8 * WORK) | 1,) * 2, np.uint8)
     pale_bin = _drop_specks(cv2, np, cv2.dilate(pale_bin, grow) & light_bin)
     canvas = size * 4
-    cut = AAE_ROWS[0] * WORK
+    cut = (LETTERS_BOX[1] - corner_top) * WORK  # строка между ладонью и «aae»
 
     def shapes(binary):
         top, letters = binary.copy(), binary.copy()
         top[cut:] = 0
         letters[:cut] = 0
-        first = _fill(cv2, np, _contours(cv2, np, top, SMOOTH_SHAPES), canvas, width)
-        second = _fill(cv2, np, _contours(cv2, np, letters, SMOOTH_LETTERS), canvas, width)
+        first = _fill(cv2, np, _contours(cv2, np, top, SMOOTH_SHAPES), canvas, side)
+        second = _fill(cv2, np, _contours(cv2, np, letters, SMOOTH_LETTERS), canvas, side)
         return np.maximum(first, second)
 
-    light_fill, pale_fill = shapes(light_bin), shapes(pale_bin)
-    white_fill = np.clip(light_fill - pale_fill, 0, 1)
-    image = np.empty((canvas, canvas, 3), np.float32)
+    def down(fill):
+        return cv2.resize(fill, (size, size), interpolation=cv2.INTER_AREA)
+
+    return down(shapes(light_bin)), down(shapes(pale_bin))
+
+
+def mark(size: int):
+    """Знак size × size: лист, ладонь и «aae» с ярлыка на зелёном квадрате с полями."""
+    import numpy as np
+    from PIL import Image
+
+    light, pale = _fills(size)
+    white = np.clip(light - pale, 0, 1)
+    image = np.empty((size, size, 3), np.float32)
     image[:] = GREEN
-    image = image * (1 - pale_fill[..., None]) + np.array(PALE) * pale_fill[..., None]
-    image = image * (1 - white_fill[..., None]) + np.array(WHITE) * white_fill[..., None]
-    small = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
-    return Image.fromarray(np.clip(small + 0.5, 0, 255).astype(np.uint8))
+    image = image * (1 - pale[..., None]) + np.array(PALE) * pale[..., None]
+    image = image * (1 - white[..., None]) + np.array(WHITE) * white[..., None]
+    return Image.fromarray(np.clip(image + 0.5, 0, 255).astype(np.uint8))
+
+
+def sign(width: int):
+    """Знак без фона шириной width: белые формы, прозрачность — маска для CSS mask-image."""
+    import numpy as np
+    from PIL import Image
+
+    work = width * 2
+    light, _ = _fills(work)
+    rows, cols = np.where(light > 0.02)
+    pad = int(np.ceil(work * SIGN_PAD))
+    top, bottom = max(0, rows.min() - pad), min(work, rows.max() + 1 + pad)
+    left, right = max(0, cols.min() - pad), min(work, cols.max() + 1 + pad)
+    alpha = light[top:bottom, left:right]
+    rgba = np.zeros((*alpha.shape, 4), np.uint8)
+    rgba[..., :3] = 255
+    rgba[..., 3] = np.clip(alpha * 255 + 0.5, 0, 255).astype(np.uint8)
+    image = Image.fromarray(rgba, "RGBA")
+    height = round(image.height * width / image.width)
+    return image.resize((width, height), Image.LANCZOS)
 
 
 def icon(size: int):
@@ -151,7 +207,7 @@ def icon(size: int):
 
     if ORIGINAL.exists():
         return Image.open(ORIGINAL).convert("RGB").resize((size, size), Image.LANCZOS)
-    return traced(size)
+    return mark(size)
 
 
 def label(width: int):
@@ -183,10 +239,21 @@ def brand() -> list[Path]:
     from PIL import Image
 
     BRAND_OUT.mkdir(parents=True, exist_ok=True)
-    mark = Image.open(MARK).convert("RGB").resize((BRAND_MARK, BRAND_MARK), Image.LANCZOS)
-    mark.save(BRAND_OUT / "aae-mark.png", optimize=True)
+    mark_file = Image.open(MARK).convert("RGB").resize((BRAND_MARK, BRAND_MARK), Image.LANCZOS)
+    mark_file.save(BRAND_OUT / "aae-mark.png", optimize=True)
     label(BRAND_LABEL).save(BRAND_OUT / "aae-label.png", optimize=True)
     return [BRAND_OUT / "aae-mark.png", BRAND_OUT / "aae-label.png"]
+
+
+def site() -> list[Path]:
+    """Файлы логотипа для сайта (D-170): знак на зелёном квадрате и знак без фона."""
+    from PIL import Image
+
+    SITE_OUT.mkdir(parents=True, exist_ok=True)
+    mark_file = Image.open(MARK).convert("RGB").resize((SITE_MARK, SITE_MARK), Image.LANCZOS)
+    mark_file.save(SITE_OUT / "aae-mark.png", optimize=True)
+    sign(SITE_SIGN).save(SITE_OUT / "aae-sign.png", optimize=True)
+    return [SITE_OUT / "aae-mark.png", SITE_OUT / "aae-sign.png"]
 
 
 def main() -> list[Path]:
@@ -198,6 +265,7 @@ def main() -> list[Path]:
     icon(1024).save(MARK, optimize=True)
     written.append(MARK)
     written.extend(brand())
+    written.extend(site())
     return written
 
 
