@@ -12,13 +12,14 @@ from .models import AuditLog
 
 router = Router(tags=["audit"])
 
-# Область журнала по вкладке «Роли и экраны»: менеджер — свои действия, руководитель группы
-# и РОП — действия отдела продаж, директор и владелец платформы — все.
+# Область журнала по вкладке «Роли и экраны»: менеджер и кассир (T32) — свои действия,
+# руководитель группы и РОП — действия отдела продаж, директор и владелец платформы — все.
 SALES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
+OWN = (Role.MANAGER, Role.CASHIER)
 
 
 def _scope(rows, user):
-    if user.role == Role.MANAGER:
+    if user.role in OWN:
         return rows.filter(actor=user)
     if user.role in (Role.TEAM_LEAD, Role.SALES_HEAD):
         return rows.filter(actor__role__in=SALES)

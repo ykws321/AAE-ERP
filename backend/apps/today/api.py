@@ -89,6 +89,8 @@ class DayOut(Schema):
     arrived: int | None = None
     # Задачи бухгалтерии на закуп (S65).
     purchases: int | None = None
+    # Проверка оплат (T32): строки без отметки и обещания на сегодня.
+    payments: int | None = None
     load: list[LoadRow] | None = None
     approvals: Approvals | None = None
     agent: AgentDay | None = None

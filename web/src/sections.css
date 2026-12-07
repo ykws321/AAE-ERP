@@ -6069,3 +6069,148 @@ select:not([multiple]):not([size]) {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
+/* Проверка оплат (T32, D-168): строка отгрузки с отметкой и кнопками. */
+.pay-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.pay-bar .muted {
+  margin: 0;
+}
+.pay-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.pay-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.pay-row.state-new {
+  border-left: 3px solid var(--warn);
+}
+.pay-head,
+.pay-meta,
+.pay-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.pay-head {
+  justify-content: space-between;
+}
+.pay-head b {
+  overflow-wrap: anywhere;
+}
+/* Сумма отгрузки — главное число строки: крупнее и жирнее имени клиента (владелец 07.12). */
+.pay-head .num {
+  font-size: var(--t-xl);
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.pay-meta,
+.pay-row small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.badge.pay-paid {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: transparent;
+}
+.badge.pay-waiting,
+.badge.pay-new {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: transparent;
+}
+.badge.pay-unpaid {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.pay-hint {
+  margin: 0;
+  font-size: var(--t-s);
+  color: var(--warn);
+}
+.pay-actions,
+.pay-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: end;
+}
+.pay-note {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.pay-note input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* Напоминание раз в час (T32): плавающая плотная плашка в углу, на телефоне — над меню. */
+.pay-remind {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--r-l);
+  box-shadow: var(--raise-shadow);
+  animation: pop-in var(--enter) var(--ease-out) both;
+}
+.pay-remind svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--warn);
+}
+.pay-remind p {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+.pay-remind-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+@media (max-width: 860px) {
+  /* Телефон: 3 отметки в 1 ряд равной ширины, длинное имя переносится внутри кнопки. */
+  .pay-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pay-actions button {
+    padding: 0 6px;
+    white-space: normal;
+  }
+  .pay-remind {
+    right: 10px;
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    left: 10px;
+    max-width: none;
+  }
+}

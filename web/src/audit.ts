@@ -8,8 +8,8 @@ export const AUDIT_GROUPS: Record<string, string> = {
   // Выгрузка списков — право высокого риска: её видно рядом с входом и доступами.
   access: "auth,account,access,user,console,reports,telegram,summary",
   sales: "clients,deals,campaigns,samples,claims,plans,prospects,site",
-  // Лист ожидания и упущенный спрос (S35) — рядом с заказами.
-  orders: "orders,demand",
+  // Лист ожидания и упущенный спрос (S35), проверка оплат (T32) — рядом с заказами.
+  orders: "orders,demand,payments",
   chat: "chat",
   agent: "agent",
   catalog: "prices,catalog,library,onec",

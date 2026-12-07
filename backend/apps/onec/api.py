@@ -13,6 +13,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.ledger import service as ledger
 from apps.orders import service as orders
+from apps.payments import service as payments
 from config.errors import ApiProblem
 
 from . import service
@@ -149,8 +150,11 @@ def act_result(request, act_id: int, body: ActIn):
 
 
 def build(payloads) -> dict:
-    """Таблицы из сырого слоя: сначала каталог (товары нужны строкам), потом продажи 1С."""
-    return {**catalog.rebuild(payloads), **ledger.rebuild(payloads)}
+    """Таблицы из сырого слоя: сначала каталог (товары нужны строкам), потом продажи 1С.
+    Проверка оплат (T32) собирается заданием после этого."""
+    stats = {**catalog.rebuild(payloads), **ledger.rebuild(payloads)}
+    payments.soon()
+    return stats
 
 
 class LoadOut(Schema):

@@ -8,7 +8,7 @@
 Запуск из корня репозитория: python ops/make_icons.py
 Нужны пакеты Pillow, numpy, opencv-python-headless и scipy.
 
-Источник (D-122, D-166, D-167):
+Источник (D-122, D-166, D-169):
 - ops/brand/logo.png — большой квадратный знак от компании. Если файл есть, значки берут его
   как есть, только меняют размер.
 - Иначе ops/brand/aae-label.png — ярлык компании «AAE знак.png», 500 px. Знак берёт с ярлыка
@@ -246,7 +246,7 @@ def brand() -> list[Path]:
 
 
 def site() -> list[Path]:
-    """Файлы логотипа для сайта (D-167): знак на зелёном квадрате и знак без фона."""
+    """Файлы логотипа для сайта (D-169): знак на зелёном квадрате и знак без фона."""
     from PIL import Image
 
     SITE_OUT.mkdir(parents=True, exist_ok=True)

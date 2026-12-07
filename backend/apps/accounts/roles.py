@@ -13,6 +13,7 @@ ALL_SECTIONS = [
     "chat",
     "clients",
     "orders",
+    "payments",
     "products",
     "prices",
     "stock",
@@ -41,36 +42,39 @@ HOME: dict[str, str] = {
     Role.STOREKEEPER: "stock",  # «Сборка и отгрузка»
     Role.CATALOG_KEEPER: "catalog_queue",  # «Очередь справочника»
     Role.PURCHASER: "my_day",  # «Закуп»
+    Role.CASHIER: "payments",  # «Проверка оплат»
     Role.PLATFORM_OWNER: "console",  # «Консоль платформы»
 }
 SECTIONS: dict[str, set[str]] = {
     # Документы, свои показатели, свой журнал (T06).
     Role.MANAGER: {
-        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
-        "documents", "reports", "audit",
+        "my_day", "chat", "clients", "orders", "payments", "products", "prices", "samples",
+        "claims", "documents", "reports", "audit",
     },
     Role.TEAM_LEAD: {
-        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
-        "documents", "reports", "audit",
+        "my_day", "chat", "clients", "orders", "payments", "products", "prices", "samples",
+        "claims", "documents", "reports", "audit",
     },
     Role.SALES_HEAD: {
-        "my_day", "chat", "clients", "orders", "products", "prices", "samples", "claims",
-        "documents", "campaigns", "reports", "agent", "audit",
+        "my_day", "chat", "clients", "orders", "payments", "products", "prices", "samples",
+        "claims", "documents", "campaigns", "reports", "agent", "audit",
     },
     Role.DIRECTOR: {
-        "my_day", "clients", "orders", "prices", "claims", "documents", "site", "reports",
-        "agent", "access", "audit",
+        "my_day", "clients", "orders", "payments", "prices", "claims", "documents", "site",
+        "reports", "agent", "access", "audit",
     },
     # Сайт компании (W05, D-144): содержание ведут маркетолог и директор.
     Role.MARKETER: {"campaigns", "clients", "prices", "site", "reports"},
     # Технолог: товары, образцы, претензии, база знаний. Диалогов клиентов у него нет.
     Role.TECHNOLOGIST: {"samples", "claims", "products", "prices", "documents"},
     # Претензии (S45): бухгалтерия оформляет возврат в 1С, склад проверяет партию.
-    Role.ACCOUNTANT: {"my_day", "orders", "claims", "documents", "reports"},
+    Role.ACCOUNTANT: {"my_day", "orders", "payments", "claims", "documents", "reports"},
     Role.STOREKEEPER: {"stock", "orders", "claims"},
     Role.CATALOG_KEEPER: {"catalog_queue", "products", "prices", "documents"},
     # Закуп (S65, D-147): задачи «Товара нет», заказы, товары, отчёты «Товары» и «Закуп».
     Role.PURCHASER: {"my_day", "orders", "products", "reports", "audit"},
+    # Касса (T32): только проверка оплат и свой журнал.
+    Role.CASHIER: {"payments", "audit"},
     Role.PLATFORM_OWNER: set(ALL_SECTIONS),
 }  # fmt: skip
 
@@ -192,6 +196,25 @@ ACTIONS: dict[str, set[str]] = {
     # Документ 1С в заказе и отметка оплаты — бухгалтерия.
     "orders.documents": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
     "orders.pay": {Role.ACCOUNTANT, Role.PLATFORM_OWNER},
+    # Проверка оплат (T32, D-168): отметку ставят касса, бухгалтерия, отдел продаж и
+    # руководство. Менеджер — только своих клиентов; «all» видит и отмечает все строки.
+    "payments.check": {
+        Role.CASHIER,
+        Role.ACCOUNTANT,
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
+    "payments.all": {
+        Role.CASHIER,
+        Role.ACCOUNTANT,
+        Role.TEAM_LEAD,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
     # Лист сборки и отметка отгрузки — склад.
     "orders.ship": {Role.STOREKEEPER, Role.PLATFORM_OWNER},
     # «Отгружен» и «Товара нет» (S65, D-148): склад; пока склад не работает в CRM — отдел

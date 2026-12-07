@@ -222,6 +222,24 @@ export default function MyDay({ me }: { me: Me }) {
       <div className="day-grid">
         {role && <DayBlocks day={role} onChanged={reload} />}
         {sales && (role?.arrived ?? 0) > 0 && <ArrivedBlock turn={turn} onChanged={reload} />}
+        {(role?.payments ?? 0) > 0 && (
+          <section className="day-block">
+            <h2>
+              {t.day.payments}
+              <span className="num">{role?.payments}</span>
+            </h2>
+            <p className="day-line num">
+              {t.day.paymentsLine(role?.payments ?? 0)}
+              <button
+                className="ghost compact"
+                type="button"
+                onClick={() => openSection("payments")}
+              >
+                {t.day.openPayments}
+              </button>
+            </p>
+          </section>
+        )}
         {role?.purchases != null && (role.purchases > 0 || me.role === "purchaser") && (
           <PurchaseBlock
             turn={turn}

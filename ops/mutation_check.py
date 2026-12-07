@@ -1050,6 +1050,37 @@ MUTATIONS = [
         "",
     ),
     ("apps/website/content.py", 'elif kind == "email" and not EMAIL.match(value):', "elif False:"),
+    # Проверка оплат (T32, D-168): менеджер — свои строки, право в сервисе, «Не проверено»
+    # ставит только CRM, отменённая оплата 1С не возвращается, неполная оплата не отмечается,
+    # журнал кассира — свои действия, отменённый заказ не открывается, повтор оплаты — без записи.
+    ("apps/payments/service.py", 'if not has_action(user, "payments.all"):', "if False:"),
+    (
+        "apps/payments/service.py",
+        "    _need_check(user)\n    # «Не проверено»",
+        "    # «Не проверено»",
+    ),
+    (
+        "apps/payments/service.py",
+        "if state not in MARKABLE:",
+        "if state not in Check.State.values:",
+    ),
+    (
+        "apps/payments/service.py",
+        'new = [pay for pay in strong if pay["ref"] not in row.seen]',
+        "new = list(strong)",
+    ),
+    ("apps/payments/service.py", "paid >= row.total - CENT", "paid > ZERO"),
+    ("apps/audit/api.py", "OWN = (Role.MANAGER, Role.CASHIER)", "OWN = (Role.MANAGER,)"),
+    (
+        "apps/orders/service.py",
+        "if order.stage not in (Stage.CLOSED, Stage.SHIPMENT, Stage.PAYMENT):",
+        "if False:",
+    ),
+    (
+        "apps/orders/service.py",
+        "if order is None or (order.paid_at is not None) == paid:",
+        "if order is None:",
+    ),
 ]
 
 

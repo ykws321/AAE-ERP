@@ -44,7 +44,7 @@ test("dry bands: every heap photo is there and its edge row is inside the photo"
   }
 });
 
-// The company logo (D-166, D-167): the whole mark (leaf, hand and «aae» with margins) is the tab icon, the preloader,
+// The company logo (D-166, D-169): the whole mark (leaf, hand and «aae» with margins) is the tab icon, the preloader,
 // the header logo, og:image and Organization.logo; the footer shows the mark without its green square, as a mask in
 // the colour of the layout, so no green label sits on a green or lime footer.
 test("company logo: the whole mark in the head, the sign in both footers", () => {
