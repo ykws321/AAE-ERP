@@ -96,8 +96,25 @@ test("a drip hangs at most reach of the wall below the band; one the band side c
   const cut = it.segs.map(at).find((d) => d.left < narrow && d.right > narrow);
   assert.ok(cut, "the band side cuts a drip");
   assert.ok(Math.abs(cut.s.off - (cut.s.D - cut.s.lip0) * g.fh) < .01, `the cut drip is all under the lip: ${cut.s.off}`);
-  assert.equal(Flow.hangs(0), false);
-  assert.equal(Flow.hangs(1), true);
+  assert.equal(Flow.side(1), 0, "up before the side touches it");
+  assert.equal(Flow.side(29), 1, "all out 28 px from the side");
+  for (let x = 1; x < 29; x++) assert.ok(Flow.side(x + 1) >= Flow.side(x));
+});
+
+test("the band side never cuts a drip in half: the drip goes up as the side moves, at once, with no clock (owner 07.12)", () => {
+  const { Flow, wall, band, clock } = load();
+  let width = 300;
+  const flow = new Flow(wall, { reach: .3 });
+  const it = flow.add({ getBoundingClientRect: () => ({ left: 0, top: 0, width, height: 400 }) }, clip);
+  flow.size(); flow.play(0);
+  for (clock.now = 0; clock.now <= 5000; clock.now += 16) flow.draw();
+  /* the band snaps narrow in 1 frame: every drip the new side cuts is already all under the lip */
+  width = narrow; clock.now += 16; flow.draw();
+  const g = flow.geo(it, wall.getBoundingClientRect());
+  for (const s of it.segs) {
+    const right = g.fx + s.x1 * g.fw, left = g.fx + s.x0 * g.fw;
+    if (left < narrow && right > narrow) assert.ok(Math.abs(s.off - (s.D - s.lip0) * g.fh) < .01, `a cut drip shows ${(s.D - s.lip0) * g.fh - s.off} px`);
+  }
 });
 
 test("reduced motion: the drips hang from the first frame, nothing moves after it", () => {
@@ -111,4 +128,17 @@ test("reduced motion: the drips hang from the first frame, nothing moves after i
   assert.equal(flow.draw(), false, "no frame to draw");
   assert.deepEqual(it.segs.map((s) => s.off), first);
   assert.ok(it.segs.some((s) => s.off < (s.D - s.lip0) * 800), "a drip shows");
+});
+
+test("a drip takes its neck flare with it: the run reaches down the slope to the lip, so no curved stub stays (owner 07.12)", () => {
+  const { Flow, wall, band } = load();
+  /* the lip at 60%; a drip at columns 40-45 down to 90%, its neck flares out over columns 36-39 and 46-49 */
+  const flare = { 36: .63, 37: .66, 38: .69, 39: .72, 46: .72, 47: .69, 48: .66, 49: .63 };
+  const prof = Array.from({ length: 128 }, (_, i) => (i >= 40 && i < 46 ? .9 : flare[i] ?? .6));
+  const flow = new Flow(wall, { base: "/media/flow/" });
+  const it = flow.add(band(0, 200), { ...clip, prof });
+  assert.equal(it.segs.length, 1);
+  assert.equal(it.segs[0].x0, 36 / 128, "the left flare goes with the drip");
+  assert.equal(it.segs[0].x1, 50 / 128, "the right flare goes with the drip");
+  assert.equal(it.segs[0].lip0, .6, "a cut drip leaves the lip flat");
 });

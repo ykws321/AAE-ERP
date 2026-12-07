@@ -24,6 +24,7 @@
   /* the shadow under the product, in px of the 1032 px frame: offset right and down, gaussian sigma (canvas blur = 2 sigma) */
   const SHADOW = { color: 'rgba(27,19,16,.38)', dx: 15, dy: 27, sigma: 6.5 };
   const SEAM = .035;   /* the rows where a drip's neck blends into its shifted stalk, a part of the frame height */
+  const RAMP = 28;     /* px of band side over which a drip goes up under the lip before the side reaches it */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   /* Unpacks one video frame into an RGBA canvas. */
@@ -66,9 +67,19 @@
     add(band, d) {
       const it = Object.assign({ band, img: new Image(), t0: this.reduce ? -Infinity : Infinity }, d);
       it.ar = d.vw / d.vh;
-      /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile) */
-      const p = d.prof, n = p.length, thr = [...p].sort((a, b) => a - b)[Math.floor(n * .2)] + .045; it.segs = [];
-      for (let i = 0; i < n; i++) if (p[i] > thr) { let j = i, D = 0; while (j < n && p[j] > thr) D = Math.max(D, p[j++]); it.segs.push({ x0: i / n, x1: j / n, D, lip0: Math.min(p[Math.max(0, i - 1)], p[Math.min(n - 1, j)]), side: 1, off: 0 }); i = j; }
+      /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile).
+         A run takes in the flare of its neck too, down the slope to the lip: a drip goes under the lip with its neck,
+         so a cut or a hidden drip leaves a flat lip and no curved stub (owner 07.12). */
+      const p = d.prof, n = p.length, base = [...p].sort((a, b) => a - b)[Math.floor(n * .2)], thr = base + .045; it.segs = [];
+      let end = 0;
+      for (let i = 0; i < n; i++) if (p[i] > thr) {
+        let j = i, D = 0; while (j < n && p[j] > thr) D = Math.max(D, p[j++]);
+        let a = i, b = j;
+        while (a > end && p[a - 1] < p[a] && p[a - 1] > base + .006) a--;
+        while (b < n && p[b] < p[b - 1] && p[b] > base + .006 && !(p[b] > thr)) b++;
+        it.segs.push({ x0: a / n, x1: b / n, D, lip0: Math.min(p[Math.max(0, a - 1)], p[Math.min(n - 1, b)]), side: 1, off: 0 });
+        end = b; i = b - 1;
+      }
       it.src = null;
       it.img.onload = () => { it.src = it.img; this.sig = ''; };
       it.img.src = this.base + d.id + '.webp';
@@ -83,8 +94,10 @@
     }
     /* How much of a drip shows, 0-1, ms after its start: a slow start, a soft stop, no jolt at either end. */
     static grow(ms, dur) { const t = clamp(ms / dur, 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); }
-    /* A drip hangs only when it is whole inside the band: inside, px from the drip to the side of the band. */
-    static hangs(inside) { return inside >= 1; }
+    /* How far a drip hangs out, 0-1, from inside: px from the drip to the side of the band. It follows the band side,
+       not a clock: the drip is all up before the side reaches it and comes out as the side moves away, so the side
+       never cuts a drip in half, however fast the band changes (owner 07.12). */
+    static side(inside) { return sstep(1, 1 + RAMP, inside); }
     /* The widest a band may grow so that the still is never stretched: the width of its frame. */
     frameWidth(it) { return this.wall.clientHeight / it.lip * it.ar; }
     size() {
@@ -114,13 +127,11 @@
         const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw));
         const lip = s.lip0, len = Math.max(1, (s.D - lip) * g.fh);
         s.yA = lip * g.fh;
-        /* the side: a cut drip goes up under the lip in 280 ms and comes back the same way */
-        const want = this.reduce || Flow.hangs(inside) ? 1 : 0;
-        if (s.side !== want) { s.side = this.reduce ? want : clamp(s.side + Math.sign(want - s.side) * dt / 280, 0, 1); live = true; }
+        s.side = Flow.side(inside);
         /* the start: drips of one band one after another, a long one a little longer */
         const ms = now - it.t0 - k * 140, dur = 1300 + len * 2.4, grown = Flow.grow(ms, dur);
         if (ms > -400 && ms < dur) live = true;
-        const vis = Math.min(1, Math.max(0, (low - s.yA) / len)) * grown * sstep(0, 1, s.side);
+        const vis = Math.min(1, Math.max(0, (low - s.yA) / len)) * grown * s.side;
         s.off = (1 - vis) * len;
       });
       return live;
@@ -161,7 +172,7 @@
           const S = segs[k] && u >= segs[k].x0 ? segs[k] : null, off = S ? S.off : 0, yA = S && off > .01 ? Math.round(S.yA * d) / d : 0;
           let lf = 0; const de = Math.min(outL ? 1e9 : px - g.bx, outR ? 1e9 : g.bx + g.bw - px);   /* at a corner of the band the lip rounds off */
           if (de < Z) { const p = this.prof(it, u) * g.fh, len = Math.max(0, (yA && p > yA ? Math.max(yA, p - off) : p) - y0), q = 1 - clamp(de / Z, 0, 1); lf = Math.round(len * (1 - Math.sqrt(1 - q * q)) * d) / d; }
-          return [lf, yA, yA ? off : 0, yA ? sstep(0, 1, S.side) : 1];
+          return [lf, yA, yA ? off : 0, yA ? 1 - sstep(0, F, off) : 1];
         };
         const H = this.H, kx = src.width / g.fw, ky = src.height / g.fh, F = Math.round(SEAM * g.fh * d) / d;
         const strip = (x0, x1, [lf, yA, off, keep]) => {
@@ -173,12 +184,13 @@
           part(y0, y0 + lf, yA);
           /* the seam: both pictures added with weights that sum to 1, so the stalk stays opaque. Rows of 1 device px on
              the device grid (yA and F are on it): a row edge between device px would leave a light hairline.
-             keep: a drip that the band side cuts leaves no stub of its neck in the seam. */
+             keep: the neck fades out as the drip goes up, so a drip under the lip leaves no stub of its neck; the stalk
+             takes the rest of the weight, so where both are there the drip stays opaque. */
           ox.globalCompositeOperation = 'lighter';
           for (let r = 0; r < F - 1e-6; r += x1px) {
             const t = sstep(0, F, r + x1px / 2);
             ox.globalAlpha = (1 - t) * keep; part(top + r, yA + r, yA + r + x1px);
-            ox.globalAlpha = t; part(top + r, yA + off + r, yA + off + r + x1px);
+            ox.globalAlpha = 1 - (1 - t) * keep; part(top + r, yA + off + r, yA + off + r + x1px);
           }
           ox.globalAlpha = 1; ox.globalCompositeOperation = 'source-over';
           part(top + F, yA + off + F, H);
