@@ -29,7 +29,8 @@ import numpy as np
 from PIL import Image
 
 N_COLS = 128
-FADE = 12  # rows above the curve where a smaller drip fades into the lip
+FADE = 12  # rows above the curve where a drip laid over the lip fades into it
+SMALLEST = 0.7  # a drip that would be smaller takes the shape of another drip
 
 
 def lowest(alpha):
@@ -98,38 +99,63 @@ def lip_curves(alpha, prof):
     return out
 
 
-def smaller(pre, lip, xa, xb, line, cap):
-    """Lays the drip of columns xa..xb over the lip, smaller, so it ends at cap. Premultiplied."""
-    h = pre.shape[0]
-    region = pre[:, xa : xb + 1]
-    bottom = int(lowest(region[..., 3]).max())
-    alpha = region[..., 3] > 127
-    # the middle of the drip's tip
-    xc = xa + float(np.mean(np.nonzero(alpha[bottom - 20 : bottom + 1])[1]))
-    top = float(np.interp(xc, np.arange(xa, xb + 1), line))
-    s = (cap - top) / (bottom - top)
-    if s >= 1:
-        return 1.0
-    y0 = int(np.floor(top - FADE / s - 2))  # the rows of the drip with the rows it fades over
-    src = region[y0:].astype(np.float32)
-    img = Image.fromarray(np.round(np.clip(src, 0, 255)).astype(np.uint8), "RGBa")
-    size = (max(1, round(src.shape[1] * s)), max(1, round(src.shape[0] * s)))
-    small = np.asarray(img.resize(size, Image.LANCZOS))
-    small = small.astype(np.float32)
-    # the anchor (xc, top) stays where it is
-    ox = int(round(xc - (xc - xa) * s))
-    oy = int(round(top - (top - y0) * s))
-    layer = np.zeros_like(lip)
-    hh, ww = min(small.shape[0], h - oy), min(small.shape[1], lip.shape[1] - ox)
-    layer[oy : oy + hh, ox : ox + ww] = small[:hh, :ww]
-    # the top of the smaller drip fades in above the curve, where the lip is solid
-    cols = np.arange(lip.shape[1], dtype=np.float64)
-    under = np.interp(cols, np.arange(xa, xb + 1), line, left=np.inf, right=np.inf)
+def tip(pre, xa, xb):
+    """The drip of columns xa..xb: its lowest row and the middle of its tip."""
+    region = pre[:, xa : xb + 1, 3]
+    bottom = int(lowest(region).max())
+    xc = xa + float(np.mean(np.nonzero(region[bottom - 20 : bottom + 1] > 127)[1]))
+    return bottom, xc
+
+
+def lay(pre, wet, low, src, dst, cap, mirror):
+    """Lays the drip of run src over the lip at run dst, hanging under the tip of the drip that
+    was there; smaller (the same in both directions) if it would end below cap. Only the drip
+    is taken, from its own curve down: its lip, with the dark rim of its edge, stays behind.
+    The drip is lifted until its curve is nowhere below the curve at dst, so its top lies in the
+    solid lip and no gap opens; there it fades in over a few rows. Premultiplied RGBA.
+    low: the lowest row of the lip still in each column (the edge outside the runs)."""
+    h, w = wet.shape[:2]
+    (sa, sb, sline), (da, db, dline) = src, dst
+    s_bottom, s_xc = tip(pre, sa, sb)
+    s_top = float(np.interp(s_xc, np.arange(sa, sb + 1), sline))
+    d_xc = tip(pre, da, db)[1]
+    d_top = float(np.interp(d_xc, np.arange(da, db + 1), dline))
+    s = min(1.0, (cap - d_top) / (s_bottom - s_top))
+    y0 = int(np.floor(s_top - 12 / s))  # the drip with a few rows of lip above its curve
+    src_px = pre[y0:, sa : sb + 1].astype(np.float32)
+    sl = np.asarray(sline, dtype=np.float64)
+    ax = s_xc - sa  # the anchor in the region
+    if mirror:
+        src_px, sl = src_px[:, ::-1], sl[::-1]
+        ax = (sb - sa) - ax
+    img = Image.fromarray(np.round(np.clip(src_px, 0, 255)).astype(np.uint8), "RGBa")
+    if s < 1:
+        size = (max(1, round(src_px.shape[1] * s)), max(1, round(src_px.shape[0] * s)))
+        img = img.resize(size, Image.LANCZOS)
+    part = np.asarray(img).astype(np.float32)
+    ox = d_xc - ax * s
+    under = low.copy()
+    under[da : db + 1] = dline
+    cols = np.arange(w, dtype=np.float64)
+    # the curve of the drip where it is laid, before the lift
+    curve_at = np.interp(
+        cols, ox + np.arange(len(sl)) * s, d_top + (sl - s_top) * s, np.inf, np.inf
+    )
+    inside = np.isfinite(curve_at)
+    lift = max(0.0, float(np.max(curve_at[inside] - under[inside])))
+    oy = int(round(d_top - lift - (s_top - y0) * s))
+    curve_at = curve_at - lift
+    oxi = int(round(ox))
+    layer = np.zeros_like(wet)
+    x0, x1 = max(0, oxi), min(w, oxi + part.shape[1])
+    hh = min(part.shape[0], h - oy)
+    layer[oy : oy + hh, x0:x1] = part[:hh, x0 - oxi : x1 - oxi]
     ys = np.arange(h, dtype=np.float64)[:, None]
-    t = np.clip((ys - (under[None, :] - FADE - 1)) / FADE, 0, 1)
+    t = np.clip((ys - (curve_at[None, :] - 6)) / 8, 0, 1)
+    t[:, ~inside] = 0
     layer *= (t * t * (3 - 2 * t))[..., None]
-    lip[:] = layer + lip * (1 - layer[..., 3:4] / 255)
-    return s
+    wet[:] = layer + wet * (1 - layer[..., 3:4] / 255)
+    return s, (x0, x1), lift
 
 
 def straight(pre):
@@ -157,19 +183,38 @@ def main(path, lip_row, reach):
     ys = np.arange(h, dtype=np.float64)[:, None]
     for xa, xb, line in curves:
         lip[:, xa : xb + 1] *= (np.clip(line[None, :] + 1.0 - ys, 0, 1.5) / 1.5)[..., None]
-    wet, sizes = lip.copy(), []
-    fits = [int(lowest(pre[:, xa : xb + 1, 3]).max()) <= cap for xa, xb, _ in curves]
-    # the drips that fit first: the still as it is in their columns; then the smaller ones over them
-    for (xa, xb, _), fit in zip(curves, fits, strict=True):
-        if fit:
+    wet, done = lip.copy(), []
+    edge = lowest(lip[..., 3])
+    need = []
+    for xa, xb, line in curves:
+        bottom, xc = tip(pre, xa, xb)
+        top = float(np.interp(xc, np.arange(xa, xb + 1), line))
+        need.append(min(1.0, (cap - top) / (bottom - top)))
+    # the drips that fit first: the still as it is in their columns; then the others over them
+    for (xa, xb, _), n in zip(curves, need, strict=True):
+        if n >= 1:
             wet[:, xa : xb + 1] = pre[:, xa : xb + 1]
-    for (xa, xb, line), fit in zip(curves, fits, strict=True):
-        sizes.append(1.0 if fit else round(smaller(pre, wet, xa, xb, line, cap), 3))
+    for k, ((xa, xb, _), n) in enumerate(zip(curves, need, strict=True)):
+        if n >= 1:
+            done.append("as is")
+            continue
+        # A drip that would be much smaller than the others (owner 07.12: a thin drip) takes the
+        # shape of another drip of the same still that fits, mirrored, as wide as can be.
+        src, mirror = curves[k], False
+        if n < SMALLEST:
+            fit = [
+                c for c, m in zip(curves, need, strict=True) if m >= 0.75 and c[1] - c[0] <= xb - xa
+            ]
+            if fit:
+                src, mirror = max(fit, key=lambda c: c[1] - c[0]), True
+        s, cols, lift = lay(pre, wet, edge, src, curves[k], cap, mirror)
+        name = "own" if src is curves[k] else f"from {src[0]}-{src[1]}, mirrored"
+        done.append(f"{name}, size {s:.2f}, lifted {lift:.0f}, columns {cols} of {xa}-{xb}")
     save(wet, path)
     # the lip still keeps only the rows under the band (and 16 above): the page shows it only
     # there. It is the bottom of the frame: the page finds its first row from its height.
     save(lip[int(lip_row * h) - 16 :], path.replace(".webp", "-lip.webp"))
-    print(path, "drip sizes:", sizes, file=sys.stderr)
+    print(path, "drips:", *done, sep="\n  ", file=sys.stderr)
     print(json.dumps(profile(wet[..., 3]), separators=(",", ":")))
 
 

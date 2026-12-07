@@ -7,7 +7,7 @@ import vm from "node:vm";
    drawImage, a clock the test moves. It counts the videos and the WebGL canvases the hero makes. */
 function load({ wallW = 1000, wallH = 400 } = {}) {
   const made = { video: 0, webgl: 0 }, draws = [], clock = { now: 0 };
-  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); }, createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); }, ellipse(...a) { draws.push(["ellipse", ...a]); }, createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
   const el = (tag) => ({
     tag, style: {}, className: "", attrs: {}, children: [], width: 0, height: 0,
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, append(c) { this.children.push(c); },
@@ -97,8 +97,8 @@ test("a drip hangs at most reach of the wall below the band; one the band side c
   assert.ok(cut, "the band side cuts a drip");
   assert.ok(Math.abs(cut.s.off - (cut.s.D - cut.s.lip0) * g.fh) < .01, `the cut drip is all under the lip: ${cut.s.off}`);
   assert.equal(Flow.side(1), 0, "up before the side touches it");
-  assert.equal(Flow.side(29), 1, "all out 28 px from the side");
-  for (let x = 1; x < 29; x++) assert.ok(Flow.side(x + 1) >= Flow.side(x));
+  assert.equal(Flow.side(21), 1, "all out 20 px from the side");
+  for (let x = 1; x < 21; x++) assert.ok(Flow.side(x + 1) >= Flow.side(x));
 });
 
 test("the band side never cuts a drip in half: the drip goes up as the side moves, at once, with no clock (owner 07.12)", () => {
@@ -108,13 +108,16 @@ test("the band side never cuts a drip in half: the drip goes up as the side move
   const it = flow.add({ getBoundingClientRect: () => ({ left: 0, top: 0, width, height: 400 }) }, clip);
   flow.size(); flow.play(0);
   for (clock.now = 0; clock.now <= 5000; clock.now += 16) flow.draw();
-  /* the band snaps narrow in 1 frame: every drip the new side cuts is already all under the lip */
+  /* the band snaps narrow in 1 frame: every drip the new side (with its round corner) reaches is already all under
+     the lip */
   width = narrow; clock.now += 16; flow.draw();
-  const g = flow.geo(it, wall.getBoundingClientRect());
+  const g = flow.geo(it, wall.getBoundingClientRect()), r = Flow.corner(narrow);
+  let cut = 0;
   for (const s of it.segs) {
-    const right = g.fx + s.x1 * g.fw, left = g.fx + s.x0 * g.fw;
-    if (left < narrow && right > narrow) assert.ok(Math.abs(s.off - (s.D - s.lip0) * g.fh) < .01, `a cut drip shows ${(s.D - s.lip0) * g.fh - s.off} px`);
+    const right = g.fx + s.c1 * g.fw, left = g.fx + s.c0 * g.fw;
+    if (left < narrow && right > narrow - r) { cut++; assert.ok(Math.abs(s.off - (s.D - s.lip0) * g.fh) < .01, `a cut drip shows ${(s.D - s.lip0) * g.fh - s.off} px`); }
   }
+  assert.ok(cut > 0, "the side reaches a drip");
 });
 
 test("reduced motion: the drips hang from the first frame, nothing moves after it", () => {
@@ -176,4 +179,26 @@ test("the neck comes in with the drip: none while it is under the lip, whole fro
     it.segs.forEach((s, k) => { assert.ok(s.neck >= prev[k] - 1e-9, "the neck only grows"); prev[k] = s.neck; });
   }
   for (const s of it.segs) if (s.off < s.len * .6) assert.equal(s.neck, 1);
+});
+
+test("below the wall a wet band has round lower corners, none on the side at the page edge; drips keep out of them (owner 07.12)", () => {
+  for (const [left, corners] of [[300, 2], [0, 1]]) {
+    const { Flow, wall, band, draws, clock } = load();
+    const flow = new Flow(wall, { reach: .3 });
+    const it = flow.add(band(left, 200), clip);
+    flow.size(); flow.play(0);
+    for (clock.now = 0; clock.now <= 5000; clock.now += 16) flow.draw();
+    flow.sig = ""; draws.length = 0; flow.draw();
+    const r = Flow.corner(200), dl = (it.lipLow - it.lip) * 800 + 2;
+    const arcs = draws.filter((d) => d[0] === "ellipse");
+    assert.equal(arcs.length, corners, `band at ${left}`);
+    for (const a of arcs) { assert.equal(a[3], r); assert.ok(Math.abs(a[4] - dl) < 1e-6, "as deep as the lip"); }
+    const g = flow.geo(it, wall.getBoundingClientRect());
+    for (const s of it.segs) {
+      const inside = Math.min(left ? g.fx + s.c0 * g.fw - g.bx : 1e9, g.bx + g.bw - (g.fx + s.c1 * g.fw));
+      if (inside < r + 1) assert.ok(s.off > s.len - .01, `a drip ${inside} px from the side is up`);
+    }
+    assert.equal(Flow.corner(400), 24);
+    assert.ok(Math.abs(Flow.corner(100) - 10) < 1e-9, "10% of a narrow band");
+  }
 });

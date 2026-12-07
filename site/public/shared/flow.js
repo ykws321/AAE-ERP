@@ -26,7 +26,7 @@
   /* the shadow under the product, in px of the 1032 px frame: offset right and down, gaussian sigma (canvas blur = 2 sigma) */
   const SHADOW = { color: 'rgba(27,19,16,.38)', dx: 15, dy: 27, sigma: 6.5 };
   const SEAM = .035;   /* the rows where a drip's neck fades into its shifted stalk, a part of the frame height */
-  const RAMP = 28;     /* px of band side over which a drip goes up under the lip before the side reaches it */
+  const RAMP = 20;     /* px of band side over which a drip goes up under the lip before the side reaches it */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   /* Unpacks one video frame into an RGBA canvas. */
@@ -69,6 +69,7 @@
     add(band, d) {
       const it = Object.assign({ band, img: new Image(), lipImg: new Image(), t0: this.reduce ? -Infinity : Infinity }, d);
       it.ar = d.vw / d.vh;
+      /* the lowest row of the lip between the drips: how deep the lip hangs below the band */
       /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile).
          A run takes in the flare of its neck too, down the slope to the lip: drips.py takes the same runs off
          the lip still, so a drip that is up leaves the clean lip (owner 07.12). */
@@ -79,9 +80,11 @@
         let a = i, b = j;
         while (a > end && p[a - 1] < p[a] && p[a - 1] > base + .006) a--;
         while (b < n && p[b] < p[b - 1] && p[b] > base + .006 && !(p[b] > thr)) b++;
-        it.segs.push({ x0: a / n, x1: b / n, D, lip0: Math.min(p[Math.max(0, a - 1)], p[Math.min(n - 1, b)]), side: 1, off: 0, neck: 1, len: 1 });
+        /* x0..x1: the run with its flare; c0..c1: the drip itself, below the flare */
+        it.segs.push({ x0: a / n, x1: b / n, c0: i / n, c1: j / n, D, lip0: Math.min(p[Math.max(0, a - 1)], p[Math.min(n - 1, b)]), side: 1, off: 0, neck: 1, len: 1 });
         end = b; i = b - 1;
       }
+      it.lipLow = Math.max(...p.filter((v, i) => !it.segs.some((s) => i >= s.x0 * n && i < s.x1 * n)));
       /* both stills or none: the drips are drawn over the lip */
       it.src = it.under = null; let got = 0;
       it.img.onload = it.lipImg.onload = () => { if (++got === 2) { it.src = it.img; it.under = it.lipImg; this.sig = ''; } };
@@ -101,7 +104,11 @@
     /* How far a drip hangs out, 0-1, from inside: px from the drip to the side of the band. It follows the band side,
        not a clock: the drip is all up before the side reaches it and comes out as the side moves away, so the side
        never cuts a drip in half, however fast the band changes (owner 07.12). */
-    static side(inside) { return sstep(1, 1 + RAMP, inside); }
+    static side(inside, ramp = RAMP) { return sstep(1, 1 + ramp, inside); }
+    /* Below the band its sides do not run on straight: the lip rounds up to the band edge over the corner, r px wide
+       (owner 07.12: the wet bands stuck out below the dry ones with a straight cut). A side on the edge of the page has
+       none: the product runs on past it. */
+    static corner(bw) { return Math.min(24, .1 * bw); }
     /* The widest a band may grow so that the still is never stretched: the width of its frame. */
     frameWidth(it) { return this.wall.clientHeight / it.lip * it.ar; }
     size() {
@@ -128,10 +135,12 @@
       const low = this.h * (1 + this.reach);
       let live = false;
       it.segs.forEach((s, k) => {
-        const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw));
+        /* from the drip itself to the round corner of the band; the flare may run into the corner, where the lip is cut
+           along the curve */
+        const inside = Math.min(outL ? 1e9 : g.fx + s.c0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.c1 * g.fw)) - Flow.corner(g.bw);
         const lip = s.lip0, len = Math.max(1, (s.D - lip) * g.fh);
         s.yA = lip * g.fh;
-        s.side = Flow.side(inside);
+        s.side = Flow.side(inside, Math.min(RAMP, .15 * g.bw));   /* a narrow band (a phone) keeps its drip */
         /* the start: drips of one band one after another, a long one a little longer */
         const ms = now - it.t0 - k * 140, dur = 1300 + len * 2.4, grown = Flow.grow(ms, dur);
         if (ms > -400 && ms < dur) live = true;
@@ -192,7 +201,13 @@
         /* below the wall: the lip still (the bottom rows of the frame), then each drip that is out, laid over it */
         const H = this.H, under = it.under, F = Math.round(SEAM * g.fh * d) / d;
         ox.clearRect(xa, y0, xb - xa, H - y0);
-        ox.save(); ox.beginPath(); ox.rect(xa, y0, xb - xa, H - y0); ox.clip();
+        /* the clip: the band below the wall, its lower corners rounded (a quarter ellipse r wide, as deep as the lip) */
+        const r = Flow.corner(g.bw), dl = Math.max(4, (it.lipLow - it.lip) * g.fh + 2);
+        const cutL = g.bx >= .5, cutR = g.bx + g.bw <= this.w - .5;
+        ox.save(); ox.beginPath(); ox.moveTo(xa, y0); ox.lineTo(xb, y0);
+        if (cutR) { ox.ellipse(xb - r, y0, r, dl, 0, 0, Math.PI / 2); ox.lineTo(xb - r, H); } else ox.lineTo(xb, H);
+        if (cutL) { ox.lineTo(xa + r, H); ox.lineTo(xa + r, y0 + dl); ox.ellipse(xa + r, y0, r, dl, 0, Math.PI / 2, Math.PI); } else ox.lineTo(xa, H);
+        ox.closePath(); ox.clip();
         ox.drawImage(under, g.fx, g.fh * (1 - under.height / it.vh), g.fw, g.fh * under.height / it.vh);
         for (const s of it.segs) {
           if (s.off > s.len - .01) continue;
