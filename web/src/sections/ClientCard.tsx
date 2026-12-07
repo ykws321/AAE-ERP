@@ -14,6 +14,7 @@ import WriteButton from "./WriteButton";
 import LeadForm from "./LeadForm";
 import ActPart from "./ActPart";
 import OrdersPart from "./OrdersPart";
+import SalesPart from "./SalesPart";
 import OrderWindow from "./OrderWindow";
 import ProfilePart from "./ProfilePart";
 
@@ -284,6 +285,7 @@ export default function ClientCard(props: {
         </section>
       )}
       {seesOrders && <OrdersPart clientId={client.id} onOpen={setOrderOpen} />}
+      {seesOrders && <SalesPart clientId={client.id} />}
       {props.me.actions.includes("clients.act") && <ActPart clientId={client.id} />}
       {merges.length > 0 && (
         <section className="card-part">

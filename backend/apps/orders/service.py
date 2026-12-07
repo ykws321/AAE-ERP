@@ -2146,3 +2146,9 @@ def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decima
         .filter(client_id__in=list(client_ids), created_at__gt=since, created_at__lte=until)
         .values_list("client_id", "created_at", "total")
     )
+
+
+def client_history(user, client_id: int, offset: int = 0) -> dict:
+    """Продажи 1С клиента за всё время в карточке (S06). Нет клиента — 404."""
+    clients.get_client(client_id)
+    return ledger.client_history(client_id, offset=max(offset, 0))

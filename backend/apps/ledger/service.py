@@ -362,6 +362,39 @@ def client_sales(client_id: int) -> list[dict]:
     ]  # fmt: skip
 
 
+# История клиента в карточке (S06): строк за 1 запрос.
+HISTORY_PAGE = 20
+
+
+def client_history(client_id: int, *, offset: int = 0) -> dict:
+    """Реализации и возвраты 1С клиента CRM за всё время (S06): итоги по годам и страница строк.
+
+    Возврат идёт со знаком минус. Себестоимость и маржа сюда не попадают: это экран менеджера."""
+    rows = Sale.objects.filter(counterparty__client_id=client_id)
+    years: dict[int, dict] = {}
+    for kind, day, total in rows.values_list("kind", "day", "total"):
+        year = years.setdefault(day.year, {"year": day.year, "sales": 0, "sum": Decimal(0)})
+        sign = -1 if kind == Sale.Kind.RETURN else 1
+        year["sales"] += 1 if kind == Sale.Kind.SALE else 0
+        year["sum"] += sign * total
+    page = (
+        rows.select_related("counterparty")
+        .prefetch_related("lines__product")
+        .order_by("-day", "-id")[offset : offset + HISTORY_PAGE]
+    )
+    items = []
+    for sale in page:
+        sign = -1 if sale.kind == Sale.Kind.RETURN else 1
+        lines = [{"product": line.product.name if line.product else "", "quantity": line.quantity,
+                  "unit": line.product.unit if line.product else ""}
+                 for line in sorted(sale.lines.all(), key=lambda line: line.line)]  # fmt: skip
+        items.append({"id": sale.pk, "kind": sale.kind, "day": sale.day, "number": sale.number,
+                      "total": sign * sale.total, "lines": lines})  # fmt: skip
+    count = rows.count()
+    return {"years": sorted(years.values(), key=lambda year: -year["year"]), "count": count,
+            "rows": items, "more": offset + len(items) < count}  # fmt: skip
+
+
 def sale_totals(refs) -> dict[str, Decimal]:
     """Проведённые реализации 1С по ссылкам: ссылка → сумма документа."""
     rows = Sale.objects.filter(kind=Sale.Kind.SALE, onec_ref__in=list(refs))

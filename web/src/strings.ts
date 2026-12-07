@@ -1978,6 +1978,19 @@ export const t = {
     rhythmLine: (interval: number | null, expected: string) =>
       interval ? `Ритм: каждые ${interval} дн., ждём заказ ${expected}` : `Ждём заказ ${expected}`,
     inCard: "Заказы",
+    // Продажи 1С клиента за всё время (S06): документы 1С, а не заказы CRM.
+    sales1c: {
+      title: "Продажи в 1С",
+      empty: "В 1С продаж этому клиенту нет или клиент ещё не связан с контрагентом 1С по БИН.",
+      year: (year: number, sales: string, sum: string) =>
+        `${year}: реализаций ${sales}, сумма ${sum} ₸`,
+      sale: "Реализация",
+      returned: "Возврат",
+      doc: (label: string, number: string, day: string) => `${label} ${number} · ${day}`,
+      money: (sum: string) => `${sum} ₸`,
+      unknownProduct: "товар 1С",
+      more: "Показать ещё",
+    },
     // Карточка заказа
     steps: "Этапы заказа",
     lines: "Товары",
