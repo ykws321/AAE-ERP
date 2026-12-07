@@ -3,7 +3,6 @@
 Шрифт, деньги, даты и страница PDF — общие для всех файлов: модуль printing.
 """
 
-import io
 from decimal import Decimal
 
 from apps.printing import service as printing
@@ -178,9 +177,7 @@ def xlsx(doc: dict) -> bytes:
     for column, name in enumerate(heads, start=1):
         size = 48 if name == HEADS["name"] else 14
         sheet.column_dimensions[get_column_letter(column)].width = size
-    out = io.BytesIO()
-    book.save(out)
-    return out.getvalue()
+    return printing.workbook_bytes(book)
 
 
 def make(fmt: str, doc: dict) -> bytes:

@@ -16,7 +16,7 @@ from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import learning, llm, runner
+from . import learning, llm, prompt, runner
 from .models import Fact, Profile
 
 PROFILE = "agent.profile"
@@ -98,7 +98,8 @@ def build(profile: Profile) -> Profile:
         Profile.objects.filter(pk=profile.pk).update(state=Profile.State.NO_KEY, stale=True)
         return Profile.objects.get(pk=profile.pk)
     kept = list(profile.facts.exclude(state=Fact.State.NEW))
-    parts = ["# Сообщения\n" + "\n".join(f"[{n}] {_said(row)}" for n, row in enumerate(rows, 1))]
+    said = "\n".join(f"[{n}] {_said(row)}" for n, row in enumerate(rows, 1))
+    parts = ["# Сообщения\n" + prompt.quote(said)]
     confirmed = [f"- {row.field}: {row.value}" for row in kept if row.state == Fact.State.CONFIRMED]
     removed = [f"- {row.field}: {row.value}" for row in kept if row.state == Fact.State.REMOVED]
     if confirmed:

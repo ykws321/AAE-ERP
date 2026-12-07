@@ -5,11 +5,12 @@
 "value:<столбец>:<значение>" для кодов в ячейках; "title", "period", "docs", "panel".
 """
 
-import io
 from datetime import date, datetime
 from decimal import Decimal
 
 from django.utils import timezone
+
+from apps.printing import service as printing
 
 FORMATS = {
     "money": "# ##0.00",
@@ -36,7 +37,7 @@ def _text(labels: dict, column: str, value) -> str:
 def _put(sheet, row: int, column: int, value, kind: str, labels: dict, key: str):
     """Ячейка: число или дата со своим форматом; текст — всегда текст.
 
-    Текст, который начинается с «=», Excel не считает формулой: тип ячейки — строка."""
+    Текст, который начинается с «=», Excel не считает формулой: printing.workbook_bytes."""
     cell = sheet.cell(row, column)
     if kind in FORMATS and isinstance(value, Decimal | int | float | date):
         if isinstance(value, datetime) and value.tzinfo:
@@ -46,7 +47,6 @@ def _put(sheet, row: int, column: int, value, kind: str, labels: dict, key: str)
         cell.number_format = FORMATS[kind]
         return
     cell.value = _text(labels, key, value)
-    cell.data_type = "s"
 
 
 def build(panel: dict, labels: dict, *, dated: bool = True) -> bytes:
@@ -100,6 +100,4 @@ def build(panel: dict, labels: dict, *, dated: bool = True) -> bytes:
     sheet.column_dimensions[get_column_letter(1)].width = 44
     for column in range(2, 9):
         sheet.column_dimensions[get_column_letter(column)].width = 18
-    out = io.BytesIO()
-    book.save(out)
-    return out.getvalue()
+    return printing.workbook_bytes(book)
