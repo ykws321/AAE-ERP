@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { FileText } from "lucide-react";
+import { getJson, postJson } from "../api";
+import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
+import { problemText } from "../hooks";
+import { t } from "../strings";
+import type { ClientAct } from "../types";
+import { ErrorLine } from "../ui";
+
+const a = t.clients.acts;
+// Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
+const EVERY_MS = 20000;
+
+function today(): string {
+  const now = new Date();
+  const shift = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - shift).toISOString().slice(0, 10);
+}
+
+// Акт сверки в карточке клиента (A-031): период, запрос в 1С, готовые файлы.
+export default function ActPart(props: { clientId: number }) {
+  const url = `/api/v1/clients/${props.clientId}/acts`;
+  const [acts, setActs] = useState<ClientAct[] | null>(null);
+  const [period, setPeriod] = useState(() => defaultPeriod(today()));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      getJson<ClientAct[]>(url)
+        .then((rows) => active && setActs(rows))
+        .catch((problem) => active && setError(problemText(problem)));
+    void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, EVERY_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [url]);
+
+  async function ask(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const act = await postJson<ClientAct>(url, period);
+      setActs((rows) => [act, ...(rows ?? []).filter((row) => row.id !== act.id)]);
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const waiting = acts !== null && actWaiting(acts);
+  return (
+    <section className="card-part act-part">
+      <h3>{a.title}</h3>
+      <form className="act-form" onSubmit={ask}>
+        <label className="day-field">
+          <span>{a.start}</span>
+          <input
+            type="date"
+            required
+            value={period.start}
+            max={period.end}
+            onChange={(event) => setPeriod({ ...period, start: event.target.value })}
+          />
+        </label>
+        <label className="day-field">
+          <span>{a.end}</span>
+          <input
+            type="date"
+            required
+            value={period.end}
+            min={period.start}
+            max={today()}
+            onChange={(event) => setPeriod({ ...period, end: event.target.value })}
+          />
+        </label>
+        <button type="submit" className="ghost with-icon" disabled={busy || waiting}>
+          <FileText aria-hidden="true" />
+          {a.ask}
+        </button>
+      </form>
+      <p className="muted">{a.hint}</p>
+      {error && <ErrorLine text={error} />}
+      {acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
+      {acts && acts.length > 0 && (
+        <ul className="act-list">
+          {acts.map((act) => (
+            <li key={act.id}>
+              <span className="num">{actPeriod(act)}</span>
+              <span className={act.status === "failed" ? "act-failed" : "muted"}>
+                {actStatus(act)}
+              </span>
+              {act.status === "done" && (
+                <a className="link" href={`${url}/${act.id}/file`} download>
+                  {a.download}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

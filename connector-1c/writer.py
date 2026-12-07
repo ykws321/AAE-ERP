@@ -22,8 +22,10 @@
 
 import base64
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+
+from printer import ActRefused
 
 SALE = "Document_РеализацияТоваровУслуг"
 GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -287,6 +289,9 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
         if task.get("kind") == "print":
             _print(crm, task, printer, log)
             continue
+        if task.get("kind") == "act":
+            _act(crm, task, printer, log)
+            continue
         if task.get("kind") != "sale":
             continue
         try:
@@ -297,6 +302,32 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
             continue
         crm.post(f"tasks/{int(task['id'])}", result)
     return len(tasks)
+
+
+def _act(crm, task: dict, printer, log) -> None:
+    """Акт сверки (A-031): 1С заполняет и печатает акт, PDF уходит в карточку клиента.
+
+    Нет печати на этом ПК или сбой 1С — задание ждёт: CRM выдаст его снова через 15 минут.
+    Отказ по существу (клиента нет в 1С) — ответ с кодом, менеджер видит причину."""
+    act_id = int(task["id"])
+    if printer is None:
+        log(f"  Акт {act_id}: печати на этом ПК нет (ONEC_COM), акт позже")
+        return
+    try:
+        start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
+        number, data = printer.act(task["client"], start, end, f"[crm-act-{act_id}]",
+                                   today=date.today())  # fmt: skip
+    except ActRefused as problem:
+        log(f"  Акт {act_id}: отказ — {problem.text}")
+        crm.post(f"acts/{act_id}", {"error": problem.code, "text": problem.text})
+        return
+    except Exception as problem:  # сбой 1С: следующий запуск повторит
+        log(f"  Акт {act_id}: 1С не сформировала акт — {problem}")
+        return
+    name = f"Акт сверки {re.sub(r'[^0-9A-Za-zА-Яа-я-]', '', number)}.pdf"
+    crm.post(f"acts/{act_id}", {"number": number, "name": name,
+                                "data": base64.b64encode(data).decode("ascii")})  # fmt: skip
+    log(f"  Акт {act_id}: готов, № {number}")
 
 
 def _print(crm, task: dict, printer, log) -> None:

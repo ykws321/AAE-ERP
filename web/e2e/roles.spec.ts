@@ -100,7 +100,7 @@ async function menuTitles(page: Page): Promise<string[]> {
   const titles = (selector: string) =>
     page.locator(selector).evaluateAll((items) => items.map((item) => item.getAttribute("title")));
   if (!phone(page)) {
-    // Колонка разделов: разделы и группы (D-161). Группа — меню с полными именами разделов.
+    // Колонка разделов: разделы и группы (D-166). Группа — меню с полными именами разделов.
     const all: string[] = [];
     const items = page.locator(".rail .nav > button[title]");
     for (let index = 0; index < (await items.count()); index += 1) {
@@ -130,7 +130,7 @@ async function menuTitles(page: Page): Promise<string[]> {
   return [...tabs, ...rest];
 }
 
-// Раздел в группе колонки: группа открывает меню, в меню — раздел (D-161).
+// Раздел в группе колонки: группа открывает меню, в меню — раздел (D-166).
 async function openFromGroup(page: Page, label: string) {
   const groups = page.locator(".rail .nav > button[data-group]");
   for (let index = 0; index < (await groups.count()); index += 1) {
@@ -217,7 +217,7 @@ for (const role of ROLES) {
         );
     const labels = order.map((code) => sectionName(code, me.role));
     expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
-    // Телефон: «Все разделы» раскладывает разделы по группам колонки (D-164), порядок другой.
+    // Телефон: «Все разделы» раскладывает разделы по группам колонки (D-166), порядок другой.
     const seen = await menuTitles(page);
     if (phone(page)) expect([...seen].sort()).toEqual([...labels].sort());
     else expect(seen).toEqual(labels);

@@ -49,7 +49,7 @@ class IconTest(unittest.TestCase):
             self.assertEqual(width, size, path.name)
 
     def test_crm_brand_files_come_from_the_logo(self):
-        # Знак колонки разделов: зелёный фон логотипа в углу (D-164).
+        # Знак колонки разделов: зелёный фон логотипа в углу (D-166).
         mark = make_icons.BRAND_OUT / "aae-mark.png"
         self.assertEqual(first_pixel(mark), make_icons.GREEN)
         self.assertEqual(struct.unpack(">I", mark.read_bytes()[16:20])[0], make_icons.BRAND_MARK)

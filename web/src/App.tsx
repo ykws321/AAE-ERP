@@ -92,7 +92,7 @@ const ICONS: Record<string, LucideIcon> = {
   claims: MessageSquareWarning,
 };
 
-// Значки групп колонки разделов (D-164).
+// Значки групп колонки разделов (D-166).
 const GROUP_ICONS: Record<string, LucideIcon> = {
   goods: Boxes,
   growth: TrendingUp,
@@ -178,7 +178,7 @@ function Brand() {
 }
 
 // Знак и имя компании в 1 строке: вход и первый запуск.
-// Логотип-ярлык компании и имя системы: вход и первый запуск (D-164).
+// Логотип-ярлык компании и имя системы: вход и первый запуск (D-166).
 function BrandLine() {
   return (
     <div className="brand-line">
@@ -305,7 +305,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
 // Нижнее меню телефона: столько разделов, остальные — за кнопкой «Ещё».
 const PHONE_TABS = 4;
 
-// Знак компании: логотип «aae» без подписи (D-164).
+// Знак компании: логотип «aae» без подписи (D-166).
 function Mark() {
   return <img className="mark" src="/brand/aae-mark.png" alt="" aria-hidden="true" />;
 }
@@ -346,7 +346,7 @@ function SectionButton(props: {
   onPick: (code: string) => void;
   // Пункт всплывающего меню группы: полное имя раздела в строку, без подсказки.
   full?: boolean;
-  // Развёрнутая колонка разделов: полное имя рядом со значком (D-164).
+  // Развёрнутая колонка разделов: полное имя рядом со значком (D-166).
   wide?: boolean;
 }) {
   const Icon = ICONS[props.code] ?? ListChecks;
@@ -415,7 +415,7 @@ function Account(props: {
   );
 }
 
-// Группа колонки разделов (D-164). Свёрнутая колонка: 1 пункт с всплывающим меню.
+// Группа колонки разделов (D-166). Свёрнутая колонка: 1 пункт с всплывающим меню.
 // Развёрнутая: заголовок группы раскрывает её разделы под собой, открыта 1 группа.
 function RailGroup(props: {
   group: string;
@@ -498,7 +498,7 @@ function RailGroup(props: {
   );
 }
 
-// Пункты колонки разделов: разделы и группы (D-164).
+// Пункты колонки разделов: разделы и группы (D-166).
 function RailItems(props: {
   entries: RailEntry[];
   role: string;
@@ -589,7 +589,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const role = t.roles[me.role] ?? me.role;
   const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
-  // Колонка представлений стоит у каждого раздела, кроме рабочего места (D-164).
+  // Колонка представлений стоит у каждого раздела, кроме рабочего места (D-166).
   const column = hasViewsColumn(section);
   // Колонка разделов развёрнута: полные имена разделов. Выбор помнит браузер.
   const [wide, setWide] = useState(() => readRailOpen(browserStore()));

@@ -4,7 +4,7 @@
  */
 
 /* Строка заголовка раздела одной высоты на всех экранах: заголовок не прыгает
-   между разделами с кнопками и без них (D-164). */
+   между разделами с кнопками и без них (D-166). */
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -1128,7 +1128,7 @@ p.note {
 .inbox-numbers .inbox-head {
   padding-inline: 0;
 }
-/* Колонка списка диалогов стоит на месте колонки представлений и той же ширины (D-164). */
+/* Колонка списка диалогов стоит на месте колонки представлений и той же ширины (D-166). */
 .chat {
   display: grid;
   flex: 1;
@@ -1139,7 +1139,7 @@ p.note {
   grid-template-columns: var(--views-w) minmax(0, 1fr) clamp(300px, 24vw, 360px);
 }
 /* Компьютер: лента диалога и карточка клиента — окно раздела, как у остальных разделов:
-   поверхность с отступом 16 px от края (D-164). */
+   поверхность с отступом 16 px от края (D-166). */
 @media (min-width: 861px) {
   .page.workspace {
     background: transparent;
@@ -5602,7 +5602,7 @@ select:not([multiple]):not([size]) {
 .site-links a {
   text-decoration: none;
 }
-/* Часть формы сайта — участок окна раздела под чертой, без карточки в карточке (D-164). */
+/* Часть формы сайта — участок окна раздела под чертой, без карточки в карточке (D-166). */
 .site-part {
   padding: var(--gap) 0;
   border-top: 1px solid var(--line);
@@ -5991,5 +5991,51 @@ select:not([multiple]):not([size]) {
   .site-photo .site-swatch {
     width: 72px;
     height: 90px;
+  }
+}
+
+/* Акт сверки в карточке клиента (A-031): даты и кнопка в 1 строку, на телефоне — в колонку. */
+.act-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.act-part p.muted {
+  margin: 8px 0 0;
+  font-size: var(--t-s);
+}
+.act-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+}
+.act-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.act-list .muted {
+  color: var(--ink-2);
+}
+.act-list .act-failed {
+  color: var(--danger);
+}
+@media (max-width: 860px) {
+  .act-form .day-field {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 4px;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .act-form button {
+    flex-basis: 100%;
+    justify-content: center;
   }
 }

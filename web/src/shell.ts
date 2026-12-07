@@ -1,9 +1,9 @@
-// Порядок каркаса (S62, D-110, D-164): колонка разделов, колонка представлений, окно раздела.
+// Порядок каркаса (S62, D-110, D-166): колонка разделов, колонка представлений, окно раздела.
 import type { SectionViews } from "./nav";
 
 // Группы колонки разделов. Группа — 1 пункт с меню вместо нескольких разделов.
 // «Управление» сворачивается всегда, если в нём 2 раздела и больше. Остальные группы
-// сворачиваются по порядку, пока колонка не уместится в RAIL_FIT пунктов (D-164).
+// сворачиваются по порядку, пока колонка не уместится в RAIL_FIT пунктов (D-166).
 export const RAIL_GROUPS: { key: string; codes: string[] }[] = [
   { key: "goods", codes: ["products", "prices", "stock", "samples", "claims", "documents", "catalog_queue"] },
   { key: "growth", codes: ["campaigns", "site"] },
@@ -80,7 +80,7 @@ export function pageTitle(views: SectionViews | null, section: string): string {
   return current?.label ?? section;
 }
 
-// Разделы — рабочие места: своя колонка списка вместо колонки представлений (S62, D-164).
+// Разделы — рабочие места: своя колонка списка вместо колонки представлений (S62, D-166).
 export const WORKSPACE_SECTIONS = ["chat"];
 
 // Окно раздела одно на все разделы: плотная поверхность справа от колонки представлений.
@@ -89,7 +89,7 @@ export function pageClass(section: string): string {
   return WORKSPACE_SECTIONS.includes(section) ? "page workspace" : "page surface";
 }
 
-// Колонка представлений стоит у каждого раздела, кроме рабочего места (D-164).
+// Колонка представлений стоит у каждого раздела, кроме рабочего места (D-166).
 // Раздел без представлений показывает в ней только своё имя: окно раздела не сдвигается,
 // когда раздел загрузил данные и поставил представления.
 export function hasViewsColumn(section: string): boolean {

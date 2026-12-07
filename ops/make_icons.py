@@ -22,7 +22,7 @@ SOURCE = BRAND / "logo-instagram.jpg"
 MARK = BRAND / "aae-mark-1024.png"
 OUT = ROOT / "web" / "public"
 SIZES = (192, 512)
-# Логотип-ярлык компании с подписью (файл компании «AAE знак.png», 500 px, D-164).
+# Логотип-ярлык компании с подписью (файл компании «AAE знак.png», 500 px, D-166).
 LABEL = BRAND / "aae-label.png"
 LABEL_TOLERANCE = 24  # белое поле исходника: до 24 единиц от чистого белого
 BRAND_OUT = OUT / "brand"
@@ -155,7 +155,7 @@ def icon(size: int):
 
 
 def label(width: int):
-    """Логотип-ярлык с подписью «AlmatyAgroExport» (D-164): поле вокруг ярлыка прозрачное.
+    """Логотип-ярлык с подписью «AlmatyAgroExport» (D-166): поле вокруг ярлыка прозрачное.
     Белое поле исходника заливается от краёв: белые буквы внутри ярлыка остаются."""
     import numpy as np
     from PIL import Image, ImageDraw
@@ -179,7 +179,7 @@ def label(width: int):
 
 
 def brand() -> list[Path]:
-    """Файлы логотипа для CRM: знак в колонке разделов, ярлык на экране входа (D-164)."""
+    """Файлы логотипа для CRM: знак в колонке разделов, ярлык на экране входа (D-166)."""
     from PIL import Image
 
     BRAND_OUT.mkdir(parents=True, exist_ok=True)

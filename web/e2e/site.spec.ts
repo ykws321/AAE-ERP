@@ -46,7 +46,7 @@ async function openSection(page: Page, code: string) {
   if (await button.count()) {
     await button.click();
   } else {
-    // Раздел в группе колонки (D-161): «Сайт» — в «Маркетинге», консоль — в «Управлении».
+    // Раздел в группе колонки (D-166): «Сайт» — в «Маркетинге», консоль — в «Управлении».
     const group = code === "site" ? "growth" : "admin";
     await page.locator(`.rail .nav > button[data-group="${group}"]`).click();
     await page.locator(".flyout button", { hasText: label }).click();

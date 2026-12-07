@@ -103,6 +103,9 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "skill") return t.agentSkills[String(value)] ?? String(value);
   if (column === "xyz") return value ? String(value) : "—";
   if (column === "signal") return t.reports.signals[String(value)] ?? String(value);
+  if (column === "issue") return t.reports.issues[String(value)] ?? String(value);
+  if (column === "docs_mode") return t.orderDocs[String(value)] ?? String(value);
+  if (column === "onec_sum") return value === null ? "—" : null;
   return null;
 }
 

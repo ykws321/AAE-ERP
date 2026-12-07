@@ -52,7 +52,7 @@ test("dry bands: every heap photo is there and its edge row is inside the photo"
   }
 });
 
-// The company logo (D-164): both layouts show the company's own label in the footer and name it as the
+// The company logo (D-166): both layouts show the company's own label in the footer and name it as the
 // organisation logo, and the file they name is a PNG whose width matches the page's 96 px at density 2.5.
 test("company logo: the label sits in both footers, og:image and Organization.logo", () => {
   const png = readFileSync(file("/media/aae-label.png"));
