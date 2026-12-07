@@ -194,6 +194,8 @@ function mkGL(canvas, fs, opts) {
   const U = {};
   return { gl, u: (n) => (n in U ? U[n] : (U[n] = gl.getUniformLocation(pr, n))) };
 }
+/* the brightness of the pixel at p of RGBA data, 0-255 */
+const lum = (a, p) => (a[p] * 77 + a[p + 1] * 150 + a[p + 2] * 29) >> 8;
 const rng = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
 const mix = (h, amt) => { const c = rgb(h), t = amt < 0 ? 0 : 255, a = Math.abs(amt); return c.map((v) => Math.round(v + (t - v) * a)); };
@@ -389,13 +391,64 @@ class Edge {
 
 /* A dry band drawn from one photo of the product that ends in its own heap edge, the paper keyed out (tools/key_heap.py).
    The layer fills the band; below the band the same photo shows the edge and the grains on the page. e: the row (part of
-   the height) where the layer ends. Below the band the sides thin out, except at the edge of the page. */
+   the height) where the layer ends. Below the band a side on the page rounds up into the band corner (Heap.edge),
+   except at the edge of the page. */
 class Heap {
   constructor(band, src, e) {
-    this.band = band; this.e = e; this.sig = '';
+    this.band = band; this.e = e; this.sig = ''; this.seed = [...src].reduce((a, c) => a + c.charCodeAt(0), 0) % 97;
     const cv = this.cv = document.createElement('canvas'); cv.className = 'band__heap'; cv.setAttribute('aria-hidden', 'true'); band.append(cv);
-    this.x = cv.getContext('2d');
-    this.img = new Image(); this.img.decoding = 'async'; this.img.onload = () => { this.sig = ''; band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
+    this.x = cv.getContext('2d', { willReadFrequently: true });   /* draw() reads the corners back */
+    this.img = new Image(); this.img.decoding = 'async'; this.grains = []; this.loose = null;
+    this.img.onload = () => { this.sig = ''; this.find(); band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
+  }
+  /* the loose grains of the photo below its heap edge (Heap.grains) and which pixels are theirs, once per photo */
+  find() {
+    const img = this.img, w = img.naturalWidth, r0 = Math.floor(this.e * img.naturalHeight), h = img.naturalHeight - r0;
+    this.r0 = r0;
+    if (h <= 0) return;
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const k = c.getContext('2d', { willReadFrequently: true });
+    k.drawImage(img, 0, -r0); const px = k.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h);
+    for (let i = 0; i < a.length; i++) a[i] = px[i * 4 + 3];
+    const loose = this.loose = new Uint8Array(w * h);
+    this.grains = Heap.grains(a, w, h, this.seed, loose).map((g) => ({ x: g.x / w, y: (g.y + r0) / img.naturalHeight, r: g.r / w, u: g.u }));
+  }
+  /* The grains in an alpha map w x h whose first row is the heap edge: each run of 4-connected pixels of alpha 40 or more
+     that does not reach that row (what does is the heap itself). x, y: its centre, r: the radius of its area, px;
+     u: a fixed random number of the grain, 0-1. loose, if given, gets 1 on every pixel of a grain. */
+  static grains(a, w, h, seed = 1, loose = null) {
+    const seen = new Uint8Array(w * h), st = new Int32Array(w * h), out = [], R = rng(seed);
+    for (let i0 = 0; i0 < a.length; i0++) {
+      if (seen[i0] || a[i0] < 40) continue;
+      let sp = 0, n = 0, sx = 0, sy = 0, heap = false; const run = []; st[sp++] = i0; seen[i0] = 1;
+      while (sp) {
+        const i = st[--sp], x = i % w, y = (i - x) / w; n++; sx += x; sy += y; run.push(i); if (y === 0) heap = true;
+        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !seen[j] && a[j] >= 40) { seen[j] = 1; st[sp++] = j; }
+      }
+      if (heap) continue;
+      out.push({ x: sx / n, y: sy / n, r: Math.sqrt(n / Math.PI), u: R() });
+      if (loose) for (const i of run) loose[i] = 1;
+    }
+    return out;
+  }
+  /* How likely a grain dist px inside the edge line (Heap.edge) is to be gone: all at the line, none 2 F in, so the
+     grains thin out towards the side instead of stopping at a line, and none is cut in two. */
+  static thin(dist, F) { const k = Math.max(0, 1 - dist / (2 * F)); return k * k; }
+  /* How far in from the band side the heap ends, px, t px under the band (R: px, seed: which wave). At the wall line it
+     ends at the side itself; it rounds in over R deep, as the lip of a wet band rounds up into its corner, so where a
+     heap meets a wet band both end in the one corner; lower down it keeps going in slowly, with a slow wave, so the
+     heap narrows like a pile and no side runs straight down. */
+  static edge(t, R, seed = 0) {
+    const k = Math.min(1, t / R), ph = seed * 2.399;
+    const wave = .6 * Math.sin(t / (1.9 * R) + ph) + .4 * Math.sin(t / (.9 * R) + 2.1 * ph + 1.3);
+    return (R * Math.sqrt(1 - (1 - k) * (1 - k)) + .35 * Math.max(0, t - R)) * (1 + .12 * wave * k);
+  }
+  /* What stays of a pixel of the heap near that line: al its alpha, light its brightness (0-1), u px past the line
+     (less than 0: inside the heap). The line goes through the powder the way the powder is built: a dense, light grain
+     stays up to G px past it, loose and dark powder goes up to G px before it, with a 1.2 px soft edge, so the edge is
+     the powder's own, never a line, a veil or pixel steps (owner 07.12). */
+  static keep(al, light, u, G = 3) {
+    const v = al / 255 * (.4 + .6 * light), k = Math.min(1, Math.max(0, .5 + (G * (2 * v - 1) - u) / 1.2));
+    return Math.round(al * k);
   }
   draw() {
     const b = this.band, bw = b.clientWidth, bh = b.clientHeight, img = this.img, W = (b.parentElement || b).clientWidth;
@@ -408,15 +461,56 @@ class Heap {
     if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
     cv.style.height = H + 'px';
     x.setTransform(d, 0, 0, d, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, bw, H); x.imageSmoothingQuality = 'high';
-    x.drawImage(img, (bw - iw * s) / 2, top, iw * s, ih * s);
-    /* below the band the sides thin out over F px; the thinning grows in over F px under the band, so the corner is soft */
-    const F = Math.min(18 * z, bw * .2);
-    if (!outL || !outR) {
-      const m = document.createElement('canvas'); m.width = cw; m.height = chh; const k = m.getContext('2d'); k.setTransform(d, 0, 0, d, 0, 0);
-      for (const [x0, on] of [[0, !outL], [bw, !outR]]) { if (!on) continue; const g = k.createLinearGradient(x0, 0, x0 === 0 ? F : bw - F, 0); g.addColorStop(0, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)'); k.fillStyle = g; k.fillRect(x0 === 0 ? 0 : bw - F, bh, F, H - bh); }
-      k.globalCompositeOperation = 'destination-in'; const v = k.createLinearGradient(0, bh, 0, bh + F); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, '#000'); k.fillStyle = v; k.fillRect(0, bh, bw, H - bh);
-      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-out'; x.drawImage(m, 0, 0); x.globalCompositeOperation = 'source-over';
+    const x0 = (bw - iw * s) / 2;
+    x.drawImage(img, x0, top, iw * s, ih * s);
+    /* below the band a side on the page: the heap rounds up into the band corner along Heap.edge, cut the way the powder
+       is built (Heap.keep) as deep as the heap reaches (3 R); lower down there is only dust and loose grains, so a plain
+       smooth line does. The loose grains are never cut, they thin out towards the line whole (Heap.thin). */
+    const F = Math.min(18 * z, bw * .2), R = Math.min(2 * F, bw * .3), sides = [[!outL, true, 0], [!outR, false, 1]].filter((v) => v[0]);
+    const y0 = Math.floor(bh * d), rows = Math.min(chh - y0, Math.ceil(3 * R * d)), loose = this.loose, G = 3;
+    if (chh <= y0 || !sides.length) return;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    for (const [, left, k] of sides) {
+      const n = Math.min(cw >> 1, Math.ceil((Heap.edge(rows / d, R, this.seed + k) + G + 3) * d));
+      const X = left ? 0 : cw - n, im = x.getImageData(X, y0, n, rows), a = im.data;
+      /* the light of a grain against its strip: the brightest twentieth of the solid pixels is 1 */
+      const hist = new Uint32Array(256); let solid = 0;
+      for (let p = 0; p < a.length; p += 4) if (a[p + 3] > 200) { hist[lum(a, p)]++; solid++; }
+      let hi = 255; for (let acc = 0; hi > 0 && acc < solid * .05; hi--) acc += hist[hi];
+      for (let r = 0; r < rows; r++) {
+        const t = r / d, line = Heap.edge(t, R, this.seed + k), py = Math.floor((bh + t - top) / s) - this.r0;
+        /* only the columns near the line: further out all goes, further in all stays */
+        const c0 = Math.max(0, Math.floor((line - G - 2) * d)), c1 = Math.min(n, Math.ceil((line + G + 2) * d));
+        for (let i = 0; i < n; i++) {
+          const c = left ? i : n - 1 - i, p = (r * n + c) * 4;
+          if (i >= c1) break;
+          if (!a[p + 3]) continue;
+          const xc = (X + c + .5) / d;
+          if (loose && py >= 0) { const qx = Math.floor((xc - x0) / s); if (qx >= 0 && qx < iw && loose[py * iw + qx]) continue; }
+          a[p + 3] = i < c0 ? 0 : Heap.keep(a[p + 3], Math.min(1, lum(a, p) / Math.max(1, hi)), line - (left ? xc : bw - xc), G);
+        }
+      }
+      x.putImageData(im, X, y0);
     }
+    x.setTransform(d, 0, 0, d, 0, 0); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000';
+    const yS = (y0 + rows) / d;
+    if (yS < H) for (const [, left, k] of sides) {
+      x.beginPath(); x.moveTo(left ? 0 : bw, yS);
+      for (let t = yS - bh; ; t = Math.min(H - bh, t + 2)) { const sx = Heap.edge(t, R, this.seed + k); x.lineTo(left ? sx : bw - sx, bh + t); if (t >= H - bh) break; }
+      x.lineTo(left ? 0 : bw, H); x.closePath(); x.fill();
+    }
+    x.beginPath();
+    for (const g of this.grains) {
+      const gx = x0 + g.x * iw * s, gy = top + g.y * ih * s, gr = g.r * iw * s;
+      if (gy <= bh || gx + gr < 0 || gx - gr > bw) continue;
+      let gone = false;
+      for (const [, left, k] of sides) {
+        const line = Heap.edge(gy - bh, R, this.seed + k), dist = left ? gx - gr - line : bw - line - gx - gr;
+        if (dist < 0 || g.u < Heap.thin(dist, F)) gone = true;
+      }
+      if (gone) { const rr = gr * 1.3 + 1 / d; x.moveTo(gx + rr, gy); x.arc(gx, gy, rr, 0, 7); }
+    }
+    x.fill(); x.globalCompositeOperation = 'source-over';
   }
   /* colours of the layer just above its edge: the flying crumbs take them */
   colors(k = 12) {
