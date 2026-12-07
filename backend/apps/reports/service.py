@@ -52,6 +52,15 @@ PANELS = {
     "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PURCHASER, Role.PLATFORM_OWNER},
     # A-033: «Сверка с 1С» — бухгалтерия и руководство видят расхождения CRM и 1С после обмена.
     "reconcile": {Role.ACCOUNTANT, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
+    # T10: «Оплаты из 1С» — оплаты 1С за период и заказы, что ждут оплату. Менеджер видит свои.
+    "payments": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.ACCOUNTANT,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S60: «Рынок» — сегменты клиентов, закуп в месяц и потенциал роста.
@@ -1149,6 +1158,49 @@ def _reconcile() -> dict:
     }
 
 
+def _payments(user, start, end) -> dict:
+    """Оплаты (T10, D-167): что пришло в 1С за период, к какому заказу, что ждёт оплату."""
+    own = user.pk if user.role == Role.MANAGER else None
+    found = orders.payments_view(start, end, owner_id=own)
+    pays, waiting = found["payments"], found["waiting"]
+    tenge = [row["pay_sum"] for row in pays if row["currency"] in orders.TENGE]
+    return {
+        "tiles": [
+            _tile("pay_count", len(pays)),
+            _tile("pay_total", sum(tenge, Decimal(0))),
+            _tile("pay_matched", sum(bool(row["match"]) for row in pays)),
+            _tile("pay_unmatched", sum(not row["match"] for row in pays)),
+            _tile("pay_not_marked", sum(bool(row["pay_number"]) for row in waiting)),
+            _tile("pay_waiting", len(waiting)),
+        ],
+        "tables": [
+            {
+                "key": "payments_list",
+                "columns": _columns(
+                    "day",
+                    "pay_kind",
+                    "pay_doc",
+                    "client_name",
+                    "pay_sum",
+                    "match",
+                    "orders",
+                    "pay_state",
+                    "purpose",
+                ),
+                "rows": pays,
+            },
+            {
+                "key": "payments_wait",
+                "columns": _columns(
+                    "order", "client_name", "crm_sum", "due_on", "pay_number", "pay_day"
+                ),
+                "rows": waiting,
+            },
+        ],  # fmt: skip
+        "bars": [],
+    }
+
+
 def _quality() -> dict:
     """Качество данных (администратор): карточки клиентов, справочник товаров, обмен с 1С."""
     cards = clients.card_quality()
@@ -1467,6 +1519,8 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
         data = _market(start, end, docs)
     elif name == "reconcile":
         data = _reconcile()
+    elif name == "payments":
+        data = _payments(user, start, end)
     else:
         data = _marketing(start, end)
     return {"panel": name, "start": start, "end": end, "docs": docs, **data}

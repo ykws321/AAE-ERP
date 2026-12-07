@@ -131,7 +131,7 @@ def test_panels_follow_roles_and_count_the_system_data(client, staff, gw, settin
     chat.login(client, staff["m1"])
     assert get(client, "sales", **period).status_code == 403  # отдел — не менеджеру
     # «Мои показатели» (T06): только свои заказы, лиды и долги.
-    assert client.get(f"{URL}/setup").json()["panels"] == ["mine"]
+    assert client.get(f"{URL}/setup").json()["panels"] == ["mine", "payments"]
     mine = {tile["key"]: tile["value"] for tile in get(client, "mine", **period).json()["tiles"]}
     assert (mine["shipped_sum"], mine["shipped_orders"], mine["leads"]) == ("1700.00", 3, 1)
     assert (mine["debt"], mine["overdue"], mine["conversion"]) == ("1800.00", "800.00", "100.0")
@@ -143,7 +143,8 @@ def test_panels_follow_roles_and_count_the_system_data(client, staff, gw, settin
     assert client.get(f"{URL}/setup").json()["panels"] == ["sales", "clients", "chat",
                                                             "marketing", "products",
                                                             "work", "forecast", "purchase",
-                                                            "reconcile", "plan", "market",
+                                                            "reconcile", "payments", "plan",
+                                                            "market",
                                                             "agents"]  # fmt: skip
     sales = get(client, "sales", **period).json()
     tiles = {tile["key"]: tile["value"] for tile in sales["tiles"]}
