@@ -19,6 +19,7 @@ from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
 from config import files
+from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
@@ -68,10 +69,12 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def issue_token(name: str) -> str:
-    """Создаёт ключ коннектора и отдаёт его 1 раз. База хранит только хеш."""
+def issue_token(name: str, base: str = Base.MAIN) -> str:
+    """Создаёт ключ коннектора базы 1С и отдаёт его 1 раз. База хранит только хеш."""
+    if base not in Base.values:
+        raise ApiProblem(422, "bad_base")
     plain = secrets.token_urlsafe(32)
-    ConnectorToken.objects.create(name=name, token_hash=_hash(plain))
+    ConnectorToken.objects.create(name=name, token_hash=_hash(plain), base=base)
     return plain
 
 
@@ -84,7 +87,7 @@ def check_token(plain: str) -> ConnectorToken | None:
 
 
 def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict]) -> dict:
-    """Кладёт записи в сырой слой. Повтор того же запроса ничего не меняет."""
+    """Кладёт записи в сырой слой базы ключа. Повтор того же запроса ничего не меняет."""
     if entity not in ENTITIES:
         raise ApiProblem(422, "unknown_entity")
     if len(records) > MAX_RECORDS:
@@ -95,7 +98,9 @@ def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict])
         keys = [item["key"] for item in records]
         known = {
             row.key: row
-            for row in RawRecord.objects.select_for_update().filter(entity=entity, key__in=keys)
+            for row in RawRecord.objects.select_for_update().filter(
+                base=token.base, entity=entity, key__in=keys
+            )
         }
         fresh, changed, seen = [], [], []
         for item in records:
@@ -103,6 +108,7 @@ def ingest(*, token: ConnectorToken, run: str, entity: str, records: list[dict])
             row = known.get(item["key"])
             if row is None:
                 row = RawRecord(
+                    base=token.base,
                     entity=entity,
                     key=item["key"],
                     payload=item["data"],
@@ -165,19 +171,14 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windo
         sync, _ = SyncRun.objects.select_for_update().get_or_create(
             run=run, defaults={"token": token}
         )
-        gone = (
-            RawRecord.objects.filter(entity__in=complete, gone=False)
-            .exclude(seen_run=run)
-            .update(gone=True)
-        )
+        # Пропажа — только в базе ключа: прогон второй базы не видит записей официальной.
+        mine = RawRecord.objects.filter(base=token.base, gone=False)
+        gone = mine.filter(entity__in=complete).exclude(seen_run=run).update(gone=True)
         for entity, day in days.items():
             # Дата 1С — строка «ГГГГ-ММ-ДДTчч:мм:сс»: строки этого вида сравниваются как даты.
             field = f"payload__{WINDOW_FIELDS[entity]}__gte"
-            gone += (
-                RawRecord.objects.filter(entity=entity, gone=False, **{field: day})
-                .exclude(seen_run=run)
-                .update(gone=True)
-            )
+            window = mine.filter(entity=entity, **{field: day})
+            gone += window.exclude(seen_run=run).update(gone=True)
         stats = {"gone": gone, "raw": RawRecord.objects.filter(gone=False).count()}
         # Прогон ничего не изменил и таблицы не отстают: сборка не нужна (T15, чтение каждые
         # 15 минут). Иначе сборка, и все прогоны до неё считаются собранными.
@@ -220,9 +221,9 @@ def _lock_build():
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [BUILD_LOCK])
 
 
-def payloads(entity: str) -> Iterator[dict]:
-    """Живые записи сущности из сырого слоя. Модули читают 1С только этой функцией."""
-    rows = RawRecord.objects.filter(entity=entity, gone=False).order_by("key")
+def payloads(entity: str, base: str = Base.MAIN) -> Iterator[dict]:
+    """Живые записи сущности базы 1С из сырого слоя. Модули читают 1С только этой функцией."""
+    rows = RawRecord.objects.filter(base=base, entity=entity, gone=False).order_by("key")
     return (row.payload for row in rows.iterator(chunk_size=1000))
 
 
@@ -320,6 +321,7 @@ def overview(now=None) -> dict:
             {
                 "id": token.id,
                 "name": token.name,
+                "base": token.base,
                 "is_active": token.is_active,
                 "created_at": token.created_at,
                 "last_seen_at": token.last_seen_at,
@@ -338,16 +340,17 @@ def set_warehouse_docs(*, warehouse_id: int, docs: str, request) -> None:
            data={"name": row.name, "docs": row.docs})  # fmt: skip
 
 
-def issue_for_console(*, name: str, request) -> str:
-    """Ключ коннектора из консоли. Журнал пишет имя, а не ключ; ключ владелец видит 1 раз."""
+def issue_for_console(*, name: str, base: str = Base.MAIN, request) -> str:
+    """Ключ коннектора базы 1С из консоли. Журнал пишет имя и базу, а не ключ; ключ владелец
+    видит 1 раз."""
     name = name.strip()
     if not name:
         raise ApiProblem(422, "connector_name_required")
     if ConnectorToken.objects.filter(name=name).exists():
         raise ApiProblem(409, "connector_name_taken")
-    plain = issue_token(name)
+    plain = issue_token(name, base)
     token = ConnectorToken.objects.get(name=name)
-    record("onec.token_issued", request=request, obj=token, data={"name": name})
+    record("onec.token_issued", request=request, obj=token, data={"name": name, "base": base})
     return plain
 
 
@@ -417,7 +420,12 @@ def queue_sale(*, order_id: int, payload: dict, user, request=None) -> WriteTask
 
 
 def take_tasks(token: ConnectorToken) -> list[dict]:
-    """Задания для коннектора: новые и взятые давно, но без ответа."""
+    """Задания для коннектора: новые и взятые давно, но без ответа.
+
+    Накладные, печать и акты идут только в официальную базу (S10, D-121): коннектор второй базы
+    заданий не получает, пока запись во вторую базу не решена (D-169)."""
+    if token.base != Base.MAIN:
+        return []
     edge = timezone.now() - timedelta(minutes=RETAKE_MINUTES)
     with transaction.atomic():
         open_ = Q(status=WriteTask.Status.QUEUED) | Q(
@@ -460,10 +468,11 @@ def draft_files() -> dict[int, str]:
     return dict(rows.values_list("file_id", "onec_ref"))
 
 
-def print_task(task_id: int) -> WriteTask:
+def print_task(task_id: int, token: ConnectorToken) -> WriteTask:
     """Задание, документ которого печатается в заказ (S90): только созданный документ.
 
     Вызывать внутри транзакции: строка задания блокируется до записи файла."""
+    _main_only(token)
     task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
     if task is None:
         raise ApiProblem(404, "not_found")
@@ -489,6 +498,7 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
         raise ApiProblem(422, "bad_result")
     if error and error not in WRITE_ERRORS:
         raise ApiProblem(422, "unknown_error")
+    _main_only(token)
     with transaction.atomic():
         task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
         if task is None:
@@ -510,6 +520,12 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
            data={"order": task.order_id, "token": token.name, "error": error,
                  "client_linked": linked})  # fmt: skip
     return task
+
+
+def _main_only(token: ConnectorToken) -> None:
+    """Ответ по заданию принимает только коннектор официальной базы: задания идут в неё."""
+    if token.base != Base.MAIN:
+        raise ApiProblem(403, "wrong_base")
 
 
 # Акт сверки (A-031, D-165): период не длиннее 2 лет; код ошибки коннектора — из списка.
@@ -566,6 +582,7 @@ def finish_act(token: ConnectorToken, act_id: int, *, number: str = "", name: st
         raise ApiProblem(422, "unknown_error")
     if data and not data.startswith(b"%PDF-"):
         raise ApiProblem(422, "attachment_type")
+    _main_only(token)
     path = files.save("acts", name, data) if data else ""
     try:
         with transaction.atomic():

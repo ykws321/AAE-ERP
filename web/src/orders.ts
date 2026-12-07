@@ -132,13 +132,23 @@ export function plainNumber(value: string, group = true): string {
 }
 
 // Строка остатка 1С под товаром (S35). Свободно меньше нуля — показывается 0. Нет среза — null.
+// 2 базы 1С (S69, D-169): «На складе … · с документами …» — менеджер не спрашивает бухгалтерию.
 export function stockText(
-  line: Pick<OrderLine, "stock" | "free"> | undefined,
+  line:
+    | (Pick<OrderLine, "stock" | "free"> & Partial<Pick<OrderLine, "free_shelf" | "free_docs">>)
+    | undefined,
   unit: string,
 ): string | null {
   if (!line || line.stock === null || line.free === null) return null;
-  const free = line.free.startsWith("-") ? "0" : line.free;
-  return t.orders.stock(plainNumber(line.stock), plainNumber(free), unit);
+  const zero = (value: string) => (value.startsWith("-") ? "0" : value);
+  if (line.free_shelf != null && line.free_docs != null) {
+    return t.orders.stockBoth(
+      plainNumber(zero(line.free_shelf)),
+      plainNumber(zero(line.free_docs)),
+      unit,
+    );
+  }
+  return t.orders.stock(plainNumber(line.stock), plainNumber(zero(line.free)), unit);
 }
 
 // Строки заказа с сервера → строки для правки. Цена в поле — только ручная цена.

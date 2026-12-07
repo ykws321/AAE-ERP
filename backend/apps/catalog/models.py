@@ -3,9 +3,14 @@
 from django.conf import settings
 from django.db import models
 
+from config.bases import Base
+
 
 class Product(models.Model):
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # База 1С записи (D-169). Товар второй базы с тем же названием и единицей — копия главной
+    # записи официальной базы (group_duplicates): «товар по имени» (S69).
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     code = models.CharField("код 1С", max_length=20, blank=True, db_index=True)
     name = models.CharField("название", max_length=255)
     name_key = models.CharField(max_length=255, db_index=True)
@@ -35,6 +40,9 @@ class Product(models.Model):
 
     class Meta:
         ordering = ["name_key", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["base", "onec_ref"], name="catalog_product_ref_uniq")
+        ]
         verbose_name = "товар"
         verbose_name_plural = "товары"
 
@@ -156,13 +164,18 @@ class Warehouse(models.Model):
         # 1 склад на оба режима: так у компании сейчас (ответ РОП, вопрос 23, 30.11.2026).
         BOTH = "both", "общий"
 
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # Склад второй базы — всегда «без документов» (D-169): режим ставит сборка.
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     name = models.CharField("склад", max_length=255, blank=True)
     docs = models.CharField("режим документов", max_length=10, choices=Docs.choices, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["name", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["base", "onec_ref"], name="catalog_warehouse_ref_uniq")
+        ]
         verbose_name = "склад"
         verbose_name_plural = "склады"
 
@@ -174,6 +187,7 @@ class StockLine(models.Model):
     """Остаток товара на складе 1С (S35): срез счетов 1310–1330 из сырого слоя (S03, D-112)."""
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="stock")
+    base = models.CharField(max_length=10, choices=Base.choices, default=Base.MAIN)
     warehouse_ref = models.CharField(max_length=36, blank=True)
     warehouse = models.CharField("склад", max_length=255, blank=True)
     quantity = models.DecimalField("остаток", max_digits=16, decimal_places=3)
@@ -181,7 +195,7 @@ class StockLine(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["product", "warehouse_ref"], name="catalog_stockline_uniq"
+                fields=["product", "base", "warehouse_ref"], name="catalog_stockline_uniq"
             )
         ]
         verbose_name = "остаток"

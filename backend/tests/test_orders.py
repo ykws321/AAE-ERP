@@ -911,13 +911,18 @@ def test_stock_lines_are_built_from_the_raw_snapshot(db, shop):
             {"Номенклатура_Key": "нет-в-системе", "Склад_Key": "w1", "Количество": 9},
         ],
     }
-    assert catalog._rebuild_stock(lambda entity: data.get(entity, [])) == 1
+
+    # Записи только официальной базы: вторая база пуста (D-169).
+    def payloads(entity, base="main"):
+        return data.get(entity, []) if base == "main" else []
+
+    assert catalog._rebuild_stock(payloads) == 1
     store = Warehouse.objects.get()
     assert (store.onec_ref, store.name, store.docs) == ("w1", "Основной", "")
     assert catalog.stock_state() == "no_modes"
     store.docs = "with"
     store.save()
-    catalog._rebuild_stock(lambda entity: data.get(entity, []))  # режим человека не сбрасывается
+    catalog._rebuild_stock(payloads)  # режим человека не сбрасывается
     assert Warehouse.objects.get().docs == "with" and catalog.stock_state() == "ready"
     row = StockLine.objects.get()
     assert (row.product_id, row.warehouse, row.quantity) == (shop["glaze"].pk, "Основной",
