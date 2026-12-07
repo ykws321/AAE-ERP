@@ -2532,6 +2532,11 @@ export const t = {
       `Проверка оплат: без отметки ${fresh}, обещали на сегодня ${due}`,
     remindOpen: "Открыть",
     remindHide: "Скрыть на час",
+    // Окно заказа (T35): рядом с «Отметить оплату».
+    orderPay: "Проверка оплат",
+    orderPayNone: "Оплату 1С по этому заказу CRM пока не нашла.",
+    onecPay: (number: string, day: string, sum: string, kind: string) =>
+      `Оплата 1С № ${number} от ${day} · ${sum} · ${kind}`,
   },
   reportPanels: {
     mine: "Мои показатели",

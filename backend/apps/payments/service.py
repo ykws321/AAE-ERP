@@ -373,6 +373,21 @@ def attention(user) -> int:
     return found["new"] + found["due"]
 
 
+def order_payment(user, order_id: int) -> dict:
+    """Окно заказа (T35): отметка проверки оплат и оплаты 1С, которые CRM нашла для заказа, —
+    рядом с «Отметить оплату». Право на заказ — как в разделе «Заказы»: чужой заказ — 404."""
+    _need_check(user)
+    orders.get_order(user, order_id)
+    row = (
+        Check.objects.filter(key=f"o:{order_id}", gone=False)
+        .select_related("client", "owner", "checked_by")
+        .first()
+    )
+    if row is None:
+        return {"check": None, "payments": []}
+    return {"check": _out(row), "payments": ledger.payments_by_refs(row.seen)}
+
+
 def _late_order(row: Check) -> tuple:
     """Перенесённые: сначала обещания по сроку, затем непроверенные — старые выше."""
     return (row.state != Check.State.WAITING, row.wait_until or row.day, row.day, row.pk)

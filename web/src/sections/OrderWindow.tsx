@@ -62,6 +62,7 @@ import type {
 } from "../types";
 import { ErrorLine, Modal } from "../ui";
 import { LineDemand, LostWindow } from "./Demand";
+import OrderPay from "./OrderPay";
 
 const API = "/api/v1/orders";
 const o = t.orders;
@@ -1076,6 +1077,7 @@ export default function OrderWindow(props: {
               order={order}
               line={missingLine}
               busy={busy}
+              payInfo={props.me.actions.includes("payments.check")}
               onClose={() => setDialog(null)}
               onRun={run}
               onUpload={async (file, kind) => {
@@ -1194,6 +1196,8 @@ function ActionWindow(props: {
   order: Order;
   busy: boolean;
   line?: OrderLine | null;
+  // Проверка оплат (T35): окно «Отметить оплату» показывает найденную оплату 1С.
+  payInfo: boolean;
   onClose: () => void;
   onRun: (path: string, body?: object) => Promise<void>;
   onUpload: (file: File, kind: string) => Promise<void>;
@@ -1419,6 +1423,7 @@ function ActionWindow(props: {
               <b className="num">{money(order.total)}</b>
             </p>
             <p className="muted">{o.actionHints.pay}</p>
+            {props.payInfo && <OrderPay orderId={order.id} />}
             <button
               className="primary compact"
               type="button"
