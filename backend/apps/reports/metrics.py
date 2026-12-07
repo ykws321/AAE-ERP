@@ -84,6 +84,7 @@ CATALOG = {
     "pay_waiting": "count",
     "day": "date",
     "pay_kind": "text",
+    "pay_doc": "text",
     "pay_sum": "money",
     "purpose": "text",
     "match": "text",

@@ -52,9 +52,15 @@ PANELS = {
     "purchase": {Role.SALES_HEAD, Role.DIRECTOR, Role.PURCHASER, Role.PLATFORM_OWNER},
     # A-033: «Сверка с 1С» — бухгалтерия и руководство видят расхождения CRM и 1С после обмена.
     "reconcile": {Role.ACCOUNTANT, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
-    # T10: «Оплаты» — оплаты 1С за период и заказы, что ждут оплату. Менеджер видит свои.
-    "payments": {Role.MANAGER, Role.TEAM_LEAD, Role.ACCOUNTANT, Role.SALES_HEAD,
-                 Role.DIRECTOR, Role.PLATFORM_OWNER},  # fmt: skip
+    # T10: «Оплаты из 1С» — оплаты 1С за период и заказы, что ждут оплату. Менеджер видит свои.
+    "payments": {
+        Role.MANAGER,
+        Role.TEAM_LEAD,
+        Role.ACCOUNTANT,
+        Role.SALES_HEAD,
+        Role.DIRECTOR,
+        Role.PLATFORM_OWNER,
+    },
     # S53: выполнение плана месяца и бонус по людям.
     "plan": {Role.TEAM_LEAD, Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # S60: «Рынок» — сегменты клиентов, закуп в месяц и потенциал роста.
@@ -1170,14 +1176,24 @@ def _payments(user, start, end) -> dict:
         "tables": [
             {
                 "key": "payments_list",
-                "columns": _columns("day", "pay_kind", "number", "client_name", "pay_sum",
-                                    "purpose", "match", "orders", "pay_state"),
+                "columns": _columns(
+                    "day",
+                    "pay_kind",
+                    "pay_doc",
+                    "client_name",
+                    "pay_sum",
+                    "match",
+                    "orders",
+                    "pay_state",
+                    "purpose",
+                ),
                 "rows": pays,
             },
             {
                 "key": "payments_wait",
-                "columns": _columns("order", "client_name", "crm_sum", "due_on", "pay_number",
-                                    "pay_day"),
+                "columns": _columns(
+                    "order", "client_name", "crm_sum", "due_on", "pay_number", "pay_day"
+                ),
                 "rows": waiting,
             },
         ],  # fmt: skip

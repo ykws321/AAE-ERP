@@ -109,7 +109,12 @@ function codeText(column: string, value: unknown): string | null {
   if (column === "pay_kind") return t.reports.payKinds[String(value)] ?? String(value);
   if (column === "match") return t.reports.payMatches[String(value ?? "")] ?? String(value);
   if (column === "pay_state") return t.reports.payStates[String(value ?? "")] ?? String(value);
-  if (column === "orders" || column === "pay_number" || column === "purpose")
+  if (
+    column === "orders" ||
+    column === "pay_number" ||
+    column === "purpose" ||
+    column === "pay_doc"
+  )
     return value ? String(value) : "—";
   return null;
 }

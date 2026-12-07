@@ -666,7 +666,7 @@ def payments_view(start, end, *, owner_id: int | None = None) -> dict:
         if pay["orders"]:
             paid = all(found[order_id].paid_at for order_id in pay["orders"])
             state = "marked" if paid else "not_marked"
-        rows.append({"day": pay["day"], "pay_kind": pay["kind"], "number": pay["number"],
+        rows.append({"day": pay["day"], "pay_kind": pay["kind"], "pay_doc": pay["number"],
                      "client_name": pay["client"], "pay_sum": pay["total"],
                      "currency": pay["currency"], "purpose": pay["purpose"],
                      "match": pay["match"],

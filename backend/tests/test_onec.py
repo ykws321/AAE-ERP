@@ -170,6 +170,8 @@ def test_finish_builds_products_and_prices(client, key):
         "stock_lines": 0,
         # Продаж и закупок 1С в этом прогоне нет (S58).
         "ledger_sales": 0, "ledger_written": 0, "ledger_purchases": 0, "ledger_bought": 0,
+        # Оплат 1С тоже нет (T10).
+        "ledger_payments": 0, "ledger_paid": 0,
     }  # fmt: skip
     glaze = Product.objects.get(onec_ref="p-1")
     assert (glaze.name, glaze.code, glaze.article) == (

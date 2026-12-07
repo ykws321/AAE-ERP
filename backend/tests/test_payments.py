@@ -1,4 +1,4 @@
-"""Оплаты покупателей из 1С (T10, D-167): сборка из сырого слоя, заказ оплаты, панель «Оплаты»."""
+"""Оплаты покупателей из 1С (T10, D-167): сборка из сырого слоя, заказ оплаты, панель отчётов."""
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -53,25 +53,50 @@ def book(**docs):
 
 def test_rebuild_keeps_posted_customer_payments_only(db):
     payloads = book(
-        **{BANK: [
-            pay("bank-1", "2026-12-07", 62000, НазначениеПлатежа="Оплата  по счёту,\nCRM №325",
-                lines=[line(1, 50000, "sale-1"), line(2, 12000, "sale-1"),
-                       line(3, 1, "bill-1", "StandardODATA.Document_СчетНаОплату"),
-                       line(4, 5, "00000000-0000-0000-0000-000000000000")]),
-            pay("bank-2", "2026-12-07", 999, posted=False),  # не проведён
-            pay("bank-3", "2026-12-07", 999, deleted=True),  # помечен на удаление
-            pay("bank-4", "2026-12-07", 999, kind="ВозвратДенежныхСредствПоставщиком"),
-            pay("bank-5", "2026-12-08", 100, currency=USD),
-        ], CASH: [
-            pay("cash-1", "2026-12-07", 3750, who=None, Контрагент="party-1",
-                Контрагент_Type="StandardODATA.Catalog_Контрагенты", Основание="Оплата за товар"),
-            # Касса от сотрудника: ссылку CRM ищет только среди контрагентов, тип важнее ссылки.
-            pay("cash-2", "2026-12-07", 500, who=None, Контрагент="party-1",
-                Контрагент_Type="StandardODATA.Catalog_ФизическиеЛица"),
-        ], CARD: [
-            pay("card-1", "2026-12-07", 700),
-            pay("card-2", "2026-12-07", 700, kind="ВозвратДенежныхСредствПокупателю"),
-        ]}  # fmt: skip
+        **{
+            BANK: [
+                pay(
+                    "bank-1",
+                    "2026-12-07",
+                    62000,
+                    НазначениеПлатежа="Оплата  по счёту,\nCRM №325",
+                    lines=[
+                        line(1, 50000, "sale-1"),
+                        line(2, 12000, "sale-1"),
+                        line(3, 1, "bill-1", "StandardODATA.Document_СчетНаОплату"),
+                        line(4, 5, "00000000-0000-0000-0000-000000000000"),
+                    ],
+                ),
+                pay("bank-2", "2026-12-07", 999, posted=False),  # не проведён
+                pay("bank-3", "2026-12-07", 999, deleted=True),  # помечен на удаление
+                pay("bank-4", "2026-12-07", 999, kind="ВозвратДенежныхСредствПоставщиком"),
+                pay("bank-5", "2026-12-08", 100, currency=USD),
+            ],
+            CASH: [
+                pay(
+                    "cash-1",
+                    "2026-12-07",
+                    3750,
+                    who=None,
+                    Контрагент="party-1",
+                    Контрагент_Type="StandardODATA.Catalog_Контрагенты",
+                    Основание="Оплата за товар",
+                ),
+                # Касса от сотрудника: ссылку CRM ищет только среди контрагентов, тип важнее ссылки.
+                pay(
+                    "cash-2",
+                    "2026-12-07",
+                    500,
+                    who=None,
+                    Контрагент="party-1",
+                    Контрагент_Type="StandardODATA.Catalog_ФизическиеЛица",
+                ),
+            ],
+            CARD: [
+                pay("card-1", "2026-12-07", 700),
+                pay("card-2", "2026-12-07", 700, kind="ВозвратДенежныхСредствПокупателю"),
+            ],
+        }  # fmt: skip
     )
     stats = ledger.rebuild(payloads)
     assert (stats["ledger_payments"], stats["ledger_paid"]) == (5, 5)
@@ -79,7 +104,12 @@ def test_rebuild_keeps_posted_customer_payments_only(db):
     assert set(rows) == {"bank-1", "bank-5", "cash-1", "cash-2", "card-1"}
     bank = rows["bank-1"]
     assert (bank.kind, bank.number, bank.day, bank.total, bank.currency) == (
-        "bank", "BANK-1", date(2026, 12, 7), Decimal("62000.00"), "398")
+        "bank",
+        "BANK-1",
+        date(2026, 12, 7),
+        Decimal("62000.00"),
+        "398",
+    )
     assert bank.purpose == "Оплата по счёту, CRM №325"  # пробелы и перевод строки схлопнуты
     assert bank.sales == [{"sale": "sale-1", "sum": "62000.00"}]  # только реализации
     assert bank.counterparty.name == "ТОО Кафе"
@@ -135,7 +165,7 @@ def test_payment_finds_its_order_by_sale_number_then_amount(db, people, cafe):  
     payment(8, party, "3750")  # заказ уже взят оплатой 5
     payment(9, None, "777")
     found = orders.payments_view(timezone.localdate() - timedelta(days=1), timezone.localdate())
-    pays = {row["number"]: (row["match"], row["orders"], row["pay_state"])
+    pays = {row["pay_doc"]: (row["match"], row["orders"], row["pay_state"])
             for row in found["payments"]}  # fmt: skip
     assert pays == {
         "00001": ("sale", str(by_sale.pk), "marked"),
@@ -154,7 +184,7 @@ def test_payment_finds_its_order_by_sale_number_then_amount(db, people, cafe):  
                        twin_b.pk: "", later.pk: ""}  # fmt: skip
     assert deferred.pk not in waiting
     mine = orders.payments_view(yesterday, timezone.localdate(), owner_id=other.pk)
-    assert [row["number"] for row in mine["payments"]] == ["00005"]
+    assert [row["pay_doc"] for row in mine["payments"]] == ["00005"]
     assert [row["order"] for row in mine["waiting"]] == [by_amount.pk]
     # Оплата за прошлый период не входит в таблицу, но заказ её находит.
     earlier = orders.payments_view(yesterday - timedelta(days=5), yesterday - timedelta(days=1))

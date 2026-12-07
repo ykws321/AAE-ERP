@@ -2239,7 +2239,7 @@ export const t = {
       fields: "Заполнение карточек клиентов",
       reconcile_docs: "Заказы с расхождением",
       reconcile_stock: "Резерв больше остатка 1С",
-      payments_list: "Оплаты из 1С",
+      payments_list: "Оплаты за период",
       payments_wait: "Заказы ждут оплату",
       cohorts: "Удержание: доля когорты с отгрузкой в месяце",
       not_returned: "Не приняли звонок и не ответили клиенту",
@@ -2484,7 +2484,7 @@ export const t = {
     forecast: "Прогноз компании",
     purchase: "Что закупить",
     reconcile: "Сверка с 1С",
-    payments: "Оплаты",
+    payments: "Оплаты из 1С",
   } as Record<string, string>,
   // Метрики каталога: подпись плитки и столбца.
   reportMetrics: {
@@ -2554,6 +2554,7 @@ export const t = {
     pay_waiting: "Заказов ждут оплату",
     day: "День",
     pay_kind: "Как оплатили",
+    pay_doc: "Документ 1С",
     pay_sum: "Сумма",
     purpose: "Назначение",
     match: "Как найден заказ",
