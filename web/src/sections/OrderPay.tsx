@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import { getJson } from "../api";
+import { problemText } from "../hooks";
+import { onecPayText, stateText, whoText } from "../paycheck";
+import { t } from "../strings";
+import type { OrderPay as Found } from "../types";
+
+const p = t.payments;
+
+// Окно заказа (T35): что CRM знает об оплате заказа — отметка проверки оплат и оплаты 1С.
+// Бухгалтер отмечает оплату, не ища её в 1С.
+export default function OrderPay(props: { orderId: number }) {
+  const [found, setFound] = useState<Found | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    getJson<Found>(`/api/v1/payments/order/${props.orderId}`)
+      .then((answer) => live && setFound(answer))
+      .catch((problem) => live && setError(problemText(problem)));
+    return () => {
+      live = false;
+    };
+  }, [props.orderId]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!found) return <p className="muted">{t.loading}</p>;
+  const { check, payments } = found;
+  const who = check ? whoText(check) : "";
+  return (
+    <div className="order-pay">
+      <p className="order-pay-title">{p.orderPay}</p>
+      {check && (
+        <p className="pay-state">
+          <span className={`badge pay-${check.state}`}>{stateText(check)}</span>
+          {who && <small>{who}</small>}
+        </p>
+      )}
+      {payments.map((pay) => (
+        <p key={`${pay.kind}-${pay.number}-${pay.day}`} className="num">
+          {onecPayText(pay)}
+        </p>
+      ))}
+      {check?.hint && check.state !== "paid" && <p className="pay-hint">{p.found(check.hint)}</p>}
+      {payments.length === 0 && !check?.hint && <p className="muted">{p.orderPayNone}</p>}
+    </div>
+  );
+}
