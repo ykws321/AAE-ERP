@@ -1,15 +1,16 @@
 /* flow.js: the wet bands of the palette hero, and the unpacker of packed footage (the task layout).
 
-   Flow: 2 stills per band, cut from real footage and readied by site/tools/drips.py: <id>.webp, the product with its
-   drips, and <id>-lip.webp, the bottom of the same frame with the drips taken off along a smooth curve. The band ends
+   Flow: 2 stills per band, made by site/tools/drips.py from a frame of real footage: <id>.webp, the product with its
+   drips as the camera saw them, and <id>-lip.webp, the bottom of the same frame with the drips taken off along a
+   smooth curve. The band ends
    inside the mass of the product: below its edge the still runs on to the product's own wavy lip, so there is no
    line where the band stops. Below the wall the page draws the lip still and lays each drip over it, whole: never
    squeezed, stretched or cut into columns (owner 07.12: no straight cuts, steps or stubs). A drip comes out of the
    lip once, after the intro: its lower part slides down from under the lip (a shift, the shape stays) while its neck
-   fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the stills fits `reach`
-   (drips.py made the long ones smaller), so at rest the page shows the still as it is. A drip near a side of the
+   fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the frame fits `reach`
+   (drips.py takes the last frame where they do), so at rest the page shows the still as it is. A drip near a side of the
    band goes up under the lip as the side comes, so no side ever cuts one. The lip itself never moves.
-   A shadow baked into the still would stay behind a drip that moves: the stills carry none (site/tools/unshadow.py),
+   A shadow baked into the still would stay behind a drip that moves: the stills carry none (drips.py takes it out),
    and the canvas casts one shadow from the shape it has drawn (SHADOW: the baked one, fitted on both stills). */
 (() => {
   'use strict';
