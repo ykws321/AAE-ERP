@@ -194,8 +194,6 @@ function mkGL(canvas, fs, opts) {
   const U = {};
   return { gl, u: (n) => (n in U ? U[n] : (U[n] = gl.getUniformLocation(pr, n))) };
 }
-/* the brightness of the pixel at p of RGBA data, 0-255 */
-const lum = (a, p) => (a[p] * 77 + a[p + 1] * 150 + a[p + 2] * 29) >> 8;
 const rng = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
 const mix = (h, amt) => { const c = rgb(h), t = amt < 0 ? 0 : 255, a = Math.abs(amt); return c.map((v) => Math.round(v + (t - v) * a)); };
@@ -391,14 +389,43 @@ class Edge {
 
 /* A dry band drawn from one photo of the product that ends in its own heap edge, the paper keyed out (tools/key_heap.py).
    The layer fills the band; below the band the same photo shows the edge and the grains on the page. e: the row (part of
-   the height) where the layer ends. Below the band the sides crumble away (Heap.stay), except at the edge of the page. */
+   the height) where the layer ends. Below the band the sides bend in (Heap.side), except at the edge of the page. */
 class Heap {
   constructor(band, src, e) {
-    this.band = band; this.e = e; this.sig = '';
+    this.band = band; this.e = e; this.sig = ''; this.seed = [...src].reduce((a, c) => a + c.charCodeAt(0), 0) % 97;
     const cv = this.cv = document.createElement('canvas'); cv.className = 'band__heap'; cv.setAttribute('aria-hidden', 'true'); band.append(cv);
-    this.x = cv.getContext('2d', { willReadFrequently: true });   /* draw() reads its side strips back */
-    this.img = new Image(); this.img.decoding = 'async'; this.img.onload = () => { this.sig = ''; band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
+    this.x = cv.getContext('2d');
+    this.img = new Image(); this.img.decoding = 'async'; this.grains = [];
+    this.img.onload = () => { this.sig = ''; this.grains = this.find(); band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
   }
+  /* the loose grains of the photo below its heap edge (Heap.grains), once per photo */
+  find() {
+    const img = this.img, w = img.naturalWidth, r0 = Math.floor(this.e * img.naturalHeight), h = img.naturalHeight - r0;
+    if (h <= 0) return [];
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const k = c.getContext('2d', { willReadFrequently: true });
+    k.drawImage(img, 0, -r0); const px = k.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h);
+    for (let i = 0; i < a.length; i++) a[i] = px[i * 4 + 3];
+    return Heap.grains(a, w, h, this.seed).map((g) => ({ x: g.x / w, y: (g.y + r0) / img.naturalHeight, r: g.r / w, u: g.u }));
+  }
+  /* The grains in an alpha map w x h whose first row is the heap edge: each run of 4-connected pixels of alpha 40 or more
+     that does not reach that row (what does is the heap itself). x, y: its centre, r: the radius of its area, px;
+     u: a fixed random number of the grain, 0-1. */
+  static grains(a, w, h, seed = 1) {
+    const seen = new Uint8Array(w * h), st = new Int32Array(w * h), out = [], R = rng(seed);
+    for (let i0 = 0; i0 < a.length; i0++) {
+      if (seen[i0] || a[i0] < 40) continue;
+      let sp = 0, n = 0, sx = 0, sy = 0, heap = false; st[sp++] = i0; seen[i0] = 1;
+      while (sp) {
+        const i = st[--sp], x = i % w, y = (i - x) / w; n++; sx += x; sy += y; if (y === 0) heap = true;
+        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !seen[j] && a[j] >= 40) { seen[j] = 1; st[sp++] = j; }
+      }
+      if (!heap) out.push({ x: sx / n, y: sy / n, r: Math.sqrt(n / Math.PI), u: R() });
+    }
+    return out;
+  }
+  /* How likely a grain dist px inside the side line (Heap.side) is to be gone: all at the line, none 2 F in, so the
+     grains thin out towards the side instead of stopping at a line, and none is cut in two. */
+  static thin(dist, F) { const k = Math.max(0, 1 - dist / (2 * F)); return k * k; }
   draw() {
     const b = this.band, bw = b.clientWidth, bh = b.clientHeight, img = this.img, W = (b.parentElement || b).clientWidth;
     if (!bw || !bh || !img.complete || !img.naturalWidth) return;
@@ -411,32 +438,43 @@ class Heap {
     cv.style.height = H + 'px';
     x.setTransform(d, 0, 0, d, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, bw, H); x.imageSmoothingQuality = 'high';
     x.drawImage(img, (bw - iw * s) / 2, top, iw * s, ih * s);
-    /* below the band a side on the page crumbles away (Heap.stay), F px a unit */
-    const F = Math.min(18 * z, bw * .2), fd = F * d, n = Math.min(cw >> 1, Math.ceil(Heap.reach(Infinity, fd))), y0 = Math.floor(bh * d), rows = chh - y0;
-    if (rows > 0 && n > 0) {
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      for (const [on, left] of [[!outL, true], [!outR, false]]) {
-        if (!on) continue;
-        const X = left ? 0 : cw - n, im = x.getImageData(X, y0, n, rows), a = im.data;
-        /* the light of a grain against its strip: the brightest twentieth of the solid pixels is 1 */
-        const hist = new Uint32Array(256); let solid = 0;
-        for (let p = 0; p < a.length; p += 4) if (a[p + 3] > 200) { hist[lum(a, p)]++; solid++; }
-        let top = 255; for (let acc = 0; top > 0 && acc < solid * .05; top--) acc += hist[top];
-        for (let y = 0; y < rows; y++) for (let c = 0; c < n; c++) { const p = (y * n + c) * 4; a[p + 3] = Heap.stay(a[p + 3], Math.min(1, lum(a, p) / Math.max(1, top)), left ? c : n - 1 - c, y, fd); }
-        x.putImageData(im, X, y0);
+    /* below the band a side on the page bends in along a soft wavy line (Heap.side): the heap stays as the photo has it
+       up to the line and nothing of it is past the line, with the canvas's own smooth edge between. The loose grains
+       thin out towards the line, each one whole or gone (Heap.thin). */
+    const F = Math.min(18 * z, bw * .2), x0 = (bw - iw * s) / 2, sides = [[!outL, true, 0], [!outR, false, 1]].filter((v) => v[0]);
+    if (H > bh && sides.length) {
+      x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000';
+      for (const [, left, k] of sides) {
+        x.beginPath(); x.moveTo(left ? 0 : bw, bh);
+        for (let t = 0; ; t = Math.min(H - bh, t + 1)) { const sx = Heap.side(t, F, this.seed + k); x.lineTo(left ? sx : bw - sx, bh + t); if (t >= H - bh) break; }
+        x.lineTo(left ? 0 : bw, H); x.closePath(); x.fill();
       }
+      x.beginPath();
+      for (const g of this.grains) {
+        const gx = x0 + g.x * iw * s, gy = top + g.y * ih * s, gr = g.r * iw * s;
+        if (gy <= bh || gx + gr < 0 || gx - gr > bw) continue;
+        let gone = false;
+        for (const [, left, k] of sides) {
+          const line = Heap.side(gy - bh, F, this.seed + k), dist = left ? gx - gr - line : bw - line - gx - gr;
+          if (dist < 0 || g.u < Heap.thin(dist, F)) gone = true;
+        }
+        if (gone) { const rr = gr * 1.3 + 1 / d; x.moveTo(gx + rr, gy); x.arc(gx, gy, rr, 0, 7); }
+      }
+      x.fill();
+      x.globalCompositeOperation = 'source-over';
     }
   }
-  /* How far in from the side the heap crumbles at a depth (px): wider lower down, so the heap narrows like a pile. */
-  static reach(depth, F) { return Math.min(4 * F, 2 * F + .6 * depth); }
-  /* What stays of a pixel below the band: al its alpha, light its brightness (0-1), side px from the band side, depth
-     px under the band, F px a unit. The heap crumbles the way the photo is built: nearer the side and lower down only
-     the denser, lighter grains stay; the loose powder and the dark gaps between grains go first, so the edge follows the
-     grains, never a line. At the side itself all goes from F down. A pixel stays as the photo has it or goes: no veil
-     (owner 07.12: a fade over the side read as a grey veil) and no straight cut. */
-  static stay(al, light, side, depth, F) {
-    const need = 1.4 * Math.max(0, 1 - side / Heap.reach(depth, F)) * Math.min(1, depth / F);
-    return al / 255 * (.35 + .65 * light) < need ? 0 : al;
+  /* How far in from the band side the heap ends, px, t px under the band (F: px a unit, seed: which wave). From the band
+     corner the side bends in over F, then runs on as a slow wave a tenth to most of half F in, rough at the size of a
+     grain, so the edge is never a straight line and reads as powder, not as a cut (owner 07.12: a fade over the side
+     read as a grey veil, a cut along the grains as pixel steps; the heap itself stays whole, as the photo has it). */
+  static side(t, F, seed = 0) {
+    const k = Math.min(1, t / F), corner = 1 - (1 - k) * (1 - k), ph = seed * 2.399;
+    const wave = .6 * Math.sin(t / (1.7 * F) + ph) + .4 * Math.sin(t / (.83 * F) + 2.1 * ph + 1.3);
+    /* the grain: value noise on a 3 px grid, -1..1, smooth between the knots */
+    const knot = (i) => { const v = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453; return 2 * (v - Math.floor(v)) - 1; };
+    const g = t / 3, i = Math.floor(g), f = g - i, sm = f * f * (3 - 2 * f), grain = knot(i) * (1 - sm) + knot(i + 1) * sm;
+    return Math.max(0, F * corner * (.3 + .18 * wave + .12 * grain));
   }
   /* colours of the layer just above its edge: the flying crumbs take them */
   colors(k = 12) {

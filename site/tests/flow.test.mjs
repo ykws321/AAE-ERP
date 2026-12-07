@@ -239,3 +239,53 @@ test("no shadow under the wet bands: the canvas casts none, so no grey silhouett
   const cast = shadows.filter(([k, v]) => (k === "shadowBlur" || k.startsWith("shadowOffset")) ? v !== 0 : k === "shadowColor" && !/^(transparent|rgba\(0, ?0, ?0, ?0\))$/.test(v));
   assert.deepEqual(cast, [], "no shadow is set");
 });
+
+/* the px from a drip to the round corner of its band, as Flow.hang measures it */
+function inside(flow, it, s, wall) {
+  const g = flow.geo(it, wall.getBoundingClientRect()), outL = g.bx < .5, outR = g.bx + g.bw > flow.w - .5;
+  return Math.min(outL ? 1e9 : g.fx + s.c0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.c1 * g.fw)) - Flow0.corner(g.bw);
+}
+let Flow0;
+
+test("a drip never rests half out, so its neck never shows the lip through it: all out or all up at every band width (owner 07.12)", () => {
+  let half = 0;
+  for (let w = 100; w <= 420; w += 4) {
+    const { Flow, wall, band, clock } = load();
+    Flow0 = Flow;
+    const flow = new Flow(wall, { reach: 1 });
+    const it = flow.add(band(0, w), clip);
+    flow.size(); flow.play(0);
+    for (clock.now = 0; clock.now <= 4000; clock.now += 16) flow.draw();
+    for (const s of it.segs) {
+      const ramp = Math.min(20, .15 * w), geo = Flow.side(inside(flow, it, s, wall), ramp);
+      if (geo > 0 && geo < 1) half++;
+      assert.ok(s.off < .01 || s.off > s.len - .01, `band ${w}: a drip rests ${s.off} of ${s.len} px under the lip`);
+      assert.equal(s.off < .01, geo >= .5, `band ${w}: out if the side is half a ramp away or more (side ${geo})`);
+    }
+  }
+  assert.ok(half > 5, `widths where the side alone would leave a drip half out: ${half}`);
+});
+
+test("a drip the side leaves room for comes out over a short time, not at once", () => {
+  const { Flow, wall, clock } = load();
+  Flow0 = Flow;
+  let width = 200;
+  const flow = new Flow(wall, { reach: 1 });
+  const it = flow.add({ getBoundingClientRect: () => ({ left: 0, top: 0, width, height: 400 }) }, clip);
+  flow.size(); flow.play(0);
+  const ramp = () => Math.min(20, .15 * width);
+  /* a width where a drip is up a little short of half a ramp from the corner */
+  let s = null;
+  for (width = 140; width < 400 && !s; width++) {
+    for (let k = 0; k < 40; k++) { clock.now += 16; flow.draw(); }
+    s = it.segs.find((v) => { const i = inside(flow, it, v, wall); return v.off > v.len - .01 && i > 1 + .3 * ramp() && i < 1 + .45 * ramp(); }) || null;
+  }
+  assert.ok(s, "such a width");
+  /* the band grows (no time passes) until the side is well clear of it */
+  while (inside(flow, it, s, wall) < 1 + .7 * ramp()) { width++; flow.draw(); }
+  assert.ok(s.off > s.len - .01, "still up with no time passed");
+  clock.now += 16; flow.draw();
+  assert.ok(s.off > .01 && s.off < s.len - .01, `on its way out: ${s.off} of ${s.len}`);
+  for (let k = 0; k < 30; k++) { clock.now += 16; flow.draw(); }
+  assert.ok(s.off < .01, "all out in under half a second");
+});

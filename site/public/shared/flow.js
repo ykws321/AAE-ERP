@@ -9,7 +9,8 @@
    lip once, after the intro: its lower part slides down from under the lip (a shift, the shape stays) while its neck
    fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the frame fits `reach`
    (drips.py takes a frame where they do), so at rest the page shows the still as it is. A drip near a side of the
-   band goes up under the lip as the side comes, so no side ever cuts one. The lip itself never moves.
+   band goes up under the lip as the side comes, so no side ever cuts one, and never rests half out (Flow.rest).
+   The lip itself never moves.
    No shadow: the stills carry none (drips.py takes the baked one out) and the page casts none (owner 07.12: a cast
    shadow read as a grey silhouette beside each drip; the dry bands have none either). */
 (() => {
@@ -26,6 +27,7 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const SEAM = .035;   /* the rows where a drip's neck fades into its shifted stalk, a part of the frame height */
   const RAMP = 20;     /* px of band side over which a drip goes up under the lip before the side reaches it */
+  const HOLD = 260;    /* ms a drip takes to go all out or all up where the side leaves it half */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   /* Unpacks one video frame into an RGBA canvas. */
@@ -104,6 +106,15 @@
        not a clock: the drip is all up before the side reaches it and comes out as the side moves away, so the side
        never cuts a drip in half, however fast the band changes (owner 07.12). */
     static side(inside, ramp = RAMP) { return sstep(1, 1 + ramp, inside); }
+    /* A drip never rests half out: half out, its neck shows the lip through it in pale corners (owner 07.12). Where the
+       side leaves it half (Flow.side) it goes all out or all up in HOLD ms, out if the side is half a ramp away or more;
+       in the last half ramp the side itself takes it up, so a side moving in still never cuts it. s.hold: where it is
+       going, 0-1, kept on the drip. */
+    static rest(s, inside, ramp, dt) {
+      const to = Flow.side(inside, ramp) >= .5 ? 1 : 0;
+      s.hold = s.hold == null ? to : to > s.hold ? Math.min(to, s.hold + dt / HOLD) : Math.max(to, s.hold - dt / HOLD);
+      return Math.min(sstep(0, 1, s.hold), Flow.side(inside, ramp / 2));
+    }
     /* Below the band its sides do not run on straight: the lip rounds up to the band edge over the corner, r px wide
        (owner 07.12: the wet bands stuck out below the dry ones with a straight cut). A side on the edge of the page has
        none: the product runs on past it. */
@@ -137,9 +148,10 @@
         /* from the drip itself to the round corner of the band; the flare may run into the corner, where the lip is cut
            along the curve */
         const inside = Math.min(outL ? 1e9 : g.fx + s.c0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.c1 * g.fw)) - Flow.corner(g.bw);
-        const lip = s.lip0, len = Math.max(1, (s.D - lip) * g.fh);
+        const lip = s.lip0, len = Math.max(1, (s.D - lip) * g.fh), ramp = Math.min(RAMP, .15 * g.bw);   /* a narrow band (a phone) keeps its drip */
         s.yA = lip * g.fh;
-        s.side = Flow.side(inside, Math.min(RAMP, .15 * g.bw));   /* a narrow band (a phone) keeps its drip */
+        s.side = Flow.rest(s, inside, ramp, this.reduce ? 1e9 : dt);
+        if (s.hold !== Math.round(s.hold)) live = true;
         /* the start: drips of one band one after another, a long one a little longer */
         const ms = now - it.t0 - k * 140, dur = 1300 + len * 2.4, grown = Flow.grow(ms, dur);
         if (ms > -400 && ms < dur) live = true;
