@@ -15,6 +15,7 @@ from apps.orders import service as order_service
 from apps.orders.models import Order
 from apps.payments import service as payments
 from apps.payments.models import Check, Setting
+from config.errors import ApiProblem
 
 from . import test_channels as chat
 from .conftest import post_json
@@ -280,6 +281,15 @@ def test_mark_moves_from_the_waybill_to_its_order(people, cafe, cashier):  # noq
     )  # fmt: skip
     assert moved.checked_by == cashier
     assert Order.objects.get(pk=k.pk).paid_at is not None  # отметка кассы дошла до заказа
+
+
+def test_mark_needs_the_check_right_in_the_service(people, cafe):  # noqa: F811
+    """Право проверяет сам сервис, не только маршрут: другой модуль позовёт mark напрямую."""
+    row = make("s:any", cafe, people["manager"], "new", days=0)
+    with pytest.raises(ApiProblem) as problem:
+        payments.mark(people["marketer"], row.pk, state="unpaid")
+    assert (problem.value.status, problem.value.code) == (403, "forbidden")
+    assert Check.objects.get(pk=row.pk).state == "new"
 
 
 def test_set_paid_keeps_cancelled_and_repeated_orders(people, cafe):  # noqa: F811
