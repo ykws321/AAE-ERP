@@ -6154,6 +6154,23 @@ select:not([multiple]):not([size]) {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* Окно заказа (T35): оплата 1С и отметка проверки оплат рядом с «Отметить оплату». */
+.order-pay {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.order-pay > p {
+  margin: 0;
+}
+.order-pay > .order-pay-title {
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
 /* Напоминание раз в час (T32): плавающая плотная плашка в углу, на телефоне — над меню. */
 .pay-remind {
   position: fixed;

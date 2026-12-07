@@ -1081,6 +1081,17 @@ MUTATIONS = [
         "if order is None or (order.paid_at is not None) == paid:",
         "if order is None:",
     ),
+    # Окно заказа (T35): оплату 1С видит тот, у кого есть право проверки и право на заказ.
+    (
+        "apps/payments/service.py",
+        "    _need_check(user)\n    orders.get_order(user, order_id)\n",
+        "    orders.get_order(user, order_id)\n",
+    ),
+    (
+        "apps/payments/service.py",
+        "    _need_check(user)\n    orders.get_order(user, order_id)\n",
+        "    _need_check(user)\n",
+    ),
 ]
 
 

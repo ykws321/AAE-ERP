@@ -1741,3 +1741,13 @@ export type PayChecks = {
   counts: { new: number; due: number; unpaid: number; paid: number };
   rows: PayCheck[];
 };
+
+// Окно заказа (T35): отметка проверки оплат и оплаты 1С, которые CRM нашла для заказа.
+export type OnecPay = {
+  kind: string;
+  number: string;
+  day: string;
+  total: string;
+  currency: string;
+};
+export type OrderPay = { check: PayCheck | null; payments: OnecPay[] };

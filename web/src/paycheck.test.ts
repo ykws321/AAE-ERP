@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { money } from "./orders";
 import {
   REMIND_KEY,
   REMIND_MS,
   docText,
   localToday,
+  onecPayText,
   onecText,
   readHiddenAt,
   remindDue,
@@ -86,6 +88,15 @@ describe("проверка оплат", () => {
     box.set(REMIND_KEY, "вчера");
     expect(readHiddenAt(store)).toBe(0); // испорченное значение — плашка не держится
     expect(readHiddenAt(null)).toBe(0);
+  });
+
+  it("подписывает оплату 1С в окне заказа", () => {
+    const pay = { kind: "bank", number: "00000000001", day: "2026-12-07", total: "62000.00" };
+    // Сумма — общим форматом денег (неразрывный пробел между разрядами).
+    expect(onecPayText({ ...pay, currency: "398" })).toBe(
+      `Оплата 1С № 00000000001 от 07.12.2026 · ${money("62000.00")} · Банк`,
+    );
+    expect(onecPayText({ ...pay, kind: "cash", currency: "398" })).toMatch(/ · Касса$/);
   });
 
   it("сдвигает день через конец месяца и года", () => {
