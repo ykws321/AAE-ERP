@@ -434,6 +434,41 @@ def find_clients(request, q: str = ""):
     return service.find_clients(q)
 
 
+class HistoryLineOut(Schema):
+    product: str
+    quantity: Decimal
+    unit: str
+
+
+class HistorySaleOut(Schema):
+    id: int
+    kind: str
+    day: date
+    number: str
+    total: Decimal
+    lines: list[HistoryLineOut]
+
+
+class HistoryYearOut(Schema):
+    year: int
+    sales: int
+    sum: Decimal
+
+
+class HistoryOut(Schema):
+    years: list[HistoryYearOut]
+    count: int
+    rows: list[HistorySaleOut]
+    more: bool
+
+
+@router.get("/clients/{client_id}/sales", response=HistoryOut)
+@require_section("orders")
+def client_history(request, client_id: int, offset: int = 0):
+    """Реализации и возвраты 1С клиента за всё время (S06): итоги по годам и страница."""
+    return service.client_history(request.user, client_id, offset)
+
+
 @router.get("/clients/{client_id}", response=ClientOrdersOut)
 @require_section("orders")
 def client_orders(request, client_id: int):

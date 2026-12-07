@@ -1693,3 +1693,20 @@ export type ClientAct = {
   created_at: string;
   done_at: string | null;
 };
+
+// Продажи 1С клиента за всё время (S06).
+export type HistoryLine = { product: string; quantity: string; unit: string };
+export type HistoryYear = { year: number; sales: number; sum: string };
+export type ClientHistory = {
+  years: HistoryYear[];
+  count: number;
+  rows: {
+    id: number;
+    kind: "sale" | "return";
+    day: string;
+    number: string;
+    total: string;
+    lines: HistoryLine[];
+  }[];
+  more: boolean;
+};
