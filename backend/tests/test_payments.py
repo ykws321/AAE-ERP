@@ -9,8 +9,8 @@ from apps.clients.models import Client
 from apps.ledger import service as ledger
 from apps.ledger.models import Counterparty, Payment
 from apps.onec.models import WriteTask
-from apps.orders import service as orders
 from apps.orders.models import Order
+from apps.payments import service as payments
 
 from . import test_channels as chat
 from .test_orders import cafe, people  # noqa: F401
@@ -164,7 +164,7 @@ def test_payment_finds_its_order_by_sale_number_then_amount(db, people, cafe):  
     payment(7, party, "555", day=yesterday)
     payment(8, party, "3750")  # заказ уже взят оплатой 5
     payment(9, None, "777")
-    found = orders.payments_view(timezone.localdate() - timedelta(days=1), timezone.localdate())
+    found = payments.view(timezone.localdate() - timedelta(days=1), timezone.localdate())
     pays = {row["pay_doc"]: (row["match"], row["orders"], row["pay_state"])
             for row in found["payments"]}  # fmt: skip
     assert pays == {
@@ -183,11 +183,11 @@ def test_payment_finds_its_order_by_sale_number_then_amount(db, people, cafe):  
     assert waiting == {by_number.pk: "00002", by_amount.pk: "00005", twin_a.pk: "",
                        twin_b.pk: "", later.pk: ""}  # fmt: skip
     assert deferred.pk not in waiting
-    mine = orders.payments_view(yesterday, timezone.localdate(), owner_id=other.pk)
+    mine = payments.view(yesterday, timezone.localdate(), owner_id=other.pk)
     assert [row["pay_doc"] for row in mine["payments"]] == ["00005"]
     assert [row["order"] for row in mine["waiting"]] == [by_amount.pk]
     # Оплата за прошлый период не входит в таблицу, но заказ её находит.
-    earlier = orders.payments_view(yesterday - timedelta(days=5), yesterday - timedelta(days=1))
+    earlier = payments.view(yesterday - timedelta(days=5), yesterday - timedelta(days=1))
     assert earlier["payments"] == []
     assert {row["order"]: row["pay_number"] for row in earlier["waiting"]}[by_amount.pk] == "00005"
 

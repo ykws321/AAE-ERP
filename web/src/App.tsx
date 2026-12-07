@@ -27,9 +27,11 @@ import {
   Tags,
   UserRound,
   Users,
+  Wallet,
   Warehouse,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { browserStore } from "./browser";
 import { ApiError, fetchMe, fetchSetup, login, loginCode, logout } from "./api";
 import type { Me } from "./api";
 import { OpenDialog, OpenSection, PageHeading, ViewsSlot } from "./nav";
@@ -52,6 +54,8 @@ import Clients from "./sections/Clients";
 import Products from "./sections/Products";
 import Documents from "./sections/Documents";
 import Orders from "./sections/Orders";
+import Payments from "./sections/Payments";
+import PayReminder from "./sections/PayReminder";
 import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
 import SecondFactorGate, { CodeField } from "./sections/SecondFactor";
@@ -75,6 +79,7 @@ const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
   clients: Users,
   orders: ClipboardList,
+  payments: Wallet,
   chat: MessageCircle,
   products: Package,
   prices: Tags,
@@ -98,14 +103,6 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   growth: TrendingUp,
   admin: Settings,
 };
-
-function browserStore(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 type State =
   | { kind: "loading" }
@@ -680,6 +677,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                 {section === "documents" && <Documents me={me} />}
                 {section === "prices" && <Prices me={me} />}
                 {section === "orders" && <Orders me={me} />}
+                {section === "payments" && <Payments me={me} />}
                 {section === "audit" && <Audit />}
                 {section === "stock" && <Stock me={me} />}
                 {section === "reports" && <Reports />}
@@ -699,6 +697,10 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           </OpenSection.Provider>
         </OpenDialog.Provider>
       </PageHeading.Provider>
+      {/* Проверка оплат (T32): напоминание раз в час вне раздела, плашка живёт между разделами. */}
+      {me.actions.includes("payments.check") && me.menu.includes("payments") && (
+        <PayReminder away={section === "payments"} onOpen={() => pick("payments")} />
+      )}
       <nav className="tabbar glass" aria-label={t.navLabel}>
         {tabs.map((code) => (
           <SectionButton
@@ -768,6 +770,7 @@ const BUILT = [
   "documents",
   "prices",
   "orders",
+  "payments",
   "audit",
   "stock",
   "reports",

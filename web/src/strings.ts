@@ -29,6 +29,7 @@ export const t = {
     my_day: "Мой день",
     clients: "Клиенты",
     orders: "Заказы",
+    payments: "Проверка",
     chat: "Сообщения",
     products: "Товары",
     prices: "Прайс",
@@ -109,6 +110,8 @@ export const t = {
   sectionInWork: "Раздел в разработке.",
   noSections: "Для этой роли пока нет разделов.",
   errors: {
+    // Проверка оплат (T32).
+    bad_method: "Выберите, как оплатили.",
     // Накладная в 1С (S10).
     onec_sale_not_allowed: "Накладную в 1С сейчас сформировать нельзя. Обновите экран.",
     onec_sale_pending: "Накладная уже ждёт обмена с 1С.",
@@ -481,6 +484,7 @@ export const t = {
     storekeeper: "Кладовщик",
     catalog_keeper: "Ответственный за справочник",
     purchaser: "Менеджер по закупу",
+    cashier: "Кассир",
     platform_owner: "Владелец платформы",
     agent: "Агент",
   } as Record<string, string>,
@@ -488,6 +492,7 @@ export const t = {
     my_day: "Мой день",
     clients: "Клиенты",
     orders: "Заказы",
+    payments: "Проверка оплат",
     chat: "Сообщения",
     products: "Товары",
     prices: "Прайс",
@@ -911,6 +916,10 @@ export const t = {
     pass: "Передать",
   },
   day: {
+    payments: "Проверка оплат",
+    paymentsLine: (count: number) =>
+      `Без отметки и обещано на сегодня: ${count}. Отметьте оплату до конца дня.`,
+    openPayments: "Открыть «Проверку оплат»",
     overdue: "Просрочено",
     today: "Сегодня",
     leads: "Новые лиды",
@@ -1747,6 +1756,7 @@ export const t = {
     unknown: "причина не известна",
   } as Record<string, string>,
   jobKinds: {
+    "payments.sync": "Проверка оплат: отгрузки и оплаты 1С",
     "agent.answer": "Ответ агента",
     "agent.close": "Сверка ответов агента с ответами людей",
     "agent.lesson": "Урок агента из комментария РОП",
@@ -2466,6 +2476,62 @@ export const t = {
     parts: "Правила",
     all: "Все сотрудники",
     noResult: "За период бонуса нет ни по одной сетке.",
+  },
+  // Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки.
+  payments: {
+    views: {
+      day: "За день",
+      waiting: "Ждём оплату",
+      unpaid: "Не оплачено",
+    } as Record<string, string>,
+    hint: "Оплату 1С по накладной или с «CRM №» в назначении CRM отмечает сама. Совпадение только по сумме — подсказка. Любую отметку можно поменять.",
+    day: "День",
+    counts: (fresh: number, due: number, paid: number) =>
+      `Без отметки: ${fresh} · обещали на этот день: ${due} · оплачено за день: ${paid}`,
+    empty: {
+      day: "Отгрузок за этот день нет.",
+      waiting: "Обещаний оплаты нет.",
+      unpaid: "Неоплаченных отгрузок нет.",
+    } as Record<string, string>,
+    order: (id: number) => `Заказ № ${id}`,
+    waybill: (number: string) => `Накладная 1С № ${number}`,
+    carried: (day: string) => `Перенесено с ${day}`,
+    onecPaid: (sum: string) => `В 1С оплачено ${sum}`,
+    found: (number: string) => `В 1С есть оплата № ${number} на эту сумму. Проверьте и отметьте.`,
+    states: {
+      new: "Не проверено",
+      paid: "Оплачено",
+      waiting: "Ждём",
+      unpaid: "Не оплачено",
+    } as Record<string, string>,
+    methods: {
+      cash: "Наличные",
+      kaspi_qr: "Kaspi QR",
+      kaspi_invoice: "Счёт Kaspi",
+      kaspi_pay: "Kaspi Pay",
+      kaspi_gold: "Kaspi Gold",
+      bank: "Банк",
+      card: "Карта",
+    } as Record<string, string>,
+    sources: {
+      onec: "CRM по оплате 1С",
+      terms: "CRM по отсрочке клиента",
+      order: "Отметка в заказе",
+    } as Record<string, string>,
+    waitUntil: (day: string) => `до ${day}`,
+    markPaid: "Оплачено",
+    markWaiting: "Ждём",
+    markUnpaid: "Не оплачено",
+    method: "Как оплатили",
+    waitDay: "Обещали оплатить",
+    note: "Заметка",
+    save: "Сохранить",
+    checked: (who: string, at: string) => `Отметил: ${who}, ${at}`,
+    // Напоминание раз в час во всей CRM.
+    remind: (fresh: number, due: number) =>
+      `Проверка оплат: без отметки ${fresh}, обещали на сегодня ${due}`,
+    remindOpen: "Открыть",
+    remindHide: "Скрыть на час",
   },
   reportPanels: {
     mine: "Мои показатели",
@@ -3264,7 +3330,7 @@ export const t = {
   },
   // Раздел «Журнал действий»: что сделал сотрудник или система.
   audit: {
-    hint: "Каждое действие сотрудника и системы. Запись нельзя изменить или удалить. Менеджер видит свои действия, руководитель группы и РОП — действия отдела продаж, директор и владелец платформы — все.",
+    hint: "Каждое действие сотрудника и системы. Запись нельзя изменить или удалить. Менеджер и кассир видят свои действия, руководитель группы и РОП — действия отдела продаж, директор и владелец платформы — все.",
     views: {
       all: "Все действия",
       access: "Вход и доступы",
@@ -3292,6 +3358,7 @@ export const t = {
   // Вид объекта записи журнала.
   auditObjects: {
     "orders.order": "Заказ",
+    "payments.check": "Оплата отгрузки",
     "orders.terms": "Условия клиента",
     "clients.client": "Клиент",
     "campaigns.campaign": "Кампания",
@@ -3481,6 +3548,8 @@ export const t = {
     "onec.sale_failed": "Накладная в 1С не создана",
     "onec.act_queued": "Запрошен акт сверки",
     "onec.act_done": "Акт сверки готов",
+    "payments.auto_paid": "Оплата отгрузки отмечена по оплате 1С",
+    "payments.checked": "Отметка оплаты отгрузки",
     "onec.act_failed": "Акт сверки не сформирован",
     "orders.approved": "Заказ согласован",
     "orders.cancelled": "Заказ отменён",
@@ -3498,6 +3567,7 @@ export const t = {
     "orders.shipped": "Заказ отгружен",
     "orders.submitted": "Заказ отправлен",
     "orders.terms_changed": "Условия клиента изменены",
+    "orders.unpaid": "Оплата снята",
     "orders.packed": "Заказ собран на складе",
     "orders.unpacked": "Заказ возвращён в сборку",
     "orders.line_missing": "Заказ: товара нет",
@@ -3558,6 +3628,7 @@ export const t = {
     "orders.shipped": "Отгружен",
     "orders.closed": "Закрыт",
     "orders.terms_changed": "Условия клиента изменены",
+    "orders.unpaid": "Оплата снята",
     "orders.packed": "Собран на складе",
     "orders.unpacked": "Возвращён в сборку",
     "orders.line_missing": "Заказ: товара нет",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CloudOff } from "lucide-react";
+import { browserStore as storage } from "../browser";
 import { postJson } from "../api";
 import { dismissRejected, flush, OUTBOX_EVENT, readBox } from "../outbox";
 import type { Box } from "../outbox";
@@ -10,14 +11,6 @@ const s = t.stock.outbox;
 // Повтор отправки, пока связи нет. Событие «online» браузера отправляет очередь сразу.
 const RETRY_MS = 30_000;
 const EMPTY: Box = { marks: [], rejected: [] };
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 // Строка состояния кладовщика (S64): отметки ждут связи, отправлены или не приняты.
 export default function StockOutbox() {

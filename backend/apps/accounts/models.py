@@ -5,7 +5,7 @@ from django.db.models.functions import Lower
 
 
 class Role(models.TextChoices):
-    """11 ролей людей и роль агента. Источник: вкладка «Роли и экраны».
+    """12 ролей людей и роль агента. Источник: вкладка «Роли и экраны».
 
     «Менеджер по закупу» (S65, D-147): закуп ведут РОП и менеджеры по закупу, не бухгалтер."""
 
@@ -19,6 +19,8 @@ class Role(models.TextChoices):
     STOREKEEPER = "storekeeper", "Кладовщик"
     CATALOG_KEEPER = "catalog_keeper", "Ответственный за справочник"
     PURCHASER = "purchaser", "Менеджер по закупу"
+    # Касса (T32, D-168): отмечает оплату отгрузок — наличные и Kaspi.
+    CASHIER = "cashier", "Кассир"
     PLATFORM_OWNER = "platform_owner", "Владелец платформы"
     AGENT = "agent", "Агент"
 

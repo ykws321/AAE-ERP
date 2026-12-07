@@ -20,6 +20,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { browserStore as storage } from "../browser";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoment } from "../format";
@@ -65,14 +66,6 @@ import { LineDemand, LostWindow } from "./Demand";
 const API = "/api/v1/orders";
 const o = t.orders;
 const box = t.stock.outbox;
-
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 // Текст отметки склада для очереди без связи (S64).
 function markLabel(order: Order, path: MarkPath, body: MarkBody): string {

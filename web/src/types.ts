@@ -239,6 +239,8 @@ export type RoleDay = {
   arrived?: number | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
+  // Проверка оплат (T32): строки без отметки и обещания на сегодня.
+  payments?: number | null;
   load:
     | {
         user_id: number;
@@ -1709,4 +1711,33 @@ export type ClientHistory = {
     lines: HistoryLine[];
   }[];
   more: boolean;
+};
+
+// Оплата отгрузки (T32, D-168): заказ CRM или накладная 1С без заказа.
+export type PayCheck = {
+  id: number;
+  day: string;
+  order_id: number | null;
+  number: string;
+  client_id: number | null;
+  client: string;
+  total: string;
+  state: string;
+  method: string;
+  source: string;
+  wait_until: string | null;
+  note: string;
+  onec_paid: string;
+  hint: string;
+  owner: string;
+  checked_by: string;
+  checked_at: string | null;
+  carried: boolean;
+};
+
+export type PayChecks = {
+  day: string;
+  scope: string;
+  counts: { new: number; due: number; unpaid: number; paid: number };
+  rows: PayCheck[];
 };

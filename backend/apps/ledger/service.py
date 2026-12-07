@@ -431,8 +431,26 @@ def payments_between(start, end) -> list[dict]:
             "client": client.name if client else party.name if party else "",
             "total": row.total, "currency": row.currency, "purpose": row.purpose,
             "sales": [item["sale"] for item in row.sales],
+            "sale_sums": {item["sale"]: Decimal(item["sum"]) for item in row.sales},
+            "ref": row.onec_ref,
         })  # fmt: skip
     return found
+
+
+def sales_since(day) -> list[dict]:
+    """Реализации 1С с дня day (T32): ссылка, номер, день, клиент CRM, контрагент, сумма.
+    Возврат — не отгрузка."""
+    rows = (
+        Sale.objects.filter(kind=Sale.Kind.SALE, day__gte=day)
+        .select_related("counterparty")
+        .order_by("day", "id")
+    )
+    return [
+        {"ref": row.onec_ref, "number": row.number, "day": row.day, "total": row.total,
+         "client_id": row.counterparty.client_id if row.counterparty else None,
+         "party": row.counterparty.name if row.counterparty else ""}
+        for row in rows
+    ]  # fmt: skip
 
 
 def has_sales() -> bool:

@@ -103,6 +103,7 @@ from apps.library.api import router as library_router  # noqa: E402
 from apps.onec.api import console_router as onec_console_router  # noqa: E402
 from apps.onec.api import router as onec_router  # noqa: E402
 from apps.orders.api import router as orders_router  # noqa: E402
+from apps.payments.api import router as payments_router  # noqa: E402
 from apps.plans.api import router as plans_router  # noqa: E402
 from apps.pricelists.api import router as prices_router  # noqa: E402
 from apps.prospects.api import router as prospects_router  # noqa: E402
@@ -146,4 +147,5 @@ api.add_router("/products", catalog_router)
 api.add_router("/library", library_router)
 api.add_router("/prices", prices_router)
 api.add_router("/orders", orders_router)
+api.add_router("/payments", payments_router)
 api.add_router("/onec", onec_router)
