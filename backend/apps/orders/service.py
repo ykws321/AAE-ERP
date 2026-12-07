@@ -16,6 +16,7 @@
 """
 
 import hashlib
+import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -581,6 +582,106 @@ def onec_reconcile() -> dict:
                 for pid, qty in sorted(held.items()) if qty > have.get(pid, Decimal(0))
             ]  # fmt: skip
     return {"docs": docs, "stock": stock}
+
+
+# Оплаты 1С (T10, D-167): заказ ищется среди оплат за PAY_DAYS дней до сегодня.
+PAY_DAYS = 62
+CRM_NUMBER = re.compile(r"(?:CRM|СРМ|ЦРМ)\s*№?\s*(\d{1,9})\b", re.IGNORECASE)
+TENGE = ("398", "")  # код валюты 1С; пусто — 1С валюту не указала
+
+
+def _waiting_orders():
+    """Заказы ждут оплату: предоплата — с резерва, отсрочка — после отгрузки."""
+    rows = Order.objects.filter(paid_at=None, stage__in=HELD).filter(
+        Q(stage=Stage.PAYMENT) | Q(deferral_days=0)
+    )
+    return list(rows.select_related("client").order_by("id"))
+
+
+def _match_payments(pays: list[dict], waiting: list[Order]) -> dict[int, Order]:
+    """Ищет заказ каждой оплаты, пишет в строку orders и match. Отдаёт найденные заказы.
+
+    1. sale — реализация 1С из расшифровки платежа: документ, который создал коннектор по заказу.
+    2. number — «CRM №N» в назначении платежа: заказ N того же клиента.
+    3. amount — клиент и сумма: ровно 1 заказ клиента, который ждёт оплату, на ту же сумму в
+       тенге, создан не позже дня оплаты и не взят другой оплатой. 2 таких заказа — не найден."""
+    by_sale = onec.sale_orders(ref for pay in pays for ref in pay["sales"])
+    numbers = {pay["id"]: {int(n) for n in CRM_NUMBER.findall(pay["purpose"])} for pay in pays}
+    wanted = set(by_sale.values()).union(*numbers.values())
+    found = {order.pk: order for order in Order.objects.filter(pk__in=wanted)
+             .exclude(stage=Stage.CANCELLED).select_related("client")}  # fmt: skip
+    taken: set[int] = set()
+    for pay in pays:
+        ids = {by_sale[ref] for ref in pay["sales"] if by_sale.get(ref) in found}
+        how = "sale" if ids else ""
+        # У заказа клиент есть всегда: оплата без клиента CRM не находит заказ ни по номеру,
+        # ни по сумме.
+        if not ids:
+            ids = {n for n in numbers[pay["id"]]
+                   if n in found and found[n].client_id == pay["client_id"]}  # fmt: skip
+            how = "number" if ids else ""
+        pay["orders"], pay["match"] = sorted(ids), how
+        taken |= ids
+    for pay in pays:
+        if pay["match"] or pay["currency"] not in TENGE:
+            continue
+        fits = [order for order in waiting
+                if order.client_id == pay["client_id"] and order.total == pay["total"]
+                and order.pk not in taken
+                and timezone.localtime(order.created_at).date() <= pay["day"]]  # fmt: skip
+        if len(fits) == 1:
+            pay["orders"], pay["match"] = [fits[0].pk], "amount"
+            taken.add(fits[0].pk)
+            found[fits[0].pk] = fits[0]
+    return found
+
+
+def payments_view(start, end, *, owner_id: int | None = None) -> dict:
+    """Оплаты 1С за период и заказы, которые ждут оплату (T10, D-167). Только чтение: оплату
+    в заказе отмечает человек с правом orders.pay.
+
+    owner_id — менеджер: свои заказы и оплаты клиентов, чей последний заказ — его."""
+    today = timezone.localdate()
+    pays = ledger.payments_between(min(start, today - timedelta(days=PAY_DAYS)), max(end, today))
+    waiting = _waiting_orders()
+    found = _match_payments(pays, waiting)
+    by_order: dict[int, dict] = {}
+    for pay in pays:
+        for order_id in pay["orders"]:
+            by_order.setdefault(order_id, pay)
+    owners = client_owners({pay["client_id"] for pay in pays if pay["client_id"]})
+
+    def own_pay(pay) -> bool:
+        if owner_id is None:
+            return True
+        if pay["orders"]:
+            return any(found[order_id].owner_id == owner_id for order_id in pay["orders"])
+        return pay["client_id"] is not None and owners.get(pay["client_id"]) == owner_id
+
+    rows = []
+    for pay in pays:
+        if not start <= pay["day"] <= end or not own_pay(pay):
+            continue
+        state = ""
+        if pay["orders"]:
+            paid = all(found[order_id].paid_at for order_id in pay["orders"])
+            state = "marked" if paid else "not_marked"
+        rows.append({"day": pay["day"], "pay_kind": pay["kind"], "number": pay["number"],
+                     "client_name": pay["client"], "pay_sum": pay["total"],
+                     "currency": pay["currency"], "purpose": pay["purpose"],
+                     "match": pay["match"],
+                     "orders": ", ".join(str(order_id) for order_id in pay["orders"]),
+                     "pay_state": state})  # fmt: skip
+    wait = []
+    for order in waiting:
+        if owner_id is not None and order.owner_id != owner_id:
+            continue
+        pay = by_order.get(order.pk)
+        wait.append({"order": order.pk, "client_name": order.client.name,
+                     "crm_sum": order.total, "due_on": order.due_on,
+                     "pay_number": pay["number"] if pay else "",
+                     "pay_day": pay["day"] if pay else None})  # fmt: skip
+    return {"payments": rows, "waiting": wait}
 
 
 def stock_view(

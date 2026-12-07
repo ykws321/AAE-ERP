@@ -92,6 +92,38 @@ class Purchase(models.Model):
         return self.number
 
 
+class Payment(models.Model):
+    """Проведённая оплата покупателя из 1С (T10, D-167): банк, касса или платёжная карта."""
+
+    class Kind(models.TextChoices):
+        BANK = "bank", "банк"
+        CASH = "cash", "касса"
+        CARD = "card", "карта"
+
+    onec_ref = models.CharField(max_length=36, unique=True)
+    kind = models.CharField(max_length=4, choices=Kind.choices)
+    number = models.CharField(max_length=40, blank=True)
+    day = models.DateField(db_index=True)
+    counterparty = models.ForeignKey(
+        Counterparty, null=True, blank=True, on_delete=models.SET_NULL, related_name="payments"
+    )
+    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    # Код валюты 1С: 398 — тенге. Пусто — валюта не указана.
+    currency = models.CharField(max_length=3, blank=True)
+    # Назначение платежа (банк) или основание (касса).
+    purpose = models.CharField(max_length=500, blank=True)
+    # Реализации 1С из расшифровки платежа: [{"sale": ссылка, "sum": "62000.00"}].
+    sales = models.JSONField(default=list, blank=True)
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        verbose_name = "оплата 1С"
+        verbose_name_plural = "оплаты 1С"
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.number}"
+
+
 class PurchaseLine(models.Model):
     purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")
     line = models.PositiveIntegerField()

@@ -19,13 +19,23 @@ from django.db.models import Sum
 from apps.catalog import service as catalog
 from apps.clients import service as clients
 
-from .models import Counterparty, Purchase, PurchaseLine, Sale, SaleLine
+from .models import Counterparty, Payment, Purchase, PurchaseLine, Sale, SaleLine
 
 PARTIES = "Catalog_Контрагенты"
 SALES = "Document_РеализацияТоваровУслуг"
 SALE_LINES = "AccumulationRegister_РеализацияТМЗ"
 RETURNS = "Document_ВозвратТоваровОтПокупателя"
 PURCHASES = "Document_ПоступлениеТоваровУслуг"
+CURRENCIES = "Catalog_Валюты"
+# Оплаты покупателей (T10, D-167): документ 1С → вид оплаты и поле текста назначения.
+PAYMENTS = {
+    "Document_ПлатежноеПоручениеВходящее": (Payment.Kind.BANK, "НазначениеПлатежа"),
+    "Document_ПриходныйКассовыйОрдер": (Payment.Kind.CASH, "Основание"),
+    "Document_ОплатаОтПокупателяПлатежнойКартой": (Payment.Kind.CARD, ""),
+}
+CUSTOMER_PAYMENT = "ОплатаПокупателя"
+SALE_TYPE = "StandardODATA.Document_РеализацияТоваровУслуг"
+PARTY_TYPE = "StandardODATA.Catalog_Контрагенты"
 EMPTY = "00000000-0000-0000-0000-000000000000"
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -175,8 +185,67 @@ def _purchases(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]
     return found
 
 
+def _payer(item: dict) -> str:
+    """Контрагент оплаты: у кассы поле составное, контрагентом бывает и сотрудник."""
+    if "Контрагент_Key" in item:
+        return item.get("Контрагент_Key") or ""
+    if item.get("Контрагент_Type") != PARTY_TYPE:
+        return ""
+    return item.get("Контрагент") or ""
+
+
+def _paid_sales(item: dict) -> list[dict]:
+    """Реализации 1С из расшифровки платежа и сумма на каждую. Строки без реализации — аванс."""
+    found: dict[str, Decimal] = {}
+    for line in item.get("РасшифровкаПлатежа") or []:
+        ref = line.get("Сделка") or ""
+        if line.get("Сделка_Type") == SALE_TYPE and ref and ref != EMPTY:
+            found[ref] = found.get(ref, ZERO) + _money(line.get("СуммаПлатежа"))
+    return [{"sale": ref, "sum": str(total)} for ref, total in sorted(found.items())]
+
+
+def _payments(payloads, parties) -> dict[str, dict]:
+    """Оплаты покупателей: проведённый документ с видом операции «Оплата покупателя».
+    Возврат денег покупателю и прочие поступления — не оплата."""
+    codes = {item["Ref_Key"]: str(item.get("Code") or "")[:3] for item in payloads(CURRENCIES)}
+    found = {}
+    for entity, (kind, text_field) in PAYMENTS.items():
+        for item in payloads(entity):
+            if not _live(item) or item.get("ВидОперации") != CUSTOMER_PAYMENT:
+                continue
+            purpose = str(item.get(text_field) or "") if text_field else ""
+            found[item["Ref_Key"]] = {
+                "kind": kind, "number": str(item.get("Number") or "")[:40],
+                "day": _day(item["Date"]), "counterparty_id": parties.get(_payer(item)),
+                "total": _money(item.get("СуммаДокумента")),
+                "currency": codes.get(item.get("ВалютаДокумента_Key"), ""),
+                "purpose": " ".join(purpose.split())[:500], "sales": _paid_sales(item),
+            }  # fmt: skip
+    return found
+
+
+def _store_payments(docs: dict[str, dict]) -> int:
+    """Пишет оплаты: новая или изменённая — заново, пропавшая из 1С — удаляется."""
+    known = {row.onec_ref: row for row in Payment.objects.only("pk", "onec_ref", "digest")}
+    written = 0
+    for ref, head in docs.items():
+        digest = _digest(head, [])
+        row = known.get(ref)
+        if row is not None and row.digest == digest:
+            continue
+        if row is None:
+            Payment.objects.create(onec_ref=ref, digest=digest, **head)
+        else:
+            Payment.objects.filter(pk=row.pk).update(digest=digest, **head)
+        written += 1
+    gone = [known[ref].pk for ref in set(known) - set(docs)]
+    for start in range(0, len(gone), CHUNK):
+        Payment.objects.filter(pk__in=gone[start : start + CHUNK]).delete()
+    return written
+
+
 def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
-    """Строит контрагентов, продажи, возвраты и закупки из сырого слоя. Повтор не меняет
+    """Строит контрагентов, продажи, возвраты, закупки и оплаты из сырого слоя. Повтор не меняет
     таблиц: документ с тем же отпечатком не пишется заново."""
     with transaction.atomic():
         parties = _parties(payloads)
@@ -185,8 +254,11 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
         written = _store(Sale, SaleLine, "sale_id", sales)
         bought = _store(Purchase, PurchaseLine, "purchase_id",
                         _purchases(payloads, parties, products))  # fmt: skip
+        payments = _payments(payloads, parties)
+        paid = _store_payments(payments)
     return {"ledger_sales": len(sales), "ledger_written": written,
-            "ledger_purchases": Purchase.objects.count(), "ledger_bought": bought}  # fmt: skip
+            "ledger_purchases": Purchase.objects.count(), "ledger_bought": bought,
+            "ledger_payments": len(payments), "ledger_paid": paid}  # fmt: skip
 
 
 # ---------- Чтение для отчётов ----------
@@ -306,6 +378,28 @@ def sale_client_ids() -> set[int]:
     """Клиенты CRM, у которых есть реализация 1С."""
     rows = Sale.objects.filter(kind=Sale.Kind.SALE, counterparty__client__isnull=False)
     return set(rows.values_list("counterparty__client_id", flat=True))
+
+
+def payments_between(start, end) -> list[dict]:
+    """Оплаты покупателей 1С за период (T10): день, вид, номер, клиент CRM, сумма, валюта,
+    назначение и реализации 1С, которые закрывает оплата."""
+    rows = (
+        Payment.objects.filter(day__gte=start, day__lte=end)
+        .select_related("counterparty__client")
+        .order_by("day", "id")
+    )
+    found = []
+    for row in rows:
+        party = row.counterparty
+        client = party.client if party else None
+        found.append({
+            "id": row.pk, "kind": row.kind, "number": row.number, "day": row.day,
+            "client_id": client.pk if client else None,
+            "client": client.name if client else party.name if party else "",
+            "total": row.total, "currency": row.currency, "purpose": row.purpose,
+            "sales": [item["sale"] for item in row.sales],
+        })  # fmt: skip
+    return found
 
 
 def has_sales() -> bool:

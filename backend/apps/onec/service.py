@@ -41,6 +41,10 @@ ENTITIES = {
     # Склады и остатки товаров (S03, D-112): срез регистра «Типовой» по счетам 1310, 1320, 1330.
     "Catalog_Склады",
     "AccountingRegister_Типовой_Остатки",
+    # Оплаты покупателей (T10, D-167): банк, касса, платёжная карта.
+    "Document_ПлатежноеПоручениеВходящее",
+    "Document_ПриходныйКассовыйОрдер",
+    "Document_ОплатаОтПокупателяПлатежнойКартой",
 }
 # Поле даты сущности, которую коннектор читает за окно: запись за окном не пропала.
 WINDOW_FIELDS = {
@@ -48,6 +52,9 @@ WINDOW_FIELDS = {
     "AccumulationRegister_РеализацияТМЗ": "Period",
     "Document_ВозвратТоваровОтПокупателя": "Date",
     "Document_ПоступлениеТоваровУслуг": "Date",
+    "Document_ПлатежноеПоручениеВходящее": "Date",
+    "Document_ПриходныйКассовыйОрдер": "Date",
+    "Document_ОплатаОтПокупателяПлатежнойКартой": "Date",
 }
 
 
@@ -435,6 +442,13 @@ def done_sales(order_ids) -> dict[int, WriteTask]:
     """Созданные коннектором документы по заказам: заказ → задание со ссылкой 1С."""
     rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, order_id__in=list(order_ids))
     return {task.order_id: task for task in rows}
+
+
+def sale_orders(refs) -> dict[str, int]:
+    """Заказы по документам 1С, которые создал коннектор (T10): ссылка 1С → заказ."""
+    refs = [ref for ref in refs if ref]
+    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, onec_ref__in=refs)
+    return dict(rows.values_list("onec_ref", "order_id"))
 
 
 def draft_files() -> dict[int, str]:
