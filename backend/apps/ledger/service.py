@@ -437,6 +437,17 @@ def payments_between(start, end) -> list[dict]:
     return found
 
 
+def payments_by_refs(refs) -> list[dict]:
+    """Оплаты 1С по ссылкам документов (T35): вид, номер, день, сумма, валюта. Удалённой в 1С
+    оплаты нет в ответе."""
+    rows = Payment.objects.filter(onec_ref__in=list(refs)).order_by("day", "id")
+    return [
+        {"kind": row.kind, "number": row.number, "day": row.day, "total": row.total,
+         "currency": row.currency, "ref": row.onec_ref}
+        for row in rows
+    ]  # fmt: skip
+
+
 def sales_since(day) -> list[dict]:
     """Реализации 1С с дня day (T32): ссылка, номер, день, клиент CRM, контрагент, сумма.
     Возврат — не отгрузка."""

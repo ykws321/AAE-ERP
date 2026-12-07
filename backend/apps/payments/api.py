@@ -74,6 +74,27 @@ def attention(request):
     return service.counts(request.user)
 
 
+class OnecPayOut(Schema):
+    kind: str
+    number: str
+    day: date
+    total: Decimal
+    currency: str
+
+
+class OrderPayOut(Schema):
+    check: CheckOut | None
+    payments: list[OnecPayOut]
+
+
+@router.get("/order/{order_id}", response=OrderPayOut)
+@require_section("payments")
+@require_action("payments.check")
+def order_payment(request, order_id: int):
+    """Окно заказа (T35): отметка оплаты и найденные оплаты 1С рядом с «Отметить оплату»."""
+    return service.order_payment(request.user, order_id)
+
+
 @router.post("/checks/{check_id}", response=CheckOut)
 @require_section("payments")
 @require_action("payments.check")

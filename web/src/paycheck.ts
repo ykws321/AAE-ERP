@@ -2,7 +2,7 @@
 import { formatDate, formatMoment } from "./format";
 import { money } from "./orders";
 import { t } from "./strings";
-import type { PayCheck } from "./types";
+import type { OnecPay, PayCheck } from "./types";
 
 const p = t.payments;
 
@@ -47,6 +47,12 @@ export function docText(row: PayCheck): string {
 export function onecText(row: PayCheck): string {
   if (Number(row.onec_paid) <= 0 || row.state === "paid") return "";
   return p.onecPaid(money(row.onec_paid));
+}
+
+// Оплата 1С в окне заказа (T35): «№ 00000000001 от 07.12.2026 · 62 000 ₸ · Банк».
+export function onecPayText(pay: OnecPay): string {
+  const kind = t.reports.payKinds[pay.kind] ?? pay.kind;
+  return p.onecPay(pay.number, formatDate(pay.day), money(pay.total), kind);
 }
 
 // День YYYY-MM-DD через days дней от day.

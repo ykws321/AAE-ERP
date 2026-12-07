@@ -23,6 +23,7 @@ from .test_orders import cafe, people  # noqa: F401
 
 URL = "/api/v1/payments/checks"
 ATTENTION = "/api/v1/payments/attention"
+ORDER = "/api/v1/payments/order"
 Stage = Order.Stage
 
 
@@ -120,6 +121,24 @@ def test_sync_builds_shipments_and_marks_what_1c_paid(book, people):  # noqa: F8
     Sale.objects.filter(onec_ref="sale-c").delete()
     assert payments.sync()["gone"] == 1  # накладную удалили в 1С
     assert Check.objects.get(key="s:sale-c").gone is True
+
+
+def test_order_window_shows_the_found_1c_payment(client, book, people):  # noqa: F811
+    """T35: окно заказа показывает отметку и оплату 1С рядом с «Отметить оплату»."""
+    payments.sync()
+    chat.login(client, people["accountant"])
+    data = client.get(f"{ORDER}/{book['a'].pk}").json()
+    assert (data["check"]["state"], data["check"]["source"]) == ("paid", "onec")
+    assert [(pay["number"], pay["total"], pay["kind"]) for pay in data["payments"]] == [
+        ("PAY-1", "62000.00", "bank")
+    ]
+    data = client.get(f"{ORDER}/{book['e'].pk}").json()
+    assert (data["check"]["hint"], data["payments"]) == ("PAY-3", [])  # только сумма — подсказка
+    assert client.get(f"{ORDER}/{book['h'].pk}").json() == {"check": None, "payments": []}
+    chat.login(client, people["other"])
+    assert client.get(f"{ORDER}/{book['a'].pk}").status_code == 404  # чужой заказ
+    chat.login(client, people["marketer"])
+    assert client.get(f"{ORDER}/{book['a'].pk}").status_code == 403
 
 
 def test_person_changes_any_mark_and_crm_does_not_repeat_it(client, book, people, cashier):  # noqa: F811
@@ -290,6 +309,10 @@ def test_mark_needs_the_check_right_in_the_service(people, cafe):  # noqa: F811
         payments.mark(people["marketer"], row.pk, state="unpaid")
     assert (problem.value.status, problem.value.code) == (403, "forbidden")
     assert Check.objects.get(pk=row.pk).state == "new"
+    sold = order(cafe, people["manager"], "100")
+    with pytest.raises(ApiProblem) as problem:  # окно заказа (T35): то же право
+        payments.order_payment(people["marketer"], sold.pk)
+    assert (problem.value.status, problem.value.code) == (403, "forbidden")
 
 
 def test_set_paid_keeps_cancelled_and_repeated_orders(people, cafe):  # noqa: F811
