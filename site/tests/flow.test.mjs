@@ -6,8 +6,8 @@ import vm from "node:vm";
 /* flow.js in a sandbox with a small fake page: a wall 1000 x 400 px, bands as boxes, a 2D context that records every
    drawImage, a clock the test moves. It counts the videos and the WebGL canvases the hero makes. */
 function load({ wallW = 1000, wallH = 400 } = {}) {
-  const made = { video: 0, webgl: 0 }, draws = [], clock = { now: 0 };
-  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); }, ellipse(...a) { draws.push(["ellipse", ...a]); }, createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  const made = { video: 0, webgl: 0 }, draws = [], shadows = [], clock = { now: 0 };
+  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); }, ellipse(...a) { draws.push(["ellipse", ...a]); }, createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; if (k.startsWith("shadow")) shadows.push([k, v]); return true; } });
   const el = (tag) => ({
     tag, style: {}, className: "", attrs: {}, children: [], width: 0, height: 0,
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, append(c) { this.children.push(c); },
@@ -27,7 +27,7 @@ function load({ wallW = 1000, wallH = 400 } = {}) {
   const wall = el("div");
   Object.assign(wall, { clientWidth: wallW, clientHeight: wallH, getBoundingClientRect: () => ({ left: 0, top: 0, width: wallW, height: wallH }) });
   const band = (left, width) => ({ getBoundingClientRect: () => ({ left, top: 0, width, height: wallH }) });
-  return { Flow: window.AAEFlow.Flow, made, wall, band, draws, clock };
+  return { Flow: window.AAEFlow.Flow, made, wall, band, draws, shadows, clock };
 }
 
 /* a frame of 1032 x 1536 px with 128 columns: the lip at 60%, a drip of 6 columns every 32 columns down to 90% */
@@ -226,4 +226,16 @@ test("a wet band ends level with the dry ones: its lip hangs no deeper than a he
     assert.ok(f.lip < Math.min(...f.prof), `${f.id}: the band ends inside the mass, no gap above its edge`);
     assert.ok(below(Math.max(...f.prof)) <= reach, `${f.id}: the longest drip fits reach`);
   }
+});
+
+test("no shadow under the wet bands: the canvas casts none, so no grey silhouette by a drip (owner 07.12)", () => {
+  const { Flow, wall, band, shadows, clock } = load();
+  const flow = new Flow(wall, { reach: .3 });
+  flow.add(band(300, 200), clip);
+  flow.size(); flow.play(0);
+  let frames = 0;
+  for (clock.now = 0; clock.now <= 5000; clock.now += 16) { flow.sig = ""; flow.draw(); frames++; }
+  assert.ok(frames > 300);
+  const cast = shadows.filter(([k, v]) => (k === "shadowBlur" || k.startsWith("shadowOffset")) ? v !== 0 : k === "shadowColor" && !/^(transparent|rgba\(0, ?0, ?0, ?0\))$/.test(v));
+  assert.deepEqual(cast, [], "no shadow is set");
 });

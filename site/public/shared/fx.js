@@ -194,6 +194,8 @@ function mkGL(canvas, fs, opts) {
   const U = {};
   return { gl, u: (n) => (n in U ? U[n] : (U[n] = gl.getUniformLocation(pr, n))) };
 }
+/* the brightness of the pixel at p of RGBA data, 0-255 */
+const lum = (a, p) => (a[p] * 77 + a[p + 1] * 150 + a[p + 2] * 29) >> 8;
 const rng = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
 const mix = (h, amt) => { const c = rgb(h), t = amt < 0 ? 0 : 255, a = Math.abs(amt); return c.map((v) => Math.round(v + (t - v) * a)); };
@@ -389,12 +391,12 @@ class Edge {
 
 /* A dry band drawn from one photo of the product that ends in its own heap edge, the paper keyed out (tools/key_heap.py).
    The layer fills the band; below the band the same photo shows the edge and the grains on the page. e: the row (part of
-   the height) where the layer ends. Below the band the sides thin out, except at the edge of the page. */
+   the height) where the layer ends. Below the band the sides crumble away (Heap.stay), except at the edge of the page. */
 class Heap {
   constructor(band, src, e) {
     this.band = band; this.e = e; this.sig = '';
     const cv = this.cv = document.createElement('canvas'); cv.className = 'band__heap'; cv.setAttribute('aria-hidden', 'true'); band.append(cv);
-    this.x = cv.getContext('2d');
+    this.x = cv.getContext('2d', { willReadFrequently: true });   /* draw() reads its side strips back */
     this.img = new Image(); this.img.decoding = 'async'; this.img.onload = () => { this.sig = ''; band.classList.add('has-heap'); this.draw(); }; this.img.src = src;
   }
   draw() {
@@ -409,14 +411,32 @@ class Heap {
     cv.style.height = H + 'px';
     x.setTransform(d, 0, 0, d, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, bw, H); x.imageSmoothingQuality = 'high';
     x.drawImage(img, (bw - iw * s) / 2, top, iw * s, ih * s);
-    /* below the band the sides thin out over F px; the thinning grows in over F px under the band, so the corner is soft */
-    const F = Math.min(18 * z, bw * .2);
-    if (!outL || !outR) {
-      const m = document.createElement('canvas'); m.width = cw; m.height = chh; const k = m.getContext('2d'); k.setTransform(d, 0, 0, d, 0, 0);
-      for (const [x0, on] of [[0, !outL], [bw, !outR]]) { if (!on) continue; const g = k.createLinearGradient(x0, 0, x0 === 0 ? F : bw - F, 0); g.addColorStop(0, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)'); k.fillStyle = g; k.fillRect(x0 === 0 ? 0 : bw - F, bh, F, H - bh); }
-      k.globalCompositeOperation = 'destination-in'; const v = k.createLinearGradient(0, bh, 0, bh + F); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, '#000'); k.fillStyle = v; k.fillRect(0, bh, bw, H - bh);
-      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-out'; x.drawImage(m, 0, 0); x.globalCompositeOperation = 'source-over';
+    /* below the band a side on the page crumbles away (Heap.stay), F px a unit */
+    const F = Math.min(18 * z, bw * .2), fd = F * d, n = Math.min(cw >> 1, Math.ceil(Heap.reach(Infinity, fd))), y0 = Math.floor(bh * d), rows = chh - y0;
+    if (rows > 0 && n > 0) {
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      for (const [on, left] of [[!outL, true], [!outR, false]]) {
+        if (!on) continue;
+        const X = left ? 0 : cw - n, im = x.getImageData(X, y0, n, rows), a = im.data;
+        /* the light of a grain against its strip: the brightest twentieth of the solid pixels is 1 */
+        const hist = new Uint32Array(256); let solid = 0;
+        for (let p = 0; p < a.length; p += 4) if (a[p + 3] > 200) { hist[lum(a, p)]++; solid++; }
+        let top = 255; for (let acc = 0; top > 0 && acc < solid * .05; top--) acc += hist[top];
+        for (let y = 0; y < rows; y++) for (let c = 0; c < n; c++) { const p = (y * n + c) * 4; a[p + 3] = Heap.stay(a[p + 3], Math.min(1, lum(a, p) / Math.max(1, top)), left ? c : n - 1 - c, y, fd); }
+        x.putImageData(im, X, y0);
+      }
     }
+  }
+  /* How far in from the side the heap crumbles at a depth (px): wider lower down, so the heap narrows like a pile. */
+  static reach(depth, F) { return Math.min(4 * F, 2 * F + .6 * depth); }
+  /* What stays of a pixel below the band: al its alpha, light its brightness (0-1), side px from the band side, depth
+     px under the band, F px a unit. The heap crumbles the way the photo is built: nearer the side and lower down only
+     the denser, lighter grains stay; the loose powder and the dark gaps between grains go first, so the edge follows the
+     grains, never a line. At the side itself all goes from F down. A pixel stays as the photo has it or goes: no veil
+     (owner 07.12: a fade over the side read as a grey veil) and no straight cut. */
+  static stay(al, light, side, depth, F) {
+    const need = 1.4 * Math.max(0, 1 - side / Heap.reach(depth, F)) * Math.min(1, depth / F);
+    return al / 255 * (.35 + .65 * light) < need ? 0 : al;
   }
   /* colours of the layer just above its edge: the flying crumbs take them */
   colors(k = 12) {

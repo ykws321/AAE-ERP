@@ -19,7 +19,7 @@ drips longer than the reach, the first has none: a frame in between has every dr
 short enough. The page draws this still as it is at rest (shared/flow.js).
 What:
 1. The frame: colour and alpha of the packed footage. The alpha up to 0.42 is the shadow baked
-   into the footage and goes to 0 (the page casts its own shadow from the shape); above it the
+   into the footage and goes to 0 (the page casts no shadow, owner 07.12); above it the
    product keeps its soft edge. A light unsharp mask gives back the detail of the video codec.
 2. The lip still: the same frame with the drips taken off. Under each drip (with the flare of
    its neck) the product ends on a smooth curve from the lip on the left to the lip on the

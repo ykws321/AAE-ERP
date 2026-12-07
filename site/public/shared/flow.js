@@ -10,8 +10,8 @@
    fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the frame fits `reach`
    (drips.py takes a frame where they do), so at rest the page shows the still as it is. A drip near a side of the
    band goes up under the lip as the side comes, so no side ever cuts one. The lip itself never moves.
-   A shadow baked into the still would stay behind a drip that moves: the stills carry none (drips.py takes it out),
-   and the canvas casts one shadow from the shape it has drawn (SHADOW: the baked one, fitted on both stills). */
+   No shadow: the stills carry none (drips.py takes the baked one out) and the page casts none (owner 07.12: a cast
+   shadow read as a grey silhouette beside each drip; the dry bands have none either). */
 (() => {
   'use strict';
   const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
@@ -24,8 +24,6 @@
     + 'if(e.x>0.){g=min(g,min(min(al(u+vec2(e.x,0.)),al(u-vec2(e.x,0.))),min(al(u+vec2(0.,e.y)),al(u-vec2(0.,e.y)))));}'
     + 'float a=smoothstep(lo,.97,g);gl_FragColor=vec4(st>.5?c*a:min(c,vec3(a)),a);}';
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  /* the shadow under the product, in px of the 1032 px frame: offset right and down, gaussian sigma (canvas blur = 2 sigma) */
-  const SHADOW = { color: 'rgba(27,19,16,.38)', dx: 15, dy: 27, sigma: 6.5 };
   const SEAM = .035;   /* the rows where a drip's neck fades into its shifted stalk, a part of the frame height */
   const RAMP = 20;     /* px of band side over which a drip goes up under the lip before the side reaches it */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -187,11 +185,7 @@
       }
       if (sig === this.sig) return live;
       this.sig = sig;
-      const d = this.dpr, cv = this.cv; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
-      /* below the wall the lip and the drips go to a second canvas first; it is copied with one shadow under the whole shape */
-      const o = this.o || (this.o = document.createElement('canvas'));
-      if (o.width !== cv.width || o.height !== cv.height) { o.width = cv.width; o.height = cv.height; }
-      const ox = o.getContext('2d'); ox.setTransform(d, 0, 0, d, 0, 0); ox.imageSmoothingQuality = 'high';
+      const d = this.dpr; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
       this.items.forEach((it, i) => {
         const g = plan[i], src = it.src;
         if (!src) return;
@@ -199,28 +193,22 @@
            and the next one */
         const y0 = this.h, xa = Math.floor(g.bx * d + .01) / d, xb = Math.ceil((g.bx + g.bw) * d - .01) / d;
         x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip(); x.drawImage(src, g.fx, 0, g.fw, g.fh); x.restore();
-        /* below the wall: the lip still (the bottom rows of the frame), then each drip that is out, laid over it */
+        /* below the wall: the lip still (the bottom rows of the frame), then each drip that is out, laid over it,
+           straight on the canvas and with no shadow */
         const H = this.H, under = it.under, F = Math.round(SEAM * g.fh * d) / d;
-        ox.clearRect(xa, y0, xb - xa, H - y0);
         /* the clip: the band below the wall, its lower corners rounded (a quarter ellipse r wide, as deep as the lip) */
         const r = Flow.corner(g.bw), dl = Math.max(4, (it.lipLow - it.lip) * g.fh + 2);
         const cutL = g.bx >= .5, cutR = g.bx + g.bw <= this.w - .5;
-        ox.save(); ox.beginPath(); ox.moveTo(xa, y0); ox.lineTo(xb, y0);
-        if (cutR) { ox.ellipse(xb - r, y0, r, dl, 0, 0, Math.PI / 2); ox.lineTo(xb - r, H); } else ox.lineTo(xb, H);
-        if (cutL) { ox.lineTo(xa + r, H); ox.lineTo(xa + r, y0 + dl); ox.ellipse(xa + r, y0, r, dl, 0, Math.PI / 2, Math.PI); } else ox.lineTo(xa, H);
-        ox.closePath(); ox.clip();
-        ox.drawImage(under, g.fx, g.fh * (1 - under.height / it.vh), g.fw, g.fh * under.height / it.vh);
+        x.save(); x.beginPath(); x.moveTo(xa, y0); x.lineTo(xb, y0);
+        if (cutR) { x.ellipse(xb - r, y0, r, dl, 0, 0, Math.PI / 2); x.lineTo(xb - r, H); } else x.lineTo(xb, H);
+        if (cutL) { x.lineTo(xa + r, H); x.lineTo(xa + r, y0 + dl); x.ellipse(xa + r, y0, r, dl, 0, Math.PI / 2, Math.PI); } else x.lineTo(xa, H);
+        x.closePath(); x.clip();
+        x.drawImage(under, g.fx, g.fh * (1 - under.height / it.vh), g.fw, g.fh * under.height / it.vh);
         for (const s of it.segs) {
           if (s.off > s.len - .01) continue;
           const a = Math.max(xa, Math.floor((g.fx + s.x0 * g.fw) * d) / d), b = Math.min(xb, Math.ceil((g.fx + s.x1 * g.fw) * d) / d);
-          if (b > a) this.lay(ox, src, g, a, b, Math.round(s.yA * d) / d, s.off, s.neck, F);
+          if (b > a) this.lay(x, src, g, a, b, Math.round(s.yA * d) / d, s.off, s.neck, F);
         }
-        ox.restore();
-        /* the shadow takes device px, the scale of the frame on the page; it is kept below the wall */
-        const k = g.fw / it.vw * d, X0 = Math.round(xa * d), Y0 = Math.round(y0 * d), W0 = Math.round(xb * d) - X0;
-        x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(0, Y0, cv.width, cv.height - Y0); x.clip();
-        x.shadowColor = SHADOW.color; x.shadowBlur = 2 * SHADOW.sigma * k; x.shadowOffsetX = SHADOW.dx * k; x.shadowOffsetY = SHADOW.dy * k;
-        x.drawImage(o, X0, Y0, W0, cv.height - Y0, X0, Y0, W0, cv.height - Y0);
         x.restore();
       });
       return live;
