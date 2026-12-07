@@ -4,8 +4,11 @@ usage: uv run --no-project --with pillow --with numpy python drips.py
          <packed.mp4> <frame> <lip> <reach> <out>
   packed.mp4  the packed drip footage: colour on the left half, alpha in the green of the right half
               (site/tools/build_flow.py; in git history: site/public/media/flow/<id>.mp4 of 0e4e5f6)
-  frame       the frame to take: the last one whose longest drip ends above the reach
-  lip         FLOWS[id].lip of palette.js: the row on the lower edge of the band, part of the height
+  frame       the frame to take: one whose longest drip ends above the reach
+              (rasp 35, apple 52: the drips the owner approved on 07.12)
+  lip         FLOWS[id].lip of palette.js: the row on the lower edge of the band, part of the
+              height, just above the product's own lip (rasp 0.588, apple 0.619: the lip hangs
+              as low as the dry heaps)
   reach       --reach of palette.css: a drip ends at most reach x the wall height below the band
   out         media/flow/<id>.webp; the lip still goes to media/flow/<id>-lip.webp
 Prints the new FLOWS[id].prof. Needs ffmpeg on the PATH.
@@ -16,7 +19,7 @@ drips longer than the reach, the first has none: a frame in between has every dr
 short enough. The page draws this still as it is at rest (shared/flow.js).
 What:
 1. The frame: colour and alpha of the packed footage. The alpha up to 0.42 is the shadow baked
-   into the footage and goes to 0 (the page casts its own shadow from the shape); above it the
+   into the footage and goes to 0 (the page casts no shadow, owner 07.12); above it the
    product keeps its soft edge. A light unsharp mask gives back the detail of the video codec.
 2. The lip still: the same frame with the drips taken off. Under each drip (with the flare of
    its neck) the product ends on a smooth curve from the lip on the left to the lip on the
