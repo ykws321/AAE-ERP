@@ -1,24 +1,29 @@
-/* flow.js: real footage of a product that runs down the wall.
-   One flow = a start still, a packed video (colour on the left, alpha on the right) and an end still.
-   All three share one frame space, so a change of source does not move a pixel.
+/* flow.js: the wet bands of the palette hero, and the unpacker of packed footage (the task layout).
 
-   The band ends inside the mass of the product: below its edge the same footage runs on to the product's own
-   wavy lip, so there is no line where the band stops. Nothing is cut or faded at a band edge. The picture below
-   the wall is drawn in thin columns. A drip near a side of the band is drawn squeezed up to the lip, like a drop
-   that is still forming, while the band changes its width; the lip itself never moves and only rounds off at a
-   corner of the band. */
+   Flow: one still per band, the product with its drips, cut from real footage. The band ends inside the mass of the
+   product: below its edge the same still runs on to the product's own wavy lip, so there is no line where the band
+   stops. The picture below the wall is drawn in columns. A drip is never squeezed or stretched: its lower part slides
+   down from under the lip (a shift of the picture, the shape stays), once, with a soft ease, after the intro.
+   A drip hangs at most `reach` of the wall height below the band: a longer one shows its tip and less of its stalk.
+   A drip that a side of the band would cut goes up under the lip, so no half drip with a straight edge shows;
+   the lip itself never moves and only rounds off at a corner of the band.
+   A shadow baked into the still would stay behind a drip that moves: the stills carry none (site/tools/unshadow.py),
+   and the canvas casts one shadow from the shape it has drawn (SHADOW: the baked one, fitted on both stills). */
 (() => {
   'use strict';
   const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
   /* e: how far the alpha is taken in at the edge, in parts of the packed frame; lo: where the alpha starts.
      A keyed edge keeps a thin rim of the old background: taking the alpha in by 1-2 px removes it.
-     st: the colour half holds straight colour that runs on past the edge (the drip clips), so it is multiplied here. */
+     st: the colour half holds straight colour that runs on past the edge, so it is multiplied here. */
   const FS = 'precision mediump float;varying vec2 v;uniform sampler2D t;uniform vec2 e;uniform float lo;uniform float st;'
     + 'float al(vec2 u){return texture2D(t,u+vec2(.5,0.)).g;}'
     + 'void main(){vec2 u=vec2(v.x*.5,1.-v.y);vec3 c=texture2D(t,u).rgb;float g=al(u);'
     + 'if(e.x>0.){g=min(g,min(min(al(u+vec2(e.x,0.)),al(u-vec2(e.x,0.))),min(al(u+vec2(0.,e.y)),al(u-vec2(0.,e.y)))));}'
     + 'float a=smoothstep(lo,.97,g);gl_FragColor=vec4(st>.5?c*a:min(c,vec3(a)),a);}';
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  /* the shadow under the product, in px of the 1032 px frame: offset right and down, gaussian sigma (canvas blur = 2 sigma) */
+  const SHADOW = { color: 'rgba(27,19,16,.38)', dx: 15, dy: 27, sigma: 6.5 };
+  const SEAM = .035;   /* the rows where a drip's neck blends into its shifted stalk, a part of the frame height */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   /* Unpacks one video frame into an RGBA canvas. */
@@ -47,65 +52,40 @@
   }
 
   class Flow {
-    /* wall: the element that holds the bands. reduce: no motion, the end still only.
-       still: no footage, the start still fades into the end still (a phone or a slow device: no video, no WebGL). */
-    constructor(wall, { reduce = false, still = false, dprMax = 2, base = 'flow/' } = {}) {
-      this.wall = wall; this.reduce = reduce; this.still = still; this.dprMax = dprMax; this.base = base; this.items = []; this.sig = '';
+    /* wall: the element that holds the bands. reduce: no motion, the drips hang from the start.
+       reach: how far below the band a drip may hang, a share of the wall height. */
+    constructor(wall, { reduce = false, reach = .5, dprMax = 2, base = 'flow/' } = {}) {
+      this.wall = wall; this.reduce = reduce; this.reach = reach; this.dprMax = dprMax; this.base = base; this.items = []; this.sig = ''; this.t = 0;
       const cv = this.cv = document.createElement('canvas'); cv.className = 'wall__flow'; cv.setAttribute('aria-hidden', 'true'); wall.append(cv);
       this.x = cv.getContext('2d');
-      this.un = null;
     }
     /* band: element. d: frame facts in parts of the frame:
        lip    the row that sits on the lower edge of the band
        prof   the lowest row of the product in each column (lip and drips)
        focus  [[band width / frame width, column to centre], ...]; focusSmall for a phone */
     add(band, d) {
-      const it = Object.assign({ band, state: 'a', k: 0, imgA: new Image(), imgB: new Image(), video: null }, d);
+      const it = Object.assign({ band, img: new Image(), t0: this.reduce ? -Infinity : Infinity }, d);
       it.ar = d.vw / d.vh;
       /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile) */
       const p = d.prof, n = p.length, thr = [...p].sort((a, b) => a - b)[Math.floor(n * .2)] + .045; it.segs = [];
-      for (let i = 0; i < n; i++) if (p[i] > thr) { let j = i, D = 0; while (j < n && p[j] > thr) D = Math.max(D, p[j++]); it.segs.push({ x0: i / n, x1: j / n, D }); i = j; }
-      const touch = () => { this.sig = ''; };
-      it.imgB.onload = touch; it.imgB.src = this.base + d.id + '-b.webp';
-      if (this.reduce) it.state = 'b';
-      else {
-        it.imgA.onload = touch; it.imgA.src = this.base + d.id + '-a.webp';
-        if (this.still) { this.items.push(it); return it; }
-        const v = it.video = document.createElement('video');
-        v.muted = true; v.defaultMuted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto'; v.crossOrigin = 'anonymous';
-        v.className = 'wall__vid'; v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1;
-        /* rev: the start of the file's sha256; a new clip gets a new address, so a week-long browser cache never keeps the old one */
-        v.src = this.base + d.id + '.mp4' + (d.rev ? '?' + d.rev : ''); this.wall.append(v);
-      }
+      for (let i = 0; i < n; i++) if (p[i] > thr) { let j = i, D = 0; while (j < n && p[j] > thr) D = Math.max(D, p[j++]); it.segs.push({ x0: i / n, x1: j / n, D, lip0: Math.min(p[Math.max(0, i - 1)], p[Math.min(n - 1, j)]), side: 1, off: 0 }); i = j; }
+      it.src = null;
+      it.img.onload = () => { it.src = it.img; this.sig = ''; };
+      it.img.src = this.base + d.id + '.webp';
       this.items.push(it); return it;
     }
-    /* Starts the footage, one band after another. */
+    /* The drips run out of the lip, one band after another (stagger: s between bands). */
     play(stagger = .4) {
       if (this.reduce) return;
-      if (!this.un && !this.still) { const d = this.items[0]; if (d) { const u = new Unpack(d.vw, d.vh, { straight: !!d.straight }); if (u.ok) this.un = u; } }
-      this.items.forEach((it, i) => setTimeout(() => this.start(it), i * stagger * 1000));
-    }
-    start(it) {
-      if (it.state !== 'a') return;
-      const v = it.video, fail = () => { if (it.state === 'a' || it.state === 'v') { it.state = 'ab'; it.t0 = performance.now(); it.dur = 1800; } };
-      if (!this.un || !v) return fail();
-      const go = () => { if (it.state !== 'a') return; const p = v.play(); it.state = 'v'; it.t0 = performance.now(); if (p && p.catch) p.catch(fail); };
-      if (v.readyState >= 3) go(); else { v.addEventListener('canplay', go, { once: true }); v.addEventListener('error', fail, { once: true }); setTimeout(() => { if (it.state === 'a') fail(); }, 5000); }
-    }
-    /* An overloaded computer cannot keep the footage smooth: every band goes to its end still at once.
-       A band that plays fades out of its video; a band that waits fades from its start still. */
-    calm() {
       const now = performance.now();
-      for (const it of this.items) {
-        if (it.state === 'v') { it.state = 'vb'; it.t0 = now; it.dur = 600; }
-        else if (it.state === 'a') { it.state = 'ab'; it.t0 = now; it.dur = 1800; }
-      }
+      this.items.forEach((it, i) => { it.t0 = now + i * stagger * 1000; });
       this.sig = '';
     }
-    /* How long a drip hangs, 0-1. inside: px from the drip to the side of the band (below 0: the side cuts the drip);
-       w: px width of the drip. Inside the band it hangs whole; a cut drip goes up into the lip, gone at a third cut. */
-    static dripScale(inside, w) { return inside >= 0 ? 1 : 1 - sstep(0, w / 3, -inside); }
-    /* The widest a band may grow so that the footage is never stretched: the width of its frame. */
+    /* How much of a drip shows, 0-1, ms after its start: a slow start, a soft stop, no jolt at either end. */
+    static grow(ms, dur) { const t = clamp(ms / dur, 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); }
+    /* A drip hangs only when it is whole inside the band: inside, px from the drip to the side of the band. */
+    static hangs(inside) { return inside >= 1; }
+    /* The widest a band may grow so that the still is never stretched: the width of its frame. */
     frameWidth(it) { return this.wall.clientHeight / it.lip * it.ar; }
     size() {
       const w = this.wall.clientWidth, h = this.wall.clientHeight; let fh = 0;
@@ -125,71 +105,97 @@
       const fx = clamp(bx + bw / 2 - focus * fw, bx + bw - fw, bx);
       return { bx, bw, fx, fw, fh };
     }
+    /* Each drip: yA, the row where it leaves the lip; off, px of its upper part kept under the lip. */
+    hang(it, g, now, dt) {
+      const outL = g.bx < .5, outR = g.bx + g.bw > this.w - .5;   /* a side on the edge of the page: the product runs on past it */
+      const low = this.h * (1 + this.reach);
+      let live = false;
+      it.segs.forEach((s, k) => {
+        const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw));
+        const lip = s.lip0, len = Math.max(1, (s.D - lip) * g.fh);
+        s.yA = lip * g.fh;
+        /* the side: a cut drip goes up under the lip in 280 ms and comes back the same way */
+        const want = this.reduce || Flow.hangs(inside) ? 1 : 0;
+        if (s.side !== want) { s.side = this.reduce ? want : clamp(s.side + Math.sign(want - s.side) * dt / 280, 0, 1); live = true; }
+        /* the start: drips of one band one after another, a long one a little longer */
+        const ms = now - it.t0 - k * 140, dur = 1300 + len * 2.4, grown = Flow.grow(ms, dur);
+        if (ms > -400 && ms < dur) live = true;
+        const vis = Math.min(1, Math.max(0, (low - s.yA) / len)) * grown * sstep(0, 1, s.side);
+        s.off = (1 - vis) * len;
+      });
+      return live;
+    }
     draw() {
-      const x = this.x, now = performance.now(), wr = this.wall.getBoundingClientRect();
+      const x = this.x, now = performance.now(), wr = this.wall.getBoundingClientRect(), dt = this.t ? Math.min(100, now - this.t) : 0;
+      this.t = now;
       if (!this.w || Math.abs(wr.width - this.w) > .5 || Math.abs(wr.height - this.h) > .5) this.size();
       let sig = '', live = false; const plan = [];
       for (const it of this.items) {
-        const g = this.geo(it, wr), v = it.video;
-        if (it.state === 'v') { live = true; if (v.ended || (v.duration && v.duration - v.currentTime < .03)) { it.state = 'vb'; it.t0 = now; it.dur = 600; v.pause(); } }
-        if (it.state === 'vb' || it.state === 'ab') { live = true; const q = clamp((now - it.t0) / it.dur, 0, 1); it.k = q * q * (3 - 2 * q); if (q >= 1) { it.state = 'b'; it.k = 1; if (v) { v.removeAttribute('src'); v.load(); v.remove(); it.video = null; } } }
+        const g = this.geo(it, wr);
+        if (this.hang(it, g, now, dt)) live = true;
         plan.push(g);
-        sig += [it.state, it.k.toFixed(3), g.bx.toFixed(2), g.bw.toFixed(2), g.fx.toFixed(2), g.fw.toFixed(1), it.imgA.complete, it.imgB.complete, it.video && it.state === 'v' ? it.video.currentTime.toFixed(3) + (now - it.t0 < 450 ? now : '') : ''].join(',') + ';';
+        sig += [g.bx.toFixed(2), g.bw.toFixed(2), g.fx.toFixed(2), g.fw.toFixed(1), !!it.src, it.segs.map((s) => s.off.toFixed(2)).join(' ')].join(',') + ';';
       }
       if (sig === this.sig) return live;
       this.sig = sig;
-      const d = this.dpr, x1px = 1 / d; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
+      const d = this.dpr, x1px = 1 / d, cv = this.cv; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
+      /* below the wall the columns go to a second canvas first; it is copied with one shadow under the whole shape */
+      const o = this.o || (this.o = document.createElement('canvas'));
+      if (o.width !== cv.width || o.height !== cv.height) { o.width = cv.width; o.height = cv.height; }
+      const ox = o.getContext('2d'); ox.setTransform(d, 0, 0, d, 0, 0); ox.imageSmoothingQuality = 'high';
       this.items.forEach((it, i) => {
-        const g = plan[i], v = it.video, okA = it.imgA.complete && it.imgA.naturalWidth, okB = it.imgB.complete && it.imgB.naturalWidth;
-        const layers = [];
-        const fromVideo = (it.state === 'v' || it.state === 'vb') && v && v.readyState >= 2 && this.un.frame(v);
-        if (it.state === 'v' && v.readyState >= 2 && !fromVideo) { it.state = 'ab'; it.t0 = now; it.dur = 1800; it.k = 0; v.pause(); this.sig = ''; }
-        if (it.state === 'a') { if (okA) layers.push([it.imgA, 1]); }
-        else if (it.state === 'v') { if (fromVideo) { const k = clamp((now - it.t0) / 420, 0, 1); if (k < 1 && okA) layers.push([it.imgA, 1 - k]); layers.push([this.un.cv, k < 1 && okA ? k : 1]); } else if (okA) layers.push([it.imgA, 1]); }
-        else if (it.state === 'vb') { if (fromVideo && okB) { layers.push([this.un.cv, 1 - it.k]); layers.push([it.imgB, it.k]); } else if (okB) layers.push([it.imgB, 1]); else if (fromVideo) layers.push([this.un.cv, 1]); }
-        else if (it.state === 'ab') { if (okA && okB) { layers.push([it.imgA, 1 - it.k]); layers.push([it.imgB, it.k]); } else if (okB) layers.push([it.imgB, 1]); else if (okA) layers.push([it.imgA, 1]); }
-        else if (okB) layers.push([it.imgB, 1]);
-        it.band.classList.toggle('has-flow', layers.length > 0);
-        if (!layers.length) return;
-        x.globalCompositeOperation = 'lighter';
-        /* the body: inside the band */
-        /* the clip takes whole device pixels, so no light hairline stays between this band and the next one */
+        const g = plan[i], src = it.src;
+        if (!src) return;
+        /* the body: inside the band. The clip takes whole device pixels, so no light hairline stays between this band
+           and the next one */
         const y0 = this.h, xa = Math.floor(g.bx * d + .01) / d, xb = Math.ceil((g.bx + g.bw) * d - .01) / d;
-        const outL = g.bx < .5, outR = g.bx + g.bw > this.w - .5;   /* a side on the edge of the page: the product runs on past it */
-        x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip();
-        for (const [src, a] of layers) { x.globalAlpha = a; x.drawImage(src, g.fx, 0, g.fw, g.fh); }
-        x.restore();
-        /* the lip and the drips: below the wall, in columns. A drip inside the band hangs whole. A drip the side of the
-           band cuts goes up into the lip (the part below the lip from yA down is drawn squeezed), so no half drip with a
-           straight cut edge shows. */
-        const Z = Math.min(16, .2 * g.bw), segs = it.segs, e = .5 / it.prof.length;
-        for (const s of segs) {
-          const inside = Math.min(outL ? 1e9 : g.fx + s.x0 * g.fw - g.bx, outR ? 1e9 : g.bx + g.bw - (g.fx + s.x1 * g.fw)), lip = Math.min(this.prof(it, s.x0 - e), this.prof(it, s.x1 + e));
-          s.yA = lip * g.fh; s.sc = Flow.dripScale(inside, (s.x1 - s.x0) * g.fw);
-        }
+        const outL = g.bx < .5, outR = g.bx + g.bw > this.w - .5;
+        x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip(); x.drawImage(src, g.fx, 0, g.fw, g.fh); x.restore();
+        /* the lip and the drips: below the wall, in columns. A drip column takes its rows down to yA as they are and its
+           rows from yA + off on, drawn at yA: the lower part of the drip hangs from the lip, shifted, not scaled. Over the
+           SEAM rows below yA the neck fades into the shifted stalk, so a neck wider than the stalk tapers into it. */
+        const Z = Math.min(16, .2 * g.bw), segs = it.segs;
         const col = (px) => {
           const u = (px - g.fx) / g.fw; let k = 0;
           while (k < segs.length && segs[k].x1 < u) k++;
-          const S = segs[k] && u >= segs[k].x0 ? segs[k] : null, sc = S ? S.sc : 1, yA = S && sc < .999 ? S.yA : 0;
+          const S = segs[k] && u >= segs[k].x0 ? segs[k] : null, off = S ? S.off : 0, yA = S && off > .01 ? Math.round(S.yA * d) / d : 0;
           let lf = 0; const de = Math.min(outL ? 1e9 : px - g.bx, outR ? 1e9 : g.bx + g.bw - px);   /* at a corner of the band the lip rounds off */
-          if (de < Z) { const p = this.prof(it, u) * g.fh, len = Math.max(0, yA ? yA - y0 + (p - yA) * sc : p - y0), q = 1 - clamp(de / Z, 0, 1); lf = len * (1 - Math.sqrt(1 - q * q)); }
-          return [lf, yA, yA ? sc : 1];
+          if (de < Z) { const p = this.prof(it, u) * g.fh, len = Math.max(0, (yA && p > yA ? Math.max(yA, p - off) : p) - y0), q = 1 - clamp(de / Z, 0, 1); lf = Math.round(len * (1 - Math.sqrt(1 - q * q)) * d) / d; }
+          return [lf, yA, yA ? off : 0, yA ? sstep(0, 1, S.side) : 1];
         };
-        const H = this.H, strip = (x0, x1, [lf, yA, sc]) => {
-          for (const [src, a] of layers) {
-            const kx = src.width / g.fw, ky = src.height / g.fh; x.globalAlpha = a;
-            /* source rows s0..s1 (canvas units) go to d0, squeezed by k */
-            const part = (d0, s0, s1, k) => { const sy = s0 * ky, sh = Math.min(src.height - sy, (s1 - s0) * ky); if (sh <= 1) return; x.drawImage(src, (x0 - g.fx) * kx, sy, (x1 - x0) * kx, sh, x0, d0, x1 - x0, sh / ky * k); };
-            if (yA) { part(y0, y0 + lf, yA + lf, 1); part(yA, yA + lf, H + lf, sc); } else part(y0, y0 + lf, H + lf, 1);
+        const H = this.H, kx = src.width / g.fw, ky = src.height / g.fh, F = Math.round(SEAM * g.fh * d) / d;
+        const strip = (x0, x1, [lf, yA, off, keep]) => {
+          /* source rows s0..s1 (canvas units) go to d0 */
+          const part = (d0, s0, s1) => { const sy = s0 * ky, sh = Math.min(src.height - sy, (s1 - s0) * ky); if (sh <= .5) return; ox.drawImage(src, (x0 - g.fx) * kx, sy, (x1 - x0) * kx, sh, x0, d0, x1 - x0, sh / ky); };
+          if (!yA) { part(y0, y0 + lf, H + lf); return; }
+          /* at a corner of the band the whole column goes up by lf, the neck of a drip too */
+          const top = yA - lf;
+          part(y0, y0 + lf, yA);
+          /* the seam: both pictures added with weights that sum to 1, so the stalk stays opaque. Rows of 1 device px on
+             the device grid (yA and F are on it): a row edge between device px would leave a light hairline.
+             keep: a drip that the band side cuts leaves no stub of its neck in the seam. */
+          ox.globalCompositeOperation = 'lighter';
+          for (let r = 0; r < F - 1e-6; r += x1px) {
+            const t = sstep(0, F, r + x1px / 2);
+            ox.globalAlpha = (1 - t) * keep; part(top + r, yA + r, yA + r + x1px);
+            ox.globalAlpha = t; part(top + r, yA + off + r, yA + off + r + x1px);
           }
+          ox.globalAlpha = 1; ox.globalCompositeOperation = 'source-over';
+          part(top + F, yA + off + F, H);
         };
-        const same = (p, q) => Math.abs(p[0] - q[0]) < .2 && Math.abs(p[1] - q[1]) < .2 && Math.abs(p[2] - q[2]) < .2;
+        const same = (p, q) => Math.abs(p[0] - q[0]) < .2 && Math.abs(p[1] - q[1]) < .2 && Math.abs(p[2] - q[2]) < .2 && Math.abs(p[3] - q[3]) < .01;
+        ox.clearRect(xa, y0, xb - xa, H - y0);
         let s0 = xa, c0 = col(xa + x1px / 2);
         for (let px = xa + x1px; px <= xb + 1e-6; px += x1px) {
           const c = px < xb - 1e-6 ? col(px + x1px / 2) : null;
           if (!c || !same(c, c0)) { strip(s0, Math.min(px, xb), c0); s0 = px; c0 = c; }
         }
-        x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+        /* the shadow takes device px, the scale of the frame on the page; it is kept below the wall */
+        const k = g.fw / it.vw * d, X0 = Math.round(xa * d), Y0 = Math.round(y0 * d), W0 = Math.round(xb * d) - X0;
+        x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(0, Y0, cv.width, cv.height - Y0); x.clip();
+        x.shadowColor = SHADOW.color; x.shadowBlur = 2 * SHADOW.sigma * k; x.shadowOffsetX = SHADOW.dx * k; x.shadowOffsetY = SHADOW.dy * k;
+        x.drawImage(o, X0, Y0, W0, cv.height - Y0, X0, Y0, W0, cv.height - Y0);
+        x.restore();
       });
       return live;
     }

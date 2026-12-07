@@ -3,71 +3,112 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-/* flow.js in a sandbox with a small fake page: it counts the videos and the WebGL canvases the hero makes. */
-function load() {
-  const made = { video: 0, webgl: 0 };
+/* flow.js in a sandbox with a small fake page: a wall 1000 x 400 px, bands as boxes, a 2D context that records every
+   drawImage, a clock the test moves. It counts the videos and the WebGL canvases the hero makes. */
+function load({ wallW = 1000, wallH = 400 } = {}) {
+  const made = { video: 0, webgl: 0 }, draws = [], clock = { now: 0 };
+  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); } }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
   const el = (tag) => ({
-    tag, style: {}, className: "", attrs: {}, children: [],
+    tag, style: {}, className: "", attrs: {}, children: [], width: 0, height: 0,
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, append(c) { this.children.push(c); },
     addEventListener() {}, load() {}, remove() {}, play() { return Promise.resolve(); }, pause() {},
-    getContext(kind) { if (kind === "webgl") made.webgl++; return null; },
+    getContext(kind) { if (kind === "webgl") { made.webgl++; return null; } return ctx(); },
   });
   const document = { createElement(tag) { if (tag === "video") made.video++; return el(tag); } };
-  class Image { constructor() { this.complete = false; this.naturalWidth = 0; } }
-  const timers = [];
+  class Image {
+    constructor() { this.complete = false; this.naturalWidth = 0; }
+    set src(v) { this._src = v; this.complete = true; this.width = this.naturalWidth = 1032; this.height = this.naturalHeight = 1536; if (this.onload) this.onload(); }
+    get src() { return this._src; }
+  }
   const window = {};
   vm.runInNewContext(readFileSync(new URL("../public/shared/flow.js", import.meta.url), "utf8"), {
-    window, document, Image, devicePixelRatio: 3, performance: { now: () => 0 },
-    setTimeout: (fn) => timers.push(fn),
+    window, document, Image, devicePixelRatio: 1, performance: { now: () => clock.now }, setTimeout: () => {},
   });
-  return { Flow: window.AAEFlow.Flow, made, wall: el("div"), timers };
+  const wall = el("div");
+  Object.assign(wall, { clientWidth: wallW, clientHeight: wallH, getBoundingClientRect: () => ({ left: 0, top: 0, width: wallW, height: wallH }) });
+  const band = (left, width) => ({ getBoundingClientRect: () => ({ left, top: 0, width, height: wallH }) });
+  return { Flow: window.AAEFlow.Flow, made, wall, band, draws, clock };
 }
 
-const clip = { id: "rasp", vw: 10, vh: 20, lip: 0.5, prof: Array.from({ length: 40 }, (_, i) => (i % 9 ? 0.6 : 0.9)), focus: [[0.3, 0.5]] };
+/* a frame of 1032 x 1536 px with 128 columns: the lip at 60%, a drip of 6 columns every 32 columns down to 90% */
+const clip = { id: "rasp", base: "/media/flow/", vw: 1032, vh: 1536, lip: 0.5, focus: [[0.3, 0.5]], prof: Array.from({ length: 128 }, (_, i) => (i % 32 >= 13 && i % 32 < 19 ? 0.9 : 0.6)) };
 
-test("hero on a phone: stills only, no 3.9 MB footage and no WebGL", () => {
-  const { Flow, made, wall, timers } = load();
-  const flow = new Flow(wall, { still: true });
-  const it = flow.add({}, clip);
-  flow.play();
-  timers.forEach((fn) => fn());
-  assert.equal(made.video, 0);
-  assert.equal(made.webgl, 0);
-  assert.equal(it.video, null);
-  assert.equal(it.state, "ab"); // the start still fades into the end still
-  assert.match(it.imgA.src, /rasp-a\.webp$/);
-  assert.match(it.imgB.src, /rasp-b\.webp$/);
+test("hero: one still per wet band, no footage and no WebGL, on a phone and on a computer", () => {
+  for (const reduce of [false, true]) {
+    const { Flow, made, wall, band } = load();
+    const flow = new Flow(wall, { reduce, base: "/media/flow/" });
+    const it = flow.add(band(0, 200), clip);
+    flow.play();
+    assert.equal(made.video, 0);
+    assert.equal(made.webgl, 0);
+    assert.match(it.img.src, /\/media\/flow\/rasp\.webp$/);
+    assert.equal(it.src, it.img, "the still is drawn as the file holds it: no pixel work on the page");
+  }
 });
 
-test("hero on a computer keeps its footage", () => {
-  const { Flow, made, wall } = load();
-  const flow = new Flow(wall, {});
-  const it = flow.add({}, { ...clip, rev: "abc" });
-  flow.play();
-  assert.equal(made.video, 1);
-  assert.equal(made.webgl, 1);
-  assert.match(it.video.src, /rasp\.mp4\?abc$/);
-});
-
-test("an overloaded computer: the footage gives way to the end stills", () => {
-  const { Flow, wall } = load();
-  const flow = new Flow(wall, {});
-  const playing = flow.add({}, clip), waiting = flow.add({}, { ...clip, id: "apple" });
-  playing.state = "v";
-  flow.calm();
-  assert.equal(playing.state, "vb"); // the video fades into the end still
-  assert.equal(waiting.state, "ab"); // the start still fades into the end still
-  playing.state = "b";
-  flow.calm();
-  assert.equal(playing.state, "b"); // a band at its end stays there
-});
-
-test("a drip inside the band hangs whole; a drip the band side cuts goes up into the lip", () => {
+test("a drip runs out of the lip once: a slow start, a soft stop, no jump between frames", () => {
   const { Flow } = load();
-  assert.equal(Flow.dripScale(0, 30), 1); // touching the side, not cut: no stub
-  assert.equal(Flow.dripScale(2, 30), 1); // near the side: whole, not squeezed
-  const some = Flow.dripScale(-4, 30);
-  assert.ok(some > 0 && some < 1, String(some)); // partly cut: shorter
-  assert.equal(Flow.dripScale(-10, 30), 0); // a third cut: gone, no half drip with a straight edge
-  assert.equal(Flow.dripScale(-25, 30), 0);
+  const dur = 1300;
+  assert.equal(Flow.grow(-50, dur), 0);
+  assert.equal(Flow.grow(dur, dur), 1);
+  assert.equal(Flow.grow(dur * 3, dur), 1);
+  assert.ok(Flow.grow(dur * .03, dur) < .001, "it starts without a jolt");
+  assert.ok(1 - Flow.grow(dur * .97, dur) < .001, "it stops without a jolt");
+  let prev = 0, most = 0;
+  for (let ms = 16; ms <= dur; ms += 16) { const g = Flow.grow(ms, dur); assert.ok(g >= prev); most = Math.max(most, g - prev); prev = g; }
+  assert.ok(most < .025, `the largest step between 60 fps frames: ${most}`);
+});
+
+/* a band 130 px wide at the left page edge: the frame (537.5 x 800 px) sits centred, at -203.75 px. One drip hangs
+   whole at 0-2 px, the band's right side cuts the next one (119.6-136.4 px). */
+const narrow = 130;
+
+test("a drip is shifted, never squeezed or stretched: every piece keeps the scale of the frame", () => {
+  const { Flow, wall, band, draws, clock } = load();
+  const flow = new Flow(wall, { reach: .3 });
+  const it = flow.add(band(0, narrow), clip);
+  flow.size(); flow.play(0);
+  let pieces = 0;
+  for (clock.now = 0; clock.now <= 4000; clock.now += 16) {
+    draws.length = 0; flow.draw();
+    for (const d of draws) if (d.length === 9 && d[0] === it.img) {
+      const [, , , sw, sh, , , dw, dh] = d;
+      pieces++;
+      assert.ok(Math.abs(sh / dh - 1536 / 800) < 1e-6, `rows ${sh} -> ${dh}`);
+      assert.ok(Math.abs(sw / dw - 1032 / 537.5) < 1e-6, `columns ${sw} -> ${dw}`);
+    }
+  }
+  assert.ok(pieces > 100, `pieces drawn: ${pieces}`);
+});
+
+test("a drip hangs at most reach of the wall below the band; one the band side cuts goes up under the lip", () => {
+  const { Flow, wall, band, clock } = load();
+  const flow = new Flow(wall, { reach: .3 });
+  const it = flow.add(band(0, narrow), clip);
+  flow.size(); flow.play(0);
+  for (clock.now = 0; clock.now <= 5000; clock.now += 16) flow.draw();
+  const g = flow.geo(it, wall.getBoundingClientRect()), low = 400 * 1.3;
+  assert.deepEqual([g.fx, g.fw, g.fh], [-203.75, 537.5, 800]);
+  const at = (s) => ({ s, bottom: s.yA + (s.D - s.lip0) * g.fh - s.off, left: g.fx + s.x0 * g.fw, right: g.fx + s.x1 * g.fw });
+  const whole = it.segs.map(at).find((d) => d.right > 0 && d.right <= narrow);
+  assert.ok(whole.bottom <= low + .5, `a whole drip ends at ${whole.bottom}, the limit is ${low}`);
+  assert.ok(whole.bottom > 400 + 60, `and it does hang below the band: ${whole.bottom}`);
+  const cut = it.segs.map(at).find((d) => d.left < narrow && d.right > narrow);
+  assert.ok(cut, "the band side cuts a drip");
+  assert.ok(Math.abs(cut.s.off - (cut.s.D - cut.s.lip0) * g.fh) < .01, `the cut drip is all under the lip: ${cut.s.off}`);
+  assert.equal(Flow.hangs(0), false);
+  assert.equal(Flow.hangs(1), true);
+});
+
+test("reduced motion: the drips hang from the first frame, nothing moves after it", () => {
+  const { Flow, wall, band, clock } = load();
+  const flow = new Flow(wall, { reduce: true, reach: .3 });
+  const it = flow.add(band(0, 200), clip);
+  flow.size();
+  clock.now = 0; flow.draw();
+  const first = it.segs.map((s) => s.off);
+  clock.now = 3000;
+  assert.equal(flow.draw(), false, "no frame to draw");
+  assert.deepEqual(it.segs.map((s) => s.off), first);
+  assert.ok(it.segs.some((s) => s.off < (s.D - s.lip0) * 800), "a drip shows");
 });
