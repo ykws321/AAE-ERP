@@ -3,7 +3,7 @@
 // сервера 403 и 5xx в разрешённом разделе — провал. Пользователей создаёт ops/e2e_users.py.
 import { expect, test } from "@playwright/test";
 import type { Page, Request } from "@playwright/test";
-import { railGroups } from "../src/shell";
+import { railEntries } from "../src/shell";
 import { sectionName, t } from "../src/strings";
 import { freshCode, knownSecret, remember, stepNow, codeAt } from "./totp";
 
@@ -100,20 +100,25 @@ async function menuTitles(page: Page): Promise<string[]> {
   const titles = (selector: string) =>
     page.locator(selector).evaluateAll((items) => items.map((item) => item.getAttribute("title")));
   if (!phone(page)) {
-    // Колонка разделов: основные разделы, затем меню «Управление» с полными именами.
-    const main = ((await titles(".rail .nav button[title]")) as string[]).filter(
-      (title) => title !== t.shell.admin,
-    );
-    const admin = page.locator(`.rail .nav button[title="${t.shell.admin}"]`);
-    if (!(await admin.count())) return main;
-    await admin.click();
-    // Меню открывается с переходом: innerText пуст, пока меню не видно. Ждём видимость,
-    // текст берём из textContent: он не зависит от отрисовки (урок 136).
-    await expect(page.locator(".flyout button").last()).toBeVisible();
-    const rest = await page.locator(".flyout button").allTextContents();
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".flyout")).toHaveCount(0);
-    return [...main, ...rest.map((text) => text.trim())];
+    // Колонка разделов: разделы и группы (D-166). Группа — меню с полными именами разделов.
+    const all: string[] = [];
+    const items = page.locator(".rail .nav > button[title]");
+    for (let index = 0; index < (await items.count()); index += 1) {
+      const item = items.nth(index);
+      if (!(await item.getAttribute("data-group"))) {
+        all.push((await item.getAttribute("title")) ?? "");
+        continue;
+      }
+      await item.click();
+      // Меню открывается с переходом: innerText пуст, пока меню не видно. Ждём видимость,
+      // текст берём из textContent: он не зависит от отрисовки (урок 136).
+      await expect(page.locator(".flyout button").last()).toBeVisible();
+      const rest = await page.locator(".flyout button").allTextContents();
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".flyout")).toHaveCount(0);
+      all.push(...rest.map((text) => text.trim()));
+    }
+    return all;
   }
   const tabs = (await titles(".tabbar button[title]")) as string[];
   const more = page.locator(".tabbar button[aria-haspopup]");
@@ -125,14 +130,30 @@ async function menuTitles(page: Page): Promise<string[]> {
   return [...tabs, ...rest];
 }
 
+// Раздел в группе колонки: группа открывает меню, в меню — раздел (D-166).
+async function openFromGroup(page: Page, label: string) {
+  const groups = page.locator(".rail .nav > button[data-group]");
+  for (let index = 0; index < (await groups.count()); index += 1) {
+    await groups.nth(index).click();
+    await expect(page.locator(".flyout button").last()).toBeVisible();
+    const item = page.locator(".flyout button", { hasText: label });
+    if (await item.count()) {
+      await item.click();
+      return;
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".flyout")).toHaveCount(0);
+  }
+  throw new Error(`раздел «${label}» не найден в колонке`);
+}
+
 async function openSection(page: Page, label: string) {
   if (!phone(page)) {
-    const button = page.locator(`.rail .nav button[title="${label}"]`);
+    const button = page.locator(`.rail .nav > button[title="${label}"]:not([data-group])`);
     if (await button.count()) {
       await button.click();
     } else {
-      await page.locator(`.rail .nav button[title="${t.shell.admin}"]`).click();
-      await page.locator(".flyout button", { hasText: label }).click();
+      await openFromGroup(page, label);
     }
   } else {
     const tab = page.locator(`.tabbar button[title="${label}"]`);
@@ -189,10 +210,17 @@ for (const role of ROLES) {
     const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
     expect(me.second_factor_setup).toBe(false);
     expect(me.menu.length).toBeGreaterThan(0);
-    const order = phone(page) ? me.menu : Object.values(railGroups(me.menu)).flat();
+    const order = phone(page)
+      ? me.menu
+      : railEntries(me.menu).flatMap((entry) =>
+          entry.kind === "section" ? [entry.code] : entry.codes,
+        );
     const labels = order.map((code) => sectionName(code, me.role));
     expect(labels.every(Boolean), `подписи разделов ${me.menu.join(", ")}`).toBe(true);
-    expect(await menuTitles(page)).toEqual(labels);
+    // Телефон: «Все разделы» раскладывает разделы по группам колонки (D-166), порядок другой.
+    const seen = await menuTitles(page);
+    if (phone(page)) expect([...seen].sort()).toEqual([...labels].sort());
+    else expect(seen).toEqual(labels);
     for (const label of labels) {
       await openSection(page, label);
       await openViews(page);

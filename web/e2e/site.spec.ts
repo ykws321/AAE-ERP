@@ -42,11 +42,13 @@ async function login(page: Page) {
 
 async function openSection(page: Page, code: string) {
   const label = sectionName(code, "platform_owner");
-  const button = page.locator(`.rail .nav button[title="${label}"]`);
+  const button = page.locator(`.rail .nav > button[title="${label}"]:not([data-group])`);
   if (await button.count()) {
     await button.click();
   } else {
-    await page.locator(`.rail .nav button[title="${t.shell.admin}"]`).click();
+    // Раздел в группе колонки (D-166): «Сайт» — в «Маркетинге», консоль — в «Управлении».
+    const group = code === "site" ? "growth" : "admin";
+    await page.locator(`.rail .nav > button[data-group="${group}"]`).click();
     await page.locator(".flyout button", { hasText: label }).click();
   }
   await expect(page.locator("main.page h1")).toHaveCount(1);
