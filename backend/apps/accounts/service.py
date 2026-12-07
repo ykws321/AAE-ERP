@@ -24,8 +24,15 @@ from config.errors import ApiProblem
 from . import totp
 from .models import Role, RoleGrant, User, normalize_email
 from .permissions import grants_of, has_action, sections_of, totp_required
-from .roles import ACTIONS, ALL_SECTIONS, LEADS, LOCKED_ACTIONS, LOCKED_SECTIONS, SECTIONS
-from .roles import editable_roles
+from .roles import (
+    ACTIONS,
+    ALL_SECTIONS,
+    LEADS,
+    LOCKED_ACTIONS,
+    LOCKED_SECTIONS,
+    SECTIONS,
+    editable_roles,
+)
 
 SETUP_LOCK = 7301  # номер замка базы на время первого запуска
 OWNER = Role.PLATFORM_OWNER
@@ -385,12 +392,16 @@ def rights_view(actor: User) -> dict:
     for role in editable_roles(actor.role):
         grants = grants_of(role)
         items = []
-        for kind, codes in ((RoleGrant.Kind.SECTION, ALL_SECTIONS), (RoleGrant.Kind.ACTION, ACTIONS)):
+        for kind, codes in (
+            (RoleGrant.Kind.SECTION, ALL_SECTIONS),
+            (RoleGrant.Kind.ACTION, ACTIONS),
+        ):
             for code in codes:
                 default = _default(role, kind, code)
                 allowed = grants.get((kind, code), default)
                 items.append({"kind": kind, "code": code, "allowed": allowed, "default": default,
-                              "editable": _may_set(actor, kind, code, not allowed)})  # fmt: skip
+                              "editable": _may_set(actor, kind, code, not allowed),
+                              "locked": _locked(kind, code)})  # fmt: skip
         roles.append({"role": role, "items": items})
     return {"roles": roles}
 
@@ -439,8 +450,8 @@ def set_grant(actor: User, *, role: str, kind: str, code: str, allowed: bool | N
             row.allowed, row.changed_by = wanted, actor
             row.save(update_fields=["allowed", "changed_by", "changed_at"])
     if wanted != was:
-        record("access.right_changed", actor=actor, request=request,
-               data={"role": role, "kind": kind, "code": code, "allowed": wanted, "was": was})  # fmt: skip
+        data = {"role": role, "kind": kind, "code": code, "allowed": wanted, "was": was}
+        record("access.right_changed", actor=actor, request=request, data=data)
     return rights_view(actor)
 
 

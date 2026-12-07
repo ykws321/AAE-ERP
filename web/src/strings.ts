@@ -586,13 +586,13 @@ export const t = {
     // групп и закуп.
     views: { people: "Сотрудники", rights: "Права ролей" } as Record<string, string>,
     rightsRole: "Роль",
-    rightsHint: "Права действуют со следующего действия сотрудника. Изменение пишется в журнал действий.",
+    rightsHint:
+      "Права действуют со следующего действия сотрудника. Изменение пишется в журнал действий.",
     rightsSections: "Разделы",
     rightsActions: "Действия",
     rightsChanged: "изменено",
     rightsLocked: "меняет владелец платформы",
     rightsNotYours: "нет у вас",
-    rightsReset: "Как было",
     rightsNone: "Вы не настраиваете права ролей.",
     rightGroups: {
       clients: "Клиенты",

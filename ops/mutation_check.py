@@ -31,7 +31,6 @@ MUTATIONS = [
         "failures",
     ),
     ("apps/accounts/views.py", "data__email=email, ", ""),
-    ("apps/accounts/permissions.py", "if section not in menu_for(request.user.role):", "if False:"),
     ("apps/accounts/permissions.py", "        wrapper.section = section\n", ""),
     ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
     ("apps/audit/api.py", "rows.filter(id__lt=filters.before)", "rows"),
@@ -289,7 +288,6 @@ MUTATIONS = [
         "        if False:",
     ),
     # Меню и области (T06): свой журнал, журнал отдела, свои показатели.
-    ("apps/audit/api.py", "        return rows.filter(actor=user)", "        return rows"),
     (
         "apps/audit/api.py",
         "        return rows.filter(actor__role__in=SALES)",
@@ -1078,7 +1076,11 @@ MUTATIONS = [
         "new = list(strong)",
     ),
     ("apps/payments/service.py", "paid >= row.total - CENT", "paid > ZERO"),
-    ("apps/audit/api.py", "OWN = (Role.MANAGER, Role.CASHIER)", "OWN = (Role.MANAGER,)"),
+    (
+        "apps/audit/api.py",
+        "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)",
+        "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER, Role.CASHIER, Role.PURCHASER)",
+    ),
     (
         "apps/orders/service.py",
         "if order.stage not in (Stage.CLOSED, Stage.SHIPMENT, Stage.PAYMENT):",
@@ -1214,6 +1216,73 @@ MUTATIONS = [
         "            if not (catalog.two_bases() and docs_mode == Order.Docs.WITHOUT):\n",
         "            if True:\n",
     ),
+    # Права ролей (T37, D-172): поправки руководителя поверх умолчаний и пределы правки.
+    (
+        "apps/accounts/permissions.py",
+        "            if section not in sections_of(request.user):\n",
+        "            if False:\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "            if not has_action(request.user, action):\n",
+        "            if request.user.role not in ACTIONS[action]:\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "                sections.discard(code)\n",
+        "                pass\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "                sections.add(code)\n",
+        "                pass\n",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "    if found is not None:\n        return found\n",
+        "",
+    ),
+    (
+        "apps/accounts/roles.py",
+        "    return [home, *rest] if home in sections else rest\n",
+        "    return [home, *rest]\n",
+    ),
+    ("apps/accounts/roles.py", "    if role in LEADS:\n", "    if role:\n"),
+    (
+        "apps/accounts/service.py",
+        "    if _locked(kind, code) and actor.role != OWNER:\n",
+        "    if False:\n",
+    ),
+    (
+        "apps/accounts/service.py",
+        "        if wanted != was and not _may_set(actor, kind, code, wanted):\n",
+        "        if False:\n",
+    ),
+    ("apps/accounts/service.py", "    return has_action(actor, code)\n", "    return True\n"),
+    (
+        "apps/accounts/service.py",
+        "    if role not in editable_roles(actor.role):\n"
+        '        raise ApiProblem(403, "forbidden")\n',
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "        if wanted == default:\n            if row is not None:\n"
+        "                row.delete()\n        elif",
+        "        if",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if actor.role == Role.SALES_HEAD:\n        return []\n",
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if wanted != was:\n        data = ",
+        "    if False:\n        data = ",
+    ),
+    ("apps/audit/api.py", "    return rows.filter(actor=user)\n", "    return rows\n"),
+    ("config/api.py", '        "menu": menu_of(user),\n', '        "menu": [],\n'),
 ]
 
 

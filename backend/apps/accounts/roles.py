@@ -345,8 +345,16 @@ def actions_for(role: str) -> list[str]:
 LOCKED_SECTIONS = frozenset({"console", "access"})
 LOCKED_ACTIONS = frozenset(
     {action for action in ACTIONS if action.startswith("console.")}
-    | {"chat.mode", "chat.limit", "chat.resume", "agent.launch", "agent.lessons",
-       "agent.resume", "reports.export", "site.settings"}  # fmt: skip
+    | {
+        "chat.mode",
+        "chat.limit",
+        "chat.resume",
+        "agent.launch",
+        "agent.lessons",
+        "agent.resume",
+        "reports.export",
+        "site.settings",
+    }  # fmt: skip
 )
 # Руководители (D-172): настраивают права менеджеров продаж и закупа, но не больше своих прав.
 LEADS = frozenset({Role.DIRECTOR, Role.SALES_HEAD})

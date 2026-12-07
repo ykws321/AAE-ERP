@@ -24,11 +24,10 @@ def totp_setup_needed(user) -> bool:
 
 
 def grants_of(role: str) -> dict[tuple[str, str], bool]:
-    """Поправки прав роли: (вид, код) → включено. Код, которого больше нет в roles.py, не
-    действует: старая строка таблицы не открывает новый раздел с тем же именем."""
+    """Поправки прав роли: (вид, код) → включено. Код, которого больше нет в roles.py, ничего
+    не открывает: меню строится по ALL_SECTIONS, действия — по ACTIONS."""
     rows = RoleGrant.objects.filter(role=role).values_list("kind", "code", "allowed")
-    known = {RoleGrant.Kind.SECTION: set(ALL_SECTIONS), RoleGrant.Kind.ACTION: set(ACTIONS)}
-    return {(kind, code): allowed for kind, code, allowed in rows if code in known.get(kind, ())}
+    return {(kind, code): allowed for kind, code, allowed in rows}
 
 
 def _grants(user) -> dict[tuple[str, str], bool]:

@@ -161,6 +161,7 @@ class RightOut(Schema):
     allowed: bool
     default: bool
     editable: bool
+    locked: bool
 
 
 class RoleRightsOut(Schema):
