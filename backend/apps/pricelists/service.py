@@ -9,12 +9,10 @@
 """
 
 import hashlib
-import uuid
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -26,6 +24,7 @@ from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
 from apps.printing import service as printing
+from config import files
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -558,15 +557,6 @@ def archive_industry(user, industry_id: int, *, request=None) -> Industry:
 # ---------- Отправка и история ----------
 
 
-def _store(data: bytes, fmt: str) -> str:
-    now = timezone.now()
-    relative = Path("pricelists") / f"{now:%Y}" / f"{now:%m}" / f"{uuid.uuid4().hex}.{fmt}"
-    target = Path(settings.MEDIA_ROOT) / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return str(relative)
-
-
 def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
          dialog_id: int | None = None, caption: str = "", list_id: int | None = None,
          request=None) -> Sending:  # fmt: skip
@@ -589,7 +579,8 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
         dialog, _ = channels.reach(user, client_id, request=request)
     else:
         dialog = channels.get_dialog(user, dialog_id)
-    path = _store(data, fmt)
+    # Путь в базе — с «/» на любой системе (config.files).
+    path = files.save("pricelists", f"price.{fmt}", data)
     try:
         with transaction.atomic():
             message = channels.send_file(
@@ -613,7 +604,7 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
                 sent_by=user,
             )
     except Exception:
-        (Path(settings.MEDIA_ROOT) / path).unlink(missing_ok=True)
+        files.remove(path)
         raise
     record("prices.sent", actor=user, request=request, obj=row,
            data={"rows": row.rows, "format": fmt, "dialog": dialog.pk,
@@ -663,7 +654,7 @@ def sending_file(sending_id: int) -> tuple[Path, str, str]:
     row = Sending.objects.filter(pk=sending_id).first()
     if row is None:
         raise ApiProblem(404, "not_found")
-    path = Path(settings.MEDIA_ROOT) / row.path
+    path = files.path_of(row.path)
     if not path.is_file():
         raise ApiProblem(404, "no_file")
     return path, row.name, render.MIME[row.fmt]

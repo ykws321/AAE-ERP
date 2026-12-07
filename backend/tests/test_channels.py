@@ -751,7 +751,7 @@ def test_attachment_is_saved_and_served_to_members_only(client, staff, gw, setti
     # Файла нет на диске или путь ведёт за папку вложений: ответ 404, а не чужой файл.
     login(client, staff["m1"])
     outside = Path(settings.MEDIA_ROOT).parent / "secret.txt"
-    outside.write_text("secret")
+    outside.write_text("secret", encoding="utf-8")
     Message.objects.filter(pk=message.pk).update(media_path="../secret.txt")
     assert client.get(f"{CHAT}/media/{message.pk}").status_code == 404
     Message.objects.filter(pk=message.pk).update(media_path="channels/none/aa/none.jpg")
@@ -1739,8 +1739,9 @@ def test_voice_time_limits_fit_each_other():
     from apps.channels import transcribe
 
     root = Path(__file__).resolve().parents[2]
-    gunicorn = re.search(r"--timeout (\d+)", (root / "backend/Dockerfile").read_text())
-    source = (root / "transcriber/server.py").read_text()
+    dockerfile = (root / "backend/Dockerfile").read_text(encoding="utf-8")
+    gunicorn = re.search(r"--timeout (\d+)", dockerfile)
+    source = (root / "transcriber/server.py").read_text(encoding="utf-8")
     wait = re.search(r"^MAX_WAIT = (\d+)", source, re.M)
     work = re.search(r"^MAX_WORK = (\d+)", source, re.M)
     assert int(wait[1]) + int(work[1]) < transcribe.TIMEOUT < int(gunicorn[1])
