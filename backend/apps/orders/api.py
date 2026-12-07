@@ -184,6 +184,9 @@ class LineOut(Schema):
     # Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
     stock: Decimal | None = None
     free: Decimal | None = None
+    # 2 базы 1С (S69, D-169): свободно на складе и свободно с документами. 1 база — None.
+    free_shelf: Decimal | None = None
+    free_docs: Decimal | None = None
     substitutes: list[SubstituteOut] = []
 
 
@@ -337,6 +340,9 @@ class ProductOut(Schema):
     # Остаток 1С и свободный остаток режима документов заказа (S35). Не готов — None.
     stock: Decimal | None = None
     free: Decimal | None = None
+    # 2 базы 1С (S69, D-169): свободно на складе и свободно с документами. 1 база — None.
+    free_shelf: Decimal | None = None
+    free_docs: Decimal | None = None
 
 
 class ClientOut(Schema):

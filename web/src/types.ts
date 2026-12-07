@@ -738,9 +738,13 @@ export interface OnecRun {
   built: boolean;
 }
 
+// База 1С (D-169): официальная — с документами, вторая — без документов.
+export type OnecBase = "main" | "second";
+
 export interface OnecToken {
   id: number;
   name: string;
+  base: OnecBase;
   is_active: boolean;
   created_at: string;
   last_seen_at: string | null;
@@ -762,6 +766,7 @@ export interface OnecOverview {
 export interface OnecWarehouse {
   id: number;
   name: string;
+  base: OnecBase;
   docs: "" | "with" | "without" | "both";
   lines: number;
 }
@@ -1037,6 +1042,9 @@ export interface OrderLine {
   // Остаток 1С и свободный остаток в базовой единице (S35). Среза остатков нет — null.
   stock: string | null;
   free: string | null;
+  // 2 базы 1С (S69, D-169): свободно на складе и с документами. 1 база — null.
+  free_shelf: string | null;
+  free_docs: string | null;
   // Замены со свободным остатком, когда товара не хватает (S35).
   substitutes: OrderSubstitute[];
   // Задача закупа (S65, D-147): «Заказали у поставщика», затем поступление 1С.
@@ -1412,6 +1420,9 @@ export interface OrderProduct {
   // Остаток 1С и свободный остаток режима документов заказа (S35). Не готов — null.
   stock: string | null;
   free: string | null;
+  // 2 базы 1С (S69, D-169): свободно на складе и с документами. 1 база — null.
+  free_shelf: string | null;
+  free_docs: string | null;
 }
 
 export interface ClientOrders {

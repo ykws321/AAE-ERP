@@ -76,6 +76,15 @@ def test_manager_queues_the_waybill_and_the_connector_writes_it(client, key, ord
     assert {"onec.sale_queued", "onec.sale_done"} <= actions
 
 
+def test_product_only_in_the_second_base_gets_no_waybill(client, key, ordered, shop):  # noqa: F811
+    """Товара нет в официальной базе 1С — накладная туда не уходит (D-169)."""
+    from apps.catalog.models import Product
+
+    Product.objects.filter(pk=shop["glaze"].pk).update(base="second")
+    assert press(client, ordered["id"]).json() == {"error": "product_not_in_onec"}
+    assert not WriteTask.objects.exists()
+
+
 def test_failed_waybill_shows_the_reason_and_can_be_pressed_again(client, key, ordered):
     press(client, ordered["id"])
     task = connector(client, key, TASKS).json()["tasks"][0]

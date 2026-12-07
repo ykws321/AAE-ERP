@@ -176,12 +176,15 @@ def test_rebuild_from_1c_keeps_the_pack_from_the_price(client, goods, keeper):
     upload(client, book(ROWS))
     raw = {"Ref_Key": "ref-4", "Description": "Каркаде Нигерия", "Code": "4", "IsFolder": False,
            "DeletionMark": False}  # fmt: skip
-    service.rebuild(lambda entity: [raw] if entity == service.PRODUCTS else [])
+    # Записи только официальной базы: вторая база пуста (D-169).
+    service.rebuild(
+        lambda entity, base="main": [raw] if (entity, base) == (service.PRODUCTS, "main") else []
+    )
     hibiscus = Product.objects.get(pk=goods["hibiscus"].pk)
     assert (hibiscus.pack_size, hibiscus.pack_from_price) == (D(25), True)
     # В 1С вес дописали в название: фасовка — из названия, не из прайса.
-    service.rebuild(lambda entity: [{**raw, "Description": "Каркаде Нигерия 20 кг"}]
-                    if entity == service.PRODUCTS else [])  # fmt: skip
+    service.rebuild(lambda entity, base="main": [{**raw, "Description": "Каркаде Нигерия 20 кг"}]
+                    if (entity, base) == (service.PRODUCTS, "main") else [])  # fmt: skip
     hibiscus.refresh_from_db()
     assert (hibiscus.pack_size, hibiscus.pack_from_price) == (D(20), False)
 

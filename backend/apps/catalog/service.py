@@ -13,6 +13,7 @@ from django.db.models import Count, Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.service import record
+from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import (
@@ -70,14 +71,13 @@ def parse_pack(name: str) -> tuple[Decimal | None, str]:
 
 
 @transaction.atomic
-def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
+def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     """Строит товары, типы цен и цены из сырого слоя. Повтор даёт тот же результат.
 
     payloads(имя сущности) отдаёт записи 1С. Товар, которого нет в записях, становится
     неактивным. Система не удаляет товар: на него ссылаются заказы.
     """
     now = timezone.now()
-    units = {item["Ref_Key"]: item.get("Description", "") for item in payloads(UNITS)}
     currencies = {item["Ref_Key"]: item.get("Description", "") for item in payloads(CURRENCIES)}
 
     types = {row.onec_ref: row for row in PriceType.objects.all()}
@@ -92,54 +92,10 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
         live_types.add(row.onec_ref)
     PriceType.objects.exclude(onec_ref__in=live_types).update(is_active=False)
 
-    items = list(payloads(PRODUCTS))
-    groups = {
-        item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
-    }
-    products = {row.onec_ref: row for row in Product.objects.all()}
     packs = _price_packs()
-    fresh, changed, live = [], [], set()
-    for item in items:
-        if item.get("IsFolder"):
-            continue
-        name = " ".join(item.get("Description", "").split())
-        size, pack_unit = parse_pack(name)
-        known = products.get(item["Ref_Key"])
-        from_price = size is None and known is not None and known.pk in packs
-        if from_price:
-            size, pack_unit = packs[known.pk]
-        values = {
-            "code": item.get("Code", "").strip()[:20],
-            "name": name[:255],
-            "name_key": name_key(name)[:255],
-            "article": item.get("Артикул", "").strip()[:80],
-            "unit": units.get(item.get("БазоваяЕдиницаИзмерения_Key", ""), "")[:20],
-            "group_name": groups.get(item.get("Parent_Key", ""), "")[:255],
-            "is_service": bool(item.get("Услуга", False)),
-            "pack_size": size,
-            "pack_unit": pack_unit,
-            "pack_from_price": from_price,
-            "is_active": not item.get("DeletionMark", False),
-        }
-        live.add(item["Ref_Key"])
-        row = products.get(item["Ref_Key"])
-        if row is None:
-            row = Product(onec_ref=item["Ref_Key"], synced_at=now, **values)
-            products[row.onec_ref] = row
-            fresh.append(row)
-        elif any(getattr(row, name) != value for name, value in values.items()):
-            for field_name, value in values.items():
-                setattr(row, field_name, value)
-            row.synced_at = now
-            changed.append(row)
-    Product.objects.bulk_create(fresh, batch_size=500)
-    if changed:
-        Product.objects.bulk_update(changed, ["synced_at", *PRODUCT_FIELDS], batch_size=500)
-    hidden = (
-        Product.objects.exclude(onec_ref__in=live)
-        .filter(is_active=True)
-        .update(is_active=False, synced_at=now)
-    )
+    built = {base: _rebuild_products(payloads, base, now, packs) for base in Base.values}
+    # Цены и типы цен — только официальной базы: из второй базы CRM берёт товары и остатки (S69).
+    products = built[Base.MAIN]["rows"]
 
     # Срез последних цен: 1 цена на товар и тип цен. При споре берём позднюю дату.
     latest: dict[tuple[int, int], tuple[date, Decimal, str]] = {}
@@ -175,23 +131,87 @@ def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
     Price.objects.filter(id__in=[row.id for row in known.values()]).delete()
     groups = group_duplicates()
     stock_lines = _rebuild_stock(payloads)
+    main, second = built[Base.MAIN], built[Base.SECOND]
     return {
         **groups,
         "stock_lines": stock_lines,
-        "products": len(live),
-        "products_new": len(fresh),
-        "products_changed": len(changed),
-        "products_hidden": hidden,
+        "products": main["live"],
+        "products_new": main["new"],
+        "products_changed": main["changed"],
+        "products_hidden": main["hidden"],
+        "second_products": second["live"],
         "price_types": len(live_types),
         "prices": len(latest),
+    }
+
+
+def _rebuild_products(payloads, base: str, now, packs) -> dict:
+    """Товары 1 базы 1С из сырого слоя. Товар, которого нет в записях базы, становится
+    неактивным. Ответ: товары базы по ссылке 1С и счётчики."""
+    units = {item["Ref_Key"]: item.get("Description", "") for item in payloads(UNITS, base)}
+    items = list(payloads(PRODUCTS, base))
+    groups = {
+        item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
+    }
+    products = {row.onec_ref: row for row in Product.objects.filter(base=base)}
+    fresh, changed, live = [], [], set()
+    for item in items:
+        if item.get("IsFolder"):
+            continue
+        name = " ".join(item.get("Description", "").split())
+        size, pack_unit = parse_pack(name)
+        known = products.get(item["Ref_Key"])
+        from_price = size is None and known is not None and known.pk in packs
+        if from_price:
+            size, pack_unit = packs[known.pk]
+        values = {
+            "code": item.get("Code", "").strip()[:20],
+            "name": name[:255],
+            "name_key": name_key(name)[:255],
+            "article": item.get("Артикул", "").strip()[:80],
+            "unit": units.get(item.get("БазоваяЕдиницаИзмерения_Key", ""), "")[:20],
+            "group_name": groups.get(item.get("Parent_Key", ""), "")[:255],
+            "is_service": bool(item.get("Услуга", False)),
+            "pack_size": size,
+            "pack_unit": pack_unit,
+            "pack_from_price": from_price,
+            "is_active": not item.get("DeletionMark", False),
+        }
+        live.add(item["Ref_Key"])
+        row = products.get(item["Ref_Key"])
+        if row is None:
+            row = Product(base=base, onec_ref=item["Ref_Key"], synced_at=now, **values)
+            products[row.onec_ref] = row
+            fresh.append(row)
+        elif any(getattr(row, name) != value for name, value in values.items()):
+            for field_name, value in values.items():
+                setattr(row, field_name, value)
+            row.synced_at = now
+            changed.append(row)
+    Product.objects.bulk_create(fresh, batch_size=500)
+    if changed:
+        Product.objects.bulk_update(changed, ["synced_at", *PRODUCT_FIELDS], batch_size=500)
+    hidden = (
+        Product.objects.filter(base=base, is_active=True)
+        .exclude(onec_ref__in=live)
+        .update(is_active=False, synced_at=now)
+    )
+    return {
+        "rows": products,
+        "live": len(live),
+        "new": len(fresh),
+        "changed": len(changed),
+        "hidden": hidden,
     }
 
 
 def group_duplicates() -> dict:
     """Одинаковое название и единица — 1 товар. 1 запись главная, другие записи — её копии.
 
-    Главная запись: выбор человека; иначе запись с ценой; иначе запись с меньшим кодом.
-    Система ничего не удаляет и не пишет в 1С. Лишний код убирают в 1С.
+    Главная запись — из официальной базы, если она там есть (D-169): выбор человека; иначе запись
+    с ценой; иначе запись с меньшим кодом. Без записи официальной базы — те же правила во второй.
+    Товар второй базы с тем же названием — копия (S69), но не «лишний код»: лишний код — копия
+    той же базы. Система ничего не удаляет и не пишет в 1С. Лишний код убирают в 1С.
     """
     rows = list(Product.objects.filter(is_active=True, is_service=False).order_by("code", "id"))
     priced = set(Price.objects.values_list("product_id", flat=True))
@@ -200,13 +220,15 @@ def group_duplicates() -> dict:
         groups[(row.name_key, row.unit)].append(row)
     changed, with_copies, copies = [], 0, 0
     for items in groups.values():
+        pool = [item for item in items if item.base == Base.MAIN] or items
         main = (
-            next((item for item in items if item.main_fixed), None)
-            or next((item for item in items if item.id in priced), None)
-            or items[0]
+            next((item for item in pool if item.main_fixed), None)
+            or next((item for item in pool if item.id in priced), None)
+            or pool[0]
         )
-        with_copies += len(items) > 1
-        copies += len(items) - 1
+        extra = sum(1 for item in items if item is not main and item.base == main.base)
+        with_copies += extra > 0
+        copies += extra
         for item in items:
             target = None if item is main else main.id
             fixed = item.main_fixed and item is main
@@ -225,12 +247,12 @@ def list_groups(*, limit: int = 50, offset: int = 0) -> tuple[list[Product], int
     """Главные записи, у которых есть копии. Отдаёт страницу, число групп и число копий."""
     mains = (
         Product.objects.filter(is_active=True, duplicate_of=None)
-        .annotate(copy_count=Count("copies"))
+        .annotate(copy_count=Count("copies", filter=Q(copies__base=F("base"))))
         .filter(copy_count__gt=0)
         .order_by("name_key", "id")
     )
     total = mains.count()
-    copies = Product.objects.filter(is_active=True).exclude(duplicate_of=None).count()
+    copies = extra_codes(Product.objects.filter(is_active=True)).count()
     page = list(mains.prefetch_related("copies__prices", "prices")[offset : offset + limit])
     return page, total, copies
 
@@ -252,6 +274,19 @@ def set_main(product_id: int, *, actor=None, request=None) -> Product:
            data={"code": product.code, "name": product.name})  # fmt: skip
     product.refresh_from_db()
     return product
+
+
+def extra_codes(rows):
+    """Лишние коды: копии той же базы 1С, что и главная запись. Товар второй базы с тем же
+    названием — не лишний код, а тот же товар в другой базе (S69)."""
+    return rows.exclude(duplicate_of=None).filter(base=F("duplicate_of__base"))
+
+
+def same_base_copies(product: Product) -> list[Product]:
+    """Копии товара из той же базы 1С: лишние коды для экранов «Товары» и «Очередь справочника».
+
+    Копии берутся из prefetch_related("copies"), если он был: без запросов в цикле."""
+    return [copy for copy in product.copies.all() if copy.base == product.base]
 
 
 def search_products(
@@ -345,43 +380,50 @@ def price_products() -> list[dict]:
     ]
 
 
-def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
+def _rebuild_stock(payloads: Callable[..., Iterable[dict]]) -> int:
     """Склады и остатки по товару и складу из среза 1С (S35). Счета 1310–1330 складываются.
 
-    Склад 1С без записи — новая запись без режима документов. Режим, заданный человеком,
-    сборка не меняет. Товар 1С без записи в системе пропускается. Остатки строятся заново."""
-    known = {row.onec_ref: row for row in Warehouse.objects.all()}
-    seen = set()
-    for item in payloads(WAREHOUSES):
-        ref, name = item["Ref_Key"], (item.get("Description") or "")[:255]
-        active = not item.get("DeletionMark", False)
-        seen.add(ref)
-        row = known.get(ref)
-        if row is None:
-            known[ref] = Warehouse.objects.create(onec_ref=ref, name=name, is_active=active)
-        elif (row.name, row.is_active) != (name, active):
-            row.name, row.is_active = name, active
-            row.save(update_fields=["name", "is_active"])
-    Warehouse.objects.exclude(onec_ref__in=seen).update(is_active=False)
-    products = dict(Product.objects.values_list("onec_ref", "id"))
-    total: dict[tuple[int, str], Decimal] = {}
-    for item in payloads(STOCK):
-        product_id = products.get(item.get("Номенклатура_Key", ""))
-        if product_id is None:
-            continue
-        key = (product_id, item.get("Склад_Key", "") or "")
-        total[key] = total.get(key, Decimal(0)) + Decimal(str(item.get("Количество") or 0))
-    names = {ref: row.name for ref, row in known.items()}
+    Склад 1С без записи — новая запись без режима документов; склад второй базы — «без
+    документов» (D-169). Режим, заданный человеком, сборка не меняет. Товар 1С без записи
+    в системе пропускается. Остатки строятся заново."""
+    total: dict[tuple[int, str, str], Decimal] = {}
+    names: dict[tuple[str, str], str] = {}
+    for base in Base.values:
+        known = {row.onec_ref: row for row in Warehouse.objects.filter(base=base)}
+        seen = set()
+        for item in payloads(WAREHOUSES, base):
+            ref, name = item["Ref_Key"], (item.get("Description") or "")[:255]
+            active = not item.get("DeletionMark", False)
+            seen.add(ref)
+            row = known.get(ref)
+            if row is None:
+                docs = Warehouse.Docs.WITHOUT if base == Base.SECOND else Warehouse.Docs.UNSET
+                known[ref] = Warehouse.objects.create(
+                    base=base, onec_ref=ref, name=name, is_active=active, docs=docs
+                )
+            elif (row.name, row.is_active) != (name, active):
+                row.name, row.is_active = name, active
+                row.save(update_fields=["name", "is_active"])
+        Warehouse.objects.filter(base=base).exclude(onec_ref__in=seen).update(is_active=False)
+        names.update({(base, ref): row.name for ref, row in known.items()})
+        products = dict(Product.objects.filter(base=base).values_list("onec_ref", "id"))
+        for item in payloads(STOCK, base):
+            product_id = products.get(item.get("Номенклатура_Key", ""))
+            if product_id is None:
+                continue
+            key = (product_id, base, item.get("Склад_Key", "") or "")
+            total[key] = total.get(key, Decimal(0)) + Decimal(str(item.get("Количество") or 0))
     StockLine.objects.all().delete()
     StockLine.objects.bulk_create(
         [
             StockLine(
                 product_id=product_id,
+                base=base,
                 warehouse_ref=store,
                 quantity=quantity,
-                warehouse=names.get(store, ""),
+                warehouse=names.get((base, store), ""),
             )  # fmt: skip
-            for (product_id, store), quantity in total.items()
+            for (product_id, base, store), quantity in total.items()
             if quantity
         ],
         batch_size=500,
@@ -389,9 +431,16 @@ def _rebuild_stock(payloads: Callable[[str], Iterable[dict]]) -> int:
     return StockLine.objects.count()
 
 
+def two_bases() -> bool:
+    """Подключена вторая база 1С (S69, D-169): у неё есть живой склад. Тогда остаток считается
+    по базам: вторая — весь товар на складе, официальная — товар с документами."""
+    return Warehouse.objects.filter(base=Base.SECOND, is_active=True).exists()
+
+
 def stock_state() -> str:
     """Готовность остатков (S35): «none» — среза нет; «no_modes» — складам не задан режим
-    документов; «ready» — остаток считается."""
+    документов; «ready» — остаток считается. При 2 базах режим складов официальной базы не
+    нужен: склады второй базы CRM создаёт «без документов», и сменить режим им нельзя (D-169)."""
     if not StockLine.objects.exists():
         return "none"
     if not Warehouse.objects.exclude(docs="").exists():
@@ -404,13 +453,26 @@ def stock_of(ids, docs: str) -> dict[int, Decimal]:
     копии (S35).
 
     1 заказ не смешивает режимы документов (решение 7 проекта). Товара нет в срезе — 0."""
+    stores = Q(pk__in=[])
+    for base, ref in Warehouse.objects.filter(docs__in=[docs, Warehouse.Docs.BOTH]).values_list(
+        "base", "onec_ref"
+    ):
+        stores |= Q(base=base, warehouse_ref=ref)
+    return _stock_on(ids, stores)
+
+
+def base_stock(ids, base: str) -> dict[int, Decimal]:
+    """Остаток 1 базы 1С по всем её складам (S69, D-169): вторая — товар на складе, официальная —
+    товар с документами. Главная запись и её копии; товара нет в срезе — 0."""
+    return _stock_on(ids, Q(base=base))
+
+
+def _stock_on(ids, stores: Q) -> dict[int, Decimal]:
+    """Сумма строк среза по главным товарам ids и их копиям на складах stores."""
     ids = list(ids)
     out = dict.fromkeys(ids, Decimal(0))
-    stores = Warehouse.objects.filter(docs__in=[docs, Warehouse.Docs.BOTH]).values_list(
-        "onec_ref", flat=True
-    )
     rows = StockLine.objects.filter(
-        Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), warehouse_ref__in=stores
+        Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), stores
     )
     for product_id, main_id, quantity in rows.values_list(
         "product_id", "product__duplicate_of_id", "quantity"
@@ -427,15 +489,17 @@ def shared_stock() -> bool:
 
 def warehouses() -> list[dict]:
     """Склады 1С для консоли: имя, режим документов, число строк остатка."""
-    counts = dict(
-        StockLine.objects.values("warehouse_ref")
+    counts = {
+        (base, ref): n
+        for base, ref, n in StockLine.objects.values("base", "warehouse_ref")
         .annotate(n=Count("id"))
-        .values_list("warehouse_ref", "n")
-    )
+        .values_list("base", "warehouse_ref", "n")
+    }
     return [
-        {"id": row.pk, "name": row.name, "docs": row.docs, "lines": counts.get(row.onec_ref, 0)}
+        {"id": row.pk, "name": row.name, "base": row.base, "docs": row.docs,
+         "lines": counts.get((row.base, row.onec_ref), 0)}
         for row in Warehouse.objects.filter(is_active=True)
-    ]
+    ]  # fmt: skip
 
 
 def set_warehouse_docs(warehouse_id: int, docs: str) -> Warehouse:
@@ -445,6 +509,9 @@ def set_warehouse_docs(warehouse_id: int, docs: str) -> Warehouse:
     row = Warehouse.objects.filter(pk=warehouse_id, is_active=True).first()
     if row is None:
         raise ApiProblem(404, "not_found")
+    # Вторая база — товар без документов (D-119, D-169): другой режим её складу не дать.
+    if row.base == Base.SECOND and docs != Warehouse.Docs.WITHOUT:
+        raise ApiProblem(409, "second_base_without_docs")
     row.docs = docs
     row.save(update_fields=["docs"])
     return row
@@ -565,7 +632,7 @@ def quality() -> dict:
     priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
     return {
         "products": rows.count(),
-        "extra_codes": rows.exclude(duplicate_of=None).count(),
+        "extra_codes": extra_codes(rows).count(),
         "no_pack": mains.filter(pack_size=None).count(),
         "no_group": mains.filter(group_name="").count(),
         "no_price": mains.exclude(Exists(priced)).count(),
@@ -573,8 +640,9 @@ def quality() -> dict:
 
 
 def ids_by_ref() -> dict[str, int]:
-    """Код 1С товара → номер главной записи товара (S58): строки продаж 1С идут на 1 товар."""
-    rows = Product.objects.values_list("onec_ref", "pk", "duplicate_of_id")
+    """Код 1С товара официальной базы → номер главной записи товара (S58): строки продаж 1С идут
+    на 1 товар. Продажи второй базы CRM пока не читает (D-169, T38)."""
+    rows = Product.objects.filter(base=Base.MAIN).values_list("onec_ref", "pk", "duplicate_of_id")
     return {ref: main or pk for ref, pk, main in rows}
 
 

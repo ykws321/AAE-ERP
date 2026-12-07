@@ -135,6 +135,23 @@ Check 'коннектор: аргументы py, режим изменений 
         $changes[-1] -ceq '--changes' -and $changes.Count -eq 5
 }
 
+Check 'коннектор второй базы: свои файлы, состояние и замок; ONEC_USER из файла' {
+    $main = Get-ConnectorPaths -Root 'C:\CRM'
+    $second = Get-ConnectorPaths -Root 'C:\CRM' -Base second
+    $arguments = Get-ConnectorArguments -Root 'C:\CRM' -Base second -Changes
+    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-second.env'
+    Set-Content -LiteralPath $path -Encoding UTF8 -Value @('ONEC_USER=Продажи', 'ONEC_PASSWORD=не отсюда')
+    $values = Get-ConnectorEnv -Path $path
+    Remove-Item -LiteralPath $path
+    $bad = $true
+    try { Get-ConnectorPaths -Root 'C:\CRM' -Base third | Out-Null } catch { $bad = $false }
+    $main.Env -ceq 'C:\CRM\data\connector.env' -and $main.Mutex -ceq 'AaeCrmConnector' -and
+        $second.Env -ceq 'C:\CRM\data\connector-second.env' -and
+        $second.Log -ceq 'C:\CRM\data\connector-second.log' -and $second.Mutex -ceq 'AaeCrmConnector-second' -and
+        ($arguments -join ' ') -ceq '-3.12 "C:\CRM\connector-1c\agent.py" --state "C:\CRM\data\connector-state-second.json" --changes' -and
+        ($values.Keys -join ',') -ceq 'ONEC_USER' -and $values['ONEC_USER'] -ceq 'Продажи' -and -not $bad
+}
+
 Check 'коннектор: журнал больше предела переносится, меньше — нет' {
     $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.log'
     Set-Content -LiteralPath $path -Value ('x' * 20) -NoNewline
@@ -154,6 +171,19 @@ if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
             $night.Action.Arguments -cnotmatch 'Changes' -and
             [DateTimeOffset]::Parse($night.Trigger.StartBoundary).ToLocalTime().TimeOfDay -eq '20:00:00' -and
             $every.Settings.MultipleInstances -ceq 'IgnoreNew'
+    }
+    Check 'коннектор второй базы: свои задания с -Base second, ночью в 20:30' {
+        $main = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'
+        $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1' -Base second
+        $every, $night = $tasks
+        $names = @($main.Name) + @($tasks.Name)
+        $tasks.Count -eq 2 -and $every.Name -ceq 'AAE CRM 1С вторая база изменения' -and
+            $night.Name -ceq 'AAE CRM 1С вторая база ночью' -and
+            ($names | Select-Object -Unique).Count -eq 4 -and
+            $every.Action.Arguments -cmatch ' -Base second -Changes$' -and
+            $night.Action.Arguments -cmatch ' -Base second$' -and
+            $main[1].Action.Arguments -cnotmatch 'Base' -and
+            [DateTimeOffset]::Parse($night.Trigger.StartBoundary).ToLocalTime().TimeOfDay -eq '20:30:00'
     }
     Check 'задания без окна: conhost --headless, а не голый powershell.exe' {
         $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'

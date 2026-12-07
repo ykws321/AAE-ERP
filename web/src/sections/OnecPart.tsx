@@ -6,7 +6,7 @@ import { copyText } from "../messages";
 import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
+import type { OnecBase, OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
 import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/console/onec";
@@ -70,6 +70,7 @@ function RunRow({ row }: { row: OnecRun }) {
 // Новый ключ: имя, потом ключ 1 раз с кнопкой «Скопировать».
 function IssueWindow(props: { onClose: (changed: boolean) => void }) {
   const [name, setName] = useState("");
+  const [base, setBase] = useState<OnecBase>("main");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,7 +81,7 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
     setBusy(true);
     setError("");
     try {
-      setKey((await postJson<{ name: string; key: string }>(`${API}/tokens`, { name })).key);
+      setKey((await postJson<{ name: string; key: string }>(`${API}/tokens`, { name, base })).key);
     } catch (problem) {
       setError(problemText(problem));
     } finally {
@@ -102,6 +103,17 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
               onChange={(event) => setName(event.target.value)}
             />
             <small className="form-hint">{o.nameHint}</small>
+          </label>
+          <label className="field">
+            <span>{o.base}</span>
+            <select value={base} onChange={(event) => setBase(event.target.value as OnecBase)}>
+              {(["main", "second"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {o.bases[value]}
+                </option>
+              ))}
+            </select>
+            <small className="form-hint">{o.baseHint}</small>
           </label>
           {error && <ErrorLine text={error} />}
           <button className="primary" type="submit" disabled={busy || !name.trim()}>
@@ -221,22 +233,31 @@ export default function OnecPart() {
                 <li key={store.id}>
                   <div>
                     <b>{store.name}</b>
-                    <small className="num">{o.warehouseLines(store.lines)}</small>
+                    <small className="num">
+                      {[
+                        o.baseOf(o.bases[store.base] ?? store.base),
+                        o.warehouseLines(store.lines),
+                      ].join(", ")}
+                    </small>
                   </div>
-                  <select
-                    aria-label={store.name}
-                    value={store.docs}
-                    disabled={busy}
-                    onChange={(event) =>
-                      void setDocs(store.id, event.target.value as OnecWarehouse["docs"])
-                    }
-                  >
-                    {(["", "both", "with", "without"] as const).map((value) => (
-                      <option key={value} value={value}>
-                        {o.warehouseDocs[value]}
-                      </option>
-                    ))}
-                  </select>
+                  {store.base === "second" ? (
+                    <span className="muted">{o.secondStore}</span>
+                  ) : (
+                    <select
+                      aria-label={store.name}
+                      value={store.docs}
+                      disabled={busy}
+                      onChange={(event) =>
+                        void setDocs(store.id, event.target.value as OnecWarehouse["docs"])
+                      }
+                    >
+                      {(["", "both", "with", "without"] as const).map((value) => (
+                        <option key={value} value={value}>
+                          {o.warehouseDocs[value]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </li>
               ))}
             </ul>
@@ -258,6 +279,7 @@ export default function OnecPart() {
                     <b>{token.name}</b>
                     <small className="num">
                       {[
+                        o.baseOf(o.bases[token.base] ?? token.base),
                         o.created(formatMoment(token.created_at)),
                         token.last_seen_at ? o.seen(formatMoment(token.last_seen_at)) : o.neverSeen,
                       ].join(", ")}
