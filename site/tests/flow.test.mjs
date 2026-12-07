@@ -202,3 +202,28 @@ test("below the wall a wet band has round lower corners, none on the side at the
     assert.ok(Math.abs(Flow.corner(100) - 10) < 1e-9, "10% of a narrow band");
   }
 });
+
+/* The frame facts of the page (palette.js FLOWS), read as the page has them. */
+function pageFlows() {
+  const src = readFileSync(new URL("../public/palette/palette.js", import.meta.url), "utf8");
+  const block = src.match(/const FLOWS = (\{[\s\S]*?\n {2}\});/);
+  assert.ok(block, "palette.js names its frame facts");
+  return vm.runInNewContext(`(${block[1]})`);
+}
+
+test("a wet band ends level with the dry ones: its lip hangs no deeper than a heap, the band ends inside the mass, every drip fits reach (owner 07.12)", () => {
+  const reach = +readFileSync(new URL("../public/palette/palette.css", import.meta.url), "utf8").match(/--reach:([\d.]+)/)[1];
+  const flows = Object.values(pageFlows());
+  assert.ok(flows.length >= 2, "both wet bands");
+  for (const f of flows) {
+    const { Flow, wall, band } = load();
+    const it = new Flow(wall, { reach }).add(band(0, 200), f);
+    /* below the band, in parts of the wall: the frame stands lip of its height high on the wall */
+    const below = (row) => row / f.lip - 1;
+    /* the dry heaps end 3-5% of the wall below the band on the page (1440, 1024 and 390 px); the wavy lip between
+       the drips may reach a little deeper, not the 10-12% it did */
+    assert.ok(below(it.lipLow) <= .07, `${f.id}: the lip hangs ${below(it.lipLow).toFixed(3)} of the wall below the band`);
+    assert.ok(f.lip < Math.min(...f.prof), `${f.id}: the band ends inside the mass, no gap above its edge`);
+    assert.ok(below(Math.max(...f.prof)) <= reach, `${f.id}: the longest drip fits reach`);
+  }
+});

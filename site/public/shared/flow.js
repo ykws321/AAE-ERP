@@ -8,7 +8,7 @@
    squeezed, stretched or cut into columns (owner 07.12: no straight cuts, steps or stubs). A drip comes out of the
    lip once, after the intro: its lower part slides down from under the lip (a shift, the shape stays) while its neck
    fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the frame fits `reach`
-   (drips.py takes the last frame where they do), so at rest the page shows the still as it is. A drip near a side of the
+   (drips.py takes a frame where they do), so at rest the page shows the still as it is. A drip near a side of the
    band goes up under the lip as the side comes, so no side ever cuts one. The lip itself never moves.
    A shadow baked into the still would stay behind a drip that moves: the stills carry none (drips.py takes it out),
    and the canvas casts one shadow from the shape it has drawn (SHADOW: the baked one, fitted on both stills). */
