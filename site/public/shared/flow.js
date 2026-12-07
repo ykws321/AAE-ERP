@@ -1,12 +1,14 @@
 /* flow.js: the wet bands of the palette hero, and the unpacker of packed footage (the task layout).
 
-   Flow: one still per band, the product with its drips, cut from real footage. The band ends inside the mass of the
-   product: below its edge the same still runs on to the product's own wavy lip, so there is no line where the band
-   stops. The picture below the wall is drawn in columns. A drip is never squeezed or stretched: its lower part slides
-   down from under the lip (a shift of the picture, the shape stays), once, with a soft ease, after the intro.
-   A drip hangs at most `reach` of the wall height below the band: a longer one shows its tip and less of its stalk.
-   A drip that a side of the band would cut goes up under the lip, so no half drip with a straight edge shows;
-   the lip itself never moves and only rounds off at a corner of the band.
+   Flow: 2 stills per band, cut from real footage and readied by site/tools/drips.py: <id>.webp, the product with its
+   drips, and <id>-lip.webp, the bottom of the same frame with the drips taken off along a smooth curve. The band ends
+   inside the mass of the product: below its edge the still runs on to the product's own wavy lip, so there is no
+   line where the band stops. Below the wall the page draws the lip still and lays each drip over it, whole: never
+   squeezed, stretched or cut into columns (owner 07.12: no straight cuts, steps or stubs). A drip comes out of the
+   lip once, after the intro: its lower part slides down from under the lip (a shift, the shape stays) while its neck
+   fades in at the lip, the two weighted to 1, so the drip stays solid. Every drip of the stills fits `reach`
+   (drips.py made the long ones smaller), so at rest the page shows the still as it is. A drip near a side of the
+   band goes up under the lip as the side comes, so no side ever cuts one. The lip itself never moves.
    A shadow baked into the still would stay behind a drip that moves: the stills carry none (site/tools/unshadow.py),
    and the canvas casts one shadow from the shape it has drawn (SHADOW: the baked one, fitted on both stills). */
 (() => {
@@ -23,7 +25,7 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   /* the shadow under the product, in px of the 1032 px frame: offset right and down, gaussian sigma (canvas blur = 2 sigma) */
   const SHADOW = { color: 'rgba(27,19,16,.38)', dx: 15, dy: 27, sigma: 6.5 };
-  const SEAM = .035;   /* the rows where a drip's neck blends into its shifted stalk, a part of the frame height */
+  const SEAM = .035;   /* the rows where a drip's neck fades into its shifted stalk, a part of the frame height */
   const RAMP = 28;     /* px of band side over which a drip goes up under the lip before the side reaches it */
   const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -62,14 +64,14 @@
     }
     /* band: element. d: frame facts in parts of the frame:
        lip    the row that sits on the lower edge of the band
-       prof   the lowest row of the product in each column (lip and drips)
+       prof   the lowest row of the product in each column (lip and drips) of the still with its drips
        focus  [[band width / frame width, column to centre], ...]; focusSmall for a phone */
     add(band, d) {
-      const it = Object.assign({ band, img: new Image(), t0: this.reduce ? -Infinity : Infinity }, d);
+      const it = Object.assign({ band, img: new Image(), lipImg: new Image(), t0: this.reduce ? -Infinity : Infinity }, d);
       it.ar = d.vw / d.vh;
       /* the drips: runs of columns where the product hangs well below its own lip (the lowest fifth of the profile).
-         A run takes in the flare of its neck too, down the slope to the lip: a drip goes under the lip with its neck,
-         so a cut or a hidden drip leaves a flat lip and no curved stub (owner 07.12). */
+         A run takes in the flare of its neck too, down the slope to the lip: drips.py takes the same runs off
+         the lip still, so a drip that is up leaves the clean lip (owner 07.12). */
       const p = d.prof, n = p.length, base = [...p].sort((a, b) => a - b)[Math.floor(n * .2)], thr = base + .045; it.segs = [];
       let end = 0;
       for (let i = 0; i < n; i++) if (p[i] > thr) {
@@ -77,12 +79,14 @@
         let a = i, b = j;
         while (a > end && p[a - 1] < p[a] && p[a - 1] > base + .006) a--;
         while (b < n && p[b] < p[b - 1] && p[b] > base + .006 && !(p[b] > thr)) b++;
-        it.segs.push({ x0: a / n, x1: b / n, D, lip0: Math.min(p[Math.max(0, a - 1)], p[Math.min(n - 1, b)]), side: 1, off: 0 });
+        it.segs.push({ x0: a / n, x1: b / n, D, lip0: Math.min(p[Math.max(0, a - 1)], p[Math.min(n - 1, b)]), side: 1, off: 0, neck: 1, len: 1 });
         end = b; i = b - 1;
       }
-      it.src = null;
-      it.img.onload = () => { it.src = it.img; this.sig = ''; };
+      /* both stills or none: the drips are drawn over the lip */
+      it.src = it.under = null; let got = 0;
+      it.img.onload = it.lipImg.onload = () => { if (++got === 2) { it.src = it.img; it.under = it.lipImg; this.sig = ''; } };
       it.img.src = this.base + d.id + '.webp';
+      it.lipImg.src = this.base + d.id + '-lip.webp';
       this.items.push(it); return it;
     }
     /* The drips run out of the lip, one band after another (stagger: s between bands). */
@@ -132,9 +136,33 @@
         const ms = now - it.t0 - k * 140, dur = 1300 + len * 2.4, grown = Flow.grow(ms, dur);
         if (ms > -400 && ms < dur) live = true;
         const vis = Math.min(1, Math.max(0, (low - s.yA) / len)) * grown * s.side;
-        s.off = (1 - vis) * len;
+        s.off = (1 - vis) * len; s.len = len;
+        /* the neck comes in over the first third of the way out and goes last on the way up */
+        s.neck = sstep(0, .35, vis);
       });
       return live;
+    }
+    /* One drip over the lip, columns a..b from row yA down: its neck as it is in the still, fading out over F rows,
+       weight w; and the still from row yA + off on, shifted up to yA, fading in over the same rows with the rest of
+       the weight. Where both are there the two add up to 1 and the drip stays solid. Made on 2 spare canvases and laid
+       over the lip with one drawImage, so a drip costs a few calls, not one per column. */
+    lay(ox, src, g, a, b, yA, off, w, F) {
+      const d = this.dpr, cv = this.cv, H = this.H;
+      const t = this.l1 || (this.l1 = document.createElement('canvas')), u = this.l2 || (this.l2 = document.createElement('canvas'));
+      for (const c of [t, u]) if (c.width !== cv.width || c.height !== cv.height) { c.width = cv.width; c.height = cv.height; }
+      const tx = t.getContext('2d'), ux = u.getContext('2d'), kx = src.width / g.fw, ky = src.height / g.fh;
+      const part = (c, d0, s0, s1) => { const sy = s0 * ky, sh = Math.min(src.height - sy, (s1 - s0) * ky); if (sh <= .5) return; c.drawImage(src, (a - g.fx) * kx, sy, (b - a) * kx, sh, a, d0, b - a, sh / ky); };
+      /* the weight down the rows: from at yA to to at yA + F, and to below. destination-in clears the canvas outside
+         the rect too: each canvas holds this drip only. */
+      const weigh = (c, from, to) => { const gr = c.createLinearGradient(0, yA, 0, yA + F); gr.addColorStop(0, `rgba(0,0,0,${from})`); gr.addColorStop(1, `rgba(0,0,0,${to})`);
+        c.globalCompositeOperation = 'destination-in'; c.fillStyle = gr; c.fillRect(a, yA, b - a, H - yA); c.globalCompositeOperation = 'source-over'; };
+      for (const c of [tx, ux]) { c.setTransform(d, 0, 0, d, 0, 0); c.imageSmoothingQuality = 'high'; c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, this.w, H); }
+      if (w > 0) { part(tx, yA, yA, yA + F); weigh(tx, w, 0); }
+      part(ux, yA, yA + off, H + off); weigh(ux, 1 - w, 1);
+      const X = Math.round(a * d), Y = Math.round(yA * d), W = Math.round(b * d) - X, R = cv.height - Y;
+      if (W <= 0 || R <= 0) return;
+      tx.setTransform(1, 0, 0, 1, 0, 0); tx.globalCompositeOperation = 'lighter'; tx.drawImage(u, X, Y, W, R, X, Y, W, R); tx.globalCompositeOperation = 'source-over';
+      ox.save(); ox.setTransform(1, 0, 0, 1, 0, 0); ox.drawImage(t, X, Y, W, R, X, Y, W, R); ox.restore();
     }
     draw() {
       const x = this.x, now = performance.now(), wr = this.wall.getBoundingClientRect(), dt = this.t ? Math.min(100, now - this.t) : 0;
@@ -149,8 +177,8 @@
       }
       if (sig === this.sig) return live;
       this.sig = sig;
-      const d = this.dpr, x1px = 1 / d, cv = this.cv; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
-      /* below the wall the columns go to a second canvas first; it is copied with one shadow under the whole shape */
+      const d = this.dpr, cv = this.cv; x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, this.w, this.H); x.imageSmoothingQuality = 'high';
+      /* below the wall the lip and the drips go to a second canvas first; it is copied with one shadow under the whole shape */
       const o = this.o || (this.o = document.createElement('canvas'));
       if (o.width !== cv.width || o.height !== cv.height) { o.width = cv.width; o.height = cv.height; }
       const ox = o.getContext('2d'); ox.setTransform(d, 0, 0, d, 0, 0); ox.imageSmoothingQuality = 'high';
@@ -160,48 +188,18 @@
         /* the body: inside the band. The clip takes whole device pixels, so no light hairline stays between this band
            and the next one */
         const y0 = this.h, xa = Math.floor(g.bx * d + .01) / d, xb = Math.ceil((g.bx + g.bw) * d - .01) / d;
-        const outL = g.bx < .5, outR = g.bx + g.bw > this.w - .5;
         x.save(); x.beginPath(); x.rect(xa, 0, xb - xa, y0); x.clip(); x.drawImage(src, g.fx, 0, g.fw, g.fh); x.restore();
-        /* the lip and the drips: below the wall, in columns. A drip column takes its rows down to yA as they are and its
-           rows from yA + off on, drawn at yA: the lower part of the drip hangs from the lip, shifted, not scaled. Over the
-           SEAM rows below yA the neck fades into the shifted stalk, so a neck wider than the stalk tapers into it. */
-        const Z = Math.min(16, .2 * g.bw), segs = it.segs;
-        const col = (px) => {
-          const u = (px - g.fx) / g.fw; let k = 0;
-          while (k < segs.length && segs[k].x1 < u) k++;
-          const S = segs[k] && u >= segs[k].x0 ? segs[k] : null, off = S ? S.off : 0, yA = S && off > .01 ? Math.round(S.yA * d) / d : 0;
-          let lf = 0; const de = Math.min(outL ? 1e9 : px - g.bx, outR ? 1e9 : g.bx + g.bw - px);   /* at a corner of the band the lip rounds off */
-          if (de < Z) { const p = this.prof(it, u) * g.fh, len = Math.max(0, (yA && p > yA ? Math.max(yA, p - off) : p) - y0), q = 1 - clamp(de / Z, 0, 1); lf = Math.round(len * (1 - Math.sqrt(1 - q * q)) * d) / d; }
-          return [lf, yA, yA ? off : 0, yA ? 1 - sstep(0, F, off) : 1];
-        };
-        const H = this.H, kx = src.width / g.fw, ky = src.height / g.fh, F = Math.round(SEAM * g.fh * d) / d;
-        const strip = (x0, x1, [lf, yA, off, keep]) => {
-          /* source rows s0..s1 (canvas units) go to d0 */
-          const part = (d0, s0, s1) => { const sy = s0 * ky, sh = Math.min(src.height - sy, (s1 - s0) * ky); if (sh <= .5) return; ox.drawImage(src, (x0 - g.fx) * kx, sy, (x1 - x0) * kx, sh, x0, d0, x1 - x0, sh / ky); };
-          if (!yA) { part(y0, y0 + lf, H + lf); return; }
-          /* at a corner of the band the whole column goes up by lf, the neck of a drip too */
-          const top = yA - lf;
-          part(y0, y0 + lf, yA);
-          /* the seam: both pictures added with weights that sum to 1, so the stalk stays opaque. Rows of 1 device px on
-             the device grid (yA and F are on it): a row edge between device px would leave a light hairline.
-             keep: the neck fades out as the drip goes up, so a drip under the lip leaves no stub of its neck; the stalk
-             takes the rest of the weight, so where both are there the drip stays opaque. */
-          ox.globalCompositeOperation = 'lighter';
-          for (let r = 0; r < F - 1e-6; r += x1px) {
-            const t = sstep(0, F, r + x1px / 2);
-            ox.globalAlpha = (1 - t) * keep; part(top + r, yA + r, yA + r + x1px);
-            ox.globalAlpha = 1 - (1 - t) * keep; part(top + r, yA + off + r, yA + off + r + x1px);
-          }
-          ox.globalAlpha = 1; ox.globalCompositeOperation = 'source-over';
-          part(top + F, yA + off + F, H);
-        };
-        const same = (p, q) => Math.abs(p[0] - q[0]) < .2 && Math.abs(p[1] - q[1]) < .2 && Math.abs(p[2] - q[2]) < .2 && Math.abs(p[3] - q[3]) < .01;
+        /* below the wall: the lip still (the bottom rows of the frame), then each drip that is out, laid over it */
+        const H = this.H, under = it.under, F = Math.round(SEAM * g.fh * d) / d;
         ox.clearRect(xa, y0, xb - xa, H - y0);
-        let s0 = xa, c0 = col(xa + x1px / 2);
-        for (let px = xa + x1px; px <= xb + 1e-6; px += x1px) {
-          const c = px < xb - 1e-6 ? col(px + x1px / 2) : null;
-          if (!c || !same(c, c0)) { strip(s0, Math.min(px, xb), c0); s0 = px; c0 = c; }
+        ox.save(); ox.beginPath(); ox.rect(xa, y0, xb - xa, H - y0); ox.clip();
+        ox.drawImage(under, g.fx, g.fh * (1 - under.height / it.vh), g.fw, g.fh * under.height / it.vh);
+        for (const s of it.segs) {
+          if (s.off > s.len - .01) continue;
+          const a = Math.max(xa, Math.floor((g.fx + s.x0 * g.fw) * d) / d), b = Math.min(xb, Math.ceil((g.fx + s.x1 * g.fw) * d) / d);
+          if (b > a) this.lay(ox, src, g, a, b, Math.round(s.yA * d) / d, s.off, s.neck, F);
         }
+        ox.restore();
         /* the shadow takes device px, the scale of the frame on the page; it is kept below the wall */
         const k = g.fw / it.vw * d, X0 = Math.round(xa * d), Y0 = Math.round(y0 * d), W0 = Math.round(xb * d) - X0;
         x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.beginPath(); x.rect(0, Y0, cv.width, cv.height - Y0); x.clip();

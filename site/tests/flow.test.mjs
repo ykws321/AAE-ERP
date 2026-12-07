@@ -7,7 +7,7 @@ import vm from "node:vm";
    drawImage, a clock the test moves. It counts the videos and the WebGL canvases the hero makes. */
 function load({ wallW = 1000, wallH = 400 } = {}) {
   const made = { video: 0, webgl: 0 }, draws = [], clock = { now: 0 };
-  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); } }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  const ctx = () => new Proxy({ draws, drawImage(...a) { draws.push(a); }, createLinearGradient: () => ({ addColorStop() {} }) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
   const el = (tag) => ({
     tag, style: {}, className: "", attrs: {}, children: [], width: 0, height: 0,
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, append(c) { this.children.push(c); },
@@ -33,7 +33,7 @@ function load({ wallW = 1000, wallH = 400 } = {}) {
 /* a frame of 1032 x 1536 px with 128 columns: the lip at 60%, a drip of 6 columns every 32 columns down to 90% */
 const clip = { id: "rasp", base: "/media/flow/", vw: 1032, vh: 1536, lip: 0.5, focus: [[0.3, 0.5]], prof: Array.from({ length: 128 }, (_, i) => (i % 32 >= 13 && i % 32 < 19 ? 0.9 : 0.6)) };
 
-test("hero: one still per wet band, no footage and no WebGL, on a phone and on a computer", () => {
+test("hero: a still and a lip still per wet band, no footage and no WebGL, on a phone and on a computer", () => {
   for (const reduce of [false, true]) {
     const { Flow, made, wall, band } = load();
     const flow = new Flow(wall, { reduce, base: "/media/flow/" });
@@ -141,4 +141,39 @@ test("a drip takes its neck flare with it: the run reaches down the slope to the
   assert.equal(it.segs[0].x0, 36 / 128, "the left flare goes with the drip");
   assert.equal(it.segs[0].x1, 50 / 128, "the right flare goes with the drip");
   assert.equal(it.segs[0].lip0, .6, "a cut drip leaves the lip flat");
+});
+
+test("below the band the lip still is drawn, and a drip that is up draws nothing of the drip still (owner 07.12)", () => {
+  const { Flow, wall, band, draws, clock } = load();
+  const flow = new Flow(wall, { reach: .3, base: "/media/flow/" });
+  const it = flow.add(band(0, narrow), clip);
+  assert.match(it.lipImg.src, /\/media\/flow\/rasp-lip\.webp$/);
+  flow.size(); flow.play(0);
+  for (clock.now = 0; clock.now <= 5000; clock.now += 16) flow.draw();
+  flow.sig = "";   /* draw the last frame again */
+  draws.length = 0; flow.draw();
+  assert.ok(draws.some((d) => d[0] === it.lipImg), "the lip still");
+  const g = flow.geo(it, wall.getBoundingClientRect());
+  const below = draws.filter((d) => d[0] === it.img && d.length === 9 && d[6] >= 400);
+  assert.ok(below.length > 0, "the drips that are out");
+  for (const s of it.segs) {
+    const left = g.fx + s.x0 * g.fw, right = g.fx + s.x1 * g.fw;
+    if (s.off < s.len - .01) continue;
+    for (const d of below) assert.ok(d[5] + d[7] <= left + .5 || d[5] >= right - .5, `a drip that is up at ${left}-${right} is drawn at ${d[5]}`);
+  }
+});
+
+test("the neck comes in with the drip: none while it is under the lip, whole from a third of the way out", () => {
+  const { Flow, wall, band, clock } = load();
+  const flow = new Flow(wall, { reach: .3 });
+  const it = flow.add(band(0, 300), clip);
+  flow.size(); flow.play(0);
+  clock.now = 0; flow.draw();
+  assert.ok(it.segs.every((s) => s.neck === 0 && s.off === s.len), "all under the lip before the start");
+  let prev = it.segs.map(() => 0);
+  for (clock.now = 16; clock.now <= 5000; clock.now += 16) {
+    flow.draw();
+    it.segs.forEach((s, k) => { assert.ok(s.neck >= prev[k] - 1e-9, "the neck only grows"); prev[k] = s.neck; });
+  }
+  for (const s of it.segs) if (s.off < s.len * .6) assert.equal(s.neck, 1);
 });

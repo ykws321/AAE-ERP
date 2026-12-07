@@ -1,4 +1,5 @@
-// The hero of the palette layout: each wet band is one still of the product with its drips, each dry band one photo.
+// The hero of the palette layout: each wet band is a still of the product with its drips and a lip still without them,
+// each dry band one photo.
 // These tests check that every file a band names is there and that its frame facts match the file, so a band never draws
 // stretched or from a gap.
 import { test } from "node:test";
@@ -22,10 +23,12 @@ const flows = [...src.matchAll(/(\w+): \{ id: '(\w+)', base: '([^']+)', vw: (\d+
   .map((m) => ({ id: m[2], base: m[3], vw: +m[4], vh: +m[5], lip: +m[6] }));
 const heaps = [...src.matchAll(/(\w+): \{ src: '([^']+)', e: ([\d.]+) \}/g)].map((m) => ({ id: m[1], src: m[2], e: +m[3] }));
 
-test("drip bands: one still per band, of the frame size the page uses; no footage left on the site", () => {
+test("drip bands: a still and its lip still per band, of the frame size the page uses; no footage left on the site", () => {
   assert.ok(flows.length >= 2, "the palette layout names its drip stills");
   for (const f of flows) {
     assert.deepEqual(webpSize(readFileSync(file(`${f.base}${f.id}.webp`))), [f.vw, f.vh], `${f.id}.webp`);
+    /* the lip still is the bottom of the frame, from 16 rows above the band edge (site/tools/drips.py) */
+    assert.deepEqual(webpSize(readFileSync(file(`${f.base}${f.id}-lip.webp`))), [f.vw, f.vh - Math.floor(f.lip * f.vh) + 16], `${f.id}-lip.webp`);
     assert.ok(f.lip > .3 && f.lip < .9, `${f.id}: the band edge sits inside the frame`);
     for (const gone of [`${f.id}.mp4`, `${f.id}-a.webp`, `${f.id}-b.webp`]) assert.equal(existsSync(file(`${f.base}${gone}`)), false, gone);
   }
