@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from apps.accounts.models import Role
-from apps.accounts.roles import ALL_SECTIONS
+from apps.accounts.roles import ACTIONS, ALL_SECTIONS
 from apps.agent import catalog as agent_catalog
 from apps.agent import rules as agent_rules
 from apps.agent.models import Fact, Launch, Lesson, Profile, Run, Study
@@ -135,6 +135,14 @@ def test_every_section_has_a_label():
 
 def test_every_role_has_a_label():
     assert keys_of("roles") == set(Role.values)
+
+
+def test_every_right_has_a_name_and_a_group():
+    """Экран «Права ролей» (T37): имя каждого действия и группа по началу кода."""
+    assert keys_of("rightNames") == set(ACTIONS)
+    groups = re.search(r"^    rightGroups: \{\n(.*?)^    \}", STRINGS, re.S | re.M).group(1)
+    named = set(re.findall(r"^      (\w+):", groups, re.M))
+    assert {action.split(".")[0] for action in ACTIONS} <= named
 
 
 def test_every_error_code_has_a_text():

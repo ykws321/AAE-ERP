@@ -22,8 +22,17 @@ from apps.vault import service as vault
 from config.errors import ApiProblem
 
 from . import totp
-from .models import Role, User, normalize_email
-from .permissions import totp_required
+from .models import Role, RoleGrant, User, normalize_email
+from .permissions import grants_of, has_action, sections_of, totp_required
+from .roles import (
+    ACTIONS,
+    ALL_SECTIONS,
+    LEADS,
+    LOCKED_ACTIONS,
+    LOCKED_SECTIONS,
+    SECTIONS,
+    editable_roles,
+)
 
 SETUP_LOCK = 7301  # номер замка базы на время первого запуска
 OWNER = Role.PLATFORM_OWNER
@@ -108,9 +117,12 @@ def change_own_email(user: User, *, email: str, password: str, request=None) -> 
 
 
 def roles_for(actor: User) -> list[str]:
-    """Роли, которые этот человек может выдать. Владельца и агента выдаёт только владелец."""
+    """Роли, которые этот человек может выдать. Владельца и агента выдаёт только владелец.
+    РОП в «Доступах» настраивает права ролей (T37, D-172), сотрудников не заводит."""
     if actor.role == OWNER:
         return list(Role.values)
+    if actor.role == Role.SALES_HEAD:
+        return []
     return [role for role in Role.values if role not in (OWNER, Role.AGENT)]
 
 
@@ -358,6 +370,89 @@ def totp_reset(actor: User, user_id: int, *, request=None) -> User:
         drop_totp(user)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user
+
+
+# --- Права ролей (T37, D-172) ---------------------------------------------------------------
+
+
+def _default(role: str, kind: str, code: str) -> bool:
+    if kind == RoleGrant.Kind.SECTION:
+        return code in SECTIONS.get(role, ())
+    return role in ACTIONS[code]
+
+
+def _locked(kind: str, code: str) -> bool:
+    return code in (LOCKED_SECTIONS if kind == RoleGrant.Kind.SECTION else LOCKED_ACTIONS)
+
+
+def rights_view(actor: User) -> dict:
+    """Права ролей, которые человек настраивает: по каждому разделу и действию — включено ли,
+    умолчание, можно ли менять этому человеку. Порядок разделов — порядок меню."""
+    roles = []
+    for role in editable_roles(actor.role):
+        grants = grants_of(role)
+        items = []
+        for kind, codes in (
+            (RoleGrant.Kind.SECTION, ALL_SECTIONS),
+            (RoleGrant.Kind.ACTION, ACTIONS),
+        ):
+            for code in codes:
+                default = _default(role, kind, code)
+                allowed = grants.get((kind, code), default)
+                items.append({"kind": kind, "code": code, "allowed": allowed, "default": default,
+                              "editable": _may_set(actor, kind, code, not allowed),
+                              "locked": _locked(kind, code)})  # fmt: skip
+        roles.append({"role": role, "items": items})
+    return {"roles": roles}
+
+
+def _may_set(actor: User, kind: str, code: str, allowed: bool) -> bool:
+    """Может ли человек поставить это значение. Опасное право — только владелец платформы.
+    Руководитель выдаёт только то, что есть у него самого; выключить может любое не опасное."""
+    if actor.role == OWNER:
+        return True
+    if actor.role not in LEADS or _locked(kind, code):
+        return False
+    if not allowed:
+        return True
+    if kind == RoleGrant.Kind.SECTION:
+        return code in sections_of(actor)
+    return has_action(actor, code)
+
+
+def set_grant(actor: User, *, role: str, kind: str, code: str, allowed: bool | None,
+              request=None) -> dict:  # fmt: skip
+    """Включает или выключает раздел или действие роли. allowed=None — вернуть умолчание.
+
+    Значение, равное умолчанию, строку не хранит. Изменение идёт в журнал действий."""
+    if kind not in RoleGrant.Kind.values:
+        raise ApiProblem(422, "bad_right")
+    if code not in (ALL_SECTIONS if kind == RoleGrant.Kind.SECTION else ACTIONS):
+        raise ApiProblem(422, "bad_right")
+    if role not in editable_roles(actor.role):
+        raise ApiProblem(403, "forbidden")
+    default = _default(role, kind, code)
+    wanted = default if allowed is None else bool(allowed)
+    if _locked(kind, code) and actor.role != OWNER:
+        raise ApiProblem(403, "right_locked")
+    with transaction.atomic():
+        row = RoleGrant.objects.select_for_update().filter(role=role, kind=kind, code=code).first()
+        was = row.allowed if row is not None else default
+        if wanted != was and not _may_set(actor, kind, code, wanted):
+            raise ApiProblem(403, "right_not_yours")
+        if wanted == default:
+            if row is not None:
+                row.delete()
+        elif row is None:
+            RoleGrant.objects.create(role=role, kind=kind, code=code, allowed=wanted,
+                                     changed_by=actor)  # fmt: skip
+        else:
+            row.allowed, row.changed_by = wanted, actor
+            row.save(update_fields=["allowed", "changed_by", "changed_at"])
+    if wanted != was:
+        data = {"role": role, "kind": kind, "code": code, "allowed": wanted, "was": was}
+        record("access.right_changed", actor=actor, request=request, data=data)
+    return rights_view(actor)
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

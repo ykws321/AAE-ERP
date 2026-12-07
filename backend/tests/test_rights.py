@@ -1,0 +1,239 @@
+"""Права ролей (T37, D-172): умолчания roles.py с поправками руководителя.
+
+Владелец платформы меняет права всех ролей, кроме своей. Директор и РОП — права менеджера,
+руководителя группы и менеджера по закупу, и только в пределах своих прав. Опасные права
+меняет только владелец. Отказ раздела проверяет каждый маршрут API."""
+
+import pytest
+from django.test import RequestFactory
+from django.utils import timezone
+
+from apps.accounts.models import Role, RoleGrant, User
+from apps.accounts.permissions import actions_of, menu_of
+from apps.accounts.roles import ACTIONS, MENU, actions_for
+from apps.audit.models import AuditLog
+from apps.clients.models import Client
+from apps.orders.models import Order
+from config.api import api
+from config.errors import ApiProblem
+
+from .conftest import do_login, post_json
+
+RIGHTS = "/api/v1/rights"
+
+
+def right(client, role, code, allowed, kind="action"):
+    return post_json(client, RIGHTS, {"role": role, "kind": kind, "code": code, "allowed": allowed})
+
+
+@pytest.fixture
+def staff(make_user):
+    return {
+        "owner": make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER),
+        "director": make_user(email="boss@example.kz", role=Role.DIRECTOR),
+        "head": make_user(email="head@example.kz", role=Role.SALES_HEAD),
+        "manager": make_user(email="mgr@example.kz", role=Role.MANAGER),
+        "other": make_user(email="mgr2@example.kz", role=Role.MANAGER),
+        "lead": make_user(email="lead@example.kz", role=Role.TEAM_LEAD),
+    }
+
+
+def test_without_grants_every_role_keeps_the_defaults(db):
+    for role in Role.values:
+        user = User(email=f"{role}@example.kz", role=role)
+        assert menu_of(user) == MENU[role], role
+        assert actions_of(user) == actions_for(role), role
+
+
+def test_director_turns_off_orders_for_managers_and_turns_them_back(client, staff):
+    do_login(client, "boss@example.kz")
+    answer = right(client, "manager", "orders", False, kind="section")
+    assert answer.status_code == 200, answer.json()
+    row = next(item for item in answer.json()["roles"] if item["role"] == "manager")
+    orders = next(item for item in row["items"] if item["code"] == "orders")
+    assert (orders["allowed"], orders["default"]) == (False, True)
+    log = AuditLog.objects.get(action="access.right_changed")
+    assert (log.actor_email, log.data) == (
+        "boss@example.kz",
+        {"role": "manager", "kind": "section", "code": "orders", "allowed": False, "was": True},
+    )
+
+    do_login(client, "mgr@example.kz")
+    assert "orders" not in client.get("/api/v1/me").json()["menu"]
+    assert client.get("/api/v1/orders/list").json() == {"error": "forbidden"}
+
+    do_login(client, "boss@example.kz")
+    assert right(client, "manager", "orders", None, kind="section").status_code == 200
+    assert not RoleGrant.objects.exists()  # умолчание строку не хранит
+    do_login(client, "mgr@example.kz")
+    assert "orders" in client.get("/api/v1/me").json()["menu"]
+    assert client.get("/api/v1/orders/list").status_code == 200
+
+
+def test_sales_head_grants_only_own_rights_of_the_led_roles(client, staff):
+    do_login(client, "head@example.kz")
+    view = client.get(RIGHTS).json()["roles"]
+    assert [row["role"] for row in view] == ["manager", "team_lead", "purchaser"]
+    items = {item["code"]: item for item in view[0]["items"]}
+    # Экран пишет причину: опасное право — владельца, чужое право — нет у РОП.
+    assert (items["reports.export"]["editable"], items["reports.export"]["locked"]) == (False, True)
+    assert (items["orders.pay"]["editable"], items["orders.pay"]["locked"]) == (False, False)
+    assert (items["orders.work"]["editable"], items["orders.work"]["locked"]) == (True, False)
+    # Своё право РОП выдаёт руководителю группы.
+    assert right(client, "team_lead", "deals.settings", True).status_code == 200
+    # Права, которого нет у РОП, он не выдаёт: оплата заказа — бухгалтерия.
+    assert right(client, "manager", "orders.pay", True).json() == {"error": "right_not_yours"}
+    # Опасное право — только владелец платформы, даже если оно есть у РОП.
+    assert right(client, "manager", "reports.export", True).json() == {"error": "right_locked"}
+    assert right(client, "manager", "access", True, kind="section").json() == {
+        "error": "right_locked"}  # fmt: skip
+    # Роль директора и свою роль РОП не настраивает.
+    assert right(client, "director", "orders.all", False).json() == {"error": "forbidden"}
+    assert right(client, "sales_head", "orders.all", False).json() == {"error": "forbidden"}
+    # Выключить РОП может не опасное право роли.
+    assert right(client, "purchaser", "orders.purchase", False).status_code == 200
+    assert right(client, "manager", "nope.nope", True).json() == {"error": "bad_right"}
+    # Закуп по отметке «Товара нет» у РОП есть: он даёт его менеджерам.
+    assert right(client, "manager", "orders.purchase", True).status_code == 200
+    assert set(RoleGrant.objects.values_list("role", "code", "allowed")) == {
+        ("team_lead", "deals.settings", True), ("purchaser", "orders.purchase", False),
+        ("manager", "orders.purchase", True)}  # fmt: skip
+
+    do_login(client, "lead@example.kz")
+    assert "deals.settings" in client.get("/api/v1/me").json()["actions"]
+    # Маршрут с правом действия пускает менеджера по выданному праву.
+    do_login(client, "mgr@example.kz")
+    assert client.get("/api/v1/orders/purchases").status_code == 200
+
+
+def test_turned_off_home_screen_leaves_the_rest_of_the_menu(db):
+    RoleGrant.objects.create(role="manager", kind="section", code="my_day", allowed=False)
+    user = User(email="m@example.kz", role="manager")
+    assert menu_of(user) == MENU["manager"][1:]
+    assert MENU["manager"][0] == "my_day"
+
+
+def test_owner_changes_locked_rights_but_not_the_owner_role(client, staff):
+    do_login(client, "owner@example.kz")
+    roles = {row["role"] for row in client.get(RIGHTS).json()["roles"]}
+    assert roles == set(Role.values) - {"platform_owner", "agent"}
+    assert right(client, "manager", "reports.export", True).status_code == 200
+    assert right(client, "platform_owner", "console", False, kind="section").json() == {
+        "error": "forbidden"}  # fmt: skip
+    do_login(client, "mgr@example.kz")
+    assert "reports.export" in client.get("/api/v1/me").json()["actions"]
+
+
+def test_director_opens_a_section_the_role_lacks(client, staff):
+    do_login(client, "mgr@example.kz")
+    assert client.get("/api/v1/site/catalog").json() == {"error": "forbidden"}
+    do_login(client, "boss@example.kz")
+    assert right(client, "manager", "site", True, kind="section").status_code == 200
+    do_login(client, "mgr@example.kz")
+    assert "site" in client.get("/api/v1/me").json()["menu"]
+    assert client.get("/api/v1/site/catalog").status_code == 200
+
+
+def test_access_section_given_to_another_role_does_not_let_it_edit_rights(client, staff,
+                                                                          make_user):  # fmt: skip
+    """Владелец открыл «Доступы» бухгалтеру: права ролей меняют только владелец, директор и
+    РОП — проверка роли стоит в сервисе, не только в разделе."""
+    make_user(email="acc@example.kz", role=Role.ACCOUNTANT)
+    do_login(client, "owner@example.kz")
+    assert right(client, "accountant", "access", True, kind="section").status_code == 200
+    do_login(client, "acc@example.kz")
+    assert client.get(RIGHTS).json() == {"roles": []}
+    assert right(client, "manager", "orders.all", True).json() == {"error": "forbidden"}
+    assert right(client, "manager", "orders.all", False).json() == {"error": "forbidden"}
+    assert set(RoleGrant.objects.values_list("role", "code")) == {("accountant", "access")}
+
+
+def test_people_without_the_access_section_do_not_see_rights(client, staff):
+    for email in ("mgr@example.kz", "lead@example.kz"):
+        do_login(client, email)
+        assert client.get(RIGHTS).json() == {"error": "forbidden"}
+        assert right(client, "manager", "orders.all", True).json() == {"error": "forbidden"}
+    assert not RoleGrant.objects.exists()
+
+
+def test_grant_opens_and_closes_orders_of_other_managers(client, staff):
+    cafe = Client.objects.create(name="Проба кафе", name_key="проба кафе", city="Алматы")
+    order = Order.objects.create(client=cafe, owner=staff["manager"], stage_at=timezone.now())
+    do_login(client, "mgr2@example.kz")
+    assert client.get(f"/api/v1/orders/{order.pk}").json() == {"error": "not_found"}
+
+    do_login(client, "boss@example.kz")
+    assert right(client, "manager", "orders.all", True).status_code == 200
+    do_login(client, "mgr2@example.kz")
+    assert client.get(f"/api/v1/orders/{order.pk}").status_code == 200
+
+    do_login(client, "boss@example.kz")
+    assert right(client, "manager", "orders.all", None).status_code == 200
+    do_login(client, "mgr2@example.kz")
+    assert client.get(f"/api/v1/orders/{order.pk}").json() == {"error": "not_found"}
+
+
+def _operations():
+    for prefix, router in api._routers:
+        for path, path_view in router.path_operations.items():
+            for operation in path_view.operations:
+                section = getattr(operation.view_func, "section", None)
+                if section:
+                    yield f"{prefix}{path}", operation, section
+
+
+def _refused(operation, user) -> str:
+    request = RequestFactory().get("/")
+    request.user = user
+    try:
+        operation.view_func(request)
+    except ApiProblem as problem:
+        return f"{problem.status} {problem.code}"
+    except Exception as problem:  # маршрут пустил человека дальше проверки
+        return type(problem).__name__
+    return "passed"
+
+
+def test_every_route_refuses_every_role_without_its_section(db):
+    """Матрица «роль × маршрут»: роль без раздела получает 403 на каждом маршруте раздела."""
+    checked = 0
+    for role in Role.values:
+        user = User(email=f"{role}@example.kz", role=role, totp_on=timezone.now())
+        for full, operation, section in _operations():
+            if section in MENU[role]:
+                continue
+            assert _refused(operation, user) == "403 forbidden", (role, full)
+            checked += 1
+    print("пар маршрут и роль без раздела:", checked)
+    assert checked > 500
+
+
+def test_every_route_refuses_every_role_without_its_action(db):
+    """Роль с разделом, но без действия маршрута получает 403 до работы маршрута."""
+    checked = 0
+    for role in Role.values:
+        user = User(email=f"{role}@example.kz", role=role, totp_on=timezone.now())
+        for full, operation, section in _operations():
+            action = getattr(operation.view_func, "action", None)
+            if section not in MENU[role] or not action or role in ACTIONS[action]:
+                continue
+            assert _refused(operation, user) == "403 forbidden", (role, full, action)
+            checked += 1
+    print("пар маршрут и роль без действия:", checked)
+    assert checked > 100
+
+
+def test_turned_off_section_refuses_every_route_of_it(db):
+    RoleGrant.objects.create(role="manager", kind="section", code="orders", allowed=False)
+    user = User(email="m@example.kz", role="manager")
+    routes = [operation for full, operation, section in _operations() if section == "orders"]
+    assert len(routes) > 20
+    assert {_refused(operation, user) for operation in routes} == {"403 forbidden"}
+
+
+def test_old_grant_of_a_removed_right_opens_nothing(db):
+    RoleGrant.objects.create(role="manager", kind="section", code="no_such_section", allowed=True)
+    RoleGrant.objects.create(role="manager", kind="action", code="no.such", allowed=True)
+    user = User(email="m@example.kz", role="manager")
+    assert menu_of(user) == MENU["manager"]
+    assert actions_of(user) == actions_for("manager")

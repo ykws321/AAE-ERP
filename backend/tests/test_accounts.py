@@ -180,11 +180,15 @@ def add(client, **extra):
 
 
 @pytest.mark.parametrize("role", [Role.MANAGER, Role.SALES_HEAD, Role.ACCOUNTANT])
-def test_role_without_the_section_cannot_touch_users(client, make_user, role):
+def test_role_without_user_management_cannot_touch_users(client, make_user, role):
     target = make_user(email="target@example.kz")
     make_user(role=role)
     do_login(client)
-    assert client.get(USERS).json() == {"error": "forbidden"}
+    # РОП видит «Доступы» ради прав ролей (T37, D-172): список без ролей для выдачи.
+    if role == Role.SALES_HEAD:
+        assert client.get(USERS).json()["roles"] == []
+    else:
+        assert client.get(USERS).json() == {"error": "forbidden"}
     assert add(client).status_code == 403
     assert post_json(client, f"{USERS}/{target.id}", {"role": "director"}).status_code == 403
     assert (

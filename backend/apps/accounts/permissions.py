@@ -1,4 +1,7 @@
-"""Права на разделы. Каждый маршрут API называет раздел, к которому он относится."""
+"""Права на разделы. Каждый маршрут API называет раздел, к которому он относится.
+
+Права роли = умолчания roles.py с поправками таблицы RoleGrant (T37, D-172). Все проверки идут
+через sections_of и has_action: правка прав действует со следующего запроса."""
 
 from functools import wraps
 
@@ -6,7 +9,8 @@ from django.conf import settings
 
 from config.errors import ApiProblem
 
-from .roles import ACTIONS, ALL_SECTIONS, menu_for
+from .models import RoleGrant
+from .roles import ACTIONS, ALL_SECTIONS, SECTIONS, menu_from
 
 
 def totp_required(user) -> bool:
@@ -19,6 +23,52 @@ def totp_setup_needed(user) -> bool:
     return totp_required(user) and user.totp_on is None
 
 
+def grants_of(role: str) -> dict[tuple[str, str], bool]:
+    """Поправки прав роли: (вид, код) → включено. Код, которого больше нет в roles.py, ничего
+    не открывает: меню строится по ALL_SECTIONS, действия — по ACTIONS."""
+    rows = RoleGrant.objects.filter(role=role).values_list("kind", "code", "allowed")
+    return {(kind, code): allowed for kind, code, allowed in rows}
+
+
+def _grants(user) -> dict[tuple[str, str], bool]:
+    """Поправки прав роли человека. Читаются 1 раз на объект человека, то есть на запрос."""
+    role = getattr(user, "role", "")
+    cached = getattr(user, "_role_grants", None)
+    if cached is None or cached[0] != role:
+        cached = (role, grants_of(role) if role else {})
+        user._role_grants = cached
+    return cached[1]
+
+
+def sections_of(user) -> set[str]:
+    """Разделы человека: умолчание роли с поправками."""
+    role = getattr(user, "role", "")
+    sections = set(SECTIONS.get(role, ()))
+    for (kind, code), allowed in _grants(user).items():
+        if kind == RoleGrant.Kind.SECTION:
+            if allowed:
+                sections.add(code)
+            else:
+                sections.discard(code)
+    return sections
+
+
+def menu_of(user) -> list[str]:
+    return menu_from(getattr(user, "role", ""), sections_of(user))
+
+
+def has_action(user, action: str) -> bool:
+    """Есть ли у человека право на действие. Для выбора внутри маршрута."""
+    found = _grants(user).get((RoleGrant.Kind.ACTION, action))
+    if found is not None:
+        return found
+    return getattr(user, "role", "") in ACTIONS[action]
+
+
+def actions_of(user) -> list[str]:
+    return sorted(action for action in ACTIONS if has_action(user, action))
+
+
 def require_section(section: str):
     """Пускает только роль, у которой есть этот раздел. Иначе ответ 403 forbidden."""
     if section not in ALL_SECTIONS:
@@ -27,7 +77,7 @@ def require_section(section: str):
     def decorator(view):
         @wraps(view)
         def wrapper(request, *args, **kwargs):
-            if section not in menu_for(request.user.role):
+            if section not in sections_of(request.user):
                 raise ApiProblem(403, "forbidden")
             # Директор и владелец платформы работают только с настроенным вторым фактором.
             if totp_setup_needed(request.user):
@@ -40,11 +90,6 @@ def require_section(section: str):
     return decorator
 
 
-def has_action(user, action: str) -> bool:
-    """Есть ли у человека право на действие. Для выбора внутри маршрута."""
-    return user.role in ACTIONS[action]
-
-
 def require_action(action: str):
     """Пускает только роль, которой разрешено это действие. Ставьте под require_section."""
     if action not in ACTIONS:
@@ -53,7 +98,7 @@ def require_action(action: str):
     def decorator(view):
         @wraps(view)
         def wrapper(request, *args, **kwargs):
-            if request.user.role not in ACTIONS[action]:
+            if not has_action(request.user, action):
                 raise ApiProblem(403, "forbidden")
             return view(request, *args, **kwargs)
 
