@@ -6113,6 +6113,13 @@ select:not([multiple]):not([size]) {
 .pay-head b {
   overflow-wrap: anywhere;
 }
+/* Сумма отгрузки — главное число строки: крупнее и жирнее имени клиента (владелец 07.12). */
+.pay-head .num {
+  font-size: var(--t-xl);
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
 .pay-meta,
 .pay-row small {
   font-size: var(--t-s);
