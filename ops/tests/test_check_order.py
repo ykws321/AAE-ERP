@@ -296,6 +296,39 @@ class CheckOrderTest(unittest.TestCase):
                 self.write("web/src/App.css", f".a {{ transition: {value}; }}\n")
                 self.assert_problem("web/src/App.css: переход меняет")
 
+    def test_text_file_without_encoding(self):
+        bad = [
+            "Path('a').read_text()",
+            "Path('a').write_text('x')",
+            "open('a')",
+            "open('a', 'w')",
+            "open('a', mode='rt')",
+            "Path('a').open()",
+            "Path('a').open('w')",
+        ]
+        for code in bad:
+            with self.subTest(code=code):
+                self.write("ops/x.py", f"{code}\n")
+                self.assert_problem("ops/x.py:1: файл читается или пишется текстом без encoding")
+
+    def test_text_file_with_encoding_or_bytes_is_allowed(self):
+        good = [
+            "Path('a').read_text(encoding='utf-8')",
+            "Path('a').read_text('utf-8')",
+            "Path('a').write_text('x', 'utf-8')",
+            "Path('a').read_bytes()",
+            "open('a', 'rb')",
+            "open('a', 'w', encoding='utf-8')",
+            "Path('a').open('rb')",
+            "Image.open(data)",
+            "zip.open('word/document.xml')",
+            "urlopen('https://a')",
+        ]
+        self.write("ops/README.md", "# ops\n")
+        self.write("ops/x.py", "\n".join(good) + "\n")
+        self.write("ops/broken.py", "def (:\n")  # файл с ошибкой синтаксиса не роняет проверку
+        self.assertEqual(self.problems(), [])
+
     def test_good_transition_is_allowed(self):
         self.write(
             "web/src/App.css",

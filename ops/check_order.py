@@ -12,8 +12,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+# .worktrees — копии репозитория на ПК разработки (git worktree): их проверяет своя ветка.
 SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "dist", "staticfiles", "data",
+    ".git", ".worktrees", "node_modules", ".venv", "dist", "staticfiles", "data",
     "__pycache__", ".pytest_cache", ".ruff_cache",
 }  # fmt: skip
 REQUIRED = [
@@ -66,6 +67,9 @@ CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 RAW_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 BAD_TRANSITION = re.compile(r"transition[^;]*\b(all|width|height|top|left)\b")
+# Номер позиционного аргумента encoding у Path.read_text и Path.write_text.
+TEXT_FILE_CALLS = {"read_text": 0, "write_text": 1}
+TEXT_MODE = re.compile(r"[rwax+t]+")
 
 
 def walk(root: Path):
@@ -216,6 +220,44 @@ def check_risks(root: Path, problems: list[str]) -> None:
             problems.append(f"risks.csv:{number}: пустое поле")
 
 
+def _text_mode(mode: ast.expr | None) -> bool:
+    """Режим open() текстовый: режима нет или строка режима без «b». Режим-переменная не судится."""
+    if mode is None:
+        return True
+    is_text = isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+    return is_text and TEXT_MODE.fullmatch(mode.value) is not None
+
+
+def unspecified_encoding(text: str) -> list[int]:
+    """Строки кода, где файл читается или пишется текстом без encoding.
+
+    Без encoding Python на Windows берёт кодировку системы (cp1251), а файлы репозитория
+    в UTF-8: тест или скрипт падает только на ПК Windows (T31)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or any(k.arg == "encoding" for k in node.keywords):
+            continue
+        func, args = node.func, node.args
+        mode = next((k.value for k in node.keywords if k.arg == "mode"), None)
+        if isinstance(func, ast.Attribute) and func.attr in TEXT_FILE_CALLS:
+            bad = len(args) <= TEXT_FILE_CALLS[func.attr]
+        elif isinstance(func, ast.Name) and func.id == "open":
+            bad = _text_mode(mode or (args[1] if len(args) > 1 else None))
+        elif isinstance(func, ast.Attribute) and func.attr == "open":
+            # Path.open(режим): первый аргумент — режим. Image.open(файл), zip.open(имя) — не режим.
+            first = mode or (args[0] if args else None)
+            bad = first is None or (isinstance(first, ast.Constant) and _text_mode(first))
+        else:
+            continue
+        if bad:
+            lines.append(node.lineno)
+    return sorted(lines)
+
+
 def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
     for path in files:
         relative = path.relative_to(root).as_posix()
@@ -227,6 +269,12 @@ def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
         text = path.read_text(encoding="utf-8", errors="replace")
         if any(pattern.search(text) for pattern in SECRET_PATTERNS):
             problems.append(f"{relative}: в файле лежит ключ или секрет")
+        if path.suffix == ".py":
+            problems += [
+                f"{relative}:{line}: файл читается или пишется текстом без encoding; "
+                'на Windows это cp1251, нужен encoding="utf-8"'
+                for line in unspecified_encoding(text)
+            ]
         in_web = relative.startswith("web/src/")
         if in_web and path.suffix == ".tsx":
             clean = BLOCK_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text)
