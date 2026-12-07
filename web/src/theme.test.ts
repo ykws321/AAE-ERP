@@ -58,9 +58,6 @@ const PAIRS: [string, string, number][] = [
   ["rail-ink", "rail", 4.5],
   ["rail-ink-on", "rail", 4.5],
   ["rail-mark", "rail", 3],
-  // Знак компании на колонке — элемент без текста: 3:1.
-  ["brand", "rail", 3],
-  ["brand-ink", "brand", 4.5],
   ["cat-1", "surface", 3],
   ["cat-2", "surface", 3],
   ["cat-3", "surface", 3],

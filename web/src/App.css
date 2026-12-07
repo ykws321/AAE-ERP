@@ -47,8 +47,16 @@
 
 .brand-line {
   display: flex;
-  gap: 12px;
+  gap: 16px;
   align-items: center;
+}
+
+/* Логотип-ярлык компании на входе (D-166): картинка своего цвета, тема его не меняет. */
+.brand-label {
+  display: block;
+  flex-shrink: 0;
+  width: auto;
+  height: 88px;
 }
 
 .brand small {
@@ -133,19 +141,56 @@
   grid-template-columns: var(--rail-w) var(--views-w) minmax(0, 1fr);
 }
 
-/* Знак компании */
+/* Развёрнутая колонка разделов: значки с полными именами (D-166). */
+.shell.rail-wide {
+  grid-template-columns: var(--rail-w-wide) minmax(0, 1fr);
+}
+
+.shell.rail-wide.has-views {
+  grid-template-columns: var(--rail-w-wide) var(--views-w) minmax(0, 1fr);
+}
+
+/* Знак компании: логотип «aae» (D-166). Картинка своего цвета, тема его не меняет. */
 .mark {
-  display: grid;
+  display: block;
   flex-shrink: 0;
-  place-items: center;
   width: 40px;
   height: 40px;
-  font-size: var(--t-s);
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: var(--brand-ink);
-  background: var(--brand);
+  object-fit: cover;
   border-radius: var(--r-m);
+}
+
+.rail-brand {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+/* Свёрнутая колонка: только знак. Имя компании — в подсказке. */
+.rail-brand .brand {
+  display: none;
+}
+
+.rail-wide .rail-brand {
+  justify-content: flex-start;
+  padding: 0 6px;
+}
+
+.rail-wide .rail-brand .brand {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--t-m);
+  color: var(--rail-ink-on);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-wide .rail-brand .brand small {
+  color: var(--rail-ink);
 }
 
 .rail {
@@ -224,6 +269,99 @@
   height: 20px;
 }
 
+/* Развёрнутая колонка: пункт в строку, значок слева, полное имя справа (D-166). */
+.rail-wide .rail .nav button {
+  flex-direction: row;
+  gap: 12px;
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: var(--t-m);
+  text-align: left;
+}
+
+.rail-wide .rail .nav button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-wide .rail .nav button[aria-current="page"]::before {
+  top: 10px;
+  bottom: 10px;
+}
+
+/* Группа развёрнутой колонки: заголовок со стрелкой, разделы группы с отступом. */
+.rail-group {
+  display: grid;
+  gap: 2px;
+}
+
+.rail-group.open {
+  padding-bottom: 4px;
+}
+
+.rail-wide .rail .nav .rail-group > button:not(.rail-group-head) {
+  padding-left: 22px;
+}
+
+.rail .nav .rail-chevron {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  transition: transform var(--fast) var(--ease);
+}
+
+.rail-group.open .rail-chevron {
+  transform: rotate(180deg);
+}
+
+/* Кнопка «Развернуть меню» над профилем. Свёрнутая колонка: только значок. */
+.rail-toggle {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: var(--t-m);
+  font-weight: 500;
+  color: var(--rail-ink);
+  background: none;
+  border: 0;
+  border-radius: var(--r-m);
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.rail-toggle:hover {
+  color: var(--rail-ink-on);
+  background: var(--rail-hover);
+}
+
+.rail-toggle svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.shell:not(.rail-wide) .rail-toggle span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rail-wide .rail-toggle {
+  justify-content: flex-start;
+}
+
 /* Фокус клавиатуры на зелёной колонке: светлая рамка, графитовая там не видна. */
 .rail :focus-visible {
   outline-color: var(--rail-ink-on);
@@ -232,13 +370,13 @@
 /* Невысокий экран: колонка показывает только значки. Имя раздела — во всплывающей подсказке
    и для чтения с экрана. Так 13 разделов помещаются в экран 1280×720 без прокрутки (S62). */
 @media (max-height: 820px) {
-  .rail .nav button {
+  .shell:not(.rail-wide) .rail .nav button {
     min-height: 40px;
     padding: 0;
     justify-content: center;
   }
 
-  .rail .nav button span {
+  .shell:not(.rail-wide) .rail .nav button span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -247,7 +385,7 @@
     white-space: nowrap;
   }
 
-  .rail .nav button[aria-current="page"]::before {
+  .shell:not(.rail-wide) .rail .nav button[aria-current="page"]::before {
     top: 8px;
     bottom: 8px;
   }
@@ -509,7 +647,24 @@
   margin-left: auto;
 }
 
-/* Окно «Все разделы» на телефоне */
+/* Окно «Все разделы» на телефоне: разделы по группам колонки (D-166). */
+.more-groups {
+  display: grid;
+  gap: 14px;
+}
+
+.more-groups section {
+  display: grid;
+  gap: 8px;
+}
+
+.more-groups h3 {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
 .more-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
