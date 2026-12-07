@@ -87,3 +87,32 @@ class User(AbstractUser):
     def save(self, *args, **kwargs):
         self.email = normalize_email(self.email)
         super().save(*args, **kwargs)
+
+
+class RoleGrant(models.Model):
+    """Право роли вместо умолчания из кода (T37, D-172): раздел или действие включено либо
+    выключено. Строки нет — действует умолчание roles.py. Меняют владелец платформы, директор
+    и РОП (service.set_grant); каждое изменение идёт в журнал действий."""
+
+    class Kind(models.TextChoices):
+        SECTION = "section", "раздел"
+        ACTION = "action", "действие"
+
+    role = models.CharField(max_length=32, choices=Role.choices)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    code = models.CharField(max_length=64)
+    allowed = models.BooleanField()
+    changed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["role", "kind", "code"], name="accounts_rolegrant_uniq"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.role} {self.kind} {self.code} {self.allowed}"

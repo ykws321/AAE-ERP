@@ -1,6 +1,7 @@
 """Маршруты профиля (каждая роль) и раздела «Доступы»."""
 
 from datetime import datetime
+from typing import Literal
 
 from django.contrib.auth import update_session_auth_hash
 from ninja import Router, Schema
@@ -147,6 +148,53 @@ def reset_second_factor(request, user_id: int):
 def reset_password(request, user_id: int, body: NewPasswordIn):
     service.reset_password(request.user, user_id, password=body.password, request=request)
     return {"ok": True}
+
+
+# ---------- Права ролей (T37, D-172) ----------
+
+rights = Router(tags=["access"])
+
+
+class RightOut(Schema):
+    kind: Literal["section", "action"]
+    code: str
+    allowed: bool
+    default: bool
+    editable: bool
+
+
+class RoleRightsOut(Schema):
+    role: str
+    items: list[RightOut]
+
+
+class RightsOut(Schema):
+    roles: list[RoleRightsOut]
+
+
+class RightIn(Schema):
+    role: str = Field(max_length=32)
+    kind: Literal["section", "action"]
+    code: str = Field(max_length=64)
+    # null — вернуть умолчание роли.
+    allowed: bool | None = None
+
+
+@rights.get("", response=RightsOut)
+@require_section("access")
+def list_rights(request):
+    """Права ролей, которые человек настраивает: владелец — всех, директор и РОП — менеджеров,
+    руководителей групп и закупа."""
+    return service.rights_view(request.user)
+
+
+@rights.post("", response=RightsOut)
+@require_section("access")
+def set_right(request, body: RightIn):
+    return service.set_grant(
+        request.user, role=body.role, kind=body.kind, code=body.code, allowed=body.allowed,
+        request=request,
+    )  # fmt: skip
 
 
 # ---------- Консоль платформы: попытки входа (T08) ----------

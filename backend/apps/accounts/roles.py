@@ -55,9 +55,10 @@ SECTIONS: dict[str, set[str]] = {
         "my_day", "chat", "clients", "orders", "payments", "products", "prices", "samples",
         "claims", "documents", "reports", "audit",
     },
+    # Права менеджеров и закупа (T37, D-172): РОП видит «Доступы», но сотрудников не заводит.
     Role.SALES_HEAD: {
         "my_day", "chat", "clients", "orders", "payments", "products", "prices", "samples",
-        "claims", "documents", "campaigns", "reports", "agent", "audit",
+        "claims", "documents", "campaigns", "reports", "agent", "access", "audit",
     },
     Role.DIRECTOR: {
         "my_day", "clients", "orders", "payments", "prices", "claims", "documents", "site",
@@ -79,12 +80,18 @@ SECTIONS: dict[str, set[str]] = {
 }  # fmt: skip
 
 
-def _menu(role: str) -> list[str]:
-    home = HOME.get(role)
-    if home is None:
+def menu_from(role: str, sections) -> list[str]:
+    """Меню роли из набора разделов: главный экран роли, затем разделы в порядке ALL_SECTIONS.
+    Главный экран выключен в правах роли (T37) — меню начинается со следующего раздела."""
+    if role not in HOME:
         return []
-    rest = [code for code in ALL_SECTIONS if code in SECTIONS[role] and code != home]
-    return [home, *rest]
+    home = HOME[role]
+    rest = [code for code in ALL_SECTIONS if code in sections and code != home]
+    return [home, *rest] if home in sections else rest
+
+
+def _menu(role: str) -> list[str]:
+    return menu_from(role, SECTIONS.get(role, set()))
 
 
 MENU: dict[str, list[str]] = {role: _menu(role) for role in Role.values}
@@ -329,3 +336,27 @@ ACTIONS: dict[str, set[str]] = {
 
 def actions_for(role: str) -> list[str]:
     return sorted(action for action, roles in ACTIONS.items() if role in roles)
+
+
+# Настройка прав ролей (T37, D-172). Выше — умолчания; таблица RoleGrant включает и выключает
+# разделы и действия роли поверх них.
+# Опасные права меняет только владелец платформы: ключи служб, консоль, доступы, выгрузка
+# в Excel, режим номера WhatsApp, запуск и уроки агента, адрес сайта.
+LOCKED_SECTIONS = frozenset({"console", "access"})
+LOCKED_ACTIONS = frozenset(
+    {action for action in ACTIONS if action.startswith("console.")}
+    | {"chat.mode", "chat.limit", "chat.resume", "agent.launch", "agent.lessons",
+       "agent.resume", "reports.export", "site.settings"}  # fmt: skip
+)
+# Руководители (D-172): настраивают права менеджеров продаж и закупа, но не больше своих прав.
+LEADS = frozenset({Role.DIRECTOR, Role.SALES_HEAD})
+LED_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.PURCHASER)
+
+
+def editable_roles(role: str) -> list[str]:
+    """Роли, права которых меняет человек этой роли. Свою роль и роль владельца — никто."""
+    if role == Role.PLATFORM_OWNER:
+        return [code for code in Role.values if code not in (Role.PLATFORM_OWNER, Role.AGENT)]
+    if role in LEADS:
+        return list(LED_ROLES)
+    return []

@@ -7,8 +7,7 @@ from ninja import NinjaAPI, Schema, Status
 from ninja.errors import AuthenticationError, ValidationError
 from ninja.security import django_auth
 
-from apps.accounts.permissions import totp_required, totp_setup_needed
-from apps.accounts.roles import actions_for, menu_for
+from apps.accounts.permissions import actions_of, menu_of, totp_required, totp_setup_needed
 from config.errors import ApiProblem
 
 api = NinjaAPI(
@@ -74,8 +73,9 @@ def me_payload(user) -> dict:
         "first_name": user.first_name,
         "last_name": user.last_name,
         "role": user.role,
-        "menu": menu_for(user.role),
-        "actions": actions_for(user.role),
+        # Права роли с поправками руководителя (T37, D-172).
+        "menu": menu_of(user),
+        "actions": actions_of(user),
         "second_factor": user.totp_on is not None,
         "second_factor_required": totp_required(user),
         # Роль обязана входить с кодом, а код не настроен: экран настройки до работы.
@@ -87,6 +87,7 @@ def me_payload(user) -> dict:
 from apps.accounts.api import account as account_router  # noqa: E402
 from apps.accounts.api import logins as logins_router  # noqa: E402
 from apps.accounts.api import users as users_router  # noqa: E402
+from apps.accounts.api import rights as rights_router  # noqa: E402
 from apps.agent.api import router as agent_router  # noqa: E402
 from apps.audit.api import router as audit_router  # noqa: E402
 from apps.backups.api import router as backups_router  # noqa: E402
@@ -119,6 +120,7 @@ from apps.website.api import router as website_router  # noqa: E402
 
 api.add_router("/account", account_router)
 api.add_router("/users", users_router)
+api.add_router("/rights", rights_router)
 api.add_router("/audit", audit_router)
 api.add_router("/stock", stock_router)
 api.add_router("/samples", samples_router)
