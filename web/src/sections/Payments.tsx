@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getJson, postJson } from "../api";
+import { useViews } from "../nav";
+import { formatDate } from "../format";
+import { problemText } from "../hooks";
+import { money } from "../orders";
+import { METHODS, docText, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
+import { t } from "../strings";
+import type { Me } from "../api";
+import type { PayCheck, PayChecks } from "../types";
+import { ErrorLine, PageTitle } from "../ui";
+
+const p = t.payments;
+const URL = "/api/v1/payments/checks";
+const SCOPES = ["day", "waiting", "unpaid"];
+// Касса и бухгалтерия держат экран открытым: список читается заново раз в 2 минуты.
+const EVERY_MS = 120000;
+// Пределы сервера (payments/service.py): срок обещания и длина заметки.
+const WAIT_MAX_DAYS = 60;
+const NOTE_MAX = 255;
+
+type Mark = { state: string; method?: string; wait_until?: string; note?: string };
+
+// Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки за день и перенесённых.
+export default function Payments(props: { me: Me }) {
+  const [scope, setScope] = useState("day");
+  const [day, setDay] = useState(localToday);
+  const [data, setData] = useState<PayChecks | null>(null);
+  const [error, setError] = useState("");
+  const canMark = props.me.actions.includes("payments.check");
+
+  const load = useCallback(() => {
+    const params = scope === "day" ? { scope, day } : { scope };
+    return getJson<PayChecks>(URL, params)
+      .then((answer) => {
+        setData(answer);
+        setError("");
+      })
+      .catch((problem) => setError(problemText(problem)));
+  }, [scope, day]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const counts = data?.counts;
+  const views = useMemo(
+    () =>
+      SCOPES.map((key) => ({
+        key,
+        label: p.views[key],
+        count: counts
+          ? key === "day"
+            ? counts.new + counts.due
+            : key === "unpaid"
+              ? counts.unpaid
+              : null
+          : null,
+        alarm: key === "day" && !!counts && counts.new + counts.due > 0,
+      })),
+    [counts],
+  );
+  useViews(views, scope, setScope);
+
+  async function save(row: PayCheck, mark: Mark): Promise<boolean> {
+    try {
+      const fresh = await postJson<PayCheck>(`${URL}/${row.id}`, mark);
+      setData((old) =>
+        old
+          ? {
+              ...old,
+              rows: old.rows.map((item) =>
+                item.id === row.id ? { ...fresh, carried: item.carried } : item,
+              ),
+            }
+          : old,
+      );
+      setError("");
+      void load();
+      return true;
+    } catch (problem) {
+      setError(problemText(problem));
+      return false;
+    }
+  }
+
+  const shown = data && data.scope === scope ? data.rows : null;
+  return (
+    <>
+      <PageTitle />
+      <p className="muted">{p.hint}</p>
+      {scope === "day" && (
+        <div className="pay-bar">
+          <label className="day-field">
+            <span>{p.day}</span>
+            <input
+              type="date"
+              value={day}
+              max={shiftDay(localToday(), 1)}
+              onChange={(event) => event.target.value && setDay(event.target.value)}
+            />
+          </label>
+          {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
+        </div>
+      )}
+      {error && <ErrorLine text={error} onRetry={() => void load()} />}
+      {!shown && !error && <p className="muted">{t.loading}</p>}
+      {shown && shown.length === 0 && <p className="muted">{p.empty[scope]}</p>}
+      {shown && shown.length > 0 && (
+        <ul className="pay-list">
+          {shown.map((row) => (
+            <PayRow key={row.id} row={row} canMark={canMark} onSave={save} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function PayRow(props: {
+  row: PayCheck;
+  canMark: boolean;
+  onSave: (row: PayCheck, mark: Mark) => Promise<boolean>;
+}) {
+  const { row } = props;
+  const [open, setOpen] = useState<"" | "paid" | "waiting">("");
+  const [until, setUntil] = useState(() => shiftDay(localToday(), 1));
+  const [note, setNote] = useState(row.note);
+  const [busy, setBusy] = useState(false);
+
+  async function send(mark: Mark) {
+    setBusy(true);
+    const done = await props.onSave(row, mark);
+    setBusy(false);
+    if (done) setOpen("");
+  }
+
+  const who = whoText(row);
+  const onec = onecText(row);
+  return (
+    <li className={`pay-row state-${row.state}`}>
+      <div className="pay-head">
+        <b>{row.client || "—"}</b>
+        <span className="num">{money(row.total)}</span>
+      </div>
+      <div className="pay-meta">
+        <span>{docText(row)}</span>
+        <span className="num">{formatDate(row.day)}</span>
+        {row.carried && <span className="badge">{p.carried(formatDate(row.day))}</span>}
+      </div>
+      <div className="pay-state">
+        <span className={`badge pay-${row.state}`}>{stateText(row)}</span>
+        {who && <small>{who}</small>}
+      </div>
+      {onec && <small className="num">{onec}</small>}
+      {row.hint && row.state !== "paid" && <p className="pay-hint">{p.found(row.hint)}</p>}
+      {row.note && <small>{row.note}</small>}
+      {props.canMark && (
+        <div className="pay-actions">
+          <button
+            type="button"
+            className={open === "paid" ? "primary compact" : "ghost compact"}
+            disabled={busy}
+            aria-expanded={open === "paid"}
+            onClick={() => setOpen(open === "paid" ? "" : "paid")}
+          >
+            {p.markPaid}
+          </button>
+          <button
+            type="button"
+            className={open === "waiting" ? "primary compact" : "ghost compact"}
+            disabled={busy}
+            aria-expanded={open === "waiting"}
+            onClick={() => setOpen(open === "waiting" ? "" : "waiting")}
+          >
+            {p.markWaiting}
+          </button>
+          <button
+            type="button"
+            className="ghost compact"
+            disabled={busy || row.state === "unpaid"}
+            onClick={() => void send({ state: "unpaid" })}
+          >
+            {p.markUnpaid}
+          </button>
+        </div>
+      )}
+      {open === "paid" && (
+        <div className="pay-choice" role="group" aria-label={p.method}>
+          {METHODS.map((method) => (
+            <button
+              key={method}
+              type="button"
+              className="ghost compact"
+              disabled={busy}
+              onClick={() => void send({ state: "paid", method })}
+            >
+              {p.methods[method]}
+            </button>
+          ))}
+        </div>
+      )}
+      {open === "waiting" && (
+        <form
+          className="pay-choice"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send({ state: "waiting", wait_until: until, note });
+          }}
+        >
+          <label className="day-field">
+            <span>{p.waitDay}</span>
+            <input
+              type="date"
+              required
+              value={until}
+              min={localToday()}
+              max={shiftDay(localToday(), WAIT_MAX_DAYS)}
+              onChange={(event) => setUntil(event.target.value)}
+            />
+          </label>
+          <label className="day-field pay-note">
+            <span>{p.note}</span>
+            <input
+              type="text"
+              maxLength={NOTE_MAX}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="primary compact" disabled={busy}>
+            {p.save}
+          </button>
+        </form>
+      )}
+    </li>
+  );
+}

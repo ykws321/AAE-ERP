@@ -136,7 +136,8 @@ def test_journal_scope_follows_the_role(client, make_user):
     head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
     store = make_user(email="store@example.kz", role=Role.STOREKEEPER)
     director = make_user(email="boss@example.kz", role=Role.DIRECTOR)
-    for actor in (manager, other, head, store):
+    cashier = make_user(email="cash@example.kz", role=Role.CASHIER)
+    for actor in (manager, other, head, store, cashier):
         record("test.event", actor=actor)
     record("test.event")  # система
 
@@ -147,7 +148,8 @@ def test_journal_scope_follows_the_role(client, make_user):
     # Менеджер — свои действия, РОП — отдел продаж, директор — все (вкладка «Роли и экраны»).
     assert emails(manager) == ["manager@example.kz"]
     assert emails(head) == ["head@example.kz", "m2@example.kz", "manager@example.kz"]
-    assert len(emails(director)) == 5
+    assert len(emails(director)) == 6
+    assert emails(cashier) == ["cash@example.kz"]  # касса — только свои отметки (T32)
     do_login(client, manager.email)
     assert client.get(f"{URL}/actors").json() == ["manager@example.kz"]
     do_login(client, store.email)

@@ -22,6 +22,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { browserStore as storage } from "../browser";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
@@ -965,15 +966,6 @@ function Feed(props: {
       )}
     </>
   );
-}
-
-// Хранилище браузера: в частном режиме его может не быть.
-function storage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
 }
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.

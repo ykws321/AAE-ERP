@@ -20,6 +20,7 @@ from apps.demand import service as demand
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from apps.orders import service as orders
+from apps.payments import service as payments
 from apps.plans import service as plans
 from apps.pricelists import service as pricelists
 from apps.printing import service as printing
@@ -1161,9 +1162,9 @@ def _reconcile() -> dict:
 def _payments(user, start, end) -> dict:
     """Оплаты (T10, D-167): что пришло в 1С за период, к какому заказу, что ждёт оплату."""
     own = user.pk if user.role == Role.MANAGER else None
-    found = orders.payments_view(start, end, owner_id=own)
+    found = payments.view(start, end, owner_id=own)
     pays, waiting = found["payments"], found["waiting"]
-    tenge = [row["pay_sum"] for row in pays if row["currency"] in orders.TENGE]
+    tenge = [row["pay_sum"] for row in pays if row["currency"] in payments.TENGE]
     return {
         "tiles": [
             _tile("pay_count", len(pays)),

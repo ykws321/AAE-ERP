@@ -17,6 +17,7 @@ from apps.deals import service as deals
 from apps.demand import service as demand
 from apps.onec import service as onec
 from apps.orders import service as orders
+from apps.payments import service as payments
 from apps.reports import service as reports
 
 # Упущенный спрос: отметки склада «Товара нет» за 30 дней.
@@ -37,6 +38,9 @@ def day(user) -> dict:
         out["money"] = money
     if has_action(user, "orders.documents"):
         out["exchange"] = onec.exchange_state()
+    # Проверка оплат (T32): строки без отметки и обещания на сегодня.
+    if has_action(user, "payments.check"):
+        out["payments"] = payments.attention(user)
     # Закуп по отметкам «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
     if has_action(user, "orders.purchase"):
         out["purchases"] = orders.purchase_task_count()

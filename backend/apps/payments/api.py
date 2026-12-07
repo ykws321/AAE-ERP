@@ -1,0 +1,84 @@
+"""Маршруты проверки оплат (T32, D-168). Раздел «Оплаты»."""
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from ninja import Router, Schema
+
+from apps.accounts.permissions import require_action, require_section
+
+from . import service
+
+router = Router(tags=["payments"])
+
+
+class CheckOut(Schema):
+    id: int
+    day: date
+    order_id: int | None
+    number: str
+    client_id: int | None
+    client: str
+    total: Decimal
+    state: str
+    method: str
+    source: str
+    wait_until: date | None
+    note: str
+    onec_paid: Decimal
+    hint: str
+    owner: str
+    checked_by: str
+    checked_at: datetime | None
+    carried: bool
+
+
+class CountsOut(Schema):
+    new: int
+    due: int
+    unpaid: int
+    paid: int
+
+
+class ChecksOut(Schema):
+    day: date
+    scope: str
+    counts: CountsOut
+    rows: list[CheckOut]
+
+
+class MarkIn(Schema):
+    state: str
+    method: str = ""
+    wait_until: date | None = None
+    note: str | None = None  # нет — заметка прежняя
+
+
+@router.get("/checks", response=ChecksOut)
+@require_section("payments")
+def checks(request, day: date | None = None, scope: str = "day"):
+    """Проверка оплат на день: перенесённые строки, затем отгрузки дня."""
+    return service.checks(request.user, day=day, scope=scope)
+
+
+class AttentionOut(Schema):
+    new: int
+    due: int
+
+
+@router.get("/attention", response=AttentionOut)
+@require_section("payments")
+@require_action("payments.check")
+def attention(request):
+    """Напоминание раз в час во всей CRM: строк без отметки и обещаний на сегодня и раньше."""
+    return service.counts(request.user)
+
+
+@router.post("/checks/{check_id}", response=CheckOut)
+@require_section("payments")
+@require_action("payments.check")
+def mark(request, check_id: int, body: MarkIn):
+    """Отметка оплаты отгрузки. Менеджер отмечает только свои строки: чужая — 404."""
+    return service.mark(request.user, check_id, state=body.state, method=body.method,
+                        wait_until=body.wait_until, note=body.note,
+                        request=request)  # fmt: skip

@@ -205,7 +205,7 @@ def test_owner_lists_and_creates_users(client, owner):
     )
     assert "password" not in body
     listed = client.get(USERS).json()
-    assert (listed["me"], len(listed["roles"])) == (owner.id, 12)
+    assert (listed["me"], len(listed["roles"])) == (owner.id, 13)  # 12 ролей людей и агент
     assert [item["email"] for item in listed["items"]] == ["aigul@example.kz", OWNER]
     user = User.objects.get(email="aigul@example.kz")
     assert (user.is_staff, user.is_superuser, user.check_password(NEW_PASSWORD)) == (
