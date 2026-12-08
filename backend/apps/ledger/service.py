@@ -4,6 +4,11 @@
 Выручка строки = «Сумма» регистра «Реализация ТМЗ» минус «НДС» регистра. Проба на тестовой базе
 02.12.2026: при цене с НДС регистр хранит сумму с НДС (11 200) и НДС отдельно (1 200).
 Себестоимость — «Стоимость» того же регистра: её считает 1С при проведении.
+
+2 базы 1С (T38, D-171): модуль читает обе. Вторая база ведёт весь товар и все продажи, поэтому
+продажи и закупки для отчётов берутся из неё, когда CRM уже прочла её продажи («книга»).
+Официальная база — продажи с документами. Оплаты — из обеих баз: это разные деньги. Ссылка
+документа второй базы наружу идёт с меткой «second:»: ссылки 2 баз не связаны.
 """
 
 import hashlib
@@ -18,8 +23,43 @@ from django.db.models import Sum
 
 from apps.catalog import service as catalog
 from apps.clients import service as clients
+from config.bases import Base
 
 from .models import Counterparty, Payment, Purchase, PurchaseLine, Sale, SaleLine
+
+SECOND_MARK = "second:"
+
+
+def qualified(base: str, ref: str) -> str:
+    """Ссылка документа 1С для других модулей: официальная база — как есть, вторая — с меткой."""
+    return ref if base == Base.MAIN else f"{SECOND_MARK}{ref}"
+
+
+def _split(ref: str) -> tuple[str, str]:
+    if ref.startswith(SECOND_MARK):
+        return Base.SECOND, ref[len(SECOND_MARK) :]
+    return Base.MAIN, ref
+
+
+def _by_base(refs) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {base: set() for base in Base.values}
+    for ref in refs:
+        if ref:
+            base, raw = _split(ref)
+            found[base].add(raw)
+    return found
+
+
+def book(docs: str = "") -> str | None:
+    """База продаж и закупок для отчёта. Все продажи — вторая база, если её продажи уже прочитаны,
+    иначе официальная. «С документами» — официальная база. «Без документов» отдельно 1С не ведёт:
+    None, отчёт такие числа не показывает."""
+    if docs == "without":
+        return None
+    if docs == "with":
+        return Base.MAIN
+    return Base.SECOND if Sale.objects.filter(base=Base.SECOND).exists() else Base.MAIN
+
 
 PARTIES = "Catalog_Контрагенты"
 SALES = "Document_РеализацияТоваровУслуг"
@@ -71,10 +111,10 @@ def _digest(head: dict, lines: list[dict]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _parties(payloads) -> dict[str, int]:
-    """Контрагенты 1С и связь с клиентом CRM по БИН или ИИН. Пропавший — неактивный."""
+def _parties(payloads, base: str) -> dict[str, int]:
+    """Контрагенты 1С базы и связь с клиентом CRM по БИН или ИИН. Пропавший — неактивный."""
     bins = clients.ids_by_bin()
-    known = {row.onec_ref: row for row in Counterparty.objects.all()}
+    known = {row.onec_ref: row for row in Counterparty.objects.filter(base=base)}
     live = set()
     for item in payloads(PARTIES):
         if item.get("IsFolder"):
@@ -86,11 +126,11 @@ def _parties(payloads) -> dict[str, int]:
                   "is_active": not item.get("DeletionMark")}  # fmt: skip
         row = known.get(ref)
         if row is None:
-            known[ref] = Counterparty.objects.create(onec_ref=ref, **values)
+            known[ref] = Counterparty.objects.create(base=base, onec_ref=ref, **values)
         elif any(getattr(row, name) != value for name, value in values.items()):
             Counterparty.objects.filter(pk=row.pk).update(**values)
         live.add(ref)
-    Counterparty.objects.exclude(onec_ref__in=live).update(is_active=False)
+    Counterparty.objects.filter(base=base).exclude(onec_ref__in=live).update(is_active=False)
     return {ref: row.pk for ref, row in known.items()}
 
 
@@ -140,10 +180,11 @@ def _head(item: dict, kind: str, parties: dict) -> dict:
             "total": _money(item.get("СуммаДокумента"))}  # fmt: skip
 
 
-def _store(model, line_model, owner: str, docs: dict) -> int:
-    """Пишет документы и строки: новый или изменённый документ — строки заново, пропавший —
+def _store(model, line_model, owner: str, docs: dict, base: str) -> int:
+    """Пишет документы базы и строки: новый или изменённый документ — строки заново, пропавший —
     удаляется. Отдаёт число записанных документов."""
-    known = {row.onec_ref: row for row in model.objects.only("pk", "onec_ref", "digest")}
+    rows = model.objects.filter(base=base).only("pk", "onec_ref", "digest")
+    known = {row.onec_ref: row for row in rows}
     written = 0
     for ref, (head, rows) in docs.items():
         digest = _digest(head, rows)
@@ -151,7 +192,7 @@ def _store(model, line_model, owner: str, docs: dict) -> int:
         if row is not None and row.digest == digest:
             continue
         if row is None:
-            row = model.objects.create(onec_ref=ref, digest=digest, **head)
+            row = model.objects.create(base=base, onec_ref=ref, digest=digest, **head)
         else:
             model.objects.filter(pk=row.pk).update(digest=digest, **head)
             line_model.objects.filter(**{owner: row.pk}).delete()
@@ -224,9 +265,10 @@ def _payments(payloads, parties) -> dict[str, dict]:
     return found
 
 
-def _store_payments(docs: dict[str, dict]) -> int:
-    """Пишет оплаты: новая или изменённая — заново, пропавшая из 1С — удаляется."""
-    known = {row.onec_ref: row for row in Payment.objects.only("pk", "onec_ref", "digest")}
+def _store_payments(docs: dict[str, dict], base: str) -> int:
+    """Пишет оплаты базы: новая или изменённая — заново, пропавшая из 1С — удаляется."""
+    rows = Payment.objects.filter(base=base).only("pk", "onec_ref", "digest")
+    known = {row.onec_ref: row for row in rows}
     written = 0
     for ref, head in docs.items():
         digest = _digest(head, [])
@@ -234,7 +276,7 @@ def _store_payments(docs: dict[str, dict]) -> int:
         if row is not None and row.digest == digest:
             continue
         if row is None:
-            Payment.objects.create(onec_ref=ref, digest=digest, **head)
+            Payment.objects.create(base=base, onec_ref=ref, digest=digest, **head)
         else:
             Payment.objects.filter(pk=row.pk).update(digest=digest, **head)
         written += 1
@@ -244,31 +286,41 @@ def _store_payments(docs: dict[str, dict]) -> int:
     return written
 
 
-def rebuild(payloads: Callable[[str], Iterable[dict]]) -> dict:
-    """Строит контрагентов, продажи, возвраты, закупки и оплаты из сырого слоя. Повтор не меняет
-    таблиц: документ с тем же отпечатком не пишется заново."""
+def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
+    """Строит контрагентов, продажи, возвраты, закупки и оплаты каждой базы из сырого слоя.
+    Повтор не меняет таблиц: документ с тем же отпечатком не пишется заново.
+
+    payloads(имя сущности, база) отдаёт записи 1С базы. Строка продажи второй базы идёт на
+    главную запись товара (S69): товар 2 баз — 1 товар CRM."""
+    stats = dict.fromkeys(("ledger_sales", "ledger_written", "ledger_bought", "ledger_payments",
+                           "ledger_paid"), 0)  # fmt: skip
     with transaction.atomic():
-        parties = _parties(payloads)
-        products = catalog.ids_by_ref()
-        sales = {**_sales(payloads, parties, products), **_returns(payloads, parties, products)}
-        written = _store(Sale, SaleLine, "sale_id", sales)
-        bought = _store(Purchase, PurchaseLine, "purchase_id",
-                        _purchases(payloads, parties, products))  # fmt: skip
-        payments = _payments(payloads, parties)
-        paid = _store_payments(payments)
-    return {"ledger_sales": len(sales), "ledger_written": written,
-            "ledger_purchases": Purchase.objects.count(), "ledger_bought": bought,
-            "ledger_payments": len(payments), "ledger_paid": paid}  # fmt: skip
+        for base in Base.values:
+
+            def read(entity, base=base):
+                return payloads(entity, base)
+
+            parties = _parties(read, base)
+            products = catalog.ids_by_ref(base)
+            sales = {**_sales(read, parties, products), **_returns(read, parties, products)}
+            stats["ledger_sales"] += len(sales)
+            stats["ledger_written"] += _store(Sale, SaleLine, "sale_id", sales, base)
+            stats["ledger_bought"] += _store(Purchase, PurchaseLine, "purchase_id",
+                                             _purchases(read, parties, products), base)  # fmt: skip
+            payments = _payments(read, parties)
+            stats["ledger_payments"] += len(payments)
+            stats["ledger_paid"] += _store_payments(payments, base)
+    return {**stats, "ledger_purchases": Purchase.objects.count()}
 
 
 # ---------- Чтение для отчётов ----------
 
 
-def sales_lines(start, end) -> list[dict]:
-    """Строки продаж и возвратов 1С за период по дням: товар, группа, клиент, выручка без НДС,
-    себестоимость. Возврат — со знаком минус."""
+def sales_lines(start, end, *, docs: str = "") -> list[dict]:
+    """Строки продаж и возвратов 1С книги (book) за период по дням: товар, группа, клиент,
+    выручка без НДС, себестоимость. Возврат — со знаком минус."""
     rows = (
-        SaleLine.objects.filter(sale__day__gte=start, sale__day__lte=end)
+        SaleLine.objects.filter(sale__base=book(docs), sale__day__gte=start, sale__day__lte=end)
         .select_related("sale__counterparty__client", "product")
         .order_by("sale__day", "sale_id", "line")
     )
@@ -298,7 +350,8 @@ def sales_lines(start, end) -> list[dict]:
 def last_purchases() -> dict[int, dict]:
     """Последняя закупка товара: цена без НДС за единицу, поставщик, день (S58)."""
     rows = (
-        PurchaseLine.objects.exclude(product=None)
+        PurchaseLine.objects.filter(purchase__base=book())
+        .exclude(product=None)
         .select_related("purchase__supplier")
         .order_by("product_id", "-purchase__day", "-purchase_id", "-line")
     )
@@ -320,7 +373,9 @@ def receipts_after(since: dict[int, date]) -> dict[int, list[dict]]:
         return {}
     rows = (
         PurchaseLine.objects.filter(
-            product_id__in=list(since), purchase__day__gte=min(since.values())
+            purchase__base=book(),
+            product_id__in=list(since),
+            purchase__day__gte=min(since.values()),
         )
         .select_related("purchase")
         .order_by("purchase__day", "purchase_id", "line")
@@ -333,25 +388,26 @@ def receipts_after(since: dict[int, date]) -> dict[int, list[dict]]:
     return found
 
 
-def bought_between(start, end) -> Decimal:
-    """Закупки за период без НДС: сумма строк проведённых поступлений 1С."""
-    total = PurchaseLine.objects.filter(purchase__day__gte=start, purchase__day__lte=end).aggregate(
-        total=Sum("amount")
-    )["total"]
+def bought_between(start, end, *, docs: str = "") -> Decimal:
+    """Закупки книги (book) за период без НДС: сумма строк проведённых поступлений 1С."""
+    rows = PurchaseLine.objects.filter(
+        purchase__base=book(docs), purchase__day__gte=start, purchase__day__lte=end
+    )
+    total = rows.aggregate(total=Sum("amount"))["total"]
     return total or ZERO
 
 
 def sale_docs(end) -> list[tuple]:
     """Реализации 1С по день end (S59, бонус): номер, клиент CRM, контрагент, день. По дню и
     номеру: первая покупка клиента и номер каждой покупки. Возврат — не покупка."""
-    rows = Sale.objects.filter(kind=Sale.Kind.SALE, day__lte=end).order_by("day", "id")
+    rows = Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, day__lte=end).order_by("day", "id")
     return list(rows.values_list("pk", "counterparty__client_id", "counterparty_id", "day"))
 
 
 def client_sales(client_id: int) -> list[dict]:
     """Реализации 1С клиента CRM для ритма (A-045): день, сумма, товары. Возврат — не покупка."""
     rows = (
-        Sale.objects.filter(kind=Sale.Kind.SALE, counterparty__client_id=client_id)
+        Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, counterparty__client_id=client_id)
         .prefetch_related("lines")
         .order_by("day", "id")
     )
@@ -370,7 +426,7 @@ def client_history(client_id: int, *, offset: int = 0) -> dict:
     """Реализации и возвраты 1С клиента CRM за всё время (S06): итоги по годам и страница строк.
 
     Возврат идёт со знаком минус. Себестоимость и маржа сюда не попадают: это экран менеджера."""
-    rows = Sale.objects.filter(counterparty__client_id=client_id)
+    rows = Sale.objects.filter(base=book(), counterparty__client_id=client_id)
     years: dict[int, dict] = {}
     for kind, day, total in rows.values_list("kind", "day", "total"):
         year = years.setdefault(day.year, {"year": day.year, "sales": 0, "sum": Decimal(0)})
@@ -397,19 +453,25 @@ def client_history(client_id: int, *, offset: int = 0) -> dict:
 
 def sale_totals(refs) -> dict[str, Decimal]:
     """Проведённые реализации 1С по ссылкам: ссылка → сумма документа."""
-    rows = Sale.objects.filter(kind=Sale.Kind.SALE, onec_ref__in=list(refs))
-    return dict(rows.values_list("onec_ref", "total"))
+    found = {}
+    for base, raw in _by_base(refs).items():
+        rows = Sale.objects.filter(base=base, kind=Sale.Kind.SALE, onec_ref__in=raw)
+        found.update({qualified(base, ref): total for ref, total in
+                      rows.values_list("onec_ref", "total")})  # fmt: skip
+    return found
 
 
 def client_onec_ref(client_id: int) -> str:
-    """Контрагент 1С клиента CRM, связанный по БИН (S92): живой, первый по порядку. Нет — пусто."""
-    rows = Counterparty.objects.filter(client_id=client_id, is_active=True).order_by("pk")
+    """Контрагент официальной базы 1С клиента CRM, связанный по БИН (S92): живой, первый по
+    порядку. Нет — пусто. Накладные и акты сверки идут в официальную базу."""
+    rows = Counterparty.objects.filter(base=Base.MAIN, client_id=client_id,
+                                       is_active=True).order_by("pk")  # fmt: skip
     return rows.values_list("onec_ref", flat=True).first() or ""
 
 
 def sale_client_ids() -> set[int]:
     """Клиенты CRM, у которых есть реализация 1С."""
-    rows = Sale.objects.filter(kind=Sale.Kind.SALE, counterparty__client__isnull=False)
+    rows = Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, counterparty__client__isnull=False)
     return set(rows.values_list("counterparty__client_id", flat=True))
 
 
@@ -425,14 +487,13 @@ def payments_between(start, end) -> list[dict]:
     for row in rows:
         party = row.counterparty
         client = party.client if party else None
+        sales = {qualified(row.base, item["sale"]): Decimal(item["sum"]) for item in row.sales}
         found.append({
             "id": row.pk, "kind": row.kind, "number": row.number, "day": row.day,
             "client_id": client.pk if client else None,
             "client": client.name if client else party.name if party else "",
             "total": row.total, "currency": row.currency, "purpose": row.purpose,
-            "sales": [item["sale"] for item in row.sales],
-            "sale_sums": {item["sale"]: Decimal(item["sum"]) for item in row.sales},
-            "ref": row.onec_ref,
+            "sales": list(sales), "sale_sums": sales, "ref": qualified(row.base, row.onec_ref),
         })  # fmt: skip
     return found
 
@@ -440,24 +501,28 @@ def payments_between(start, end) -> list[dict]:
 def payments_by_refs(refs) -> list[dict]:
     """Оплаты 1С по ссылкам документов (T35): вид, номер, день, сумма, валюта. Удалённой в 1С
     оплаты нет в ответе."""
-    rows = Payment.objects.filter(onec_ref__in=list(refs)).order_by("day", "id")
+    wanted = _by_base(refs)
+    rows = Payment.objects.none()
+    for base, found in wanted.items():
+        rows = rows | Payment.objects.filter(base=base, onec_ref__in=found)
     return [
         {"kind": row.kind, "number": row.number, "day": row.day, "total": row.total,
-         "currency": row.currency, "ref": row.onec_ref}
-        for row in rows
+         "currency": row.currency, "ref": qualified(row.base, row.onec_ref)}
+        for row in rows.order_by("day", "id")
     ]  # fmt: skip
 
 
 def sales_since(day) -> list[dict]:
-    """Реализации 1С с дня day (T32): ссылка, номер, день, клиент CRM, контрагент, сумма.
-    Возврат — не отгрузка."""
+    """Реализации 1С книги (book) с дня day (T32): ссылка, база, номер, день, клиент CRM,
+    контрагент, сумма. Возврат — не отгрузка."""
     rows = (
-        Sale.objects.filter(kind=Sale.Kind.SALE, day__gte=day)
+        Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, day__gte=day)
         .select_related("counterparty")
         .order_by("day", "id")
     )
     return [
-        {"ref": row.onec_ref, "number": row.number, "day": row.day, "total": row.total,
+        {"ref": qualified(row.base, row.onec_ref), "base": row.base, "number": row.number,
+         "day": row.day, "total": row.total,
          "client_id": row.counterparty.client_id if row.counterparty else None,
          "party": row.counterparty.name if row.counterparty else ""}
         for row in rows

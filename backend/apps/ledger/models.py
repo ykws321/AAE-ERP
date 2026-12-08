@@ -3,11 +3,15 @@
 
 from django.db import models
 
+from config.bases import Base
+
 
 class Counterparty(models.Model):
     """Контрагент 1С: покупатель или поставщик. Клиент CRM — по БИН или ИИН."""
 
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # База 1С документа (D-169, T38): ссылки 2 баз не связаны, ключ — база и ссылка.
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     name = models.CharField(max_length=255)
     bin = models.CharField(max_length=12, blank=True, db_index=True)
     client = models.ForeignKey(
@@ -16,6 +20,11 @@ class Counterparty(models.Model):
     is_active = models.BooleanField(default=True)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["base", "onec_ref"], name="ledger_counterparty_ref_uniq"
+            )
+        ]
         verbose_name = "контрагент 1С"
         verbose_name_plural = "контрагенты 1С"
 
@@ -30,7 +39,9 @@ class Sale(models.Model):
         SALE = "sale", "реализация"
         RETURN = "return", "возврат"
 
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # База 1С документа (D-169, T38): ссылки 2 баз не связаны, ключ — база и ссылка.
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     kind = models.CharField(max_length=6, choices=Kind.choices)
     number = models.CharField(max_length=40, blank=True)
     day = models.DateField(db_index=True)
@@ -42,6 +53,9 @@ class Sale(models.Model):
     digest = models.CharField(max_length=64)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["base", "onec_ref"], name="ledger_sale_ref_uniq")
+        ]
         verbose_name = "продажа 1С"
         verbose_name_plural = "продажи 1С"
 
@@ -75,7 +89,9 @@ class SaleLine(models.Model):
 class Purchase(models.Model):
     """Проведённое поступление товаров от поставщика."""
 
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # База 1С документа (D-169, T38): ссылки 2 баз не связаны, ключ — база и ссылка.
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     number = models.CharField(max_length=40, blank=True)
     day = models.DateField(db_index=True)
     supplier = models.ForeignKey(
@@ -85,6 +101,9 @@ class Purchase(models.Model):
     digest = models.CharField(max_length=64)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["base", "onec_ref"], name="ledger_purchase_ref_uniq")
+        ]
         verbose_name = "закупка 1С"
         verbose_name_plural = "закупки 1С"
 
@@ -100,7 +119,9 @@ class Payment(models.Model):
         CASH = "cash", "касса"
         CARD = "card", "карта"
 
-    onec_ref = models.CharField(max_length=36, unique=True)
+    # База 1С документа (D-169, T38): ссылки 2 баз не связаны, ключ — база и ссылка.
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    onec_ref = models.CharField(max_length=36)
     kind = models.CharField(max_length=4, choices=Kind.choices)
     number = models.CharField(max_length=40, blank=True)
     day = models.DateField(db_index=True)
@@ -117,6 +138,9 @@ class Payment(models.Model):
     digest = models.CharField(max_length=64)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["base", "onec_ref"], name="ledger_payment_ref_uniq")
+        ]
         verbose_name = "оплата 1С"
         verbose_name_plural = "оплаты 1С"
 

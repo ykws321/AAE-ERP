@@ -11,6 +11,7 @@ from apps.clients import service as clients
 from apps.clients.models import Client
 from apps.ledger import service as ledger
 from apps.ledger.models import Counterparty, Purchase, Sale, SaleLine
+from apps.onec import service as onec
 from apps.onec.models import RawRecord
 from apps.reports import metrics as m
 
@@ -18,6 +19,7 @@ from . import test_channels as chat
 from .test_channels import gateway_settings, gw, staff  # noqa: F401
 from .test_onec import DATA, FINISH, INGEST, RUN, key, send  # noqa: F401
 from .test_onec import KEYS as ONEC_KEYS
+from .test_onec_bases import SECOND_RUN, second_data
 
 URL = "/api/v1/reports"
 PERIOD = {"day_from": "2026-11-01", "day_to": "2026-11-30"}
@@ -170,6 +172,24 @@ def test_repeat_run_writes_nothing_and_changes_follow_1c(client, key):  # noqa: 
     assert not Sale.objects.filter(onec_ref="sale-1").exists()
     assert SaleLine.objects.get(sale__onec_ref="sale-2").revenue == Decimal("6000.00")
     assert Counterparty.objects.get(onec_ref="party-2").is_active is False
+
+
+def test_second_base_book_keeps_its_parties_and_its_own_products(client, key):  # noqa: F811
+    """Вторая база — копия официальной (T38): те же ссылки контрагентов — 2 записи, по 1 на базу.
+    Товар, которого нет в официальной базе, в строке продажи второй базы не теряется."""
+    cafe, _ = full(client, key)
+    second_key = onec.issue_token("office-pc-2", "second")
+    cash = doc("cash-9", "2026-11-13", "party-2", 800)
+    line = tmz("cash-9", 1, "p-9", 1, 800, 0, 500, "2026-11-13")
+    data = {**second_data(), **BOOK, SALES: [*BOOK[SALES], cash], LINES: [*BOOK[LINES], line]}
+    stats = load(client, second_key, data, run=SECOND_RUN).json()
+    assert stats["ledger_written"] == 4  # 2 продажи, возврат и продажа без документов
+    rows = Counterparty.objects.filter(onec_ref="party-1").order_by("base")
+    assert [(row.base, row.client_id) for row in rows] == [("main", cafe.pk), ("second", cafe.pk)]
+    poppy = Product.objects.get(base="second", onec_ref="p-9")
+    line = SaleLine.objects.get(sale__base="second", sale__onec_ref="cash-9")
+    assert (line.product_id, line.revenue) == (poppy.pk, Decimal("800.00"))
+    assert Sale.objects.filter(base="main").count() == 3  # официальная база не тронута
 
 
 def test_window_marks_gone_only_inside_the_window(client, key):  # noqa: F811

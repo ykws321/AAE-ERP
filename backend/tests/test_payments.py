@@ -48,7 +48,8 @@ def book(**docs):
         BANK: [], CASH: [], CARD: [],
     }  # fmt: skip
     data.update(docs)
-    return lambda entity: iter(data.get(entity, []))
+    # Записи официальной базы; вторая база пуста (T38).
+    return lambda entity, base="main": iter(data.get(entity, []) if base == "main" else [])
 
 
 def test_rebuild_keeps_posted_customer_payments_only(db):

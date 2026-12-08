@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.clients.models import Client
+from apps.ledger import service as ledger
 from apps.ledger.models import Counterparty, Payment, Sale
 from apps.onec.models import WriteTask
 from apps.orders import service as order_service
@@ -45,8 +46,9 @@ def order(cafe, owner, total, *, docs="with", stage=Stage.PAYMENT, deferral=0, s
     return row
 
 
-def sale(ref, party, total, days=0):
-    return Sale.objects.create(onec_ref=ref, kind="sale", number=ref.upper(), counterparty=party,
+def sale(ref, party, total, days=0, base="main"):
+    return Sale.objects.create(base=base, onec_ref=ref, kind="sale", number=ref.upper(),
+                               counterparty=party,
                                day=timezone.localdate() - timedelta(days=days),
                                total=Decimal(total), digest="0")  # fmt: skip
 
@@ -55,9 +57,10 @@ def done(order_row, ref):
     WriteTask.objects.create(order_id=order_row.pk, status="done", payload={}, onec_ref=ref)
 
 
-def paid(ref, party, total, *, kind="bank", sales=(), purpose="", days=0):
+def paid(ref, party, total, *, kind="bank", sales=(), purpose="", days=0, base="main"):
     return Payment.objects.create(
-        onec_ref=ref, kind=kind, number=ref.upper(), counterparty=party, total=Decimal(total),
+        base=base, onec_ref=ref, kind=kind, number=ref.upper(), counterparty=party,
+        total=Decimal(total),
         day=timezone.localdate() - timedelta(days=days), currency="398", purpose=purpose,
         sales=[{"sale": key, "sum": amount} for key, amount in sales], digest="0",
     )  # fmt: skip
@@ -68,7 +71,7 @@ def book(db, people, cafe):  # noqa: F811
     me, party = people["manager"], ledger_party(cafe)
     rows = {
         "a": order(cafe, me, "62000"),  # накладная из CRM, оплата по реализации
-        # Без документов: накладная — во второй базе 1С, CRM её не читает (D-119).
+        # Без документов: накладная — во второй базе 1С; здесь второй базы нет (D-119).
         "b": order(cafe, me, "5000", docs="without"),
         "d": order(cafe, me, "800", deferral=10),  # отсрочка 10 дней
         "e": order(cafe, me, "7777"),  # оплата на ту же сумму без связи — подсказка
@@ -335,3 +338,63 @@ def test_cashier_sees_only_the_payments_screen(client, cashier):
     assert me["menu"] == ["payments", "audit"]
     assert client.get("/api/v1/orders/list").status_code == 403
     assert client.get("/api/v1/clients").status_code == 403
+
+
+# --- 2 базы 1С (T38, D-171) ------------------------------------------------------------------
+
+
+def second_party(cafe):  # noqa: F811
+    """Контрагент второй базы с той же ссылкой, что в официальной: вторая база — копия первой."""
+    return Counterparty.objects.create(base="second", onec_ref="party-1", name="ТОО Кафе",
+                                       bin="123456789012", client=cafe)  # fmt: skip
+
+
+def test_second_base_payment_marks_an_order_without_documents(people, cafe):  # noqa: F811
+    """Заказ без документов: накладная и касса — во второй базе. «Оплачено» CRM ставит сама."""
+    row = order(cafe, people["manager"], "5000", docs="without")
+    main_party, party = ledger_party(cafe), second_party(cafe)
+    # Та же ссылка в официальной базе — другой документ: базы не смешиваются.
+    sale("sale-1", main_party, "9999")
+    paid("pay-1", main_party, "9999", sales=[("sale-1", "9999")])
+    sale("sale-1", party, "5000", base="second")
+    paid("pay-1", party, "5000", kind="cash", sales=[("sale-1", "5000")], base="second")
+    stats = payments.sync()
+    assert set(Check.objects.values_list("key", flat=True)) == {f"o:{row.pk}"}
+    check = Check.objects.get(key=f"o:{row.pk}")
+    assert (check.sale_ref, check.total, check.onec_paid) == (
+        "second:sale-1", Decimal("5000.00"), Decimal("5000.00"),
+    )  # fmt: skip
+    assert (check.state, check.method, check.source) == ("paid", "cash", "onec")
+    assert check.seen == ["second:pay-1"] and stats["auto_paid"] == 1
+    assert Order.objects.get(pk=row.pk).paid_at is not None
+    pays = ledger.payments_by_refs(check.seen)
+    assert [(pay["number"], pay["total"]) for pay in pays] == [("PAY-1", Decimal("5000.00"))]
+
+
+def test_book_counts_each_sale_once_with_2_bases(people, cafe):  # noqa: F811
+    """Вторая база ведёт все продажи (D-171): отчёт берёт её, официальная — «с документами»."""
+    main_party = ledger_party(cafe)
+    sale("doc-1", main_party, "1000")  # продажа с документами в официальной базе
+    assert ledger.book() == "main"
+    assert ledger.client_history(cafe.pk)["years"][0]["sum"] == Decimal("1000.00")
+    party = second_party(cafe)
+    sale("doc-1", party, "1000", base="second")  # та же продажа во второй базе
+    sale("cash-1", party, "500", base="second")  # продажа без документов
+    assert (ledger.book(), ledger.book("with"), ledger.book("without")) == ("second", "main", None)
+    history = ledger.client_history(cafe.pk)
+    assert (history["count"], history["years"][0]["sum"]) == (2, Decimal("1500.00"))
+    assert len(ledger.sale_docs(timezone.localdate())) == 2
+    assert ledger.sale_totals(["doc-1", "second:cash-1", "second:nope"]) == {
+        "doc-1": Decimal("1000.00"), "second:cash-1": Decimal("500.00"),
+    }  # fmt: skip
+    assert [row["ref"] for row in ledger.sales_since(timezone.localdate())] == [
+        "second:doc-1", "second:cash-1",
+    ]  # fmt: skip
+    # Накладные и акты сверки идут в официальную базу: контрагент — её.
+    Counterparty.objects.filter(pk=main_party.pk).update(onec_ref="party-main")
+    assert ledger.client_onec_ref(cafe.pk) == "party-main"
+    Counterparty.objects.filter(pk=main_party.pk).update(is_active=False)
+    assert ledger.client_onec_ref(cafe.pk) == ""  # только контрагент второй базы — некуда
+    # Документ одной базы не находится по ссылке другой.
+    sale("doc-2", main_party, "700")
+    assert ledger.sale_totals(["second:doc-2", "doc-2"]) == {"doc-2": Decimal("700.00")}

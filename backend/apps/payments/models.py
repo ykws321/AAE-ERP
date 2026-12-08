@@ -34,7 +34,8 @@ class Check(models.Model):
     key = models.CharField(max_length=48, unique=True)
     day = models.DateField(db_index=True)
     order_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
-    sale_ref = models.CharField(max_length=36, blank=True, db_index=True)
+    # Ссылка накладной 1С; у второй базы — с меткой «second:» (T38).
+    sale_ref = models.CharField(max_length=48, blank=True, db_index=True)
     client = models.ForeignKey(
         "clients.Client", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

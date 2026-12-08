@@ -266,7 +266,11 @@ def check_content(root: Path, files: list[Path], problems: list[str]) -> None:
         )
         if is_env or path.suffix not in TEXT_SUFFIXES or path.stat().st_size > 1_000_000:
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        raw = path.read_bytes()
+        if b"\r" in raw:
+            # makemigrations и запись текстом на Windows дают CRLF; в репозитории только LF.
+            problems.append(f"{relative}: в файле перевод строки CRLF, нужен LF")
+        text = raw.decode("utf-8", errors="replace")
         if any(pattern.search(text) for pattern in SECRET_PATTERNS):
             problems.append(f"{relative}: в файле лежит ключ или секрет")
         if path.suffix == ".py":
