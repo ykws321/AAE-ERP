@@ -60,7 +60,7 @@ class CheckOrderTest(unittest.TestCase):
     def write(self, name: str, text: str) -> None:
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))  # байты: write_text на Windows пишет CRLF
 
     def problems(self) -> list[str]:
         return check_order.check(self.root)[0]
@@ -295,6 +295,13 @@ class CheckOrderTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.write("web/src/App.css", f".a {{ transition: {value}; }}\n")
                 self.assert_problem("web/src/App.css: переход меняет")
+
+    def test_crlf_line_ends(self):
+        self.write("ops/README.md", "# ops\n")
+        self.write("ops/x.py", "a = 1\r\nb = 2\r\n")
+        self.assert_problem("ops/x.py: в файле перевод строки CRLF, нужен LF")
+        self.write("ops/x.py", "a = 1\nb = 2\n")
+        self.assertEqual(self.problems(), [])
 
     def test_text_file_without_encoding(self):
         bad = [
