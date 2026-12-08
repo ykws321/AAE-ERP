@@ -1360,6 +1360,53 @@ MUTATIONS = [
         "    return printing.workbook_bytes(book)\n",
         "    import io\n\n    out = io.BytesIO()\n    book.save(out)\n    return out.getvalue()\n",
     ),
+    # Вторая база 1С в книге продаж и проверке оплат (T38, D-171).
+    (
+        "apps/ledger/service.py",
+        'return ref if base == Base.MAIN else f"{SECOND_MARK}{ref}"',
+        "return ref",
+    ),
+    (
+        "apps/ledger/service.py",
+        "    return Base.SECOND if Sale.objects.filter(base=Base.SECOND).exists() else Base.MAIN\n",
+        "    return Base.MAIN\n",
+    ),
+    ("apps/ledger/service.py", '    if docs == "with":\n        return Base.MAIN\n', ""),
+    (
+        "apps/ledger/service.py",
+        "Counterparty.objects.filter(base=Base.MAIN, client_id=client_id,",
+        "Counterparty.objects.filter(client_id=client_id,",
+    ),
+    (
+        "apps/ledger/service.py",
+        "for row in Counterparty.objects.filter(base=base)}",
+        "for row in Counterparty.objects.all()}",
+    ),
+    (
+        "apps/ledger/service.py",
+        "    rows = model.objects.filter(base=base).only(",
+        "    rows = model.objects.only(",
+    ),
+    (
+        "apps/ledger/service.py",
+        "    rows = Payment.objects.filter(base=base).only(",
+        "    rows = Payment.objects.only(",
+    ),
+    (
+        "apps/ledger/service.py",
+        "Sale.objects.filter(base=base, kind=Sale.Kind.SALE, onec_ref__in=raw)",
+        "Sale.objects.filter(kind=Sale.Kind.SALE, onec_ref__in=raw)",
+    ),
+    (
+        "apps/ledger/service.py",
+        "            products = catalog.ids_by_ref(base)\n",
+        "            products = catalog.ids_by_ref()\n",
+    ),
+    (
+        "apps/payments/service.py",
+        'if (sale["base"] != Base.MAIN or found[key]["order"]["docs"] == "with")',
+        'if found[key]["order"]["docs"] == "with"',
+    ),
 ]
 
 

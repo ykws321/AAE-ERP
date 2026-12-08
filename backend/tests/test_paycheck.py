@@ -393,3 +393,8 @@ def test_book_counts_each_sale_once_with_2_bases(people, cafe):  # noqa: F811
     # Накладные и акты сверки идут в официальную базу: контрагент — её.
     Counterparty.objects.filter(pk=main_party.pk).update(onec_ref="party-main")
     assert ledger.client_onec_ref(cafe.pk) == "party-main"
+    Counterparty.objects.filter(pk=main_party.pk).update(is_active=False)
+    assert ledger.client_onec_ref(cafe.pk) == ""  # только контрагент второй базы — некуда
+    # Документ одной базы не находится по ссылке другой.
+    sale("doc-2", main_party, "700")
+    assert ledger.sale_totals(["second:doc-2", "doc-2"]) == {"doc-2": Decimal("700.00")}
