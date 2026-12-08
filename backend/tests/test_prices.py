@@ -267,6 +267,12 @@ def test_pdf_and_excel_files(client, people, kinds, shop, trade):
     assert rows[head + 4][-1] == render.NO_PRICE  # нет оптовой цены
     assert sheet.cell(head + 3, 4).number_format == '# ##0.00" ₸"'
 
+    # Формула в тексте (T40): название вида «=HYPERLINK(...)» в Excel остаётся текстом.
+    attack = '=HYPERLINK("http://example.kz","x")'
+    hostile = load_workbook(io.BytesIO(post_json(client, f"{API}/file", {
+        **body, "format": "xlsx", "title": attack}).content)).active  # fmt: skip
+    assert hostile["A2"].value == attack and hostile["A2"].data_type == "s"
+
     assert post_json(client, f"{API}/file", {**body, "format": "doc"}).json() == {
         "error": "bad_format"
     }

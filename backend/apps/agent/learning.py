@@ -241,7 +241,7 @@ def examples_text(rows: list[Example]) -> list[str]:
             names = ", ".join(_file_name(item) for item in row.files)
             lines.append(f"Файлы ответа: {names}")
         lines.append("Итог: клиент ответил" if row.worked else "Итог: клиент не ответил")
-        out.append("\n".join(lines))
+        out.append(prompt.quote("\n".join(lines)))
     return out
 
 
@@ -343,8 +343,8 @@ def lesson_job(payload: dict) -> None:
         raise jobs.Later(timezone.now() + KEY_WAIT)
     comment = lesson.comment
     user = (
-        f"# Скилл\n{_skill_text(lesson.skill)}\n\n# Слова клиента\n{lesson.situation}\n\n"
-        f"# Ответ агента\n{lesson.answer or '[агент не ответил]'}\n\n"
+        f"# Скилл\n{_skill_text(lesson.skill)}\n\n# Слова клиента\n{prompt.quote(lesson.situation)}"
+        f"\n\n# Ответ агента\n{prompt.quote(lesson.answer) or '[агент не ответил]'}\n\n"
         f"# Оценка РОП\n{Run.Review(lesson.review).label if lesson.review else 'нет'}\n\n"
         f"# Комментарий РОП\n{comment}"
     )

@@ -1384,6 +1384,7 @@ export const t = {
   agentVerdicts: {
     human_claim: "Ответ назвал агента человеком.",
     price: "Ответ назвал цену вне каталога.",
+    money: "Ответ пообещал скидку, отсрочку или возврат.",
     documents: "Ответ касался режима документов.",
   } as Record<string, string>,
   agent: {

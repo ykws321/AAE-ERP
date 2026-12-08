@@ -1,9 +1,22 @@
 from django.contrib import admin
+from django.shortcuts import redirect
 from django.urls import path
 
 from apps.accounts import views as auth_views
 
 from .api import api
+
+
+def admin_login(request, extra_context=None):
+    """Вход в консоль Django — только через экран входа CRM (T40).
+
+    Своя форма входа консоли обходила лимит попыток и второй фактор. Владелец платформы входит
+    в CRM, и та же сессия открывает /admin/.
+    """
+    return redirect("/")
+
+
+admin.site.login = admin_login
 
 urlpatterns = [
     path("admin/", admin.site.urls),

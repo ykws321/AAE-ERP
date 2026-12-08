@@ -1,4 +1,4 @@
-"""Печать: PDF-файлы для клиента и склада. 1 шрифт, 1 запись денег, чисел и дат.
+"""Печать: PDF-файлы для клиента и склада, книги Excel. 1 шрифт, 1 запись денег, чисел и дат.
 
 Шрифт DejaVu Sans лежит рядом с кодом (лицензия: fonts/LICENSE.txt): казахские буквы
 и знак ₸ выглядят одинаково на любом сервере. Модуль не хранит данных.
@@ -133,3 +133,19 @@ def width() -> float:
     from reportlab.lib.units import mm
 
     return A4[0] - 24 * mm
+
+
+def workbook_bytes(book) -> bytes:
+    """Книга Excel в байты. Текст с «=» в начале остаётся текстом, а не формулой (T40).
+
+    Имя клиента или товара вида «=HYPERLINK(...)» не запускает формулу у того, кто откроет файл.
+    Система сама формулы в файлы не пишет.
+    """
+    for sheet in book.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()

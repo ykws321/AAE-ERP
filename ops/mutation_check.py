@@ -670,7 +670,11 @@ MUTATIONS = [
         '"reports.export": {Role.MANAGER, Role.SALES_HEAD,',
     ),
     ("apps/reports/metrics.py", 'if row["price"] < row["list_price"]:', "if True:"),
-    ("apps/reports/export.py", '    cell.data_type = "s"\n', ""),
+    (
+        "apps/reports/export.py",
+        "    return printing.workbook_bytes(book)\n",
+        "    import io\n\n    out = io.BytesIO()\n    book.save(out)\n    return out.getvalue()\n",
+    ),
     (
         "apps/reports/service.py",
         '    record("reports.exported",',
@@ -1283,6 +1287,79 @@ MUTATIONS = [
     ),
     ("apps/audit/api.py", "    return rows.filter(actor=user)\n", "    return rows\n"),
     ("config/api.py", '        "menu": menu_of(user),\n', '        "menu": [],\n'),
+    # Проверка защиты (T40): вход в консоль, контролёр агента, чужой текст в запросе, формулы.
+    ("config/urls.py", "admin.site.login = admin_login\n", ""),
+    ("apps/agent/rules.py", r'r"\bя\W+(\w+\W+){0,3}?(', r'r"\bя\W+(\w+\W+){0}('),
+    ("apps/agent/rules.py", ")|живой человек|", ")|"),
+    ("apps/agent/rules.py", '|реальный человек"\n', '"\n'),
+    ("apps/agent/rules.py", 'r"|настоящий человек|', 'r"|'),
+    ("apps/agent/rules.py", r"|не бот\b|", "|"),
+    ("apps/agent/rules.py", r"не робот\b|не (ии", "не (ии"),
+    ("apps/agent/rules.py", r'|не (ии|нейросеть)\b"', '"'),
+    ("apps/agent/rules.py", "(говорит|общается|пишет) человек", "(говорит|общается) человек"),
+    ("apps/agent/rules.py", "|адаммын|", "|"),
+    ("apps/agent/rules.py", '|бот емес"', '"'),
+    ("apps/agent/rules.py", 'rf"(?<![{LETTER}])(тг|', 'rf"(тг|'),
+    ("apps/agent/rules.py", 'cny)(?![{LETTER}])"', 'cny)"'),
+    (
+        "apps/agent/rules.py",
+        r'AMOUNT_BEFORE = r"(\d[\d\s.,]*)$"',
+        r'AMOUNT_BEFORE = r"(\d[\d\s.,]*)"',
+    ),
+    (
+        "apps/agent/rules.py",
+        r'AMOUNT_AFTER = r"\s?(\d[\d\s.,]*)"',
+        r'AMOUNT_AFTER = r"\s?(\d[\d\s.,]*)x"',
+    ),
+    (
+        "apps/agent/rules.py",
+        "        found.append(_amount(near.group(1)) if near else None)\n",
+        "        found += [_amount(near.group(1))] if near else []\n",
+    ),
+    (
+        "apps/agent/rules.py",
+        "    found += [_amount(match.group(1)) for match in re.finditer(PER_UNIT, low)]\n",
+        "",
+    ),
+    (
+        "apps/agent/rules.py",
+        "    if any(value not in allowed for value in _sums(low)):\n",
+        "    if False:\n",
+    ),
+    ("apps/agent/rules.py", '    if re.search(PROMISE, low):\n        return "money"\n', ""),
+    ("apps/agent/rules.py", r'r"скидк\w*|скидочк\w*|уступ', 'r"уступ'),
+    ("apps/agent/rules.py", r"|бесплатн\w*|", "|"),
+    ("apps/agent/rules.py", r'|тегін\b"', '"'),
+    (
+        "apps/agent/prompt.py",
+        'lambda found: found.group(1) + "＃", text or "")\n',
+        'lambda found: found.group(1) + "#", text or "")\n',
+    ),
+    (
+        "apps/agent/prompt.py",
+        "    body = quote(message.text or message.transcript)\n",
+        "    body = message.text or message.transcript\n",
+    ),
+    ("apps/agent/prompt.py", "{quote(item['excerpt'])}", "{item['excerpt']}"),
+    ("apps/agent/prompt.py", " + quote(previous))", " + previous)"),
+    (
+        "apps/agent/learning.py",
+        'out.append(prompt.quote("\\n".join(lines)))',
+        'out.append("\\n".join(lines))',
+    ),
+    ("apps/agent/learning.py", "{prompt.quote(lesson.situation)}", "{lesson.situation}"),
+    ("apps/agent/learning.py", "{prompt.quote(lesson.answer) or", "{lesson.answer or"),
+    ("apps/agent/profiles.py", " + prompt.quote(said)]", " + said]"),
+    (
+        "apps/printing/service.py",
+        '                    cell.data_type = "s"\n',
+        "                    pass\n",
+    ),
+    (
+        "apps/pricelists/render.py",
+        "    return printing.workbook_bytes(book)\n",
+        "    import io\n\n    out = io.BytesIO()\n    book.save(out)\n    return out.getvalue()\n",
+    ),
 ]
 
 

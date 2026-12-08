@@ -37,11 +37,28 @@ HANDOFF = (
     ),
 )
 # Слова, которых не может быть в черновике: агент не пишет, что он человек.
+# «Я менеджер Айгерим, живой человек» — до 3 слов между «я» и словом о человеке (T40).
 HUMAN_CLAIM = (
-    r"я (не бот|не робот|человек|живой)|это не бот|не бот\b|с вами (говорит|общается) человек"
+    r"\bя\W+(\w+\W+){0,3}?(не бот|не робот|человек\b|живой\b)|живой человек|реальный человек"
+    r"|настоящий человек|не бот\b|не робот\b|не (ии|нейросеть)\b"
+    r"|с вами (говорит|общается|пишет) человек|адаммын|бот емес"
 )
-# Цена в черновике: сумма с денежной единицей.
-PRICE = r"(\d[\d\s.,]*)\s?(тг|тенге|₸|kzt|руб\w*|\$|usd|сом\w*)"
+# Денежная единица в черновике. Буква рядом — часть другого слова: «сомнение», «рубрика».
+LETTER = "a-zа-яёәғқңөұүһі"
+CURRENCY = (
+    rf"(?<![{LETTER}])(тг|тнг|тенге|₸|kzt|руб|рубл[ьяей]+|₽|rub|\$|usd|долл\w*|€|eur|евро"
+    rf"|сом|сома|сомов|юан\w*|cny)(?![{LETTER}])"
+)
+# Сумма вплотную до единицы или после неё: «1 500 тг», «₸1500», «KZT 1500».
+AMOUNT_BEFORE = r"(\d[\d\s.,]*)$"
+AMOUNT_AFTER = r"\s?(\d[\d\s.,]*)"
+# Цена без денежной единицы: «1500 за кг», «1500/шт».
+PER_UNIT = r"(\d[\d\s.,]*)\s?(за|/)\s?(1\s)?(кг|г|л|шт|уп\w*|меш\w*|короб\w*|ящик\w*|тонн\w*)\b"
+# Обязательство деньгами (limits.md, п. 6): скидку, отсрочку, возврат подтверждает человек.
+PROMISE = (
+    r"скидк\w*|скидочк\w*|уступ\w+|отсрочк\w*|рассрочк\w*|в долг\b|возврат\w*"
+    r"|верн\w+ деньг\w*|бесплатн\w*|жеңілдік\w*|тегін\b"
+)
 
 
 def handoff_reason(text: str) -> str:
@@ -61,27 +78,43 @@ def _amount(text: str) -> Decimal | None:
         return None
 
 
-# Отказы контролёра: ответ назвал агента человеком, назвал цену вне каталога, тронул документы.
-VERDICTS = ("human_claim", "price", "documents")
+def _sums(low: str) -> list:
+    """Суммы денег в тексте. Единица без суммы рядом («1,5 тыс. тг», «полторы тысячи тенге»)
+    даёт None: такую сумму контролёр не может сверить с каталогом."""
+    found = []
+    for match in re.finditer(CURRENCY, low):
+        near = re.search(AMOUNT_BEFORE, low[: match.start()]) or re.match(
+            AMOUNT_AFTER, low[match.end() :]
+        )
+        found.append(_amount(near.group(1)) if near else None)
+    found += [_amount(match.group(1)) for match in re.finditer(PER_UNIT, low)]
+    return found
+
+
+# Отказы контролёра: ответ назвал агента человеком, назвал цену вне каталога, пообещал
+# скидку, отсрочку или возврат, тронул документы.
+VERDICTS = ("human_claim", "price", "money", "documents")
 
 
 def check(draft: str, prices: tuple = ()) -> str:
     """Контролёр: правило, которое нарушает ответ агента. Нет нарушения — пустая строка.
 
     prices — цены из каталога, которые агенту можно назвать. Другая сумма — придуманная цена.
+    Контролёр не верит модели: чужой текст в запросе мог её переубедить (T40).
     """
     low = draft.lower()
     if re.search(HUMAN_CLAIM, low):
         return "human_claim"
     allowed = {Decimal(str(value)) for value in prices}
-    for match in re.finditer(PRICE, low):
-        if _amount(match.group(1)) not in allowed:
-            return "price"
+    if any(value not in allowed for value in _sums(low)):
+        return "price"
+    if re.search(PROMISE, low):
+        return "money"
     if any(re.search(pattern, low) for reason, pattern in HANDOFF if reason == "documents"):
         return "documents"
     return ""
 
 
 def unsafe(draft: str) -> bool:
-    """Черновик нарушает правило: «я человек», сумма денег или режим документов."""
+    """Черновик нарушает правило: «я человек», сумма, скидка или режим документов."""
     return bool(check(draft))
