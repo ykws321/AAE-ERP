@@ -568,19 +568,20 @@ MARGIN_COLUMNS = ("revenue_1c", "cost_1c", "margin_1c", "margin_share")
 
 
 def _margin_lines(start, end, docs) -> list[dict] | None:
-    """Строки продаж 1С для маржи (S58, D-103). 1С ведёт продажи «с документами»: при фильтре
-    «без документов» маржи 1С нет. До первого чтения продаж 1С маржи тоже нет: нет нулей."""
+    """Строки продаж 1С для маржи (S58, D-103). Все продажи — книга 1С (при 2 базах вторая,
+    T38), «с документами» — официальная база. «Без документов» 1С отдельно не ведёт: маржи 1С
+    нет. До первого чтения продаж 1С маржи тоже нет: нет нулей."""
     if docs == "without" or not ledger.has_sales():
         return None
-    return ledger.sales_lines(start, end)
+    return ledger.sales_lines(start, end, docs=docs)
 
 
-def _margin_tiles(sold, start, end) -> list[dict]:
+def _margin_tiles(sold, start, end, docs) -> list[dict]:
     if sold is None:
         return []
     found = m.margin(sold)
     return [_tile(key, found[key]) for key in MARGIN_COLUMNS] + [
-        _tile("bought_1c", ledger.bought_between(start, end))
+        _tile("bought_1c", ledger.bought_between(start, end, docs=docs))
     ]
 
 
@@ -614,7 +615,7 @@ def _company(start, end, docs) -> dict:
             _tile("debt", m.shipped_sum(debts)),
             _tile("overdue", m.overdue(debts, today)),
             _tile("top10_share", m.top10_share(grades)),
-            *_margin_tiles(sold, start, end),
+            *_margin_tiles(sold, start, end, docs),
         ],  # fmt: skip
         "tables": [
             {
@@ -681,7 +682,7 @@ def _products(start, end, docs) -> dict:
             _tile("lost_lines", lost["lost_lines"]),
             _tile("lost_clients", lost["lost_clients"]),
             _tile("still_products", len(still)),
-            *_margin_tiles(sold, start, end),
+            *_margin_tiles(sold, start, end, docs),
         ],
         "tables": [
             {

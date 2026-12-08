@@ -25,6 +25,7 @@ from apps.jobs import service as jobs
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from apps.orders import service as orders
+from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import Check, Setting
@@ -176,9 +177,9 @@ def _shipments(since: date) -> dict[str, dict]:
     без заказа. Накладная, вложенная в заказ файлом (A-025), без связи с заказом: тот же клиент,
     та же сумма, не дальше NEAR_DAYS дней и 1 такой заказ с документами — строка заказа.
 
-    Накладная есть у любой продажи. Накладные заказа без документов ведёт вторая база 1С, а
-    CRM читает из неё только товары и остатки (D-119, T38): накладная официальной базы к такому
-    заказу не относится."""
+    Накладные — из книги 1С (ledger.book). Официальная база ведёт только продажи с документами:
+    её накладная к заказу без документов не относится. Вторая база ведёт все продажи (D-171,
+    T38): её накладная подходит заказу любого режима документов."""
     sales = ledger.sales_since(since)
     shipped = orders.shipped_since(since)
     linked = onec.sale_orders(sale["ref"] for sale in sales)
@@ -194,11 +195,11 @@ def _shipments(since: date) -> dict[str, dict]:
             found[key]["sale"] = sale
         else:
             alone.append(sale)
-    bare = [key for key, item in found.items()
-            if item["sale"] is None and item["order"]["docs"] == "with"]  # fmt: skip
+    bare = [key for key, item in found.items() if item["sale"] is None]
     for sale in alone:
         fits = [key for key in bare
-                if found[key]["order"]["client_id"] == sale["client_id"]
+                if (sale["base"] != Base.MAIN or found[key]["order"]["docs"] == "with")
+                and found[key]["order"]["client_id"] == sale["client_id"]
                 and found[key]["order"]["total"] == sale["total"]
                 and abs(((found[key]["order"]["shipped_on"] or sale["day"]) - sale["day"]).days)
                 <= NEAR_DAYS]  # fmt: skip

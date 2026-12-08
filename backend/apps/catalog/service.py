@@ -639,10 +639,10 @@ def quality() -> dict:
     }
 
 
-def ids_by_ref() -> dict[str, int]:
-    """Код 1С товара официальной базы → номер главной записи товара (S58): строки продаж 1С идут
-    на 1 товар. Продажи второй базы CRM пока не читает (D-169, T38)."""
-    rows = Product.objects.filter(base=Base.MAIN).values_list("onec_ref", "pk", "duplicate_of_id")
+def ids_by_ref(base: str = Base.MAIN) -> dict[str, int]:
+    """Код 1С товара базы → номер главной записи товара (S58): строки продаж 1С идут на 1 товар.
+    Товар второй базы — копия главной записи официальной базы (S69, T38)."""
+    rows = Product.objects.filter(base=base).values_list("onec_ref", "pk", "duplicate_of_id")
     return {ref: main or pk for ref, pk, main in rows}
 
 
