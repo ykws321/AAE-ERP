@@ -175,7 +175,7 @@ def _start(today: date) -> date:
 def _shipments(since: date) -> dict[str, dict]:
     """Отгрузки с дня since: заказ CRM (отгружен или его накладная 1С уже есть) и накладная 1С
     без заказа. Накладная, вложенная в заказ файлом (A-025), без связи с заказом: тот же клиент,
-    та же сумма, не дальше NEAR_DAYS дней и 1 такой заказ с документами — строка заказа.
+    та же сумма, не дальше NEAR_DAYS дней — ближайший по дню заказ (T44, _nearest_pairs).
 
     Накладные — из книги 1С (ledger.book). Официальная база ведёт только продажи с документами:
     её накладная к заказу без документов не относится. Вторая база ведёт все продажи (D-171,
@@ -196,19 +196,48 @@ def _shipments(since: date) -> dict[str, dict]:
         else:
             alone.append(sale)
     bare = [key for key, item in found.items() if item["sale"] is None]
+    for index, key in _nearest_pairs(alone, {key: found[key]["order"] for key in bare}):
+        found[key]["sale"] = alone[index]
     for sale in alone:
-        fits = [key for key in bare
-                if (sale["base"] != Base.MAIN or found[key]["order"]["docs"] == "with")
-                and found[key]["order"]["client_id"] == sale["client_id"]
-                and found[key]["order"]["total"] == sale["total"]
-                and abs(((found[key]["order"]["shipped_on"] or sale["day"]) - sale["day"]).days)
-                <= NEAR_DAYS]  # fmt: skip
-        if len(fits) == 1:
-            found[fits[0]]["sale"] = sale
-            bare.remove(fits[0])
-        else:
+        if not any(item["sale"] is sale for item in found.values()):
             found[f"s:{sale['ref']}"] = {"order": None, "sale": sale}
     return found
+
+
+def _gap(order: dict, sale: dict) -> int:
+    """Дней между отгрузкой заказа и днём накладной 1С. Не отгружен — 0."""
+    return abs(((order["shipped_on"] or sale["day"]) - sale["day"]).days)
+
+
+def _nearest_pairs(sales: list[dict], orders_: dict[str, dict]) -> list[tuple[int, str]]:
+    """Накладная без связи — заказ (A-025, T44): тот же клиент, та же сумма, не дальше NEAR_DAYS
+    дней; накладная официальной базы — только заказ с документами. Пары идут от ближних к
+    дальним по дню. Ничья — 2 заказа одной накладной или 2 накладные одного заказа на одном
+    расстоянии: CRM не угадывает, обе стороны остаются без пары."""
+    pairs = sorted(
+        (_gap(order, sale), index, key)
+        for index, sale in enumerate(sales)
+        for key, order in orders_.items()
+        if (sale["base"] != Base.MAIN or order["docs"] == "with")
+        and order["client_id"] == sale["client_id"]
+        and order["total"] == sale["total"]
+        and _gap(order, sale) <= NEAR_DAYS
+    )
+    used_sales, used_orders, chosen = set(), set(), []
+    for gap, index, key in pairs:
+        if index in used_sales or key in used_orders:
+            continue
+        rivals = [(i, k) for g, i, k in pairs if g == gap and (i == index) != (k == key)
+                  and i not in used_sales and k not in used_orders]  # fmt: skip
+        used_sales.add(index)
+        used_orders.add(key)
+        if any(i == index for i, _ in rivals):
+            used_orders.discard(key)  # накладная не выбирает: заказ свободен для других
+        elif any(k == key for _, k in rivals):
+            used_sales.discard(index)  # заказ не выбирает: накладная свободна для других
+        else:
+            chosen.append((index, key))
+    return chosen
 
 
 def _fields(item: dict, owners: dict[int, int]) -> dict:

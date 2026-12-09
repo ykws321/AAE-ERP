@@ -16,6 +16,18 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Накладная без связи — ближайший заказ (T44): ничья не даёт пары ни с одной стороны.
+    (
+        "apps/payments/service.py",
+        "        if any(i == index for i, _ in rivals):",
+        "        if False:",
+    ),
+    (
+        "apps/payments/service.py",
+        "        elif any(k == key for _, k in rivals):",
+        "        elif False:",
+    ),
+    ("apps/payments/service.py", "        and _gap(order, sale) <= NEAR_DAYS\n", "\n"),
     ("config/api.py", "    except DatabaseError:", "    except ZeroDivisionError:"),
     ("apps/accounts/views.py", "    if user.role == Role.AGENT:", "    if False:"),
     ("apps/accounts/views.py", ">= settings.LOGIN_FAILURE_LIMIT", "> settings.LOGIN_FAILURE_LIMIT"),
@@ -1404,8 +1416,8 @@ MUTATIONS = [
     ),
     (
         "apps/payments/service.py",
-        'if (sale["base"] != Base.MAIN or found[key]["order"]["docs"] == "with")',
-        'if found[key]["order"]["docs"] == "with"',
+        'if (sale["base"] != Base.MAIN or order["docs"] == "with")',
+        'if order["docs"] == "with"',
     ),
 ]
 
