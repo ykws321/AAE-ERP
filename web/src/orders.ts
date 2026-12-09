@@ -264,11 +264,15 @@ export function checkLevel(checks: { level: string }[]): "block" | "approval" | 
 }
 
 // Строка итога накладной в 1С (S10): ждёт обмена, создаётся, создана с номером, отказ с причиной.
+// База — в начале строки: «Накладная в 1С» или «Накладная во второй базе 1С» (T43).
 export function onecSaleText(sale: OnecSale): string {
   const s = t.orders.onecSale;
-  if (sale.status === "done" && sale.posted) return s.posted(sale.number);
-  if (sale.status === "done" && sale.error_text) return s.notPosted(sale.number, sale.error_text);
-  if (sale.status === "done") return s.done(sale.number);
-  if (sale.status === "failed") return s.failed(s.reasons[sale.error] ?? s.reasons.onec_refused);
-  return s[sale.status];
+  const label = s.label[sale.base] ?? s.label.main;
+  if (sale.status === "done" && sale.posted) return s.posted(label, sale.number);
+  if (sale.status === "done" && sale.error_text)
+    return s.notPosted(label, sale.number, sale.error_text);
+  if (sale.status === "done") return s.done(label, sale.number);
+  if (sale.status === "failed")
+    return s.failed(label, s.reasons[sale.error] ?? s.reasons.onec_refused);
+  return s[sale.status](label);
 }

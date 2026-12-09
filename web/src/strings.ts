@@ -119,6 +119,8 @@ export const t = {
     client_not_in_onec: "Клиента нет в 1С, и у него нет БИН. Внесите БИН в карточку и повторите.",
     product_not_in_onec:
       "Товар заказа есть только во второй базе 1С. Накладная официальной базы его не примет.",
+    product_not_in_second_base:
+      "Товара заказа ещё нет во второй базе 1С. Дождитесь обмена с 1С и повторите.",
     empty_order: "В заказе нет строк.",
     line_without_price: "У строки заказа нет цены.",
     // Ответы коннектору 1С: человек их не видит, текст — для журнала.
@@ -2136,13 +2138,19 @@ export const t = {
     download: "Скачать",
     // Накладная в 1С (S10, D-121): итог задания коннектору.
     onecSale: {
-      queued: "Накладная в 1С: ждёт обмена с 1С, до 5 минут",
-      taken: "Накладная в 1С: коннектор создаёт документ",
-      done: (number: string) => `Накладная в 1С № ${number}: создана, ждёт проведения бухгалтерией`,
-      posted: (number: string) => `Накладная в 1С № ${number}: создана и проведена`,
-      notPosted: (number: string, reason: string) =>
-        `Накладная в 1С № ${number}: создана, 1С не провела: ${reason}`,
-      failed: (reason: string) => `Накладная в 1С не создана: ${reason}`,
+      // Заказ без документов и копия заказа с документами пишутся во вторую базу (T43).
+      label: { main: "Накладная в 1С", second: "Накладная во второй базе 1С" } as Record<
+        string,
+        string
+      >,
+      queued: (label: string) => `${label}: ждёт обмена с 1С, до 5 минут`,
+      taken: (label: string) => `${label}: коннектор создаёт документ`,
+      done: (label: string, number: string) =>
+        `${label} № ${number}: создана, ждёт проведения бухгалтерией`,
+      posted: (label: string, number: string) => `${label} № ${number}: создана и проведена`,
+      notPosted: (label: string, number: string, reason: string) =>
+        `${label} № ${number}: создана, 1С не провела: ${reason}`,
+      failed: (label: string, reason: string) => `${label} не создана: ${reason}`,
       reasons: {
         client_not_in_onec: "клиента нет в 1С, у него нет БИН",
         product_not_in_onec: "товара заказа нет в 1С",

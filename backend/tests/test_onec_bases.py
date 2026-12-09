@@ -119,9 +119,9 @@ def test_products_screen_shows_no_twin_as_an_extra_code(client, make_user, db):
     assert "Мак кондитерский (5кг)" in items
 
 
-def test_second_base_connector_gets_no_waybill_tasks(client, db):
-    """Накладные, печать и акты идут только в официальную базу: коннектор второй базы их не
-    берёт и не закрывает (D-169)."""
+def test_second_base_connector_leaves_tasks_of_the_official_base(client, db):
+    """Задание официальной базы коннектор второй базы не берёт и не закрывает; акты сверки —
+    только официальная база (D-169, T43). Задания второй базы: test_onec_sale_bases.py."""
     second_key = service.issue_token("office-pc-2", "second")
     task = WriteTask.objects.create(order_id=1, payload={"lines": []})
     answer = client.get("/api/v1/onec/tasks", HTTP_AUTHORIZATION=f"Bearer {second_key}")

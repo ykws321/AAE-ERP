@@ -73,7 +73,10 @@ class WriteTask(models.Model):
     """Задание записи в 1С (S10, D-121): накладная из заказа CRM.
 
     CRM кладёт задание. Коннектор на ПК с 1С берёт его, создаёт в 1С непроведённый документ
-    и шлёт ответ. Документ проводит бухгалтерия."""
+    и шлёт ответ. Документ проводит бухгалтерия.
+
+    При 2 базах (T43, D-171) у заказа с документами 2 задания: официальная и вторая база; без
+    документов — 1, во вторую. Коннектор берёт только задания базы своего ключа."""
 
     class Status(models.TextChoices):
         QUEUED = "queued", "ждёт обмена"
@@ -82,6 +85,9 @@ class WriteTask(models.Model):
         FAILED = "failed", "ошибка 1С"
 
     order_id = models.PositiveIntegerField(db_index=True)
+    base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
+    # Печатную форму в заказ даёт своя база заказа (T43): с документами — официальная.
+    print_form = models.BooleanField(default=True)
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
     # Что записать: клиент, строки, комментарий. Ссылки 1С, а не данные людей.
     payload = models.JSONField()
@@ -102,10 +108,10 @@ class WriteTask(models.Model):
 
     class Meta:
         ordering = ["-id"]
-        # 1 живое задание на заказ: 2 нажатия разом не дают 2 документа в 1С.
+        # 1 живое задание на заказ в каждой базе: 2 нажатия разом не дают 2 документа в 1С.
         constraints = [
             models.UniqueConstraint(
-                fields=["order_id"],
+                fields=["order_id", "base"],
                 condition=models.Q(status__in=["queued", "taken", "done"]),
                 name="onec_writetask_one_alive",
             )
@@ -114,7 +120,7 @@ class WriteTask(models.Model):
         verbose_name_plural = "задания записи в 1С"
 
     def __str__(self):
-        return f"заказ {self.order_id}: {self.status}"
+        return f"заказ {self.order_id}, {self.base}: {self.status}"
 
 
 class ActTask(models.Model):

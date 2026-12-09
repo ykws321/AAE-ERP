@@ -209,6 +209,7 @@ class HistoryOut(Schema):
 
 
 class OnecSaleOut(Schema):
+    base: str
     status: str
     number: str
     posted: bool
@@ -251,6 +252,7 @@ class OrderOut(RowOut):
     history: list[HistoryOut]
     terms: TermsOut | None
     onec_sale: OnecSaleOut | None = None
+    onec_sale_second: OnecSaleOut | None = None
     actions: list[str]
     skipped: int = 0
 
