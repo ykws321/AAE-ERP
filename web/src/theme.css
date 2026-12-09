@@ -112,64 +112,76 @@
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b0e0b;
-    --surface: #131813;
-    --surface-2: #1a201a;
-    --ink: #eceeea;
-    --ink-2: #a3aca1;
-    --line: #283027;
-    --field-line: #667066;
-    --accent: #9cbf98;
-    --accent-ink: #0f140f;
-    --accent-soft: #1a2519;
-    --action: #9cbf98;
-    --action-ink: #0f140f;
-    --danger: #ff8a8a;
-    --danger-soft: #3a1717;
-    --ok: #5ed48b;
-    --ok-soft: #12301f;
-    --warn: #f2a65a;
-    --warn-soft: #3a2610;
-    --cat-1: #86a447;
-    --cat-2: #5a8cc6;
-    --cat-3: #c4943a;
-    --cat-4: #ad4a30;
-    --veil: rgb(0 0 0 / 62%);
-    --field-bg: #0f130f;
-    --surface-shadow: none;
-    --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
-    --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
-    /* Тёмная тема: тёмный тон того же зелёного, колонка не светится. */
-    --rail: #1d2a1c;
-    --rail-ink: #b3c1b1;
-    --rail-mark: #9cbf98;
-    --rail-on: rgb(255 255 255 / 12%);
-    --rail-hover: rgb(255 255 255 / 7%);
-    --rail-line: rgb(255 255 255 / 9%);
-    --glass-bg: rgb(19 24 19 / 72%);
-    --glass-bg-strong: rgb(19 24 19 / 94%);
-    --glass-rim: linear-gradient(
-      140deg,
-      rgb(255 255 255 / 22%),
-      rgb(255 255 255 / 5%) 42%,
-      rgb(255 255 255 / 12%)
-    );
-    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 12px 32px -18px rgb(0 0 0 / 50%);
-  }
+/* Тема выбирает человек в профиле: «Системная», «Светлая» или «Тёмная» (D-176).
+   public/theme.js ставит data-theme до первой отрисовки. Без выбора тема следует за системой. */
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
-/* Человек просит меньше прозрачности, или браузер не умеет размытие: панель плотная. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Тёмная тема — вариант A «Графит + шалфей» (владелец, 4 декабря 2026, D-176): нейтральный
+     тёмно-серый, слои светлеют снизу вверх (фон → рабочая область → окно), зелёный — светлый
+     тон в акцентах и тёмный тон в колонке разделов. */
+  --bg: #161718;
+  --surface: #1d1e20;
+  --surface-2: #242528;
+  --ink: #e9eaeb;
+  --ink-2: #a5a7ab;
+  --line: #2f3134;
+  --field-line: #686b71;
+  --accent: #9cbf98;
+  --accent-ink: #101310;
+  --accent-soft: #243022;
+  --action: #9cbf98;
+  --action-ink: #101310;
+  --danger: #ff8a8a;
+  --danger-soft: #3a1717;
+  --ok: #5ed48b;
+  --ok-soft: #12301f;
+  --warn: #f2a65a;
+  --warn-soft: #3a2610;
+  --cat-1: #86a447;
+  --cat-2: #5a8cc6;
+  --cat-3: #c4943a;
+  --cat-4: #ad4a30;
+  --veil: rgb(0 0 0 / 62%);
+  --field-bg: #18191b;
+  --surface-shadow: none;
+  --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
+  --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
+  /* Колонка разделов — тёмный тон «Шалфея»: зелёная, но не светится. */
+  --rail: #2b3d2a;
+  --rail-ink: #c3d1c1;
+  --rail-mark: #b5d3b1;
+  --rail-on: rgb(255 255 255 / 12%);
+  --rail-hover: rgb(255 255 255 / 7%);
+  --rail-line: rgb(255 255 255 / 9%);
+  --glass-bg: rgb(29 30 32 / 72%);
+  --glass-bg-strong: rgb(29 30 32 / 94%);
+  --glass-rim: linear-gradient(
+    140deg,
+    rgb(255 255 255 / 22%),
+    rgb(255 255 255 / 5%) 42%,
+    rgb(255 255 255 / 12%)
+  );
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 12px 32px -18px rgb(0 0 0 / 50%);
+}
+
+/* Человек просит меньше прозрачности, или браузер не умеет размытие: панель плотная.
+   Селектор :root[data-theme] нужен, чтобы правило перекрыло тёмную тему той же силы (D-176). */
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  :root[data-theme] {
     --glass-bg: var(--glass-bg-strong);
     --glass-blur: none;
   }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root {
+  :root,
+  :root[data-theme] {
     --glass-bg: var(--glass-bg-strong);
   }
 }
