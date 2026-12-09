@@ -211,12 +211,50 @@ def _conversation_events(link: dict, conversation: str, since: float, secret: st
     return [event for event in found if event["chat_id"]]
 
 
+# Хосты файлов Meta (T41): вложения Instagram отдаёт lookaside.fbsbx.com/ig_messaging_cdn, по
+# перенаправлению — CDN Meta. Ссылку присылает событие из сети: чужой адрес сервер не открывает,
+# иначе ссылка вела бы его в сеть компании или на чужой сайт.
+FILE_HOSTS = ("fbsbx.com", "fbcdn.net", "cdninstagram.com")
+
+
+def meta_file(url: str) -> bool:
+    """Ссылка на файл Meta: https, хост Meta или его поддомен, порт по умолчанию, без имени."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower().rstrip(".")
+    return (
+        parts.scheme == "https"
+        and port in (None, 443)
+        and not parts.username
+        and any(host == name or host.endswith("." + name) for name in FILE_HOSTS)
+    )
+
+
+class _MetaRedirect(urllib.request.HTTPRedirectHandler):
+    """Перенаправление файла идёт только на хост Meta: чужой адрес — отказ до запроса."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not meta_file(newurl):
+            raise InstagramError("ig_file")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_FILES = urllib.request.build_opener(_MetaRedirect())
+
+
+def _fetch(url: str):
+    return _FILES.open(url, timeout=TIMEOUT)
+
+
 def download(url: str) -> tuple[bytes, str]:
     """Файл вложения по ссылке Meta. Ссылка уже подписана: токен не нужен."""
-    if not url.startswith("https://"):
+    if not meta_file(url):
         raise InstagramError("ig_file")
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT) as response:  # noqa: S310
+        with _fetch(url) as response:
             data = response.read(MAX_FILE + 1)
             mime = response.headers.get_content_type() or ""
     except (urllib.error.URLError, TimeoutError, OSError):
