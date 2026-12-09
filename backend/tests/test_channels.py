@@ -1316,6 +1316,8 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
 
 
 def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatch):
+    """Кнопка «Расшифровать» (T30) ставит задание и сразу отвечает: процесс сервера службу
+    расшифровки не ждёт. Текст пишет служба заданий; отказ службы — причина в сообщении."""
     channel = make_channel(staff, owner="m1")
     gw.media = (b"voice-bytes", "audio/mp4", "")
     voice = media_message("audioMessage", mimetype="audio/ogg", ptt=True, caption="")
@@ -1326,8 +1328,9 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     url = f"{CHAT}/messages/{first.pk}/transcribe"
     calls = []
 
-    def fake(data, patient=False):
-        assert patient is False  # запрос экрана: обычные границы времени
+    def slow(data, patient=False):
+        # Служба долго думает: запрос экрана её не ждёт, ждёт только служба заданий.
+        assert patient is True
         calls.append(data)
         return "Здравствуйте, нужна глазурь", 7.5, "own"
 
@@ -1338,38 +1341,50 @@ def test_voice_message_gets_a_transcript(client, staff, gw, settings, monkeypatc
     assert (off.status_code, off.json()) == (409, {"error": "transcriber_off"})
 
     settings.TRANSCRIBER_URL, settings.TRANSCRIBER_KEY = "http://transcriber.test", "key"
-    assert client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["can_transcribe"]
-    monkeypatch.setattr(service.transcribe, "to_text", fake)
+    monkeypatch.setattr(service.transcribe, "to_text", slow)
+    down = post_json(client, url)  # служба заданий не отмечалась: задание никто не возьмёт
+    assert (down.status_code, down.json()) == (503, {"error": "jobs_down"})
+    assert not Job.objects.exists()
+    jobs.beat()
     login(client, staff["m2"])
-    assert post_json(client, url).status_code == 404 and calls == []
+    assert post_json(client, url).status_code == 404 and not Job.objects.exists()
     login(client, staff["m1"])
-    done = post_json(client, url)
-    assert done.status_code == 200 and calls == [b"voice-bytes"]
-    assert done.json()["transcript"] == "Здравствуйте, нужна глазурь"
+    asked = post_json(client, url)
+    assert asked.status_code == 200 and calls == []  # ответ без службы расшифровки
+    assert (asked.json()["transcript"], asked.json()["transcribing"]) == ("", True)
+    job = Job.objects.get(key=f"transcribe:{first.pk}")
+    assert job.payload == {"message": first.pk, "actor": staff["m1"].pk}
+    post_json(client, url)  # второе нажатие: то же задание
+    assert Job.objects.count() == 1
+    assert jobs.work_once() is True and calls == [b"voice-bytes"]
+    view = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
+    row = next(item for item in view if item["id"] == first.pk)
+    assert (row["transcript"], row["transcribing"]) == ("Здравствуйте, нужна глазурь", False)
     log = AuditLog.objects.get(action="chat.voice_transcribed")
     assert log.data == {"message": first.pk, "seconds": 7.5, "auto": False, "provider": "own"}
     assert log.actor_id == staff["m1"].pk
-    post_json(client, url)  # текст уже есть: второго запроса к службе нет
-    assert calls == [b"voice-bytes"]
+    assert AuditLog.objects.filter(action="chat.voice_asked", actor=staff["m1"]).count() == 2
+    post_json(client, url)  # текст уже есть: задания нет
+    assert Job.objects.count() == 1
 
+    # Отказ службы: причина в сообщении; новое нажатие её стирает и ставит задание снова.
     Message.objects.filter(pk=first.pk).update(transcript="")
-    kinds = (
-        ("down", 502, "transcriber_down"),
-        ("bad", 422, "voice_unreadable"),
-        ("long", 422, "voice_too_long"),
-        ("busy", 503, "transcriber_busy"),
-    )
-    for kind, status, code in kinds:
+    Job.objects.all().delete()
 
-        def broken(data, patient=False, kind=kind):
-            raise service.transcribe.TranscribeError(kind)
+    def unreadable(data, patient=False):
+        raise service.transcribe.TranscribeError("bad")
 
-        monkeypatch.setattr(service.transcribe, "to_text", broken)
-        answer = post_json(client, url)
-        assert (answer.status_code, answer.json()) == (status, {"error": code})
-    monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 3.0, "own"))
-    assert post_json(client, url).json() == {"error": "voice_empty"}
-    assert Message.objects.get(pk=first.pk).transcript == ""
+    monkeypatch.setattr(service.transcribe, "to_text", unreadable)
+    post_json(client, url)
+    jobs.work_once()
+    view = client.get(f"{CHAT}/dialogs/{first.dialog_id}/messages").json()["items"]
+    row = next(item for item in view if item["id"] == first.pk)
+    assert (row["transcript_error"], row["transcribing"]) == ("voice_unreadable", False)
+    monkeypatch.setattr(service.transcribe, "to_text", slow)
+    again = post_json(client, url).json()
+    assert (again["transcript_error"], again["transcribing"]) == ("", True)
+    jobs.work_once()
+    assert Message.objects.get(pk=first.pk).transcript == "Здравствуйте, нужна глазурь"
 
     photo = Message.objects.get(remote_id="IN-2")
     assert post_json(client, f"{CHAT}/messages/{photo.pk}/transcribe").json() == {
@@ -1468,8 +1483,9 @@ def test_transcription_job_handles_each_refusal(client, staff, gw, settings, mon
     codes = {"bad": "voice_unreadable", "long": "voice_too_long", "off": "transcriber_off"}
     for index, (kind, code) in enumerate(codes.items()):
         refuse(kind)
-        _, job, _ = run(f"IN-bad-{index}")  # повтор не поможет: задание закрыто с кодом
+        message, job, _ = run(f"IN-bad-{index}")  # повтор не поможет: задание закрыто с кодом
         assert (job.state, job.attempts, job.error) == (Job.State.FAILED, 1, code), kind
+        assert Message.objects.get(pk=message.pk).transcript_error == code  # причина в ленте
     monkeypatch.setattr(service.transcribe, "to_text", lambda data, patient=False: ("", 2.0, "own"))
     message, job, _ = run("IN-empty")
     assert (job.state, job.error) == (Job.State.FAILED, "voice_empty")
@@ -1718,14 +1734,17 @@ def test_elevenlabs_transcript_reaches_the_dialog(client, staff, gw, settings, m
     second = voice_in(client, channel, "IN-2")
     assert not Job.objects.filter(key=f"transcribe:{second.pk}").exists()
     login(client, staff["m1"])
-    done = post_json(client, f"{CHAT}/messages/{second.pk}/transcribe")
-    assert done.status_code == 200 and done.json()["transcript"] == "Сәлеметсіз бе"
+    jobs.beat()
+    assert post_json(client, f"{CHAT}/messages/{second.pk}/transcribe").status_code == 200
+    assert jobs.work_once() is True  # кнопка ставит задание (T30)
+    assert Message.objects.get(pk=second.pk).transcript == "Сәлеметсіз бе"
 
-    # Ключ отклонён, своей службы нет: экран получает понятный код.
+    # Ключ отклонён, своей службы нет: причина видна в сообщении понятным кодом.
     Message.objects.filter(pk=second.pk).update(transcript="")
     http.answers["/eleven"] = 401
-    answer = post_json(client, f"{CHAT}/messages/{second.pk}/transcribe")
-    assert (answer.status_code, answer.json()) == (502, {"error": "voice_key_rejected"})
+    assert post_json(client, f"{CHAT}/messages/{second.pk}/transcribe").status_code == 200
+    jobs.work_once()
+    assert Message.objects.get(pk=second.pk).transcript_error == "voice_key_rejected"
     login(client, staff["boss"])
     post_json(client, "/api/v1/console/voice", {"auto": True})
     third = voice_in(client, channel, "IN-3")
