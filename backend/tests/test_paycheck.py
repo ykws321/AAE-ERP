@@ -398,3 +398,52 @@ def test_book_counts_each_sale_once_with_2_bases(people, cafe):  # noqa: F811
     # Документ одной базы не находится по ссылке другой.
     sale("doc-2", main_party, "700")
     assert ledger.sale_totals(["second:doc-2", "doc-2"]) == {"doc-2": Decimal("700.00")}
+
+
+def test_waybill_without_link_takes_the_nearest_order_by_day(people, cafe):  # noqa: F811
+    """T44 (проба T38): 2 накладные по 3000 за 2 дня и 2 заказа по 3000. Каждая накладная берёт
+    заказ своего дня, а не остаётся без заказа из-за 2 подходящих."""
+    me, party = people["manager"], ledger_party(cafe)
+    old, new = order(cafe, me, "3000", shipped=2), order(cafe, me, "3000", shipped=0)
+    sale("sale-old", party, "3000", days=2)
+    sale("sale-new", party, "3000", days=0)
+    payments.sync()
+    assert Check.objects.get(key=f"o:{old.pk}").sale_ref == "sale-old"
+    assert Check.objects.get(key=f"o:{new.pk}").sale_ref == "sale-new"
+    assert not Check.objects.filter(key__startswith="s:").exists()
+
+
+def test_exact_day_wins_over_the_order_of_waybills(people, cafe):  # noqa: F811
+    """Пары накладная — заказ идут от ближних к дальним по всем строкам: накладная дня −1 берёт
+    заказ дня −1, хотя накладная дня −2 идёт в книге раньше."""
+    me, party = people["manager"], ledger_party(cafe)
+    x, y = order(cafe, me, "4100", shipped=1), order(cafe, me, "4100", shipped=0)
+    sale("sale-2", party, "4100", days=2)
+    sale("sale-1", party, "4100", days=1)
+    payments.sync()
+    assert Check.objects.get(key=f"o:{x.pk}").sale_ref == "sale-1"
+    assert Check.objects.get(key=f"o:{y.pk}").sale_ref == "sale-2"
+
+
+def test_two_waybills_for_one_order_on_one_day_stay_apart(people, cafe):  # noqa: F811
+    """Ничья: 2 накладные одного дня и 1 заказ той же суммы. CRM не выбирает накладную."""
+    me, party = people["manager"], ledger_party(cafe)
+    row = order(cafe, me, "3700", shipped=0)
+    sale("sale-p", party, "3700")
+    sale("sale-q", party, "3700")
+    payments.sync()
+    assert Check.objects.get(key=f"o:{row.pk}").sale_ref == ""
+    assert Check.objects.filter(key__in=["s:sale-p", "s:sale-q"]).count() == 2
+
+
+def test_waybill_further_than_near_days_stays_alone(people, cafe):  # noqa: F811
+    """День накладной дальше NEAR_DAYS от отгрузки — это другая отгрузка, пары нет."""
+    me, party = people["manager"], ledger_party(cafe)
+    Setting.objects.filter(key="start").update(
+        value=(timezone.localdate() - timedelta(days=10)).isoformat()
+    )
+    row = order(cafe, me, "5100", shipped=payments.NEAR_DAYS + 1)
+    sale("sale-far", party, "5100")
+    payments.sync()
+    assert Check.objects.get(key=f"o:{row.pk}").sale_ref == ""
+    assert Check.objects.filter(key="s:sale-far").exists()
