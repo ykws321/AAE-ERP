@@ -1262,12 +1262,12 @@ VOICE_PROBLEMS = {
 }
 
 
-def _write_transcript(message: Message, path: Path, *, actor=None) -> Message:
+def _write_transcript(message: Message, path: Path, *, actor=None, patient=True) -> Message:
     """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError.
 
-    Расшифровка идёт только в службе заданий (T30): экран её не ждёт, служба расшифровки даёт
-    больше времени. actor — сотрудник, нажавший кнопку; нет — расшифровка сама."""
-    text, seconds, provider = transcribe.to_text(path.read_bytes(), patient=True)
+    patient — служба заданий: экран её не ждёт, служба расшифровки даёт больше времени (T30).
+    actor — сотрудник: нажал кнопку или попросил черновик агента; нет — расшифровка сама."""
+    text, seconds, provider = transcribe.to_text(path.read_bytes(), patient=patient)
     if not text:
         raise transcribe.TranscribeError("empty")
     message.transcript, message.transcript_error = text[:MAX_TEXT], ""
@@ -1314,13 +1314,31 @@ def set_voice(changes: dict, *, actor, request=None) -> dict:
     return voice_view()
 
 
+def _voice(user, message_id: int) -> tuple[Path, Message]:
+    """Голосовое сообщение, которое сотрудник видит: файл и сообщение. Не голосовое — 422."""
+    path, message = media_file(user, message_id)
+    if message.kind not in VOICE_KINDS:
+        raise ApiProblem(422, "not_voice")
+    return path, message
+
+
+def transcribe_now(user, message_id: int, *, request=None) -> Message:
+    """Текст голосового сразу: черновик агента ждёт его в том же запросе, что и ответ модели.
+    Обычные границы времени службы (TIMEOUT). Готовый текст система не считает второй раз."""
+    path, message = _voice(user, message_id)
+    if message.transcript:
+        return message
+    try:
+        return _write_transcript(message, path, actor=user, patient=False)
+    except transcribe.TranscribeError as problem:
+        raise ApiProblem(*VOICE_PROBLEMS.get(problem.kind, VOICE_PROBLEMS["down"])) from None
+
+
 def transcribe_message(user, message_id: int, *, request=None) -> Message:
     """Расшифровка голосового по кнопке (T30): кнопка ставит задание и сразу отвечает — процесс
     сервера службу расшифровки не ждёт. Текст появится в ленте сам; отказ службы — причина в
     сообщении. Готовый текст система не считает второй раз."""
-    _, message = media_file(user, message_id)
-    if message.kind not in VOICE_KINDS:
-        raise ApiProblem(422, "not_voice")
+    _, message = _voice(user, message_id)
     if message.transcript:
         return message
     if not transcribe.is_on():
