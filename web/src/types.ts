@@ -380,6 +380,8 @@ export type ChatMessage = {
   media: { url: string; mime: string; name: string; size: number } | null;
   media_error: boolean;
   transcript: string;
+  // Отказ службы расшифровки (T30): код ошибки; пусто — отказа нет.
+  transcript_error: string;
   transcribing: boolean;
   fail: string;
   due_at: string | null;

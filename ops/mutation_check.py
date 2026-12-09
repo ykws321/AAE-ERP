@@ -16,6 +16,18 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Расшифровка по кнопке (T30): задание вместо ожидания службы; причина отказа в сообщении.
+    (
+        "apps/channels/service.py",
+        "    if not jobs.alive():\n        raise ApiProblem(503",
+        "    if False:\n        raise ApiProblem(503",
+    ),
+    (
+        "apps/channels/service.py",
+        "        message.transcript_error = code\n"
+        '        message.save(update_fields=["transcript_error"])\n',
+        "",
+    ),
     # Накладная без связи — ближайший заказ (T44): ничья не даёт пары ни с одной стороны.
     (
         "apps/payments/service.py",
