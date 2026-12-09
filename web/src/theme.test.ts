@@ -27,7 +27,8 @@ function tokens(text: string): Record<string, string> {
 }
 
 const light = tokens(block(css.indexOf(":root")));
-const dark = { ...light, ...tokens(block(css.indexOf("@media (prefers-color-scheme: dark)"))) };
+const darkStart = css.indexOf(':root[data-theme="dark"]');
+const dark = { ...light, ...tokens(block(darkStart)) };
 
 function luminance(hex: string): number {
   const channel = (start: number) => {
@@ -144,6 +145,32 @@ test("строка браузера и манифест берут фон --bg �
   const app = JSON.parse(manifest) as { theme_color: string; background_color: string };
   expect(app.theme_color).toBe(light.bg);
   expect(app.background_color).toBe(light.bg);
+});
+
+// Тему выбирает человек (D-176): тёмные токены стоят под :root[data-theme="dark"], а не под
+// @media. Такое правило сильнее :root, поэтому позднее правило для токенов в @media или
+// @supports тоже называет :root[data-theme], иначе тёмная тема его перекроет.
+test("тёмная тема включается атрибутом data-theme, переопределения её не теряют", () => {
+  expect(darkStart).toBeGreaterThan(0);
+  expect(css).not.toMatch(/prefers-color-scheme/);
+  expect(css).toMatch(/:root\[data-theme="light"\]\s*\{\s*color-scheme: light;/);
+  expect(block(darkStart)).toMatch(/^\s*color-scheme: dark;/);
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const later = plain.slice(plain.indexOf(':root[data-theme="dark"]'));
+  const overrides = [...later.matchAll(/@(?:media|supports)[^{]*\{\s*([^{}]*:root[^{}]*)\{/g)];
+  expect(overrides.length).toBeGreaterThanOrEqual(2);
+  for (const [, selector] of overrides) {
+    expect(selector, selector).toMatch(/:root\[data-theme\]/);
+  }
+});
+
+test("index.html грузит theme.js до приложения, без встроенного скрипта", () => {
+  const boot = page.indexOf('<script src="/theme.js"></script>');
+  expect(boot).toBeGreaterThan(0);
+  expect(boot).toBeLessThan(page.indexOf('src="/src/main.tsx"'));
+  expect(boot).toBeLessThan(page.indexOf("</head>"));
+  // Политика содержимого (ops/Caddyfile) запрещает встроенный скрипт: у каждого тега есть src.
+  for (const [tag] of page.matchAll(/<script[^>]*>/g)) expect(tag).toMatch(/ src="/);
 });
 
 test("метка 2 — спокойный синий: тон синего, не яркий (владелец, 3 декабря 2026)", () => {

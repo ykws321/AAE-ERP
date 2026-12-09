@@ -136,6 +136,11 @@ p.muted.hint {
 .switch button:not([aria-pressed="true"]):hover {
   color: var(--ink);
 }
+/* Тема в профиле (D-176): переключатель на всю ширину окна, 3 равных положения. */
+.theme-switch button {
+  flex: 1;
+  white-space: nowrap;
+}
 .board {
   display: grid;
   grid-auto-columns: minmax(230px, 1fr);

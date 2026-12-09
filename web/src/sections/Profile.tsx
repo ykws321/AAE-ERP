@@ -4,6 +4,8 @@ import { postJson } from "../api";
 import type { Me } from "../api";
 import { problemText } from "../hooks";
 import { t } from "../strings";
+import { setThemeMode, themeMode, themeModes } from "../themeMode";
+import type { ThemeMode } from "../themeMode";
 import { Modal, NoteLine, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 import { CodeSetup } from "./SecondFactor";
@@ -69,6 +71,35 @@ function SecondFactorPart(props: { me: Me; onMe: (me: Me) => void }) {
   );
 }
 
+// Тема экрана (D-176): «Системная», «Светлая» или «Тёмная». Выбор живёт на устройстве.
+function ThemePart() {
+  const [mode, setMode] = useState<ThemeMode>(themeMode);
+
+  function choose(next: ThemeMode) {
+    setThemeMode(next);
+    setMode(next);
+  }
+
+  return (
+    <section className="form">
+      <h3>{t.profile.themeTitle}</h3>
+      <span className="switch theme-switch" role="group" aria-label={t.profile.themeTitle}>
+        {themeModes.map((code) => (
+          <button
+            key={code}
+            type="button"
+            aria-pressed={mode === code}
+            onClick={() => choose(code)}
+          >
+            {t.profile.themes[code]}
+          </button>
+        ))}
+      </span>
+      <p className="form-hint">{t.profile.themeHint}</p>
+    </section>
+  );
+}
+
 export default function Profile(props: {
   me: Me;
   onClose: () => void;
@@ -129,6 +160,7 @@ export default function Profile(props: {
         <b>{props.me.email}</b>
         <span>{t.roles[props.me.role] ?? props.me.role}</span>
       </p>
+      <ThemePart />
       <form className="form" onSubmit={changePassword}>
         <h3>{t.profile.passwordTitle}</h3>
         <PasswordField
