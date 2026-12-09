@@ -30,6 +30,7 @@ function message(fields: Partial<ChatMessage> = {}): ChatMessage {
     media: null,
     media_error: false,
     transcript: "",
+    transcript_error: "",
     transcribing: false,
     fail: "",
     due_at: null,

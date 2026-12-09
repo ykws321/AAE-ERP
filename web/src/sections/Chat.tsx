@@ -137,12 +137,14 @@ function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () =
     }
   }
 
+  // Расшифровка идёт заданием (T30): отказ службы лента показывает причиной, кнопка — повтор.
+  const refused = error || (message.transcript_error ? errorText(message.transcript_error) : "");
   return (
     <>
       <button className="link" type="button" disabled={busy} onClick={() => void ask()}>
         {busy ? t.chat.transcribing : t.chat.transcribe}
       </button>
-      {error && <p className="msg-note">{error}</p>}
+      {refused && <p className="msg-note">{refused}</p>}
     </>
   );
 }

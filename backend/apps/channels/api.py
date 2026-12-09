@@ -221,6 +221,7 @@ class MessageOut(Schema):
     media: MediaOut | None
     media_error: bool
     transcript: str
+    transcript_error: str = ""
     transcribing: bool
     # Сообщение из системы: причина ошибки и время, не раньше которого оно уйдёт из очереди.
     fail: str
@@ -425,6 +426,7 @@ def _message(message, busy=(), starred=()) -> dict:
         "media": media,
         "media_error": message.media_error,
         "transcript": message.transcript,
+        "transcript_error": message.transcript_error,
         "transcribing": message.pk in busy,
         "fail": message.fail_code,
         "due_at": due,
@@ -449,8 +451,9 @@ def _message(message, busy=(), starred=()) -> dict:
 
 
 def _one(request, message) -> dict:
-    """Ответ действия: сообщение с отметкой избранного этого человека."""
-    return _message(message, starred=service.starred_ids(request.user, [message]))
+    """Ответ действия: сообщение с отметкой избранного этого человека и очереди расшифровки."""
+    return _message(message, starred=service.starred_ids(request.user, [message]),
+                    busy=service.transcribing([message]))  # fmt: skip
 
 
 @router.get("/channels", response=ChannelsOut)

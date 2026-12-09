@@ -275,6 +275,8 @@ class Message(models.Model):
     media_size = models.PositiveIntegerField(default=0)
     media_error = models.BooleanField(default=False)
     transcript = models.TextField("расшифровка голосового", blank=True)
+    # Отказ службы расшифровки (T30): код ошибки задания; текст готов или новая попытка — пусто.
+    transcript_error = models.CharField(max_length=40, blank=True)
     # Звонок собеседника: итог и признак видеозвонка. У сообщения итог пуст.
     call_state = models.CharField(max_length=10, choices=CallState.choices, blank=True)
     call_video = models.BooleanField(default=False)

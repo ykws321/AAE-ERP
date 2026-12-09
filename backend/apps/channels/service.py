@@ -1262,17 +1262,19 @@ VOICE_PROBLEMS = {
 }
 
 
-def _write_transcript(message: Message, path: Path, *, actor=None, request=None) -> Message:
-    """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError."""
-    # Служба заданий (actor нет) не держит экран: служба расшифровки даёт ей больше времени.
-    text, seconds, provider = transcribe.to_text(path.read_bytes(), patient=actor is None)
+def _write_transcript(message: Message, path: Path, *, actor=None) -> Message:
+    """Берёт текст у службы и пишет его в сообщение. Отказ службы: TranscribeError.
+
+    Расшифровка идёт только в службе заданий (T30): экран её не ждёт, служба расшифровки даёт
+    больше времени. actor — сотрудник, нажавший кнопку; нет — расшифровка сама."""
+    text, seconds, provider = transcribe.to_text(path.read_bytes(), patient=True)
     if not text:
         raise transcribe.TranscribeError("empty")
-    message.transcript = text[:MAX_TEXT]
-    message.save(update_fields=["transcript"])
+    message.transcript, message.transcript_error = text[:MAX_TEXT], ""
+    message.save(update_fields=["transcript", "transcript_error"])
     # Журнал хранит длину звука и способ. Текст расшифровки в журнал не идёт.
     data = {"message": message.pk, "seconds": seconds, "auto": actor is None, "provider": provider}
-    record("chat.voice_transcribed", actor=actor, request=request, obj=message.dialog, data=data)
+    record("chat.voice_transcribed", actor=actor, obj=message.dialog, data=data)
     return message
 
 
@@ -1313,16 +1315,27 @@ def set_voice(changes: dict, *, actor, request=None) -> dict:
 
 
 def transcribe_message(user, message_id: int, *, request=None) -> Message:
-    """Текст голосового сообщения по кнопке. Готовый текст система не считает второй раз."""
-    path, message = media_file(user, message_id)
+    """Расшифровка голосового по кнопке (T30): кнопка ставит задание и сразу отвечает — процесс
+    сервера службу расшифровки не ждёт. Текст появится в ленте сам; отказ службы — причина в
+    сообщении. Готовый текст система не считает второй раз."""
+    _, message = media_file(user, message_id)
     if message.kind not in VOICE_KINDS:
         raise ApiProblem(422, "not_voice")
     if message.transcript:
         return message
-    try:
-        return _write_transcript(message, path, actor=user, request=request)
-    except transcribe.TranscribeError as problem:
-        raise ApiProblem(*VOICE_PROBLEMS.get(problem.kind, VOICE_PROBLEMS["down"])) from None
+    if not transcribe.is_on():
+        raise ApiProblem(*VOICE_PROBLEMS["off"])
+    # Служба заданий стоит: задание никто не возьмёт, экран говорит это сразу.
+    if not jobs.alive():
+        raise ApiProblem(503, "jobs_down")
+    if message.transcript_error:
+        message.transcript_error = ""
+        message.save(update_fields=["transcript_error"])
+    jobs.enqueue(TRANSCRIBE, {"message": message.pk, "actor": user.pk},
+                 key=_transcript_key(message.pk))  # fmt: skip
+    record("chat.voice_asked", actor=user, request=request, obj=message.dialog,
+           data={"message": message.pk})  # fmt: skip
+    return message
 
 
 # Голосовая правка сотрудника для агента: короче записи в 2 МБ достаточно.
@@ -1379,12 +1392,16 @@ def _transcribe_job(payload: dict) -> None:
     path = Path(settings.MEDIA_ROOT) / message.media_path
     if not path.is_file():
         raise jobs.Failed("no_file")
+    actor = User.objects.filter(pk=payload["actor"]).first() if payload.get("actor") else None
     try:
-        _write_transcript(message, path)
+        _write_transcript(message, path, actor=actor)
     except transcribe.TranscribeError as problem:
         if problem.kind == "busy":
             raise jobs.Later(timezone.now() + timedelta(seconds=BUSY_PAUSE)) from None
         code = VOICE_PROBLEMS[problem.kind][1]
+        # Причина видна в ленте (T30): пока задание живо, лента пишет «Идёт расшифровка».
+        message.transcript_error = code
+        message.save(update_fields=["transcript_error"])
         if problem.kind == "down":
             raise jobs.Retry(code) from None  # служба не отвечает: повтор с паузой
         raise jobs.Failed(code) from None
