@@ -201,7 +201,7 @@ def morning(payload: dict | None = None) -> None:
     day = today - timedelta(days=1)
     links = Link.objects.select_related("user").exclude(chat_id="").filter(morning=True)
     numbers = None
-    for link in links.exclude(sent_on=today):
+    for link in links.exclude(sent_on=today).order_by("pk"):  # порядок рассылки — постоянный
         if not link.user.is_active or link.user.role not in ROLES:
             continue
         numbers = reports.morning(day) if numbers is None else numbers
