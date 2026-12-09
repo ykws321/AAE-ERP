@@ -4,6 +4,7 @@ import io
 import json
 import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -43,6 +44,9 @@ class Reply(io.BytesIO):
         return False
 
 
+PHOTO = "https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1&signature=probe"
+
+
 def failure(status: int, error: dict) -> urllib.error.HTTPError:
     body = io.BytesIO(json.dumps({"error": error}).encode())
     return urllib.error.HTTPError("https://graph.test", status, "error", {}, body)
@@ -57,7 +61,7 @@ class FakeMeta:
         self.conversations: dict[str, dict] = {}
         self.sent: list[dict] = []
         self.requests: list[tuple[str, str, dict, dict]] = []
-        self.files = {"https://cdn.test/photo.jpg": b"\xff\xd8probe-jpeg"}
+        self.files = {PHOTO: b"\xff\xd8probe-jpeg"}
         self.downloads = 0
         self.error = None  # (часть пути, функция, которая создаёт ошибку)
         self.number = 0
@@ -140,6 +144,7 @@ def meta(monkeypatch, settings, tmp_path):
     settings.META_URL = "https://graph.test/v24.0"
     fake = FakeMeta()
     monkeypatch.setattr(instagram.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(instagram, "_fetch", fake)
     monkeypatch.setattr(service.time, "sleep", lambda seconds: None)
     return fake
 
@@ -198,7 +203,7 @@ def test_fetch_reads_only_changed_conversations_and_new_messages(meta):
     meta.message("Сколько стоит глазурь?", at=now - timedelta(minutes=1))
     meta.message("Отвечу через 5 минут", at=now - timedelta(seconds=30), mine=True)
     meta.message("", at=now - timedelta(seconds=20), files=[
-        {"mime_type": "image/jpeg", "image_data": {"url": "https://cdn.test/photo.jpg"}},
+        {"mime_type": "image/jpeg", "image_data": {"url": PHOTO}},
         {"mime_type": "text/plain"},  # вложение без ссылки система пропускает
     ])  # fmt: skip
     link = instagram.account(TOKEN)
@@ -208,9 +213,7 @@ def test_fetch_reads_only_changed_conversations_and_new_messages(meta):
         ("Отвечу через 5 минут", True, BUYER, BUYER_NAME),
         ("", False, BUYER, BUYER_NAME),
     ]
-    assert found["events"][2]["files"] == [
-        {"url": "https://cdn.test/photo.jpg", "mime": "image/jpeg", "name": ""}
-    ]
+    assert found["events"][2]["files"] == [{"url": PHOTO, "mime": "image/jpeg", "name": ""}]
     assert found["until"] == pytest.approx((now - timedelta(seconds=20)).timestamp(), abs=1)
     # Беседа не менялась после since: сообщения система не спрашивает.
     calls = len(meta.requests)
@@ -242,13 +245,42 @@ def test_text_longer_than_1000_signs_is_not_sent(meta):
     assert instagram.send_text(link, BUYER, "а" * 1000).startswith("m_")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1",
+        "https://cdn.test/photo.jpg",
+        "https://lookaside.fbsbx.com.evil.test/ig_messaging_cdn/",
+        "https://evilfbsbx.com/photo.jpg",
+        "https://user@lookaside.fbsbx.com/photo.jpg",
+        "https://lookaside.fbsbx.com:8443/photo.jpg",
+        "https://192.168.1.5/photo.jpg",
+        "https://[::1/photo.jpg",
+    ],
+)
+def test_download_opens_only_meta_hosts(meta, url):
+    """T41: ссылку присылает событие из сети — чужой адрес сервер не открывает вовсе."""
+    with pytest.raises(instagram.InstagramError) as problem:
+        instagram.download(url)
+    assert problem.value.code == "ig_file" and meta.downloads == 0
+
+
+def test_redirect_goes_only_to_a_meta_host():
+    """lookaside.fbsbx.com отдаёт файл перенаправлением на CDN Meta; на чужой адрес — отказ."""
+    handler, request = instagram._MetaRedirect(), urllib.request.Request(PHOTO)
+    cdn = "https://scontent-ams2-1.cdninstagram.com/v/t51/photo.jpg?oh=1"
+    assert handler.redirect_request(request, None, 302, "Found", {}, cdn).full_url == cdn
+    with pytest.raises(instagram.InstagramError):
+        handler.redirect_request(request, None, 302, "Found", {}, "http://10.0.0.5/admin")
+
+
 def test_download_takes_only_https_and_limits_size(meta, monkeypatch):
     with pytest.raises(instagram.InstagramError):
-        instagram.download("http://cdn.test/photo.jpg")
-    assert instagram.download("https://cdn.test/photo.jpg") == (b"\xff\xd8probe-jpeg", "image/jpeg")
+        instagram.download(PHOTO.replace("https://", "http://"))
+    assert instagram.download(PHOTO) == (b"\xff\xd8probe-jpeg", "image/jpeg")
     monkeypatch.setattr(instagram, "MAX_FILE", 4)
     with pytest.raises(instagram.InstagramError) as problem:
-        instagram.download("https://cdn.test/photo.jpg")
+        instagram.download(PHOTO)
     assert problem.value.code == "ig_file"
 
 
@@ -293,7 +325,7 @@ def test_poll_stores_new_messages_once_and_makes_a_lead(client, staff, meta, acc
     now = timezone.now()
     meta.message("До подключения", at=now - timedelta(hours=1))
     meta.message("Есть ли глазурь?", at=now + timedelta(seconds=5))
-    photo = {"mime_type": "image/jpeg", "image_data": {"url": "https://cdn.test/photo.jpg"}}
+    photo = {"mime_type": "image/jpeg", "image_data": {"url": PHOTO}}
     meta.message("", at=now + timedelta(seconds=6), files=[photo])
     meta.message("Да, есть", at=now + timedelta(seconds=7), mine=True)  # ответ с телефона
     service._instagram_job({})

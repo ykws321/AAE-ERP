@@ -16,6 +16,13 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Файл Instagram только с хостов Meta (T41): проверка хоста и перенаправления.
+    (
+        "apps/channels/instagram.py",
+        '        and any(host == name or host.endswith("." + name) for name in FILE_HOSTS)\n',
+        "\n",
+    ),
+    ("apps/channels/instagram.py", "        if not meta_file(newurl):", "        if False:"),
     # Накладная без связи — ближайший заказ (T44): ничья не даёт пары ни с одной стороны.
     (
         "apps/payments/service.py",
