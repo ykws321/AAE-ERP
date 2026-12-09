@@ -18,6 +18,7 @@ from django.utils import timezone
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
+from apps.ledger import service as ledger
 from config import files
 from config.bases import Base
 from config.errors import ApiProblem
@@ -381,15 +382,16 @@ WRITE_ERRORS = {
 }
 
 
-def sale_task(order_id: int) -> WriteTask | None:
-    """Последнее задание накладной заказа."""
-    return WriteTask.objects.filter(order_id=order_id).first()
+def sale_task(order_id: int, base: str = Base.MAIN) -> WriteTask | None:
+    """Последнее задание накладной заказа в базе 1С base (T43)."""
+    return WriteTask.objects.filter(order_id=order_id, base=base).first()
 
 
 def sale_view(task: WriteTask | None) -> dict | None:
     if task is None:
         return None
     return {
+        "base": task.base,
         "status": task.status,
         "number": task.onec_number,
         "posted": task.posted,
@@ -400,38 +402,40 @@ def sale_view(task: WriteTask | None) -> dict | None:
     }
 
 
-def queue_sale(*, order_id: int, payload: dict, user, request=None) -> WriteTask:
-    """Задание: создать в 1С непроведённую реализацию по заказу. 1 документ на заказ."""
+def queue_sale(*, order_id: int, payload: dict, user, request=None, base: str = Base.MAIN,
+               print_form: bool = True) -> WriteTask:  # fmt: skip
+    """Задание: создать в базе 1С base непроведённую реализацию по заказу. 1 документ на заказ
+    в базе. print_form — форма документа ложится в заказ (своя база заказа, T43)."""
     with transaction.atomic():
-        last = WriteTask.objects.select_for_update().filter(order_id=order_id).first()
+        last = WriteTask.objects.select_for_update().filter(order_id=order_id, base=base).first()
         if last is not None and last.status in (WriteTask.Status.QUEUED, WriteTask.Status.TAKEN):
             raise ApiProblem(409, "onec_sale_pending")
         if last is not None and last.status == WriteTask.Status.DONE:
             raise ApiProblem(409, "onec_sale_exists")
         try:
             with transaction.atomic():
-                task = WriteTask.objects.create(order_id=order_id, payload=payload,
-                                                created_by=user)  # fmt: skip
+                task = WriteTask.objects.create(order_id=order_id, base=base, payload=payload,
+                                                print_form=print_form, created_by=user)  # fmt: skip
         except IntegrityError as problem:  # второе нажатие в ту же секунду
             raise ApiProblem(409, "onec_sale_pending") from problem
     record("onec.sale_queued", actor=user, request=request, obj=task,
-           data={"order": order_id, "lines": len(payload.get("lines", []))})  # fmt: skip
+           data={"order": order_id, "base": base,
+                 "lines": len(payload.get("lines", []))})  # fmt: skip
     return task
 
 
 def take_tasks(token: ConnectorToken) -> list[dict]:
     """Задания для коннектора: новые и взятые давно, но без ответа.
 
-    Накладные, печать и акты идут только в официальную базу (S10, D-121): коннектор второй базы
-    заданий не получает, пока запись во вторую базу не решена (D-169)."""
-    if token.base != Base.MAIN:
-        return []
+    Коннектор берёт накладные и печать только базы своего ключа (T43, D-171): с документами —
+    обе базы, без документов — вторая. Акты сверки — только официальная база (D-165)."""
     edge = timezone.now() - timedelta(minutes=RETAKE_MINUTES)
+    mine = WriteTask.objects.filter(base=token.base)
     with transaction.atomic():
         open_ = Q(status=WriteTask.Status.QUEUED) | Q(
             status=WriteTask.Status.TAKEN, taken_at__lt=edge
         )
-        rows = list(WriteTask.objects.select_for_update().filter(open_).order_by("id")[:20])
+        rows = list(mine.select_for_update().filter(open_).order_by("id")[:20])
         now = timezone.now()
         for task in rows:
             task.status, task.taken_at = WriteTask.Status.TAKEN, now
@@ -439,43 +443,50 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
     tasks = [{"id": task.pk, "kind": "sale", **task.payload} for task in rows]
     # Печать (S90): созданный документ без файла в заказе. Сбой печати даёт повтор сам.
     since = timezone.now() - timedelta(hours=PRINT_HOURS)
-    unprinted = WriteTask.objects.filter(status=WriteTask.Status.DONE, file_id__isnull=True,
-                                         done_at__gte=since).order_by("id")[:20]  # fmt: skip
+    unprinted = mine.filter(status=WriteTask.Status.DONE, file_id__isnull=True, print_form=True,
+                            done_at__gte=since).order_by("id")[:20]  # fmt: skip
     tasks += [{"id": task.pk, "kind": "print", "ref": task.onec_ref, "number": task.onec_number}
               for task in unprinted]  # fmt: skip
-    return tasks + _take_acts()
+    return tasks + (_take_acts() if token.base == Base.MAIN else [])
 
 
 def done_sales(order_ids) -> dict[int, WriteTask]:
-    """Созданные коннектором документы по заказам: заказ → задание со ссылкой 1С."""
-    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, order_id__in=list(order_ids))
+    """Созданные коннектором документы официальной базы по заказам: заказ → задание со ссылкой
+    1С. Сверка CRM и 1С (A-033) сверяет заказы с документами с официальной базой."""
+    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, base=Base.MAIN,
+                                    order_id__in=list(order_ids))  # fmt: skip
     return {task.order_id: task for task in rows}
 
 
 def sale_orders(refs) -> dict[str, int]:
-    """Заказы по документам 1С, которые создал коннектор (T10): ссылка 1С → заказ."""
-    refs = [ref for ref in refs if ref]
-    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, onec_ref__in=refs)
-    return dict(rows.values_list("onec_ref", "order_id"))
+    """Заказы по документам 1С, которые создал коннектор (T10): ссылка 1С → заказ. Ссылка
+    второй базы — с меткой базы (ledger.qualified): ссылки 2 баз не связаны (T43)."""
+    wanted = {ref for ref in refs if ref}
+    raw = {ledger.split_ref(ref)[1] for ref in wanted}
+    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, onec_ref__in=raw)
+    found = ((ledger.qualified(base, ref), order) for base, ref, order in
+             rows.values_list("base", "onec_ref", "order_id"))  # fmt: skip
+    return {ref: order for ref, order in found if ref in wanted}
 
 
 def draft_files() -> dict[int, str]:
-    """Файлы заказа с формой непроведённого документа коннектора (S90): файл → ссылка 1С.
-
-    Черновик в 1С товар не списывает: такой файл не снимает резерв, пока документ не проведён."""
+    """Файлы заказа с формой непроведённого документа коннектора (S90): файл → ссылка 1С с
+    меткой базы. Черновик в 1С товар не списывает: такой файл не снимает резерв, пока документ
+    не проведён."""
     rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, posted=False,
                                     file_id__isnull=False)  # fmt: skip
-    return dict(rows.values_list("file_id", "onec_ref"))
+    return {file_id: ledger.qualified(base, ref) for file_id, base, ref in
+            rows.values_list("file_id", "base", "onec_ref")}  # fmt: skip
 
 
 def print_task(task_id: int, token: ConnectorToken) -> WriteTask:
     """Задание, документ которого печатается в заказ (S90): только созданный документ.
 
     Вызывать внутри транзакции: строка задания блокируется до записи файла."""
-    _main_only(token)
     task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
     if task is None:
         raise ApiProblem(404, "not_found")
+    _same_base(token, task)
     if task.status != WriteTask.Status.DONE:
         raise ApiProblem(409, "task_not_done")
     return task
@@ -498,11 +509,11 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
         raise ApiProblem(422, "bad_result")
     if error and error not in WRITE_ERRORS:
         raise ApiProblem(422, "unknown_error")
-    _main_only(token)
     with transaction.atomic():
         task = WriteTask.objects.select_for_update().filter(pk=task_id).first()
         if task is None:
             raise ApiProblem(404, "not_found")
+        _same_base(token, task)
         if task.status == WriteTask.Status.DONE and task.onec_ref == ref:
             return task  # повтор того же ответа
         if task.status != WriteTask.Status.TAKEN:
@@ -515,7 +526,10 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
             task.status, task.error, task.error_text = WriteTask.Status.FAILED, error, text[:500]
         task.save()
         new = (task.payload or {}).get("client_new") or {}
-        linked = bool(ref and client and new.get("id")) and clients.set_onec_ref(new["id"], client)
+        # Ссылка клиента CRM — контрагент официальной базы. Контрагент второй базы клиент
+        # получает по БИН после обмена (ledger), а не из ответа коннектора (T43).
+        linked = (bool(ref and client and new.get("id")) and task.base == Base.MAIN
+                  and clients.set_onec_ref(new["id"], client))  # fmt: skip
     record("onec.sale_done" if ref else "onec.sale_failed", obj=task,
            data={"order": task.order_id, "token": token.name, "error": error,
                  "client_linked": linked})  # fmt: skip
@@ -523,8 +537,14 @@ def finish_task(token: ConnectorToken, task_id: int, *, ref: str = "", number: s
 
 
 def _main_only(token: ConnectorToken) -> None:
-    """Ответ по заданию принимает только коннектор официальной базы: задания идут в неё."""
+    """Ответ по акту сверки принимает только коннектор официальной базы: акты идут в неё."""
     if token.base != Base.MAIN:
+        raise ApiProblem(403, "wrong_base")
+
+
+def _same_base(token: ConnectorToken, task: WriteTask) -> None:
+    """Ответ и печать по заданию принимает только коннектор базы задания (T43)."""
+    if token.base != task.base:
         raise ApiProblem(403, "wrong_base")
 
 

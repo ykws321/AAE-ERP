@@ -1129,7 +1129,39 @@ MUTATIONS = [
         "        mine = RawRecord.objects.filter(base=token.base, gone=False)\n",
         "        mine = RawRecord.objects.filter(gone=False)\n",
     ),
-    ("apps/onec/service.py", "    if token.base != Base.MAIN:\n        return []\n", ""),
+    # Накладная при 2 базах (T43): коннектор берёт, печатает и закрывает задания своей базы;
+    # акты — только официальная; ссылка клиента — только из официальной базы.
+    (
+        "apps/onec/service.py",
+        "    mine = WriteTask.objects.filter(base=token.base)\n",
+        "    mine = WriteTask.objects.all()\n",
+    ),
+    (
+        "apps/onec/service.py",
+        "(_take_acts() if token.base == Base.MAIN else [])",
+        "_take_acts()",
+    ),
+    (
+        "apps/onec/service.py",
+        '    if token.base != task.base:\n        raise ApiProblem(403, "wrong_base")\n',
+        "",
+    ),
+    ("apps/onec/service.py", " and task.base == Base.MAIN\n", "\n"),
+    (
+        "apps/orders/service.py",
+        "    if any(line.product_id not in refs for line in lines):",
+        "    if False:",
+    ),
+    (
+        "apps/onec/service.py",
+        "    return {ref: order for ref, order in found if ref in wanted}",
+        "    return dict(found)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "    found = dict(Product.objects.filter(pk__in=ids, base=base).values_list",
+        "    found = dict(Product.objects.filter(pk__in=ids).values_list",
+    ),
     (
         "apps/onec/service.py",
         '    if token.base != Base.MAIN:\n        raise ApiProblem(403, "wrong_base")\n',
@@ -1178,11 +1210,6 @@ MUTATIONS = [
     (
         "apps/catalog/service.py",
         "    if row.base == Base.SECOND and docs != Warehouse.Docs.WITHOUT:\n",
-        "    if False:\n",
-    ),
-    (
-        "apps/orders/service.py",
-        "    if any(line.product.base != Base.MAIN for line in lines):\n",
         "    if False:\n",
     ),
     # Остаток по схеме владельца (D-169): без документов — склад второй базы и резерв всех
@@ -1386,8 +1413,8 @@ MUTATIONS = [
     ("apps/ledger/service.py", '    if docs == "with":\n        return Base.MAIN\n', ""),
     (
         "apps/ledger/service.py",
-        "Counterparty.objects.filter(base=Base.MAIN, client_id=client_id,",
-        "Counterparty.objects.filter(client_id=client_id,",
+        '    rows = Counterparty.objects.filter(base=base, is_active=True).order_by("pk")',
+        '    rows = Counterparty.objects.filter(is_active=True).order_by("pk")',
     ),
     (
         "apps/ledger/service.py",

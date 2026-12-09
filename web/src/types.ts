@@ -1151,13 +1151,16 @@ export interface Order extends OrderRow {
   files: OrderFile[];
   history: { action: string; actor: string; at: string }[];
   terms: OrderTerms | null;
-  // Накладная в 1С (S10): задание коннектору и его итог.
+  // Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
+  // документами при 2 базах — и документ второй базы (T43).
   onec_sale?: OnecSale | null;
+  onec_sale_second?: OnecSale | null;
   actions: string[];
   skipped: number;
 }
 
 export interface OnecSale {
+  base: "main" | "second";
   status: "queued" | "taken" | "done" | "failed";
   number: string;
   posted: boolean;

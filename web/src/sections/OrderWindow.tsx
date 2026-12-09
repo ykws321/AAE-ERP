@@ -1144,6 +1144,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
     <section className="card-part">
       <h3>{o.files}</h3>
       {order.onec_sale && <OnecSaleLine sale={order.onec_sale} />}
+      {order.onec_sale_second && <OnecSaleLine sale={order.onec_sale_second} />}
       {order.files.length === 0 ? (
         <p className="muted">{o.noFiles}</p>
       ) : (

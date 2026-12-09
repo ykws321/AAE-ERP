@@ -249,6 +249,7 @@ describe("замены и нехватка (S35)", () => {
 
 describe("накладная в 1С (S10)", () => {
   const sale = (extra: Partial<OnecSale>): OnecSale => ({
+    base: "main",
     status: "queued",
     number: "",
     posted: false,
@@ -282,6 +283,15 @@ describe("накладная в 1С (S10)", () => {
     );
     expect(onecSaleText(sale({ status: "failed", error: "new_code" }))).toBe(
       "Накладная в 1С не создана: 1С отказала",
+    );
+  });
+
+  it("называет вторую базу 1С (T43)", () => {
+    expect(onecSaleText(sale({ base: "second", status: "done", number: "71" }))).toBe(
+      "Накладная во второй базе 1С № 71: создана, ждёт проведения бухгалтерией",
+    );
+    expect(onecSaleText(sale({ base: "second" }))).toBe(
+      "Накладная во второй базе 1С: ждёт обмена с 1С, до 5 минут",
     );
   });
 });

@@ -639,6 +639,24 @@ def quality() -> dict:
     }
 
 
+def base_refs(ids, base: str) -> dict[int, str]:
+    """Ссылка 1С товара в базе base (T43): сама запись, если она из этой базы, иначе живая копия
+    группы из этой базы (вторая база — тот же товар с тем же названием, S69). Нет — товара нет
+    в ответе."""
+    ids = list(ids)
+    found = dict(Product.objects.filter(pk__in=ids, base=base).values_list("pk", "onec_ref"))
+    copies = (
+        Product.objects.filter(
+            duplicate_of_id__in=[pk for pk in ids if pk not in found], base=base, is_active=True
+        )  # fmt: skip
+        .order_by("pk")
+        .values_list("duplicate_of_id", "onec_ref")
+    )
+    for main, ref in copies:
+        found.setdefault(main, ref)
+    return found
+
+
 def ids_by_ref(base: str = Base.MAIN) -> dict[str, int]:
     """Код 1С товара базы → номер главной записи товара (S58): строки продаж 1С идут на 1 товар.
     Товар второй базы — копия главной записи официальной базы (S69, T38)."""

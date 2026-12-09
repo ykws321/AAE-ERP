@@ -35,7 +35,8 @@ def qualified(base: str, ref: str) -> str:
     return ref if base == Base.MAIN else f"{SECOND_MARK}{ref}"
 
 
-def _split(ref: str) -> tuple[str, str]:
+def split_ref(ref: str) -> tuple[str, str]:
+    """Ссылка с меткой базы (qualified) → база и ссылка 1С."""
     if ref.startswith(SECOND_MARK):
         return Base.SECOND, ref[len(SECOND_MARK) :]
     return Base.MAIN, ref
@@ -45,7 +46,7 @@ def _by_base(refs) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {base: set() for base in Base.values}
     for ref in refs:
         if ref:
-            base, raw = _split(ref)
+            base, raw = split_ref(ref)
             found[base].add(raw)
     return found
 
@@ -461,12 +462,15 @@ def sale_totals(refs) -> dict[str, Decimal]:
     return found
 
 
-def client_onec_ref(client_id: int) -> str:
-    """Контрагент официальной базы 1С клиента CRM, связанный по БИН (S92): живой, первый по
-    порядку. Нет — пусто. Накладные и акты сверки идут в официальную базу."""
-    rows = Counterparty.objects.filter(base=Base.MAIN, client_id=client_id,
-                                       is_active=True).order_by("pk")  # fmt: skip
-    return rows.values_list("onec_ref", flat=True).first() or ""
+def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -> str:
+    """Контрагент базы 1С base клиента CRM, связанный по БИН (S92): живой, первый по порядку.
+    Нет — живой контрагент базы со ссылкой same_ref: вторая база — копия официальной, ссылки
+    общих записей совпадают (T43). Нет и его — пусто."""
+    rows = Counterparty.objects.filter(base=base, is_active=True).order_by("pk")
+    found = rows.filter(client_id=client_id).values_list("onec_ref", flat=True).first()
+    if not found and same_ref:
+        found = rows.filter(onec_ref=same_ref).values_list("onec_ref", flat=True).first()
+    return found or ""
 
 
 def sale_client_ids() -> set[int]:

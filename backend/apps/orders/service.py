@@ -983,42 +983,65 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
     return item
 
 
-def _may_onec_sale(user, order: Order, work: bool) -> bool:
-    """Кнопка «Сформировать накладную в 1С» (S10): подтверждённый заказ с документами.
+def _own_base(order: Order) -> str:
+    """Своя база 1С заказа: с документами — официальная, без документов — вторая (D-171)."""
+    return Base.MAIN if order.docs == Order.Docs.WITH else Base.SECOND
 
-    Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ: идёт задание или
-    документ уже создан — кнопки нет."""
-    if not has_action(user, "orders.onec_sale") or order.docs != Order.Docs.WITH:
+
+def _sale_bases(order: Order) -> list[tuple[str, bool]]:
+    """Базы 1С накладной заказа и печать формы (T43, D-171): с документами — официальная и,
+    если подключена, вторая; без документов — только вторая. Первая в списке — своя база заказа:
+    её форма ложится в заказ. Вторая база не подключена — заказ без документов накладной не
+    получает."""
+    second = catalog.two_bases()
+    if order.docs == Order.Docs.WITH:
+        return [(Base.MAIN, True)] + ([(Base.SECOND, False)] if second else [])
+    return [(Base.SECOND, True)] if second else []
+
+
+def _sales_to_queue(order: Order) -> list[tuple[str, bool]]:
+    """Базы, где документа заказа нет: задания не было или 1С отказала."""
+    return [
+        (base, print_form)
+        for base, print_form in _sale_bases(order)
+        if (task := onec.sale_task(order.pk, base)) is None or task.status == "failed"
+    ]
+
+
+def _may_onec_sale(user, order: Order, work: bool) -> bool:
+    """Кнопка «Сформировать накладную в 1С» (S10, T43): подтверждённый заказ.
+
+    Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ в каждой базе:
+    кнопка есть, пока в одной из баз заказа документа нет (задания не было или 1С отказала)."""
+    if not has_action(user, "orders.onec_sale"):
         return False
     if order.stage not in HELD or order.shipped_at:
         return False
     if not (work or has_action(user, "orders.documents")):
         return False
-    task = onec.sale_task(order.pk)
-    return task is None or task.status == "failed"
+    return bool(_sales_to_queue(order))
 
 
-def onec_sale(user, order_id: int, request=None) -> Order:
-    """Задание коннектору: непроведённая реализация в 1С по строкам заказа (S10, D-121)."""
-    order = get_order(user, order_id)
-    if not _may_onec_sale(user, order, _may_work(user, order)):
-        raise ApiProblem(409, "onec_sale_not_allowed")
+def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
+    """Задание коннектору базы base: контрагент и строки со ссылками этой базы (T43).
+
+    Контрагент: ссылка клиента, иначе связь по БИН из обмена; во второй базе — её контрагент
+    клиента или с той же ссылкой (копия базы). Нет — коннектор найдёт контрагента по
+    проверенному БИН или создаст его (S92, A-027)."""
     client = order.client
-    # Контрагент 1С: ссылка клиента, иначе связь по БИН из обмена. Нет — коннектор найдёт
-    # контрагента по проверенному БИН или создаст его (S92, A-027).
-    ref = client.onec_ref or ledger.client_onec_ref(client.pk)
+    main_ref = client.onec_ref or ledger.client_onec_ref(client.pk)
+    ref = main_ref if base == Base.MAIN else ledger.client_onec_ref(client.pk, base, main_ref)
     if not ref and not client.bin:
         raise ApiProblem(422, "client_not_in_onec")
     if not ref and not clients.bin_checked(client.bin):
         raise ApiProblem(422, "bad_bin")
-    lines = list(order.lines.select_related("product").order_by("position"))
-    if not lines:
-        raise ApiProblem(422, "empty_order")
-    if any(line.price is None for line in lines):
-        raise ApiProblem(422, "line_without_price")
-    # Товар только второй базы (D-169) в накладную официальной базы не идёт: там его нет.
-    if any(line.product.base != Base.MAIN for line in lines):
-        raise ApiProblem(422, "product_not_in_onec")
+    refs = catalog.base_refs([line.product_id for line in lines], base)
+    if any(line.product_id not in refs for line in lines):
+        # Товара нет в базе: в официальной — товар только второй базы (D-169); во второй —
+        # обмен ещё не принёс его копию.
+        if base == Base.MAIN:
+            raise ApiProblem(422, "product_not_in_onec")
+        raise ApiProblem(422, "product_not_in_second_base")
     payload = {
         "order": order.pk,
         "client": ref,
@@ -1027,7 +1050,7 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         "post": onec_post(),
         "lines": [
             {
-                "product": line.product.onec_ref,
+                "product": refs[line.product_id],
                 "quantity": str(line.quantity),
                 "price": str(line.price),
             }
@@ -1036,7 +1059,26 @@ def onec_sale(user, order_id: int, request=None) -> Order:
     }
     if not ref:
         payload["client_new"] = {"id": client.pk, "bin": client.bin, "name": client.name}
-    onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request)
+    return payload
+
+
+def onec_sale(user, order_id: int, request=None) -> Order:
+    """Задания коннекторам: непроведённая реализация в 1С по строкам заказа (S10, D-121) — в
+    каждой базе заказа, где документа ещё нет (T43). Все задания или ни одного."""
+    order = get_order(user, order_id)
+    if not _may_onec_sale(user, order, _may_work(user, order)):
+        raise ApiProblem(409, "onec_sale_not_allowed")
+    lines = list(order.lines.select_related("product").order_by("position"))
+    if not lines:
+        raise ApiProblem(422, "empty_order")
+    if any(line.price is None for line in lines):
+        raise ApiProblem(422, "line_without_price")
+    wanted = [(base, print_form, _sale_payload(order, lines, base))
+              for base, print_form in _sales_to_queue(order)]  # fmt: skip
+    with transaction.atomic():
+        for base, print_form, payload in wanted:
+            onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request,
+                            base=base, print_form=print_form)  # fmt: skip
     return order
 
 
@@ -1850,8 +1892,14 @@ def view(user, order: Order) -> dict:
             for row in history(order, limit=30)
         ],  # fmt: skip
         "terms": terms_view(terms_of(order.client_id)) if prices else None,
-        # Накладная в 1С (S10): задание коннектору и его итог.
-        "onec_sale": onec.sale_view(onec.sale_task(order.pk)),
+        # Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
+        # документами — и документ второй базы (T43).
+        "onec_sale": onec.sale_view(onec.sale_task(order.pk, _own_base(order))),
+        "onec_sale_second": (
+            onec.sale_view(onec.sale_task(order.pk, Base.SECOND))
+            if order.docs == Order.Docs.WITH
+            else None
+        ),  # fmt: skip
         "actions": allowed(user, order),
     }
 
