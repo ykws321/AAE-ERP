@@ -19,6 +19,10 @@ updates:
       - /ops
     schedule:
       interval: weekly
+    ignore:
+      # Решение D-179: Python 3.13 до задачи T45; образ получает только правки 3.13.x.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
