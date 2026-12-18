@@ -8,6 +8,7 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.management import CommandError, call_command
 from django.utils import timezone
 
 from apps.accounts.models import Role
@@ -219,6 +220,46 @@ def test_fetch_reads_only_changed_conversations_and_new_messages(meta):
     calls = len(meta.requests)
     assert instagram.fetch(link, since=now.timestamp())["events"] == []
     assert len(meta.requests) == calls + 1  # только список бесед
+
+
+def test_probe_reads_the_account_and_prints_no_text_and_no_token(meta, monkeypatch):
+    now = timezone.now()
+    meta.message("Сколько стоит глазурь?", at=now - timedelta(hours=1))
+    meta.message("Отвечу через 5 минут", at=now - timedelta(minutes=30), mine=True)
+    meta.message("", at=now - timedelta(minutes=10), files=[
+        {"mime_type": "image/jpeg", "image_data": {"url": PHOTO}},
+    ])  # fmt: skip
+    monkeypatch.setenv("IG_PROBE_TOKEN", TOKEN)
+    out = io.StringIO()
+    call_command("instagram_probe", "--days", "1", stdout=out)
+    text = out.getvalue()
+    assert f"Аккаунт: @almaty_agro_export, страница {PAGE}." in text
+    assert "бесед 1, сообщений 3: входящих 2, своих 1." in text
+    assert "Хост файла: lookaside.fbsbx.com — Meta." in text
+    # Проба только читает: ни текста клиента, ни токена в выводе, ни отправки, ни скачивания.
+    assert "глазурь" not in text and TOKEN not in text
+    assert {method for method, *_ in meta.requests} == {"GET"}
+    assert meta.sent == [] and meta.downloads == 0
+
+
+def test_probe_needs_a_token_and_flags_a_meta_refusal_and_a_foreign_file_host(meta, monkeypatch):
+    monkeypatch.delenv("IG_PROBE_TOKEN", raising=False)
+    with pytest.raises(CommandError, match="IG_PROBE_TOKEN"):
+        call_command("instagram_probe")
+    monkeypatch.setenv("IG_PROBE_TOKEN", TOKEN)
+    with pytest.raises(CommandError, match="от 1 до 60"):
+        call_command("instagram_probe", "--days", "0")
+    meta.error = ("me", lambda: failure(400, {"code": 190, "message": "token expired"}))
+    with pytest.raises(CommandError, match="ig_token"):
+        call_command("instagram_probe")
+    meta.error = None
+    meta.message("", at=timezone.now() - timedelta(minutes=5), files=[
+        {"mime_type": "image/jpeg", "image_data": {"url": "https://files.example.com/a.jpg"}},
+    ])  # fmt: skip
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="files.example.com"):
+        call_command("instagram_probe", stdout=out)
+    assert "Хост файла: files.example.com — чужой" in out.getvalue()
 
 
 def test_meta_errors_get_system_codes():
