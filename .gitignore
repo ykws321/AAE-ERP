@@ -29,3 +29,6 @@ data/
 # Скиллы ставятся командой из claude/skills.md, в git не входят
 .claude/skills/
 .agents/
+
+# Документ проекта продукта: копия на ПК владельца. Репозиторий публичный
+docs/product/Проект CRM-системы AlmatyAgroExport.md
