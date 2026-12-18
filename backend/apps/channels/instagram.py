@@ -87,7 +87,7 @@ def _call(path: str, *, token: str, secret: str = "", params=None, body=None) ->
             return json.loads(response.read(4 * 1024 * 1024) or b"{}")
     except urllib.error.HTTPError as problem:
         raise _problem(problem.code, problem.read(64 * 1024)) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except urllib.error.URLError, TimeoutError, OSError:
         raise InstagramError("ig_down", retry=True) from None
     except ValueError:
         raise InstagramError("ig_down", retry=True) from None
@@ -257,7 +257,7 @@ def download(url: str) -> tuple[bytes, str]:
         with _fetch(url) as response:
             data = response.read(MAX_FILE + 1)
             mime = response.headers.get_content_type() or ""
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except urllib.error.URLError, TimeoutError, OSError:
         raise InstagramError("ig_file", retry=True) from None
     if len(data) > MAX_FILE:
         raise InstagramError("ig_file")

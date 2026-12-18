@@ -463,14 +463,14 @@ class HistoryYearOut(Schema):
     sum: Decimal
 
 
-class HistoryOut(Schema):
+class SalesHistoryOut(Schema):
     years: list[HistoryYearOut]
     count: int
     rows: list[HistorySaleOut]
     more: bool
 
 
-@router.get("/clients/{client_id}/sales", response=HistoryOut)
+@router.get("/clients/{client_id}/sales", response=SalesHistoryOut)
 @require_section("orders")
 def client_history(request, client_id: int, offset: int = 0):
     """Реализации и возвраты 1С клиента за всё время (S06): итоги по годам и страница."""

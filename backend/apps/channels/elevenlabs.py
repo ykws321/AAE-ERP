@@ -72,7 +72,7 @@ def to_text(data: bytes, key: str, *, timeout: float) -> tuple[str, float]:
     except urllib.error.HTTPError as problem:
         default = "down" if problem.code >= 500 else "bad"
         raise Refused(KINDS.get(problem.code, default)) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except urllib.error.URLError, TimeoutError, OSError, ValueError:
         raise Refused("down") from None
     if not isinstance(answer, dict):
         raise Refused("down")

@@ -147,7 +147,7 @@ def _window_day(value: str) -> str:
     """День начала окна: «ГГГГ-ММ-ДД». Иначе bad_window."""
     try:
         return date.fromisoformat(value).isoformat()
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise ApiProblem(422, "bad_window") from None
 
 

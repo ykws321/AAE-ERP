@@ -207,7 +207,7 @@ def _clean_card(data: dict) -> dict:
         if name == "next_contact_on":
             try:
                 clean[name] = date.fromisoformat(value) if value else None
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 raise ApiProblem(422, "bad_date") from None
             continue
         text = str(value or "")

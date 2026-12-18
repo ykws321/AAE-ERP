@@ -69,7 +69,7 @@ def complete(system: str, user: str, *, model: str, key: str, max_tokens: int = 
     except urllib.error.HTTPError as problem:
         kinds = {401: "auth", 403: "auth", 429: "busy", 529: "busy"}
         raise LlmError(kinds.get(problem.code, "down" if problem.code >= 500 else "bad")) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except urllib.error.URLError, TimeoutError, OSError, ValueError:
         raise LlmError("down") from None
     if isinstance(data, dict) and data.get("stop_reason") == "max_tokens":
         raise LlmError("cut")  # обрезанный JSON не разобрать: ответ не идёт дальше

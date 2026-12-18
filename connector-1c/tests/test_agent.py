@@ -155,6 +155,42 @@ class LinkTest(unittest.TestCase):
         self.assertTrue(text.startswith("Нет связи с CRM (127.0.0.1)"), text)
 
 
+class CrmRootTest(unittest.TestCase):
+    """D-185: CRM в сети офиса по HTTPS со своим центром Caddy. Коннектор верит его корню."""
+
+    ROOT = str(Path(__file__).with_name("crm-test-root.crt"))
+
+    def connect(self, url, ca_file=""):
+        answer = mock.Mock(status=200, read=lambda: b"{}", getheaders=lambda: [])
+        with mock.patch.object(agent.http.client, "HTTPSConnection") as https, \
+                mock.patch.object(agent.http.client, "HTTPConnection") as plain:  # fmt: skip
+            for kind in (https, plain):
+                kind.return_value.getresponse.return_value = answer
+            agent.Crm(url, "t", ca_file).post("ingest", {})
+        return https, plain
+
+    def test_root_file_goes_to_the_https_connection(self):
+        https, plain = self.connect("https://localhost:8443", self.ROOT)
+        context = https.call_args.kwargs["context"]
+        names = [dict(item[0] for item in cert["subject"])["commonName"]
+                 for cert in context.get_ca_certs()]  # fmt: skip
+        self.assertEqual(names, ["AAE CRM test root (D-185)"])
+        self.assertEqual(context.verify_mode, agent.ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        plain.assert_not_called()
+
+    def test_without_root_the_system_store_is_used(self):
+        https, _ = self.connect("https://crm.example.kz")
+        self.assertIsNone(https.call_args.kwargs["context"])
+
+    def test_missing_root_file_stops_before_any_request(self):
+        with mock.patch.object(agent.http.client, "HTTPSConnection") as https, \
+                self.assertRaises(agent.Stop) as caught:  # fmt: skip
+            agent.Crm("https://localhost:8443", "t", self.ROOT + ".missing")
+        self.assertIn("Нет файла корня сертификата CRM", str(caught.exception))
+        https.assert_not_called()
+
+
 ACCOUNT = "e2dc403b-aa9b-11e8-b48e-7446a0a7d5c0"
 
 
@@ -333,9 +369,11 @@ class MainTest(unittest.TestCase):
         self.run_main(["--dump", self.dump], now="2026-12-02 11:00")
         calls = []
 
+        roots = []
+
         class FakeCrm:
-            def __init__(self, url, token):
-                pass
+            def __init__(self, url, token, ca_file=""):
+                roots.append(ca_file)
 
             def post(self, path, body):
                 calls.append((path, body))
@@ -344,9 +382,12 @@ class MainTest(unittest.TestCase):
             def get(self, path):  # задания записи в 1С (S10): их нет
                 return {"tasks": []}
 
-        env = {"CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        env = {"CRM_URL": "https://localhost:8443", "CRM_TOKEN": "crm-key",
+               "CRM_CA": "C:/CRM/data/staff/crm-root.crt"}  # fmt: skip
         with mock.patch.object(agent, "Crm", FakeCrm):
             self.run_main(["--replay", self.dump], env=env)
+        # Корень сертификата CRM из окружения доходит до клиента CRM (D-185).
+        self.assertEqual(roots, ["C:/CRM/data/staff/crm-root.crt"])
         finish = calls[-1][1]
         self.assertEqual(finish["windows"], {"Document_РеализацияТоваровУслуг": "2026-10-01"})
         self.assertNotIn("Document_РеализацияТоваровУслуг", finish["complete"])
@@ -362,7 +403,7 @@ class MainTest(unittest.TestCase):
         calls = []
 
         class FakeCrm:
-            def __init__(self, url, token):
+            def __init__(self, url, token, ca_file=""):
                 calls.append(("init", url, token))
 
             def post(self, path, body):
@@ -515,7 +556,7 @@ class ChangesMainTest(unittest.TestCase):
         calls = []
 
         class FakeCrm:
-            def __init__(self, url, token):
+            def __init__(self, url, token, ca_file=""):
                 pass
 
             def post(self, path, body):

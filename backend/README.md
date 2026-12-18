@@ -1,6 +1,6 @@
 # backend: сервер
 
-Python 3.13, Django 5.2, Django Ninja, PostgreSQL.
+Python 3.15, Django 5.2, Django Ninja, PostgreSQL.
 
 - `config/` — настройки, адреса, API версии 1 (`/api/v1/`).
 - `apps/accounts/` — пользователи, роли, вход, права на разделы.

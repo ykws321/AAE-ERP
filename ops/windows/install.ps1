@@ -175,6 +175,10 @@ try {
     $ErrorActionPreference = 'Stop'
     if (-not $copied) { throw 'Сертификат Caddy не найден за 60 секунд. Проверьте: docker compose logs web' }
 } finally { Pop-Location }
+# Коннектор 1С этого ПК ходил в CRM по HTTP: теперь HTTPS и корень Caddy (D-185).
+foreach ($name in @(Update-ConnectorFiles -Root $Root -HttpsPort $httpsPort -CaPath (Join-Path $Staff 'crm-root.crt'))) {
+    Say "Файл data\$($name): коннектор 1С идёт в CRM по HTTPS."
+}
 Set-Content -LiteralPath (Join-Path $Staff 'CRM AlmatyAgroExport.url') -Value (Get-ShortcutText -Url $url) -Encoding ASCII -NoNewline
 Copy-Item -Force (Join-Path $PSScriptRoot 'staff.ps1') $Staff
 Say "Папка $Staff готова: скопируйте её на ПК сотрудника и запустите staff.ps1."

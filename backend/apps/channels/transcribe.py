@@ -66,7 +66,7 @@ def _kind(problem: urllib.error.HTTPError) -> str:
     """Вид отказа службы по статусу и коду в теле ответа."""
     try:
         body = json.loads(problem.read(1024))
-    except (ValueError, OSError):
+    except ValueError, OSError:
         body = None
     code = body.get("error") if isinstance(body, dict) else None
     if problem.code == 503 and code == "busy":
@@ -114,7 +114,7 @@ def _own(data: bytes, *, patient: bool, limit: float) -> tuple[str, float]:
             answer = json.loads(response.read(1024 * 1024))
     except urllib.error.HTTPError as problem:
         raise TranscribeError(_kind(problem)) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except urllib.error.URLError, TimeoutError, OSError, ValueError:
         raise TranscribeError("down") from None
     if not isinstance(answer, dict):
         raise TranscribeError("down")

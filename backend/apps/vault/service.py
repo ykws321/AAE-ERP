@@ -45,7 +45,7 @@ def unseal(token: str) -> str | None:
     """Открывает значение seal(). SECRET_KEY сменили или строку испортили — None."""
     try:
         return _cipher().decrypt(token.encode()).decode()
-    except (InvalidToken, ValueError):
+    except InvalidToken, ValueError:
         return None
 
 

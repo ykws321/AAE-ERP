@@ -79,7 +79,8 @@ jobs:
       # расшифровки — по её requirements.txt. Уязвимый пакет останавливает проверку.
       - run: uv export --frozen --no-hashes --no-dev --no-emit-project -o "$RUNNER_TEMP/backend.txt"
       - run: uvx pip-audit==2.10.1 --progress-spinner off --no-deps -r "$RUNNER_TEMP/backend.txt"
-      - run: uvx pip-audit==2.10.1 --progress-spinner off --no-deps -r ../transcriber/requirements.txt
+      # Служба расшифровки на Python 3.13 (D-183): её колёса (av, ctranslate2) есть под 3.13.
+      - run: uvx --python 3.13 pip-audit==2.10.1 --progress-spinner off --no-deps -r ../transcriber/requirements.txt
       # Стиль всех папок Python репозитория (T21): правила в ruff.toml в корне.
       - run: uv run ruff check ..
       - run: uv run ruff format --check ..
@@ -339,11 +340,13 @@ jobs:
         # Режим установки ops/windows/install.ps1: CADDY_CERTS=local_certs и адрес без порта.
         # Клиент проверяет сертификат по корню Caddy, как браузер сотрудника после staff.ps1.
         run: |
-          printf 'CADDY_CERTS=local_certs\nSITE_ADDRESS=localhost\nCSRF_TRUSTED_ORIGINS=https://localhost\n' >> .env
+          printf 'CADDY_CERTS=local_certs\nCADDY_DEFAULT_SNI=default_sni 127.0.0.1\nSITE_ADDRESS=localhost, 127.0.0.1\nCSRF_TRUSTED_ORIGINS=https://localhost\n' >> .env
           docker compose up -d --wait web
           docker compose cp web:/data/caddy/pki/authorities/local/root.crt /tmp/crm-root.crt
           curl --fail --silent --cacert /tmp/crm-root.crt https://localhost/api/v1/health
           curl --fail --silent --cacert /tmp/crm-root.crt https://localhost/ | grep -q '<div id="root">'
+          # Вход по адресу IP, как с телефона сотрудника: curl не шлёт имя (SNI) для IP (D-184).
+          curl --fail --silent --cacert /tmp/crm-root.crt https://127.0.0.1/ | grep -q '<div id="root">'
           code=$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost/)
           test "$code" = "308"  # HTTP переходит на HTTPS
       - name: Журнал при ошибке

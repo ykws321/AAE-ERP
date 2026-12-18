@@ -45,7 +45,7 @@ def call(base: str, method: str, path: str, *, body=None, data: bytes | None = N
             raw = answer.read(MAX_ANSWER)
     except urllib.error.HTTPError as problem:
         raise SiteError(_code(problem.code)) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except urllib.error.URLError, TimeoutError, OSError:
         raise SiteError("site_unreachable") from None
     try:
         found = json.loads(raw or b"{}")

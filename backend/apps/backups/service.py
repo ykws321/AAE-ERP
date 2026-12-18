@@ -88,7 +88,7 @@ def overview(now: datetime | None = None) -> dict:
         return view
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         data = None
     if not isinstance(data, dict):
         view.update(state="failed", error="status_unreadable")

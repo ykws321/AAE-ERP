@@ -8,7 +8,7 @@
 ## Решение
 | Слой | Выбор |
 |---|---|
-| Сервер | Python 3.13, Django 5.2 LTS, Django Ninja |
+| Сервер | Python 3.15, Django 5.2 LTS, Django Ninja |
 | База | PostgreSQL 17 |
 | Веб-приложение | React 19, TypeScript, Vite, PWA |
 | Запуск | Docker Compose, Caddy |

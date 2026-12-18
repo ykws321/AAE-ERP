@@ -241,7 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(422, {"error": "bad_audio"})
         if size > MAX_BYTES:
             return self.answer(413, {"error": "audio_too_big"})
-        with tempfile.NamedTemporaryFile(suffix=".audio") as file:
+        # delete_on_close=False: модель открывает файл по имени; Windows иначе не даёт.
+        with tempfile.NamedTemporaryFile(suffix=".audio", delete_on_close=False) as file:
             file.write(self.rfile.read(size))
             file.flush()
             patient = self.headers.get("X-Patient") == "1"

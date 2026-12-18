@@ -279,7 +279,7 @@ def upload_photo(user, data: bytes, *, request=None) -> dict:
         if image.format not in PHOTO_FORMATS or image.width * image.height > MAX_PIXELS:
             raise ApiProblem(422, "photo_bad")
         image = ImageOps.exif_transpose(image).convert("RGB")
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
         raise ApiProblem(422, "photo_bad") from None
     sha = hashlib.sha256(data).hexdigest()[:32]
     site = get_site()

@@ -119,7 +119,7 @@ class GatewayError(Exception):
 def _error_text(problem: urllib.error.HTTPError) -> bytes:
     try:
         return problem.read(4096) or b""
-    except (AttributeError, OSError, ValueError):
+    except AttributeError, OSError, ValueError:
         return b""  # ответ без тела
 
 
@@ -152,7 +152,7 @@ def _call(
         # Шлюз не принял соединение или его имя не найдено: запрос до него не дошёл.
         closed = isinstance(problem.reason, ConnectionRefusedError | socket.gaierror)
         raise GatewayError("gateway is not reachable", unsure=not closed) from None
-    except (TimeoutError, OSError):
+    except TimeoutError, OSError:
         raise GatewayError("gateway is not reachable", unsure=True) from None
     if len(raw) > limit:
         raise GatewayError("gateway answer is too big")
@@ -351,7 +351,7 @@ def download(code: str, raw: dict, *, voice: bool = False) -> tuple[bytes, str, 
     )
     try:
         data = base64.b64decode(str(answer.get("base64") or ""), validate=True)
-    except (binascii.Error, ValueError):
+    except binascii.Error, ValueError:
         raise GatewayError("gateway gave bad media") from None
     if not data:
         raise GatewayError("gateway gave no media")
@@ -379,7 +379,7 @@ def _phone(jid: str) -> str:
 def _size(value) -> int:
     try:
         return max(int(value), 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 

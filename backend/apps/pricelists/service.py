@@ -135,7 +135,7 @@ def _ids(value, limit: int, code: str) -> list[int]:
 def _discount(value) -> Decimal:
     try:
         number = Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         raise ApiProblem(422, "bad_discount") from None
     if not number.is_finite() or number < 0 or number > MAX_DISCOUNT:
         raise ApiProblem(422, "bad_discount")
@@ -867,7 +867,7 @@ def measure(product) -> tuple[Decimal, str]:
 def _card_number(value, *, high: Decimal, positive: bool, step: Decimal = CENT) -> Decimal:
     try:
         number = Decimal(str(value).replace(",", ".").replace(" ", ""))
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         raise ApiProblem(422, "bad_card_number") from None
     if not number.is_finite() or number < 0 or number > high or (positive and number == 0):
         raise ApiProblem(422, "bad_card_number")
