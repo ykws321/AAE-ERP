@@ -146,5 +146,6 @@ def test_the_job_runs_order_messages_and_event_drafts(db, monkeypatch):
     calls = []
     monkeypatch.setattr(service, "auto_round", lambda: calls.append("auto"))
     monkeypatch.setattr(service, "event_round", lambda: calls.append("event"))
+    monkeypatch.setattr(service, "chain_round", lambda: calls.append("chain"))
     service._auto_job({})
-    assert calls == ["auto", "event"]
+    assert calls == ["auto", "event", "chain"]

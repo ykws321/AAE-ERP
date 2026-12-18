@@ -128,6 +128,33 @@ class AutoListOut(Schema):
     can_work: bool
 
 
+class ChainOut(Schema):
+    id: int
+    name: str
+    trigger: str
+    channel_id: int | None
+    channel: str
+    steps: list[dict]
+    enabled: bool
+    runs: dict[str, int]
+    updated_by: str
+    updated_at: datetime
+
+
+class ChainListOut(Schema):
+    items: list[ChainOut]
+    sample: dict
+    can_work: bool
+
+
+class ChainIn(Schema):
+    name: str = ""
+    trigger: str = ""
+    channel_id: int | None = None
+    steps: list = []
+    enabled: bool = False
+
+
 class AutoIn(Schema):
     enabled: bool = False
     text: str = ""
@@ -209,6 +236,29 @@ def auto_list(request):
 def auto_save(request, kind: str, body: AutoIn):
     service.auto_save(request.user, kind, body.dict(), request=request)
     return service.auto_list(request.user)
+
+
+@router.get("/chains", response=ChainListOut)
+@require_section("campaigns")
+def chain_list(request):
+    """Цепочки шагов (S103): событие запуска и шаги по дням."""
+    return service.chain_list(request.user)
+
+
+@router.post("/chains", response=ChainListOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def chain_create(request, body: ChainIn):
+    service.chain_save(request.user, body.dict(), request=request)
+    return service.chain_list(request.user)
+
+
+@router.post("/chains/{chain_id}", response=ChainListOut)
+@require_section("campaigns")
+@require_action("campaigns.work")
+def chain_save(request, chain_id: int, body: ChainIn):
+    service.chain_save(request.user, body.dict(), chain_id, request=request)
+    return service.chain_list(request.user)
 
 
 @router.get("/{campaign_id}", response=CampaignOut)

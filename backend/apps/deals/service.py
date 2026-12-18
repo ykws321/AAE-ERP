@@ -1121,3 +1121,34 @@ def growth_round(now: datetime | None = None) -> list[int]:
         given[owner_id] = given.get(owner_id, 0) + 1
         made.append(deal.pk)
     return made
+
+
+# ---------- Цепочки шагов раздела «Кампании» (S103, D-190) ----------
+
+
+def opened_since(funnel: str, since) -> list[dict]:
+    """Открытые сделки воронки, созданные после since: запуск цепочки."""
+    rows = Deal.objects.filter(funnel=funnel, result=Deal.Result.OPEN, created_at__gt=since)
+    return list(rows.order_by("id").values("id", "client_id", "owner_id", "created_at"))
+
+
+def deal_result(deal_id: int) -> str | None:
+    """Итог сделки: «open», «won», «lost». Сделки нет — None."""
+    return Deal.objects.filter(pk=deal_id).values_list("result", flat=True).first()
+
+
+def chain_task(deal_id: int, title: str, *, to_head: bool = False) -> int | None:
+    """Задача шага цепочки: ответственному сделки или РОП, срок — 1 рабочий день.
+
+    Сделка закрыта — задачи нет. Нет ответственного — задача РОП."""
+    deal = Deal.objects.filter(pk=deal_id, result=Deal.Result.OPEN).first()
+    if deal is None:
+        return None
+    assignee = deal.owner
+    if to_head or assignee is None:
+        head = User.objects.filter(is_active=True, role=Role.SALES_HEAD).order_by("id").first()
+        assignee = head or assignee
+    task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
+                               due_at=timezone.now() + timedelta(days=1))  # fmt: skip
+    record("deals.task_added", obj=deal, data={"task": task.pk, "by": "chain"})
+    return task.pk

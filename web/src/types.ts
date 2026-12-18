@@ -1581,6 +1581,33 @@ export type AutoMessage = {
 
 export type AutoMessageList = { items: AutoMessage[]; days: number; can_work: boolean };
 
+// Цепочка шагов (S103): действие шага и ветки «иначе».
+export type ChainAction = { do: string; text: string; to?: string };
+export type ChainStep = ChainAction & { day: number; if: string; else?: ChainAction };
+
+export type CampaignChain = {
+  id: number;
+  name: string;
+  trigger: string;
+  channel_id: number | null;
+  channel: string;
+  steps: ChainStep[];
+  enabled: boolean;
+  runs: Record<string, number>;
+  updated_by: string;
+  updated_at: string;
+};
+
+export type ChainDraft = {
+  name: string;
+  trigger: string;
+  steps: ChainStep[];
+  channel_id?: number | null;
+  enabled?: boolean;
+};
+
+export type ChainList = { items: CampaignChain[]; sample: ChainDraft; can_work: boolean };
+
 export type LoginAlert = {
   email: string;
   failures: number;

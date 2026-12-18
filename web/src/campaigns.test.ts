@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { campaignMetric, fillText, sampleValues, segmentText } from "./campaigns";
+import {
+  campaignMetric,
+  fillText,
+  nextStep,
+  sampleValues,
+  segmentText,
+  withCondition,
+} from "./campaigns";
 
 const NBSP = "\u00a0";
 const POINTS = `${NBSP}п.${NBSP}п.`;
@@ -60,5 +67,28 @@ describe("sampleValues", () => {
     expect(values.товар).toBe("Какао 1 кг"); // «Снова в наличии» (S43)
     expect(values.товары).toBe("Какао 1 кг, Глазурь 5 кг"); // «Новинка» (S102)
     expect(values.прайс).toBe("• Какао 1 кг — 5 000 ₸"); // «Личный прайс» (S102)
+  });
+});
+
+describe("chain steps", () => {
+  it("puts a new step on the next day, not past day 90", () => {
+    expect(nextStep([]).day).toBe(0);
+    const step = { day: 3, if: "always", do: "task", to: "owner", text: "Звонок" };
+    expect(nextStep([step])).toEqual({ day: 4, if: "always", do: "task", to: "owner", text: "" });
+    expect(nextStep([{ ...step, day: 90 }]).day).toBe(90);
+  });
+
+  it("drops the else branch when the condition becomes always", () => {
+    const step = {
+      day: 3,
+      if: "no_reply",
+      do: "task",
+      text: "Позвонить",
+      else: { do: "task", text: "Спасибо" },
+    };
+    expect(withCondition(step, "no_order")).toEqual({ ...step, if: "no_order" });
+    const always = withCondition(step, "always");
+    expect(always.if).toBe("always");
+    expect("else" in always).toBe(false);
   });
 });
