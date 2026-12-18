@@ -461,6 +461,12 @@ def send_next(campaign: Campaign, now: datetime) -> str:
         row.save(update_fields=["due_at"])
         return "week"
     text = campaign.text_b if row.variant == "b" and campaign.text_b else campaign.text
+    if PRICE_FIELD in text:
+        prices = _price_text(row.client_id)
+        if prices is None:
+            _skip(row, "no_price")  # нет типа цен клиента или цен его товаров
+            return "skipped"
+        text = text.replace(PRICE_FIELD, prices)
     try:
         message_id = channels.send_mailing(row.dialog_id, text + STOP_LINE,
                                            subject=campaign.subject)  # fmt: skip
@@ -595,6 +601,7 @@ def out(campaign: Campaign, user, *, full=False) -> dict:
         "subject": campaign.subject,
         "channel_kind": campaign.channel.kind,
         "status": campaign.status,
+        "origin": campaign.origin,
         "size": campaign.size,
         "control_size": campaign.control_size,
         "sent": _sent(campaign),
@@ -700,6 +707,10 @@ AUTO_KINDS = {
     "survey": {"fact": "third_shipped", "ads": False, "wait": True, "source": "order"},
     # Клиент сам просил сообщить о приходе: сервис, согласие не нужно. Срез 1С покрыл запись.
     "back_in_stock": {"fact": "arrived", "ads": False, "wait": True, "source": "waiting"},
+    # Кампании 5 и 6 (S102, D-188): событие 1С готовит черновик кампании по сегменту «Активные».
+    # Реклама: согласие, 1 рекламное сообщение в 7 дней; больше 100 контактов утверждает РОП.
+    "new_product": {"fact": "new_product", "ads": True, "wait": True, "source": "campaign"},
+    "personal_price": {"fact": "month", "ads": True, "wait": True, "source": "campaign"},
 }
 AUTO_TEXT = {
     "order_reserved": (
@@ -715,10 +726,15 @@ AUTO_TEXT = {
     "first_order": "Спасибо за первый заказ! Нужен прайс или образцы новинок — напишите нам.",
     "survey": "Спасибо, что работаете с нами! Оцените наш сервис от 1 до 5 одним сообщением.",
     "back_in_stock": "Товар «{товар}» снова в наличии. Оформить заказ? Ответьте на это сообщение.",
+    "new_product": "Новинки AlmatyAgroExport: {товары}. Хотите образец? Ответьте на это сообщение.",
+    "personal_price": "Ваши цены на сегодня:\n{прайс}\nЗаказать — ответьте на это сообщение.",
 }
 # Поля текста. {срок} — только у напоминаний об оплате, {товар} — у «Снова в наличии».
 AUTO_FIELDS = ("номер", "сумма", "срок")
 WAITING_FIELDS = ("товар",)
+# Поля черновика по событию: {товары} — список новинок, {прайс} — личный прайс получателя.
+CAMPAIGN_FIELDS = {"new_product": ("товары",), "personal_price": ("прайс",)}
+PRICE_FIELD = "{прайс}"
 PAYMENT_KINDS = ("payment_before", "payment_overdue")
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 AUTO_JOB = "campaigns.auto"
@@ -726,6 +742,8 @@ AUTO_DAYS = 30
 
 
 def _fields_of(kind: str) -> list[str]:
+    if AUTO_KINDS[kind]["source"] == "campaign":
+        return list(CAMPAIGN_FIELDS[kind])
     if AUTO_KINDS[kind]["source"] == "waiting":
         return list(WAITING_FIELDS)
     return list(AUTO_FIELDS) if kind in PAYMENT_KINDS else list(AUTO_FIELDS[:2])
@@ -755,6 +773,10 @@ def auto_list(user) -> dict:
         AutoSent.objects.filter(state=AutoSent.State.SENT)
         .values("kind").annotate(last=Max("created_at")).values_list("kind", "last").order_by()
     )  # fmt: skip
+    drafts = dict(
+        Campaign.objects.filter(created_at__gte=since).exclude(origin="")
+        .values("origin").annotate(total=Count("id")).values_list("origin", "total").order_by()
+    )  # fmt: skip
     items = []
     for kind, spec in AUTO_KINDS.items():
         row = rows[kind]
@@ -769,6 +791,8 @@ def auto_list(user) -> dict:
             "sent": stats.get((kind, AutoSent.State.SENT), 0),
             "skipped": stats.get((kind, AutoSent.State.SKIPPED), 0),
             "last_sent_at": last.get(kind),
+            # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.
+            "drafts": drafts.get(kind, 0) if spec["source"] == "campaign" else None,
             "updated_by": _person(row.updated_by),
             "updated_at": row.updated_at,
         })  # fmt: skip
@@ -874,6 +898,7 @@ def _auto_one(row: AutoMessage, fact: dict, now: datetime, rules: dict) -> str:
 @jobs.handler(AUTO_JOB, every=300)
 def _auto_job(payload: dict) -> None:
     auto_round()
+    event_round()
 
 
 def auto_round(now: datetime | None = None) -> list[str]:
@@ -883,7 +908,7 @@ def auto_round(now: datetime | None = None) -> list[str]:
     rules = {row["id"]: row for row in channels.mailing_channels()}
     done = []
     for row in AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False).order_by("id"):
-        if row.kind not in AUTO_KINDS:
+        if row.kind not in AUTO_KINDS or AUTO_KINDS[row.kind]["source"] == "campaign":
             continue
         spec = AUTO_KINDS[row.kind]
         if spec["source"] == "waiting":
@@ -898,4 +923,76 @@ def auto_round(now: datetime | None = None) -> list[str]:
         for fact in facts:
             if fact["id"] not in seen:
                 done.append(_auto_one(row, fact, now, rules))
+    return done
+
+
+# ---------- Черновики кампаний по событию 1С (S102, D-188) ----------
+
+# Черновики готовятся с 10:00: маркетолог видит их в рабочий день.
+EVENT_FROM = time(10, 0)
+NEW_LIST = 10  # новинок в тексте; остальные — «и ещё N»
+
+
+def _event_channel(row: AutoMessage) -> int | None:
+    """Номер черновика: выбранный в автосообщении, иначе первый номер WhatsApp для рассылки."""
+    if row.channel_id:
+        return row.channel_id
+    rows = channels.mailing_channels()
+    found = [item for item in rows if item["kind"] != "email"] or rows
+    return found[0]["id"] if found else None
+
+
+def _price_text(client_id: int) -> str | None:
+    """{прайс} получателя: его товары и рекомендации с ценой его типа цен. Пусто — None."""
+    prices = orders.personal_prices(client_id)
+    if not prices or not (prices["mine"] or prices["recommended"]):
+        return None
+    lines = [f"• {row['name']} — {printing.money(row['price'], 'KZT')}" for row in prices["mine"]]
+    if prices["recommended"]:
+        lines.append("Рекомендуем:")
+        lines += [f"• {row['name']} — {printing.money(row['price'], 'KZT')}"
+                  for row in prices["recommended"]]  # fmt: skip
+    return "\n".join(lines)
+
+
+def event_round(now: datetime | None = None) -> list[str]:
+    """Раз в 5 минут с 10:00: новинки 1С дают 1 черновик в день, личный прайс — 1 в месяц.
+
+    Черновик — кампания по сегменту «Активные» (покупка за 60 дней) от системы. Маркетолог
+    проверяет и запускает: правила рассылки, утверждение РОП и контрольная группа — как у любой
+    кампании. Включение не готовит черновик по старым товарам."""
+    now = now or timezone.now()
+    local = timezone.localtime(now)
+    if local.time() < EVENT_FROM:
+        return []
+    kinds = [kind for kind, spec in AUTO_KINDS.items() if spec["source"] == "campaign"]
+    rows = AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False, kind__in=kinds)
+    done = []
+    for row in rows.order_by("id"):
+        made = Campaign.objects.filter(origin=row.kind)
+        if row.kind == "new_product":
+            last = made.aggregate(last=Max("created_at"))["last"]
+            if last and timezone.localtime(last).date() == local.date():
+                continue
+            fresh = catalog.new_products(max(row.enabled_at, last) if last else row.enabled_at, now)
+            if not fresh:
+                continue
+            names = [item["name"] for item in fresh[:NEW_LIST]]
+            more = len(fresh) - len(names)
+            listed = ", ".join(names) + (f" и ещё {more}" if more else "")
+            name, text = f"Новинки {local:%d.%m.%Y}", row.text.replace("{товары}", listed)
+        else:
+            month = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            if made.filter(created_at__gte=month).exists():
+                continue
+            name, text = f"Личный прайс {local:%m.%Y}", row.text
+        channel_id = _event_channel(row)
+        if channel_id is None:
+            continue
+        campaign = Campaign.objects.create(name=name, segment="active", channel_id=channel_id,
+                                           text=text[:MAX_TEXT], origin=row.kind)  # fmt: skip
+        # Время черновика — время обхода: по нему «1 в день» и «1 в месяц».
+        Campaign.objects.filter(pk=campaign.pk).update(created_at=now)
+        record("campaigns.event_draft", obj=campaign, data={"kind": row.kind})
+        done.append(row.kind)
     return done

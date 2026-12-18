@@ -91,6 +91,8 @@ class CampaignOut(Schema):
     subject: str
     channel_kind: str
     status: str
+    # Черновик по событию (S102): вид автосообщения; пусто — собрал человек.
+    origin: str = ""
     size: int
     control_size: int
     sent: int
@@ -114,6 +116,8 @@ class AutoOut(Schema):
     sent: int
     skipped: int
     last_sent_at: datetime | None
+    # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.
+    drafts: int | None = None
     updated_by: str
     updated_at: datetime
 

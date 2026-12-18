@@ -29,6 +29,9 @@ class Campaign(models.Model):
     # Тема письма: кампания с почтового ящика (S75). У WhatsApp темы нет.
     subject = models.CharField("тема письма", max_length=160, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    # Черновик по событию (S102, D-188): вид автосообщения, который его подготовил
+    # («new_product», «personal_price»). Пусто — кампанию собрал человек.
+    origin = models.CharField(max_length=20, blank=True)
     size = models.PositiveIntegerField(default=0)
     control_size = models.PositiveIntegerField(default=0)
     created_by = models.ForeignKey(

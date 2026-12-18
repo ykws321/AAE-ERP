@@ -16,6 +16,7 @@
 """
 
 import hashlib
+from collections import Counter
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -2141,11 +2142,75 @@ def overdue_clients() -> set[int]:
     return set(rows.values_list("client_id", flat=True))
 
 
+# Личный прайс (S102, D-188): товары клиента за 90 дней (до 10) и 3 рекомендации.
+PERSONAL_DAYS, PERSONAL_MINE, PERSONAL_RECOMMEND = 90, 10, 3
+
+
+def _shipped_lines(since):
+    return Line.objects.filter(missing=False, order__shipped_at__gte=since).exclude(
+        order__stage=Stage.CANCELLED
+    )
+
+
+def personal_prices(client_id: int, now=None) -> dict | None:
+    """Личный прайс клиента: его товары за 90 дней и 3 товара, которые берут чаще всего, — с
+    ценой типа цен клиента. Покупки — заказы CRM и реализации 1С. У клиента нет типа цен —
+    None: цену без типа цен система не называет."""
+    terms = terms_of(client_id)
+    if terms is None or terms.price_type_id is None:
+        return None
+    now = now or timezone.now()
+    since = now - timedelta(days=PERSONAL_DAYS)
+    counts = ledger.client_products(client_id, since.date())
+    own = _shipped_lines(since).filter(order__client_id=client_id)
+    counts.update(own.values_list("product_id", flat=True))
+    popular = Counter(
+        dict(
+            _shipped_lines(since).values("product_id")
+            .annotate(clients=Count("order__client_id", distinct=True))
+            .values_list("product_id", "clients")
+        )
+    )  # fmt: skip
+    popular.update(ledger.popular_products(since.date(), 50))
+    mine_ids = [product_id for product_id, _ in counts.most_common()]
+    products = catalog.order_products(set(mine_ids) | set(popular))
+
+    def priced(ids, limit):
+        rows = []
+        for product_id in ids:
+            product = products.get(product_id)
+            price = catalog.price_of(product, terms.price_type_id)[0] if product else None
+            if price is not None:
+                rows.append({"product_id": product_id, "name": product.name, "price": price})
+            if len(rows) == limit:
+                break
+        return rows
+
+    mine = priced(mine_ids, PERSONAL_MINE)
+    taken = {row["product_id"] for row in mine} | set(mine_ids)
+    others = [pk for pk, _ in popular.most_common() if pk not in taken]
+    return {"mine": mine, "recommended": priced(others, PERSONAL_RECOMMEND)}
+
+
+def client_groups(days: int) -> dict[int, set[str]]:
+    """Рубрики 1С товаров каждого клиента за N дней: реализации 1С и отгрузки CRM (S102)."""
+    since = timezone.now() - timedelta(days=days)
+    found = {client: set(groups) for client, groups in ledger.client_groups(since.date()).items()}
+    rows = (
+        _shipped_lines(since).exclude(product__group_name="")
+        .values_list("order__client_id", "product__group_name").distinct()
+    )  # fmt: skip
+    for client_id, group in rows:
+        found.setdefault(client_id, set()).add(group)
+    return found
+
+
 def buyers(days: int) -> set[int]:
-    """Клиенты с отгрузкой за последние дни: «Активные»."""
+    """Клиенты с отгрузкой за последние дни: «Активные». Отгрузка — заказ CRM или реализация 1С
+    (D-188): до CRM вся история покупок — в 1С."""
     since = timezone.now() - timedelta(days=days)
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(shipped_at__gte=since)
-    return set(rows.values_list("client_id", flat=True))
+    return set(rows.values_list("client_id", flat=True)) | ledger.buyers_since(since.date())
 
 
 # События заказа для автосообщений раздела «Кампании». Окно: событие не раньше since.
@@ -2229,13 +2294,16 @@ def missing_clients(days: int, product_id: int | None = None) -> set[int]:
 
 
 def product_buyers(product_ids, days: int) -> set[int]:
-    """Клиенты, которым товар из списка отгружен за N дней. Отмена и «товара нет» не в счёт."""
+    """Клиенты, которым товар из списка отгружен за N дней: заказ CRM или реализация 1С (D-188).
+    Отмена и «товара нет» не в счёт."""
+    product_ids = list(product_ids)
     since = timezone.now() - timedelta(days=days)
-    rows = Line.objects.filter(product_id__in=list(product_ids), missing=False,
+    rows = Line.objects.filter(product_id__in=product_ids, missing=False,
                                order__shipped_at__gte=since).exclude(
         order__stage=Stage.CANCELLED
     )  # fmt: skip
-    return set(rows.values_list("order__client_id", flat=True))
+    found = set(rows.values_list("order__client_id", flat=True))
+    return found | ledger.buyers_since(since.date(), product_ids)
 
 
 def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decimal]]:

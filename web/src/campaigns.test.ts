@@ -50,9 +50,15 @@ describe("fillText", () => {
 
 describe("sampleValues", () => {
   it("gives tomorrow as the due date, also at the end of a month", () => {
-    const values = sampleValues(new Date(2026, 11, 31, 23, 30), "Какао 1 кг");
+    const values = sampleValues(new Date(2026, 11, 31, 23, 30), {
+      product: "Какао 1 кг",
+      products: "Какао 1 кг, Глазурь 5 кг",
+      prices: "• Какао 1 кг — 5 000 ₸",
+    });
     expect(values.срок).toBe("01.01.2027");
     expect(values.сумма).toBe(`120${NBSP}000${NBSP}₸`);
     expect(values.товар).toBe("Какао 1 кг"); // «Снова в наличии» (S43)
+    expect(values.товары).toBe("Какао 1 кг, Глазурь 5 кг"); // «Новинка» (S102)
+    expect(values.прайс).toBe("• Какао 1 кг — 5 000 ₸"); // «Личный прайс» (S102)
   });
 });

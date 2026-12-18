@@ -37,6 +37,9 @@ class Product(models.Model):
         "self", symmetrical=False, blank=True, related_name="replaces"
     )
     synced_at = models.DateTimeField()
+    # Товар впервые пришёл из 1С (S102, D-188): событие «Новинка». Первая загрузка базы и записи
+    # до этого поля — пусто: они не новинки.
+    first_seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["name_key", "id"]

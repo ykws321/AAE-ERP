@@ -281,8 +281,8 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        "product_id__in=list(product_ids), missing=False,",
-        "product_id__in=list(product_ids),",
+        "product_id__in=product_ids, missing=False,",
+        "product_id__in=product_ids,",
     ),
     (
         "apps/orders/service.py",
@@ -291,9 +291,9 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        "        order__stage=Stage.CANCELLED\n    )  # fmt: skip\n    return "
+        "        order__stage=Stage.CANCELLED\n    )  # fmt: skip\n    found = "
         'set(rows.values_list("order__client_id"',
-        '        order__stage="none"\n    )  # fmt: skip\n    return '
+        '        order__stage="none"\n    )  # fmt: skip\n    found = '
         'set(rows.values_list("order__client_id"',
     ),
     (

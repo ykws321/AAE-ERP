@@ -13,13 +13,13 @@
 
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Sum
 
 from apps.catalog import service as catalog
 from apps.clients import service as clients
@@ -536,3 +536,51 @@ def sales_since(day) -> list[dict]:
 def has_sales() -> bool:
     """Продажи 1С уже прочитаны: до первого чтения панели не показывают нули маржи."""
     return Sale.objects.exists()
+
+
+# ---------- Покупки клиентов для личного прайса и «белых пятен» (S102, D-188) ----------
+
+
+def _sold_since(since):
+    """Строки реализаций книги продаж (book) с днём не раньше since и товаром CRM."""
+    return SaleLine.objects.filter(sale__base=book(), sale__kind=Sale.Kind.SALE,
+                                   sale__day__gte=since, product__isnull=False)  # fmt: skip
+
+
+def client_products(client_id: int, since) -> Counter:
+    """Товары клиента в реализациях 1С с дня since: товар → число строк."""
+    rows = _sold_since(since).filter(sale__counterparty__client_id=client_id)
+    return Counter(rows.values_list("product_id", flat=True))
+
+
+def popular_products(since, limit: int) -> Counter:
+    """Товары, которые с дня since брали больше всего разных клиентов 1С: товар → клиентов."""
+    rows = (
+        _sold_since(since).filter(sale__counterparty__client__isnull=False)
+        .values("product_id")
+        .annotate(clients=Count("sale__counterparty__client", distinct=True))
+        .order_by("-clients", "product_id")[:limit]
+    )  # fmt: skip
+    return Counter({row["product_id"]: row["clients"] for row in rows})
+
+
+def client_groups(since) -> dict[int, set[str]]:
+    """Рубрики товаров, которые клиент брал в реализациях 1С с дня since: клиент → рубрики."""
+    rows = (
+        _sold_since(since).filter(sale__counterparty__client__isnull=False)
+        .exclude(product__group_name="")
+        .values_list("sale__counterparty__client_id", "product__group_name")
+        .distinct()
+    )  # fmt: skip
+    found: dict[int, set[str]] = defaultdict(set)
+    for client_id, group in rows:
+        found[client_id].add(group)
+    return dict(found)
+
+
+def buyers_since(since, product_ids=None) -> set[int]:
+    """Клиенты CRM с реализацией 1С с дня since; product_ids — только с этими товарами."""
+    rows = _sold_since(since).filter(sale__counterparty__client__isnull=False)
+    if product_ids is not None:
+        rows = rows.filter(product_id__in=list(product_ids))
+    return set(rows.values_list("sale__counterparty__client_id", flat=True))
