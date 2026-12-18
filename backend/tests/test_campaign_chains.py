@@ -158,6 +158,15 @@ def test_branch_goal_stop_and_the_weekly_limit(people, line, noon, turn):  # noq
     assert waiting.step == 0 and len(sent_texts(quiet)) == 1
 
 
+def test_two_messages_of_one_round_keep_the_weekly_limit(people, line, noon, turn):  # noqa: F811
+    message = {"day": 0, "if": "always", "do": "message", "text": "Первое"}
+    chain([message, {**message, "text": "Второе"}])
+    cafe = person(line, "Кафе два сообщения")
+    deal(cafe, people["manager"])
+    assert turn(noon) == ["message"]  # второе сообщение того же обхода ждёт неделю
+    assert len(sent_texts(cafe)) == 1 and ChainRun.objects.get().step == 1
+
+
 def test_a_disabled_chain_starts_nothing_and_waits(people, line, noon, turn):  # noqa: F811
     old = deal(person(line, "Старая сделка"), people["manager"])
     Deal.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=1))

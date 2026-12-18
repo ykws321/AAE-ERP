@@ -1158,7 +1158,9 @@ def _chain_message(run: ChainRun, text: str, now: datetime, rules: dict) -> tupl
                 return "later", ""
             reason = problem.code
         else:
+            # Запись сразу: следующий шаг этого же обхода видит рекламу в счёте 7 дней.
             run.last_message_at = now
+            run.save(update_fields=["last_message_at"])
             return "message", ""
     return _chain_task(run, f"Напишите клиенту сами ({reason}): {text}"), reason
 
