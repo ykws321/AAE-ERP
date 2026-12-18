@@ -6,11 +6,13 @@ from decimal import Decimal
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_action, require_section
+from apps.accounts.permissions import require_action, require_section, sections_of
+from apps.orders import service as orders
 
 from . import service
 
 router = Router(tags=["products"])
+HIDDEN_STOCK = {"stock_state": "hidden", "two_bases": False, "stock_at": None}
 
 
 class PriceOut(Schema):
@@ -40,6 +42,10 @@ class ProductOut(Schema):
     prices: list[PriceOut]
     # Замены товара (S35): закуп задаёт их вручную.
     substitutes: list[ProductRef]
+    # Свободный остаток 1С минус резерв заказов (S04): без документов и с документами.
+    # При 2 базах «без документов» — весь товар на складе. Остатки не готовы — None.
+    free_without: Decimal | None = None
+    free_with: Decimal | None = None
 
 
 class SubstitutesIn(Schema):
@@ -55,6 +61,11 @@ class ProductPage(Schema):
     synced_at: datetime | None
     price_types: list[str]
     items: list[ProductOut]
+    # Остатки 1С (S04): «ready», «none» — среза нет, «no_modes» — складам не задан режим,
+    # «hidden» — у роли нет заказов и склада.
+    stock_state: str
+    two_bases: bool
+    stock_at: datetime | None
 
 
 @router.get("", response=ProductPage)
@@ -62,20 +73,35 @@ class ProductPage(Schema):
 def list_products(
     request, q: str = "", limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
 ):
-    """Активные товары с последними ценами."""
+    """Активные товары с последними ценами и свободным остатком 1С по режимам документов."""
     items, total = service.search_products(q, limit=limit, offset=offset)
     swaps = service.substitutes(item.pk for item in items)
+    # Остаток (и «без документов») видят только роли с заказами или складом: технолог и
+    # ответственный за справочник видят товары и цены, но не остатки.
+    sees_stock = bool({"orders", "stock"} & sections_of(request.user))
+    free = orders.free_by_docs([item.pk for item in items]) if sees_stock else {}
+    stock = orders.stock_info() if sees_stock else HIDDEN_STOCK
     return {
         "total": total,
         "synced_at": service.synced_at(),
         "price_types": [item.name for item in service.price_types()],
+        **stock,
         "items": [
             {
                 **{
                     name: getattr(item, name)
                     for name in ProductOut.model_fields
-                    if name not in ("prices", "other_codes", "substitutes")
+                    if name
+                    not in (
+                        "prices",
+                        "other_codes",
+                        "substitutes",
+                        "free_without",
+                        "free_with",
+                    )  # fmt: skip
                 },
+                "free_without": free[item.pk][0] if item.pk in free else None,
+                "free_with": free[item.pk][1] if item.pk in free else None,
                 "substitutes": [_ref(other) for other in swaps.get(item.pk, [])],
                 "other_codes": sorted(
                     copy.code for copy in service.same_base_copies(item) if copy.is_active

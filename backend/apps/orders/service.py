@@ -682,6 +682,30 @@ def stock_both(ids, *, exclude: int | None = None) -> dict[int, tuple[Decimal, D
     return out
 
 
+def free_by_docs(ids) -> dict[int, tuple[Decimal, Decimal]]:
+    """Свободный остаток для раздела «Товары» (S04): {товар: (без документов, с документами)}.
+
+    Те же правила, что у строки заказа (stock_view): 2 базы — «без документов» это склад второй
+    базы минус резерв всех заказов, «с документами» не больше склада; 1 база — склады режима.
+    Остатки не готовы — пустой словарь."""
+    if catalog.stock_state() != "ready":
+        return {}
+    rows = [SimpleNamespace(product_id=pid) for pid in ids]
+    without = stock_view(rows, Order.Docs.WITHOUT)
+    papers = stock_view(rows, Order.Docs.WITH)
+    return {row.product_id: (without[row.product_id][1], papers[row.product_id][1]) for row in rows}
+
+
+def stock_info() -> dict:
+    """Состояние остатков 1С для экранов: готовность, 2 базы, время последнего чтения."""
+    state = catalog.stock_state()
+    return {
+        "stock_state": state,
+        "two_bases": catalog.two_bases(),
+        "stock_at": onec.last_read_at() if state == "ready" else None,
+    }
+
+
 def _levels(found: list[dict]) -> set[str]:
     return {item["level"] for item in found}
 
@@ -1868,7 +1892,7 @@ def view(user, order: Order) -> dict:
             for line in lines
         ],
         # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).
-        "stock_at": onec.last_read_at() if catalog.stock_state() == "ready" else None,
+        "stock_at": stock_info()["stock_at"],
         "files": [
             {
                 "id": item.pk,

@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatMoney, formatPack } from "../format";
+import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList } from "../hooks";
@@ -24,6 +25,9 @@ export default function Products({ me }: { me: Me }) {
   const total = list.data?.total ?? 0;
   const types = list.data?.price_types ?? [];
   const columns = t.products.columns;
+  // Свободный остаток 1С (S04) рядом с фасовкой и ценами: без документов и с документами.
+  const stock = list.data ? stockColumns(list.data) : [];
+  const note = list.data ? stockNote(list.data) : null;
 
   return (
     <>
@@ -46,6 +50,7 @@ export default function Products({ me }: { me: Me }) {
       {list.data?.synced_at && (
         <p className="muted num">{t.products.synced(formatDate(list.data.synced_at))}</p>
       )}
+      {note && <p className="muted num">{note}</p>}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && !query && (
         <Empty title={t.products.empty} hint={t.products.emptyHint} />
@@ -57,14 +62,18 @@ export default function Products({ me }: { me: Me }) {
           role="table"
           aria-label={t.menu.products}
           aria-busy={list.busy}
-          style={{ "--price-columns": types.length } as CSSProperties}
+          style={
+            { "--price-columns": types.length, "--stock-columns": stock.length } as CSSProperties
+          }
         >
           <div className="rows-head" role="row">
-            {[columns.name, columns.code, columns.unit, columns.pack, ...types].map((title) => (
-              <span role="columnheader" key={title}>
-                {title}
-              </span>
-            ))}
+            {[columns.name, columns.code, columns.unit, columns.pack, ...stock, ...types].map(
+              (title) => (
+                <span role="columnheader" key={title}>
+                  {title}
+                </span>
+              ),
+            )}
           </div>
           {list.items.map((product) => (
             <div className="row" role="row" key={product.id}>
@@ -100,6 +109,17 @@ export default function Products({ me }: { me: Me }) {
               <span className="cell-pack num" role="cell">
                 {formatPack(product.pack_size, product.pack_unit)}
               </span>
+              {stock.length > 0 &&
+                [product.free_without, product.free_with].map((value, index) => (
+                  <span
+                    className="cell-stock num"
+                    role="cell"
+                    data-title={stock[index]}
+                    key={stock[index]}
+                  >
+                    {freeText(value, product.unit)}
+                  </span>
+                ))}
               {types.map((type) => {
                 const price = product.prices.find((item) => item.type === type);
                 return (
