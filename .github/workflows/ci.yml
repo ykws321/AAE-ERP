@@ -79,7 +79,8 @@ jobs:
       # расшифровки — по её requirements.txt. Уязвимый пакет останавливает проверку.
       - run: uv export --frozen --no-hashes --no-dev --no-emit-project -o "$RUNNER_TEMP/backend.txt"
       - run: uvx pip-audit==2.10.1 --progress-spinner off --no-deps -r "$RUNNER_TEMP/backend.txt"
-      - run: uvx pip-audit==2.10.1 --progress-spinner off --no-deps -r ../transcriber/requirements.txt
+      # Служба расшифровки на Python 3.13 (D-183): её колёса (av, ctranslate2) есть под 3.13.
+      - run: uvx --python 3.13 pip-audit==2.10.1 --progress-spinner off --no-deps -r ../transcriber/requirements.txt
       # Стиль всех папок Python репозитория (T21): правила в ruff.toml в корне.
       - run: uv run ruff check ..
       - run: uv run ruff format --check ..
