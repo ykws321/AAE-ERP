@@ -234,7 +234,7 @@ export type Day = {
 export type RoleDay = {
   sales: boolean;
   money: { key: string; kind: string; value: string | number | null }[] | null;
-  exchange: { state: string; at: string | null } | null;
+  exchange: { state: string; at: string | null; base?: string | null } | null;
   risk: number | null;
   dialogs: {
     count: number;

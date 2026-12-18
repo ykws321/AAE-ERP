@@ -99,14 +99,21 @@ class AutoMessage(models.Model):
 
 
 class AutoSent(models.Model):
-    """1 автосообщение на 1 заказ и 1 событие: повторный обход не пишет клиенту второй раз."""
+    """1 автосообщение на 1 событие: повторный обход не пишет клиенту второй раз.
+
+    Событие заказа — заказ; «Снова в наличии» (S43, D-186) — запись листа ожидания."""
 
     class State(models.TextChoices):
         SENT = "sent", "отправлено"
         SKIPPED = "skipped", "пропущено"
 
     kind = models.CharField(max_length=20)
-    order = models.ForeignKey("orders.Order", on_delete=models.CASCADE, related_name="+")
+    order = models.ForeignKey(
+        "orders.Order", null=True, blank=True, on_delete=models.CASCADE, related_name="+"
+    )
+    waiting = models.ForeignKey(
+        "demand.Waiting", null=True, blank=True, on_delete=models.CASCADE, related_name="+"
+    )
     client = models.ForeignKey("clients.Client", on_delete=models.CASCADE, related_name="+")
     dialog_id = models.BigIntegerField(null=True, blank=True)
     message_id = models.BigIntegerField(null=True, blank=True)
@@ -116,9 +123,20 @@ class AutoSent(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["kind", "order"], name="campaigns_autosent_uniq")
+            models.UniqueConstraint(fields=["kind", "order"], name="campaigns_autosent_uniq"),
+            models.UniqueConstraint(
+                fields=["kind", "waiting"],
+                condition=models.Q(waiting__isnull=False),
+                name="campaigns_autosent_waiting_uniq",
+            ),  # fmt: skip
+            # Ровно 1 источник события: заказ или запись листа ожидания.
+            models.CheckConstraint(
+                condition=models.Q(order__isnull=False, waiting__isnull=True)
+                | models.Q(order__isnull=True, waiting__isnull=False),
+                name="campaigns_autosent_one_source",
+            ),
         ]
         indexes = [models.Index(fields=["kind", "created_at"])]
 
     def __str__(self):
-        return f"{self.kind}:{self.order_id}"
+        return f"{self.kind}:{self.order_id or self.waiting_id}"

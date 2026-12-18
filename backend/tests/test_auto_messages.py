@@ -229,3 +229,58 @@ def test_hours_of_the_number_apply(people, line, noon, tick):
     line.save()
     assert tick(noon) == ["later"]
     assert tick(noon.replace(hour=13)) == ["sent"]
+
+
+# ---------- «Снова в наличии» (S43, D-186): приход по листу ожидания пишет клиенту ----------
+
+
+def waiting(buyer, owner, name, arrived_at, state="arrived"):
+    from apps.catalog.models import Product
+    from apps.demand.models import Waiting
+
+    product = Product.objects.create(onec_ref=f"ref-{name}", code=name[:5], name=name,
+                                     name_key=name.lower(), synced_at=timezone.now())  # fmt: skip
+    return Waiting.objects.create(client=buyer, product=product, quantity=Decimal("10"),
+                                  docs="without", owner=owner, state=state,
+                                  arrived_at=arrived_at)  # fmt: skip
+
+
+def test_back_in_stock_tells_the_waiting_client_once_and_closes_the_record(people, line, noon,
+                                                                          tick):  # fmt: skip
+    from apps.demand.models import Waiting
+
+    buyer = person(line, "Кафе Ожидание", consent=False)  # сам просил сообщить: не реклама
+    stranger = person(line, "Без диалога", wrote=False)
+    Dialog.objects.filter(client=stranger).delete()
+    before = waiting(buyer, people["manager"], "Глазурь старая", timezone.now() - timedelta(days=1))
+    enable("back_in_stock")
+    glaze = waiting(buyer, people["manager"], "Глазурь шоколадная 5 кг", noon)
+    lost = waiting(stranger, people["manager"], "Какао 1 кг", noon)
+    still = waiting(buyer, people["manager"], "Ещё ждёт", None, state="waiting")
+    assert sorted(tick(noon)) == ["sent", "skipped"]
+    assert sent_texts(buyer)[-1] == (
+        "Товар «Глазурь шоколадная 5 кг» снова в наличии. "
+        "Оформить заказ? Ответьте на это сообщение."
+    )
+    assert AutoSent.objects.get(waiting=glaze).state == "sent"
+    assert AutoSent.objects.get(waiting=lost).reason == "no_dialog"
+    states = dict(Waiting.objects.values_list("pk", "state"))
+    # Сообщили — запись закрыта; без диалога — задача менеджера остаётся; до включения — не пишем.
+    assert (states[glaze.pk], states[lost.pk], states[before.pk], states[still.pk]) == (
+        "done", "arrived", "arrived", "waiting")  # fmt: skip
+    assert AuditLog.objects.filter(action="demand.told").count() == 1
+    assert tick(noon + timedelta(minutes=5)) == []  # 1 сообщение на запись
+    assert len(sent_texts(buyer)) == 1
+
+
+def test_back_in_stock_waits_while_the_client_waits_for_the_manager(people, line, noon, tick):
+    from apps.demand.models import Waiting
+
+    buyer = person(line, "Кафе Вопрос", consent=False)
+    enable("back_in_stock")
+    row = waiting(buyer, people["manager"], "Сахарная пудра", noon)
+    Message.objects.create(dialog=Dialog.objects.get(client=buyer), remote_id="in-ask",
+                           direction="in", origin="client", text="Есть ли пудра?",
+                           sent_at=noon - timedelta(minutes=10))  # fmt: skip
+    assert tick(noon) == ["later"]
+    assert not AutoSent.objects.exists() and Waiting.objects.get(pk=row.pk).state == "arrived"

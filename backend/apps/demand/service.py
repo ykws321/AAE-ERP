@@ -172,6 +172,40 @@ def _arrivals_job(payload: dict) -> None:
             record("demand.arrived", obj=fresh, data={"free": str(held[1])})
 
 
+def arrival_facts(since, until) -> list[dict]:
+    """Приходы для автосообщения «Снова в наличии» (S43, D-186): «товар пришёл» после включения."""
+    rows = (
+        Waiting.objects.filter(state=Waiting.State.ARRIVED, arrived_at__gte=since,
+                               arrived_at__lte=until)
+        .select_related("product").order_by("arrived_at", "id")
+    )  # fmt: skip
+    return [
+        {
+            "id": row.pk,
+            "client_id": row.client_id,
+            "product": row.product.name,
+            "quantity": row.quantity,
+        }  # fmt: skip
+        for row in rows
+    ]
+
+
+def mark_told(waiting_id: int) -> bool:
+    """Автосообщение сообщило клиенту о приходе: запись закрыта системой. False — уже закрыта."""
+    with transaction.atomic():
+        row = (
+            Waiting.objects.select_for_update()
+            .filter(pk=waiting_id, state=Waiting.State.ARRIVED)
+            .first()
+        )
+        if row is None:
+            return False
+        row.state, row.closed_at = Waiting.State.DONE, timezone.now()
+        row.save(update_fields=["state", "closed_at"])
+    record("demand.told", obj=row, data={"by": "auto_message"})
+    return True
+
+
 # ---------- Упущенный спрос ----------
 
 

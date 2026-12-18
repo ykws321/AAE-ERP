@@ -336,7 +336,7 @@ def test_accountant_home_shows_debts_and_exchange_with_1c(client, staff, march):
     day = client.get(TODAY).json()
     # Продаж и прогноза у бухгалтера нет: панели «Продажи» у роли нет.
     assert money(day) == {"debt": "500.00", "overdue": "500.00", "debt_orders": 1}
-    assert day["exchange"] == {"state": "never", "at": None}
+    assert day["exchange"] == {"state": "never", "at": None, "base": None}
     assert (day["sales"], day["approvals"], day["risk"], day["missing"]) == (
         False,
         None,
@@ -344,6 +344,9 @@ def test_accountant_home_shows_debts_and_exchange_with_1c(client, staff, march):
         None,
     )
     SyncRun.objects.create(run="r1")
-    SyncRun.objects.filter(run="r1").update(started_at=march - timedelta(hours=3),
-                                            finished_at=march - timedelta(hours=2))  # fmt: skip
+    SyncRun.objects.filter(run="r1").update(started_at=march - timedelta(minutes=6),
+                                            finished_at=march - timedelta(minutes=5))  # fmt: skip
     assert client.get(TODAY).json()["exchange"]["state"] == "ok"
+    # Задание идёт каждые 5 минут: 20 минут без обмена — «стоит» (D-187).
+    SyncRun.objects.filter(run="r1").update(finished_at=march - timedelta(minutes=20))
+    assert client.get(TODAY).json()["exchange"]["state"] == "late"

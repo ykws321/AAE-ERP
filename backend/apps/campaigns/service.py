@@ -689,14 +689,17 @@ def setup(user) -> dict:
 # Вид кампаний 1–3 и 11 вкладки «Кампании и рассылки». fact — событие заказа (orders.ORDER_FACTS).
 # ads: реклама — нужно согласие и 1 рекламное сообщение в 7 дней.
 # wait: клиент ждёт ответа менеджера — сообщение ждёт. Сервис о заказе идёт сразу.
+# source: чьё событие — заказ или запись листа ожидания («Снова в наличии», S43, D-186).
 AUTO_KINDS = {
-    "order_reserved": {"fact": "reserved", "ads": False, "wait": False},
-    "order_documents": {"fact": "docs_ready", "ads": False, "wait": False},
-    "order_packed": {"fact": "packed", "ads": False, "wait": False},
-    "payment_before": {"fact": "due_tomorrow", "ads": False, "wait": False},
-    "payment_overdue": {"fact": "overdue", "ads": False, "wait": True},
-    "first_order": {"fact": "first_shipped", "ads": True, "wait": True},
-    "survey": {"fact": "third_shipped", "ads": False, "wait": True},
+    "order_reserved": {"fact": "reserved", "ads": False, "wait": False, "source": "order"},
+    "order_documents": {"fact": "docs_ready", "ads": False, "wait": False, "source": "order"},
+    "order_packed": {"fact": "packed", "ads": False, "wait": False, "source": "order"},
+    "payment_before": {"fact": "due_tomorrow", "ads": False, "wait": False, "source": "order"},
+    "payment_overdue": {"fact": "overdue", "ads": False, "wait": True, "source": "order"},
+    "first_order": {"fact": "first_shipped", "ads": True, "wait": True, "source": "order"},
+    "survey": {"fact": "third_shipped", "ads": False, "wait": True, "source": "order"},
+    # Клиент сам просил сообщить о приходе: сервис, согласие не нужно. Срез 1С покрыл запись.
+    "back_in_stock": {"fact": "arrived", "ads": False, "wait": True, "source": "waiting"},
 }
 AUTO_TEXT = {
     "order_reserved": (
@@ -711,9 +714,11 @@ AUTO_TEXT = {
     ),
     "first_order": "Спасибо за первый заказ! Нужен прайс или образцы новинок — напишите нам.",
     "survey": "Спасибо, что работаете с нами! Оцените наш сервис от 1 до 5 одним сообщением.",
+    "back_in_stock": "Товар «{товар}» снова в наличии. Оформить заказ? Ответьте на это сообщение.",
 }
-# Поля текста. {срок} — только у напоминаний об оплате.
+# Поля текста. {срок} — только у напоминаний об оплате, {товар} — у «Снова в наличии».
 AUTO_FIELDS = ("номер", "сумма", "срок")
+WAITING_FIELDS = ("товар",)
 PAYMENT_KINDS = ("payment_before", "payment_overdue")
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 AUTO_JOB = "campaigns.auto"
@@ -721,6 +726,8 @@ AUTO_DAYS = 30
 
 
 def _fields_of(kind: str) -> list[str]:
+    if AUTO_KINDS[kind]["source"] == "waiting":
+        return list(WAITING_FIELDS)
     return list(AUTO_FIELDS) if kind in PAYMENT_KINDS else list(AUTO_FIELDS[:2])
 
 
@@ -796,11 +803,14 @@ def auto_save(user, kind: str, data: dict, *, request=None) -> None:
 
 
 def _render(kind: str, text: str, fact: dict) -> str:
-    values = {
-        "номер": str(fact["id"]),
-        "сумма": printing.money(fact["total"], "KZT"),
-        "срок": printing.day(fact["due_on"]),
-    }
+    if AUTO_KINDS[kind]["source"] == "waiting":
+        values = {"товар": fact["product"]}
+    else:
+        values = {
+            "номер": str(fact["id"]),
+            "сумма": printing.money(fact["total"], "KZT"),
+            "срок": printing.day(fact["due_on"]),
+        }
     return PLACEHOLDER.sub(lambda match: values.get(match.group(1), match.group(0)), text)
 
 
@@ -809,12 +819,16 @@ def _auto_skip(kind: str, fact: dict, reason: str, dialog_id: int | None = None)
     return "skipped"
 
 
+def _source_field(kind: str) -> str:
+    return "waiting_id" if AUTO_KINDS[kind]["source"] == "waiting" else "order_id"
+
+
 def _auto_store(kind: str, fact: dict, state: str, **fields) -> AutoSent | None:
-    """Запись «отправлено» или «пропущено». Заказ уже записан другим обходом — None."""
+    """Запись «отправлено» или «пропущено». Событие уже записано другим обходом — None."""
     try:
         with transaction.atomic():
-            return AutoSent.objects.create(kind=kind, order_id=fact["id"],
-                                           client_id=fact["client_id"], state=state,
+            return AutoSent.objects.create(kind=kind, client_id=fact["client_id"], state=state,
+                                           **{_source_field(kind): fact["id"]},
                                            **fields)  # fmt: skip
     except IntegrityError:
         return None
@@ -852,6 +866,8 @@ def _auto_one(row: AutoMessage, fact: dict, now: datetime, rules: dict) -> str:
         return "skipped"
     claim.message_id = message_id
     claim.save(update_fields=["message_id"])
+    if spec["source"] == "waiting":
+        demand.mark_told(fact["id"])  # клиенту сообщили: запись листа ожидания закрыта
     return "sent"
 
 
@@ -861,17 +877,23 @@ def _auto_job(payload: dict) -> None:
 
 
 def auto_round(now: datetime | None = None) -> list[str]:
-    """Раз в 5 минут: включённые автосообщения находят новые события заказов и пишут клиентам."""
+    """Раз в 5 минут: включённые автосообщения находят новые события заказов и приходы листа
+    ожидания (S43) и пишут клиентам."""
     now = now or timezone.now()
     rules = {row["id"]: row for row in channels.mailing_channels()}
     done = []
     for row in AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False).order_by("id"):
         if row.kind not in AUTO_KINDS:
             continue
-        facts = orders.order_facts(AUTO_KINDS[row.kind]["fact"], row.enabled_at, now)
+        spec = AUTO_KINDS[row.kind]
+        if spec["source"] == "waiting":
+            facts = demand.arrival_facts(row.enabled_at, now)
+        else:
+            facts = orders.order_facts(spec["fact"], row.enabled_at, now)
+        field = _source_field(row.kind)
         seen = set(
-            AutoSent.objects.filter(kind=row.kind, order_id__in=[fact["id"] for fact in facts])
-            .values_list("order_id", flat=True)
+            AutoSent.objects.filter(kind=row.kind, **{field + "__in": [f["id"] for f in facts]})
+            .values_list(field, flat=True)
         )  # fmt: skip
         for fact in facts:
             if fact["id"] not in seen:

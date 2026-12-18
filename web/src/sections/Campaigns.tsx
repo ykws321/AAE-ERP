@@ -684,7 +684,7 @@ function AutoEditor(props: {
   // Пример данных заказа считается 1 раз при открытии окна. Поле не этого сообщения
   // остаётся в примере как есть: «{срок}» у «Заказ собран».
   const [sample] = useState(() => {
-    const values = sampleValues(new Date());
+    const values = sampleValues(new Date(), c.autoSampleProduct);
     return Object.fromEntries(row.fields.map((name) => [name, values[name] ?? ""]));
   });
   const [busy, setBusy] = useState(false);
@@ -745,11 +745,17 @@ function AutoEditor(props: {
             onChange={(event) => setText(event.target.value)}
           />
           <span className="form-hint">
-            {c.autoFields(row.fields.map((name) => `{${name}}`).join(", "))}
+            {(row.kind === "back_in_stock" ? c.autoFieldsWaiting : c.autoFields)(
+              row.fields.map((name) => `{${name}}`).join(", "),
+            )}
           </span>
         </label>
         {text.trim() && (
-          <MessagePreview text={fillText(text.trim(), sample)} stopLine="" label={c.autoSample} />
+          <MessagePreview
+            text={fillText(text.trim(), sample)}
+            stopLine=""
+            label={row.kind === "back_in_stock" ? c.autoSampleWaiting : c.autoSample}
+          />
         )}
         {error && <ErrorLine text={error} />}
         <div className="actions">
