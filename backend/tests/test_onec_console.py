@@ -66,7 +66,8 @@ def test_overview_shows_runs_interval_and_load_without_keys(client, make_user):
     run("old", started_minutes=60 * 24 * 3, read={**READ, "slowest": 4.0})
     run("live", started_minutes=2, finished=False)
     data = client.get(OVERVIEW).json()
-    assert data["state"] == "ok"
+    # Последний законченный прогон — 64 минуты назад: обмен стоит (D-187, порог 15 минут).
+    assert data["state"] == "late"
     # Прогоны раз в 15 минут: интервал по законченным прогонам.
     assert data["interval_minutes"] == 15
     assert data["slow_limit"] == 5

@@ -62,6 +62,8 @@ class MissingRow(Schema):
 class Exchange(Schema):
     state: str
     at: datetime | None
+    # База 1С с худшим состоянием (D-187): main или second.
+    base: str | None = None
 
 
 class StageRow(Schema):

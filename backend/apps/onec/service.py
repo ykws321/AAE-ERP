@@ -228,27 +228,49 @@ def payloads(entity: str, base: str = Base.MAIN) -> Iterator[dict]:
     return (row.payload for row in rows.iterator(chunk_size=1000))
 
 
-# Обмен с 1С (S47): чтение старше суток — «давно»; прогон без конца дольше часа — «прервался».
-EXCHANGE_LATE_HOURS = 24
+# Обмен с 1С (S47; D-187): задание изменений идёт каждые 5 минут. Законченного прогона базы
+# нет дольше 15 минут (3 пропуска) — «стоит»; прогон без конца дольше часа — «прервался».
+EXCHANGE_LATE_MINUTES = 15
 EXCHANGE_BROKEN_HOURS = 1
 EXCHANGE_STATES = ("ok", "late", "broken", "never")
+_WORST = {"ok": 0, "late": 1, "broken": 2}
+
+
+def _base_state(runs, now) -> dict | None:
+    """Состояние 1 базы по её прогонам. Нет законченных прогонов — None."""
+    last = runs.order_by("-started_at", "-id").first()
+    if last is None:
+        return None
+    if last.finished_at is None and last.started_at < now - timedelta(hours=EXCHANGE_BROKEN_HOURS):
+        return {"state": "broken", "at": last.started_at}
+    # Прогон идёт: состояние — по последнему законченному прогону.
+    done = runs.exclude(finished_at=None).order_by("-finished_at", "-id").first()
+    if done is None:
+        return None
+    late = done.finished_at < now - timedelta(minutes=EXCHANGE_LATE_MINUTES)
+    return {"state": "late" if late else "ok", "at": done.finished_at}
 
 
 def exchange_state(now=None) -> dict:
-    """Состояние чтения 1С для бухгалтера: ok, late, broken или never и время последнего прогона."""
+    """Состояние чтения 1С: ok, late, broken или never, время и база (D-187).
+
+    Каждая база с действующим ключом считается отдельно: стоит вторая база — «стоит», хотя
+    официальная читается. Отдаёт худшую базу. Прогон без ключа считается прогоном официальной."""
     now = now or timezone.now()
-    last = SyncRun.objects.order_by("-started_at", "-id").first()
-    if last is None:
-        return {"state": "never", "at": None}
-    if last.finished_at is None:
-        if last.started_at < now - timedelta(hours=EXCHANGE_BROKEN_HOURS):
-            return {"state": "broken", "at": last.started_at}
-        # Прогон идёт: состояние — по последнему законченному прогону.
-        last = SyncRun.objects.exclude(finished_at=None).order_by("-finished_at", "-id").first()
-        if last is None:
-            return {"state": "never", "at": None}
-    late = last.finished_at < now - timedelta(hours=EXCHANGE_LATE_HOURS)
-    return {"state": "late" if late else "ok", "at": last.finished_at}
+    bases = set(ConnectorToken.objects.filter(is_active=True).values_list("base", flat=True))
+    bases.add(Base.MAIN)
+    found = []
+    for base in sorted(bases):
+        runs = SyncRun.objects.filter(token__base=base)
+        if base == Base.MAIN:
+            runs = SyncRun.objects.filter(Q(token__base=base) | Q(token=None))
+        state = _base_state(runs, now)
+        if state is not None:
+            found.append({**state, "base": base})
+    if not found:
+        return {"state": "never", "at": None, "base": None}
+    # Худшее состояние; при равных — база, которая молчит дольше.
+    return max(found, key=lambda row: (_WORST[row["state"]], -row["at"].timestamp()))
 
 
 # Раздел «1С» консоли (S63): последние прогоны, ключи коннектора, нагрузка на 1С.

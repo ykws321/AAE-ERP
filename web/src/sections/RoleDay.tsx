@@ -56,13 +56,14 @@ function moneyTiles(day: RoleDay) {
 export function DayTiles({ day }: { day: RoleDay }) {
   const tiles = moneyTiles(day);
   if (day.exchange) {
-    const { state, at } = day.exchange;
+    const { state, at, base } = day.exchange;
+    const lastAt = base === "second" ? r.exchangeSecondAt : r.exchangeAt;
     tiles.push(
       <Tile
         key="exchange"
         label={r.exchange}
         value={t.exchangeStates[state] ?? state}
-        note={at ? r.exchangeAt(formatMoment(at)) : r.exchangeNone}
+        note={at ? lastAt(formatMoment(at)) : r.exchangeNone}
         late={state !== "ok"}
       />,
     );
