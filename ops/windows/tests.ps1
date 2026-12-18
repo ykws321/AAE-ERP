@@ -33,6 +33,27 @@ Check 'адрес ПК: сеть офиса, а не Docker, WSL и 169.254' {
     (Select-LanAddress -Rows $rows) -eq '192.168.1.10'
 }
 
+Check 'адрес ПК: Wi-Fi офиса, а не туннель VPN (ПК 18.12: NordLynx 10.5.0.2 и Wi-Fi 192.168.2.145)' {
+    $rows = @(
+        # Адаптер не ответил (Virtual нет), туннель держит весь трафик: отсекает только имя.
+        [pscustomobject]@{ IPAddress = '10.5.0.2'; InterfaceAlias = 'NordLynx'; PrefixOrigin = 'Manual'; InterfaceMetric = 5; Gateway = $true },
+        [pscustomobject]@{ IPAddress = '192.168.2.145'; InterfaceAlias = 'Беспроводная сеть'; PrefixOrigin = 'Dhcp'; InterfaceMetric = 35; Virtual = $false; Gateway = $true }
+    )
+    (Select-LanAddress -Rows $rows) -eq '192.168.2.145'
+}
+
+Check 'адрес ПК: виртуальный адаптер с обычным именем не идёт; адаптер со шлюзом впереди' {
+    $vpn = @(
+        [pscustomobject]@{ IPAddress = '10.8.0.6'; InterfaceAlias = 'Ethernet 5'; PrefixOrigin = 'Manual'; InterfaceMetric = 1; Virtual = $true; Gateway = $true },
+        [pscustomobject]@{ IPAddress = '192.168.0.20'; InterfaceAlias = 'Ethernet'; PrefixOrigin = 'Dhcp'; InterfaceMetric = 25; Virtual = $false; Gateway = $true }
+    )
+    $two = @(
+        [pscustomobject]@{ IPAddress = '192.168.50.2'; InterfaceAlias = 'Ethernet 2'; PrefixOrigin = 'Manual'; InterfaceMetric = 5; Virtual = $false; Gateway = $false },
+        [pscustomobject]@{ IPAddress = '192.168.0.20'; InterfaceAlias = 'Wi-Fi'; PrefixOrigin = 'Dhcp'; InterfaceMetric = 40; Virtual = $false; Gateway = $true }
+    )
+    ((Select-LanAddress -Rows $vpn) -eq '192.168.0.20') -and ((Select-LanAddress -Rows $two) -eq '192.168.0.20')
+}
+
 Check 'адреса сети офиса нет — пусто' {
     $rows = @([pscustomobject]@{ IPAddress = '172.20.0.1'; InterfaceAlias = 'vEthernet (Default Switch)'; PrefixOrigin = 'Manual'; InterfaceMetric = 5 })
     $null -eq (Select-LanAddress -Rows $rows)

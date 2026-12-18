@@ -90,6 +90,9 @@ export type Product = {
   prices: Price[];
   // Замены товара (S35): закуп задаёт их вручную.
   substitutes: ProductRef[];
+  // Свободный остаток 1С (S04): без документов и с документами. Остатки не готовы — null.
+  free_without: string | null;
+  free_with: string | null;
 };
 
 export type ProductRef = {
@@ -104,6 +107,11 @@ export type ProductPage = {
   synced_at: string | null;
   price_types: string[];
   items: Product[];
+  // Остатки 1С (S04): «ready»; «none» — среза нет; «no_modes» — складам не задан режим;
+  // «hidden» — у роли нет заказов и склада: остаток ей не показывается.
+  stock_state: "ready" | "none" | "no_modes" | "hidden";
+  two_bases: boolean;
+  stock_at: string | null;
 };
 
 export type Pair = {

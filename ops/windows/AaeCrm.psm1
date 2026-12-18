@@ -19,14 +19,21 @@ function New-Secret {
 
 function Select-LanAddress {
     # Адрес ПК в сети офиса из списка адресов IPv4. Адреса Docker, WSL, VPN и 169.254.* не идут.
-    # Строка списка: IPAddress, InterfaceAlias, PrefixOrigin, InterfaceMetric.
+    # Строка списка: IPAddress, InterfaceAlias, PrefixOrigin, InterfaceMetric, Virtual, Gateway.
+    # Virtual: адаптер не железный (туннель VPN с любым именем). Gateway: у адаптера есть шлюз по
+    # умолчанию — это сеть роутера офиса. ПК 18.12: NordLynx 10.5.0.2 с метрикой 5 шёл впереди Wi-Fi.
     param([object[]]$Rows)
-    $skip = 'vEthernet|WSL|Docker|Hyper-V|VirtualBox|VMware|Loopback|Tailscale|ZeroTier|VPN'
+    $skip = 'vEthernet|WSL|Docker|Hyper-V|VirtualBox|VMware|Loopback|Tailscale|ZeroTier|VPN|NordLynx|WireGuard|Wintun|TAP-'
     $good = @($Rows | Where-Object {
             $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)' -and
             $_.InterfaceAlias -notmatch $skip -and
+            -not ($_.PSObject.Properties['Virtual'] -and $_.Virtual -eq $true) -and
             ($_.PrefixOrigin -eq 'Dhcp' -or $_.PrefixOrigin -eq 'Manual')
-        } | Sort-Object -Property InterfaceMetric)
+        } | Sort-Object -Property @{
+            Expression = { [bool]($_.PSObject.Properties['Gateway'] -and $_.Gateway -eq $true) }
+            Descending = $true
+        },
+        @{ Expression = { [int]$_.InterfaceMetric }; Ascending = $true })
     if ($good.Count -eq 0) { return $null }
     return $good[0].IPAddress
 }
@@ -36,8 +43,12 @@ function Get-LanAddress {
         ForEach-Object {
             $metric = (Get-NetIPInterface -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4 `
                     -ErrorAction SilentlyContinue).InterfaceMetric
+            $adapter = Get-NetAdapter -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue
+            $route = Get-NetRoute -InterfaceIndex $_.InterfaceIndex -DestinationPrefix '0.0.0.0/0' `
+                -ErrorAction SilentlyContinue
             [pscustomobject]@{ IPAddress = $_.IPAddress; InterfaceAlias = $_.InterfaceAlias;
-                PrefixOrigin = [string]$_.PrefixOrigin; InterfaceMetric = $metric }
+                PrefixOrigin = [string]$_.PrefixOrigin; InterfaceMetric = $metric;
+                Virtual = ($adapter -and $adapter.Virtual -eq $true); Gateway = [bool]$route }
         }
     return Select-LanAddress -Rows $rows
 }

@@ -668,10 +668,52 @@ p.ok-line {
 }
 .rows.products .rows-head,
 .rows.products .row {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) 48px 76px repeat(
-      var(--price-columns),
-      minmax(0, 1fr)
-    );
+  grid-template-columns:
+    minmax(0, 3fr) minmax(0, 1fr) 48px 76px repeat(var(--stock-columns, 0), minmax(96px, 1fr))
+    repeat(var(--price-columns), minmax(72px, 1fr));
+  column-gap: 10px;
+}
+/* Имя товара важнее строки: переносится на 2-ю строку, а не режется. */
+.rows.products .cell-name b {
+  white-space: normal;
+}
+/* «Товары» — 10 колонок: таблица нужна от 1181 px. Уже — карточка товара, как на телефоне
+   (S04: на 1024 px колонки остатка и цен выдавливали имя товара). */
+@media (max-width: 1180px) {
+  .rows.products .rows-head {
+    display: none;
+  }
+  .rows.products .row {
+    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+    justify-content: start;
+  }
+  .rows.products .cell-name {
+    grid-column: 1 / -1;
+  }
+  .rows.products .cell-code,
+  .rows.products .cell-unit,
+  .rows.products .cell-pack {
+    font-size: var(--t-s);
+    color: var(--ink-2);
+  }
+  .rows.products .cell-price,
+  .rows.products .cell-stock {
+    display: flex;
+    grid-column: 1 / -1;
+    gap: 12px;
+    justify-content: space-between;
+    text-align: left;
+  }
+  .rows.products .cell-stock::before,
+  .rows.products .cell-price::before {
+    font-size: var(--t-s);
+    color: var(--ink-2);
+    content: attr(data-title);
+  }
+}
+.cell-stock {
+  font-weight: 600;
+  text-align: right;
 }
 .rows-head {
   font-size: var(--t-s);
@@ -731,6 +773,10 @@ p.ok-line {
 }
 .rows.products .rows-head span:nth-child(n + 5) {
   text-align: right;
+}
+/* Имя колонки цены или остатка переносится, а не режется: «С документами», «Приходная». */
+.rows.products .rows-head span {
+  white-space: normal;
 }
 .more {
   display: block;
@@ -2066,34 +2112,6 @@ p.qr-done {
   .phone-row label:nth-child(2) {
     grid-row: 2;
     grid-column: 1 / -1;
-  }
-  .rows.products .row {
-    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
-    justify-content: start;
-  }
-  .rows.products .cell-name {
-    grid-column: 1 / -1;
-  }
-  .rows.products .cell-name b {
-    white-space: normal;
-  }
-  .rows.products .cell-code,
-  .rows.products .cell-unit,
-  .rows.products .cell-pack {
-    font-size: var(--t-s);
-    color: var(--ink-2);
-  }
-  .rows.products .cell-price {
-    display: flex;
-    grid-column: 1 / -1;
-    gap: 12px;
-    justify-content: space-between;
-    text-align: left;
-  }
-  .rows.products .cell-price::before {
-    font-size: var(--t-s);
-    color: var(--ink-2);
-    content: attr(data-title);
   }
   .modal,
   .modal.wide {

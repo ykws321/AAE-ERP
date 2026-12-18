@@ -240,6 +240,11 @@ def test_order_takes_stock_by_the_owner_scheme(client, people, kinds, shop, cafe
     # С документами: 5 − 3; заказ без документов документы не тратит, даже при «общем» складе.
     assert numbers(row, "free", "free_shelf", "free_docs") == (2, 5, 2)
     assert store.docs == "both"
+    # Раздел «Товары» (S04): те же числа без заказа — на складе 12 − 7, с документами 5 − 3.
+    page = client.get("/api/v1/products", {"q": "глазурь"}).json()
+    assert (page["stock_state"], page["two_bases"]) == ("ready", True)
+    row = next(item for item in page["items"] if item["id"] == glaze.pk)
+    assert numbers(row, "free_without", "free_with") == (5, 2)
 
     # Сверка CRM и 1С (A-033): на складе второй базы пусто — резерв обоих заказов больше остатка.
     StockLine.objects.filter(base="second").delete()
@@ -262,3 +267,46 @@ def test_one_base_keeps_the_old_rule_and_no_second_numbers(client, people, kinds
     body = {"lines": [{"product_id": shop["glaze"].pk, "quantity": "3"}]}
     line = change(client, first["id"], body).json()["lines_items"][0]
     assert numbers(line, "stock", "free", "free_shelf", "free_docs") == (50, 50, None, None)
+
+
+def test_products_screen_shows_free_stock_by_documents(client, people, kinds, shop, cafe,  # noqa: F811
+                                                       make_user):  # fmt: skip
+    """S04: «Товары» показывают свободный остаток без документов и с документами по правилу
+    строки заказа. Среза нет или складам не задан режим — чисел нет, экран говорит почему."""
+    from .test_orders import API, change, new_order, terms
+
+    glaze = shop["glaze"]
+    chat.login(client, people["manager"])
+    page = client.get("/api/v1/products").json()
+    row = next(item for item in page["items"] if item["id"] == glaze.pk)
+    assert (page["stock_state"], page["stock_at"]) == ("none", None)
+    assert (row["free_without"], row["free_with"]) == (None, None)
+
+    store = Warehouse.objects.create(onec_ref="w1", name="Склад", docs="")
+    StockLine.objects.create(product=glaze, warehouse_ref="w1", quantity=Decimal(50))
+    Warehouse.objects.create(onec_ref="w2", name="Без документов", docs="without")
+    StockLine.objects.create(product=glaze, warehouse_ref="w2", quantity=Decimal(30))
+    page = client.get("/api/v1/products").json()
+    assert page["stock_state"] == "ready" and page["two_bases"] is False
+    row = next(item for item in page["items"] if item["id"] == glaze.pk)
+    assert numbers(row, "free_without", "free_with") == (30, 0)  # склад без режима не в счёт
+
+    store.docs = "with"
+    store.save()
+    terms(cafe, kinds["opt"])
+    first = new_order(client, cafe)
+    change(client, first["id"], {"lines": [{"product_id": glaze.pk, "quantity": "8"}]})
+    assert post_json(client, f"{API}/{first['id']}/submit").json()["stage"] == "reserve"
+    row = next(item for item in client.get("/api/v1/products").json()["items"]
+               if item["id"] == glaze.pk)  # fmt: skip
+    assert numbers(row, "free_without", "free_with") == (30, 42)  # резерв 8 — только с документами
+    # Технолог видит товары и цены, но не остатки: у роли нет заказов и склада.
+    technologist = make_user(email="tech@example.kz", role=Role.TECHNOLOGIST)
+    chat.login(client, technologist)
+    page = client.get("/api/v1/products").json()
+    row = next(item for item in page["items"] if item["id"] == glaze.pk)
+    assert (page["stock_state"], row["free_without"], row["free_with"]) == ("hidden", None, None)
+    chat.login(client, people["purchaser"])  # закуп: заказы и товары
+    row = next(item for item in client.get("/api/v1/products").json()["items"]
+               if item["id"] == glaze.pk)  # fmt: skip
+    assert numbers(row, "free_without", "free_with") == (30, 42)
