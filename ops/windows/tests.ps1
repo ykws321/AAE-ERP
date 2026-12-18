@@ -182,6 +182,18 @@ Check 'коннектор: журнал больше предела перено
     (-not $small) -and $big -and -not (Test-LogTooBig -Path $path)
 }
 
+Check 'Docker: engine.sock прошлой загрузки — старый, нынешней загрузки и отсутствующий — нет (ПК 18.12: файл от 09.12)' {
+    $path = Join-Path ([IO.Path]::GetTempPath()) "aae-engine-$PID-$([guid]::NewGuid().ToString('N')).sock"
+    New-Item -ItemType File -Path $path | Out-Null
+    $boot = [datetime]'2026-12-18T01:00:55'
+    (Get-Item -LiteralPath $path).LastWriteTime = [datetime]'2026-12-09T14:00:00'
+    $before = Test-StaleFile -Path $path -Boot $boot
+    (Get-Item -LiteralPath $path).LastWriteTime = [datetime]'2026-12-18T01:03:00'
+    $after = Test-StaleFile -Path $path -Boot $boot
+    Remove-Item -LiteralPath $path
+    $before -and (-not $after) -and -not (Test-StaleFile -Path $path -Boot $boot)
+}
+
 if (Get-Command New-ScheduledTaskTrigger -ErrorAction SilentlyContinue) {
     Check 'коннектор: задания — изменения каждые 5 минут весь день, ночное чтение в 20:00' {
         $tasks = Get-ConnectorTasks -Script 'C:\CRM\ops\windows\connector.ps1'

@@ -283,6 +283,15 @@ function Test-LogTooBig {
     return [bool]((Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).Length -gt $Limit))
 }
 
+function Test-StaleFile {
+    # Файл остался с прошлой загрузки Windows: время записи раньше старта системы (T53).
+    # Так залипает engine.sock секретов Docker: Docker Desktop закрывается и не стартует (T46, T53).
+    # Файл нынешней загрузки не трогаем: его держит запущенный Docker.
+    param([string]$Path, [datetime]$Boot)
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    return [bool]((Get-Item -LiteralPath $Path -Force).LastWriteTime -lt $Boot)
+}
+
 function New-HiddenTaskAction {
     # Действие задания планировщика без окна (T15): conhost --headless не создаёт окно консоли.
     # Только «-WindowStyle Hidden» мигает окном при каждом запуске: PowerShell прячет окно уже после старта.
@@ -341,5 +350,5 @@ function Get-ConnectorTasks {
 Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Read-EnvFile,
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
-    Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
+    Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Test-StaleFile, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
     Get-WslMemoryGb, Merge-WslConfig

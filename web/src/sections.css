@@ -1599,6 +1599,33 @@ video.msg-media {
   border: 1px solid var(--line);
   border-radius: var(--r-m);
 }
+/* Метка номера (S68): точка cat-1…4 у 4 первых номеров компании, у 5-го и дальше — пустое кольцо
+   «Другие». Цвет держится за номером: в «Сообщениях» и «Номерах» он один. */
+.cat-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 50%;
+}
+.cat-dot.cat-1 {
+  background: var(--cat-1);
+}
+.cat-dot.cat-2 {
+  background: var(--cat-2);
+}
+.cat-dot.cat-3 {
+  background: var(--cat-3);
+}
+.cat-dot.cat-4 {
+  background: var(--cat-4);
+}
+.cat-dot.cat-other {
+  box-sizing: border-box;
+  border: 1.5px solid var(--ink-2);
+}
 .number-card header {
   display: flex;
   flex-wrap: wrap;
