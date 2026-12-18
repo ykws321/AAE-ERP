@@ -316,6 +316,24 @@ def test_employee_sees_only_his_numbers(client, staff, gw):
     assert client.get(f"{CHAT}/dialogs", {"channel_id": own.pk}).json()["waiting"] == 1
 
 
+def test_number_label_follows_the_number_not_its_place(client, staff, gw):
+    """S68: метка cat-1…4 — у 4 первых номеров компании. Менеджер видит не все номера, но цвет
+    номера у него тот же, что у РОП. 5-й номер — «Другие», метка 0."""
+    titles = ("Номер Тимура", "Номер Алии", "Общий", "Склад", "Пятый")
+    owners = ("m1", "m2", None, "m2", "m1")
+    for title, owner in zip(titles, owners, strict=True):
+        make_channel(staff, owner=owner, members=("m1",) if owner is None else (), title=title)
+
+    def labels(user):
+        login(client, user)
+        rows = client.get(f"{CHAT}/channels").json()["items"]
+        return {row["title"]: row["label"] for row in rows}
+
+    assert labels(staff["head"]) == dict(zip(titles, (1, 2, 3, 4, 0), strict=True))
+    # Менеджер видит 3 номера из 5: «Общий» у него 2-й по месту, но метка 3, как у РОП.
+    assert labels(staff["m1"]) == {"Номер Тимура": 1, "Общий": 3, "Пятый": 0}
+
+
 def test_head_changes_members_rule_and_owner(client, staff, gw):
     channel = make_channel(staff, owner="m1")
     hook(client, upsert(channel.code, "IN-1"))

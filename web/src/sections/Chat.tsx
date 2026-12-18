@@ -27,6 +27,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
+import { dialogLabel, labelClass, labelTitle } from "../labels";
 import { canForward, copyText, joinTexts, opensUp, plainText, toggleId } from "../messages";
 import { callText, errorText, lastLine, t } from "../strings";
 import type {
@@ -1160,6 +1161,14 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
                     )}
                     <small>
                       {dialog.lead && <em className="row-lead">{t.chat.lead}</em>}
+                      <span
+                        className={`cat-dot ${labelClass(dialogLabel(channels?.items ?? [], dialog.channel_id))}`}
+                        title={labelTitle(
+                          dialogLabel(channels?.items ?? [], dialog.channel_id),
+                          dialog.channel,
+                        )}
+                        aria-hidden="true"
+                      />
                       {[dialog.client, dialog.channel].filter(Boolean).join(" · ")}
                     </small>
                   </button>

@@ -16,6 +16,7 @@ import { postJson } from "../api";
 import type { Me } from "../api";
 import { clockOptions, formatCount, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
+import { labelClass, labelTitle } from "../labels";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
 import { Empty, ErrorLine, Modal, TextField } from "../ui";
@@ -649,6 +650,11 @@ export default function Numbers(props: {
           return (
             <li key={channel.id} className="number-card">
               <header>
+                <span
+                  className={`cat-dot ${labelClass(channel.label)}`}
+                  title={labelTitle(channel.label, channel.title)}
+                  aria-hidden="true"
+                />
                 <b>{channel.title}</b>
                 <span className={`badge state-${channel.state}`}>
                   {t.chatStates[channel.state] ?? channel.state}
