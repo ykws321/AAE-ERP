@@ -2868,3 +2868,9 @@ def lead_dialogs(rows) -> set[int]:
         and not row.is_staff
         and (row.client_id is None or row.client_id in leads)
     }
+
+
+def client_wrote_since(client_id: int, since) -> bool:
+    """Клиент написал компании после since (S103): условие шага цепочки «клиент не ответил»."""
+    return Message.objects.filter(dialog__client_id=client_id, direction=Message.Direction.IN,
+                                  sent_at__gt=since).exists()  # fmt: skip

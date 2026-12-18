@@ -36,7 +36,7 @@ from apps.printing import service as printing
 from apps.reports import service as reports
 from config.errors import ApiProblem
 
-from .models import AutoMessage, AutoSent, Campaign, Recipient
+from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
 
 SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city", "class_a", "waitlist",
             "product", "white_spot", "stopped")  # fmt: skip
@@ -393,11 +393,14 @@ def stop(user, campaign_id: int, *, request=None) -> Campaign:
 
 
 def _had_ad(client_id: int, now: datetime) -> bool:
-    """Клиент получил рекламу за 7 дней: сообщение кампании или рекламное автосообщение."""
+    """Клиент получил рекламу за 7 дней: сообщение кампании, цепочки или рекламное
+    автосообщение."""
     since = now - WEEK
     if Recipient.objects.filter(client_id=client_id, state=Recipient.State.SENT,
                                 sent_at__gte=since).exists():  # fmt: skip
         return True
+    if ChainRun.objects.filter(client_id=client_id, last_message_at__gte=since).exists():
+        return True  # сообщение цепочки шагов (S103)
     ads = [kind for kind, spec in AUTO_KINDS.items() if spec["ads"]]
     return AutoSent.objects.filter(client_id=client_id, kind__in=ads, state=AutoSent.State.SENT,
                                    created_at__gte=since).exists()  # fmt: skip
@@ -899,6 +902,7 @@ def _auto_one(row: AutoMessage, fact: dict, now: datetime, rules: dict) -> str:
 def _auto_job(payload: dict) -> None:
     auto_round()
     event_round()
+    chain_round()
 
 
 def auto_round(now: datetime | None = None) -> list[str]:
@@ -995,4 +999,236 @@ def event_round(now: datetime | None = None) -> list[str]:
         Campaign.objects.filter(pk=campaign.pk).update(created_at=now)
         record("campaigns.event_draft", obj=campaign, data={"kind": row.kind})
         done.append(row.kind)
+    return done
+
+
+# ---------- Цепочки шагов (S103, D-190) ----------
+
+# Событие запуска — сделка воронки открыта: возврат клиента, белое пятно, новый лид.
+CHAIN_TRIGGERS = ("return", "growth", "new_client")
+CHAIN_IFS = ("always", "no_reply", "no_order")  # условие шага от запуска цепочки
+CHAIN_ACTIONS = ("message", "task")
+CHAIN_TO = ("owner", "head")  # задача: ответственному сделки или РОП
+CHAIN_MAX_STEPS, CHAIN_MAX_DAY = 10, 90
+CHAIN_FIELDS = ("прайс",)
+# Образец из документа проекта («Кампании и рассылки» → «Цепочки»): цепочка возврата клиента.
+CHAIN_SAMPLE = {
+    "name": "Возврат клиента",
+    "trigger": "return",
+    "steps": [
+        {"day": 0, "if": "always", "do": "task", "to": "owner",
+         "text": "Клиент нарушил ритм заказов: свяжитесь с ним"},
+        {"day": 0, "if": "always", "do": "message",
+         "text": "Добрый день! Давно не было ваших заказов. Ваши цены на сегодня:\n{прайс}\n"
+                 "Заказать — ответьте на это сообщение."},
+        {"day": 3, "if": "no_reply", "do": "task", "to": "owner",
+         "text": "Клиент не ответил: позвоните ему"},
+        {"day": 7, "if": "no_order", "do": "task", "to": "head",
+         "text": "Клиент не заказал: утвердите специальное предложение"},
+        {"day": 14, "if": "no_order", "do": "task", "to": "owner",
+         "text": "Запишите причину: почему клиент не заказывает"},
+    ],
+}  # fmt: skip
+
+
+def _chain_action(raw, *, nested: bool) -> dict:
+    """Проверенное действие шага: сообщение или задача. Ошибка — bad_steps."""
+    if not isinstance(raw, dict) or raw.get("do") not in CHAIN_ACTIONS:
+        raise ApiProblem(422, "bad_steps")
+    text = str(raw.get("text") or "").strip()
+    if not text or len(text) > MAX_TEXT:
+        raise ApiProblem(422, "bad_steps")
+    action = {"do": raw["do"], "text": text}
+    if raw["do"] == "task":
+        if raw.get("to", "owner") not in CHAIN_TO:
+            raise ApiProblem(422, "bad_steps")
+        action["to"] = raw.get("to", "owner")
+    elif any(name not in CHAIN_FIELDS for name in PLACEHOLDER.findall(text)):
+        raise ApiProblem(422, "bad_placeholder")
+    if not nested:
+        day = raw.get("day")
+        if not isinstance(day, int) or isinstance(day, bool) or not 0 <= day <= CHAIN_MAX_DAY:
+            raise ApiProblem(422, "bad_steps")
+        if raw.get("if", "always") not in CHAIN_IFS:
+            raise ApiProblem(422, "bad_steps")
+        action = {"day": day, "if": raw.get("if", "always"), **action}
+        if raw.get("else"):
+            if action["if"] == "always":
+                raise ApiProblem(422, "bad_steps")  # у шага «всегда» ветки «иначе» нет
+            action["else"] = _chain_action(raw["else"], nested=True)
+    return action
+
+
+def _chain_fields(data: dict) -> dict:
+    name = " ".join(str(data.get("name") or "").split())[:MAX_NAME]
+    if not name:
+        raise ApiProblem(422, "chain_name_required")
+    if data.get("trigger") not in CHAIN_TRIGGERS:
+        raise ApiProblem(422, "bad_trigger")
+    raw = data.get("steps")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= CHAIN_MAX_STEPS:
+        raise ApiProblem(422, "bad_steps")
+    steps = [_chain_action(item, nested=False) for item in raw]
+    if any(left["day"] > right["day"] for left, right in zip(steps, steps[1:], strict=False)):
+        raise ApiProblem(422, "bad_steps")  # шаги идут по дням
+    channel_id = data.get("channel_id")
+    if channel_id is not None:
+        _channel(channel_id)
+    return {"name": name, "trigger": data["trigger"], "steps": steps, "channel_id": channel_id}
+
+
+def _chain_out(chain: Chain, counts: dict) -> dict:
+    return {
+        "id": chain.pk,
+        "name": chain.name,
+        "trigger": chain.trigger,
+        "channel_id": chain.channel_id,
+        "channel": chain.channel.title if chain.channel else "",
+        "steps": chain.steps,
+        "enabled": chain.enabled,
+        "runs": {state: counts.get((chain.pk, state), 0) for state in ChainRun.State.values},
+        "updated_by": _person(chain.updated_by),
+        "updated_at": chain.updated_at,
+    }
+
+
+def chain_list(user) -> dict:
+    rows = ChainRun.objects.values("chain_id", "state").annotate(total=Count("id")).order_by()
+    counts = {(row["chain_id"], row["state"]): row["total"] for row in rows}
+    chains = Chain.objects.select_related("channel", "updated_by")
+    return {"items": [_chain_out(chain, counts) for chain in chains],
+            "sample": CHAIN_SAMPLE, "can_work": has_action(user, "campaigns.work")}  # fmt: skip
+
+
+def chain_save(user, data: dict, chain_id: int | None = None, *, request=None) -> Chain:
+    """Создать или изменить цепочку. Включение запускает её только по новым сделкам."""
+    _need(user, "campaigns.work")
+    fields = _chain_fields(data)
+    enabled = bool(data.get("enabled"))
+    with transaction.atomic():
+        if chain_id is None:
+            chain = Chain(created_by=user)
+        else:
+            chain = Chain.objects.select_for_update().filter(pk=chain_id).first()
+            if chain is None:
+                raise ApiProblem(404, "not_found")
+        if enabled and not chain.enabled:
+            chain.enabled_at = timezone.now()
+        for name, value in fields.items():
+            setattr(chain, name, value)
+        chain.enabled, chain.updated_by = enabled, user
+        chain.save()
+    data = {"trigger": chain.trigger, "steps": len(chain.steps), "enabled": enabled}
+    record("campaigns.chain_saved", actor=user, request=request, obj=chain, data=data)
+    return chain
+
+
+def _chain_task(run: ChainRun, title: str, *, to_head: bool = False) -> str:
+    return "task" if deals.chain_task(run.deal_id, title, to_head=to_head) else "skip"
+
+
+def _chain_message(run: ChainRun, text: str, now: datetime, rules: dict) -> tuple[str, str]:
+    """Сообщение шага. Нельзя написать — задача ответственному: менеджер решает сам.
+
+    Нет диалога, где клиент писал сам, — система не пишет первой второй раз (limits.md, п. 3).
+    Ответ: (что сделано, причина)."""
+    reason = ""
+    dialog_id = channels.client_dialog(run.client_id, run.chain.channel_id)
+    if dialog_id is None:
+        reason = "no_dialog"
+    elif not clients.consenting({run.client_id}):
+        reason = "no_consent"
+    elif PRICE_FIELD in text:
+        prices = _price_text(run.client_id)
+        if prices is None:
+            reason = "no_price"
+        else:
+            text = text.replace(PRICE_FIELD, prices)
+    if not reason:
+        channel = channels.dialog_channel(dialog_id)
+        rule = rules.get(channel)
+        if rule is None or not _in_hours(rule, now) or rule["paused"] or not rule["working"]:
+            return "later", ""
+        if _had_ad(run.client_id, now):
+            return "later", ""
+        try:
+            channels.send_mailing(dialog_id, text + STOP_LINE, wait_answer=True)
+        except ApiProblem as problem:
+            if problem.code in ("client_waiting", "number_paused"):
+                return "later", ""
+            reason = problem.code
+        else:
+            run.last_message_at = now
+            return "message", ""
+    return _chain_task(run, f"Напишите клиенту сами ({reason}): {text}"), reason
+
+
+def _chain_met(condition: str, run: ChainRun, now: datetime) -> bool:
+    if condition == "no_reply":
+        return not channels.client_wrote_since(run.client_id, run.started_at)
+    if condition == "no_order":
+        return not orders.orders_between({run.client_id}, run.started_at, now)
+    return True
+
+
+def _chain_finish(run: ChainRun, state: str, now: datetime) -> str:
+    run.state, run.finished_at = state, now
+    run.save(update_fields=["state", "finished_at"])
+    record("campaigns.chain_finished", obj=run.chain, data={"deal": run.deal_id, "state": state})
+    return state
+
+
+def _chain_advance(run: ChainRun, now: datetime, rules: dict) -> list[str]:
+    """Шаги прохода, срок которых пришёл. Сделка закрыта — проход закончен."""
+    result = deals.deal_result(run.deal_id)
+    if result == "won":
+        return [_chain_finish(run, ChainRun.State.GOAL, now)]
+    if result != "open":
+        return [_chain_finish(run, ChainRun.State.STOPPED, now)]
+    done = []
+    steps = run.chain.steps
+    while run.step < len(steps):
+        step = steps[run.step]
+        if now < run.started_at + timedelta(days=step["day"]):
+            break
+        action = step if _chain_met(step["if"], run, now) else step.get("else")
+        did, reason = "skip", ""
+        if action and action["do"] == "message":
+            did, reason = _chain_message(run, action["text"], now, rules)
+        elif action:
+            did = _chain_task(run, action["text"], to_head=action.get("to") == "head")
+        if did == "later":
+            break  # правила номера не пускают: шаг ждёт следующего обхода
+        run.log.append({"step": run.step, "did": did, "at": now.isoformat(), "reason": reason})
+        run.step += 1
+        done.append(did)
+    if run.step >= len(steps):
+        run.state, run.finished_at = ChainRun.State.DONE, now
+    run.save(update_fields=["step", "log", "last_message_at", "state", "finished_at"])
+    return done
+
+
+def chain_round(now: datetime | None = None) -> list[str]:
+    """Раз в 5 минут: новые сделки воронки запускают включённые цепочки, проходы делают шаги,
+    срок которых пришёл. Выключенная цепочка ждёт: проходы стоят."""
+    now = now or timezone.now()
+    rules = {row["id"]: row for row in channels.mailing_channels()}
+    for chain in Chain.objects.filter(enabled=True, enabled_at__isnull=False):
+        known = set(chain.runs.values_list("deal_id", flat=True))
+        for deal in deals.opened_since(chain.trigger, chain.enabled_at):
+            if deal["id"] in known:
+                continue
+            try:
+                with transaction.atomic():
+                    ChainRun.objects.create(chain=chain, deal_id=deal["id"], started_at=now,
+                                            client_id=deal["client_id"])  # fmt: skip
+            except IntegrityError:
+                continue  # другой обход запустил проход раньше
+    done = []
+    running = ChainRun.objects.filter(state=ChainRun.State.RUNNING, chain__enabled=True)
+    for run in running.select_related("chain").order_by("id"):
+        with transaction.atomic():
+            locked = ChainRun.objects.select_for_update().select_related("chain").get(pk=run.pk)
+            if locked.state == ChainRun.State.RUNNING:
+                done += _chain_advance(locked, now, rules)
     return done

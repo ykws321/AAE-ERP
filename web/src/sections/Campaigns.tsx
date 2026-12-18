@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Pencil, Plus, Send, Sparkles, Square } from "lucide-react";
+import { Pencil, Plus, Send, Sparkles, Square, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import {
   campaignMetric,
   fillText,
   METRICS,
+  nextStep,
   sampleValues,
   segmentText,
   STATUSES,
   VARIANT_METRICS,
+  withCondition,
 } from "../campaigns";
 import { formatStamp } from "../format";
 import { problemText, useDebounced } from "../hooks";
@@ -24,6 +26,11 @@ import type {
   CampaignResults,
   CampaignSetup,
   CampaignSuggestion,
+  CampaignChain,
+  ChainAction,
+  ChainDraft,
+  ChainList,
+  ChainStep,
 } from "../types";
 import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
 
@@ -859,6 +866,315 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
   );
 }
 
+// Действие шага цепочки или ветки «иначе»: что сделать, кому и текст.
+function ChainActionFields(props: {
+  action: ChainAction;
+  onChange: (action: ChainAction) => void;
+}) {
+  const { action } = props;
+  return (
+    <>
+      <label className="field">
+        {c.chainDo}
+        <select
+          value={action.do}
+          onChange={(event) => props.onChange({ ...action, do: event.target.value })}
+        >
+          {Object.entries(c.chainActions).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {action.do === "task" && (
+        <label className="field">
+          {c.chainWho}
+          <select
+            value={action.to ?? "owner"}
+            onChange={(event) => props.onChange({ ...action, to: event.target.value })}
+          >
+            {Object.entries(c.chainTo).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="field chain-text">
+        {c.chainText}
+        <textarea
+          rows={2}
+          required
+          maxLength={1000}
+          value={action.text}
+          onChange={(event) => props.onChange({ ...action, text: event.target.value })}
+        />
+        {action.do === "message" && <span className="form-hint">{c.chainFieldsHint}</span>}
+      </label>
+    </>
+  );
+}
+
+function ChainEditor(props: {
+  chain: CampaignChain | ChainDraft;
+  setup: CampaignSetup;
+  onClose: (list: ChainList | null) => void;
+}) {
+  const saved = "id" in props.chain ? props.chain : null;
+  const [name, setName] = useState(props.chain.name);
+  const [trigger, setTrigger] = useState(props.chain.trigger);
+  const [channel, setChannel] = useState<number | null>(props.chain.channel_id ?? null);
+  const [enabled, setEnabled] = useState(Boolean(props.chain.enabled));
+  const [steps, setSteps] = useState<ChainStep[]>(props.chain.steps);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  function change(index: number, step: ChainStep) {
+    setSteps((rows) => rows.map((row, at) => (at === index ? step : row)));
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const body = { name, trigger, channel_id: channel, steps, enabled };
+      const url = saved ? `${API}/chains/${saved.id}` : `${API}/chains`;
+      props.onClose(await postJson<ChainList>(url, body));
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={name || c.chainNew} wide sticky onClose={() => props.onClose(null)}>
+      <form className="form campaign-form" onSubmit={save}>
+        <label className="field">
+          {c.chainName}
+          <input
+            required
+            maxLength={120}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          {c.chainTrigger}
+          <select value={trigger} onChange={(event) => setTrigger(event.target.value)}>
+            {Object.entries(c.chainTriggers).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          {c.channel}
+          <select
+            value={channel ?? ""}
+            onChange={(event) => setChannel(event.target.value ? Number(event.target.value) : null)}
+          >
+            <option value="">{c.autoChannelAny}</option>
+            {props.setup.channels.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="switch" role="group" aria-label={c.chainsView}>
+          <button type="button" aria-pressed={enabled} onClick={() => setEnabled(true)}>
+            {c.autoOn}
+          </button>
+          <button type="button" aria-pressed={!enabled} onClick={() => setEnabled(false)}>
+            {c.autoOff}
+          </button>
+        </span>
+        {enabled && !saved?.enabled && <p className="form-hint">{c.chainOnHint}</p>}
+        <ol className="chain-steps">
+          {steps.map((step, index) => (
+            <li key={index} className="chain-step">
+              <div className="chain-step-head">
+                <b>{c.chainStep(index + 1)}</b>
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label={c.chainRemoveStep}
+                  title={c.chainRemoveStep}
+                  disabled={steps.length === 1}
+                  onClick={() => setSteps((rows) => rows.filter((_, at) => at !== index))}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
+              <div className="chain-step-grid">
+                <label className="field">
+                  {c.chainDay}
+                  <input
+                    className="num"
+                    type="number"
+                    min={0}
+                    max={90}
+                    required
+                    value={step.day}
+                    onChange={(event) =>
+                      change(index, { ...step, day: Number(event.target.value) })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  {c.chainIf}
+                  <select
+                    value={step.if}
+                    onChange={(event) => change(index, withCondition(step, event.target.value))}
+                  >
+                    {Object.entries(c.chainIfs).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <ChainActionFields
+                action={step}
+                onChange={(action) => change(index, { ...step, ...action })}
+              />
+              {step.if !== "always" && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(step.else)}
+                    onChange={(event) =>
+                      change(
+                        index,
+                        event.target.checked
+                          ? { ...step, else: { do: "task", to: "owner", text: "" } }
+                          : withCondition(withCondition(step, "always"), step.if),
+                      )
+                    }
+                  />
+                  {c.chainElse}
+                </label>
+              )}
+              {step.else && (
+                <div className="chain-else">
+                  <ChainActionFields
+                    action={step.else}
+                    onChange={(action) => change(index, { ...step, else: action })}
+                  />
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        <button
+          className="ghost compact with-icon"
+          type="button"
+          disabled={steps.length >= 10}
+          onClick={() => setSteps((rows) => [...rows, nextStep(rows)])}
+        >
+          <Plus aria-hidden="true" />
+          {c.chainAddStep}
+        </button>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? t.saving : t.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Представление «Цепочки» (S103): список цепочек и редактор шагов.
+function Chains({ setup }: { setup: CampaignSetup }) {
+  const [data, setData] = useState<ChainList | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<CampaignChain | ChainDraft | null>(null);
+  const [turn, setTurn] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getJson<ChainList>(`${API}/chains`)
+      .then((answer) => {
+        if (!active) return;
+        setData(answer);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  return (
+    <>
+      {data?.can_work && (
+        <div className="head-actions chain-actions">
+          <button
+            className="ghost compact"
+            type="button"
+            onClick={() => setOpen({ ...data.sample, enabled: false })}
+          >
+            {c.chainSample}
+          </button>
+          <button
+            className="primary compact with-icon"
+            type="button"
+            onClick={() => setOpen({ name: "", trigger: "return", steps: [nextStep([])] })}
+          >
+            <Plus aria-hidden="true" />
+            {c.chainNew}
+          </button>
+        </div>
+      )}
+      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && data.items.length === 0 && <Empty title={c.chainEmpty} />}
+      {data && data.items.length > 0 && (
+        <div className="order-attention">
+          {data.items.map((row) => (
+            <button
+              key={row.id}
+              className="deal-card campaign-card"
+              type="button"
+              disabled={!data.can_work}
+              onClick={() => setOpen(row)}
+            >
+              <span className="order-card-top">
+                <b>{row.name}</b>
+                <span className={row.enabled ? "badge campaign-running" : "badge"}>
+                  {row.enabled ? c.autoOn : c.autoOff}
+                </span>
+              </span>
+              <small>{c.chainTriggers[row.trigger] ?? row.trigger}</small>
+              <small>
+                {[c.chainSteps(row.steps.length), row.channel].filter(Boolean).join(" · ")}
+              </small>
+              <small className="num">{c.chainRuns(row.runs)}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <ChainEditor
+          chain={open}
+          setup={setup}
+          onClose={(list) => {
+            setOpen(null);
+            if (list) setData(list);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 // Раздел «Кампании»: этапы кампаний — представления, окно кампании, редактор черновика.
 export default function Campaigns() {
   const [setup, setSetup] = useState<CampaignSetup | null>(null);
@@ -896,18 +1212,21 @@ export default function Campaigns() {
         count: data ? (data.counts[key] ?? 0) : null,
         alarm: key === "approval" && Boolean(setup?.can_approve),
       })),
+      { key: "chains", label: c.chainsView },
       { key: "auto", label: c.autoView },
     ],
     view,
     setView,
   );
-  const auto = view === "auto";
+  const chains = view === "chains";
+  // «Цепочки» и «Автосообщения» — не этапы кампаний: свой список и свои кнопки.
+  const auto = view === "auto" || chains;
 
   const load = useCallback(() => getJson<CampaignList>(API, { status: view }), [view]);
 
   // Ответ старого запроса не перекрывает новый.
   useEffect(() => {
-    if (view === "auto") return;
+    if (view === "auto" || view === "chains") return;
     const mine = ++ask.current;
     load()
       .then((page) => {
@@ -947,10 +1266,11 @@ export default function Campaigns() {
           </div>
         )}
       </div>
-      <p className="muted hint-line">{auto ? c.autoHint : c.hints[view]}</p>
+      <p className="muted hint-line">{chains ? c.chainsHint : auto ? c.autoHint : c.hints[view]}</p>
       {noChannels && setup?.can_work && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
-      {auto && setup && <AutoMessages setup={setup} />}
+      {chains && setup && <Chains setup={setup} />}
+      {auto && !chains && setup && <AutoMessages setup={setup} />}
       {!auto && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
       {!auto && !data && !error && <p className="muted">{t.loading}</p>}
       {!auto && data && data.items.length === 0 && <Empty title={c.empty[view]} />}

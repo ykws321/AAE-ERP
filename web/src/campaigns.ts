@@ -3,6 +3,7 @@ import { formatDate, toLocalInput } from "./format";
 import { money } from "./orders";
 import { formatMetric } from "./reports";
 import { t } from "./strings";
+import type { ChainStep } from "./types";
 
 export const STATUSES = ["draft", "approval", "running", "done", "stopped"] as const;
 
@@ -61,6 +62,19 @@ export function segmentText(row: SegmentPart): string {
 }
 
 // Текст автосообщения с данными заказа: «{номер}» → «128». Неизвестное поле остаётся как есть.
+// Цепочки шагов (S103). Новый шаг идёт на следующий день после последнего: шаги — по дням.
+export function nextStep(steps: ChainStep[]): ChainStep {
+  const last = steps.length ? steps[steps.length - 1].day : -1;
+  return { day: Math.min(last + 1, 90), if: "always", do: "task", to: "owner", text: "" };
+}
+
+// Шаг «всегда» не имеет ветки «иначе»: смена условия на «всегда» её убирает.
+export function withCondition(step: ChainStep, condition: string): ChainStep {
+  if (condition !== "always") return { ...step, if: condition };
+  const { else: _dropped, ...rest } = step;
+  return { ...rest, if: condition };
+}
+
 export function fillText(text: string, values: Record<string, string>): string {
   return text.replace(/\{([^{}]*)\}/g, (whole, name: string) => values[name] ?? whole);
 }

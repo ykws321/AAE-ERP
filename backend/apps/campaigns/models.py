@@ -143,3 +143,65 @@ class AutoSent(models.Model):
 
     def __str__(self):
         return f"{self.kind}:{self.order_id or self.waiting_id}"
+
+
+class Chain(models.Model):
+    """Цепочка шагов (S103, D-190): событие запуска — сделка воронки открыта; затем шаги по дням.
+
+    Шаг: день от запуска, условие, действие (сообщение или задача) и ветка «иначе»."""
+
+    name = models.CharField("название", max_length=120)
+    trigger = models.CharField("событие запуска", max_length=20)
+    # Номер сообщений цепочки. Пусто — номер, где клиент писал последним.
+    channel = models.ForeignKey(
+        "channels.Channel", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # [{"day": 3, "if": "no_reply", "do": "task", "to": "owner", "text": "…", "else": {…}}]
+    steps = models.JSONField(default=list)
+    enabled = models.BooleanField(default=False)
+    enabled_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return self.name
+
+
+class ChainRun(models.Model):
+    """Проход 1 сделки по цепочке. Сделка закрыта успехом — цель; отказом — цепочка остановлена."""
+
+    class State(models.TextChoices):
+        RUNNING = "running", "идёт"
+        GOAL = "goal", "цель"
+        DONE = "done", "шаги пройдены"
+        STOPPED = "stopped", "остановлена"
+
+    chain = models.ForeignKey(Chain, on_delete=models.CASCADE, related_name="runs")
+    deal = models.ForeignKey("deals.Deal", on_delete=models.CASCADE, related_name="+")
+    client = models.ForeignKey("clients.Client", on_delete=models.CASCADE, related_name="+")
+    started_at = models.DateTimeField()
+    step = models.PositiveSmallIntegerField(default=0)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.RUNNING)
+    # Что сделал каждый шаг: [{"step": 0, "did": "message", "at": "…", "reason": ""}].
+    log = models.JSONField(default=list)
+    # Последнее сообщение цепочки: 1 рекламное сообщение в 7 дней считает и его.
+    last_message_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["chain", "deal"], name="campaigns_chainrun_uniq")
+        ]
+        indexes = [models.Index(fields=["state"])]
+
+    def __str__(self):
+        return f"{self.chain_id}:{self.deal_id}"
