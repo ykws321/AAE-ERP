@@ -34,7 +34,7 @@ def _person(user) -> str:
 def _number(value, high: Decimal, code: str) -> Decimal:
     try:
         number = Decimal(str(value)).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < 0 or number > high:
         raise ApiProblem(422, code)

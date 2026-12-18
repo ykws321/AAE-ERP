@@ -1,6 +1,7 @@
 """Почтовый ящик как канал (S25): разбор письма, подключение, чтение, ответ, запреты."""
 
 from datetime import UTC, datetime, timedelta
+from email.header import Header
 from email.message import EmailMessage
 
 import pytest
@@ -74,7 +75,13 @@ def test_parse_skips_own_letters_robots_and_bad_senders():
     for header in ({"List-Id": "<news.shop.kz>"}, {"Auto-Submitted": "auto-replied"},
                    {"Precedence": "bulk"}):  # fmt: skip
         assert mail.parse(letter(headers=header), BOX) is None, header
-    assert mail.parse(letter(sender="без адреса"), BOX) is None
+    # Отправитель без адреса — так его приносит IMAP: слово в кодировке письма.
+    # Python 3.15 не собирает письмо с таким полем сам (T45): строку меняем в готовых байтах.
+    bad = letter(sender="probe@sender.kz").replace(
+        b"From: probe@sender.kz", b"From: " + Header("без адреса", "utf-8").encode().encode()
+    )
+    assert b"=?utf-8?" in bad
+    assert mail.parse(bad, BOX) is None
     # Обычное письмо с «Auto-Submitted: no» — письмо человека.
     assert mail.parse(letter(headers={"Auto-Submitted": "no"}), BOX) is not None
 

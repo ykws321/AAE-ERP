@@ -18,7 +18,7 @@ def main() -> int:
     try:
         with urllib.request.urlopen(request, timeout=3) as response:
             return 0 if response.status == 200 else 1
-    except (urllib.error.URLError, OSError):
+    except urllib.error.URLError, OSError:
         return 1
 
 

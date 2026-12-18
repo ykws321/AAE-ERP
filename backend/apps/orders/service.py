@@ -244,7 +244,7 @@ def terms_of(client_id: int) -> Terms | None:
 def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) -> Decimal:
     try:
         number = Decimal(str(value).replace(" ", "").replace(",", "."))
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < low or number > high:
         raise ApiProblem(422, code)

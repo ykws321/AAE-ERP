@@ -35,7 +35,7 @@ def call(token: str, method: str, params: dict | None = None):
     except urllib.error.HTTPError as problem:
         kinds = {401: "auth", 404: "auth", 403: "blocked", 400: "blocked"}
         raise BotError(kinds.get(problem.code, "down")) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except urllib.error.URLError, TimeoutError, OSError, ValueError:
         raise BotError("down") from None
     if not isinstance(data, dict) or not data.get("ok"):
         raise BotError("bad")

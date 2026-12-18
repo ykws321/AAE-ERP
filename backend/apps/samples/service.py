@@ -66,7 +66,7 @@ def _lines(rows) -> tuple[list[tuple[int, Decimal]], dict]:
         product_id = row.get("product_id")
         try:
             quantity = Decimal(str(row.get("quantity")))
-        except (InvalidOperation, ValueError):
+        except InvalidOperation, ValueError:
             raise ApiProblem(422, "sample_quantity") from None
         if not isinstance(product_id, int) or isinstance(product_id, bool):
             raise ApiProblem(422, "bad_product")

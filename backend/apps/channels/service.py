@@ -738,7 +738,7 @@ def _lead_owner(channel: Channel):
 def _moment(value) -> datetime:
     try:
         return datetime.fromtimestamp(int(value), UTC) if value else timezone.now()
-    except (TypeError, ValueError, OverflowError, OSError):
+    except TypeError, ValueError, OverflowError, OSError:
         return timezone.now()
 
 

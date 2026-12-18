@@ -1,7 +1,10 @@
 # Общие настройки Caddy. CADDY_CERTS=local_certs: свой центр сертификации Caddy для работы
 # в сети офиса по HTTPS (ops/windows/install.ps1). Пусто: Caddy сам получает сертификат домена.
+# CADDY_DEFAULT_SNI=default_sni <адрес ПК>: вход по адресу IP. Браузер не шлёт имя (SNI)
+# для адреса IP, и без этой строки Caddy обрывает рукопожатие TLS (T20, D-184).
 {
 	{$CADDY_CERTS}
+	{$CADDY_DEFAULT_SNI}
 }
 
 # Caddy — вход в систему из сети.

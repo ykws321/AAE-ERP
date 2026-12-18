@@ -49,7 +49,7 @@ def _too_many_failures(email: str, ip: str | None) -> bool:
 def login_view(request):
     try:
         payload = json.loads(request.body or b"{}")
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     if not isinstance(payload, dict):
         return JsonResponse({"error": "bad_request"}, status=400)
@@ -99,7 +99,7 @@ def login_code_view(request):
     """Второй шаг входа: код приложения. 5 неверных кодов — вход начинается с пароля."""
     try:
         payload = json.loads(request.body or b"{}")
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     code = payload.get("code") if isinstance(payload, dict) else None
     if not isinstance(code, str):
@@ -151,7 +151,7 @@ def setup_view(request):
     """Первый запуск: создаёт владельца платформы и входит под ним."""
     try:
         payload = json.loads(request.body or b"{}")
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     if not isinstance(payload, dict):
         return JsonResponse({"error": "bad_request"}, status=400)

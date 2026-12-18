@@ -2,7 +2,7 @@
 name = "aae-crm-backend"
 version = "0.1.0"
 description = "AlmatyAgroExport CRM: backend"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dependencies = [
     "django>=5.2,<5.3",
     "django-ninja>=1.8",

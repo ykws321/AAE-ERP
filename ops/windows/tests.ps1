@@ -98,6 +98,55 @@ Check 'значения .env для сети офиса' {
     ($values['COMPOSE_PROFILES'] -ceq 'whatsapp') -and (-not $values.Contains('COOKIE_SECURE'))
 }
 
+Check 'вход по адресу IP: Caddy берёт сертификат адреса ПК без имени в TLS (ПК 18.12: обрыв рукопожатия)' {
+    $values = New-EnvValues -Address '192.168.2.145' -ComputerName 'HEY' -HttpPort 8080 -HttpsPort 8443 -BackupPath 'C:\b'
+    $alone = New-EnvValues -Address '' -ComputerName 'HEY' -HttpPort 8080 -HttpsPort 8443 -BackupPath 'C:\b'
+    ($values['CADDY_DEFAULT_SNI'] -ceq 'default_sni 192.168.2.145') -and ($alone['CADDY_DEFAULT_SNI'] -ceq 'default_sni hey')
+}
+
+Check 'коннектор 1С: HTTP этого ПК → HTTPS и корень Caddy; чужой адрес и готовый файл не трогаем (ПК 18.12: код 308)' {
+    $ca = 'C:\CRM\data\staff\crm-root.crt'
+    $old = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = '"http://localhost:8080"'; CRM_TOKEN = 't' }) -HttpsPort 8443 -CaPath $ca
+    $ip = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = 'http://127.0.0.1:8080/' }) -HttpsPort 443 -CaPath $ca
+    $far = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = 'https://crm.example.kz' }) -HttpsPort 8443 -CaPath $ca
+    $lan = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = 'http://192.168.2.145:8080' }) -HttpsPort 8443 -CaPath $ca
+    $done = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = 'https://localhost:8443'; CRM_CA = $ca }) -HttpsPort 8443 -CaPath $ca
+    $half = Get-ConnectorUpgrade -Values ([ordered]@{ CRM_URL = 'https://localhost:8443' }) -HttpsPort 8443 -CaPath $ca
+    ($old['CRM_URL'] -ceq 'https://localhost:8443') -and ($old['CRM_CA'] -ceq $ca) -and ($old.Count -eq 2) -and
+        ($ip['CRM_URL'] -ceq 'https://localhost') -and ($far.Count -eq 0) -and ($lan.Count -eq 0) -and
+        ($done.Count -eq 0) -and ($half.Count -eq 1) -and ($half['CRM_CA'] -ceq $ca)
+}
+
+Check 'файл настроек: строка ключа меняется на месте, новый ключ в конце, комментарии остаются' {
+    $text = Set-EnvFileText -Text "# ключ CRM`r`nCRM_URL=http://localhost:8080`r`nCRM_TOKEN=abc`r`n" `
+        -Values ([ordered]@{ CRM_URL = 'https://localhost:8443'; CRM_CA = 'C:\ca.crt' })
+    $text -ceq "# ключ CRM`nCRM_URL=https://localhost:8443`nCRM_TOKEN=abc`nCRM_CA=C:\ca.crt`n"
+}
+
+Check 'коннектор 1С: файлы обеих баз на диске переходят на HTTPS 1 раз, ключ остаётся' {
+    $root = Join-Path ([IO.Path]::GetTempPath()) "aae-root-$PID-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path (Join-Path $root 'data') | Out-Null
+    $main = Join-Path $root 'data\connector.env'
+    [IO.File]::WriteAllText($main, "CRM_URL=http://localhost:8080`nCRM_TOKEN=probe-token`nONEC_ODATA_URL=http://localhost/InfoBase/odata/standard.odata`n")
+    try {
+        $first = @(Update-ConnectorFiles -Root $root -HttpsPort 8443 -CaPath 'C:\ca.crt')
+        $second = @(Update-ConnectorFiles -Root $root -HttpsPort 8443 -CaPath 'C:\ca.crt')
+        $values = Get-ConnectorEnv -Path $main
+    } finally { Remove-Item -Recurse -Force -LiteralPath $root }
+    ($first -join ',') -ceq 'connector.env' -and $second.Count -eq 0 -and
+        $values['CRM_URL'] -ceq 'https://localhost:8443' -and $values['CRM_CA'] -ceq 'C:\ca.crt' -and
+        $values['CRM_TOKEN'] -ceq 'probe-token'
+}
+
+Check 'обновление: .env прежней установки получает default_sni, новый и HTTP — нет' {
+    $old = [ordered]@{ CADDY_CERTS = 'local_certs'; SITE_ADDRESS = '192.168.2.145, hey, localhost' }
+    $add = Get-EnvUpgrade -Values $old
+    $done = Get-EnvUpgrade -Values ([ordered]@{ CADDY_CERTS = 'local_certs'; SITE_ADDRESS = '10.0.0.7'; CADDY_DEFAULT_SNI = 'default_sni 10.0.0.7' })
+    $http = Get-EnvUpgrade -Values ([ordered]@{ SITE_ADDRESS = ':80' })
+    ($add.Count -eq 1) -and ($add['CADDY_DEFAULT_SNI'] -ceq 'default_sni 192.168.2.145') -and
+        ($done.Count -eq 0) -and ($http.Count -eq 0)
+}
+
 Check 'текст .env: строки по порядку, перевод строки в значении запрещён' {
     $text = Format-EnvText -Values ([ordered]@{ A = '1'; B = '2' })
     $bad = $false

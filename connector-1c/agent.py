@@ -13,6 +13,7 @@
          python agent.py --replay ПАПКА   шлёт в CRM страницы из папки
 Настройки берутся из окружения: ONEC_ODATA_URL, ONEC_USER, ONEC_PASSWORD, CRM_URL, CRM_TOKEN;
 ONEC_COM — база для печати форм через COM (S90, printer.py), без неё форм нет.
+CRM_CA — файл корня сертификата CRM, когда CRM в сети офиса по HTTPS со своим центром Caddy (D-185).
 Пароль и ключ не пишутся в журнал и в файлы.
 """
 
@@ -22,6 +23,7 @@ import http.client
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.parse
@@ -224,13 +226,20 @@ class Http:
 
     side — имя стороны в тексте ошибки: 1С и CRM могут жить на 1 ПК с адресом localhost."""
 
-    def __init__(self, base_url: str, headers: dict, side: str, timeout: float = 60):
+    def __init__(self, base_url: str, headers: dict, side: str, timeout: float = 60,
+                 ca_file: str = ""):  # fmt: skip
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise Stop(f"Плохой адрес {side}: {base_url}")
         self.parts, self.headers, self.timeout = parts, dict(headers), timeout
         self.side = side
         self.connection = None
+        # Свой корень сертификата (D-185): CRM в сети офиса по HTTPS со своим центром Caddy.
+        self.context = None
+        if ca_file:
+            if not Path(ca_file).is_file():
+                raise Stop(f"Нет файла корня сертификата {side}: {ca_file}")
+            self.context = ssl.create_default_context(cafile=ca_file)
 
     def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict, bytes]:
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
@@ -240,14 +249,15 @@ class Http:
         for attempt in (1, 2):  # 1 повтор: сервер мог закрыть простое соединение
             try:
                 if self.connection is None:
-                    kind = (
-                        http.client.HTTPSConnection
-                        if self.parts.scheme == "https"
-                        else http.client.HTTPConnection
-                    )
-                    self.connection = kind(
-                        self.parts.hostname, self.parts.port, timeout=self.timeout
-                    )
+                    if self.parts.scheme == "https":
+                        self.connection = http.client.HTTPSConnection(
+                            self.parts.hostname, self.parts.port, timeout=self.timeout,
+                            context=self.context,
+                        )  # fmt: skip
+                    else:
+                        self.connection = http.client.HTTPConnection(
+                            self.parts.hostname, self.parts.port, timeout=self.timeout
+                        )
                 self.connection.request(method, self.parts.path.rstrip("/") + path, data, headers)
                 response = self.connection.getresponse()
                 return response.status, dict(response.getheaders()), response.read()
@@ -363,10 +373,11 @@ def read_entity(get_json, path, key_fields, fields, *, where="", sleep=None, log
 
 
 class Crm:
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, ca_file: str = ""):
         self.http = Http(
-            url, {"Authorization": "Bearer " + token, "Accept": "application/json"}, "CRM"
-        )
+            url, {"Authorization": "Bearer " + token, "Accept": "application/json"}, "CRM",
+            ca_file=ca_file,
+        )  # fmt: skip
 
     def get(self, path: str) -> dict:
         status, _, raw = self.http.request("GET", "/api/v1/onec/" + path)
@@ -502,7 +513,7 @@ def main(argv=None, *, now=None) -> int:
         if not args.dump:
             if not env.get("CRM_URL") or not env.get("CRM_TOKEN"):
                 raise Stop("Задайте CRM_URL и CRM_TOKEN.")
-            crm = Crm(env["CRM_URL"], env["CRM_TOKEN"])
+            crm = Crm(env["CRM_URL"], env["CRM_TOKEN"], env.get("CRM_CA", ""))
         totals: dict[str, int] = {}
         meter = Meter(None)  # повтор страниц: 1С не читается, запросов 0
 

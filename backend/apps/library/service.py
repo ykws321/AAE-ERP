@@ -166,7 +166,7 @@ def _clean_changes(changes: dict) -> dict:
         elif key == "valid_until":
             try:
                 value = date.fromisoformat(value) if value else None
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 raise ApiProblem(422, "bad_date") from None
         else:
             ids = list(dict.fromkeys(int(item) for item in (value or [])))

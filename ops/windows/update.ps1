@@ -5,8 +5,10 @@
 
 1. Делает резервную копию: служба backup, команда once.
 2. Берёт новый код: git pull из GitHub или из файла пакета git (ключ -Bundle).
-3. Пересобирает и запускает CRM: docker compose up -d --build --wait.
-Ошибка любого шага останавливает обновление. Работающая CRM остаётся прежней до шага 3.
+3. Дописывает в .env строки, которых нет у прежней установки (Get-EnvUpgrade), и переводит
+   коннектор 1С этого ПК на HTTPS CRM (Update-ConnectorFiles, D-185).
+4. Пересобирает и запускает CRM: docker compose up -d --build --wait.
+Ошибка любого шага останавливает обновление. Работающая CRM остаётся прежней до шага 4.
 #>
 [CmdletBinding()]
 param([string]$Bundle = '', [switch]$NoBackup)
@@ -32,6 +34,26 @@ try {
     }
     $after = (& git rev-parse --short HEAD)
     Write-Host "Версия: $before → $after"
+    # Новые строки .env прежней установки (D-184). Модуль берём заново: git pull мог его обновить.
+    Import-Module (Join-Path $PSScriptRoot 'AaeCrm.psm1') -Force
+    $envPath = Join-Path $Root '.env'
+    $extra = Get-EnvUpgrade -Values (Read-EnvFile -Path $envPath)
+    foreach ($key in $extra.Keys) {
+        $text = [IO.File]::ReadAllText($envPath)
+        $line = "$key=$($extra[$key])`n"
+        if ($text -and -not $text.EndsWith("`n")) { $line = "`n" + $line }
+        [IO.File]::AppendAllText($envPath, $line, (New-Object Text.UTF8Encoding $false))
+        Write-Host "Файл .env: добавлена строка $key."
+    }
+    # Коннектор 1С этого ПК — в CRM по HTTPS со своим корнем Caddy (D-185).
+    $settings = Read-EnvFile -Path $envPath
+    $ca = Join-Path $Root 'data\staff\crm-root.crt'
+    if ($settings['CADDY_CERTS'] -ceq 'local_certs' -and (Test-Path -LiteralPath $ca)) {
+        $port = if ($settings['HTTPS_PORT']) { [int]$settings['HTTPS_PORT'] } else { 443 }
+        foreach ($name in @(Update-ConnectorFiles -Root $Root -HttpsPort $port -CaPath $ca)) {
+            Write-Host "Файл data\$($name): коннектор 1С идёт в CRM по HTTPS."
+        }
+    }
     Write-Host '== Запуск'
     Invoke-Native docker @('compose', 'up', '-d', '--build', '--wait')
     Write-Host 'Готово.'

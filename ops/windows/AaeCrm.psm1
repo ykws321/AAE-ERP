@@ -105,6 +105,8 @@ function New-EnvValues {
         APP_ENV = 'prod'
         SITE_ADDRESS = ($hosts -join ', ')
         CADDY_CERTS = 'local_certs'
+        # Браузер не шлёт имя (SNI) для адреса IP: Caddy берёт сертификат первого адреса (D-184).
+        CADDY_DEFAULT_SNI = "default_sni $($hosts[0])"
         ALLOWED_HOSTS = ($hosts -join ',')
         CSRF_TRUSTED_ORIGINS = (Get-Origins -Hosts $hosts -HttpsPort $HttpsPort)
         HTTP_PORT = "$HttpPort"
@@ -115,6 +117,68 @@ function New-EnvValues {
         DB_USER = 'aae'
     }
     return $values
+}
+
+function Get-EnvUpgrade {
+    # Строки .env, которых нет у прежней установки: update.ps1 дописывает их после git pull.
+    # Вход по адресу IP в сети офиса — default_sni первого адреса SITE_ADDRESS (D-184).
+    param([System.Collections.IDictionary]$Values)
+    $add = [ordered]@{}
+    if ($Values['CADDY_CERTS'] -ceq 'local_certs' -and -not $Values.Contains('CADDY_DEFAULT_SNI')) {
+        $first = (([string]$Values['SITE_ADDRESS']) -split ',')[0].Trim()
+        if ($first) { $add['CADDY_DEFAULT_SNI'] = "default_sni $first" }
+    }
+    return $add
+}
+
+function Get-ConnectorUpgrade {
+    # Коннектор на ПК CRM ходил в CRM по HTTP. После install.ps1 CRM в сети офиса по HTTPS:
+    # HTTP отвечает 308, и обмен с 1С стоит (ПК 18.12). Адрес — https://localhost:<порт HTTPS>,
+    # корень сертификата — файл центра Caddy (D-185). Другой адрес CRM не трогаем.
+    param([System.Collections.IDictionary]$Values, [int]$HttpsPort, [string]$CaPath)
+    $add = [ordered]@{}
+    $url = ([string]$Values['CRM_URL']).Trim('"')
+    if ($url -match '^http://(localhost|127\.0\.0\.1)(:\d+)?/?$') {
+        $suffix = if ($HttpsPort -eq 443) { '' } else { ":$HttpsPort" }
+        $add['CRM_URL'] = "https://localhost$suffix"
+    }
+    $local = $add.Contains('CRM_URL') -or $url -match '^https://localhost(:\d+)?/?$'
+    if ($local -and $CaPath -and -not $Values['CRM_CA']) { $add['CRM_CA'] = $CaPath }
+    return $add
+}
+
+function Set-EnvFileText {
+    # Текст файла настроек с новыми значениями: строка ключа меняется на месте, новый ключ — в конец.
+    # Другие строки и комментарии остаются как были.
+    param([string]$Text, [System.Collections.IDictionary]$Values)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($Text) { foreach ($line in ($Text -replace "`r", '').TrimEnd("`n").Split("`n")) { $lines.Add($line) } }
+    foreach ($key in $Values.Keys) {
+        $at = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -cmatch ('^\s*' + [regex]::Escape($key) + '\s*=')) { $at = $i; break }
+        }
+        $line = "$key=$($Values[$key])"
+        if ($at -ge 0) { $lines[$at] = $line } else { $lines.Add($line) }
+    }
+    return ($lines -join "`n") + "`n"
+}
+
+function Update-ConnectorFiles {
+    # Файлы настроек коннектора 1С обеих баз: адрес CRM по HTTPS и корень сертификата (D-185).
+    # install.ps1 и update.ps1 зовут эту функцию. Ответ — имена изменённых файлов.
+    param([string]$Root, [int]$HttpsPort, [string]$CaPath)
+    $changed = @()
+    foreach ($base in @('main', 'second')) {
+        $path = (Get-ConnectorPaths -Root $Root -Base $base).Env
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $extra = Get-ConnectorUpgrade -Values (Read-EnvFile -Path $path) -HttpsPort $HttpsPort -CaPath $CaPath
+        if ($extra.Count -eq 0) { continue }
+        $text = Set-EnvFileText -Text ([IO.File]::ReadAllText($path)) -Values $extra
+        [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+        $changed += (Split-Path -Leaf $path)
+    }
+    return $changed
 }
 
 function Get-WslMemoryGb {
@@ -236,12 +300,12 @@ function Get-ConnectorEnv {
     # Настройки коннектора 1С из data\connector.env (T15): адрес и ключ CRM, адрес OData 1С,
     # база для печати форм через COM (ONEC_COM, S90). Кавычки снимаются, только если ими
     # обёрнуто всё значение: в ONEC_COM кавычки внутри (File="C:\1C\Base") остаются.
-    # Имя и пароль 1С берутся из переменных пользователя.
+    # Имя и пароль 1С берутся из переменных пользователя. CRM_CA — корень сертификата CRM (D-185).
     # ONEC_USER (имя, не пароль) можно задать в файле: у второй базы 1С бывает свой пользователь.
     param([string]$Path)
     $values = Read-EnvFile -Path $Path
     $result = [ordered]@{}
-    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'ONEC_ODATA_URL', 'ONEC_COM', 'ONEC_USER')) {
+    foreach ($name in @('CRM_URL', 'CRM_TOKEN', 'CRM_CA', 'ONEC_ODATA_URL', 'ONEC_COM', 'ONEC_USER')) {
         if (-not ($values.Contains($name) -and $values[$name])) { continue }
         $value = $values[$name]
         if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
@@ -351,4 +415,5 @@ Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Rea
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
     Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Test-StaleFile, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
-    Get-WslMemoryGb, Merge-WslConfig
+    Get-WslMemoryGb, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
+    Update-ConnectorFiles

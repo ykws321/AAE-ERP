@@ -110,7 +110,7 @@ def reply_subject(subject: str) -> str:
 def _header(message, name: str) -> str:
     try:
         return " ".join(str(message.get(name, "") or "").split())
-    except (ValueError, TypeError, IndexError):
+    except ValueError, TypeError, IndexError:
         return ""  # заголовок письма испорчен: система его пропускает
 
 
@@ -139,14 +139,14 @@ def parse(raw: bytes, own_address: str) -> dict | None:
         sent_at = parsedate_to_datetime(_header(message, "Date"))
         if sent_at.tzinfo is None:
             sent_at = sent_at.replace(tzinfo=UTC)
-    except (TypeError, ValueError, IndexError):
+    except TypeError, ValueError, IndexError:
         sent_at = datetime.now(UTC)
     text = ""
     body = message.get_body(preferencelist=("plain", "html"))
     if body is not None:
         try:
             content = body.get_content()
-        except (LookupError, ValueError):
+        except LookupError, ValueError:
             content = ""  # кодировка письма неизвестна: письмо приходит без текста
         text = content if body.get_content_type() == "text/plain" else html_to_text(content)
     files = []
@@ -177,7 +177,7 @@ def _imap(settings: dict, password: str) -> imaplib.IMAP4_SSL:
     try:
         box = imaplib.IMAP4_SSL(settings["imap_host"], settings["imap_port"],
                                 ssl_context=_context(), timeout=TIMEOUT)  # fmt: skip
-    except (OSError, imaplib.IMAP4.error):
+    except OSError, imaplib.IMAP4.error:
         raise MailError("mail_unreachable", retry=True) from None
     try:
         box.login(settings["login"], password)
@@ -192,7 +192,7 @@ def _imap(settings: dict, password: str) -> imaplib.IMAP4_SSL:
 def _close(box) -> None:
     try:
         box.logout()
-    except (OSError, imaplib.IMAP4.error):
+    except OSError, imaplib.IMAP4.error:
         pass  # связь уже закрыта
 
 
@@ -216,7 +216,7 @@ def check(settings: dict, password: str) -> dict:
     box = _imap(settings, password)
     try:
         validity, last = _select(box)
-    except (OSError, imaplib.IMAP4.error, ValueError):
+    except OSError, imaplib.IMAP4.error, ValueError:
         raise MailError("mail_inbox") from None
     finally:
         _close(box)
@@ -248,7 +248,7 @@ def fetch(settings: dict, password: str, *, after: int, validity: int) -> dict:
                 mails.append(parsed)
             done = uid
         return {"uidvalidity": current, "uid": done, "mails": mails}
-    except (OSError, imaplib.IMAP4.error, ValueError):
+    except OSError, imaplib.IMAP4.error, ValueError:
         raise MailError("mail_unreachable", retry=True) from None
     finally:
         _close(box)
@@ -272,7 +272,7 @@ class _smtp:
         except smtplib.SMTPAuthenticationError:
             self.__exit__(None, None, None)
             raise MailError("mail_login") from None
-        except (OSError, smtplib.SMTPException):
+        except OSError, smtplib.SMTPException:
             self.__exit__(None, None, None)
             raise MailError("mail_unreachable", retry=True) from None
         return self.server
@@ -281,7 +281,7 @@ class _smtp:
         if self.server is not None:
             try:
                 self.server.quit()
-            except (OSError, smtplib.SMTPException):
+            except OSError, smtplib.SMTPException:
                 pass  # связь уже закрыта
 
 
@@ -314,7 +314,7 @@ def send(settings: dict, password: str, message: EmailMessage) -> str:
             raise MailError("mail_refused") from None
         except smtplib.SMTPResponseException as problem:
             raise MailError("mail_refused", retry=400 <= problem.smtp_code < 500) from None
-        except (OSError, smtplib.SMTPServerDisconnected):
+        except OSError, smtplib.SMTPServerDisconnected:
             # Связь оборвалась посреди письма: оно могло уйти. Повтор дал бы 2 письма.
             raise MailError("mail_unsure") from None
     return str(message["Message-ID"])
