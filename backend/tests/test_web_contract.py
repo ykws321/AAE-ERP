@@ -292,3 +292,15 @@ def test_rhythm_texts_match_the_server():
     assert keys_of("rhythmSignals") == set(funnels.SIGNALS)
     assert keys_of("dealOutcomes") == set(funnels.OUTCOMES)
     assert keys_of("rhythmFields") == set(funnels.RHYTHM)
+
+
+def test_every_auto_message_kind_has_a_label_and_a_rule():
+    from apps.campaigns import service as campaigns
+
+    def nested(block: str) -> set[str]:
+        body = re.search(rf"^    {block}: \{{\n(.*?)^    \}}", STRINGS, re.S | re.M).group(1)
+        return set(re.findall(r'^      "?([\w.]+)"?:', body, re.M))
+
+    # Новый вид автосообщения без подписи на экране показал бы код (S102).
+    assert nested("autoKinds") == set(campaigns.AUTO_KINDS)
+    assert nested("autoWhen") == set(campaigns.AUTO_KINDS)

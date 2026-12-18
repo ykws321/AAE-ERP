@@ -1022,3 +1022,102 @@ def client_owners(client_ids) -> dict[int, int]:
     for client, owner in rows:
         found.setdefault(client, owner)
     return found
+
+
+# ---------- Воронка 3 «Развитие клиента»: белые пятна (S102, D-189) ----------
+
+GROWTH_JOB = "deals.growth"
+GROWTH_YEAR, GROWTH_ACTIVE = 365, 90  # группы клиента за год; клиент брал товар за 90 дней
+GROWTH_PEERS = 5  # меньше 5 похожих клиентов — сравнение случайно
+GROWTH_SHARE = Decimal("0.5")  # группу берёт половина сегмента
+GROWTH_PAUSE_DAYS = 180  # закрытая сделка по группе не повторяется полгода
+GROWTH_PER_OWNER = 3  # новых сделок в день на менеджера: сигналы не заваливают работу
+
+
+def white_spots() -> dict[int, list[dict]]:
+    """Белые пятна (вкладка «Процессы и воронки», воронка 3): клиент берёт меньше групп, чем
+    похожие клиенты его сегмента. Пятно — группа, которую берёт половина сегмента, а клиент нет.
+    Ответ: клиент → пятна от самой частой группы сегмента."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+    from apps.pricelists import service as pricelists
+
+    groups = orders.client_groups(GROWTH_YEAR)
+    active = orders.buyers(GROWTH_ACTIVE)
+    # Сегмент — тот же, что у панели «Рынок» (S60): индустрия по «деятельности» и названию.
+    rows = [row for row in clients.market_rows() if row["id"] in groups]
+    members: dict[str, list[int]] = {}
+    for client_id, segment in pricelists.client_segments(rows).items():
+        if segment:
+            members.setdefault(segment, []).append(client_id)
+    found = {}
+    for segment, people in members.items():
+        if len(people) < GROWTH_PEERS:
+            continue
+        sizes = sorted(len(groups[client_id]) for client_id in people)
+        middle = sizes[len(sizes) // 2]
+        share = {}
+        for client_id in people:
+            for group in groups[client_id]:
+                share[group] = share.get(group, 0) + 1
+        need = GROWTH_SHARE * len(people)
+        common = sorted(((count, group) for group, count in share.items() if count >= need),
+                        reverse=True)  # fmt: skip
+        for client_id in people:
+            if client_id not in active or len(groups[client_id]) >= middle:
+                continue
+            spots = [{"group": group, "segment": segment, "peers": len(people), "share": count}
+                     for count, group in common if group not in groups[client_id]]  # fmt: skip
+            if spots:
+                found[client_id] = spots
+    return found
+
+
+@jobs.handler(GROWTH_JOB, every=24 * 3600)
+def _growth_job(payload: dict) -> None:
+    growth_round()
+
+
+def growth_round(now: datetime | None = None) -> list[int]:
+    """Раз в день: белое пятно → сделка «Развитие клиента» на этапе «Идея». У клиента 1 открытая
+    сделка воронки; группа закрытой сделки ждёт полгода. Ответ — номера новых сделок."""
+    now = now or timezone.now()
+    spots = white_spots()
+    growth = Deal.objects.filter(funnel="growth", client_id__in=list(spots))
+    busy = set(growth.filter(result=Deal.Result.OPEN).values_list("client_id", flat=True))
+    paused = set(
+        growth.filter(closed_at__gte=now - timedelta(days=GROWTH_PAUSE_DAYS))
+        .values_list("client_id", "facts__white_spot")
+    )  # fmt: skip
+    rhythms = Rhythm.objects.filter(client_id__in=list(spots))
+    owners = dict(rhythms.values_list("client_id", "owner_id"))
+    given: dict[int | None, int] = {}
+    made = []
+
+    # Сначала самые явные пятна: группу берёт большая доля сегмента.
+    def strength(item):
+        first = item[1][0]
+        return -first["share"] / first["peers"], item[0]
+
+    ranked = sorted(spots.items(), key=strength)
+    for client_id, items in ranked:
+        owner_id = owners.get(client_id)
+        if client_id in busy or given.get(owner_id, 0) >= GROWTH_PER_OWNER:
+            continue
+        spot = next((item for item in items if (client_id, item["group"]) not in paused), None)
+        if spot is None:
+            continue
+        deal = Deal(client_id=client_id, funnel="growth", owner_id=owner_id,
+                    title=f"Белое пятно: {spot['group']}"[:200],
+                    facts={"white_spot": spot["group"], "segment": spot["segment"],
+                           "peers": spot["peers"], "share": spot["share"]})  # fmt: skip
+        try:
+            with transaction.atomic():
+                _enter_new(deal, None)
+        except ApiProblem:
+            continue  # другой процесс создал сделку раньше
+        record("deals.created", obj=deal,
+               data={"funnel": "growth", "client": client_id, "owner": owner_id,
+                     "white_spot": spot["group"]})  # fmt: skip
+        given[owner_id] = given.get(owner_id, 0) + 1
+        made.append(deal.pk)
+    return made

@@ -4339,9 +4339,13 @@ p.order-note {
 .order-actions:empty {
   display: none;
 }
-/* Окно заказа (как карточка Zendesk): свойства слева, работа справа. */
-.modal.xl {
-  width: min(1180px, calc(100vw - 32px));
+/* Окно заказа (как карточка Zendesk): свойства слева, работа справа. На телефоне — лист во всю
+   ширину (правило .modal выше): без медиа-запроса это правило шире по порядку и оставляло
+   справа полосу 32px. */
+@media (min-width: 861px) {
+  .modal.xl {
+    width: min(1180px, calc(100vw - 32px));
+  }
 }
 .order-layout {
   display: grid;

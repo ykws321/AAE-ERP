@@ -577,7 +577,14 @@ function CampaignWindow(props: {
               )}
               <div>
                 <dt>{labels.created}</dt>
-                <dd>{[row.created_by, formatStamp(row.created_at)].filter(Boolean).join(", ")}</dd>
+                <dd>
+                  {[
+                    row.created_by || (row.origin ? c.createdBySystem : ""),
+                    formatStamp(row.created_at),
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </dd>
               </div>
               {row.approved_by && (
                 <div>
@@ -684,7 +691,11 @@ function AutoEditor(props: {
   // Пример данных заказа считается 1 раз при открытии окна. Поле не этого сообщения
   // остаётся в примере как есть: «{срок}» у «Заказ собран».
   const [sample] = useState(() => {
-    const values = sampleValues(new Date(), c.autoSampleProduct);
+    const values = sampleValues(new Date(), {
+      product: c.autoSampleProduct,
+      products: c.autoSampleNew,
+      prices: c.autoSamplePrice,
+    });
     return Object.fromEntries(row.fields.map((name) => [name, values[name] ?? ""]));
   });
   const [busy, setBusy] = useState(false);
@@ -745,16 +756,24 @@ function AutoEditor(props: {
             onChange={(event) => setText(event.target.value)}
           />
           <span className="form-hint">
-            {(row.kind === "back_in_stock" ? c.autoFieldsWaiting : c.autoFields)(
-              row.fields.map((name) => `{${name}}`).join(", "),
-            )}
+            {(row.drafts !== null
+              ? c.autoFieldsEvent
+              : row.kind === "back_in_stock"
+                ? c.autoFieldsWaiting
+                : c.autoFields)(row.fields.map((name) => `{${name}}`).join(", "))}
           </span>
         </label>
         {text.trim() && (
           <MessagePreview
             text={fillText(text.trim(), sample)}
             stopLine=""
-            label={row.kind === "back_in_stock" ? c.autoSampleWaiting : c.autoSample}
+            label={
+              row.drafts !== null
+                ? c.autoSampleEvent
+                : row.kind === "back_in_stock"
+                  ? c.autoSampleWaiting
+                  : c.autoSample
+            }
           />
         )}
         {error && <ErrorLine text={error} />}
@@ -813,7 +832,9 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
               <span className="campaign-auto-text">{row.text}</span>
               <small className="num">
                 {[
-                  c.autoStats(row.sent, row.skipped, data.days),
+                  row.drafts === null
+                    ? c.autoStats(row.sent, row.skipped, data.days)
+                    : c.autoDrafts(row.drafts, data.days),
                   row.ads ? c.autoAds : "",
                   row.channel,
                 ]

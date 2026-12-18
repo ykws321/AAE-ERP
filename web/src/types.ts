@@ -1533,6 +1533,8 @@ export type CampaignResults = {
 export type Campaign = {
   id: number;
   name: string;
+  // Черновик по событию 1С (S102): вид автосообщения; пусто — собрал человек.
+  origin: string;
   segment: string;
   city: string;
   product_id: number | null;
@@ -1571,6 +1573,8 @@ export type AutoMessage = {
   sent: number;
   skipped: number;
   last_sent_at: string | null;
+  // Черновики кампаний по событию за 30 дней (S102); у автосообщений — null.
+  drafts: number | null;
   updated_by: string;
   updated_at: string;
 };

@@ -154,6 +154,8 @@ def _rebuild_products(payloads, base: str, now, packs) -> dict:
         item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
     }
     products = {row.onec_ref: row for row in Product.objects.filter(base=base)}
+    # Первая загрузка базы — не новинки: новинка — товар, который пришёл к уже загруженной базе.
+    seen_at = now if products else None
     fresh, changed, live = [], [], set()
     for item in items:
         if item.get("IsFolder"):
@@ -180,7 +182,8 @@ def _rebuild_products(payloads, base: str, now, packs) -> dict:
         live.add(item["Ref_Key"])
         row = products.get(item["Ref_Key"])
         if row is None:
-            row = Product(base=base, onec_ref=item["Ref_Key"], synced_at=now, **values)
+            row = Product(base=base, onec_ref=item["Ref_Key"], synced_at=now,
+                          first_seen_at=seen_at, **values)  # fmt: skip
             products[row.onec_ref] = row
             fresh.append(row)
         elif any(getattr(row, name) != value for name, value in values.items()):
@@ -590,6 +593,28 @@ def get_price_type(price_type_id: int | None) -> PriceType | None:
     if price_type_id is None:
         return None
     return PriceType.objects.filter(pk=price_type_id, is_active=True).first()
+
+
+def new_products(since, until) -> list[dict]:
+    """Новинки (S102, D-188): товары, впервые пришедшие из 1С после since и не позже until.
+
+    Не новинка: услуга, неактивный товар, копия главной записи и товар, у которого раньше уже
+    была запись с тем же названием (тот же товар под новым кодом или во второй базе)."""
+    rows = list(
+        Product.objects.filter(first_seen_at__gt=since, first_seen_at__lte=until, is_active=True,
+                               is_service=False, duplicate_of__isnull=True)
+        .order_by("first_seen_at", "id")
+    )  # fmt: skip
+    older = set(
+        Product.objects.filter(name_key__in=[row.name_key for row in rows])
+        .filter(Q(first_seen_at__isnull=True) | Q(first_seen_at__lte=since))
+        .values_list("name_key", flat=True)
+    )
+    return [
+        {"id": row.pk, "name": row.name, "group": row.group_name}
+        for row in rows
+        if row.name_key not in older
+    ]
 
 
 def groups_of(ids) -> dict[int, str]:

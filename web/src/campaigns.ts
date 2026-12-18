@@ -67,12 +67,17 @@ export function fillText(text: string, values: Record<string, string>): string {
 
 // Пример данных для текста автосообщения: заказ № 128, сумма, срок оплаты — завтра;
 // товар листа ожидания — для «Снова в наличии» (S43).
-export function sampleValues(today: Date, product: string): Record<string, string> {
+// Примеры полей товара: товар листа ожидания, новинки дня и личный прайс (S43, S102).
+export type SampleGoods = { product: string; products: string; prices: string };
+
+export function sampleValues(today: Date, goods: SampleGoods): Record<string, string> {
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   return {
     номер: "128",
     сумма: money("120000.00"),
     срок: formatDate(toLocalInput(tomorrow).slice(0, 10)),
-    товар: product,
+    товар: goods.product,
+    товары: goods.products,
+    прайс: goods.prices,
   };
 }
