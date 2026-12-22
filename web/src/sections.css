@@ -458,7 +458,7 @@ p.muted.hint {
 .card-form .pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gap);
+  gap: 12px var(--gap);
 }
 .field textarea {
   width: 100%;
@@ -777,6 +777,14 @@ p.muted.pair-note {
 }
 .pair:has(.form-hint) > .field {
   grid-row: span 3;
+}
+/* Поля столбиком ровнять не с чем: лишняя строка сетки только добавила бы отступ. */
+@media (max-width: 599px) {
+  .pair > .field,
+  .pair:has(.form-hint) > .field {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
 }
 p.form-hint + :is(.toolbar, .form) {
   margin-top: 12px;
@@ -5342,6 +5350,16 @@ p.order-debt {
     flex: 1 1 auto;
     justify-content: center;
   }
+  /* Главного действия нет — рядом 2 равных. Не помещаются — каждое своим рядом: подпись
+     кнопки не рвётся на 2 строки. */
+  .order-actions:not(:has(> .primary)) {
+    flex-wrap: wrap;
+  }
+  .order-actions:not(:has(> .primary)) > :not([aria-haspopup]) {
+    flex: 1 0 auto;
+    justify-content: center;
+    white-space: nowrap;
+  }
   .order-frequent {
     flex-wrap: nowrap;
     padding-bottom: 4px;
@@ -6432,6 +6450,7 @@ button.stat-tile:hover {
 .price-card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 12px;
 }
 .price-card-lines {

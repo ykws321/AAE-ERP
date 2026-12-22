@@ -383,7 +383,10 @@ export function Modal(props: {
     const dialog = box.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    startFocus(dialog).focus();
+    const first = startFocus(dialog);
+    first.focus();
+    // Фокус прокручивает длинное значение к концу: в поле видно начало названия.
+    first.scrollLeft = 0;
   }, []);
 
   return (
@@ -547,6 +550,7 @@ export function TextField(props: {
   type?: "text" | "email" | "tel" | "date";
   autoComplete?: string;
   required?: boolean;
+  hint?: string;
 }) {
   return (
     <label className="field">
@@ -558,6 +562,7 @@ export function TextField(props: {
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
       />
+      {props.hint && <small className="form-hint">{props.hint}</small>}
     </label>
   );
 }

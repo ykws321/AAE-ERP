@@ -500,9 +500,9 @@ function LaunchForm(props: {
                 </option>
               ))}
             </select>
+            <small className="form-hint">{p.circleHints[circle]}</small>
           </label>
         </div>
-        <p className="form-hint">{p.circleHints[circle]}</p>
         <fieldset className="checks">
           <legend>{p.function}</legend>
           {Object.entries(t.agentFunctions).map(([key, title]) => (

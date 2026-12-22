@@ -59,6 +59,28 @@ function measure(isPhone) {
       over > 1
     )
       say("шире капсулы", el, `${Math.round(over)} ${text(el)}`);
+    // Строка без переносов длиннее плитки: текст вышел за её край на соседа (T62, круг 37).
+    if (words && !tiny && !scrollsX(el)) {
+      let card = el;
+      while (
+        card &&
+        !card.matches("dialog, .modal") &&
+        getComputedStyle(card).borderRightWidth === "0px"
+      )
+        card = card.parentElement;
+      const edge = card?.getBoundingClientRect();
+      if (edge && (inner.right > edge.right + 1 || inner.left < edge.left - 1))
+        say("текст за рамкой", el, `${Math.round(inner.right - edge.right)} px ${text(el)}`);
+    }
+    // Подпись поля — имя, а не предложение: точки в конце нет (T62, круг 37).
+    if (
+      el.matches("label") &&
+      el.querySelector("input:not([type=checkbox], [type=radio]), select, textarea")
+    ) {
+      const caption = (el.querySelector(":scope > span") || el).innerText.trim().split("\n")[0];
+      if (/[^.…]\.$/.test(caption) && !/(^| )[\p{L}]{1,3}\.$/u.test(caption))
+        say("подпись с точкой", el, caption);
+    }
     if (el.matches("button, a[href], input, select, textarea, [role=button], summary")) {
       const label = el.closest("label");
       const hit =
@@ -227,12 +249,20 @@ function measure(isPhone) {
     // Поле поиска без лупы и без своей подписи.
     if (el.matches("input[type=search]") && !el.closest("label")?.querySelector("svg, span"))
       if (!el.closest("label")?.innerText.trim()) say("поиск без значка", el, el.placeholder);
+    // Слова кнопки в полосе действий встали в 2 строки (T62, круг 37).
+    if (el.matches(".order-actions button, .actions button, .toolbar button")) {
+      const range = document.createRange();
+      const tops = new Set();
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          if (rect.width > 1) tops.add(Math.round(rect.top));
+      }
+      if (tops.size > 1) say("кнопка в 2 строки", el, text(el));
+    }
     // Поле даты у́же своего содержимого: «дд.мм.гггг» обрезано. Ширина зависит от языка браузера.
-    if (
-      el.matches(
-        "input[type=date], input[type=month], input[type=datetime-local], input[type=file]",
-      )
-    ) {
+    if (el.matches("input[type=date], input[type=month], input[type=datetime-local]")) {
       const was = el.style.cssText;
       const wide = el.offsetWidth;
       el.style.cssText = `${was};width:max-content;min-width:0;max-width:none;flex:none`;

@@ -47,6 +47,7 @@ import {
 import type { Action } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
+import { showInWindow } from "../windowFocus";
 
 const API = "/api/v1/campaigns";
 const c = t.campaigns;
@@ -923,8 +924,15 @@ function ChainEditor(props: {
   const [channel, setChannel] = useState<number | null>(props.chain.channel_id ?? null);
   const [enabled, setEnabled] = useState(Boolean(props.chain.enabled));
   const [steps, setSteps] = useState<ChainStep[]>(props.chain.steps);
+  const list = useRef<HTMLOListElement>(null);
+  const [added, setAdded] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Новый шаг встаёт ниже видимой части окна: окно само прокручивается к нему.
+  useEffect(() => {
+    if (added) showInWindow(list.current?.lastElementChild as HTMLElement | null);
+  }, [added]);
 
   function change(index: number, step: ChainStep) {
     setSteps((rows) => rows.map((row, at) => (at === index ? step : row)));
@@ -989,7 +997,7 @@ function ChainEditor(props: {
           </button>
         </span>
         {enabled && !saved?.enabled && <p className="form-hint">{c.chainOnHint}</p>}
-        <ol className="chain-steps">
+        <ol className="chain-steps" ref={list}>
           {steps.map((step, index) => (
             <li key={index} className="chain-step">
               <div className="chain-step-head">
@@ -1070,7 +1078,10 @@ function ChainEditor(props: {
           className="ghost compact with-icon"
           type="button"
           disabled={steps.length >= 10}
-          onClick={() => setSteps((rows) => [...rows, nextStep(rows)])}
+          onClick={() => {
+            setSteps((rows) => [...rows, nextStep(rows)]);
+            setAdded((count) => count + 1);
+          }}
         >
           <Plus aria-hidden="true" />
           {c.chainAddStep}

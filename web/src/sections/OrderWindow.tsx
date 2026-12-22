@@ -1306,7 +1306,7 @@ function ActionWindow(props: {
         )}
         {kind === "upload" && (
           <>
-            <p className="muted">{o.uploadHint}</p>
+            {order.stage === "reserve" && <p className="muted">{o.uploadHint}</p>}
             <label className="field">
               <span>{o.uploadKind}</span>
               <select value={fileKind} onChange={(event) => setFileKind(event.target.value)}>
@@ -1341,7 +1341,10 @@ function ActionWindow(props: {
         )}
         {kind === "send" && (
           <>
-            <p className="muted">{o.sendHint}</p>
+            <p className="muted">
+              {o.sendHint}
+              {order.stage === "documents" && ` ${o.sendMovesHint}`}
+            </p>
             <label className="field">
               <span>{o.sendFile}</span>
               <select value={pick} onChange={(event) => setPick(event.target.value)}>

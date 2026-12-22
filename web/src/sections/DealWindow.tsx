@@ -351,26 +351,30 @@ export default function DealWindow(props: {
       {(deal.funnel === "new_client" || deal.funnel === "growth") &&
         me.menu.includes("samples") && <DealSamples me={me} dealId={deal.id} open={open} />}
 
-      <section className="card-part">
-        <h3>{t.deals.history}</h3>
-        <ul className="events">
-          {deal.events.map((event, at) => {
-            const code = event.action.split(".")[1] ?? event.action;
-            const to =
-              typeof event.data.to === "string" ? stageName(deal.funnel, event.data.to) : "";
-            const why =
-              typeof event.data.reason === "string" ? (t.dealReasons[event.data.reason] ?? "") : "";
-            return (
-              <li key={at}>
-                <span>{[t.dealEvents[code] ?? code, to, why].filter(Boolean).join(": ")}</span>
-                <small className="num">
-                  {[formatMoment(event.at), event.by].filter(Boolean).join(DOT)}
-                </small>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+      {deal.events.length > 0 && (
+        <section className="card-part">
+          <h3>{t.deals.history}</h3>
+          <ul className="events">
+            {deal.events.map((event, at) => {
+              const code = event.action.split(".")[1] ?? event.action;
+              const to =
+                typeof event.data.to === "string" ? stageName(deal.funnel, event.data.to) : "";
+              const why =
+                typeof event.data.reason === "string"
+                  ? (t.dealReasons[event.data.reason] ?? "")
+                  : "";
+              return (
+                <li key={at}>
+                  <span>{[t.dealEvents[code] ?? code, to, why].filter(Boolean).join(": ")}</span>
+                  <small className="num">
+                    {[formatMoment(event.at), event.by].filter(Boolean).join(DOT)}
+                  </small>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </Modal>
   );
 }
