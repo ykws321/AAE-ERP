@@ -433,6 +433,22 @@ def test_section_removed_from_the_role_is_not_reached_through_another_account(cl
     assert (answer.status_code, answer.json()) == (403, {"error": "section_not_yours"})
 
 
+def test_action_removed_from_the_role_is_not_reached_through_another_account(client, staff):
+    """У роли директора снято 1 действие: сотрудник с этим действием ему закрыт, другой — нет."""
+    RoleGrant.objects.create(
+        role=Role.DIRECTOR, kind="action", code="orders.approve", allowed=False
+    )
+    do_login(client, "boss@example.kz")
+    password = {"password": "Dlinnyi-parol-2026"}
+    head = f"/api/v1/users/{staff['head'].pk}"
+    refused = {"error": "section_not_yours"}
+    assert post_json(client, f"{head}/password", password).json() == refused
+    assert post_json(client, f"{head}/second-factor", {}).json() == refused
+    manager = f"/api/v1/users/{staff['manager'].pk}"
+    assert post_json(client, manager, {"role": "sales_head"}).json() == refused
+    assert post_json(client, f"{manager}/password", password).status_code == 200
+
+
 def test_switched_off_account_with_a_hidden_section_is_not_switched_on(client, staff):
     SectionOff.objects.create(user=staff["director"], code="orders")
     do_login(client, "boss@example.kz")

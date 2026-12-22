@@ -29,8 +29,13 @@ MUTATIONS = [
     ),
     (
         "apps/accounts/service.py",
-        "    if removed & sections_of(user):",
+        "    if removed & sections_of(user) or any(has_action(user, code) for code in lost):",
         "    if False:",
+    ),
+    (
+        "apps/accounts/service.py",
+        " or any(has_action(user, code) for code in lost):",
+        ":",
     ),
     (
         "apps/accounts/service.py",

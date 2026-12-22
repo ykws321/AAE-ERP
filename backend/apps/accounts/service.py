@@ -156,11 +156,12 @@ def _target(actor: User, user_id: int) -> User:
 
 
 def _not_beyond(actor: User, user: User) -> None:
-    """Раздел, убранный у руководителя лично (S97) или у его роли (T37), он не получает через
-    чужую учётную запись: не создаёт такого сотрудника, не меняет ему роль, не включает его, не
-    ставит пароль и не сбрасывает код."""
+    """Раздел, убранный у руководителя лично (S97), и раздел или действие, снятые у его роли
+    (T37), он не получает через чужую учётную запись: не создаёт такого сотрудника, не меняет
+    ему роль, не включает его, не ставит пароль и не сбрасывает код."""
     removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
-    if removed & sections_of(user):
+    lost = [code for code in ACTIONS if actor.role in ACTIONS[code] and not has_action(actor, code)]
+    if removed & sections_of(user) or any(has_action(user, code) for code in lost):
         raise ApiProblem(403, "section_not_yours")
 
 
