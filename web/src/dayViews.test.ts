@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { dayViews, quietLists, tilePlace } from "./dayViews";
+import { dayViews, nothingToday, quietLists, tilePlace } from "./dayViews";
 import { t } from "./strings";
-import type { Day } from "./types";
+import type { Day, RoleDay } from "./types";
 
 const empty = { overdue: [], today: [], risk: [], due: [], leads: [], idle: [], open: 0, later: 0 };
 const day = (part: object) => ({ ...empty, ...part }) as unknown as Day;
@@ -61,4 +61,21 @@ test("плитка дня ведёт в представление, где ле�
 test("раздела нет в меню — плитка никуда не ведёт", () => {
   expect(tilePlace("exchange", ["my_day", "orders"])).toBeNull();
   expect(tilePlace("неизвестная", ["reports"])).toBeNull();
+});
+
+const role = (part: object) => ({ sales: false, load: null, ...part }) as unknown as RoleDay;
+
+test("день без дел: у роли нет ни блоков, ни заказов", () => {
+  expect(nothingToday(role({ payments: 0, approvals: { campaigns: 0 } }), 0)).toBe(true);
+  expect(nothingToday(role({}), 1)).toBe(false);
+  expect(nothingToday(role({ payments: 2 }), 0)).toBe(false);
+  // Эти блоки стоят и пустыми: о пустоте они говорят сами.
+  for (const block of [
+    { sales: true },
+    { load: [] },
+    { funnel: { stages: [] } },
+    { missing: [] },
+    { purchases: 0 },
+  ])
+    expect(nothingToday(role(block), 0)).toBe(false);
 });

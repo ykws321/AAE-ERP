@@ -8,6 +8,7 @@ import {
   formatMetric,
   formatTile,
   itemLabel,
+  nothingIn,
   orderIds,
   periodOf,
 } from "./reports";
@@ -72,6 +73,26 @@ describe("число метрики", () => {
   it("пустое значение даёт прочерк", () => {
     expect(formatMetric("money", null)).toBe("—");
     expect(formatMetric("percent", undefined)).toBe("—");
+  });
+});
+
+describe("пустая панель", () => {
+  const panel = (part: Partial<ReportPanel>) =>
+    ({ tiles: [], bars: [], tables: [], ...part }) as unknown as ReportPanel;
+  const tile = (value: unknown) => ({ tiles: [{ key: "leads", kind: "count", value }] as never });
+  it("нули, прочерки и слово «Плана нет» — данных нет", () => {
+    for (const value of [0, "0", "0.00", null, "none"])
+      expect(nothingIn(panel(tile(value)))).toBe(true);
+    const zero = { key: "debt", kind: "money", items: [{ key: "a", value: "0", count: 0 }] };
+    expect(nothingIn(panel({ bars: [zero] }))).toBe(true);
+    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [] }] }))).toBe(true);
+  });
+  it("число в плитке, полосе или строка таблицы — данные есть", () => {
+    expect(nothingIn(panel(tile("12.50")))).toBe(false);
+    const bar = (item: object) => [{ key: "abc", kind: "money", items: [item] }] as never;
+    expect(nothingIn(panel({ bars: bar({ key: "a", value: 5 }) }))).toBe(false);
+    expect(nothingIn(panel({ bars: bar({ key: "a", value: 0, count: 2 }) }))).toBe(false);
+    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [{}] }] }))).toBe(false);
   });
 });
 

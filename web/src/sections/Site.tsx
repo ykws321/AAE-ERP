@@ -939,9 +939,11 @@ function TasksPart({
 
 function AgentPart({
   dirty,
+  canPublish,
   onAnswer,
 }: {
   dirty: boolean;
+  canPublish: boolean;
   onAnswer: (answer: SiteAskAnswer) => void;
 }) {
   const [text, setText] = useState("");
@@ -968,7 +970,7 @@ function AgentPart({
       .finally(() => setBusy(false));
   };
   return (
-    <Part title={s.agentHead} hint={s.agentHint}>
+    <Part title={s.agentHead} hint={s.agentHint(canPublish)}>
       {dirty && <p className="muted">{s.dirty}</p>}
       <form
         className="site-agent"
@@ -1392,6 +1394,7 @@ export default function Site() {
       {view === "agent" && (
         <AgentPart
           dirty={dirty}
+          canPublish={state.can_publish}
           onAnswer={(answer) => {
             apply(answer.state);
             setNote(

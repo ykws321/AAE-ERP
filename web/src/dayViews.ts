@@ -2,7 +2,7 @@
 // сколько дел каждого вида ждёт. Раньше колонка стояла пустой, а день был 1 длинной лентой.
 import type { ViewItem } from "./nav";
 import { t } from "./strings";
-import type { Day } from "./types";
+import type { Day, RoleDay } from "./types";
 
 export function dayViews(day: Day | null, orders: number): ViewItem[] {
   const count = (key: keyof typeof t.day.views, size: number, alarm = false): ViewItem[] =>
@@ -54,4 +54,12 @@ export function quietLists(day: Day): string[] {
     [t.day.idle, day.idle],
   ];
   return lists.filter(([, rows]) => rows.length === 0).map(([name]) => name);
+}
+
+// День без дел у роли без списков: бухгалтер, директор (T62). Под числами экран молчал, и было
+// непонятно, дел нет или они не пришли. У отдела продаж пустые списки называет quietLists.
+export function nothingToday(role: RoleDay, orders: number): boolean {
+  const blocks = [role.sales, role.load, role.funnel, role.missing, role.payments];
+  // Блок закупа стоит и пустой: он сам говорит «Задач закупа нет».
+  return orders === 0 && role.purchases == null && !blocks.some(Boolean);
 }

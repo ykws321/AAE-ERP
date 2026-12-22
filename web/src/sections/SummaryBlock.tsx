@@ -108,7 +108,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
       {!state && <Reading error={error} onRetry={retry} />}
       {state && (
         <>
-          <h3>{s.whatsapp}</h3>
+          <h3 aria-level={2}>{s.whatsapp}</h3>
           <p className="muted">{s.whatsappHint}</p>
           <ul className="keys">
             <li>
@@ -248,7 +248,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
       )}
       {chats && (
         <>
-          <h3>{s.telegram}</h3>
+          <h3 aria-level={2}>{s.telegram}</h3>
           <p className="muted">{g.blockHint}</p>
           <ul className="keys">
             <li>

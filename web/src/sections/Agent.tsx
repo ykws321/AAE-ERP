@@ -36,6 +36,8 @@ export default function Agent({ me }: { me: Me }) {
   const canChat = me.menu.includes("chat");
   const [state, setState] = useState<AgentState | null>(null);
   const [error, setError] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const [tab, setTab] = useStartView<Tab>("launches");
   const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -47,9 +49,9 @@ export default function Agent({ me }: { me: Me }) {
       .then((data) => {
         if (!active) return;
         setState(data);
-        setError("");
+        setLost("");
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setLost(problemText(problem)));
     return () => {
       active = false;
     };
@@ -58,6 +60,7 @@ export default function Agent({ me }: { me: Me }) {
   async function flip(stop: boolean) {
     if (!window.confirm(stop ? p.stopAsk : p.resumeAsk)) return;
     setBusy(true);
+    setError("");
     try {
       await postJson<AgentState>(`${API}/${stop ? "stop" : "resume"}`);
       refresh();
@@ -102,8 +105,8 @@ export default function Agent({ me }: { me: Me }) {
         )}
       </SectionHead>
       {state && <StateLine state={state} />}
-      {error && <ErrorLine text={error} onRetry={refresh} />}
-      {!state && !error && <p className="muted loading">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {(lost || !state) && <Reading error={lost} onRetry={refresh} />}
       {state && tab === "launches" && (
         <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
       )}

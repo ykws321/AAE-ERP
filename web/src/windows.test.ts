@@ -96,6 +96,13 @@ describe("вид окна не зависит от места, откуда ег
     expect(pageOnly(":where(.page, .modal) p {\n")).toEqual([]);
   });
 
+  // Абзац уже раздела: фон прилипшей ошибки кончался на 62 знаках, рядом торчал текст под ней.
+  it("прилипшая ошибка закрывает всю ширину раздела", () => {
+    const [rule] = /^\.page > p\.error \{[^}]*\}/m.exec(styles) ?? [""];
+    expect(rule).toContain("position: sticky");
+    expect(rule).toContain("max-width: none");
+  });
+
   it("общие правила абзаца действуют и в окнах", () => {
     expect(styles.length).toBeGreaterThan(100_000);
     expect(pageOnly(styles)).toEqual([]);

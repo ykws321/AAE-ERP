@@ -79,6 +79,17 @@ export function formatTile(kind: string, value: unknown): string {
   return money(String(Math.round(Number(value))));
 }
 
+// Показать нечего: в плитках нули и прочерки, в полосах нули, строк в таблицах нет. «0» приходит и
+// числом, и строкой. Слово в плитке («Плана нет») данными не считаем (T62).
+export function nothingIn(panel: ReportPanel): boolean {
+  const idle = (value: unknown) => !Number(value);
+  return (
+    panel.tiles.every((tile) => idle(tile.value)) &&
+    panel.bars.every((bar) => bar.items.every((item) => idle(item.value) && !item.count)) &&
+    panel.tables.every((table) => table.rows.length === 0)
+  );
+}
+
 // Количество товара: «18.250» → «18,25», «20.000» → «20». Разряды — как у счёта.
 function quantity(text: string): string {
   const [whole, part = ""] = text.split(".");

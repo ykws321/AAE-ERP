@@ -6,7 +6,7 @@ import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const f = t.clientProfile;
 // Пока ИИ собирает профиль, карточка читает его заново раз в 5 секунд.
@@ -138,6 +138,8 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
   const [adding, setAdding] = useState(false);
   const [field, setField] = useState("needs");
   const [value, setValue] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const refresh = useCallback(() => setTurn((count) => count + 1), []);
 
   useEffect(() => {
@@ -146,9 +148,9 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
       .then((next) => {
         if (!active) return;
         setData(next);
-        setError("");
+        setLost("");
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setLost(problemText(problem)));
     return () => {
       active = false;
     };
@@ -192,8 +194,8 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
     <section className="card-part profile-part">
       <h3>{f.title}</h3>
       <p className="muted">{canEdit ? f.hint : f.hintRead}</p>
-      {error && <ErrorLine text={error} onRetry={refresh} />}
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {(lost || !data) && <Reading error={lost} onRetry={refresh} />}
       {data && !data.state && facts.length === 0 && <p className="muted">{f.empty}</p>}
       {stateLine && <p className="muted">{stateLine}</p>}
       {data?.state === "ready" && data.built_at && (

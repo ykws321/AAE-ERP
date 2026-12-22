@@ -208,15 +208,14 @@ export default function Clients({ me }: { me: Me }) {
           {list.items.length > 0 && (
             <div
               className="rows clients"
-              role="table"
+              role="group"
               aria-label={t.menu.clients}
               aria-busy={list.busy}
             >
-              <div className="rows-head" role="row">
+              {/* Строка — кнопка: чтение вслух называет её целиком, шапка нужна только глазам. */}
+              <div className="rows-head" aria-hidden="true">
                 {Object.values(t.clients.columns).map((title) => (
-                  <span role="columnheader" key={title}>
-                    {title}
-                  </span>
+                  <span key={title}>{title}</span>
                 ))}
               </div>
               {list.items.map((client) => {
@@ -224,12 +223,11 @@ export default function Clients({ me }: { me: Me }) {
                 return (
                   <button
                     className="row"
-                    role="row"
                     type="button"
                     key={client.id}
                     onClick={() => setOpen(client)}
                   >
-                    <span className="cell-name" role="cell">
+                    <span className="cell-name">
                       <b>
                         {client.lead && view !== "leads" && (
                           <em className="row-lead">{t.clients.lead}</em>
@@ -243,16 +241,14 @@ export default function Clients({ me }: { me: Me }) {
                           : client.activity || client.contact_person}
                       </small>
                     </span>
-                    <span className="cell-city" role="cell">
-                      {client.city}
-                    </span>
-                    <span className="cell-phone num" role="cell">
+                    <span className="cell-city">{client.city}</span>
+                    <span className="cell-phone num">
                       {phone ? formatPhone(phone.phone) : <i>{t.clients.noPhone}</i>}
                       {client.contacts.length > 1 && (
                         <small>{t.clients.morePhones(client.contacts.length - 1)}</small>
                       )}
                     </span>
-                    <span className="cell-status" role="cell">
+                    <span className="cell-status">
                       {client.rhythm ? (
                         <span className="badge status-refused">
                           {t.rhythmStatus[client.rhythm.status]}
@@ -261,12 +257,8 @@ export default function Clients({ me }: { me: Me }) {
                         <Status code={client.status} />
                       )}
                     </span>
-                    <span className="cell-date num" role="cell">
-                      {formatDate(client.last_contact_on)}
-                    </span>
-                    <span className="cell-manager" role="cell">
-                      {client.manager_name || client.owner_name}
-                    </span>
+                    <span className="cell-date num">{formatDate(client.last_contact_on)}</span>
+                    <span className="cell-manager">{client.manager_name || client.owner_name}</span>
                   </button>
                 );
               })}

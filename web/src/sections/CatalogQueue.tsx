@@ -56,7 +56,8 @@ function Codes() {
       {list.data && total > 0 && (
         <p className="muted num">{t.queue.count(total, list.data.copies)}</p>
       )}
-      {(error || list.error) && <ErrorLine text={error || list.error} onRetry={list.reload} />}
+      {error && <ErrorLine text={error} />}
+      {!error && list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && <Empty title={t.queue.empty} />}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {list.items.length > 0 && (

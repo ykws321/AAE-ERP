@@ -28,6 +28,9 @@ export default function Payments(props: { me: Me }) {
   const [scope, setScope] = useStartView("day");
   const [day, setDay] = useState(localToday);
   const [data, setData] = useState<PayChecks | null>(null);
+  // Отметка не записана: строка стоит, пока человек не отметит снова или не уйдёт с этого дня.
+  // «Повторить» — только для чтения: после него отметки всё равно не было бы.
+  const [failed, setFailed] = useState({ at: "", text: "" });
   const [error, setError] = useState("");
   const canMark = props.me.actions.includes("payments.check");
 
@@ -68,6 +71,7 @@ export default function Payments(props: { me: Me }) {
   );
   useViews(views, scope, setScope);
 
+  const place = `${scope}|${day}`;
   async function save(row: PayCheck, mark: Mark): Promise<boolean> {
     try {
       const fresh = await postJson<PayCheck>(`${URL}/${row.id}`, mark);
@@ -81,16 +85,17 @@ export default function Payments(props: { me: Me }) {
             }
           : old,
       );
-      setError("");
+      setFailed({ at: "", text: "" });
       void load();
       return true;
     } catch (problem) {
-      setError(problemText(problem));
+      setFailed({ at: place, text: problemText(problem) });
       return false;
     }
   }
 
   const shown = data && data.scope === scope ? data.rows : null;
+  const unmarked = failed.at === place ? failed.text : "";
   return (
     <>
       <SectionHead hint={p.hint} />
@@ -108,7 +113,8 @@ export default function Payments(props: { me: Me }) {
           {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
         </div>
       )}
-      {error && <ErrorLine text={error} onRetry={() => void load()} />}
+      {unmarked && <ErrorLine text={unmarked} />}
+      {!unmarked && error && <ErrorLine text={error} onRetry={() => void load()} />}
       {!shown && !error && <p className="muted loading">{t.loading}</p>}
       {shown && shown.length === 0 && <Empty title={p.empty[scope]} />}
       {shown && shown.length > 0 && (

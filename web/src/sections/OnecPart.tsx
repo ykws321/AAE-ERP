@@ -7,7 +7,7 @@ import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../for
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { OnecBase, OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
-import { ErrorLine, Modal, Tiles } from "../ui";
+import { ErrorLine, Modal, Reading, Tiles } from "../ui";
 
 const API = "/api/v1/console/onec";
 // Консоль читает состояние обмена раз в 30 секунд: прогон идёт раз в 15 минут.
@@ -24,7 +24,7 @@ function Load(props: { title: string; load: OnecLoad }) {
   const { load } = props;
   return (
     <div className="onec-load">
-      <h3>{props.title}</h3>
+      <h3 aria-level={2}>{props.title}</h3>
       <Tiles>
         <div className="stat-tile">
           <span>{o.runs}</span>
@@ -163,6 +163,8 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
 export default function OnecPart() {
   const [data, setData] = useState<OnecOverview | null>(null);
   const [error, setError] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const [busy, setBusy] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [turn, setTurn] = useState(0);
@@ -174,9 +176,9 @@ export default function OnecPart() {
         .then((answer) => {
           if (!active) return;
           setData(answer);
-          setError("");
+          setLost("");
         })
-        .catch((problem) => active && setError(problemText(problem)));
+        .catch((problem) => active && setLost(problemText(problem)));
     void load();
     const timer = window.setInterval(() => void load(), EVERY_MS);
     return () => {
@@ -214,8 +216,8 @@ export default function OnecPart() {
     data?.state === "ok" ? "stage-closed" : data?.state === "never" ? "" : "state-failed";
   return (
     <>
-      {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {(lost || !data) && <Reading error={lost} onRetry={() => setTurn((value) => value + 1)} />}
       {data && (
         <>
           <section className="console-block">

@@ -92,24 +92,22 @@ function Staff() {
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {list.items.length > 0 && (
-        <div className="rows people" role="table" aria-label={t.menu.access}>
-          <div className="rows-head" role="row">
+        <div className="rows people" role="group" aria-label={t.menu.access}>
+          {/* Строка — кнопка: чтение вслух называет её целиком, шапка нужна только глазам. */}
+          <div className="rows-head" aria-hidden="true">
             {Object.values(columns).map((title) => (
-              <span role="columnheader" key={title}>
-                {title}
-              </span>
+              <span key={title}>{title}</span>
             ))}
           </div>
           {list.items.map((person) => (
             <button
               className="row"
-              role="row"
               type="button"
               key={person.id}
               disabled={!manages}
               onClick={() => setOpen(person)}
             >
-              <span className="cell-name" role="cell">
+              <span className="cell-name">
                 <b>{fullName(person) || person.email}</b>
                 <small>
                   {[
@@ -120,15 +118,13 @@ function Staff() {
                     .join(DOT)}
                 </small>
               </span>
-              <span className="cell-role" role="cell">
-                {t.roles[person.role] ?? person.role}
-              </span>
-              <span className="cell-status" role="cell">
+              <span className="cell-role">{t.roles[person.role] ?? person.role}</span>
+              <span className="cell-status">
                 <span className={person.is_active ? "badge" : "badge status-refused"}>
                   {person.is_active ? t.access.active : t.access.off}
                 </span>
               </span>
-              <span className="cell-date num" role="cell">
+              <span className="cell-date num">
                 {formatDate(person.last_login) || <i>{t.access.never}</i>}
               </span>
             </button>
@@ -448,6 +444,8 @@ function Rights() {
   const [roles, setRoles] = useState<RoleRights[] | null>(null);
   const [role, setRole] = useState("");
   const [error, setError] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const [busy, setBusy] = useState("");
 
   const [round, setRound] = useState(0);
@@ -455,9 +453,9 @@ function Rights() {
     getJson<{ roles: RoleRights[] }>("/api/v1/rights")
       .then((data) => {
         setRoles(data.roles);
-        setError("");
+        setLost("");
       })
-      .catch((problem: unknown) => setError(problemText(problem)));
+      .catch((problem: unknown) => setLost(problemText(problem)));
   }, [round]);
 
   const current = roles?.find((row) => row.role === role) ?? roles?.[0];
@@ -503,8 +501,8 @@ function Rights() {
   return (
     <>
       <SectionHead />
-      {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!roles && !error && <p className="muted loading">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {!roles && <Reading error={lost} onRetry={() => setRound((value) => value + 1)} />}
       {roles && !current && <p className="muted">{t.access.rightsNone}</p>}
       {current && (
         <div className="form">
@@ -520,7 +518,7 @@ function Rights() {
               .filter((item) => item.kind === "section")
               .map((item) => line(item, t.menu[item.code] ?? item.code))}
           </fieldset>
-          <h3>{t.access.rightsActions}</h3>
+          <h3 aria-level={2}>{t.access.rightsActions}</h3>
           {groups.map(({ group, items }) => (
             <fieldset className="checks pairs" key={group}>
               <legend>{t.access.rightGroups[group] ?? group}</legend>

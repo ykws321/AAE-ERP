@@ -101,7 +101,7 @@ export default function Pairs({
     <Modal title={t.pairs.title} wide sticky onClose={() => onClose(merged)}>
       {left > 0 && <p className="muted hint">{t.pairs.hint}</p>}
       <div className="pairs-bar">
-        <span className="num">{list.data ? t.pairs.left(left) : t.loading}</span>
+        <span className="num">{list.data ? t.pairs.left(left) : list.error ? "" : t.loading}</span>
         {head && (
           <button className="link" type="button" disabled={busy} onClick={scan}>
             {busy ? t.pairs.scanning : t.pairs.scan}
@@ -113,8 +113,12 @@ export default function Pairs({
           {note}
         </p>
       )}
-      {(error || list.error) && <ErrorLine text={error || list.error} />}
-      {list.data && shown.length === 0 && left === 0 && <p className="muted">{t.pairs.empty}</p>}
+      {error && <ErrorLine text={error} />}
+      {!error && list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {/* Поиск не удался: «не нашла» было бы неправдой. */}
+      {list.data && !error && shown.length === 0 && left === 0 && (
+        <p className="muted">{t.pairs.empty}</p>
+      )}
       <ul className="pairs" aria-busy={busy || list.busy}>
         {shown.map((pair) => {
           const open = head || !pair.needs_head;

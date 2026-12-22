@@ -240,7 +240,7 @@ p.muted.hint {
     padding-right: 8px;
     overflow: auto;
   }
-  .board-column > h3 {
+  .board-column > h2 {
     position: sticky;
     top: 0;
     z-index: 1;
@@ -272,7 +272,7 @@ p.muted.hint {
   justify-self: start;
   margin: 0;
 }
-.board-column h3,
+.board-column h2,
 .day-block > h2 {
   display: flex;
   gap: 8px;
@@ -283,7 +283,7 @@ p.muted.hint {
   font-size: var(--t-m);
   border-bottom: 1px solid var(--line);
 }
-.board-column h3 .num,
+.board-column h2 .num,
 .day-block > h2 .num {
   font-weight: 600;
   color: var(--ink-2);
@@ -6462,7 +6462,7 @@ button.stat-tile:hover {
   margin: 0 0 4px;
   font-size: var(--t-l);
 }
-.price-card-warn {
+.notice-warn {
   padding: 8px 12px;
   margin: 0 0 12px;
   color: var(--warn);

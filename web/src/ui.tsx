@@ -80,10 +80,10 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
     <div className="board">
       {columns.map((column) => (
         <section className="board-column" key={column.key} aria-label={column.title}>
-          <h3>
+          <h2>
             {column.title}
             {count(column)}
-          </h3>
+          </h2>
           {column.body}
         </section>
       ))}
@@ -188,7 +188,7 @@ export function ActionMenu({
         className={text ? "ghost with-icon" : "ghost icon-only"}
         type="button"
         disabled={disabled}
-        aria-label={t.shell.actions}
+        aria-label={text ? undefined : t.shell.actions}
         title={t.shell.actions}
         aria-haspopup="true"
         aria-expanded={anchor !== null}

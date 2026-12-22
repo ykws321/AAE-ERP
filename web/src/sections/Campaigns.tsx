@@ -1250,6 +1250,8 @@ export default function Campaigns() {
   }, [load, turn, view]);
 
   const noChannels = setup !== null && setup.channels.length === 0;
+  const blocked = noChannels && setup.can_work;
+  const idle = !auto && shown !== null && shown.items.length === 0;
   return (
     <>
       <SectionHead hint={chains ? c.chainsHint : auto ? c.autoHint : c.hints[view]}>
@@ -1277,13 +1279,19 @@ export default function Campaigns() {
           </>
         )}
       </SectionHead>
-      {noChannels && setup?.can_work && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
+      {/* 1 сообщение на пустой экран: без номера «Черновиков нет» ничего не добавляет (T62). */}
+      {blocked && idle && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
+      {blocked && !idle && (
+        <p className="notice-warn">
+          {c.noChannels} {c.noChannelsHint}
+        </p>
+      )}
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
       {chains && setup && <Chains setup={setup} />}
       {auto && !chains && setup && <AutoMessages setup={setup} />}
       {!auto && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
       {!auto && !shown && !error && <p className="muted loading">{t.loading}</p>}
-      {!auto && shown && shown.items.length === 0 && <Empty title={c.empty[view]} />}
+      {idle && !blocked && <Empty title={c.empty[view]} />}
       {!auto && shown && shown.items.length > 0 && (
         <div className="order-attention">
           {shown.items.map((row) => (
