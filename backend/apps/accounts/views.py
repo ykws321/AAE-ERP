@@ -15,7 +15,7 @@ from apps.audit.models import AuditLog
 from config.api import me_payload
 from config.errors import ApiProblem
 
-from . import service
+from . import service, sessions
 from .models import Role, normalize_email
 
 
@@ -134,8 +134,74 @@ def login_code_view(request):
 def logout_view(request):
     if request.user.is_authenticated:
         audit.record("auth.logout", actor=request.user, request=request)
+        sessions.end(request.user, only=request.login_session.pk)
         logout(request)
     return JsonResponse({"ok": True})
+
+
+def _problem(problem: ApiProblem) -> JsonResponse:
+    return JsonResponse({"error": problem.code}, status=problem.status)
+
+
+@require_POST
+@csrf_protect
+def alive_view(request):
+    """Человек работает: срок сессии и простоя начинается заново (S95)."""
+    try:
+        sessions.touch(request)
+    except ApiProblem as problem:
+        return _problem(problem)
+    return JsonResponse({"ok": True})
+
+
+@require_GET
+@ensure_csrf_cookie
+def lock_view(request):
+    """Экран блокировки: чей он и чем открывается."""
+    try:
+        return JsonResponse(sessions.lock_state(request))
+    except ApiProblem as problem:
+        return _problem(problem)
+
+
+UNLOCK_TRIES = "unlock_tries"
+
+
+@require_POST
+@csrf_protect
+def unlock_view(request):
+    """Открывает экран после простоя: код приложения, без него — пароль. 5 неверных ответов —
+    вход начинается с пароля. Неверный ответ идёт в общий лимит входа."""
+    try:
+        payload = json.loads(request.body or b"{}")
+    except ValueError, UnicodeDecodeError:
+        return JsonResponse({"error": "bad_request"}, status=400)
+    secret = payload.get("secret") if isinstance(payload, dict) else None
+    if not isinstance(secret, str):
+        return JsonResponse({"error": "bad_request"}, status=400)
+    try:
+        locked = sessions.locked(request)
+    except ApiProblem as problem:
+        return _problem(problem)
+    user = request.user
+    if not locked:
+        return JsonResponse(me_payload(user))
+    if service.email_locked(user.email, request=request):
+        return JsonResponse({"error": "too_many_attempts"}, status=429)
+    by_code = user.totp_on is not None
+    if service.check_code(user, secret) if by_code else user.check_password(secret[:200]):
+        request.session.pop(UNLOCK_TRIES, None)
+        sessions.opened(request)
+        return JsonResponse(me_payload(user))
+    audit.record("auth.login_failed", request=request,
+                 data={"email": user.email, "reason": "unlock"})  # fmt: skip
+    tries = request.session.get(UNLOCK_TRIES, 0) + 1
+    if tries >= CODE_TRIES:
+        sessions.end(user, only=request.login_session.pk)
+        logout(request)
+        return JsonResponse({"error": "unauthorized"}, status=401)
+    request.session[UNLOCK_TRIES] = tries
+    return JsonResponse({"error": "bad_code" if by_code else "wrong_password"}, status=401)
 
 
 @require_GET

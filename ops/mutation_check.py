@@ -16,6 +16,35 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Входы (S95): простой закрывает экран, действие его не открывает, чужой вход не закрыть.
+    (
+        "apps/accounts/sessions.py",
+        "            elif is_locked(row) and not request.path.startswith(OPEN):",
+        "            elif False:",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "LoginSession.objects.filter(pk=row.pk, locked_at=None).update",
+        "LoginSession.objects.filter(pk=row.pk).update",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "    if is_locked(row):\n        _lock(row, request)\n",
+        "    if False:\n        _lock(row, request)\n",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "return rows.filter(ended_at=None, active_at__gt=since)",
+        "return rows.filter(active_at__gt=since)",
+    ),
+    ("apps/accounts/sessions.py", "    request.session.modified = True  # срок", "    # срок"),
+    (
+        "apps/accounts/service.py",
+        'raise ApiProblem(403, "forbidden")\n    with transaction.atomic():\n        return',
+        "pass\n    with transaction.atomic():\n        return",
+    ),
+    ("apps/accounts/views.py", "    if tries >= CODE_TRIES:", "    if False:"),
+    ("apps/accounts/service.py", "        sessions.end(user, keep=current_id)\n", ""),
     # Подсказки спроса (S80): слабый признак — не пара, чужой вопрос не виден, похожее — не то.
     ("apps/demand/hints.py", "len(was) >= 2 and min(now) > max(was)", "min(now) > max(was)"),
     ("apps/demand/hints.py", "min(now) > max(was) and new not in", "new not in"),

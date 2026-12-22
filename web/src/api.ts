@@ -62,10 +62,20 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     throw new ApiError(0, "server_error");
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await errorCode(response));
+    const code = await errorCode(response);
+    // Сервер закрыл экран (S95): блокировка после простоя или вход закрыт с другого устройства.
+    if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {
+      window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: sessionEnd(code) }));
+    }
+    throw new ApiError(response.status, code);
   }
   return response;
 }
+
+// Событие для App: показать экран блокировки или вход.
+export const SESSION_END = "aae-session-end";
+export type SessionEnd = "locked" | "anonymous";
+const sessionEnd = (code: string): SessionEnd => (code === "locked" ? "locked" : "anonymous");
 
 function post(path: string, body: object = {}): Promise<Response> {
   return send(path, {
@@ -127,11 +137,10 @@ export function fileName(header: string): string {
   return plain ? plain[1] : "file";
 }
 
-export async function fetchMe(): Promise<Me | null> {
+export async function fetchMe(): Promise<Me | SessionEnd> {
   const response = await fetch("/api/v1/me", { credentials: "same-origin" });
-  if (response.status === 401) {
-    return null;
-  }
+  if (response.status === 401) return "anonymous";
+  if (response.status === 423) return "locked";
   if (!response.ok) {
     throw new ApiError(response.status, "server_error");
   }
@@ -146,6 +155,22 @@ export async function login(email: string, password: string): Promise<LoginStep>
 export async function loginCode(code: string): Promise<Me> {
   const response = await post("/api/auth/login/code", { code });
   return (await response.json()) as Me;
+}
+
+// Экран блокировки (S95): чем открыть и чей это вход.
+export type LockState = { name: string; email: string; factor: "code" | "password" };
+
+export async function fetchLock(): Promise<LockState> {
+  return getJson<LockState>("/api/auth/lock");
+}
+
+export async function unlock(secret: string): Promise<Me> {
+  return postJson<Me>("/api/auth/unlock", { secret });
+}
+
+// Человек работает: срок сессии и блокировки начинается заново.
+export async function touchSession(): Promise<void> {
+  await post("/api/auth/alive");
 }
 
 export async function logout(): Promise<void> {

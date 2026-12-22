@@ -21,7 +21,7 @@ from apps.audit.service import events, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import totp
+from . import sessions, totp
 from .models import Role, RoleGrant, User, normalize_email
 from .permissions import (
     grants_of,
@@ -224,6 +224,8 @@ def update_user(actor: User, user_id: int, *, changes: dict, request=None) -> Us
                 done[name] = True
         if done:
             user.save()
+        if done.get("is_active") is False:
+            sessions.end(user)  # вернули сотрудника — старые входы не оживают
     if done:
         record("access.user_updated", actor=actor, request=request, obj=user, data=done)
     return user
@@ -239,6 +241,7 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         _check_password(password, user)
         user.set_password(password)
         user.save(update_fields=["password"])
+        sessions.end(user)
     record("access.password_reset", actor=actor, request=request, obj=user)
 
 
@@ -385,12 +388,14 @@ def drop_totp(user: User) -> None:
     user.save(update_fields=["totp_token", "totp_pending", "totp_on"])
 
 
-def totp_reset(actor: User, user_id: int, *, request=None) -> User:
-    """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе."""
+def totp_reset(actor: User, user_id: int, *, current_id=None, request=None) -> User:
+    """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе.
+    Входы закрываются: на потерянном телефоне CRM могла остаться открытой."""
     with transaction.atomic():
         user = _target(actor, user_id)
         _not_beyond(actor, user)
         drop_totp(user)
+        sessions.end(user, keep=current_id)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user
 
@@ -529,6 +534,27 @@ def set_person_section(actor: User, user_id: int, *, code: str, allowed: bool,
         record("access.section_changed", actor=actor, request=request, obj=user,
                data={"code": code, "allowed": allowed})  # fmt: skip
     return view
+
+
+# --- Входы сотрудника (S95) -----------------------------------------------------------------
+
+
+def _login_target(actor: User, user_id: int) -> User:
+    """Входы других людей видит и закрывает только владелец платформы."""
+    if actor.role != OWNER:
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        return _target(actor, user_id)
+
+
+def person_logins(actor: User, user_id: int, current_id: int) -> list[dict]:
+    return sessions.logins(_login_target(actor, user_id), current_id)
+
+
+def close_logins(actor: User, user_id: int, *, login_id, current_id: int, request) -> list[dict]:
+    user = _login_target(actor, user_id)
+    sessions.close(actor, user, login_id=login_id, current_id=current_id, request=request)
+    return sessions.logins(user, current_id)
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

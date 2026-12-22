@@ -9,6 +9,7 @@ import type { ThemeMode } from "../themeMode";
 import { Modal, NoteLine, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 import { CodeSetup } from "./SecondFactor";
+import { Sessions } from "./Sessions";
 import { TelegramPart } from "./TelegramParts";
 
 // Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
@@ -208,6 +209,7 @@ export default function Profile(props: {
         </button>
       </form>
       <SecondFactorPart me={props.me} onMe={props.onMe} />
+      <Sessions />
       <TelegramPart />
     </Modal>
   );

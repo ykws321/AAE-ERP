@@ -7,6 +7,7 @@ import {
   login,
   logout,
   postJson,
+  SESSION_END,
   setup,
   upload,
 } from "./api";
@@ -52,9 +53,9 @@ afterEach(() => {
 });
 
 describe("fetchMe", () => {
-  it("returns null when nobody is logged in", async () => {
+  it("says that nobody is logged in", async () => {
     fetchMock.mockResolvedValueOnce(json(401, { detail: "Unauthorized" }));
-    expect(await fetchMe()).toBeNull();
+    expect(await fetchMe()).toBe("anonymous");
   });
 
   it("returns the user", async () => {
@@ -65,6 +66,39 @@ describe("fetchMe", () => {
   it("throws on a server error", async () => {
     fetchMock.mockResolvedValueOnce(json(500, {}));
     await expect(fetchMe()).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("closed session", () => {
+  const ended = vi.fn<(kind: string) => void>();
+  const onEnd = (event: Event) => ended((event as CustomEvent<string>).detail);
+  beforeEach(() => {
+    ended.mockReset();
+    window.addEventListener(SESSION_END, onEnd);
+  });
+  afterEach(() => window.removeEventListener(SESSION_END, onEnd));
+
+  it.each([
+    [423, "locked", "locked"],
+    [401, "unauthorized", "anonymous"],
+  ])("answer %i %s shows the %s screen", async (status, code, kind) => {
+    fetchMock.mockResolvedValueOnce(json(status, { error: code }));
+    await expect(getJson("/api/v1/orders/list")).rejects.toBeInstanceOf(ApiError);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(kind);
+  });
+
+  it("wrong password at login and a refusal keep the screen", async () => {
+    document.cookie = "csrftoken=x; path=/";
+    fetchMock.mockResolvedValueOnce(json(401, { error: "invalid_credentials" }));
+    await expect(login("a@b.kz", "x")).rejects.toBeInstanceOf(ApiError);
+    fetchMock.mockResolvedValueOnce(json(403, { error: "forbidden" }));
+    await expect(getJson("/api/v1/orders/list")).rejects.toBeInstanceOf(ApiError);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("fetchMe tells a locked session from no session", async () => {
+    fetchMock.mockResolvedValueOnce(json(423, { error: "locked" }));
+    expect(await fetchMe()).toBe("locked");
   });
 });
 

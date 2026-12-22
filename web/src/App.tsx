@@ -32,7 +32,19 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { browserStore } from "./browser";
-import { ApiError, fetchMe, fetchSetup, login, loginCode, logout } from "./api";
+import {
+  ApiError,
+  fetchLock,
+  fetchMe,
+  fetchSetup,
+  login,
+  loginCode,
+  logout,
+  SESSION_END,
+  unlock,
+} from "./api";
+import type { LockState, SessionEnd } from "./api";
+import { watchActivity } from "./activity";
 import type { Me } from "./api";
 import { OpenDialog, OpenSection, PageHeading, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
@@ -108,6 +120,7 @@ type State =
   | { kind: "loading" }
   | { kind: "failed" }
   | { kind: "anonymous" }
+  | { kind: "locked" }
   | { kind: "setup"; code: boolean }
   | { kind: "user"; me: Me };
 
@@ -118,7 +131,8 @@ export default function App() {
     let active = true;
     fetchMe()
       .then(async (me) => {
-        if (me) return { kind: "user", me } as State;
+        if (me === "locked") return { kind: "locked" } as State;
+        if (me !== "anonymous") return { kind: "user", me } as State;
         // Никто не вошёл. В пустой системе вместо входа идёт экран первого запуска.
         const first = await fetchSetup();
         return (
@@ -136,11 +150,33 @@ export default function App() {
     };
   }, []);
 
+  // Сервер закрыл сессию (S95): экран с данными уходит сразу, на любом разделе.
+  useEffect(() => {
+    const end = (event: Event) => {
+      const kind = (event as CustomEvent<SessionEnd>).detail;
+      setState((now) => (now.kind === "user" || now.kind === "locked" ? { kind } : now));
+    };
+    window.addEventListener(SESSION_END, end);
+    return () => window.removeEventListener(SESSION_END, end);
+  }, []);
+
+  // Действия человека продлевают сессию. Простой проверяет сервер: он и решает, закрыть ли экран.
+  const working = state.kind === "user";
+  useEffect(() => (working ? watchActivity() : undefined), [working]);
+
   return (
     <>
       {state.kind === "loading" && <p className="center">{t.loading}</p>}
       {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
       {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
+      {state.kind === "locked" && (
+        <LockScreen
+          onOpen={(me) => setState({ kind: "user", me })}
+          onLogout={() => {
+            void logout().finally(() => setState({ kind: "anonymous" }));
+          }}
+        />
+      )}
       {state.kind === "setup" && (
         <SetupForm
           needCode={state.code}
@@ -293,6 +329,91 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
         )}
         <button className="primary" type="submit" disabled={busy}>
           {busy ? t.login.wait : t.login.submit}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+// Экран блокировки (S95): данных под ним нет. Открывает код приложения, без него — пароль.
+function LockScreen(props: { onOpen: (me: Me) => void; onLogout: () => void }) {
+  const [lock, setLock] = useState<LockState | null>(null);
+  const [secret, setSecret] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { onLogout } = props;
+
+  useEffect(() => {
+    let active = true;
+    fetchLock()
+      .then((state) => active && setLock(state))
+      .catch((problem: unknown) => {
+        if (!active) return;
+        const code = problem instanceof ApiError ? problem.code : "server_error";
+        // Входа больше нет: срок сессии вышел или её закрыли. Нет связи — это не выход.
+        if (code === "unauthorized") onLogout();
+        else setError(errorText(code));
+      });
+    return () => {
+      active = false;
+    };
+    // Спрашиваем 1 раз при открытии экрана.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      props.onOpen(await unlock(secret));
+    } catch (problem) {
+      const code = problem instanceof ApiError ? problem.code : "server_error";
+      if (code === "unauthorized") {
+        onLogout();
+        return;
+      }
+      setError(code === "wrong_password" ? t.lock.wrong : errorText(code));
+      setSecret("");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login">
+      <form className="surface" onSubmit={submit}>
+        <BrandLine />
+        <h2>{t.lock.title}</h2>
+        {lock && (
+          <>
+            {/* Менеджер паролей узнаёт учётную запись по почте. */}
+            <input type="hidden" autoComplete="username" value={lock.email} readOnly />
+            <p>
+              <b>{lock.name || lock.email}</b>
+            </p>
+            <p className="muted">{lock.factor === "code" ? t.lock.hintCode : t.lock.hintPassword}</p>
+            {lock.factor === "code" ? (
+              <CodeField value={secret} onChange={setSecret} />
+            ) : (
+              <PasswordField
+                label={t.login.password}
+                autoComplete="current-password"
+                value={secret}
+                onChange={setSecret}
+              />
+            )}
+          </>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="primary" type="submit" disabled={busy || !lock}>
+          {busy ? t.login.wait : t.lock.submit}
+        </button>
+        <button className="link" type="button" onClick={onLogout}>
+          {t.lock.leave}
         </button>
       </form>
     </main>

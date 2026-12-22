@@ -10,6 +10,7 @@ import { useViews } from "../nav";
 import { sectionName, t } from "../strings";
 import { ErrorLine, Modal, NoteLine, PageTitle, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
+import { Sessions } from "./Sessions";
 
 type Person = {
   id: number;
@@ -348,6 +349,9 @@ function EditPerson(props: {
       {/* Разделы человека ведёт владелец платформы: только он выдаёт роль владельца. */}
       {!props.mine && props.roles.includes("platform_owner") && person.role !== "platform_owner" &&
         person.role !== "agent" && <PersonSections id={person.id} role={person.role} />}
+      {!props.mine && props.roles.includes("platform_owner") && person.role !== "agent" && (
+        <Sessions userId={person.id} />
+      )}
       {!props.mine && !locked && (
         <section className="form">
           <h3>{t.secondFactor.title}</h3>
