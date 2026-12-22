@@ -198,6 +198,7 @@ export const t = {
     bad_base: "Выберите базу 1С: официальную или вторую.",
     wrong_base: "Задания 1С выполняет коннектор официальной базы.",
     bad_right: "Такого раздела или действия нет.",
+    pair_decided: "На эту пару уже ответили. Обновите страницу.",
     right_locked: "Это право меняет только владелец платформы.",
     right_not_yours: "Выдать можно только право, которое есть у вас.",
     section_not_yours: "У сотрудника есть право, которое у вас снято. Это делает владелец платформы.",
@@ -1916,6 +1917,8 @@ export const t = {
     "jobs.prune": "Чистка очереди заданий",
     "orders.reserve": "Снятие резерва заказов через 3 дня",
     "demand.arrivals": "Лист ожидания: приход товара по срезу 1С",
+    "demand.pairs": "Пары товаров по продажам 1С",
+    "demand.asks": "Вопросы о товаре, которого нет",
     "deals.rhythm": "Ритм клиентов и сигналы возврата",
     "deals.growth": "Белые пятна: сделки «Развитие клиента»",
     "pricelists.hints": "Подбор рубрик прайса с ИИ",
@@ -3668,6 +3671,8 @@ export const t = {
     "demand.waiting_added": "Клиент в листе ожидания",
     "demand.waiting_closed": "Запись листа ожидания закрыта",
     "demand.arrived": "Товар из листа ожидания пришёл",
+    "demand.pair_decided": "Ответ на пару товаров",
+    "demand.ask_dismissed": "Вопрос о товаре закрыт: не спрос",
     "demand.told": "Клиенту сообщили о приходе: запись закрыта",
     "demand.lost_logged": "Записан отказ клиента",
     "campaigns.approved": "Кампанию утвердил РОП",
@@ -4639,6 +4644,35 @@ export const t = {
       "Менеджер увидит отметку в строке заказа. Задача закроется сама, когда бухгалтер оприходует товар в 1С.",
     purchaseWaitReceipt: "Ждём поступление в 1С",
     openOrder: "Открыть заказ",
+    // Подсказки спроса (S80): пары товаров и вопросы клиентов.
+    views: { list: "Все товары", pairs: "Пары товаров" } as Record<string, string>,
+    pairsHint:
+      "Система нашла пары в продажах 1С за год. Ответьте на каждую: замена появится в заказе, когда товара нет, спутник — кнопкой «Берут вместе».",
+    pairsCount: (total: number) => `Ждут ответа: ${total}`,
+    pairsNone: "Пар без ответа нет",
+    pairsNoneHint: "Система ищет новые пары раз в сутки.",
+    pairKinds: { swap: "Замена", together: "Берут вместе" } as Record<string, string>,
+    pairText: (kind: string, clients: number) =>
+      kind === "swap"
+        ? `Перешли с одного товара на другой, клиентов: ${clients}`
+        : `Взяли оба товара в 1 документе, клиентов: ${clients}`,
+    pairAccept: { swap: "Да, замена", together: "Да, вместе" } as Record<string, string>,
+    pairReject: "Нет",
+    pairLabel: (answer: string, product: string, other: string) =>
+      `${answer}: ${product} и ${other}`,
+    companions: "Берут вместе:",
+    companionHint: "Клиенты берут этот товар вместе с товарами заказа",
+    asks: "Спросили, а товара нет",
+    askAbsent: "точного совпадения в каталоге нет",
+    askNoStock: (product: string) => `${product}: на складе 0`,
+    askLog: "Записать отказ",
+    askTitle: (name: string) => `Отказ клиента: ${name}`,
+    askHint: "Отказ попадёт в отчёт «Товары» для закупа.",
+    askDocs: "Документы",
+    askDocsNames: { without: "Без документов", with: "С документами" } as Record<string, string>,
+    askDrop: "Не спрос",
+    askMore: (count: number) => `Показать ещё ${count}`,
+    askOpen: "Диалог",
   },
 };
 

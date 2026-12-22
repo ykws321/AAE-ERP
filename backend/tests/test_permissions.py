@@ -195,10 +195,14 @@ def test_every_route_names_its_section():
                         wanted = "prices.edit"
                     assert action == wanted, f"{full} must require {wanted}"
                 # Лист ожидания и отказы (S35): раздел «Заказы», отдел продаж.
+                # Пары товаров (S80) решает закуп: раздел «Товары», право на замены.
                 if full.startswith("/demand"):
-                    assert operation.view_func.section == "orders", f"{full} is not in orders"
+                    section, wanted = "orders", "orders.work"
+                    if full.startswith("/demand/pairs"):
+                        section, wanted = "products", "catalog.substitutes"
+                    assert operation.view_func.section == section, f"{full} is not in {section}"
                     action = getattr(operation.view_func, "action", None)
-                    assert action == "orders.work", f"{full} must require orders.work"
+                    assert action == wanted, f"{full} must require {wanted}"
                 # Замены товара задаёт закуп (S35).
                 if full == "/products/{product_id}/substitutes":
                     action = getattr(operation.view_func, "action", None)

@@ -33,6 +33,7 @@ def day(user) -> dict:
         out["drafts"] = agent.ready_drafts(user)
         # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
         out["arrived"] = demand.arrived_count(user)
+        out["asks"] = demand.asks_count(user)
     money = reports.headline(user)
     if money:
         out["money"] = money

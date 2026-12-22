@@ -245,6 +245,8 @@ export type RoleDay = {
   drafts: number | null;
   // Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
   arrived?: number | null;
+  // Вопросы клиентов о товаре, которого нет (S80).
+  asks?: number | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
   // Проверка оплат (T32): строки без отметки и обещания на сегодня.
@@ -1107,6 +1109,28 @@ export interface WaitingItem {
   state: "waiting" | "arrived" | "done" | "cancelled";
   created_at: string;
   arrived_at: string | null;
+}
+
+// Пара товаров из продаж 1С (S80): замена или «берут вместе». Отвечает человек.
+export interface ProductPair {
+  id: number;
+  kind: "swap" | "together";
+  product: ProductRef;
+  other: ProductRef;
+  clients: number;
+}
+
+// Вопрос клиента о товаре, которого нет (S80).
+export interface ProductAsk {
+  id: number;
+  dialog_id: number;
+  client_id: number;
+  client: string;
+  name: string;
+  product: string;
+  unit: string;
+  text: string;
+  sent_at: string;
 }
 
 export interface OrderFile {

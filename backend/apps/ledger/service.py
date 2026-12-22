@@ -578,6 +578,22 @@ def client_groups(since) -> dict[int, set[str]]:
     return dict(found)
 
 
+def baskets_since(since) -> list[tuple]:
+    """Строки реализаций с дня since для поиска пар товаров (S80): контрагент, документ, день,
+    товар. Копия товара считается его главной записью."""
+    rows = _sold_since(since).filter(sale__counterparty__isnull=False)
+    return [
+        (party, sale, day, main or product)
+        for party, sale, day, product, main in rows.values_list(
+            "sale__counterparty_id",
+            "sale_id",
+            "sale__day",
+            "product_id",
+            "product__duplicate_of_id",
+        )
+    ]
+
+
 def buyers_since(since, product_ids=None) -> set[int]:
     """Клиенты CRM с реализацией 1С с дня since; product_ids — только с этими товарами."""
     rows = _sold_since(since).filter(sale__counterparty__client__isnull=False)

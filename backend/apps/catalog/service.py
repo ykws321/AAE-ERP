@@ -317,11 +317,9 @@ def search_products(
     return page, total
 
 
-def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[dict]:
-    """Товары для ответа агента по словам сообщения клиента. Больше совпавших слов — выше.
-
-    Слово короче 4 букв система не ищет: «мне», «для». prices: в ответе цены по типам цен.
-    """
+def _by_words(text: str) -> list[tuple[Product, int]]:
+    """Товары и число совпавших слов текста: больше слов — выше. Слово короче 4 букв система не
+    ищет: «мне», «для»."""
     words = [word for word in name_key(text).split() if len(word) >= 4][:12]
     if not words:
         return []
@@ -331,9 +329,25 @@ def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[d
     for stem in stems:
         for product in rows.filter(name_key__contains=stem)[:50]:
             found.setdefault(product.pk, [product, 0])[1] += 1
-    best = sorted(found.values(), key=lambda pair: (-pair[1], pair[0].name_key))[:limit]
+    return sorted(
+        ((product, count) for product, count in found.values()),
+        key=lambda pair: (-pair[1], pair[0].name_key),
+    )
+
+
+def match_ids(text: str) -> tuple[list[int], bool]:
+    """Товары, где совпало больше всего слов текста, и совпали ли все слова (S80)."""
+    found = _by_words(text)
+    words = {word for word in name_key(text).split() if len(word) >= 4}
+    best = found[0][1] if found else 0
+    return [product.pk for product, count in found if count == best], best >= len(words) > 0
+
+
+def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[dict]:
+    """Товары для ответа агента по словам сообщения клиента. Больше совпавших слов — выше.
+    prices: в ответе цены по типам цен."""
     result = []
-    for product, _ in best:
+    for product, _ in _by_words(text)[:limit]:
         card = {"товар": product.name, "единица": product.unit}
         if product.pack_size:
             card["фасовка"] = f"{product.pack_size.normalize():f} {product.pack_unit}".strip()

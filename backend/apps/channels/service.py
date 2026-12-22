@@ -1607,6 +1607,26 @@ def client_messages(client_id: int, limit: int) -> list[Message]:
     return list(rows)[::-1]
 
 
+def client_texts(since: datetime) -> list[Message]:
+    """Сообщения клиентов с карточкой с момента since для поиска вопросов о товаре (S80): текст
+    или расшифровка голосового. Истории, личных и служебных диалогов нет."""
+    rows = (
+        Message.objects.filter(direction=Message.Direction.IN, history=False, sent_at__gte=since,
+                               deleted="", dialog__client__isnull=False,
+                               dialog__is_personal=False, dialog__is_staff=False)
+        .exclude(text="", transcript="")
+        .select_related("dialog")
+    )  # fmt: skip
+    return list(rows.order_by("id"))
+
+
+def dialog_ids(user):
+    """Диалоги номеров сотрудника: подзапрос для списков других модулей (S80). Нет права на
+    диалоги или раздел «Сообщения» убран — пусто: чужой раздел текста клиента не покажет."""
+    rows = Dialog.objects.filter(channel__in=visible_channels(user))
+    return (rows if has_action(user, "chat.work") else rows.none()).values("pk")
+
+
 def new_messages(channel_id: int, after: int, limit: int) -> tuple[list[int], int]:
     """Диалоги с сообщениями новее after: не больше limit сообщений по порядку.
 

@@ -94,3 +94,77 @@ class Lost(models.Model):
 
     def __str__(self):
         return f"{self.name}:{self.reason}"
+
+
+class Pair(models.Model):
+    """Пара товаров, которую система нашла в продажах 1С (S80). Человек отвечает на каждую.
+
+    swap — «other вместо product»: принятая пара идёт в замены товара.
+    together — «other берут вместе с product»: принятую пару предлагает форма заказа.
+    """
+
+    class Kind(models.TextChoices):
+        SWAP = "swap", "замена"
+        TOGETHER = "together", "берут вместе"
+
+    class State(models.TextChoices):
+        NEW = "new", "ждёт ответа"
+        ACCEPTED = "accepted", "принята"
+        REJECTED = "rejected", "отклонена"
+
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    product = models.ForeignKey("catalog.Product", on_delete=models.CASCADE, related_name="+")
+    other = models.ForeignKey("catalog.Product", on_delete=models.CASCADE, related_name="+")
+    clients = models.PositiveIntegerField()  # сколько клиентов дали этот признак
+    state = models.CharField(max_length=8, choices=State.choices, default=State.NEW)
+    found_at = models.DateTimeField(auto_now=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        verbose_name = "пара товаров"
+        verbose_name_plural = "пары товаров"
+        ordering = ["-clients", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "product", "other"], name="demand_pair_uniq")
+        ]
+
+    def __str__(self):
+        return f"{self.kind}:{self.product_id}:{self.other_id}"
+
+
+class Ask(models.Model):
+    """Вопрос клиента о товаре, которого нет (S80): «есть ли у вас…» в переписке.
+
+    Система только предлагает. Менеджер пишет отказ в упущенный спрос или закрывает подсказку."""
+
+    class State(models.TextChoices):
+        NEW = "new", "ждёт ответа"
+        LOGGED = "logged", "записан отказ"
+        DISMISSED = "dismissed", "не спрос"
+
+    message = models.OneToOneField("channels.Message", on_delete=models.CASCADE, related_name="+")
+    # Товар каталога без свободного остатка. Пусто — такого товара в каталоге нет.
+    product = models.ForeignKey(
+        "catalog.Product", null=True, blank=True, on_delete=models.CASCADE, related_name="+"
+    )
+    name = models.CharField(max_length=255)  # товар словами клиента или название из каталога
+    state = models.CharField(max_length=10, choices=State.choices, default=State.NEW)
+    lost = models.ForeignKey(
+        Lost, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        verbose_name = "вопрос о товаре"
+        verbose_name_plural = "вопросы о товаре"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.message_id}:{self.name}:{self.state}"

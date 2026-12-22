@@ -89,6 +89,8 @@ class DayOut(Schema):
     drafts: int | None = None
     # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
     arrived: int | None = None
+    # Вопросы клиентов о товаре, которого нет (S80).
+    asks: int | None = None
     # Задачи бухгалтерии на закуп (S65).
     purchases: int | None = None
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.
