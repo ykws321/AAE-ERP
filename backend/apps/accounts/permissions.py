@@ -134,3 +134,16 @@ def require_action(action: str):
         return wrapper
 
     return decorator
+
+
+def not_in_view(func):
+    """GET с действием вне базы или с ключом входа: в просмотре экрана сотрудника (S96) закрыт.
+    Транзакция READ ONLY держит только базу, шлюз и чужую службу она не остановит."""
+
+    @wraps(func)
+    def inner(request, *args, **kwargs):
+        if getattr(request.user, "viewed", False):
+            raise ApiProblem(403, "view_only")
+        return func(request, *args, **kwargs)
+
+    return inner

@@ -16,6 +16,7 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    ("apps/channels/api.py", "@not_in_view\n", ""),
     # «Смотреть как» (S96): запись закрыта и по методу, и базой; право живое, срок конечен.
     ("apps/accounts/viewing.py", "request.method not in READ or ", ""),
     ("apps/accounts/viewing.py", " or request.path.startswith(CLOSED):", ":"),

@@ -10,7 +10,12 @@ from ninja import Field, File, Form, Query, Router, Schema
 from ninja.files import UploadedFile
 from ninja.security import HttpBearer
 
-from apps.accounts.permissions import has_action, require_action, require_section
+from apps.accounts.permissions import (
+    has_action,
+    not_in_view,
+    require_action,
+    require_section,
+)
 from apps.library import service as library
 from apps.library.api import FilePage, file_out
 from config.errors import ApiProblem
@@ -513,6 +518,7 @@ def refresh(request, channel_id: int):
 @router.get("/channels/{channel_id}/qr")
 @require_section("chat")
 @require_action("chat.numbers")
+@not_in_view
 def qr(request, channel_id: int):
     """Картинка QR-кода. Экран просит её заново, пока номер ждёт вход."""
     picture = service.qr(service.get_channel(request.user, channel_id))

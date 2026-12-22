@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.accounts.models import LoginSession, Role, RoleGrant, SectionOff, User, ViewAs
 from apps.accounts.roles import SECTIONS
 from apps.audit.models import AuditLog
+from apps.channels.models import Channel
 from config.api import api
 
 from .conftest import do_login, post_json
@@ -231,6 +232,21 @@ def test_every_read_works_in_the_view(client, make_user, role):
     assert len(paths) > 60
     refused = [path for path in paths if said_only(client.get(path))]
     assert refused == []
+
+
+def test_number_is_not_linked_in_the_name_of_the_employee(client, make_user, monkeypatch):
+    """QR-код входа номера — GET, но он привязывает WhatsApp: база его не остановит."""
+    asked = []
+    monkeypatch.setattr("apps.channels.gateway.qr_text", lambda code: asked.append(code) or "код")
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    number = Channel.objects.create(code="n1", title="Номер 1", kind=Channel.Kind.WHATSAPP)
+    path = f"/api/v1/chat/channels/{number.pk}/qr"
+    assert second_device(head.email).get(path).status_code == 200
+    do_login(client, owner.email)
+    assert begin(client, owner, head).status_code == 200
+    assert said(client.get(path)) == ONLY
+    assert asked == ["n1"]
 
 
 def said_only(answer) -> bool:
