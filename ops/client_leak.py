@@ -11,6 +11,7 @@
 """
 
 import argparse
+import html
 import io
 import re
 import subprocess
@@ -34,6 +35,7 @@ INVENTED = re.compile(r"00000|1112233|1234567")
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".ico", ".mp4", ".webm", ".ttf"}
 MEDIA |= {".otf", ".woff", ".woff2"}
 ARCHIVES = {".xlsx", ".docx", ".pptx", ".zip"}
+TAGS = re.compile(r"\s*(?:<[^>]*>\s*)+")
 DEMO = ("Демо", "Проба", "ТОО Проба", "Нагрузка")
 NAME_MIN = 6
 
@@ -138,19 +140,30 @@ def numbers(text: str, phones: set[str]) -> Iterator[tuple[int, str]]:
             digits, end, following = digits + more, stop, following + 1
 
 
+def suffix(name: str) -> str:
+    return PurePosixPath(name).suffix.lower()
+
+
 def readable(name: str, data: bytes) -> str | None:
     """Текст файла в UTF-8, UTF-16 или cp1251, текст внутри xlsx и docx. None — не прочитан."""
-    kind = PurePosixPath(name).suffix.lower()
+    kind = suffix(name)
     if kind in MEDIA:
         return None
     if kind in ARCHIVES:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as box:
-                parts = [readable(item, box.read(item)) for item in box.namelist()]
-        except (zipfile.BadZipFile, RuntimeError):
+                items = [item for item in box.namelist() if not item.endswith("/")]
+                parts = [(item, readable(item, box.read(item))) for item in items]
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
             return None
-        # Тег делит цифры ячейки только в разметке: для номера это пробел.
-        return "\n".join(re.sub(r"<[^>]*>", " ", part) for part in parts if part)
+        # 1 непрочитанная часть — не прочитан весь архив: в ней может лежать выгрузка.
+        if any(part is None and suffix(item) not in MEDIA for item, part in parts):
+            return None
+        # Word делит номер на куски, между ними по 5 тегов подряд: для номера это 1 пробел.
+        flat = [html.unescape(TAGS.sub(" ", part)) for _, part in parts if part]
+        return "\n".join([*items, *flat])
+    if data.startswith(b"%PDF"):
+        return None
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", errors="replace")
     try:
@@ -170,6 +183,45 @@ def git(root: Path, *args: str) -> str:
         errors="replace",
         check=True,
     ).stdout
+
+
+def names_of(root: Path, *args: str) -> set[str]:
+    """Имена файлов из git. -z: имя с кавычкой git иначе пишет по-своему, и файл не находится."""
+    return set(git(root, *args, "-z").split("\0")) - {""}
+
+
+def past(root: Path, main: str) -> Iterator[tuple[str, str | None]]:
+    """Файлы не из простого текста во всех версиях ветки: имя и текст, None — не прочитан.
+
+    Простой текст построчно смотрит added(): git log -p не видит внутрь архива и UTF-16.
+    """
+    raw = git(
+        root, "log", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-merges=separate",
+        "--format=", f"{main}..HEAD",
+    ).split("\0")  # fmt: skip
+    blobs = {}
+    for place, entry in enumerate(raw[:-1]):
+        if entry.lstrip("\n").startswith(":"):
+            blob = entry.split()[3]
+            if blob.strip("0") and suffix(raw[place + 1]) not in MEDIA:
+                blobs[blob] = raw[place + 1]
+    if not blobs:
+        return
+    data = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input="\n".join(blobs).encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    place = 0
+    for name in blobs.values():
+        end = data.index(b"\n", place)
+        kind, size = data[place:end].split()[1:3]
+        body = data[end + 1 : end + 1 + int(size)]
+        place = end + 2 + int(size)
+        if kind == b"blob" and (suffix(name) in ARCHIVES or b"\0" in body or body[:4] == b"%PDF"):
+            yield name, readable(name, body)
 
 
 def added(root: Path, main: str) -> Iterator[tuple[str, str]]:
@@ -198,9 +250,9 @@ def check(root: Path, rows: str, main: str) -> tuple[list[str], int]:
         failed += 1
         lines.append(f"НЕ РАЗОБРАНО полей с номером в базе: {unread}")
     # Новый файл, который ещё не в git, тоже уйдёт с ближайшим коммитом.
-    files = git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
-    fresh = set(git(root, "diff", "--name-only", main).splitlines())
-    fresh.update(git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+    files = sorted(names_of(root, "ls-files", "--cached", "--others", "--exclude-standard"))
+    fresh = names_of(root, "diff", "--name-only", main)
+    fresh |= names_of(root, "ls-files", "--others", "--exclude-standard")
     for name in files:
         path = root / name
         if not path.is_file():
@@ -210,7 +262,7 @@ def check(root: Path, rows: str, main: str) -> tuple[list[str], int]:
             lines.append(f"НОМЕР в имени файла — {digits[:3]}…{digits[-2:]}")
         text = readable(name, path.read_bytes())
         if text is None:
-            if PurePosixPath(name).suffix.lower() in MEDIA:
+            if suffix(name) in MEDIA:
                 media += 1
             else:
                 failed += 1
@@ -224,12 +276,14 @@ def check(root: Path, rows: str, main: str) -> tuple[list[str], int]:
             for client in sorted(item for item in names if item in text):
                 row = text.count("\n", 0, text.index(client)) + 1
                 lines.append(f"имя, посмотрите {name}:{row} — {client[:3]}…")
-    # Архив, который ветка добавила и убрала: внутрь истории сверка не смотрит.
-    past = git(root, "log", "--name-only", "--diff-merges=separate", "--format=", f"{main}..HEAD")
-    for name in sorted(set(past.splitlines()) - set(files) - {""}):
-        if PurePosixPath(name).suffix.lower() in ARCHIVES:
+    for name, text in past(root, main):
+        if text is None:
             failed += 1
             lines.append(f"НЕ ПРОЧИТАН в истории {name}")
+            continue
+        for _, digits in numbers(text, phones):
+            hits += 1
+            lines.append(f"НОМЕР в истории, файл {name} — {digits[:3]}…{digits[-2:]}")
     commits = set()
     for commit, text in added(root, main):
         commits.add(commit)

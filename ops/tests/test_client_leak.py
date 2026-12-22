@@ -159,6 +159,63 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("НОМЕР прайс.xlsx", report)
 
+    def test_number_cut_by_the_markup_of_a_document_is_read(self):
+        a, b, c = REAL[:2], REAL[2:6], REAL[6:]
+        run = '</w:t></w:r>\n  <w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">'
+        with zipfile.ZipFile(self.root / "письмо.docx", "w") as box:
+            box.writestr("word/document.xml", f"<w:p><w:r><w:t>+7{a}{run}{b}{run}{c}</w:t></w:p>")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НОМЕР письмо.docx", report)
+
+    def test_unread_part_of_an_archive_is_not_clean(self):
+        with zipfile.ZipFile(self.root / "копия.zip", "w") as box:
+            box.writestr("папка/", "")
+            box.writestr("readme.txt", "чисто")
+            box.writestr("photo.png", b"\x89PNG\0")
+        self.assertEqual(self.check()[1], 0)
+        with zipfile.ZipFile(self.root / "копия.zip", "a") as box:
+            box.writestr("база.dump", b"PG\0\x01")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НЕ ПРОЧИТАН копия.zip", report)
+
+    def book(self, name, text):
+        with zipfile.ZipFile(self.root / name, "w") as box:
+            box.writestr("xl/sharedStrings.xml", f"<si><t>{text}</t></si>")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", "файл")
+
+    def test_old_version_of_an_archive_stays_in_the_history(self):
+        self.book("прайс.xlsx", f"7{REAL}")
+        self.book("прайс.xlsx", "чисто")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НОМЕР в истории, файл прайс.xlsx", report)
+
+    def test_clean_archive_that_was_removed_is_clean(self):
+        self.book("прайс.xlsx", "чисто")
+        self.git("rm", "-q", "прайс.xlsx")
+        self.git("commit", "-q", "-m", "убрано")
+        self.assertEqual(self.check()[1], 0)
+
+    def test_binary_file_that_was_removed_is_not_clean(self):
+        for name, data in (
+            ("база.dump", b"PG\0\x01"),
+            ("счёт.pdf", b"%PDF-1.7 stream"),
+            ("utf16.csv", f"Луна;7{REAL}".encode("utf-16")),
+        ):
+            (self.root / name).write_bytes(data)
+            self.git("add", name)
+            self.git("commit", "-q", "-m", "файл")
+            self.git("rm", "-q", name)
+            self.git("commit", "-q", "-m", "убрано")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НЕ ПРОЧИТАН в истории база.dump", report)
+        self.assertIn("НЕ ПРОЧИТАН в истории счёт.pdf", report)
+        self.assertIn("НОМЕР в истории, файл utf16.csv", report)
+
     def test_file_that_cannot_be_read_is_not_clean(self):
         (self.root / "база.dump").write_bytes(b"PG\0\x01\x02")
         (self.root / "битый.xlsx").write_bytes(b"not a zip")
