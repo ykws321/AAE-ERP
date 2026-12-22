@@ -15,7 +15,15 @@ SCRIPTS = sorted([*WINDOWS.glob("*.ps1"), *WINDOWS.glob("*.psm1")])
 class WindowsScripts(unittest.TestCase):
     def test_scripts_exist(self):
         names = {path.name for path in SCRIPTS}
-        wanted = {"install.ps1", "update.ps1", "start.ps1", "staff.ps1", "tests.ps1", "AaeCrm.psm1"}
+        wanted = {
+            "install.ps1",
+            "update.ps1",
+            "start.ps1",
+            "staff.ps1",
+            "crm-name.ps1",
+            "tests.ps1",
+            "AaeCrm.psm1",
+        }
         self.assertTrue(wanted <= names, wanted - names)
 
     def test_utf8_with_bom(self):
@@ -33,6 +41,15 @@ class WindowsScripts(unittest.TestCase):
         self.assertTrue(lines)
         for line in lines:
             self.assertNotRegex(line, r"\$values\[|\$old\[|SECRET|PASSWORD|_KEY")
+
+    def test_dns_key_never_printed(self):
+        # crm-name.ps1 (T59): строки вывода и ошибок не называют переменную с ключом.
+        text = (WINDOWS / "crm-name.ps1").read_text(encoding="utf-8-sig")
+        lines = [line for line in text.splitlines() if re.search(r"Write-Host|\bthrow\b", line)]
+        self.assertTrue(lines)
+        for line in lines:
+            said = re.sub(r"if \(-not \(Test-DnsToken -Token \$token\)\)", "", line)
+            self.assertNotRegex(said, r"(?i)\$token|\$secure|CF_DNS_TOKEN|\$text|\$before")
 
 
 if __name__ == "__main__":

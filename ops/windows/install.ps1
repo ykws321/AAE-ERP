@@ -37,12 +37,6 @@ $Staff = Join-Path $Root 'data\staff'
 function Say([string]$Text) { Write-Host $Text }
 function Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
 
-function Test-Admin {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    return (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole(
-        [Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
 Step 'Проверка'
 if (-not $Plan -and -not (Test-Admin)) {
     throw 'Запустите PowerShell от имени администратора: установка меняет брандмауэр и планировщик.'
@@ -92,7 +86,7 @@ $profilesText = if ($Voice) { 'whatsapp,voice' } else { 'whatsapp' }
 $values = New-EnvValues -Address $address -ComputerName $env:COMPUTERNAME -HttpPort $httpPort `
     -HttpsPort $httpsPort -BackupPath $BackupPath -Profiles $profilesText
 $values = Merge-EnvValues -Old $old -New $values
-$url = Get-CrmUrl -Address $address -HttpsPort $httpsPort
+$url = Get-StaffUrl -Values $values -Address $address -HttpsPort $httpsPort
 $totalGb = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
 $wslGb = Get-WslMemoryGb -TotalGb $totalGb
 $wslPath = Join-Path $env:USERPROFILE '.wslconfig'
@@ -143,7 +137,7 @@ try { Invoke-Native docker @('compose', 'up', '-d', '--build', '--wait') } final
 Step 'Брандмауэр'
 Get-NetFirewallRule -DisplayName 'AAE CRM HTTPS' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'AAE CRM HTTPS' -Direction Inbound -Protocol TCP `
-    -LocalPort $httpsPort -Profile Private -Action Allow | Out-Null
+    -LocalPort $httpsPort -Profile Private -Action Allow -ErrorAction Stop | Out-Null
 Say "Порт $httpsPort открыт для сети офиса."
 
 Step 'Запуск после входа в Windows'
@@ -185,6 +179,9 @@ Say "Папка $Staff готова: скопируйте её на ПК сот�
 
 Step 'Готово'
 Say "CRM: $url"
+if ($values['CRM_NAME']) {
+    Say 'Адрес ПК сменился? Запустите ещё ops\windows\crm-name.ps1: имя CRM получит новый адрес.'
+}
 if ($old.Count -eq 0) {
     Say 'Код первого запуска лежит в файле .env, строка SETUP_CODE. Создайте первого пользователя и удалите строку.'
 }

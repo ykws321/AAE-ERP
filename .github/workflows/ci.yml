@@ -171,6 +171,17 @@ jobs:
       - run: docker compose up -d --build --wait
       - name: Сервер отвечает через Caddy
         run: curl --fail --silent http://localhost/api/v1/health
+      # Имя CRM (T59): образ несёт модуль DNS, имя входит только вместе с ключом, ключа в разборе нет.
+      - name: Caddy принимает имя CRM и работает без него
+        run: |
+          web=$(docker compose images -q web)
+          show() { docker run --rm --network none -e CADDY_CERTS=local_certs -e "SITE_ADDRESS=192.168.1.10, localhost" "$@" "$web" caddy adapt --config /etc/caddy/Caddyfile; }
+          show -e CADDY_SITE= > lan.json
+          show -e CADDY_SITE=name -e CRM_NAME=crm.example.kz -e CF_DNS_TOKEN=ci-only-not-a-real-dns-key-000000000000 > name.json
+          if grep -q cloudflare lan.json; then echo 'имя входит без ключа'; exit 1; fi
+          jq -e '.apps.tls.automation.policies[0] | .subjects == ["crm.example.kz"] and .issuers[0].module == "acme" and .issuers[0].challenges.dns.provider.name == "cloudflare"' name.json
+          jq -e '.apps.tls.automation.policies[1].issuers == [{"module": "internal"}]' name.json
+          if grep -q ci-only-not-a-real-dns-key name.json; then echo 'ключ виден в конфигурации'; exit 1; fi
       - name: Веб-приложение открывается
         run: curl --fail --silent http://localhost/ | grep -q '<div id="root">'
       # Проба в настоящем браузере через Caddy (T04): каждая роль входит, видит своё меню,

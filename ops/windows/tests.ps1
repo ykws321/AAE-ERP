@@ -177,7 +177,7 @@ Check 'программа: строка в потоке ошибок при вы
     $shell = if ($env:OS -eq 'Windows_NT') { 'cmd' } else { 'sh' }
     $noisy = if ($shell -eq 'cmd') { @('/c', 'echo progress 1>&2') } else { @('-c', 'echo progress >&2') }
     $fail = if ($shell -eq 'cmd') { @('/c', 'exit 3') } else { @('-c', 'exit 3') }
-    $log = Join-Path ([IO.Path]::GetTempPath()) 'aae-native-test.log'
+    $log = Join-Path ([IO.Path]::GetTempPath()) "aae-native-test-$PID.log"
     Invoke-Native $shell $noisy *> $log
     $text = Get-Content -LiteralPath $log -Raw
     $plain = ($text -match 'progress') -and ($text -notmatch 'NativeCommandError')
@@ -188,7 +188,7 @@ Check 'программа: строка в потоке ошибок при вы
 }
 
 Check 'коннектор: из connector.env — только адрес и ключ CRM, адрес 1С и база COM, без кавычек' {
-    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.env'
+    $path = Join-Path ([IO.Path]::GetTempPath()) "aae-connector-test-$PID.env"
     Set-Content -LiteralPath $path -Encoding UTF8 -Value @('# ключ', 'CRM_URL="http://localhost:8080"',
         'CRM_TOKEN=abc', 'ONEC_PASSWORD=не отсюда', 'ONEC_ODATA_URL=', 'ONEC_COM=File="C:\1C\Base"')
     $values = Get-ConnectorEnv -Path $path
@@ -209,7 +209,7 @@ Check 'коннектор второй базы: свои файлы, состо
     $main = Get-ConnectorPaths -Root 'C:\CRM'
     $second = Get-ConnectorPaths -Root 'C:\CRM' -Base second
     $arguments = Get-ConnectorArguments -Root 'C:\CRM' -Base second -Changes
-    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-second.env'
+    $path = Join-Path ([IO.Path]::GetTempPath()) "aae-connector-second-$PID.env"
     Set-Content -LiteralPath $path -Encoding UTF8 -Value @('ONEC_USER=Продажи', 'ONEC_PASSWORD=не отсюда')
     $values = Get-ConnectorEnv -Path $path
     Remove-Item -LiteralPath $path
@@ -223,7 +223,7 @@ Check 'коннектор второй базы: свои файлы, состо
 }
 
 Check 'коннектор: журнал больше предела переносится, меньше — нет' {
-    $path = Join-Path ([IO.Path]::GetTempPath()) 'aae-connector-test.log'
+    $path = Join-Path ([IO.Path]::GetTempPath()) "aae-connector-test-$PID.log"
     Set-Content -LiteralPath $path -Value ('x' * 20) -NoNewline
     $small = Test-LogTooBig -Path $path -Limit 20
     $big = Test-LogTooBig -Path $path -Limit 19
@@ -306,6 +306,185 @@ Check '.wslconfig: чужие строки остаются, прежний пр
         -not ($text -match '12GB') -and @($rows | Where-Object { $_ -match '^memory=' }).Count -eq 1 -and
         ([array]::IndexOf($rows, 'memory=6GB') -lt [array]::IndexOf($rows, '[network]')) -and
         ($again -ceq $text)
+}
+
+Check 'имя CRM: домен из 3 частей строчными буквами; адрес IP, порт и чужие знаки — нет' {
+    $good = @('crm.almatyagroexport.kz', 'a-1.b.example.com')
+    $bad = @('', 'localhost', 'example.kz', '192.168.2.145', 'CRM.example.kz', 'crm.example.kz:8443',
+        'https://crm.example.kz', '-crm.example.kz', 'crm..example.kz', 'crm.example.kz ', "crm.example.kz`n", 'crm.example.kz}')
+    @($good | Where-Object { -not (Test-CrmName -Name $_) }).Count -eq 0 -and
+        @($bad | Where-Object { Test-CrmName -Name $_ }).Count -eq 0
+}
+
+Check 'ключ Cloudflare: прежний и новый вид; кавычки, пробел и обрезанный ключ — нет' {
+    $good = @(('a' * 40), ('cfut_' + 'B' * 40), ('cfat_' + '0' * 32))
+    $bad = @('', ('a' * 34), ('"' + 'a' * 40 + '"'), ('a' * 20 + ' ' + 'a' * 20), ('a' * 40 + "`n"), ('cfxx_' + 'B' * 60))
+    @($good | Where-Object { -not (Test-DnsToken -Token $_) }).Count -eq 0 -and
+        @($bad | Where-Object { Test-DnsToken -Token $_ }).Count -eq 0
+}
+
+function Test-Throws([scriptblock]$Code, [string]$Like) {
+    try { & $Code | Out-Null; return $false } catch { return $_.Exception.Message -like $Like }
+}
+
+Check 'домен ключа: ровно 1 и тот, где лежит имя CRM' {
+    $one = [pscustomobject]@{ id = 'z1'; name = 'example.kz' }
+    $two = [pscustomobject]@{ id = 'z2'; name = 'other.kz' }
+    ((Select-DnsZone -Zones @($one) -Name 'crm.example.kz').id -ceq 'z1') -and
+        (Test-Throws { Select-DnsZone -Zones @() -Name 'crm.example.kz' } '*ни одного домена*') -and
+        (Test-Throws { Select-DnsZone -Zones @($one, $two) -Name 'crm.example.kz' } '*доменов: 2*') -and
+        (Test-Throws { Select-DnsZone -Zones @($two) -Name 'crm.example.kz' } '*other.kz*') -and
+        (Test-Throws { Select-DnsZone -Zones @($one) -Name 'crm.badexample.kz' } '*example.kz*')
+}
+
+Check 'запись DNS: новая, прежняя, новый адрес ПК; сайт и внешний адрес не трогаем' {
+    $row = { param($Type, $Content, $Proxied) [pscustomobject]@{ id = 'r1'; type = $Type; content = $Content; proxied = $Proxied } }
+    $pc = '192.168.2.145'
+    $taken = '*уже занято*'
+    ((Get-DnsChange -Records @() -Address $pc).Action -ceq 'create') -and
+        ((Get-DnsChange -Records @(& $row 'TXT' 'x' $false) -Address $pc).Action -ceq 'create') -and
+        ((Get-DnsChange -Records @(& $row 'A' $pc $false) -Address $pc).Action -ceq 'keep') -and
+        ((Get-DnsChange -Records @(& $row 'A' $pc $true) -Address $pc).Action -ceq 'update') -and
+        ((Get-DnsChange -Records @(& $row 'A' '10.0.0.7' $false) -Address $pc).Id -ceq 'r1') -and
+        (Test-Throws { Get-DnsChange -Records @(& $row 'A' '104.21.51.66' $true) -Address $pc } $taken) -and
+        (Test-Throws { Get-DnsChange -Records @(& $row 'CNAME' 'site.example.kz' $false) -Address $pc } $taken) -and
+        (Test-Throws { Get-DnsChange -Records @((& $row 'A' $pc $false), (& $row 'AAAA' '::1' $false)) -Address $pc } $taken) -and
+        (Test-Throws { Get-DnsChange -Records @() -Address '172.32.0.1' } '*не из сети офиса*') -and
+        (Test-Throws { Get-DnsChange -Records @() -Address '95.56.1.1' } '*не из сети офиса*')
+}
+
+Check 'адрес для сотрудников: имя только вместе с ключом, иначе адрес ПК' {
+    $both = [ordered]@{ CRM_NAME = 'crm.example.kz'; CF_DNS_TOKEN = 't' }
+    ((Get-StaffUrl -Values $both -Address '10.0.0.7' -HttpsPort 8443) -ceq 'https://crm.example.kz/') -and
+        ((Get-StaffUrl -Values ([ordered]@{ CRM_NAME = 'crm.example.kz' }) -Address '10.0.0.7' -HttpsPort 8443) -ceq 'https://10.0.0.7:8443/') -and
+        ((Get-StaffUrl -Values ([ordered]@{}) -Address '10.0.0.7' -HttpsPort 443) -ceq 'https://10.0.0.7/')
+}
+
+Check 'повторная установка: имя CRM и ключ DNS остаются' {
+    $old = [ordered]@{ SECRET_KEY = 's'; CRM_NAME = 'crm.example.kz'; CF_DNS_TOKEN = 'tok'; CRM_NAME_PORT = '443' }
+    $new = New-EnvValues -Address '10.0.0.7' -ComputerName 'PC' -HttpPort 8080 -HttpsPort 8443 -BackupPath 'C:\b'
+    $merged = Merge-EnvValues -Old $old -New $new
+    ($merged['CRM_NAME'] -ceq 'crm.example.kz') -and ($merged['CF_DNS_TOKEN'] -ceq 'tok') -and ($merged['CRM_NAME_PORT'] -ceq '443')
+}
+
+Check 'ПК сотрудника: сертификат нужен для адреса ПК и имени ПК, для имени в домене — нет' {
+    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'staff.ps1'))
+    $rule = [regex]::Match($source, "-match '(\(\?m\)\^URL=[^']+)'").Groups[1].Value
+    $public = { param($Url) (Get-ShortcutText -Url $Url) -match $rule }
+    $rule -and (& $public 'https://crm.almatyagroexport.kz/') -and (& $public 'https://crm.example.kz:8443/') -and
+        -not (& $public 'https://192.168.2.145:8443/') -and -not (& $public 'https://hey:8443/') -and
+        -not (& $public 'https://localhost/')
+}
+
+function Invoke-CrmName {
+    # Прогон crm-name.ps1 целиком в отдельном процессе и во временной папке. Подменены только края:
+    # права, адрес ПК, порты, Cloudflare, docker, брандмауэр, curl и ожидание. Ответ — вывод, .env и ярлык.
+    param([string]$EnvText, [string]$Case = 'new', [string]$Token = ('cfut_' + 'T' * 40))
+    $root = Join-Path ([IO.Path]::GetTempPath()) "aae-name-$PID-$([guid]::NewGuid().ToString('N'))"
+    $folder = Join-Path $root 'ops\windows'
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    $utf = New-Object Text.UTF8Encoding $true
+    try {
+        Copy-Item (Join-Path $PSScriptRoot 'crm-name.ps1'), (Join-Path $PSScriptRoot 'staff.ps1') $folder
+        $module = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AaeCrm.psm1'))
+        $edges = "function Test-Admin { `$true }`nfunction Get-LanAddress { '192.168.2.145' }`nfunction Get-BusyPorts { @(80, 8443) }`n"
+        [IO.File]::WriteAllText((Join-Path $folder 'AaeCrm.psm1'), $module.Replace('Export-ModuleMember', $edges + 'Export-ModuleMember'), $utf)
+        [IO.File]::WriteAllText((Join-Path $root '.env'), $EnvText)
+        $runner = Join-Path $root 'run.ps1'
+        [IO.File]::WriteAllText($runner, @'
+param([string]$Case, [string]$Token)
+$global:Log = Join-Path $PSScriptRoot 'out.txt'
+function global:Write-Host { param($Object) [IO.File]::AppendAllText($global:Log, "$Object`n") }
+$global:Case = $Case; $global:Token = $Token; $global:Up = 0
+function global:Read-Host { param($Prompt, [switch]$AsSecureString) Write-Host 'ASK'; $s = New-Object Security.SecureString; $global:Token.ToCharArray() | ForEach-Object { $s.AppendChar($_) }; $s }
+function global:Invoke-RestMethod { param($Method, $Uri, $Headers, $ContentType, $TimeoutSec, [switch]$UseBasicParsing, $Body)
+    Write-Host "API $Method $(([uri]$Uri).PathAndQuery) auth=$($Headers.Authorization -ceq "Bearer $global:Token") $Body"
+    if ($Uri -cmatch '/zones\?') { return [pscustomobject]@{ success = $true; result = @([pscustomobject]@{ id = 'z1'; name = 'example.kz' }) } }
+    $rows = @()
+    if ($global:Case -ceq 'site') { $rows = @([pscustomobject]@{ id = 'r1'; type = 'A'; content = '104.21.51.66'; proxied = $true }) }
+    if ($global:Case -ceq 'moved') { $rows = @([pscustomobject]@{ id = 'r1'; type = 'A'; content = '192.168.2.9'; proxied = $false }) }
+    [pscustomobject]@{ success = $true; result = $rows } }
+function global:docker { $global:Up += 1; Write-Host "DOCKER $args"; $code = if ($global:Case -ceq 'down' -and $global:Up -eq 1) { 1 } else { 0 }; & cmd.exe /c "exit $code" }
+# Все 3 команды: 1 неподменённая загрузит модуль NetSecurity, и он закроет подмены настоящими.
+function global:Get-NetFirewallRule { }
+function global:Remove-NetFirewallRule { }
+function global:New-NetFirewallRule { [CmdletBinding()] param($DisplayName, $Direction, $Protocol, $LocalPort, $Profile, $Action) if ($global:Case -ceq 'rule') {
+        # Команда брандмауэра живёт в модуле и не видит «Stop» сценария: ошибка молчит без -ErrorAction.
+        $mode = if ($PSBoundParameters.ContainsKey('ErrorAction')) { $PSBoundParameters['ErrorAction'] } else { 'Continue' }
+        Write-Error 'правило отклонено' -ErrorAction $mode } else { Write-Host "RULE $LocalPort $Profile" } }
+function global:curl.exe { Write-Host "CURL $args"; if ($global:Case -ceq 'nocert') { '000' } else { '200' } }
+function global:Start-Sleep { }
+function global:Clear-DnsClientCache { }
+function global:Resolve-DnsName { [pscustomobject]@{ IPAddress = '192.168.2.145' } }
+try { & (Join-Path $PSScriptRoot 'ops\windows\crm-name.ps1') -Name 'crm.example.kz'; Write-Host 'END ok' } catch { Write-Host "END $($_.Exception.Message)" }
+'@, $utf)
+        $shell = (Get-Process -Id $PID).Path
+        $out = (& $shell -NoProfile -ExecutionPolicy Bypass -File $runner -Case $Case -Token $Token 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
+        # Строки сценария лежат в файле UTF-8: кодировка консоли у PowerShell 5.1 и CI своя.
+        $log = Join-Path $root 'out.txt'
+        if (Test-Path -LiteralPath $log) { $out = [IO.File]::ReadAllText($log) + $out }
+        $link = Join-Path $root 'data\staff\CRM AlmatyAgroExport.url'
+        return [pscustomobject]@{
+            Out = $out
+            Env = [IO.File]::ReadAllText((Join-Path $root '.env'))
+            Link = $(if (Test-Path -LiteralPath $link) { [IO.File]::ReadAllText($link) } else { '' })
+        }
+    } finally { Remove-Item -Recurse -Force -LiteralPath $root }
+}
+
+$script:LanEnv = "SECRET_KEY=keep`nSITE_ADDRESS=192.168.2.145, hey, localhost`nCADDY_CERTS=local_certs`nHTTPS_PORT=8443`n"
+$script:Token = 'cfut_' + 'T' * 40
+
+Check 'crm-name.ps1: запись DNS без прокси, .env, порт 443, ярлык на имя; ключа нет в выводе' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv
+    $ok = $run.Out -cmatch 'END ok' -and $run.Out -cmatch 'ASK' -and
+        $run.Out -cmatch 'API Post /client/v4/zones/z1/dns_records auth=True .*"proxied":false' -and
+        $run.Out -cmatch '"content":"192\.168\.2\.145"' -and $run.Out -cmatch 'DOCKER compose up -d --wait' -and
+        $run.Out -cmatch 'RULE 443 Private' -and $run.Out -cmatch 'CURL .*crm\.example\.kz:443:192\.168\.2\.145' -and
+        -not $run.Out.Contains($script:Token) -and
+        $run.Env -ceq ($script:LanEnv + "CRM_NAME=crm.example.kz`nCF_DNS_TOKEN=$($script:Token)`nCRM_NAME_PORT=443`n") -and
+        $run.Link -ceq "[InternetShortcut]`r`nURL=https://crm.example.kz/`r`n"
+    if (-not $ok) { Write-Host $run.Out.Replace($script:Token, '<ключ>') }
+    $ok
+}
+
+Check 'crm-name.ps1 второй раз: ключ из .env без вопроса, новый адрес ПК меняет запись' {
+    $run = Invoke-CrmName -EnvText ($script:LanEnv + "CRM_NAME=crm.example.kz`nCF_DNS_TOKEN=$($script:Token)`nCRM_NAME_PORT=443`n") -Case 'moved'
+    $run.Out -cmatch 'END ok' -and $run.Out -cnotmatch 'ASK' -and $run.Out -cmatch 'API Patch /client/v4/zones/z1/dns_records/r1 auth=True'
+}
+
+Check 'crm-name.ps1: имя занято сайтом — запись, .env и CRM не тронуты' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv -Case 'site'
+    $run.Out -cmatch 'END Имя уже занято' -and $run.Out -cnotmatch 'API (Post|Patch)' -and
+        $run.Out -cnotmatch 'DOCKER' -and $run.Env -ceq $script:LanEnv
+}
+
+Check 'crm-name.ps1: негодный ключ не уходит в сеть и в .env' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv -Token 'short key'
+    $run.Out -cmatch 'END Это не похоже на ключ' -and $run.Out -cnotmatch 'API' -and $run.Env -ceq $script:LanEnv -and
+        -not $run.Out.Contains('short key')
+}
+
+Check 'crm-name.ps1: CRM не поднялась — прежний .env и второй запуск без имени' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv -Case 'down'
+    $run.Out -cmatch 'END CRM не запустилась с именем' -and $run.Env -ceq $script:LanEnv -and
+        [regex]::Matches($run.Out, 'DOCKER compose up').Count -eq 2 -and $run.Out -cnotmatch 'RULE' -and $run.Link -ceq ''
+}
+
+Check 'crm-name.ps1: сертификата нет — ошибка, 30 попыток, ярлык прежний' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv -Case 'nocert'
+    $run.Out -cmatch 'END Сертификат не получен' -and [regex]::Matches($run.Out, 'CURL ').Count -eq 30 -and $run.Link -ceq ''
+}
+
+Check 'crm-name.ps1: брандмауэр отказал — ошибка, а не «Готово»' {
+    $run = Invoke-CrmName -EnvText $script:LanEnv -Case 'rule'
+    $run.Out -cmatch 'END правило отклонено' -and $run.Out -cnotmatch 'Готово' -and $run.Out -cnotmatch 'CURL'
+}
+
+Check 'crm-name.ps1: CRM без своего HTTPS и смена адреса ПК — сначала install.ps1' {
+    $http = Invoke-CrmName -EnvText "SITE_ADDRESS=:80`n"
+    $moved = Invoke-CrmName -EnvText "SITE_ADDRESS=192.168.2.9, hey`nCADDY_CERTS=local_certs`nHTTPS_PORT=8443`n"
+    $http.Out -cmatch 'END Сначала установите CRM' -and $moved.Out -cmatch 'END Адрес ПК' -and $moved.Out -cnotmatch 'API'
 }
 
 Check 'все сценарии читаются без ошибок разбора' {

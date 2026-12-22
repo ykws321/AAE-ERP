@@ -8,6 +8,11 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
+# Caddy с модулем DNS Cloudflare (T59, D-191): общепризнанный сертификат имени CRM без входа из интернета.
+FROM caddy:2-builder-alpine AS caddy
+RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
+
 FROM caddy:2-alpine
-COPY ops/Caddyfile /etc/caddy/Caddyfile
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY ops/Caddyfile ops/site-name.caddy /etc/caddy/
 COPY --from=build /web/dist /srv
