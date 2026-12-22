@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import SectionOff
 from apps.agent import llm
 from apps.audit.models import AuditLog
 from apps.catalog.models import Base, Product, StockLine, Warehouse
@@ -293,6 +294,9 @@ def test_purchase_panel_counts_the_stock_of_the_whole_warehouse(
     StockLine.objects.create(base=Base.SECOND, product=product, warehouse_ref="s1",
                              quantity=Decimal(30))  # fmt: skip
     assert bought(client) == [("Проба начинка", "76", "30.000"), ("Проба мелочь", "11", "0")]
+    # Нет ни «Заказов», ни «Склада»: остаток закрыт в «Товарах», закрыт и здесь.
+    SectionOff.objects.create(user=staff["head"], code="orders")
+    assert bought(client) == [("Проба начинка", "106", None), ("Проба мелочь", "11", None)]
 
 
 # --- Разбор ИИ ---------------------------------------------------------------------------------

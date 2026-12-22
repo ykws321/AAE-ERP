@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.accounts import service as accounts
 from apps.accounts.models import Role
-from apps.accounts.permissions import has_action, sections_of
+from apps.accounts.permissions import has_action, sections_of, sees_stock
 from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
@@ -1291,12 +1291,14 @@ ANALYSIS_SYSTEM = (
 )
 
 
-def _demand(today) -> list[dict]:
-    """Спрос по товарам за 12 недель и сколько закупить с учётом остатка 1С (D-205)."""
+def _demand(today, *, stock: bool = True) -> list[dict]:
+    """Спрос по товарам за 12 недель и сколько закупить с учётом остатка 1С (D-205).
+    stock=False — человек остатков не видит: «Закупить» считает весь спрос."""
     end = today - timedelta(days=1)
     start = end - timedelta(days=7 * fc.DEMAND_WEEKS - 1)
     lines = orders.shipped_lines(start, end)
-    return fc.demand(lines, end, catalog.whole_stock({row["product_id"] for row in lines}))
+    have = catalog.whole_stock({row["product_id"] for row in lines}) if stock else None
+    return fc.demand(lines, end, have)
 
 
 def _forecast() -> dict:
@@ -1344,11 +1346,12 @@ def _forecast() -> dict:
     }
 
 
-def _purchase() -> dict:
+def _purchase(user=None) -> dict:
     """Закуп по прогнозу спроса: количество на 4–12 недель, остаток 1С, к заказу с запасом, рост
     и падение, последняя закупка 1С: цена без НДС, поставщик, день. Товар, которого хватает,
-    стоит в конце: закупщик сначала видит, что заказать."""
-    rows = _demand(timezone.localdate())
+    стоит в конце: закупщик сначала видит, что заказать. user — кто смотрит: остаток видит
+    только тот, кто видит его в «Товарах»."""
+    rows = _demand(timezone.localdate(), stock=user is None or sees_stock(user))
     bought = ledger.last_purchases()
     for row in rows:
         last = bought.get(row["product_id"], {})
@@ -1528,7 +1531,7 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
     elif name == "forecast":
         data = _forecast()
     elif name == "purchase":
-        data = _purchase()
+        data = _purchase(user)
     elif name == "market":
         data = _market(start, end, docs)
     elif name == "reconcile":
