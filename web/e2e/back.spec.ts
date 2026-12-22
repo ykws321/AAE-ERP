@@ -45,6 +45,17 @@ test("«Назад» закрывает окно, затем возвращае�
   const windows = page.locator("dialog[open]");
   await page.getByRole("button", { name: t.deals.newLead }).first().click();
   await expect(windows).toHaveCount(1);
+  // Меню окна меряет место от экрана: окно после появления не сдвигает его координаты (T62).
+  const corner = await windows.evaluate(async (dialog) => {
+    await Promise.all(dialog.getAnimations().map((move) => move.finished));
+    const probe = document.createElement("i");
+    probe.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px";
+    dialog.append(probe);
+    const { x, y } = probe.getBoundingClientRect();
+    probe.remove();
+    return { x, y };
+  });
+  expect(corner).toEqual({ x: 0, y: 0 });
   await page.goBack();
   await expect(windows).toHaveCount(0);
   await expect(current(page)).toHaveText(views.board);

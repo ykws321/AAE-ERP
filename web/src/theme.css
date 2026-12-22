@@ -42,6 +42,8 @@
   --cat-3: #c08619;
   --cat-4: #a03f22;
   --veil: rgb(20 28 20 / 45%);
+  /* Фон под вуалью окна: место полосы прокрутки, вуаль его не закрывает. */
+  --bg-veiled: #8f948e;
   --field-bg: #ffffff;
 
   /* Тень: поверхность почти плоская, окно поверх экрана поднято. */
@@ -152,6 +154,7 @@
   --cat-3: #c4943a;
   --cat-4: #ad4a30;
   --veil: rgb(0 0 0 / 62%);
+  --bg-veiled: #080909;
   --field-bg: #18191b;
   --surface-shadow: none;
   --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
@@ -194,6 +197,9 @@
 
 * {
   box-sizing: border-box;
+  /* Полосы прокрутки компьютера — тонкие и в тонах темы, а не серые полосы Windows (T62). */
+  scrollbar-width: thin;
+  scrollbar-color: var(--field-line) transparent;
 }
 
 html,
@@ -207,6 +213,19 @@ body,
 html,
 body {
   overflow-x: clip;
+}
+
+/* Компьютер: место под полосу прокрутки занято всегда, кроме «Сообщений». Экран не прыгает вбок
+   между длинным и коротким разделом. Под окном страница стоит, полосы нет, её место темнеет
+   вместе с экраном. */
+@media (min-width: 861px) {
+  html:has(.shell):not(:has(.page.workspace)) {
+    scrollbar-gutter: stable;
+  }
+  html:has(dialog:modal) {
+    overflow-y: hidden;
+    background: var(--bg-veiled);
+  }
 }
 
 body {

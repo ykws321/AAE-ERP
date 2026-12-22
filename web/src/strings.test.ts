@@ -76,8 +76,8 @@ describe("факты заказа", () => {
 
 describe("экран дня по роли", () => {
   it("пишет норму ответа в часах, если она делится на 60", () => {
-    expect(t.roleDay.dialogsLate(3, 120)).toBe("Ждут дольше 2\u00a0ч: 3.");
-    expect(t.roleDay.dialogsLate(1, 90)).toBe("Ждут дольше 90\u00a0мин: 1.");
+    expect(t.roleDay.dialogsLate(3, 120)).toBe("Ждут дольше 2\u00a0ч:\u00a03.");
+    expect(t.roleDay.dialogsLate(1, 90)).toBe("Ждут дольше 90\u00a0мин:\u00a01.");
   });
 });
 
@@ -105,7 +105,7 @@ describe("главный экран роли", () => {
 
 describe("текст файла базы (S74)", () => {
   it("называет длину текста и причину, если текста нет", () => {
-    expect(t.library.text("ok", 12340)).toMatch(/^Текст: 12\s340 знаков/);
+    expect(t.library.text("ok", 12340)).toMatch(/^Знаков текста: 12\s340,/);
     expect(t.library.text("empty", 0)).toBe("Текста нет: скан или пустой файл");
     expect(t.library.text("", 0)).toBe("Текст ещё читается");
     expect(t.library.text("strange", 0)).toBe("Текст ещё читается");
@@ -115,11 +115,11 @@ describe("текст файла базы (S74)", () => {
 describe("число и единица", () => {
   it("не расходятся по строкам", () => {
     expect(t.orders.stockBoth("20", "0", "кг")).toBe(
-      "На складе 20\u00a0кг\u00a0· с документами 0\u00a0кг",
+      "На складе 20\u00a0кг\u00a0· с\u00a0документами\u00a00\u00a0кг",
     );
-    expect(t.orders.stock("20", "5", "кг")).toBe("Остаток 1С: 20\u00a0кг, свободно 5\u00a0кг");
+    expect(t.orders.stock("20", "5", "кг")).toBe("Остаток 1С: 20\u00a0кг, свободно\u00a05\u00a0кг");
     expect(t.orders.packsLine("2", "20\u00a0кг", "40", "кг")).toBe("2 × 20\u00a0кг = 40\u00a0кг");
-    expect(t.demand.purchaseLine("Мак", "3", "шт")).toBe("Мак: 3\u00a0шт");
+    expect(t.demand.purchaseLine("Мак", "3", "шт")).toBe("Мак:\u00a03\u00a0шт");
   });
 
   // Обычный пробел рвёт строку на узком экране: «порог 11» и «дн.» на следующей (T62, круг 21).
@@ -141,8 +141,77 @@ describe("число и единица", () => {
     expect(loose(source)).toEqual([]);
   });
 
+  // Подпись кончается на «1С»: на узком экране «1С» остаётся одно на строке (T62, круг 33).
+  const lonely = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .filter((line) => /[^\s"`] 1С\.?["`]/.test(line));
+
+  it("«1С» в конце подписи держится за слово перед ним", () => {
+    expect(lonely('"Накладная в 1С"')).toHaveLength(1);
+    expect(lonely('"Накладная в 1С."')).toHaveLength(1);
+    expect(lonely('"Накладная в\\u00a01С"')).toHaveLength(0);
+    expect(lonely(source)).toEqual([]);
+  });
+
+  // «С / документами», «в / месяц»: предлог из 1 буквы остаётся один в конце строки подписи
+  // (T62, круг 35). Предложения с точкой не трогаем: в абзаце это не мешает.
+  const hanging = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .flatMap((line) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"(?!\s*:)/g)].map((hit) => hit[1]))
+      .filter((label) => label.replace(/\\u00a0/g, " ").length <= 40 && !label.endsWith("."))
+      .filter((label) => /(?:^|[\s(«]|\\u00a0)[вскоуВСКОУ] \S/.test(label));
+
+  it("предлог из 1 буквы держится за следующее слово подписи", () => {
+    expect(hanging('"С документами"')).toHaveLength(1);
+    expect(hanging('"Закуп у\\u00a0нас в месяц"')).toHaveLength(1);
+    expect(hanging('"Закуп у\\u00a0нас в\\u00a0месяц"')).toHaveLength(0);
+    expect(hanging('"В заказе нет строк."')).toHaveLength(0);
+    expect(hanging(source)).toEqual([]);
+  });
+
+  // «клиентов в сегменте: / 2»: число уходит на новую строку без подписи (T62, круг 34).
+  const loosened = (text: string) => {
+    const heads = [...text.matchAll(/\(([^()]*)\)(?:: \w+)? =>/g)];
+    return [...text.matchAll(/: \$\{(\w+)\}/g)]
+      .filter((hit) => {
+        const params = heads.filter((head) => head.index < hit.index).at(-1)?.[1] ?? "";
+        return new RegExp(`\\b${hit[1]}\\??: number\\b`).test(params);
+      })
+      .map((hit) => text.slice(hit.index - 40, hit.index + 12));
+  };
+
+  it("число после двоеточия держится за свою подпись", () => {
+    expect(loosened("(count: number) => `Всего: ${count}`")).toHaveLength(1);
+    expect(loosened("(count: number) => `Всего:\\u00a0${count}`")).toHaveLength(0);
+    expect(loosened("(name: string) => `Клиент: ${name}`")).toHaveLength(0);
+    expect(loosened(source)).toEqual([]);
+  });
+
+  // «132 товаров», «1 клиентов»: слово после числа меняет окончание. Число стоит после слова:
+  // «товаров: 132». После «из» и «до» форма одна при любом числе (T62, круг 32).
+  const misfit = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) =>
+        /(?<!(?:из|до)(?: |\\u00a0))\$\{[^}]+\}(?: |\\u00a0)(?:товар|клиент|заказ|строк|сообщени|знак|файл|диалог|претензи|заяв|контакт|получател|позици|номер|запис)[а-яё]*/.test(
+          line,
+        ),
+      );
+
+  it("слово не стоит после числа в неверной форме", () => {
+    expect(misfit("`${rows} товаров`")).toHaveLength(1);
+    expect(misfit("`Собран по ${count}\\u00a0сообщениям`")).toHaveLength(1);
+    expect(misfit("`Проба: ${dialogs} из ${of} диалогов`")).toHaveLength(0);
+    expect(misfit("`Товаров: ${rows}`")).toHaveLength(0);
+    expect(misfit(source)).toEqual([]);
+  });
+
   it("без единицы — только число, без пробела в конце", () => {
     expect(t.orders.baseLine("3", "")).toBe("3");
-    expect(t.orders.stockBoth("20", "0", "")).toBe("На складе 20\u00a0· с документами 0");
+    expect(t.orders.stockBoth("20", "0", "")).toBe("На складе 20\u00a0· с\u00a0документами\u00a00");
   });
 });

@@ -267,8 +267,9 @@ export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean
   );
 }
 
-// Всплывающее меню у кнопки: меню профиля, группа «Управление» (S62). Стоит справа от кнопки
-// и не выходит за низ экрана. Закрывается по Esc, по нажатию вне меню и после выбора пункта.
+// Всплывающее меню у кнопки: меню профиля, группа «Управление» (S62). У колонки разделов стоит
+// справа от кнопки, в остальных местах — под ней или над ней: соседние кнопки видны (T62).
+// Не выходит за край экрана. Закрывается по Esc, по нажатию вне меню и после выбора пункта.
 // Фокус идёт на первый пункт, после закрытия — обратно на кнопку.
 export function Flyout(props: {
   anchor: HTMLElement | null;
@@ -289,14 +290,18 @@ export function Flyout(props: {
     const height = menu.offsetHeight;
     const width = menu.offsetWidth;
     const under = spot.bottom + 8;
-    if (spot.right + 8 + width <= window.innerWidth - 8) {
-      // Справа от кнопки: колонка разделов на компьютере.
+    if (anchor.closest(".rail") && spot.right + 8 + width <= window.innerWidth - 8) {
       const top = Math.max(8, Math.min(spot.top, window.innerHeight - height - 8));
       setPlace({ left: spot.right + 8, top });
     } else {
-      // Места справа нет: под кнопкой, по её правому краю. Кнопка у низа окна — меню над ней.
+      // Под кнопкой, по её правому краю. Кнопка у левого края раздела или окна — по левому:
+      // меню не заходит на соседнюю колонку. Кнопка у низа экрана — меню над ней.
+      const area = anchor.closest("dialog, main")?.getBoundingClientRect().left ?? 0;
+      const flush = spot.right - width;
+      const left = flush < area + 8 ? spot.left : flush;
       const top = under + height > window.innerHeight - 8 ? spot.top - height - 8 : under;
-      setPlace({ left: Math.max(8, spot.right - width), top: Math.max(8, top) });
+      const last = window.innerWidth - width - 8;
+      setPlace({ left: Math.max(8, Math.min(left, last)), top: Math.max(8, top) });
     }
     menu.querySelector<HTMLElement>("button, a")?.focus();
   }, [anchor]);

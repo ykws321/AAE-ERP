@@ -145,6 +145,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
           </section>
           <section className="card-part">
             <h3>{p.groups}</h3>
+            {!edit && Object.keys(groups).length === 0 && <p className="muted">{p.noGroups}</p>}
             {Object.keys(groups).map((group) => (
               <label className="settings-row plan-group" key={group}>
                 <span>{group}</span>

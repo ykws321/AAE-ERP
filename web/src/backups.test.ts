@@ -23,7 +23,7 @@ function state(extra: Partial<BackupState>): BackupState {
 describe("карточка резервных копий", () => {
   it("называет время, размер и число последней целой копии", () => {
     expect(backupLine(state({}))).toBe(
-      `${formatMoment(AT)}\u00a0· 5,5\u00a0МБ\u00a0· копий хранится: 3 из 14`,
+      `${formatMoment(AT)}\u00a0· 5,5\u00a0МБ\u00a0· копий хранится:\u00a03 из 14`,
     );
     expect(backupBadge(state({}))).toBe("state-working");
     expect(backupProblem(state({}))).toBe("");

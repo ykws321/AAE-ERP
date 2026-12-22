@@ -9,7 +9,9 @@ describe("сверка с прайсом (T16)", () => {
     expect(priceText({ price: "1350.00", price_docs: "1450.00" })).toBe(
       `1${NBSP}350${NBSP}₸ без документов / 1${NBSP}450${NBSP}₸ с документами`,
     );
-    expect(priceText({ price: null, price_docs: null })).toBe("нет цены: может, нет в наличии");
+    expect(priceText({ price: null, price_docs: null })).toBe(
+      "нет цены: может, нет в\u00a0наличии",
+    );
   });
 
   it("число плитки", () => {

@@ -1,4 +1,4 @@
-import { DOT } from "../format";
+import { DOT, formatDate } from "../format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "lucide-react";
@@ -14,12 +14,74 @@ import { ActionBar, Empty, ErrorLine, Flyout, Modal, SectionHead, TextField } fr
 const API = "/api/v1/library";
 const l = t.library;
 
-// Карточка файла базы: название, вид, заметка, срок, товары, архив.
-function FileEditor(props: {
-  file: LibraryFile;
-  canEdit: boolean;
-  onClose: (changed: boolean) => void;
-}) {
+// Размер, отправки и чтение текста: строки над карточкой файла.
+function FileLines({ file }: { file: LibraryFile }) {
+  return (
+    <>
+      <p className="form-hint num">
+        {file.name}
+        {DOT}
+        {t.chat.size(file.size)}
+        {DOT}
+        {l.sent(file.sent)}
+      </p>
+      <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>
+    </>
+  );
+}
+
+const fileLink = (file: LibraryFile) => ({
+  label: l.download,
+  icon: Download,
+  href: `${API}/${file.id}/file`,
+});
+
+// Карточка файла для чтения: роль без правки базы видит слова, не серые поля формы (T62).
+function FileCard({ file, onClose }: { file: LibraryFile; onClose: () => void }) {
+  return (
+    <Modal title={file.title} onClose={onClose} wide>
+      <div className="form">
+        <FileLines file={file} />
+        <dl className="fact-rows">
+          <dt>{l.kind}</dt>
+          <dd>{t.libraryKinds[file.kind] ?? file.kind}</dd>
+          {file.valid_until && (
+            <>
+              <dt>{l.validUntil}</dt>
+              <dd className="num">
+                {file.expired ? (
+                  <span className="badge bad">{validLine(file)}</span>
+                ) : (
+                  formatDate(file.valid_until)
+                )}
+              </dd>
+            </>
+          )}
+          {file.note && (
+            <>
+              <dt>{l.note}</dt>
+              <dd>{file.note}</dd>
+            </>
+          )}
+        </dl>
+        {file.products.length > 0 && (
+          <div className="file-products">
+            <b>{l.products}</b>
+            <ul className="chips">
+              {file.products.map((row) => (
+                <li key={row.id}>{row.name}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <ActionBar busy={false} items={[fileLink(file)]} />
+      </div>
+    </Modal>
+  );
+}
+
+// Правка файла базы: название, вид, заметка, срок, товары, архив.
+function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => void }) {
   const { file } = props;
   const [title, setTitle] = useState(file.title);
   const [kind, setKind] = useState(file.kind);
@@ -77,15 +139,8 @@ function FileEditor(props: {
   return (
     <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
       <form className="form" onSubmit={save}>
-        <p className="form-hint num">
-          {file.name}
-          {DOT}
-          {t.chat.size(file.size)}
-          {DOT}
-          {l.sent(file.sent)}
-        </p>
-        <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>
-        <fieldset className="plain" disabled={!props.canEdit}>
+        <FileLines file={file} />
+        <fieldset className="plain">
           <div className="pair">
             <TextField label={l.title} value={title} onChange={setTitle} required />
             <label className="field">
@@ -107,82 +162,68 @@ function FileEditor(props: {
             </label>
             <TextField label={l.note} value={note} onChange={setNote} />
           </div>
-          {(props.canEdit || products.length > 0) && (
-            <div className="file-products">
-              <b>{l.products}</b>
-              {products.length > 0 && (
-                <ul className="chips">
-                  {products.map((row) => (
-                    <li key={row.id}>
+          <div className="file-products">
+            <b>{l.products}</b>
+            {products.length > 0 && (
+              <ul className="chips">
+                {products.map((row) => (
+                  <li key={row.id}>
+                    {row.name}
+                    <button
+                      type="button"
+                      aria-label={`${l.removeProduct}: ${row.name}`}
+                      title={l.removeProduct}
+                      onClick={() => setProducts(products.filter((item) => item.id !== row.id))}
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label className="search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                placeholder={l.productSearch}
+                aria-label={l.productSearch}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            {wanted && (
+              <div className="product-picks">
+                {found
+                  .filter((row) => !picked.has(row.id))
+                  .map((row) => (
+                    <button
+                      key={row.id}
+                      className="ghost compact"
+                      type="button"
+                      onClick={() => {
+                        setProducts([...products, { id: row.id, name: row.name }]);
+                        setQuery("");
+                      }}
+                    >
                       {row.name}
-                      {props.canEdit && (
-                        <button
-                          type="button"
-                          aria-label={`${l.removeProduct}: ${row.name}`}
-                          title={l.removeProduct}
-                          onClick={() => setProducts(products.filter((item) => item.id !== row.id))}
-                        >
-                          <X aria-hidden="true" />
-                        </button>
-                      )}
-                    </li>
+                    </button>
                   ))}
-                </ul>
-              )}
-              {props.canEdit && (
-                <>
-                  <label className="search">
-                    <Search aria-hidden="true" />
-                    <input
-                      type="search"
-                      value={query}
-                      placeholder={l.productSearch}
-                      aria-label={l.productSearch}
-                      onChange={(event) => setQuery(event.target.value)}
-                    />
-                  </label>
-                  {wanted && (
-                    <div className="product-picks">
-                      {found
-                        .filter((row) => !picked.has(row.id))
-                        .map((row) => (
-                          <button
-                            key={row.id}
-                            className="ghost compact"
-                            type="button"
-                            onClick={() => {
-                              setProducts([...products, { id: row.id, name: row.name }]);
-                              setQuery("");
-                            }}
-                          >
-                            {row.name}
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </fieldset>
         {error && <ErrorLine text={error} />}
         {/* На телефоне 3 кнопки в ряд шире экрана: на виду «Сохранить», остальное в «Ещё» (T62). */}
         <ActionBar
           busy={busy}
-          main={
-            props.canEdit ? { label: l.save, submit: true, disabled: !title.trim() } : undefined
-          }
+          main={{ label: l.save, submit: true, disabled: !title.trim() }}
           items={[
-            { label: l.download, icon: Download, href: `${API}/${file.id}/file` },
-            ...(props.canEdit
-              ? [
-                  {
-                    label: file.archived ? l.fromArchive : l.toArchive,
-                    icon: file.archived ? ArchiveRestore : Archive,
-                    onPick: toggleArchive,
-                  },
-                ]
-              : []),
+            fileLink(file),
+            {
+              label: file.archived ? l.fromArchive : l.toArchive,
+              icon: file.archived ? ArchiveRestore : Archive,
+              onPick: toggleArchive,
+            },
           ]}
         />
       </form>
@@ -368,10 +409,10 @@ export default function Documents({ me }: { me: Me }) {
         </button>
       )}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
-      {open && (
+      {open && !canEdit && <FileCard file={open} onClose={() => setOpen(null)} />}
+      {open && canEdit && (
         <FileEditor
           file={open}
-          canEdit={canEdit}
           onClose={(changed) => {
             setOpen(null);
             if (changed) list.reload();

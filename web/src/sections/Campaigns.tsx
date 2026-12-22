@@ -10,6 +10,7 @@ import {
   sampleValues,
   segmentText,
   STATUSES,
+  stopNote,
   VARIANT_METRICS,
   withCondition,
 } from "../campaigns";
@@ -397,7 +398,7 @@ function CampaignEditor(props: {
           <span className="form-hint">{c.textBHint}</span>
         </label>
         {textB.trim() && shown && !shown.ab && <p className="error">{c.abSmall}</p>}
-        <p className="muted">{c.stopNote}</p>
+        <p className="muted">{stopNote(text, textB)}</p>
         {text.trim() && (
           <MessagePreview
             text={text.trim()}

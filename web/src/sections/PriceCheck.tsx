@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Upload } from "lucide-react";
+import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
 import { problemText } from "../hooks";
@@ -59,13 +59,16 @@ function Search(props: { onPick: (id: number) => void; busy: boolean }) {
   }, [query, short]);
   return (
     <div className="check-search">
-      <input
-        type="search"
-        placeholder={c.search}
-        aria-label={c.search}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      <label className="search">
+        <SearchIcon aria-hidden="true" />
+        <input
+          type="search"
+          placeholder={c.search}
+          aria-label={c.search}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
       {(short ? [] : found).map((item) => (
         <div className="check-pick" key={item.id}>
           <span>

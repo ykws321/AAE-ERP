@@ -12,6 +12,39 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+// Кнопка 100×40 в точке (400, 600), экран jsdom 1024×768, меню без размера.
+function placeOf(className: string, areaLeft = 0) {
+  const holder = document.createElement("main");
+  holder.className = className;
+  holder.getBoundingClientRect = () => new DOMRect(areaLeft, 0, 600, 768);
+  const anchor = document.createElement("button");
+  anchor.getBoundingClientRect = () => new DOMRect(400, 600, 100, 40);
+  holder.append(anchor);
+  document.body.append(holder);
+  const root = createRoot(document.createElement("div"));
+  act(() => {
+    root.render(
+      createElement(Flyout, {
+        anchor,
+        label: t.shell.actions,
+        onClose: () => {},
+      } as unknown as Parameters<typeof Flyout>[0]),
+    );
+  });
+  const { left, top } = document.querySelector<HTMLElement>(".flyout")!.style;
+  act(() => root.unmount());
+  return [left, top];
+}
+
+test("у колонки разделов меню стоит справа, у других кнопок — под кнопкой", () => {
+  expect(placeOf("rail")).toEqual(["508px", "600px"]);
+  expect(placeOf("order-actions")).toEqual(["500px", "648px"]);
+});
+
+test("кнопка у левого края раздела: меню встаёт по её левому краю и не заходит на колонку", () => {
+  expect(placeOf("toolbar", 496)).toEqual(["400px", "648px"]);
+});
+
 test("меню у кнопки стоит в конце страницы, а не внутри колонки", () => {
   const column = document.createElement("aside");
   const anchor = document.createElement("button");

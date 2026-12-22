@@ -4,7 +4,7 @@
 // node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("@playwright/test");
+const { openBrowser } = require("./browser.cjs");
 const { measure } = require("./measure.cjs");
 
 const [base, email, passwordFile, out, size, scheme = "light", only = ""] = process.argv.slice(2);
@@ -18,7 +18,7 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await openBrowser(phone);
   const context = await browser.newContext({
     viewport: { width, height },
     colorScheme: scheme,

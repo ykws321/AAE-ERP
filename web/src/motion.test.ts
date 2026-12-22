@@ -1,5 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exitMs, playLeave, unseen } from "./motion";
+import appCss from "./App.css?raw";
+import sectionsCss from "./sections.css?raw";
+
+// Меню «Ещё» стоит внутри окна и меряет место от экрана. Появление с «both» оставляло окну
+// transform, и меню уезжало за его край: «Отменить заказ» нельзя было нажать (T62, круг 36).
+describe("движение: появление ничего не оставляет", () => {
+  const css = appCss + sectionsCss;
+  // Появление описывает только начало (from). Уход описывает конец (to) и держит его до снятия.
+  const entrances = [...css.matchAll(/@keyframes ([\w-]+) \{\s*(from|to) \{/g)]
+    .filter(([, , first]) => first === "from")
+    .map(([, name]) => name);
+
+  it("каждое появление идёт с backwards", () => {
+    expect(entrances).toEqual(expect.arrayContaining(["modal-in", "sheet-in", "page-in"]));
+    const rules = [...css.matchAll(/animation:\s*([\w-]+) ([^;]+);/g)].filter(([, name]) =>
+      entrances.includes(name),
+    );
+    expect(rules.length).toBeGreaterThanOrEqual(entrances.length);
+    expect(rules.filter(([, , rest]) => /\b(both|forwards)\b/.test(rest))).toEqual([]);
+  });
+});
 
 describe("движение: уход копии (D-150)", () => {
   afterEach(() => {

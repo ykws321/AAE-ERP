@@ -54,7 +54,7 @@ test("плитка дня ведёт в представление, где ле�
   expect(name("risk_clients")).toBe("Под риском");
   expect(name("overdue")).toBe("Долги");
   expect(name("shipped_sum")).toBe("Отдел продаж");
-  expect(name("exchange")).toBe("Сверка с 1С");
+  expect(name("exchange")).toBe("Сверка с\u00a01С");
   expect(name("drafts")).toBe("Журнал");
 });
 

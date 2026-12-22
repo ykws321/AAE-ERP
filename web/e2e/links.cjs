@@ -2,7 +2,7 @@
 // представления, смотрит, что экран изменился, и возвращается «Назад» (D-201). Внутри окна —
 // то же для его ссылок. Кнопки, которые пишут данные, не нажимает: список слов — SAFE.
 // node e2e/links.cjs <адрес> <почта> <файл пароля> [ШxВ]
-const { chromium } = require("playwright");
+const { openBrowser } = require("./browser.cjs");
 const fs = require("fs");
 const [base, email, secret, size = "1440x900"] = process.argv.slice(2);
 const [width, height] = size.split("x").map(Number);
@@ -13,7 +13,7 @@ const LINK = "client-name|day-more|kpi|tile";
 const CARD = "(^| )(order-card|deal-card|row)( |$)";
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await openBrowser(phone);
   const page = await (
     await browser.newContext({ viewport: { width, height }, locale: "ru-RU" })
   ).newPage();
