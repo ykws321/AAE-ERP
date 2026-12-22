@@ -64,11 +64,12 @@ services:
       - voice
       - wa
     healthcheck:
+      # Запас времени — для занятого ПК (T61): тяжёлая программа рядом не делает CRM «неисправной».
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
       retries: 6
-      start_period: 30s
+      start_period: 120s
     mem_limit: 1g
 
   # Служба фоновых заданий: тот же образ, что и сервер. Она расшифровывает голосовые
@@ -89,11 +90,12 @@ services:
       - voice
       - wa
     healthcheck:
+      # Проверка поднимает Django: на занятом ПК это 21–27 секунд (T61, замер 22.12).
       test: ["CMD", "python", "manage.py", "runjobs", "--check"]
       interval: 30s
-      timeout: 15s
+      timeout: 60s
       retries: 3
-      start_period: 30s
+      start_period: 120s
 
   web:
     build:

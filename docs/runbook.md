@@ -784,9 +784,9 @@ CRM работает на 1 ПК офиса. Сотрудники открыва
 Имя `crm.almatyagroexport.kz` ведёт на внутренний адрес ПК. Сертификат даёт Let's Encrypt: телефон и ПК сотрудника верят ему сами, файл на них не нужен. Из интернета видны только имя и внутренний адрес: открыть CRM по нему можно лишь в сети офиса. Входящих портов в роутере нет.
 
 Подключение, 1 раз:
-1. Откройте [страницу ключа Cloudflare](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=AAE%20CRM%20DNS): права уже выбраны (Zone → Read, DNS → Edit).
-2. В «Zone Resources» выберите «Specific zone» → `almatyagroexport.kz`. Срок ключа не ставьте: по нему сертификат продлевается сам.
-3. Создайте ключ и скопируйте его. Cloudflare показывает ключ 1 раз.
+1. Откройте [страницу ключа Cloudflare](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=AAE%20CRM%20DNS): нужны DNS: Read и Edit, Zone: Read. Отмечено больше — снимите лишнее в блоке «DNS & Zones» (счётчик 3/12).
+2. В блоке «Policies» смените «All zones» на 1 домен: `almatyagroexport.kz`. Срок ключа не ставьте: по нему сертификат продлевается сам.
+3. На странице «Token Summary» сверьте домен, 3 права и «No expiration». Создайте ключ и скопируйте его. Cloudflare показывает ключ 1 раз.
 4. Обновите CRM: `update.ps1`.
 5. Откройте PowerShell от имени администратора в папке системы, запустите сценарий и вставьте ключ, когда он спросит:
    ```
