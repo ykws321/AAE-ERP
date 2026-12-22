@@ -96,10 +96,9 @@ def respond(request, login: LoginSession, get_response):
             cursor.execute("SET TRANSACTION READ ONLY")
         response = get_response(request)
         transaction.set_rollback(True)  # записей нет: сохранять нечего
-    if response.status_code < 400:
-        for row in target.view_log:
-            row["data"] = {**row["data"], "viewed_as": target.email}
-            record(**row, actor=viewer, request=request)
+    for row in target.view_log:
+        row["data"] = {**row["data"], "viewed_as": target.email}
+        record(**row, actor=viewer, request=request)
     return response
 
 

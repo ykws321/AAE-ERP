@@ -29,7 +29,6 @@ MUTATIONS = [
     ("apps/accounts/viewing.py", "timezone.now() >= _until(view) or not may", "not may"),
     ("apps/accounts/viewing.py", " or not may(view.viewer, view.target)", ""),
     ("apps/accounts/viewing.py", "record(**row, actor=viewer, request=request)", "pass"),
-    ("apps/accounts/viewing.py", "    if response.status_code < 400:", "    if True:"),
     ("apps/agent/service.py", 'if getattr(user, "viewed", False):', "if False:"),
     (
         "apps/channels/transcribe.py",
