@@ -11,7 +11,7 @@ from django.conf import settings
 from config.errors import ApiProblem
 
 from .models import RoleGrant, SectionOff
-from .roles import ACTIONS, ALL_SECTIONS, SECTIONS, menu_from
+from .roles import ACTIONS, ALL_SECTIONS, SECTIONS, menu_from, sections_for
 
 
 def totp_required(user) -> bool:
@@ -41,7 +41,7 @@ def _grants(user) -> dict[tuple[str, str], bool]:
     return cached[1]
 
 
-def _off(user) -> set[str]:
+def sections_off(user) -> set[str]:
     """Разделы, убранные у этого человека (S97). Читаются 1 раз на объект человека."""
     cached = getattr(user, "_sections_off", None)
     if cached is None:
@@ -53,7 +53,7 @@ def _off(user) -> set[str]:
 
 def sections_of(user) -> set[str]:
     """Разделы человека: разделы его роли без убранных у него лично."""
-    return role_sections(user) - _off(user) if getattr(user, "role", "") else set()
+    return role_sections(user) - sections_off(user) if getattr(user, "role", "") else set()
 
 
 def role_sections(user) -> set[str]:
@@ -74,7 +74,11 @@ def menu_of(user) -> list[str]:
 
 
 def has_action(user, action: str) -> bool:
-    """Есть ли у человека право на действие. Для выбора внутри маршрута."""
+    """Есть ли у человека право на действие. Для выбора внутри маршрута.
+
+    Раздел действия убран — действия тоже нет: экран дня и чужой раздел его данных не покажут."""
+    if not sections_for(action) & sections_of(user):
+        return False
     found = _grants(user).get((RoleGrant.Kind.ACTION, action))
     if found is not None:
         return found

@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.accounts import service as accounts
 from apps.accounts.models import Role
-from apps.accounts.permissions import has_action
+from apps.accounts.permissions import has_action, sections_of
 from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
@@ -88,6 +88,9 @@ ACTIVE_DAYS = 30
 
 
 def panels_of(user) -> list[str]:
+    """Панели роли. Раздел «Отчёты» убран — панелей нет, в том числе на экране дня (S97)."""
+    if "reports" not in sections_of(user):
+        return []
     return [name for name, roles in PANELS.items() if user.role in roles]
 
 

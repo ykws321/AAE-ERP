@@ -23,7 +23,14 @@ from config.errors import ApiProblem
 
 from . import totp
 from .models import Role, RoleGrant, User, normalize_email
-from .permissions import grants_of, has_action, role_sections, sections_of, totp_required
+from .permissions import (
+    grants_of,
+    has_action,
+    role_sections,
+    sections_of,
+    sections_off,
+    totp_required,
+)
 from .roles import (
     ACTIONS,
     ALL_SECTIONS,
@@ -148,6 +155,13 @@ def _target(actor: User, user_id: int) -> User:
     return user
 
 
+def _not_beyond(actor: User, user: User) -> None:
+    """Раздел, убранный у руководителя (S97), он не получает через чужую учётную запись: не
+    создаёт такого сотрудника, не меняет ему роль, не ставит пароль и не сбрасывает код."""
+    if sections_off(actor) & sections_of(user):
+        raise ApiProblem(403, "section_not_yours")
+
+
 def _apply_role(user: User, role: str) -> None:
     user.role = role
     # Владелец платформы входит в консоль /admin/. Другие роли не входят.
@@ -163,6 +177,7 @@ def create_user(actor: User, *, email: str, password: str, role: str, first_name
     email = _clean_email(email)
     user = User(email=email, first_name=first_name.strip()[:150], last_name=last_name.strip()[:150])
     _apply_role(user, role)
+    _not_beyond(actor, user)
     _check_password(password, user)
     with transaction.atomic():
         if User.objects.filter(email=email).exists():
@@ -193,6 +208,7 @@ def update_user(actor: User, user_id: int, *, changes: dict, request=None) -> Us
         if role is not None and role != user.role:
             done["role"] = [user.role, role]
             _apply_role(user, role)
+            _not_beyond(actor, user)
         if active is not None and active != user.is_active:
             done["is_active"] = active
             user.is_active = active
@@ -214,6 +230,7 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         user = _target(actor, user_id)
         if user.pk == actor.pk:
             raise ApiProblem(409, "own_account")
+        _not_beyond(actor, user)
         _check_password(password, user)
         user.set_password(password)
         user.save(update_fields=["password"])
@@ -367,6 +384,7 @@ def totp_reset(actor: User, user_id: int, *, request=None) -> User:
     """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе."""
     with transaction.atomic():
         user = _target(actor, user_id)
+        _not_beyond(actor, user)
         drop_totp(user)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user

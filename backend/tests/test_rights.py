@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role, RoleGrant, SectionOff, User
 from apps.accounts.permissions import actions_of, menu_of
-from apps.accounts.roles import ACTIONS, MENU, actions_for
+from apps.accounts.roles import ACTIONS, ALL_SECTIONS, MENU, SECTIONS, actions_for, sections_for
 from apps.audit.models import AuditLog
 from apps.clients.models import Client
 from apps.orders.models import Order
@@ -341,3 +341,84 @@ def test_hidden_section_refuses_every_route_of_it(db, make_user):
     routes = [operation for full, operation, section in _operations() if section == "orders"]
     assert len(routes) > 20
     assert {_refused(operation, user) for operation in routes} == {"403 forbidden"}
+
+
+def test_every_action_belongs_to_a_section_of_its_role():
+    """Право без раздела не работает (S97): у каждой роли по умолчанию есть раздел её действий."""
+    for action, roles in ACTIONS.items():
+        assert sections_for(action) <= set(ALL_SECTIONS), action
+        for role in roles:
+            assert sections_for(action) & SECTIONS[role], (action, role)
+
+
+def test_action_works_only_with_its_section(db, make_user):
+    manager = make_user(email="m9@example.kz", role=Role.MANAGER)
+    SectionOff.objects.create(user=manager, code="orders")
+    keeper = make_user(email="k9@example.kz", role=Role.STOREKEEPER)
+    SectionOff.objects.create(user=keeper, code="orders")
+    manager, keeper = User.objects.get(pk=manager.pk), User.objects.get(pk=keeper.pk)
+    assert not [action for action in actions_of(manager) if action.startswith("orders.")]
+    assert "clients.edit" in actions_of(manager)
+    # Отгрузка есть и в «Складе»: хватает 1 раздела из 2.
+    assert "orders.ship" in actions_of(keeper)
+    # Раздел выключен для всей роли (T37): действий раздела тоже нет.
+    RoleGrant.objects.create(role=Role.TEAM_LEAD, kind="section", code="orders", allowed=False)
+    lead = make_user(email="l9@example.kz", role=Role.TEAM_LEAD)
+    assert "orders.work" not in actions_of(lead)
+
+
+@pytest.mark.parametrize(
+    ("role", "section", "keys"),
+    [
+        (Role.DIRECTOR, "reports", {"money"}),
+        (Role.DIRECTOR, "clients", {"funnel", "risk", "missing", "missing_days", "waiting"}),
+        (Role.DIRECTOR, "orders", {"missing", "missing_days", "waiting"}),
+        (Role.ACCOUNTANT, "payments", {"payments"}),
+        (Role.ACCOUNTANT, "orders", {"exchange"}),
+        (Role.PURCHASER, "orders", {"purchases"}),
+        (Role.SALES_HEAD, "agent", {"agent"}),
+        (Role.SALES_HEAD, "chat", {"dialogs", "drafts", "arrived", "load"}),
+    ],
+)
+def test_day_screen_hides_the_numbers_of_a_hidden_section(client, make_user, role, section, keys):
+    user = make_user(email="day@example.kz", role=role)
+    do_login(client, "day@example.kz")
+
+    def shown():
+        day = client.get("/api/v1/today").json()
+        return {key for key, value in day.items() if value is not None and key != "sales"}
+
+    before = shown()
+    assert keys <= before  # блоки есть, пока раздел открыт
+    SectionOff.objects.create(user=user, code=section)
+    assert not keys & shown()
+
+
+def test_hidden_section_is_not_reached_through_another_account(client, staff):
+    do_login(client, "owner@example.kz")
+    assert off(client, staff["director"], "orders").status_code == 200
+    do_login(client, "boss@example.kz")
+    manager, refused = staff["manager"], {"error": "section_not_yours"}
+    person = {"email": "helper@example.kz", "password": "Dlinnyi-parol-2026", "role": "manager"}
+    assert post_json(client, "/api/v1/users", person).json() == refused
+    assert not User.objects.filter(email="helper@example.kz").exists()
+    url = f"/api/v1/users/{manager.pk}"
+    was = User.objects.get(pk=manager.pk).password
+    answer = post_json(client, f"{url}/password", {"password": "Dlinnyi-parol-2026"})
+    assert (answer.status_code, answer.json()) == (403, refused)
+    assert User.objects.get(pk=manager.pk).password == was
+    assert post_json(client, f"{url}/second-factor", {}).json() == refused
+    # Сотрудник без этого раздела — можно. Поднять его до роли с разделом — нельзя.
+    person |= {"email": "content@example.kz", "role": "marketer"}
+    made = post_json(client, "/api/v1/users", person)
+    assert made.status_code == 200, made.json()
+    raised = User.objects.get(email="content@example.kz")
+    assert post_json(client, f"/api/v1/users/{raised.pk}", {"role": "manager"}).json() == refused
+    raised.refresh_from_db()
+    assert raised.role == "marketer"
+    # Раздел вернули — руководитель снова ведёт сотрудников.
+    do_login(client, "owner@example.kz")
+    assert off(client, staff["director"], "orders", allowed=True).status_code == 200
+    do_login(client, "boss@example.kz")
+    answer = post_json(client, f"{url}/password", {"password": "Dlinnyi-parol-2026"})
+    assert answer.status_code == 200, answer.json()

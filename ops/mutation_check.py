@@ -19,8 +19,24 @@ MUTATIONS = [
     # Разделы человека (S97): убранный раздел закрыт, роль — максимум, ведёт только владелец.
     (
         "apps/accounts/permissions.py",
-        "return role_sections(user) - _off(user) if",
+        "return role_sections(user) - sections_off(user) if",
         "return role_sections(user) if",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "    if not sections_for(action) & sections_of(user):\n        return False\n",
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if sections_off(actor) & sections_of(user):",
+        "    if False:",
+    ),
+    ("apps/reports/service.py", '    if "reports" not in sections_of(user):', "    if False:"),
+    (
+        "apps/telegram/service.py",
+        'return user.role in ROLES and "reports" in sections_of(user)',
+        "return user.role in ROLES",
     ),
     (
         "apps/accounts/service.py",

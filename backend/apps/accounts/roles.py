@@ -368,3 +368,22 @@ def editable_roles(role: str) -> list[str]:
     if role in LEADS:
         return list(LED_ROLES)
     return []
+
+
+# Раздел действия (S97): право работает, только пока у человека есть его раздел. Ключ — начало
+# кода действия. Отдельная строка — действие, у которого раздел другой или их 2.
+_AREA = {
+    "catalog": "products", "deals": "clients", "library": "documents", "plans": "reports",
+    "prospects": "clients",
+}  # fmt: skip
+_ACTION_SECTIONS = {
+    "orders.ship": {"orders", "stock"},
+    "samples.all": {"samples", "stock"},  # склад видит запросы образцов на своём экране
+    "samples.issue": {"stock"},
+}
+
+
+def sections_for(action: str) -> set[str]:
+    """Разделы, где работает действие. Хватает 1 из них."""
+    area = action.split(".")[0]
+    return _ACTION_SECTIONS.get(action) or {_AREA.get(area, area)}
