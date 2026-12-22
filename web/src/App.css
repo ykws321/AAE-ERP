@@ -991,11 +991,14 @@
       env(safe-area-inset-left);
     overflow: hidden auto;
     overscroll-behavior: contain;
+    /* Прокрутка к полю или раскрытой строке не ставит их под верхнюю строку и под меню. */
+    scroll-padding: calc(var(--topbar-h) + 8px) 0 calc(88px + env(safe-area-inset-bottom));
   }
 
   /* Рабочее место «Сообщений» само держит отступ под меню; открытый диалог прячет меню. */
   .shell:has(.page.workspace) {
     padding-bottom: 0;
+    scroll-padding: 0;
   }
 
   /* Открытый диалог: нижнее меню уезжает вниз и возвращается вместе со списком. */

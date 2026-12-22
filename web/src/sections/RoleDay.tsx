@@ -211,7 +211,6 @@ function TransferWindow(props: { from: number; name: string; onClose: (moved: bo
   return (
     <Modal title={r.transferTitle(props.name)} onClose={() => onClose(done !== "")}>
       {!work && <Reading error={error} onRetry={retry} />}
-      {work && error && <ErrorLine text={error} />}
       {work && (
         <form
           className="form"
@@ -240,6 +239,7 @@ function TransferWindow(props: { from: number; name: string; onClose: (moved: bo
                   ))}
                 </select>
               </label>
+              {error && <ErrorLine text={error} />}
               <div className="actions">
                 <button className="primary" type="submit" disabled={busy || to === ""}>
                   {r.transferDo}

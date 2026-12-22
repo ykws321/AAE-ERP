@@ -249,7 +249,7 @@ function TermsForm(props: {
       {error && <ErrorLine text={error} />}
       <div className="actions">
         <button className="ghost" type="button" disabled={busy} onClick={() => props.onDone(null)}>
-          {t.back}
+          {t.cancel}
         </button>
         <button className="primary compact" type="button" disabled={busy} onClick={save}>
           {t.save}

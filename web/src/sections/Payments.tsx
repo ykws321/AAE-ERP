@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, postJson } from "../api";
 import { useViews, useStartView } from "../nav";
 import { formatDate } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useReveal } from "../hooks";
 import { money } from "../orders";
 import { METHODS, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
@@ -138,6 +138,7 @@ function PayRow(props: {
   const [until, setUntil] = useState(() => shiftDay(localToday(), 1));
   const [note, setNote] = useState(row.note);
   const [busy, setBusy] = useState(false);
+  const box = useReveal<HTMLLIElement>(open);
 
   async function send(mark: Mark) {
     setBusy(true);
@@ -149,7 +150,7 @@ function PayRow(props: {
   const who = whoText(row);
   const onec = onecText(row);
   return (
-    <li className={`pay-row state-${row.state}`}>
+    <li className={`pay-row state-${row.state}`} ref={box}>
       <div className="pay-head">
         <b>{row.client ? <ClientName id={row.client_id} name={row.client} /> : "—"}</b>
         <span className="num">{money(row.total)}</span>

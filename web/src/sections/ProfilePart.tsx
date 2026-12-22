@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Check, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatCount, formatDate, formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useReveal } from "../hooks";
 import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
 import { ErrorLine, Reading } from "../ui";
@@ -64,10 +64,7 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
             onChange={(event) => setValue(event.target.value)}
             required
           />
-          <span className="pair-buttons">
-            <button className="primary compact" type="submit" disabled={busy}>
-              {f.save}
-            </button>
+          <div className="actions">
             <button
               className="ghost compact"
               type="button"
@@ -76,7 +73,10 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
             >
               {f.cancel}
             </button>
-          </span>
+            <button className="primary compact" type="submit" disabled={busy}>
+              {f.save}
+            </button>
+          </div>
         </form>
       ) : (
         <span className="profile-value">
@@ -141,6 +141,7 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
   // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
   const [lost, setLost] = useState("");
   const refresh = useCallback(() => setTurn((count) => count + 1), []);
+  const form = useReveal<HTMLFormElement>(adding);
 
   useEffect(() => {
     let active = true;
@@ -211,7 +212,7 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
         </ul>
       )}
       {canEdit && adding && (
-        <form className="profile-edit" onSubmit={add}>
+        <form className="profile-edit" onSubmit={add} ref={form}>
           <select
             aria-label={f.field}
             value={field}
@@ -231,14 +232,14 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
             onChange={(event) => setValue(event.target.value)}
             required
           />
-          <span className="pair-buttons">
-            <button className="primary compact" type="submit" disabled={busy}>
-              {f.save}
-            </button>
+          <div className="actions">
             <button className="ghost compact" type="button" onClick={() => setAdding(false)}>
               {f.cancel}
             </button>
-          </span>
+            <button className="primary compact" type="submit" disabled={busy}>
+              {f.save}
+            </button>
+          </div>
         </form>
       )}
       {canEdit && data && (

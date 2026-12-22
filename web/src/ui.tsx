@@ -509,6 +509,13 @@ export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => voi
   );
 }
 
+// Ошибка действия в окне стоит у своей кнопки (T62, круг 42). Строка вверху длинного окна уводила
+// человека от поля: «Выберите отзыв клиента» — а отзыв ниже экрана. at — какое действие не прошло.
+export type Fault = { at: string; text: string } | null;
+export function FaultLine({ fault, at }: { fault: Fault; at: string }) {
+  return fault?.at === at ? <ErrorLine text={fault.text} /> : null;
+}
+
 // Данных ещё нет: идёт чтение или оно не удалось. Без «Повторить» человек на телефоне закрывал
 // окно и открывал его снова (T62, круг 39).
 export function Reading({ error, onRetry }: { error: string; onRetry?: () => void }) {

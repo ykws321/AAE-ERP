@@ -3198,11 +3198,10 @@ p.qr-done {
 .profile-edit select {
   flex: 0 1 160px;
 }
-/* «Сохранить» и «Отмена» стоят парой под полем, а не врозь. */
-.profile-edit > .pair-buttons {
-  display: flex;
+/* «Отмена» и «Сохранить» стоят парой под полем, а не врозь. */
+.profile-edit > .actions {
   flex-basis: 100%;
-  gap: 8px;
+  padding-top: 0;
 }
 .profile-fact > .error {
   grid-column: 1 / -1;
@@ -4902,6 +4901,12 @@ p.order-cancelled {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
+/* По этому числу склад собирает заказ. */
+.order-line:not(:has(.order-line-price)) .order-line-qty {
+  justify-content: flex-end;
+  font-weight: 700;
+  text-align: right;
+}
 /* Чтение: количество и цена стоят на линии названия и суммы. */
 .order-lines.read :is(.order-line-qty, .order-line-price) {
   min-height: 40px;
@@ -5344,7 +5349,8 @@ p.order-debt {
   .order-lines.read .order-line-price.none::before {
     content: "· ";
   }
-  .order-lines.read .order-line-amount {
+  .order-lines.read .order-line-amount,
+  .order-lines.read .order-line:not(:has(.order-line-price)) .order-line-qty {
     grid-row: 1;
     grid-column: 3;
   }
@@ -5632,9 +5638,10 @@ p.order-debt {
 .order-line-missing small {
   color: var(--ink-2);
 }
-.order-line-name .link {
+/* Отметка склада — последней в строке: сначала название, количество и цена. */
+.order-line > .link {
+  grid-column: 1 / -1;
   justify-self: start;
-  margin-top: 4px;
   font-size: var(--t-s);
 }
 
@@ -6902,6 +6909,10 @@ select:not([multiple]):not([size]) {
 }
 .site-wide {
   grid-column: 1 / -1;
+}
+/* 2 поля и кнопка: форма не шире полей, иначе кнопка уходит к далёкому краю экрана. */
+.site-settings {
+  max-width: 640px;
 }
 .site-field-head {
   display: flex;

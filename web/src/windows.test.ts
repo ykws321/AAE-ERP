@@ -27,6 +27,17 @@ function mainNotLast(text: string): string[] {
   return found;
 }
 
+// Главная кнопка формы вне полосы .actions: «Сохранить» вставала слева и раньше «Отмены» (круг 42).
+function loose(text: string): number {
+  const bars = [...text.matchAll(/^( *)<div className="actions">\n[\s\S]*?^\1<\/div>/gm)];
+  const inside = (at: number) =>
+    bars.some((bar) => at > bar.index && at < bar.index + bar[0].length);
+  return [...text.matchAll(/<button\b(?:[^>]|=>)*>/g)].filter(
+    (tag) =>
+      /className="primary/.test(tag[0]) && /type="submit"/.test(tag[0]) && !inside(tag.index),
+  ).length;
+}
+
 describe("проверка сторожа на плохом входе", () => {
   it("серая ошибка поймана, красная пропущена", () => {
     expect(grayAlerts('<p className="form-hint msg-problem" role="alert">')).toHaveLength(1);
@@ -43,6 +54,13 @@ describe("проверка сторожа на плохом входе", () => {
     expect(mainNotLast(bar(save + back))).toEqual(["primary | ghost"]);
     expect(mainNotLast(bar(back + save))).toEqual([]);
     expect(mainNotLast(bar(back + back))).toEqual([]);
+  });
+
+  it("главная кнопка формы вне полосы поймана", () => {
+    const save = '  <button\n    className="primary compact"\n    type="submit"\n  >Да</button>\n';
+    expect(loose(`<span className="pair-buttons">\n${save}</span>`)).toBe(1);
+    expect(loose(`<div className="actions">\n${save}</div>\n${save}`)).toBe(1);
+    expect(loose(`<div className="actions">\n${save}</div>`)).toBe(0);
   });
 });
 
@@ -62,6 +80,21 @@ describe("окна CRM", () => {
     expect(all.flatMap(([name, text]) => grayAlerts(text).map((tag) => `${name}: ${tag}`))).toEqual(
       [],
     );
+  });
+
+  // Экран входа и первого запуска — 1 столбец; код из приложения, чат пробы и срок оплаты — 1 строка
+  // «поле и кнопка».
+  const alone: Record<string, number> = {
+    "./App.tsx": 3,
+    "./sections/Payments.tsx": 1,
+    "./sections/SecondFactor.tsx": 1,
+    "./sections/Setup.tsx": 1,
+    "./sections/Site.tsx": 1,
+  };
+
+  it("главная кнопка формы стоит в полосе .actions", () => {
+    const found = all.map(([name, text]) => [name, loose(text)] as const).filter(([, n]) => n > 0);
+    expect(Object.fromEntries(found)).toEqual(alone);
   });
 
   // Ряд кнопок в карточке идёт слева направо, главная первая: это не полоса окна.

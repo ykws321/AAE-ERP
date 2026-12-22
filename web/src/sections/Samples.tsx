@@ -11,6 +11,7 @@ import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
 import {
   Empty,
   ErrorLine,
+  FaultLine,
   Modal,
   NoteLine,
   Reading,
@@ -20,7 +21,7 @@ import {
 } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
-import type { Note } from "../ui";
+import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
 import { nameText } from "../dialogName";
 
@@ -77,6 +78,7 @@ export function SampleWindow(props: {
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [note, setNote] = useState<Note>(null);
   const [changed, setChanged] = useState(false);
@@ -96,9 +98,9 @@ export function SampleWindow(props: {
     };
   }, [props.sampleId, props.sample, again]);
 
-  async function run(path: string, body: object, done: string) {
+  async function run(at: string, path: string, body: object, done: string) {
     setBusy(true);
-    setError("");
+    setFault(null);
     setNote(null);
     try {
       const next = await postJson<SampleRequest>(path, body);
@@ -107,7 +109,7 @@ export function SampleWindow(props: {
       setChanged(true);
       setNote({ ok: true, text: done });
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -116,15 +118,15 @@ export function SampleWindow(props: {
   function saveResult(event: FormEvent) {
     event.preventDefault();
     if (!result) {
-      setError(t.errors.bad_result);
+      setNote(null);
+      setFault({ at: "result", text: t.errors.bad_result });
       return;
     }
-    void run(`${API}/${props.sampleId}/answer`, { result, note: answer }, t.saved);
+    void run("result", `${API}/${props.sampleId}/answer`, { result, note: answer }, t.saved);
   }
 
   return (
     <Modal title={s.title(props.sampleId)} onClose={() => props.onClose(changed)} wide>
-      {item && error && <ErrorLine text={error} />}
       {!item && <Reading error={error} onRetry={retry} />}
       {item && (
         <>
@@ -160,16 +162,19 @@ export function SampleWindow(props: {
             </p>
           </section>
           {props.issuePath && item.status === "requested" && (
-            <div className="actions">
-              <button
-                className="primary"
-                type="button"
-                disabled={busy}
-                onClick={() => void run(props.issuePath ?? "", {}, s.status.issued)}
-              >
-                {s.issue}
-              </button>
-            </div>
+            <>
+              <FaultLine fault={fault} at="issue" />
+              <div className="actions">
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("issue", props.issuePath ?? "", {}, s.status.issued)}
+                >
+                  {s.issue}
+                </button>
+              </div>
+            </>
           )}
           {item.status === "done" && (
             <section className="card-part">
@@ -188,13 +193,14 @@ export function SampleWindow(props: {
                   className="form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void run(`${API}/${item.id}/tech-note`, { note: tech }, t.saved);
+                    void run("tech", `${API}/${item.id}/tech-note`, { note: tech }, t.saved);
                   }}
                 >
                   <label className="field">
                     {s.techHint}
                     <textarea rows={3} value={tech} onChange={(e) => setTech(e.target.value)} />
                   </label>
+                  <FaultLine fault={fault} at="tech" />
                   <div className="actions">
                     <button className="ghost" type="submit" disabled={busy}>
                       {s.saveTech}
@@ -225,6 +231,7 @@ export function SampleWindow(props: {
                   ))}
                 </fieldset>
                 <TextField label={s.resultNote} value={answer} onChange={setAnswer} />
+                <FaultLine fault={fault} at="result" />
                 <div className="actions">
                   <button className="primary" type="submit" disabled={busy}>
                     {s.saveResult}
@@ -234,20 +241,23 @@ export function SampleWindow(props: {
             </section>
           )}
           {!props.issuePath && item.status === "requested" && can("samples.request") && (
-            <div className="actions">
-              <button
-                className="ghost danger"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  if (window.confirm(s.cancelAsk)) {
-                    void run(`${API}/${item.id}/cancel`, {}, s.status.cancelled);
-                  }
-                }}
-              >
-                {s.cancel}
-              </button>
-            </div>
+            <>
+              <FaultLine fault={fault} at="cancel" />
+              <div className="actions">
+                <button
+                  className="ghost danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(s.cancelAsk)) {
+                      void run("cancel", `${API}/${item.id}/cancel`, {}, s.status.cancelled);
+                    }
+                  }}
+                >
+                  {s.cancel}
+                </button>
+              </div>
+            </>
           )}
           <NoteLine note={note} />
         </>

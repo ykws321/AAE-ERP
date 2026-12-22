@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, useReveal } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
   changeLabel,
@@ -626,6 +626,7 @@ function ProductsPart(props: {
 }) {
   const { draft, schema, change, problems } = props;
   const [open, setOpen] = useState<number | null>(null);
+  const shown = useReveal<HTMLLIElement>(open);
   const savedIds = new Set(props.saved.products.map((row) => row.id));
   const catName = new Map(draft.cats.map((cat) => [cat.id, cat.name]));
   const setProduct = (index: number, next: SiteProduct) =>
@@ -655,7 +656,11 @@ function ProductsPart(props: {
           {draft.products.map((product, index) => {
             const bad = [...problems.keys()].some((path) => path.startsWith(`products.${index}.`));
             return (
-              <li key={index} className={open === index ? "open" : undefined}>
+              <li
+                key={index}
+                className={open === index ? "open" : undefined}
+                ref={open === index ? shown : undefined}
+              >
                 <button
                   className="site-product"
                   type="button"
@@ -858,6 +863,7 @@ function TasksPart({
   problems: Problems;
 }) {
   const [open, setOpen] = useState<number | null>(null);
+  const shown = useReveal<HTMLLIElement>(open);
   return (
     <>
       <Part title={s.hitsHead} hint={s.hitsHint}>
@@ -892,7 +898,11 @@ function TasksPart({
       >
         <ul className="site-products">
           {draft.tasks.map((task, index) => (
-            <li key={index} className={open === index ? "open" : undefined}>
+            <li
+              key={index}
+              className={open === index ? "open" : undefined}
+              ref={open === index ? shown : undefined}
+            >
               <button
                 className="site-product"
                 type="button"
@@ -1155,7 +1165,7 @@ function SettingsPart({
   return (
     <Part title={s.settingsHead}>
       <form
-        className="site-grid"
+        className="site-grid site-settings"
         onSubmit={(event) => {
           event.preventDefault();
           setBusy(true);
@@ -1187,9 +1197,11 @@ function SettingsPart({
             {state.key_set ? s.keySet : s.keyMissing}
           </p>
           <NoteLine note={note} />
-          <button className="primary compact" type="submit" disabled={busy}>
-            {s.saveSettings}
-          </button>
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {s.saveSettings}
+            </button>
+          </div>
         </div>
       </form>
     </Part>
