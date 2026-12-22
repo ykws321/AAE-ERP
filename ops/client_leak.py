@@ -18,6 +18,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,16 +153,18 @@ def readable(name: str, data: bytes) -> str | None:
     if kind in ARCHIVES:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as box:
-                items = [item for item in box.namelist() if not item.endswith("/")]
-                parts = [(item, readable(item, box.read(item))) for item in items]
+                # По записям, а не по именам: 2 части с 1 именем иначе читаются как 1.
+                items = [item for item in box.infolist() if not item.is_dir()]
+                parts = [(item.filename, readable(item.filename, box.read(item))) for item in items]
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
             return None
         # 1 непрочитанная часть — не прочитан весь архив: в ней может лежать выгрузка.
         if any(part is None and suffix(item) not in MEDIA for item, part in parts):
             return None
         # Word делит номер на куски, между ними по 5 тегов подряд: для номера это 1 пробел.
-        flat = [html.unescape(TAGS.sub(" ", part)) for _, part in parts if part]
-        return "\n".join([*items, *flat])
+        # Разметку читаем и целиком: ссылка на WhatsApp лежит внутри тега.
+        texts = [form for _, part in parts if part for form in (part, TAGS.sub(" ", part))]
+        return "\n".join([*(item for item, _ in parts), *map(html.unescape, texts)])
     if data.startswith(b"%PDF"):
         return None
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -190,21 +193,25 @@ def names_of(root: Path, *args: str) -> set[str]:
     return set(git(root, *args, "-z").split("\0")) - {""}
 
 
-def past(root: Path, main: str) -> Iterator[tuple[str, str | None]]:
-    """Файлы не из простого текста во всех версиях ветки: имя и текст, None — не прочитан.
-
-    Простой текст построчно смотрит added(): git log -p не видит внутрь архива и UTF-16.
-    """
+def history(root: Path, main: str) -> list[tuple[str, str]]:
+    """Версия и имя каждого файла, который трогали коммиты ветки. Удалённый файл — из нулей."""
     raw = git(
         root, "log", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-merges=separate",
         "--format=", f"{main}..HEAD",
     ).split("\0")  # fmt: skip
-    blobs = {}
-    for place, entry in enumerate(raw[:-1]):
-        if entry.lstrip("\n").startswith(":"):
-            blob = entry.split()[3]
-            if blob.strip("0") and suffix(raw[place + 1]) not in MEDIA:
-                blobs[blob] = raw[place + 1]
+    return [
+        (entry.split()[3], name)
+        for entry, name in pairwise(raw)
+        if entry.lstrip("\n").startswith(":")
+    ]
+
+
+def past(root: Path, versions: list[tuple[str, str]]) -> Iterator[tuple[str, str | None]]:
+    """Версии файлов не из простого текста: имя и текст, None — не прочитан.
+
+    Простой текст построчно смотрит added(): git log -p не видит внутрь архива и UTF-16.
+    """
+    blobs = {blob: name for blob, name in versions if blob.strip("0") and suffix(name) not in MEDIA}
     if not blobs:
         return
     data = subprocess.run(
@@ -253,30 +260,34 @@ def check(root: Path, rows: str, main: str) -> tuple[list[str], int]:
     files = sorted(names_of(root, "ls-files", "--cached", "--others", "--exclude-standard"))
     fresh = names_of(root, "diff", "--name-only", main)
     fresh |= names_of(root, "ls-files", "--others", "--exclude-standard")
-    for name in files:
-        path = root / name
-        if not path.is_file():
-            continue
+    versions = history(root, main)
+    for name in sorted({*files, *(name for _, name in versions)}):
         for _, digits in numbers(name, phones):
             hits += 1
             lines.append(f"НОМЕР в имени файла — {digits[:3]}…{digits[-2:]}")
+    for name in files:
+        path = root / name
+        shown = "файл с номером в имени" if any(numbers(name, phones)) else name
+        if not path.is_file():
+            continue
         text = readable(name, path.read_bytes())
         if text is None:
             if suffix(name) in MEDIA:
                 media += 1
             else:
                 failed += 1
-                lines.append(f"НЕ ПРОЧИТАН {name}")
+                lines.append(f"НЕ ПРОЧИТАН {shown}")
             continue
         seen += 1
         for row, digits in numbers(text, phones):
             hits += 1
-            lines.append(f"НОМЕР {name}:{row} — {digits[:3]}…{digits[-2:]}")
+            lines.append(f"НОМЕР {shown}:{row} — {digits[:3]}…{digits[-2:]}")
         if name in fresh:
             for client in sorted(item for item in names if item in text):
                 row = text.count("\n", 0, text.index(client)) + 1
-                lines.append(f"имя, посмотрите {name}:{row} — {client[:3]}…")
-    for name, text in past(root, main):
+                lines.append(f"имя, посмотрите {shown}:{row} — {client[:3]}…")
+    for name, text in past(root, versions):
+        name = "файл с номером в имени" if any(numbers(name, phones)) else name
         if text is None:
             failed += 1
             lines.append(f"НЕ ПРОЧИТАН в истории {name}")

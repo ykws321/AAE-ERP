@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -168,6 +169,34 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("НОМЕР письмо.docx", report)
 
+    def test_number_inside_a_tag_is_read(self):
+        with zipfile.ZipFile(self.root / "письмо.docx", "w") as box:
+            box.writestr("word/_rels/a.rels", f'<Relationship Target="https://wa.me/7{REAL}"/>')
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НОМЕР письмо.docx", report)
+
+    def test_both_parts_with_the_same_name_are_read(self):
+        with warnings.catch_warnings(), zipfile.ZipFile(self.root / "a.zip", "w") as box:
+            warnings.simplefilter("ignore")
+            box.writestr("a.txt", f"7{REAL}")
+            box.writestr("a.txt", "чисто")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НОМЕР a.zip", report)
+
+    def test_name_of_a_removed_file_stays_in_the_history(self):
+        name = f"скрин 7{REAL}.png"
+        (self.root / name).write_bytes(b"\x89PNG\0")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", "файл")
+        self.git("rm", "-q", name)
+        self.git("commit", "-q", "-m", "убрано")
+        report, code = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("НОМЕР в имени файла — 701…23", report)
+        self.assertNotIn(REAL, report)
+
     def test_unread_part_of_an_archive_is_not_clean(self):
         with zipfile.ZipFile(self.root / "копия.zip", "w") as box:
             box.writestr("папка/", "")
@@ -247,7 +276,7 @@ class CheckTest(unittest.TestCase):
         self.assertIn("НОМЕР в истории", report)
 
     def test_number_in_a_file_name_is_found(self):
-        self.write(f"чек 7{REAL}.txt", "1\n")
+        self.write(f"чек 7{REAL}.txt", f"7{REAL}\n")
         report, code = self.check()
         self.assertEqual(code, 1)
         self.assertNotIn(REAL, report)
