@@ -1,7 +1,8 @@
 """Права на разделы. Каждый маршрут API называет раздел, к которому он относится.
 
-Права роли = умолчания roles.py с поправками таблицы RoleGrant (T37, D-172). Все проверки идут
-через sections_of и has_action: правка прав действует со следующего запроса."""
+Права роли = умолчания roles.py с поправками таблицы RoleGrant (T37, D-172). У человека из
+разделов роли убраны строки SectionOff (S97). Все проверки идут через sections_of и has_action:
+правка прав действует со следующего запроса."""
 
 from functools import wraps
 
@@ -9,8 +10,8 @@ from django.conf import settings
 
 from config.errors import ApiProblem
 
-from .models import RoleGrant
-from .roles import ACTIONS, ALL_SECTIONS, SECTIONS, menu_from
+from .models import RoleGrant, SectionOff
+from .roles import ACTIONS, ALL_SECTIONS, SECTIONS, menu_from, sections_for
 
 
 def totp_required(user) -> bool:
@@ -40,8 +41,23 @@ def _grants(user) -> dict[tuple[str, str], bool]:
     return cached[1]
 
 
+def sections_off(user) -> set[str]:
+    """Разделы, убранные у этого человека (S97). Читаются 1 раз на объект человека."""
+    cached = getattr(user, "_sections_off", None)
+    if cached is None:
+        pk = getattr(user, "pk", None)
+        rows = SectionOff.objects.filter(user_id=pk) if pk else SectionOff.objects.none()
+        cached = user._sections_off = set(rows.values_list("code", flat=True))
+    return cached
+
+
 def sections_of(user) -> set[str]:
-    """Разделы человека: умолчание роли с поправками."""
+    """Разделы человека: разделы его роли без убранных у него лично."""
+    return role_sections(user) - sections_off(user) if getattr(user, "role", "") else set()
+
+
+def role_sections(user) -> set[str]:
+    """Разделы роли человека: умолчание с поправками. Это максимум для человека (S97)."""
     role = getattr(user, "role", "")
     sections = set(SECTIONS.get(role, ()))
     for (kind, code), allowed in _grants(user).items():
@@ -58,7 +74,11 @@ def menu_of(user) -> list[str]:
 
 
 def has_action(user, action: str) -> bool:
-    """Есть ли у человека право на действие. Для выбора внутри маршрута."""
+    """Есть ли у человека право на действие. Для выбора внутри маршрута.
+
+    Раздел действия убран — действия тоже нет: экран дня и чужой раздел его данных не покажут."""
+    if not sections_for(action) & sections_of(user):
+        return False
     found = _grants(user).get((RoleGrant.Kind.ACTION, action))
     if found is not None:
         return found

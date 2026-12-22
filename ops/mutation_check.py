@@ -16,6 +16,56 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Разделы человека (S97): убранный раздел закрыт, роль — максимум, ведёт только владелец.
+    (
+        "apps/accounts/permissions.py",
+        "return role_sections(user) - sections_off(user) if",
+        "return role_sections(user) if",
+    ),
+    (
+        "apps/accounts/permissions.py",
+        "    if not sections_for(action) & sections_of(user):\n        return False\n",
+        "",
+    ),
+    (
+        "apps/accounts/service.py",
+        "    if removed & sections_of(user) or any(has_action(user, code) for code in lost):",
+        "    if False:",
+    ),
+    (
+        "apps/accounts/service.py",
+        " or any(has_action(user, code) for code in lost):",
+        ":",
+    ),
+    (
+        "apps/accounts/service.py",
+        "removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))",
+        "removed = sections_off(actor)",
+    ),
+    (
+        "apps/accounts/service.py",
+        'if "role" in done or (active and not user.is_active):',
+        'if "role" in done:',
+    ),
+    ("apps/reports/service.py", '    if "reports" not in sections_of(user):', "    if False:"),
+    (
+        "apps/telegram/service.py",
+        'return user.role in ROLES and "reports" in sections_of(user)',
+        "return user.role in ROLES",
+    ),
+    (
+        "apps/accounts/service.py",
+        '    if actor.role != OWNER:\n        raise ApiProblem(403, "forbidden")\n'
+        "    user = _target(actor, user_id)\n",
+        "    user = _target(actor, user_id)\n",
+    ),
+    ("apps/accounts/service.py", "    if user.role in (OWNER, Role.AGENT):", "    if False:"),
+    ("apps/accounts/service.py", "        if code not in most:\n", "        if False:\n"),
+    (
+        "apps/accounts/service.py",
+        "            if not most - off - {code}:",
+        "            if False:",
+    ),
     # Файл Instagram только с хостов Meta (T41): проверка хоста и перенаправления.
     (
         "apps/channels/instagram.py",

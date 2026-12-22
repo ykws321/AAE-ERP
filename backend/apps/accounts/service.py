@@ -23,7 +23,14 @@ from config.errors import ApiProblem
 
 from . import totp
 from .models import Role, RoleGrant, User, normalize_email
-from .permissions import grants_of, has_action, sections_of, totp_required
+from .permissions import (
+    grants_of,
+    has_action,
+    role_sections,
+    sections_of,
+    sections_off,
+    totp_required,
+)
 from .roles import (
     ACTIONS,
     ALL_SECTIONS,
@@ -148,6 +155,16 @@ def _target(actor: User, user_id: int) -> User:
     return user
 
 
+def _not_beyond(actor: User, user: User) -> None:
+    """Раздел, убранный у руководителя лично (S97), и раздел или действие, снятые у его роли
+    (T37), он не получает через чужую учётную запись: не создаёт такого сотрудника, не меняет
+    ему роль, не включает его, не ставит пароль и не сбрасывает код."""
+    removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
+    lost = [code for code in ACTIONS if actor.role in ACTIONS[code] and not has_action(actor, code)]
+    if removed & sections_of(user) or any(has_action(user, code) for code in lost):
+        raise ApiProblem(403, "section_not_yours")
+
+
 def _apply_role(user: User, role: str) -> None:
     user.role = role
     # Владелец платформы входит в консоль /admin/. Другие роли не входят.
@@ -163,6 +180,7 @@ def create_user(actor: User, *, email: str, password: str, role: str, first_name
     email = _clean_email(email)
     user = User(email=email, first_name=first_name.strip()[:150], last_name=last_name.strip()[:150])
     _apply_role(user, role)
+    _not_beyond(actor, user)
     _check_password(password, user)
     with transaction.atomic():
         if User.objects.filter(email=email).exists():
@@ -193,6 +211,9 @@ def update_user(actor: User, user_id: int, *, changes: dict, request=None) -> Us
         if role is not None and role != user.role:
             done["role"] = [user.role, role]
             _apply_role(user, role)
+        # После смены роли: разделы считаются по новой. Отключить сотрудника можно всегда.
+        if "role" in done or (active and not user.is_active):
+            _not_beyond(actor, user)
         if active is not None and active != user.is_active:
             done["is_active"] = active
             user.is_active = active
@@ -214,6 +235,7 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         user = _target(actor, user_id)
         if user.pk == actor.pk:
             raise ApiProblem(409, "own_account")
+        _not_beyond(actor, user)
         _check_password(password, user)
         user.set_password(password)
         user.save(update_fields=["password"])
@@ -367,6 +389,7 @@ def totp_reset(actor: User, user_id: int, *, request=None) -> User:
     """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе."""
     with transaction.atomic():
         user = _target(actor, user_id)
+        _not_beyond(actor, user)
         drop_totp(user)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user
@@ -453,6 +476,59 @@ def set_grant(actor: User, *, role: str, kind: str, code: str, allowed: bool | N
         data = {"role": role, "kind": kind, "code": code, "allowed": wanted, "was": was}
         record("access.right_changed", actor=actor, request=request, data=data)
     return rights_view(actor)
+
+
+# --- Разделы человека (S97) -----------------------------------------------------------------
+
+
+def _person_sections(user: User) -> dict:
+    """Разделы роли человека в порядке меню: виден раздел ему или убран."""
+    off = set(user.sections_off.values_list("code", flat=True))
+    most = role_sections(user)
+    return {"items": [{"code": code, "allowed": code not in off}
+                      for code in ALL_SECTIONS if code in most]}  # fmt: skip
+
+
+def _section_target(actor: User, user_id: int) -> User:
+    """Разделы человека ведёт только владелец платформы. Владельцев и агента не ограничивают:
+    иначе в системе не останется человека, который вернёт доступ."""
+    if actor.role != OWNER:
+        raise ApiProblem(403, "forbidden")
+    user = _target(actor, user_id)
+    if user.role in (OWNER, Role.AGENT):
+        raise ApiProblem(409, "sections_not_for_role")
+    return user
+
+
+def person_sections(actor: User, user_id: int) -> dict:
+    with transaction.atomic():
+        return _person_sections(_section_target(actor, user_id))
+
+
+def set_person_section(actor: User, user_id: int, *, code: str, allowed: bool,
+                       request=None) -> dict:  # fmt: skip
+    """Убирает раздел у человека или возвращает его. Раздел вне роли дать нельзя: роль —
+    максимум. Последний раздел не убирают: для закрытия доступа есть «Работает»."""
+    if code not in ALL_SECTIONS:
+        raise ApiProblem(422, "bad_right")
+    with transaction.atomic():
+        user = _section_target(actor, user_id)
+        most = role_sections(user)
+        if code not in most:
+            raise ApiProblem(409, "section_not_in_role")
+        off = set(user.sections_off.values_list("code", flat=True))
+        changed = (code in off) == allowed
+        if changed and allowed:
+            user.sections_off.filter(code=code).delete()
+        elif changed:
+            if not most - off - {code}:
+                raise ApiProblem(409, "last_section")
+            user.sections_off.create(code=code, changed_by=actor)
+        view = _person_sections(user)
+    if changed:
+        record("access.section_changed", actor=actor, request=request, obj=user,
+               data={"code": code, "allowed": allowed})  # fmt: skip
+    return view
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

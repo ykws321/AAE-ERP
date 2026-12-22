@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import Role
+from apps.accounts.permissions import sections_of
 from apps.audit.service import record
 from apps.jobs import service as jobs
 from apps.reports import service as reports
@@ -81,19 +82,24 @@ def set_on(user, on: bool, *, request=None) -> dict:
     return state()
 
 
+def _allowed(user) -> bool:
+    """Сводка — числа отчётов: роль руководителя и раздел «Отчёты» (S97)."""
+    return user.role in ROLES and "reports" in sections_of(user)
+
+
 def own(user) -> dict:
     """Профиль: можно ли привязать Telegram и что привязано."""
     link = Link.objects.filter(user=user).first()
     return {
         "on": is_on(),
-        "allowed": user.role in ROLES,
+        "allowed": _allowed(user),
         "linked": bool(link and link.chat_id),
         "morning": link.morning if link else True,
     }
 
 
 def _need(user) -> None:
-    if user.role not in ROLES:
+    if not _allowed(user):
         raise ApiProblem(403, "forbidden")
     if not is_on():
         raise ApiProblem(409, "telegram_off")
@@ -202,7 +208,7 @@ def morning(payload: dict | None = None) -> None:
     links = Link.objects.select_related("user").exclude(chat_id="").filter(morning=True)
     numbers = None
     for link in links.exclude(sent_on=today).order_by("pk"):  # порядок рассылки — постоянный
-        if not link.user.is_active or link.user.role not in ROLES:
+        if not link.user.is_active or not _allowed(link.user):
             continue
         numbers = reports.morning(day) if numbers is None else numbers
         try:

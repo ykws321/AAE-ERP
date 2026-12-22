@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import SectionOff
 from apps.audit.models import AuditLog
 from apps.clients.models import Client
 from apps.orders.models import Order
@@ -191,6 +192,18 @@ def test_morning_summary_once_a_day(client, staff, fake, monkeypatch):  # noqa: 
     service.morning({})
     assert set(Link.objects.filter(user__in=(staff["head"], staff["director"]))
                .values_list("chat_id", flat=True)) == {""}  # бот закрыт — чата нет  # fmt: skip
+
+
+def test_no_summary_for_a_person_without_reports(client, staff, fake, monkeypatch):  # noqa: F811
+    """Раздел «Отчёты» убран у человека (S97): сводка — те же числа, она тоже не приходит."""
+    turn_on(staff)
+    for user, chat_id in (("head", "1"), ("director", "2")):
+        Link.objects.create(user=staff[user], chat_id=chat_id)
+    SectionOff.objects.create(user=staff["director"], code="reports")
+    moment = timezone.make_aware(datetime(2026, 12, 2, 8, 5))
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    service.morning({})
+    assert [chat_id for chat_id, _ in fake.sent()] == ["1"]
 
 
 def test_owner_picks_numbers_per_chat(client, staff, fake, monkeypatch):  # noqa: F811

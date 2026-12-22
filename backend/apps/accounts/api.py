@@ -150,6 +150,38 @@ def reset_password(request, user_id: int, body: NewPasswordIn):
     return {"ok": True}
 
 
+# ---------- Разделы человека (S97) ----------
+
+
+class PersonSectionOut(Schema):
+    code: str
+    allowed: bool
+
+
+class PersonSectionsOut(Schema):
+    items: list[PersonSectionOut]
+
+
+class PersonSectionIn(Schema):
+    code: str = Field(max_length=64)
+    allowed: bool
+
+
+@users.get("/{user_id}/sections", response=PersonSectionsOut)
+@require_section("access")
+def list_person_sections(request, user_id: int):
+    """Разделы роли человека: виден раздел ему или убран. Только владельцу платформы."""
+    return service.person_sections(request.user, user_id)
+
+
+@users.post("/{user_id}/sections", response=PersonSectionsOut)
+@require_section("access")
+def set_person_section(request, user_id: int, body: PersonSectionIn):
+    return service.set_person_section(
+        request.user, user_id, code=body.code, allowed=body.allowed, request=request
+    )
+
+
 # ---------- Права ролей (T37, D-172) ----------
 
 rights = Router(tags=["access"])

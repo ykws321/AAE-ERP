@@ -58,6 +58,8 @@ def day(user) -> dict:
     if has_action(user, "deals.approve"):
         out["funnel"] = deals.funnel_summary()
         out["risk"] = deals.risk_count()
+    # Чего не хватает: данные заказов. Раздел «Заказы» убран — блока нет (S97).
+    if has_action(user, "deals.approve") and has_action(user, "orders.approve"):
         out["missing"] = orders.missing_top(MISSING_DAYS)
         out["missing_days"] = MISSING_DAYS
         # Лист ожидания: открытые записи и отметки склада «Товара нет» (S35, D-141).

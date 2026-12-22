@@ -116,3 +116,23 @@ class RoleGrant(models.Model):
 
     def __str__(self):
         return f"{self.role} {self.kind} {self.code} {self.allowed}"
+
+
+class SectionOff(models.Model):
+    """Раздел, убранный у 1 человека (S97). Роль задаёт максимум: строка только убирает раздел
+    и никогда не добавляет. Меняет владелец платформы (service.set_person_section)."""
+
+    user = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="sections_off")
+    code = models.CharField(max_length=64)
+    changed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "code"], name="accounts_sectionoff_uniq"),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.code}"
