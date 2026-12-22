@@ -69,7 +69,7 @@
   letter-spacing: 0;
 }
 
-.login h2 {
+.login h1 {
   margin: 10px 0 2px;
   font-size: var(--t-xl);
   font-weight: 700;
@@ -442,6 +442,16 @@
 }
 
 .shell:not(.rail-wide) .rail-toggle span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Текст только для чтения вслух: столбец кнопок без видимого заголовка. */
+.only-heard {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -892,8 +902,10 @@
   margin: 0;
 }
 /* Ошибка страницы стоит над списком. Кнопка бывает в сотой строке под ней: строка ошибки
-   остаётся у верхнего края экрана, пока человек не вернётся к началу (T62, круг 21). */
+   остаётся у верхнего края экрана, пока человек не вернётся к началу (T62, круг 21). Фон — во
+   всю ширину раздела: из-под короткого текста торчали обрывки карточки (круг 40). */
 .page > p.error {
+  max-width: none;
   position: sticky;
   top: calc(var(--band-h, 0px) + 8px);
   z-index: 4;

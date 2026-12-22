@@ -409,7 +409,9 @@ function Builder(props: {
                       {kind.name}
                     </span>
                   ))}
-                  <span role="columnheader" aria-label={p.remove} />
+                  <span role="columnheader">
+                    <span className="only-heard">{p.remove}</span>
+                  </span>
                 </div>
                 {sections(doc.items, spec.sort).map((part) => (
                   <div role="rowgroup" key={part.name || "all"}>
@@ -577,7 +579,10 @@ export default function Prices({ me }: { me: Me }) {
       <SectionHead hint={tab === "cards" || tab === "industries" ? undefined : pricesHint(setup)} />
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
       {!setup && !error && <p className="muted loading">{t.loading}</p>}
-      {setup && setup.price_types.length === 0 && <Empty title={p.noTypes} hint={p.noTypesHint} />}
+      {/* Нет цен мешает только сборке: у остальных представлений своё «пока нет» (T62). */}
+      {setup && setup.price_types.length === 0 && tab === "build" && (
+        <Empty title={p.noTypes} hint={p.noTypesHint} />
+      )}
       {setup && setup.price_types.length > 0 && tab === "build" && (
         <Builder
           key={loadKey}

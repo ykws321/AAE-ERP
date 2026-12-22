@@ -15,6 +15,7 @@ import {
   formatTile,
   headLabel,
   itemLabel,
+  nothingIn,
   orderIds,
   PERIODS,
   periodOf,
@@ -38,6 +39,7 @@ const r = t.reports;
 function Bars({ bar }: { bar: ReportBar }) {
   const values = bar.items.map((item) => Number(item.value) || 0);
   const top = Math.max(...values, 0);
+  if (values.length === 0) return null;
   return (
     <section className="report-part">
       <h2>{r.bars[bar.key] ?? bar.key}</h2>
@@ -221,7 +223,7 @@ export default function Reports({ me }: { me: Me }) {
       setSaving(false);
     }
   }
-  const empty = shown && shown.tiles.every((tile) => !tile.value);
+  const empty = shown !== null && nothingIn(shown);
   return (
     <>
       <SectionHead
@@ -334,11 +336,9 @@ export default function Reports({ me }: { me: Me }) {
               );
             })}
           </Tiles>
-          {empty && <p className="muted">{r.noData}</p>}
+          {empty && <p className="muted">{dated ? r.noData : r.noDataYet}</p>}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
-          {shown.bars.map((bar) => (
-            <Bars key={bar.key} bar={bar} />
-          ))}
+          {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
           {shown.tables.map((table) => (
             <Table key={table.key} table={table} />
           ))}

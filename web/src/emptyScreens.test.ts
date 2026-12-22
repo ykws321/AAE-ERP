@@ -1,0 +1,197 @@
+// Пустая компания (T62, круг 40): на экране без данных 1 сообщение, а не 2, и нет заголовков, под
+// которыми пусто. Здесь же разметка для чтения вслух, которую нашла проба axe.
+import { act, createElement } from "react";
+import type { ComponentType } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { OpenSection, StartView } from "./nav";
+import { t } from "./strings";
+import { ActionMenu, StageBoard } from "./ui";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let answers: Record<string, unknown> = {};
+vi.mock("./api", async (load) => ({
+  ...(await load<typeof import("./api")>()),
+  // Чего тест не назвал, то ещё читается. Error — связь оборвалась.
+  getJson: (path: string) => {
+    if (!(path in answers)) return new Promise(() => undefined);
+    const answer = answers[path];
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  },
+}));
+
+let root: Root;
+beforeEach(() => {
+  Element.prototype.scrollIntoView = () => undefined;
+  answers = {};
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+});
+
+const API = "/api/v1";
+const empties = () => [...document.querySelectorAll(".empty b")].map((line) => line.textContent);
+const text = () => document.body.textContent!;
+const open = async (
+  load: () => Promise<{ default: unknown }>,
+  view: string | null,
+  actions: string[] = [],
+) => {
+  const { default: Section } = await load();
+  const me = { actions, menu: ["chat"] };
+  const screen = createElement(Section as ComponentType<{ me: object }>, { me });
+  await act(async () => root.render(createElement(StartView, { value: view }, screen)));
+};
+
+const campaigns = (channels: object[], items: object[]) => ({
+  [`${API}/campaigns/setup`]: { can_work: true, channels },
+  [`${API}/campaigns`]: { items, counts: {} },
+  [`${API}/campaigns/chains`]: { items: [], can_work: true, sample: {} },
+});
+const draft = { id: 1, status: "draft", name: "Черновик пробы", segment: "all", channel: "Проба" };
+
+test("«Кампании» без номера: 1 сообщение на пустом экране", async () => {
+  answers = campaigns([], []);
+  await open(() => import("./sections/Campaigns"), "draft");
+  expect(empties()).toEqual([t.campaigns.noChannels]);
+});
+
+test("«Кампании» без номера, но с черновиком: строка над списком", async () => {
+  answers = campaigns([], [draft]);
+  await open(() => import("./sections/Campaigns"), "draft");
+  expect(empties()).toEqual([]);
+  expect(document.querySelector(".notice-warn")!.textContent).toContain(t.campaigns.noChannels);
+  expect(text()).toContain(draft.name);
+});
+
+test("«Кампании» с номером: пустой список говорит о себе, строки о номере нет", async () => {
+  answers = campaigns([{ id: 1 }], []);
+  await open(() => import("./sections/Campaigns"), "draft");
+  expect(empties()).toEqual([t.campaigns.empty.draft]);
+  expect(text()).not.toContain(t.campaigns.noChannels);
+});
+
+test.each([
+  ["build", t.prices.noTypes],
+  ["lists", t.prices.listsEmpty],
+])("«Прайс» без цен 1С, %s: 1 сообщение", async (view, line) => {
+  answers = {
+    [`${API}/prices/setup`]: { industries: [], groups: [], price_types: [], names: {} },
+    [`${API}/prices/lists`]: [],
+  };
+  await open(() => import("./sections/Prices"), view);
+  expect(empties()).toEqual([line]);
+});
+
+test.each([
+  [["chat.numbers"], t.chat.noNumbers, true],
+  [[], t.chat.noNumbersForYou, false],
+])(
+  "«Сообщения» без номеров, права %j: кто может, того ведём к номерам",
+  async (rights, line, leads) => {
+    answers = {
+      [`${API}/chat/channels`]: { items: [], people: [] },
+      [`${API}/chat/dialogs`]: { items: [], waiting: 0 },
+    };
+    await open(() => import("./sections/Chat"), null, rights as string[]);
+    expect(text()).toContain(line);
+    expect(text().includes(t.chat.toNumbers)).toBe(leads);
+    // Пустой список рисовал под сообщением линию.
+    expect(document.querySelector(".chat-rows")).toBeNull();
+  },
+);
+
+test("доска: имена этапов идут сразу после заголовка раздела", async () => {
+  const columns = ["Новый", "Готов"].map((title) => ({ key: title, title, total: 0, body: null }));
+  await act(async () => root.render(createElement(StageBoard, { label: "Этапы", columns })));
+  const heads = [...document.querySelectorAll(".board-column h2")];
+  expect(heads.map((head) => head.firstChild!.textContent)).toEqual(["Новый", "Готов"]);
+});
+
+test("кнопка «Ещё» названа своей подписью, кнопка без подписи — «Другие действия»", async () => {
+  const items = [{ label: "Повторить", onPick: () => undefined }];
+  await act(async () => root.render(createElement(ActionMenu, { items, text: "Ещё" })));
+  expect(document.querySelector("button")!.getAttribute("aria-label")).toBeNull();
+  await act(async () => root.render(createElement(ActionMenu, { items })));
+  expect(document.querySelector("button")!.getAttribute("aria-label")).toBe(t.shell.actions);
+});
+
+test("«Отчёты» без данных: 1 строка, полос с нулями и их заголовков нет", async () => {
+  const setup = { docs_panels: [], undated_panels: ["debts"], today: "2026-12-23" };
+  const zero = { key: "debt_age", kind: "money", items: [{ key: "a", value: "0", count: 0 }] };
+  const panel = { tiles: [{ key: "debt", kind: "money", value: "0" }], bars: [zero], tables: [] };
+  answers = {
+    [`${API}/reports/setup`]: { ...setup, panels: ["debts"] },
+    [`${API}/reports/debts`]: { ...panel, panel: "debts", docs: "" },
+  };
+  await open(() => import("./sections/Reports"), null);
+  expect(text()).toContain(t.reports.noDataYet);
+  expect(document.querySelectorAll(".bars, .report-bars, h2")).toHaveLength(0);
+});
+
+// День бухгалтера: списков сделок нет, дела — заказы и оплаты.
+const today = { sales: false, load: null, funnel: null, missing: null, payments: 0 };
+const myDay = async (role: string, menu: string[], pick = vi.fn()) => {
+  const { default: MyDay } = await import("./sections/MyDay");
+  const me = { role, menu, actions: [] } as unknown as Parameters<typeof MyDay>[0]["me"];
+  const screen = createElement(MyDay, { me });
+  await act(async () => root.render(createElement(OpenSection, { value: pick }, screen)));
+  return pick;
+};
+
+test("«Мой день» без дел говорит об этом", async () => {
+  answers = { [`${API}/today`]: today, [`${API}/orders/attention`]: [] };
+  await myDay("accountant", ["my_day", "orders"]);
+  expect(empties()).toEqual([t.day.nothing]);
+  expect(text()).not.toContain(t.loading);
+});
+
+test("«Мой день»: заказы ещё идут — «Загрузка…», а не «Дел нет»", async () => {
+  answers = { [`${API}/today`]: today };
+  await myDay("accountant", ["my_day", "orders"]);
+  expect(text()).toContain(t.loading);
+  expect(empties()).toEqual([]);
+});
+
+test("«Мой день»: заказы не прочитаны — строка об ошибке с «Повторить»", async () => {
+  answers = { [`${API}/today`]: today, [`${API}/orders/attention`]: new Error("связь") };
+  await myDay("accountant", ["my_day", "orders"]);
+  expect(document.querySelectorAll(".error")).toHaveLength(1);
+  expect(document.querySelector(".error button")!.textContent).toBe(t.retry);
+  expect(empties()).toEqual([]);
+});
+
+test("«Закуп» ведёт в отчёт «Что закупить», даже когда задач нет", async () => {
+  answers = {
+    [`${API}/today`]: { ...today, purchases: 0 },
+    [`${API}/orders/attention`]: [],
+    [`${API}/orders/purchases`]: [],
+  };
+  const pick = await myDay("purchaser", ["my_day", "orders", "reports"]);
+  const button = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent === t.day.openPurchase,
+  )!;
+  await act(async () => button.click());
+  expect(pick).toHaveBeenCalledWith("reports", "purchase");
+  expect(empties()).toEqual([]);
+});
+
+// Маркетолог правит черновик, но не публикует: кнопки «Опубликовать» у него нет (круг 41).
+test.each([true, false])("агент сайта называет того, кто выпускает правку: %s", async (can) => {
+  const site = { version: null, unpublished: [], problems: [], schema: {}, draft: {} };
+  answers = {
+    [`${API}/site`]: { ...site, can_publish: can, can_settings: false },
+    [`${API}/site/asks`]: [],
+  };
+  await open(() => import("./sections/Site"), "agent");
+  const button = [...document.querySelectorAll("button")].some(
+    (item) => item.textContent === t.site.publish,
+  );
+  expect(button).toBe(can);
+  expect(text().includes(`«${t.site.publish}»`)).toBe(can);
+  expect(text().includes("выпускает директор")).toBe(!can);
+});

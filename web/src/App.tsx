@@ -295,7 +295,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
       <main className="login">
         <form className="surface" onSubmit={submitCode}>
           <BrandLine />
-          <h2>{t.login.codeTitle}</h2>
+          <h1>{t.login.codeTitle}</h1>
           <p className="muted">{t.login.codeHint}</p>
           <CodeField value={code} onChange={setCode} />
           {error && (
@@ -326,7 +326,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
     <main className="login">
       <form className="surface" onSubmit={submit}>
         <BrandLine />
-        <h2>{t.login.title}</h2>
+        <h1>{t.login.title}</h1>
         <label>
           {t.login.email}
           <input
@@ -404,7 +404,7 @@ function LockScreen(props: { onOpen: (me: Me) => void; onLogout: () => void }) {
     <main className="login">
       <form className="surface" onSubmit={submit}>
         <BrandLine />
-        <h2>{t.lock.title}</h2>
+        <h1>{t.lock.title}</h1>
         {lock && (
           <>
             {/* Менеджер паролей узнаёт учётную запись по почте. */}

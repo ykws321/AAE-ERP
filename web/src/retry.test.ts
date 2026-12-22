@@ -209,6 +209,137 @@ test("каждый экран с ошибкой чтения даёт «Повт
   expect(silent.map(({ name }) => name)).toEqual([]);
 });
 
+// Список читает общий useList: проверка выше его не видит. «Похожие клиенты» молчали (круг 41).
+test("каждый список даёт «Повторить»", () => {
+  const files = import.meta.glob<string>("./sections/*.tsx", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const lists = Object.entries(files).filter(([, code]) => code.includes("useList<"));
+  expect(lists.length).toBeGreaterThan(8);
+  const count = (code: string, mark: string) => code.split(mark).length - 1;
+  const silent = lists.filter(
+    ([, code]) => count(code, "useList<") > count(code, "onRetry={list.reload}"),
+  );
+  expect(silent.map(([file]) => file)).toEqual([]);
+});
+
+test("«Похожие клиенты»: поиск не удался — нет слов «не нашла»", async () => {
+  await show("Pairs", "default", { head: true, onClose: none });
+  await drop("/clients/pairs");
+  expect(text()).not.toContain(t.loading);
+  await act(async () => again()!.click());
+  await answer("/clients/pairs", { total: 0, items: [] });
+  expect(text()).toContain(t.pairs.empty);
+  const scan = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent === t.pairs.scan,
+  )!;
+  await act(async () => scan.click());
+  await drop("/clients/pairs/scan");
+  expect(text()).toContain(t.errors.server_error);
+  expect(text()).not.toContain(t.pairs.empty);
+});
+
+test("отказ по вопросу о товаре: документы по умолчанию — как в новом заказе", async () => {
+  const row = { id: 1, client: "Проба", text: "Есть ваниль?", name: "ваниль", product: "" };
+  await show("Demand", "AskBlock", { turn: 0, onChanged: none });
+  await answer("/demand/asks", [
+    { ...row, sent_at: "2026-12-22T10:00:00Z", dialog_id: 1, unit: "" },
+  ]);
+  const log = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent === t.demand.askLog,
+  )!;
+  await act(async () => log.click());
+  expect(document.querySelector("select")!.value).toBe("with");
+});
+
+// «Повторить» читает экран заново. Рядом с ошибкой кнопки оно обещало повторить нажатие: строка
+// гасла, а отметка об оплате так и не записывалась. Чтение по таймеру гасило её и без нажатия (T62).
+const mixed = (code: string) =>
+  code.split(/^(?=(?:export )?(?:default )?function [A-Z])/m).flatMap((part) => {
+    const shown = [
+      ...part.matchAll(/\{(\w+) && <ErrorLine text=\{\1\} onRetry=\{(?!.*undefined)/g),
+      ...part.matchAll(/\{\((\w+) \|\| ![\w.]+\) && <Reading\s+error=\{\1\}/g),
+      ...part.matchAll(/<ErrorLine text=\{(\w+) \|\| [\w.]+\} onRetry=/g),
+    ].map(([, name]) => name);
+    const actions = part
+      .split(/^(?=  (?:async function|function|const \w+ = |useEffect))/m)
+      .filter((block) => !block.startsWith("  useEffect"))
+      .filter((block) => /\bpostJson\b|await (?:run|work)\(\)/.test(block));
+    return shown.filter((name) => {
+      const set = `set${name[0].toUpperCase()}${name.slice(1)}`;
+      const passed = new RegExp(`on\\w+=\\{${set}\\}`).test(part);
+      return passed || actions.some((block) => block.includes(`${set}(problemText`));
+    });
+  });
+
+test("сторож отличает ошибку кнопки от ошибки чтения", () => {
+  const screen = (catcher: string) =>
+    `function A() {\n  async function save() {\n    await postJson(x);\n    ${catcher}(problemText(e));\n  }\n  return <>{lost && <ErrorLine text={lost} onRetry={load} />}</>;\n}\n`;
+  expect(mixed(screen("setLost"))).toEqual(["lost"]);
+  expect(mixed(screen("setError"))).toEqual([]);
+});
+
+test("«Повторить» не стоит рядом с ошибкой кнопки", () => {
+  const files = import.meta.glob<string>("./sections/*.tsx", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  expect(Object.keys(files).length).toBeGreaterThan(50);
+  const found = Object.entries(files).flatMap(([file, code]) =>
+    mixed(code).map((name) => `${file} ${name}`),
+  );
+  expect(found).toEqual([]);
+});
+
+const press = async (label: string) => {
+  const button = [...document.querySelectorAll("button")].find(
+    (item) => item.textContent === label,
+  )!;
+  await act(async () => button.click());
+};
+
+test("отметка об оплате не записана: ошибка стоит, пока её не поставят снова", async () => {
+  vi.useFakeTimers();
+  const row = {
+    ...{ id: 5, day: "2026-12-22", order_id: null, order_open: false, number: "7" },
+    ...{ client_id: null, client: "Проба", total: "100.00", state: "new", method: "" },
+    ...{ source: "", wait_until: null, note: "", onec_paid: "0.00", hint: "", owner: "" },
+    ...{ checked_by: "", checked_at: null, carried: false },
+  };
+  const page = { scope: "day", rows: [row], counts: { new: 1, due: 0, paid: 0, waiting: 0 } };
+  const checks = { me: { menu: [], actions: ["payments.check"] } };
+  await show("Payments", "default", checks);
+  await answer("/payments/checks", page);
+  await press(t.payments.markUnpaid);
+  await drop("/payments/checks/5");
+  expect(document.querySelectorAll("p.error")).toHaveLength(1);
+  expect(again()).toBeUndefined();
+  // Чтение по таймеру прошло — отметки всё равно нет, и строка на месте.
+  const before = waits("/payments/checks").length;
+  await act(async () => vi.advanceTimersByTime(10 * 60_000));
+  expect(waits("/payments/checks").length).toBeGreaterThan(before);
+  await answer("/payments/checks", page);
+  expect(document.querySelectorAll("p.error")).toHaveLength(1);
+  await press(t.payments.markUnpaid);
+  await answer("/payments/checks/5", { ...row, state: "unpaid" });
+  expect(document.querySelectorAll("p.error")).toHaveLength(0);
+});
+
+test("«Мой день»: задача не закрылась — «Повторить» нет", async () => {
+  await show("MyDay", "default", { me: { role: "manager", menu: [], actions: [] } });
+  await answer("/today", { sales: true });
+  const task = { id: 4, deal_id: 9, client: "Проба", title: "Позвонить", due_at: null };
+  const lists = { overdue: [], today: [task], leads: [], idle: [], due: [], risk: [] };
+  await answer("/deals/my-day", { ...lists, open: 1, later: 0 });
+  await press(t.deals.done);
+  await drop("/deals/tasks/4/done");
+  expect(document.querySelectorAll("p.error")).toHaveLength(1);
+  expect(again()).toBeUndefined();
+});
+
 // Консоль, «Агент и голос»: под строкой с «Повторить» стояла ещё 1 такая же без кнопки.
 test("ошибка чтения стоит на экране 1 раз", () => {
   const files = import.meta.glob<string>("./sections/*.tsx", {

@@ -47,7 +47,7 @@ import type {
   ChatMessage,
   ChatQuote,
 } from "../types";
-import { ErrorLine, PageTitle } from "../ui";
+import { ErrorLine, PageTitle, Reading } from "../ui";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
@@ -446,6 +446,15 @@ function stopLabel(stopped: boolean, canLift: boolean): string {
   return canLift ? t.chat.stopLift : t.chat.stopKept;
 }
 
+// Имя открытого диалога — заголовок: на телефоне список и его заголовок скрыты, другого нет.
+function DialogHeading({ name }: { name: string }) {
+  return (
+    <b role="heading" aria-level={usePhone() ? 1 : 2}>
+      {name}
+    </b>
+  );
+}
+
 function Feed(props: {
   me: Me;
   dialogId: number;
@@ -472,6 +481,9 @@ function Feed(props: {
   const [more, setMore] = useState(true);
   const [text, setText] = useState(props.startText ?? "");
   const [error, setError] = useState("");
+  // Лента читается раз в 5 секунд: своя ошибка уходит с первым ответом, а «не отправлено» стоит,
+  // пока человек не нажмёт кнопку снова. «Повторить» — только для чтения.
+  const [lost, setLost] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLLIElement>(null);
   const last = useRef(0);
@@ -499,7 +511,7 @@ function Feed(props: {
         .then((data) => {
           if (!active) return;
           setFeed(data);
-          setError("");
+          setLost("");
           // Человек открыл диалог: счётчик новых сообщений идёт в 0.
           if (data.dialog.unread > 0) {
             postJson(`${API}/dialogs/${dialogId}/read`)
@@ -507,7 +519,7 @@ function Feed(props: {
               .catch(() => undefined);
           }
         })
-        .catch((problem) => active && setError(problemText(problem)));
+        .catch((problem) => active && setLost(problemText(problem)));
     void load();
     const timer = window.setInterval(() => void load(), FEED_EVERY);
     return () => {
@@ -533,6 +545,7 @@ function Feed(props: {
   async function loadOlder() {
     const first = items[0];
     if (!first) return;
+    setError("");
     try {
       const page = await getJson<ChatFeed>(`${API}/dialogs/${dialogId}/messages`, {
         before: first.id,
@@ -547,9 +560,9 @@ function Feed(props: {
   const act = useCallback(
     async (run: () => Promise<unknown>) => {
       setBusy(true);
+      setError("");
       try {
         await run();
-        setError("");
         reload();
         onChange();
       } catch (problem) {
@@ -688,13 +701,13 @@ function Feed(props: {
           </button>
           {!dialog && called && (
             <div className="chat-who">
-              <b>{dialogName(called)}</b>
+              <DialogHeading name={dialogName(called)} />
             </div>
           )}
           {dialog && (
             <>
               <div className="chat-who">
-                <b>{dialogName(dialog)}</b>
+                <DialogHeading name={dialogName(dialog)} />
                 <small className="num">
                   {dialogFacts(dialog, [
                     dialog.is_staff
@@ -835,8 +848,8 @@ function Feed(props: {
             ))}
           </section>
         )}
-        {error && <ErrorLine text={error} onRetry={reload} />}
-        {!feed && !error && <p className="muted loading">{t.loading}</p>}
+        {error && <ErrorLine text={error} />}
+        {(lost || !feed) && <Reading error={lost} onRetry={reload} />}
         {feed && (
           <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"}>
             {more && items.length >= 50 && (
@@ -1083,6 +1096,8 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
     [channels],
   );
 
+  const noNumbers = channels?.items.length === 0;
+  const canConnect = me.actions.includes("chat.numbers");
   const head = (
     <header className="inbox-head">
       <PageTitle />
@@ -1161,48 +1176,62 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
             {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
             {dialogs && dialogs.length === 0 && (
               <p className="muted">
-                {channels?.items.length === 0 ? t.chat.noNumbersForYou : t.chat.noDialogs}
+                {!noNumbers
+                  ? t.chat.noDialogs
+                  : canConnect
+                    ? t.chat.noNumbers
+                    : t.chat.noNumbersForYou}
               </p>
             )}
-            <ul className="chat-rows">
-              {(dialogs ?? []).map((dialog) => (
-                <li key={dialog.id}>
-                  <button
-                    type="button"
-                    className="chat-row"
-                    aria-current={open === dialog.id}
-                    onClick={() => setOpen(dialog.id)}
-                  >
-                    <b>{dialogName(dialog)}</b>
-                    <small className="num">{formatMoment(dialog.last_at)}</small>
-                    <span>
-                      {dialog.is_personal
-                        ? t.chat.personal
-                        : lastLine(dialog.last_text, dialog.last_kind)}
-                    </span>
-                    {dialog.unread > 0 && (
-                      <i className="num" aria-label={t.chat.unread(dialog.unread)}>
-                        {dialog.unread}
-                      </i>
-                    )}
-                    <small>
-                      {dialog.lead && <em className="row-lead">{t.chat.lead}</em>}
-                      <span
-                        className={`cat-dot ${labelClass(dialogLabel(channels?.items ?? [], dialog.channel_id))}`}
-                        title={labelTitle(
-                          dialogLabel(channels?.items ?? [], dialog.channel_id),
-                          dialog.channel,
-                        )}
-                        aria-hidden="true"
-                      />
-                      {[...freshFacts(dialogName(dialog), [dialog.client]), dialog.channel]
-                        .map(nameText)
-                        .join(DOT)}
-                    </small>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {dialogs && noNumbers && canConnect && (
+              <p>
+                <button className="ghost" type="button" onClick={() => setView("numbers")}>
+                  {t.chat.toNumbers}
+                </button>
+              </p>
+            )}
+            {/* Пустой список рисовал линию под сообщением «Номеров нет». */}
+            {dialogs && dialogs.length > 0 && (
+              <ul className="chat-rows">
+                {dialogs.map((dialog) => (
+                  <li key={dialog.id}>
+                    <button
+                      type="button"
+                      className="chat-row"
+                      aria-current={open === dialog.id}
+                      onClick={() => setOpen(dialog.id)}
+                    >
+                      <b>{dialogName(dialog)}</b>
+                      <small className="num">{formatMoment(dialog.last_at)}</small>
+                      <span>
+                        {dialog.is_personal
+                          ? t.chat.personal
+                          : lastLine(dialog.last_text, dialog.last_kind)}
+                      </span>
+                      {dialog.unread > 0 && (
+                        <i className="num" aria-label={t.chat.unread(dialog.unread)}>
+                          {dialog.unread}
+                        </i>
+                      )}
+                      <small>
+                        {dialog.lead && <em className="row-lead">{t.chat.lead}</em>}
+                        <span
+                          className={`cat-dot ${labelClass(dialogLabel(channels?.items ?? [], dialog.channel_id))}`}
+                          title={labelTitle(
+                            dialogLabel(channels?.items ?? [], dialog.channel_id),
+                            dialog.channel,
+                          )}
+                          aria-hidden="true"
+                        />
+                        {[...freshFacts(dialogName(dialog), [dialog.client]), dialog.channel]
+                          .map(nameText)
+                          .join(DOT)}
+                      </small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
           {open === null ? (
             <p className="chat-feed chat-empty muted">{chooseHint(dialogs)}</p>

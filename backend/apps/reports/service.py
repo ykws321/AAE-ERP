@@ -1291,7 +1291,7 @@ ANALYSIS_SYSTEM = (
 )
 
 
-def _demand(today, *, stock: bool = True) -> list[dict]:
+def _demand(today, *, stock: bool) -> list[dict]:
     """Спрос по товарам за 12 недель и сколько закупить с учётом остатка 1С (D-205).
     stock=False — человек остатков не видит: «Закупить» считает весь спрос."""
     end = today - timedelta(days=1)
@@ -1332,7 +1332,7 @@ def _forecast() -> dict:
                 "columns": _columns(
                     "group", "sum_4w", "products", "products_up", "products_down"
                 ),  # fmt: skip
-                "rows": fc.group_trends(_demand(today))[:GROUP_BARS],
+                "rows": fc.group_trends(_demand(today, stock=False))[:GROUP_BARS],
             },
             {
                 "key": "expected",
@@ -1346,12 +1346,12 @@ def _forecast() -> dict:
     }
 
 
-def _purchase(user=None) -> dict:
+def _purchase(*, stock: bool) -> dict:
     """Закуп по прогнозу спроса: количество на 4–12 недель, остаток 1С, к заказу с запасом, рост
     и падение, последняя закупка 1С: цена без НДС, поставщик, день. Товар, которого хватает,
-    стоит в конце: закупщик сначала видит, что заказать. user — кто смотрит: остаток видит
-    только тот, кто видит его в «Товарах»."""
-    rows = _demand(timezone.localdate(), stock=user is None or sees_stock(user))
+    стоит в конце: закупщик сначала видит, что заказать. stock — видит ли человек остаток:
+    правило то же, что в «Товарах» (sees_stock)."""
+    rows = _demand(timezone.localdate(), stock=stock)
     bought = ledger.last_purchases()
     for row in rows:
         last = bought.get(row["product_id"], {})
@@ -1454,10 +1454,13 @@ def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
 
 
 def make_analysis(user, *, request=None) -> dict:
-    """Разбор ИИ по кнопке: прогноз и закуп уходят модели числами, ответ хранится 1 день."""
+    """Разбор ИИ по кнопке: прогноз и закуп уходят модели числами, ответ хранится 1 день.
+
+    Разбор 1 на всех, кто видит прогноз. Модель получает только «Закупить»: самого остатка и
+    спроса, из которых его можно вычислить, в запросе нет."""
     _need_forecast(user)
     text = agent.ask_text(ANALYSIS_KIND, ANALYSIS_SYSTEM,
-                          _analysis_prompt(_forecast(), _purchase(), _margin_recent()),
+                          _analysis_prompt(_forecast(), _purchase(stock=True), _margin_recent()),
                           max_tokens=1500)  # fmt: skip
     row, _ = Analysis.objects.update_or_create(
         day=timezone.localdate(), defaults={"text": text, "made_by": user}
@@ -1531,7 +1534,7 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
     elif name == "forecast":
         data = _forecast()
     elif name == "purchase":
-        data = _purchase(user)
+        data = _purchase(stock=sees_stock(user))
     elif name == "market":
         data = _market(start, end, docs)
     elif name == "reconcile":

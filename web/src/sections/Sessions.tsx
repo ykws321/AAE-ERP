@@ -3,7 +3,7 @@ import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const s = t.sessions;
 // Столько входов видно сразу: код и новый пароль сотрудника стоят ниже списка (T62).
@@ -24,6 +24,8 @@ export function Sessions({ userId }: { userId?: number }) {
   const path = userId ? `/api/v1/users/${userId}/logins` : "/api/v1/account/logins";
   const [rows, setRows] = useState<LoginSession[] | null>(null);
   const [error, setError] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
 
@@ -31,9 +33,9 @@ export function Sessions({ userId }: { userId?: number }) {
     getJson<LoginSession[]>(path)
       .then((items) => {
         setRows(items);
-        setError("");
+        setLost("");
       })
-      .catch((problem: unknown) => setError(problemText(problem)));
+      .catch((problem: unknown) => setLost(problemText(problem)));
   }, [path]);
   useEffect(load, [load]);
 
@@ -56,7 +58,7 @@ export function Sessions({ userId }: { userId?: number }) {
     <section className="form">
       <h3>{userId ? s.titleOf : s.title}</h3>
       <p className="form-hint">{userId ? s.hintOf : s.hint}</p>
-      {!rows && !error && <p className="muted loading">{t.loading}</p>}
+      {!rows && <Reading error={lost} onRetry={load} />}
       {rows && rows.length === 0 && <p className="muted">{s.none}</p>}
       {rows && rows.length > 0 && (
         <ul className="login-list">
@@ -102,7 +104,7 @@ export function Sessions({ userId }: { userId?: number }) {
           {userId ? s.closeAll : s.closeOthers}
         </button>
       )}
-      {error && <ErrorLine text={error} onRetry={load} />}
+      {error && <ErrorLine text={error} />}
     </section>
   );
 }

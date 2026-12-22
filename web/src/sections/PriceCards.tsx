@@ -224,7 +224,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
           </button>
         )}
       </div>
-      {card.missing > 0 && <p className="price-card-warn">{c.missing(card.missing)}</p>}
+      {card.missing > 0 && <p className="notice-warn">{c.missing(card.missing)}</p>}
       <Tiles>
         {cardFigures(card).map((figure) => (
           <div className="stat-tile" key={figure.key}>

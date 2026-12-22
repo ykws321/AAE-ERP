@@ -5,12 +5,12 @@ import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
 import { problemText, usePhone } from "../hooks";
-import { dayViews, quietLists } from "../dayViews";
+import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, SectionHead } from "../ui";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
 import { DealCard, ScopeSwitch } from "./Funnel";
@@ -35,13 +35,20 @@ export default function MyDay({ me }: { me: Me }) {
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
-  const reload = () => setTurn((value) => value + 1);
+  // Задача не закрылась: «Повторить» читает день, а не закрывает её, поэтому строка своя.
+  const [undone, setUndone] = useState("");
+  const reload = () => {
+    setUndone("");
+    setTurn((value) => value + 1);
+  };
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
   const seesNumbers = me.actions.includes("chat.numbers");
   const [alerts, setAlerts] = useState<ChatAlerts["items"]>([]);
   // Заказы, которые ждут этого сотрудника: решение, документ, оплата, отгрузка.
   const seesOrders = me.menu.includes("orders");
-  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [waitingOrders, setOrders] = useState<OrderRow[] | null>(null);
+  const [ordersError, setOrdersError] = useState("");
+  const orders = waitingOrders ?? [];
   const [order, setOrder] = useState<number | null>(null);
   // Блоки роли (S46): диалоги без ответа, нагрузка, согласования, агент, закуп.
   const [role, setRole] = useState<RoleDay | null>(null);
@@ -68,10 +75,13 @@ export default function MyDay({ me }: { me: Me }) {
     if (!seesOrders) return;
     let active = true;
     getJson<OrderRow[]>("/api/v1/orders/attention")
-      .then((rows) => active && setOrders(rows))
-      .catch(() => {
-        // Список заказов — подсказка дня. Ошибка его чтения не закрывает «Мой день».
-      });
+      .then((rows) => {
+        if (!active) return;
+        setOrders(rows);
+        setOrdersError("");
+      })
+      // Заказы — главное дело бухгалтера. Без строки об ошибке день выглядел пустым (T62).
+      .catch((problem) => active && setOrdersError(problemText(problem)));
     return () => {
       active = false;
     };
@@ -114,11 +124,12 @@ export default function MyDay({ me }: { me: Me }) {
 
   async function finish(task: TaskItem) {
     setBusy(true);
+    setUndone("");
     try {
       await postJson(`/api/v1/deals/tasks/${task.id}/done`);
       reload();
     } catch (problem) {
-      setError(problemText(problem));
+      setUndone(problemText(problem));
     } finally {
       setBusy(false);
     }
@@ -206,6 +217,9 @@ export default function MyDay({ me }: { me: Me }) {
   const shown = (key: string) => all || view === key;
   // Пустые списки — 1 строкой: 4 заголовка со словом «Пусто» занимали весь первый экран.
   const quiet = sales && day ? quietLists(day) : [];
+  const failed = roleError || error || ordersError;
+  const reading = !role || (sales && !day) || (seesOrders && !waitingOrders);
+  const buys = me.role === "purchaser";
 
   return (
     <>
@@ -220,8 +234,9 @@ export default function MyDay({ me }: { me: Me }) {
           </>
         )}
       </SectionHead>
-      {error && <ErrorLine text={error} onRetry={reload} />}
-      {roleError && <ErrorLine text={roleError} onRetry={reload} />}
+      {/* «Повторить» читает весь день заново, поэтому строка 1. */}
+      {undone && <ErrorLine text={undone} />}
+      {!undone && failed && <ErrorLine text={failed} onRetry={reload} />}
       {alerts.map((alert) => (
         <p key={alert.channel_id} className="alert-line num" role="status">
           {t.day.numberPaused(
@@ -231,8 +246,7 @@ export default function MyDay({ me }: { me: Me }) {
           )}
         </p>
       ))}
-      {!role && !roleError && <p className="muted loading">{t.loading}</p>}
-      {sales && !day && !error && role && <p className="muted loading">{t.loading}</p>}
+      {reading && !failed && <p className="muted loading">{t.loading}</p>}
       {all && sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
       {all && role && !phone && <DayTiles day={role} menu={me.menu} />}
       <div className="day-grid">
@@ -259,13 +273,23 @@ export default function MyDay({ me }: { me: Me }) {
             </p>
           </section>
         )}
-        {all && role?.purchases != null && (role.purchases > 0 || me.role === "purchaser") && (
-          <PurchaseBlock
-            turn={turn}
-            onChanged={reload}
-            onOpen={setOrder}
-            showEmpty={me.role === "purchaser"}
-          />
+        {all && role?.purchases != null && (role.purchases > 0 || buys) && (
+          <PurchaseBlock turn={turn} onChanged={reload} onOpen={setOrder} showEmpty={buys} />
+        )}
+        {all && role && buys && me.menu.includes("reports") && (
+          <section className="day-block">
+            <h2>{t.reportPanels.purchase}</h2>
+            <p className="day-line">
+              {t.day.purchaseLine}
+              <button
+                className="ghost compact"
+                type="button"
+                onClick={() => openSection("reports", "purchase")}
+              >
+                {t.day.openPurchase}
+              </button>
+            </p>
+          </section>
         )}
         {shown("orders") && seesOrders && orders.length > 0 && (
           <section className="day-block">
@@ -334,6 +358,9 @@ export default function MyDay({ me }: { me: Me }) {
         )}
       </div>
       {all && quiet.length > 0 && <p className="muted">{t.day.quiet(quiet)}</p>}
+      {!reading && !failed && role && nothingToday(role, orders.length) && (
+        <Empty title={t.day.nothing} hint={t.day.nothingHint} />
+      )}
       {all && role && phone && <DayTiles day={role} menu={me.menu} />}
       {open !== null && (
         <DealWindow

@@ -390,7 +390,8 @@ function AskWindow(props: {
 }) {
   const { row } = props;
   const [quantity, setQuantity] = useState("");
-  const [docs, setDocs] = useState("without");
+  // Как в новом заказе: по умолчанию «С документами».
+  const [docs, setDocs] = useState("with");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -424,7 +425,7 @@ function AskWindow(props: {
         <label className="field">
           <span>{d.askDocs}</span>
           <select value={docs} onChange={(event) => setDocs(event.target.value)}>
-            {Object.entries(d.askDocsNames).map(([code, label]) => (
+            {Object.entries(t.orderDocs).map(([code, label]) => (
               <option key={code} value={code}>
                 {label}
               </option>
@@ -447,6 +448,8 @@ export function PairsView() {
   const [data, setData] = useState<{ total: number; items: ProductPair[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [lost, setLost] = useState("");
   const [round, setRound] = useState(0);
 
   useEffect(() => {
@@ -455,9 +458,9 @@ export function PairsView() {
       .then((page) => {
         if (!active) return;
         setData(page);
-        setError("");
+        setLost("");
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setLost(problemText(problem)));
     return () => {
       active = false;
     };
@@ -477,8 +480,8 @@ export function PairsView() {
   return (
     <>
       <PageHint text={d.pairsHint} />
-      {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {error && <ErrorLine text={error} />}
+      {!data && <Reading error={lost} onRetry={() => setRound((value) => value + 1)} />}
       {data && data.total === 0 && <Empty title={d.pairsNone} hint={d.pairsNoneHint} />}
       {data && data.total > 0 && (
         <>
