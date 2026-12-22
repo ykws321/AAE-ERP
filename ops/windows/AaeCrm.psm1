@@ -316,7 +316,7 @@ function Select-DnsZone {
         throw 'Ключ не открывает ни одного домена. Нужны права Zone → Zone → Read и Zone → DNS → Edit.'
     }
     if ($all.Count -gt 1) {
-        throw "Ключ открывает доменов: $($all.Count). Создайте ключ только для домена CRM (Zone Resources → Specific zone)."
+        throw "Ключ открывает доменов: $($all.Count). Создайте ключ только для домена CRM (поле «All zones» → 1 домен)."
     }
     if (-not $Name.EndsWith('.' + $all[0].name, [StringComparison]::Ordinal)) {
         throw "Ключ открывает домен $($all[0].name), а имя CRM — $Name."
