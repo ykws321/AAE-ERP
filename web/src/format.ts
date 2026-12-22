@@ -45,6 +45,13 @@ export function toLocalInput(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
+// Срок новой задачи: завтра в это же время. Вечером и ночью — завтра в 10:00: в 3 часа ночи задачу не делают.
+export function nextDue(now: Date): Date {
+  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0);
+  if (now.getHours() >= 9 && now.getHours() < 18) due.setHours(now.getHours(), now.getMinutes());
+  return due;
+}
+
 // «3100.00» → «3 100», «3500.50» → «3 500,50». Разделитель групп — неразрывный пробел.
 export function formatMoney(value: string): string {
   const [whole, cents = ""] = value.split(".");

@@ -13,6 +13,7 @@ import {
   fromMapping,
   groupSum,
   secondsBetween,
+  nextDue,
   toLocalInput,
   toMapping,
 } from "./format";
@@ -134,6 +135,34 @@ describe("formatStamp", () => {
   });
   it("gives an empty text for a bad moment", () => {
     expect(formatStamp("завтра")).toBe("");
+  });
+});
+
+describe("nextDue", () => {
+  const at = (hour: number, minute: number) =>
+    toLocalInput(nextDue(new Date(2026, 11, 31, hour, minute)));
+  it("offers the same time tomorrow during the working day", () => {
+    expect(at(9, 0)).toBe("2027-01-01T09:00");
+    expect(at(14, 35)).toBe("2027-01-01T14:35");
+    expect(at(17, 59)).toBe("2027-01-01T17:59");
+  });
+  it("offers 10:00 tomorrow in the evening and at night", () => {
+    expect(at(18, 0)).toBe("2027-01-01T10:00");
+    expect(at(3, 5)).toBe("2027-01-01T10:00");
+    expect(at(8, 59)).toBe("2027-01-01T10:00");
+  });
+});
+
+describe("the deal window", () => {
+  const [window] = Object.values(
+    import.meta.glob<string>("./sections/DealWindow.tsx", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }),
+  );
+  it("takes the due time of a new task from nextDue", () => {
+    expect(window).toContain("useState(() => toLocalInput(nextDue(new Date())))");
   });
 });
 

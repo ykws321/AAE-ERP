@@ -136,6 +136,19 @@ describe("вид окна не зависит от места, откуда ег
     expect(rule).toContain("max-width: none");
   });
 
+  // Ряд свойств выравнивает высоту ячеек: без этого значение уходило в середину пустой ячейки.
+  it("значение свойства стоит сразу под подписью", () => {
+    const [rule] = /^dl\.props div \{[^}]*\}/m.exec(styles) ?? [""];
+    expect(rule).toContain("align-content: start");
+  });
+
+  // Абзац уже блока: кнопка строки вставала посреди блока, а не у правого края.
+  it("строка дня с кнопкой занимает всю ширину блока", () => {
+    const rules = styles.match(/^\.day-line \{[^}]*\}/gm) ?? [];
+    expect(rules.filter((rule) => rule.includes("space-between"))).toHaveLength(1);
+    expect(rules.join("\n")).toContain("max-width: none");
+  });
+
   it("общие правила абзаца действуют и в окнах", () => {
     expect(styles.length).toBeGreaterThan(100_000);
     expect(pageOnly(styles)).toEqual([]);

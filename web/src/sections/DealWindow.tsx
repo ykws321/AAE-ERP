@@ -5,7 +5,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
-import { DOT, formatMoment, toLocalInput } from "../format";
+import { DOT, formatMoment, nextDue, toLocalInput } from "../format";
 import { problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
@@ -35,7 +35,7 @@ export default function DealWindow(props: {
   const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [title, setTitle] = useState("");
-  const [due, setDue] = useState(() => toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)));
+  const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
   const [losing, setLosing] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
