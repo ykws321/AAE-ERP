@@ -14,7 +14,8 @@ import type {
   SecretRow,
   VoiceState,
 } from "../types";
-import { ErrorLine, Modal, PasswordField, Reading, SectionHead, TextField } from "../ui";
+import { ErrorLine, FaultLine, Modal, PasswordField, Reading, SectionHead, TextField } from "../ui";
+import type { Fault } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
 import OnecPart from "./OnecPart";
 import { useViews, useStartView } from "../nav";
@@ -437,6 +438,7 @@ function BackupBlock() {
 function LoginsBlock() {
   const [state, setState] = useState<LoginAlerts | null>(null);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
 
@@ -452,11 +454,11 @@ function LoginsBlock() {
 
   async function unlock(email: string) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       setState(await postJson<LoginAlerts>("/api/v1/console/logins/unlock", { email }));
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: email, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -468,7 +470,6 @@ function LoginsBlock() {
       {state && (
         <p className="muted">{t.console.loginsHint(state.limit, state.window, state.hours)}</p>
       )}
-      {state && error && <ErrorLine text={error} />}
       {!state && <Reading error={error} onRetry={retry} />}
       {state && state.items.length === 0 && <p className="muted">{t.console.loginsNone}</p>}
       {state && state.items.length > 0 && (
@@ -494,6 +495,7 @@ function LoginsBlock() {
                   {t.console.unlock}
                 </button>
               )}
+              <FaultLine fault={fault} at={row.email} />
             </li>
           ))}
         </ul>

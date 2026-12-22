@@ -437,7 +437,6 @@ p.muted.hint {
 }
 /* Ответ на нажатие внутри блока карточки стоит отдельной строкой, а не вплотную к кнопке. */
 .card-part > p:is(.error, .ok-line),
-.modal-body > .order-layout ~ p.error,
 .link.with-icon + p.error {
   margin-top: 8px;
 }
@@ -595,6 +594,9 @@ p.muted.hint {
   padding: 0;
   margin: 0 0 var(--gap);
   list-style: none;
+}
+.pairs li > p.error {
+  margin: 0;
 }
 .pairs li {
   display: grid;
@@ -820,9 +822,19 @@ p.error-line {
 .toolbar.fields {
   align-items: end;
 }
+/* Длинное имя сжимает выбор: кнопка и меню «…» остаются в его ряду. */
+.toolbar.fields .compact-field {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: max-content;
+}
+.toolbar.fields .compact-field select {
+  width: 100%;
+}
 @media (max-width: 860px) {
   .toolbar.fields .compact-field {
     flex: 1 1 100%;
+    max-width: none;
   }
   .toolbar.fields > :is(.primary, .ghost):not(.icon-only) {
     flex: 1 1 auto;
@@ -831,7 +843,7 @@ p.error-line {
 .search {
   position: relative;
   display: block;
-  flex: 1 1 260px;
+  flex: 1 1 240px;
   max-width: 420px;
 }
 .search svg {
@@ -2310,6 +2322,14 @@ p.qr-done {
   display: flex;
   gap: 8px;
 }
+/* Получатель сводки: «Убрать» справа от имени и на телефоне, числа — рядом ниже. */
+.keys li.summary-row > div:first-child {
+  flex-basis: 160px;
+}
+.keys li > .error {
+  flex: 1 1 100%;
+  margin: 0;
+}
 /* Разбор ИИ по прогнозу (S57): текст модели с абзацами, плотная поверхность. */
 .analysis {
   display: grid;
@@ -2359,6 +2379,10 @@ p.qr-done {
   gap: 12px;
   align-items: end;
   padding: 12px 0;
+}
+.summary-add > p.error {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .summary-numbers {
   display: grid;
@@ -2787,9 +2811,14 @@ p.qr-done {
     flex: 1;
   }
   /* Единственная кнопка окна — во всю ширину, главная она или нет. */
-  .modal .actions > :only-child {
+  .modal .actions > :only-child,
+  .modal .toolbar > .primary:only-child {
     flex: 1 1 auto;
     justify-content: center;
+  }
+  /* Полоса без главной кнопки: её место занимает последняя, «Закрыть с отказом». */
+  .actions:not(:has(> .primary)) > :last-child {
+    flex: 1;
   }
 }
 
@@ -2861,7 +2890,7 @@ p.qr-done {
   grid-template-columns: minmax(0, 2fr) repeat(var(--figure-columns), minmax(0, 1fr));
 }
 .rows.figures .num,
-.rows.figures .rows-head span:not(:first-child) {
+.rows.figures .rows-head span:not(:first-child, .word) {
   text-align: right;
 }
 .rows.figures .row > span:first-child {
@@ -3213,7 +3242,11 @@ p.qr-done {
 .profile-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 8px 16px;
+}
+:is(.profile-edit, .profile-buttons) > p.error {
+  flex: 1 1 100%;
+  margin: 0;
 }
 @media (max-width: 860px) {
   .profile-fact {
@@ -4499,6 +4532,9 @@ p.price-summary {
 .price-hint .actions {
   padding-top: 0;
 }
+.price-hint > .error {
+  margin: 0;
+}
 .price-extra {
   display: grid;
   gap: 12px;
@@ -5079,6 +5115,14 @@ p.order-note {
 .order-actions:empty {
   display: none;
 }
+/* Отказ сервера стоит в самой полосе, над кнопками: полоса всегда на экране. */
+.order-actions > p.error {
+  flex: 1 0 100%;
+  order: -1;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+}
 /* Окно заказа (как карточка Zendesk): свойства слева, работа справа. На телефоне — лист во всю
    ширину (правило .modal выше): без медиа-запроса это правило шире по порядку и оставляло
    справа полосу 32px. */
@@ -5375,6 +5419,13 @@ p.order-debt {
   .order-actions > :first-child {
     flex: 1 1 auto;
     justify-content: center;
+  }
+  /* Ошибка — своим рядом, кнопки под ней по-прежнему в 1 ряд. */
+  .order-actions:has(> p.error) {
+    flex-wrap: wrap;
+  }
+  .order-actions:has(> p.error) > .primary:first-child {
+    flex-basis: 0;
   }
   /* Главного действия нет — рядом 2 равных. Не помещаются — каждое своим рядом: подпись
      кнопки не рвётся на 2 строки. */
@@ -6054,9 +6105,11 @@ p.order-debt {
   gap: 10px;
   margin: 0;
 }
+/* Подпись соседа бывает в 2 строки: числа ряда стоят на 1 линии, у нижнего края. */
 .campaign-funnel div {
   display: grid;
   gap: 2px;
+  align-content: space-between;
   min-width: 0;
 }
 .campaign-funnel dt {
@@ -6661,6 +6714,10 @@ select:not([multiple]):not([size]) {
   min-width: 0;
 }
 /* Название замены и «свободно» видны целиком: чип переносит текст, а не режет его. */
+.line-demand > p.error {
+  flex: 1 1 100%;
+  margin: 0;
+}
 .line-demand .chip {
   text-align: left;
   white-space: normal;
@@ -6681,6 +6738,10 @@ select:not([multiple]):not([size]) {
   background: var(--field-bg);
   border: 1px solid var(--line);
   border-radius: var(--r-s);
+}
+.arrived-card > p.error {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
 }
 .arrived-card > svg {
   width: 20px;
@@ -6962,6 +7023,7 @@ select:not([multiple]):not([size]) {
 .site-layout {
   display: grid;
   gap: 4px;
+  align-content: start;
   padding: 14px 16px;
   font: inherit;
   color: var(--ink);

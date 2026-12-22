@@ -6,7 +6,8 @@ import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText, useReveal } from "../hooks";
 import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
-import { ErrorLine, Reading } from "../ui";
+import { ErrorLine, FaultLine, Reading } from "../ui";
+import type { Fault } from "../ui";
 
 const f = t.clientProfile;
 // Пока ИИ собирает профиль, карточка читает его заново раз в 5 секунд.
@@ -132,7 +133,7 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
 // Профиль клиента в карточке (D-064): факты из переписки с источником и решение менеджера.
 export default function ProfilePart({ clientId, canEdit }: { clientId: number; canEdit: boolean }) {
   const [data, setData] = useState<ClientProfile | null>(null);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -164,14 +165,14 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
     return () => window.clearInterval(timer);
   }, [waiting, refresh]);
 
-  async function act(run: () => Promise<unknown>) {
+  async function act(at: string, run: () => Promise<unknown>) {
     setBusy(true);
     try {
       await run();
-      setError("");
+      setFault(null);
       refresh();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -179,7 +180,7 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
 
   function add(event: FormEvent) {
     event.preventDefault();
-    void act(async () => {
+    void act("add", async () => {
       await postJson(`/api/v1/agent/clients/${clientId}/profile/facts`, { field, value });
       setAdding(false);
       setValue("");
@@ -195,7 +196,6 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
     <section className="card-part profile-part">
       <h3>{f.title}</h3>
       <p className="muted">{canEdit ? f.hint : f.hintRead}</p>
-      {error && <ErrorLine text={error} />}
       {(lost || !data) && <Reading error={lost} onRetry={refresh} />}
       {data && !data.state && facts.length === 0 && <p className="muted">{f.empty}</p>}
       {stateLine && <p className="muted">{stateLine}</p>}
@@ -232,6 +232,7 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
             onChange={(event) => setValue(event.target.value)}
             required
           />
+          <FaultLine fault={fault} at="add" />
           <div className="actions">
             <button className="ghost compact" type="button" onClick={() => setAdding(false)}>
               {f.cancel}
@@ -254,11 +255,14 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
             className="link with-icon"
             type="button"
             disabled={busy || waiting}
-            onClick={() => void act(() => postJson(`/api/v1/agent/clients/${clientId}/profile`))}
+            onClick={() =>
+              void act("build", () => postJson(`/api/v1/agent/clients/${clientId}/profile`))
+            }
           >
             <RefreshCw aria-hidden="true" />
             {f.build}
           </button>
+          <FaultLine fault={fault} at="build" />
         </div>
       )}
     </section>

@@ -19,7 +19,8 @@ import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
-import { ActionMenu, Empty, ErrorLine, HeadAction, Modal, TextField } from "../ui";
+import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, TextField } from "../ui";
+import type { Fault } from "../ui";
 import { useStudies } from "../study";
 import StudyLine from "./StudyLine";
 
@@ -564,7 +565,8 @@ export default function Numbers(props: {
   const [pausing, setPausing] = useState<ChatChannel | null>(null);
   const canResume = props.me.actions.includes("chat.resume");
   const studies = useStudies(props.me, data);
-  const [error, setError] = useState("");
+  // Номер, чьё действие не прошло: карточек много, строка над ними уходила за край экрана.
+  const [fault, setFault] = useState<Fault>(null);
   const [busy, setBusy] = useState(false);
   const loading = Boolean(
     data?.items.some((row) => row.history_progress !== null && !row.history_done_at),
@@ -576,21 +578,21 @@ export default function Numbers(props: {
     return () => window.clearInterval(timer);
   }, [loading, onChange]);
 
-  async function act(run: () => Promise<unknown>) {
+  async function act(channel: ChatChannel, run: () => Promise<unknown>) {
     setBusy(true);
+    setFault(null);
     try {
       await run();
-      setError("");
       onChange();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(channel.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
   }
 
   function connect(channel: ChatChannel) {
-    void act(async () => {
+    void act(channel, async () => {
       await postJson(`${API}/${channel.id}/connect`);
       // Ящик и Instagram подключаются сразу: QR-кода у них нет. Ошибку покажет карточка.
       if (channel.kind === "whatsapp") setQr(channel);
@@ -603,12 +605,12 @@ export default function Numbers(props: {
       instagram: t.chat.instagramLogoutAsk,
     }[channel.kind];
     if (!window.confirm(ask ?? t.chat.logoutAsk)) return;
-    void act(() => postJson(`${API}/${channel.id}/logout`));
+    void act(channel, () => postJson(`${API}/${channel.id}/logout`));
   }
 
   function resume(channel: ChatChannel) {
     if (!window.confirm(t.chat.pauseLiftAsk)) return;
-    void act(() => postJson(`${API}/${channel.id}/pause`, { paused: false }));
+    void act(channel, () => postJson(`${API}/${channel.id}/pause`, { paused: false }));
   }
 
   if (!data) return <p className="muted loading">{t.loading}</p>;
@@ -628,7 +630,6 @@ export default function Numbers(props: {
           </button>
         </HeadAction>
       )}
-      {error && <ErrorLine text={error} />}
       {data.items.length === 0 && (
         <Empty title={canManage ? t.chat.noNumbers : t.chat.noNumbersForYou} />
       )}
@@ -705,6 +706,7 @@ export default function Numbers(props: {
               )}
               <History channel={channel} />
               <StudyLine study={studies[channel.id]} />
+              <FaultLine fault={fault} at={String(channel.id)} />
               {canManage && (
                 <div className="actions">
                   {channel.state !== "working" && (
@@ -723,7 +725,9 @@ export default function Numbers(props: {
                       className="ghost compact"
                       type="button"
                       disabled={busy}
-                      onClick={() => void act(() => postJson(`${API}/${channel.id}/refresh`))}
+                      onClick={() =>
+                        void act(channel, () => postJson(`${API}/${channel.id}/refresh`))
+                      }
                     >
                       <RefreshCw aria-hidden="true" />
                       {t.chat.check}

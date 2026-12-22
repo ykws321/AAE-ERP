@@ -69,6 +69,19 @@ describe("итог действия в окне", () => {
     expect(shown.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 
+  it("строка в прилипшей полосе уже видна: окно не прыгает", () => {
+    const box = dialog(
+      '<div class="order-actions" style="position: sticky"><p id="line">Нет</p></div>',
+    );
+    const shown = line(box);
+    showInWindow(shown);
+    expect(shown.scrollIntoView).not.toHaveBeenCalled();
+    // Полоса не прилипла — она может быть за краем: прокрутка нужна.
+    box.querySelector<HTMLElement>(".order-actions")!.style.position = "static";
+    showInWindow(shown);
+    expect(shown.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
   it("строка на странице экран не двигает", () => {
     document.body.innerHTML = '<main><p id="line">Ошибка</p></main>';
     const shown = line(document.body);

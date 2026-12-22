@@ -470,6 +470,7 @@ function Results({ results }: { results: CampaignResults }) {
 function CampaignActions(props: {
   row: Campaign;
   busy: boolean;
+  fault: string;
   onAct: (action: "approve") => void;
   onAsk: (action: "launch" | "stop") => void;
   onEdit: (campaign: Campaign) => void;
@@ -485,7 +486,7 @@ function CampaignActions(props: {
   if (can("edit")) items.push({ label: c.edit, icon: Pencil, onPick: () => props.onEdit(row) });
   if (can("stop"))
     items.push({ label: c.stop, icon: Square, danger: true, onPick: () => props.onAsk("stop") });
-  return <ActionBar main={main} items={items} busy={props.busy} />;
+  return <ActionBar main={main} items={items} busy={props.busy} fault={props.fault} />;
 }
 
 // Окно кампании: свойства слева, сообщение и результат справа, действия внизу.
@@ -665,9 +666,15 @@ function CampaignWindow(props: {
           </div>
         </div>
       )}
-      {row && error && <ErrorLine text={error} />}
       {row && (
-        <CampaignActions row={row} busy={busy} onAct={act} onAsk={ask} onEdit={props.onEdit} />
+        <CampaignActions
+          row={row}
+          busy={busy}
+          fault={error}
+          onAct={act}
+          onAsk={ask}
+          onEdit={props.onEdit}
+        />
       )}
     </Modal>
   );

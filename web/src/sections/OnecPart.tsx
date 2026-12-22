@@ -7,7 +7,8 @@ import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../for
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { OnecBase, OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
-import { ErrorLine, Modal, Reading, Tiles } from "../ui";
+import { ErrorLine, FaultLine, Modal, Reading, Tiles } from "../ui";
+import type { Fault } from "../ui";
 
 const API = "/api/v1/console/onec";
 // Консоль читает состояние обмена раз в 30 секунд: прогон идёт раз в 15 минут.
@@ -162,7 +163,8 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
 // Раздел консоли «Обмен с 1С» (S63): состояние, нагрузка на 1С, шаги подключения, ключи, прогоны.
 export default function OnecPart() {
   const [data, setData] = useState<OnecOverview | null>(null);
-  const [error, setError] = useState("");
+  // Склад или ключ, чья запись не прошла: строка стоит у него, а не над всей страницей.
+  const [fault, setFault] = useState<Fault>(null);
   // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
   const [lost, setLost] = useState("");
   const [busy, setBusy] = useState(false);
@@ -187,26 +189,13 @@ export default function OnecPart() {
     };
   }, [turn]);
 
-  async function setDocs(id: number, docs: OnecWarehouse["docs"]) {
+  async function save(at: string, body?: { docs: OnecWarehouse["docs"] }) {
     setBusy(true);
     try {
-      setData(await postJson<OnecOverview>(`${API}/warehouses/${id}`, { docs }));
-      setError("");
+      setData(await postJson<OnecOverview>(`${API}/${at}`, body));
+      setFault(null);
     } catch (problem) {
-      setError(problemText(problem));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function switchOff(id: number) {
-    if (!window.confirm(o.offAsk)) return;
-    setBusy(true);
-    try {
-      setData(await postJson<OnecOverview>(`${API}/tokens/${id}/off`));
-      setError("");
-    } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -216,7 +205,6 @@ export default function OnecPart() {
     data?.state === "ok" ? "stage-closed" : data?.state === "never" ? "" : "state-failed";
   return (
     <>
-      {error && <ErrorLine text={error} />}
       {(lost || !data) && <Reading error={lost} onRetry={() => setTurn((value) => value + 1)} />}
       {data && (
         <>
@@ -266,7 +254,9 @@ export default function OnecPart() {
                       value={store.docs}
                       disabled={busy}
                       onChange={(event) =>
-                        void setDocs(store.id, event.target.value as OnecWarehouse["docs"])
+                        void save(`warehouses/${store.id}`, {
+                          docs: event.target.value as OnecWarehouse["docs"],
+                        })
                       }
                     >
                       {(["", "both", "with", "without"] as const).map((value) => (
@@ -276,6 +266,7 @@ export default function OnecPart() {
                       ))}
                     </select>
                   )}
+                  <FaultLine fault={fault} at={`warehouses/${store.id}`} />
                 </li>
               ))}
             </ul>
@@ -312,12 +303,15 @@ export default function OnecPart() {
                         className="ghost compact"
                         type="button"
                         disabled={busy}
-                        onClick={() => void switchOff(token.id)}
+                        onClick={() => {
+                          if (window.confirm(o.offAsk)) void save(`tokens/${token.id}/off`);
+                        }}
                       >
                         {o.off}
                       </button>
                     )}
                   </span>
+                  <FaultLine fault={fault} at={`tokens/${token.id}/off`} />
                 </li>
               ))}
             </ul>
