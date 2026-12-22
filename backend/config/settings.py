@@ -96,6 +96,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Закрытый и заблокированный вход данных не получает (S95).
+    "apps.accounts.sessions.SessionGuard",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -191,8 +193,11 @@ SECOND_FACTOR_MINUTES = 5  # время на ввод кода после пар
 LOGIN_EMAIL_FAILURE_LIMIT = 20
 LOGIN_EMAIL_WINDOW_MINUTES = 60
 
-# Сессия живёт 12 часов. Значение нужно сверить с вкладкой «Роли и экраны».
+# Сессия (S95, D-195): 12 часов от последнего действия человека. Cookie без срока: закрыл
+# приложение — вход заново. 4 часа без действий — экран блокировки.
 SESSION_COOKIE_AGE = 60 * 60 * 12
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+IDLE_LOCK_MINUTES = 4 * 60
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"

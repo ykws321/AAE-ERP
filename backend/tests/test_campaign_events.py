@@ -39,7 +39,7 @@ def bought(client, item, day, ref):
 
 
 def enable(kind, at):
-    service._auto_rows()
+    service._auto_rows(create=True)
     AutoMessage.objects.filter(kind=kind).update(enabled=True, enabled_at=at)
 
 

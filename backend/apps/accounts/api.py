@@ -9,7 +9,7 @@ from pydantic import Field
 
 from config.api import me_payload
 
-from . import service
+from . import service, sessions, viewing
 from .permissions import require_section
 
 account = Router(tags=["account"])
@@ -68,7 +68,50 @@ def change_password(request, body: PasswordIn):
     service.change_own_password(request.user, current=body.current, new=body.new, request=request)
     # Сессия этого окна остаётся. Сессии на других устройствах закрываются.
     update_session_auth_hash(request, request.user)
+    sessions.end(request.user, keep=request.login_session.pk)
     return {"ok": True}
+
+
+class LoginOut(Schema):
+    id: int
+    device: str
+    ip: str | None
+    created_at: datetime
+    active_at: datetime
+    current: bool
+    locked: bool
+
+
+class LoginCloseIn(Schema):
+    # Без номера — все входы, кроме текущего.
+    id: int | None = None
+
+
+@account.get("/logins", response=list[LoginOut])
+def my_logins(request):
+    """«Где вы вошли» (S95): свои открытые входы."""
+    return sessions.logins(request.user, request.login_session.pk)
+
+
+class ViewOut(Schema):
+    viewer: str
+    started_at: datetime
+    ended_at: datetime | None
+
+
+@account.get("/views", response=list[ViewOut])
+def my_views(request):
+    """Кто смотрел мой экран (S96)."""
+    return viewing.seen(request.user)
+
+
+@account.post("/logins/close", response=list[LoginOut])
+def close_my_logins(request, body: LoginCloseIn):
+    current = request.login_session.pk
+    sessions.close(
+        request.user, request.user, login_id=body.id, current_id=current, request=request
+    )
+    return sessions.logins(request.user, current)
 
 
 @account.post("/email")
@@ -140,7 +183,33 @@ def update_user(request, user_id: int, body: UserChange):
 @require_section("access")
 def reset_second_factor(request, user_id: int):
     """Сброс второго фактора: сотрудник потерял телефон и настроит код заново."""
-    return service.totp_reset(request.user, user_id, request=request)
+    return service.totp_reset(
+        request.user, user_id, current_id=request.login_session.pk, request=request
+    )
+
+
+@users.get("/{user_id}/logins", response=list[LoginOut])
+@require_section("access")
+def person_logins(request, user_id: int):
+    """Входы сотрудника (S95). Видит и закрывает только владелец платформы."""
+    return service.person_logins(request.user, user_id, request.login_session.pk)
+
+
+@users.post("/{user_id}/logins/close", response=list[LoginOut])
+@require_section("access")
+def close_person_logins(request, user_id: int, body: LoginCloseIn):
+    current = request.login_session.pk
+    return service.close_logins(
+        request.user, user_id, login_id=body.id, current_id=current, request=request
+    )
+
+
+@users.post("/{user_id}/view")
+@require_section("access")
+def view_as(request, user_id: int, body: CodeIn):
+    """«Смотреть как» (S96): экран сотрудника, только чтение. Право — viewing.may()."""
+    service.view_as(request.user, user_id, body.code, request.login_session, request=request)
+    return {"ok": True}
 
 
 @users.post("/{user_id}/password")

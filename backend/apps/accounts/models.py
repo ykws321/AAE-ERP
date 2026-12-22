@@ -2,6 +2,7 @@ from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 
 class Role(models.TextChoices):
@@ -136,3 +137,48 @@ class SectionOff(models.Model):
 
     def __str__(self):
         return f"{self.user_id} {self.code}"
+
+
+class ViewAs(models.Model):
+    """Просмотр экрана сотрудника (S96): кто, чей, когда. Сотрудник видит это в профиле."""
+
+    viewer = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    target = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "просмотр экрана"
+        verbose_name_plural = "просмотры экрана"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.viewer_id}:{self.target_id}"
+
+
+class LoginSession(models.Model):
+    """Вход сотрудника на 1 устройстве (S95, D-195). Номер строки лежит в сессии браузера.
+
+    active_at — последнее действие человека, а не обновление экрана: по нему экран закрывается.
+    locked_at — блокировка уже записана в журнал. ended_at — вход закрыт: с этого устройства
+    нужен новый вход."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="logins")
+    device = models.CharField(max_length=80, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    active_at = models.DateTimeField()
+    locked_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    # Идёт просмотр экрана сотрудника (S96). Пусто — человек работает под собой.
+    view = models.ForeignKey(
+        ViewAs, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        verbose_name = "вход сотрудника"
+        verbose_name_plural = "входы сотрудников"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.user_id}:{self.device}"

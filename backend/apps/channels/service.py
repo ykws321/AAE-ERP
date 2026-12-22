@@ -1293,7 +1293,7 @@ def voice_view() -> dict:
 def set_voice(changes: dict, *, actor, request=None) -> dict:
     """Правка настройки расшифровки. В запросе только те поля, которые человек меняет."""
     with transaction.atomic():
-        transcribe.policy()
+        VoicePolicy.objects.get_or_create(pk=1)
         policy = VoicePolicy.objects.select_for_update().get(pk=1)
         done = {}
         wanted = changes.get("provider")

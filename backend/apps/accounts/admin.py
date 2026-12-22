@@ -4,6 +4,7 @@ from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
 
 from apps.audit import service as audit
 
+from . import sessions
 from .models import User
 
 
@@ -50,6 +51,8 @@ class UserAdmin(BaseUserAdmin):
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
+        if not obj.is_active:
+            sessions.end(obj)  # вернули сотрудника — старые входы не оживают (S95)
         # Журнал хранит имена изменённых полей. Он не хранит пароль.
         audit.record(
             "user.changed" if change else "user.created",

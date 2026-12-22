@@ -16,6 +16,63 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    ("apps/channels/api.py", "@not_in_view\n", ""),
+    # «Смотреть как» (S96): запись закрыта и по методу, и базой; право живое, срок конечен.
+    ("apps/accounts/viewing.py", "request.method not in READ or ", ""),
+    ("apps/accounts/viewing.py", " or request.path.startswith(CLOSED):", ":"),
+    ("apps/accounts/viewing.py", 'cursor.execute("SET TRANSACTION READ ONLY")', "pass"),
+    (
+        "apps/accounts/viewing.py",
+        "return _refuse() if isinstance(problem, InternalError) and refused",
+        "return _refuse() if isinstance(problem, InternalError)",
+    ),
+    ("apps/accounts/viewing.py", "timezone.now() >= _until(view) or not may", "not may"),
+    ("apps/accounts/viewing.py", " or not may(view.viewer, view.target)", ""),
+    ("apps/accounts/viewing.py", "record(**row, actor=viewer, request=request)", "pass"),
+    ("apps/agent/service.py", 'if getattr(user, "viewed", False):', "if False:"),
+    (
+        "apps/channels/transcribe.py",
+        "VoicePolicy.objects.filter(pk=1).first() or VoicePolicy(pk=1)",
+        "VoicePolicy.objects.get_or_create(pk=1)[0]",
+    ),
+    ("apps/accounts/viewing.py", "        and not beyond(viewer, target)\n", ""),
+    ("apps/accounts/viewing.py", "        and target.is_active\n", ""),
+    ("apps/accounts/service.py", "    if not check_code(actor, code):", "    if False:"),
+    ("apps/accounts/admin.py", "        if not obj.is_active:", "        if False:"),
+    (
+        "apps/accounts/management/commands/reset_second_factor.py",
+        "        sessions.end(user)",
+        "        pass",
+    ),
+    # Входы (S95): простой закрывает экран, действие его не открывает, чужой вход не закрыть.
+    (
+        "apps/accounts/sessions.py",
+        "            elif is_locked(row) and not request.path.startswith(OPEN):",
+        "            elif False:",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "LoginSession.objects.filter(pk=row.pk, locked_at=None).update",
+        "LoginSession.objects.filter(pk=row.pk).update",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "    if is_locked(row):\n        _lock(row, request)\n",
+        "    if False:\n        _lock(row, request)\n",
+    ),
+    (
+        "apps/accounts/sessions.py",
+        "return rows.filter(ended_at=None, active_at__gt=since)",
+        "return rows.filter(active_at__gt=since)",
+    ),
+    ("apps/accounts/sessions.py", "    request.session.modified = True  # срок", "    # срок"),
+    (
+        "apps/accounts/service.py",
+        'raise ApiProblem(403, "forbidden")\n    with transaction.atomic():\n        return',
+        "pass\n    with transaction.atomic():\n        return",
+    ),
+    ("apps/accounts/views.py", "    if tries >= CODE_TRIES:", "    if False:"),
+    ("apps/accounts/service.py", "        sessions.end(user, keep=current_id)\n", ""),
     # Подсказки спроса (S80): слабый признак — не пара, чужой вопрос не виден, похожее — не то.
     ("apps/demand/hints.py", "len(was) >= 2 and min(now) > max(was)", "min(now) > max(was)"),
     ("apps/demand/hints.py", "min(now) > max(was) and new not in", "new not in"),
@@ -43,17 +100,17 @@ MUTATIONS = [
         "",
     ),
     (
-        "apps/accounts/service.py",
-        "    if removed & sections_of(user) or any(has_action(user, code) for code in lost):",
-        "    if False:",
+        "apps/accounts/permissions.py",
+        "return bool(removed & sections_of(user)) or any(",
+        "return any(",
     ),
     (
-        "apps/accounts/service.py",
-        " or any(has_action(user, code) for code in lost):",
-        ":",
+        "apps/accounts/permissions.py",
+        " or any(has_action(user, code) for code in lost)",
+        "",
     ),
     (
-        "apps/accounts/service.py",
+        "apps/accounts/permissions.py",
         "removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))",
         "removed = sections_off(actor)",
     ),

@@ -17,7 +17,8 @@ URL = "/api/v1/audit"
 OPEN_ROUTES = {"/health", "/me", "/account/password", "/account/email", "/account/totp/start",
                "/account/totp/confirm", "/account/totp/off", "/account/telegram",
                "/account/telegram/link", "/account/telegram/unlink",
-               "/account/telegram/morning"}  # fmt: skip
+               "/account/telegram/morning", "/account/logins",
+               "/account/logins/close", "/account/views"}  # fmt: skip
 # Маршруты программ: вход по ключу программы, а не по сессии человека.
 # Коннектор 1С (D-025) и свой шлюз WhatsApp (D-038).
 MACHINE_ROUTES = {

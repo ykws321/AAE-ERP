@@ -21,14 +21,14 @@ from apps.audit.service import events, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import totp
+from . import sessions, totp, viewing
 from .models import Role, RoleGrant, User, normalize_email
 from .permissions import (
+    beyond,
     grants_of,
     has_action,
     role_sections,
     sections_of,
-    sections_off,
     totp_required,
 )
 from .roles import (
@@ -159,9 +159,7 @@ def _not_beyond(actor: User, user: User) -> None:
     """Раздел, убранный у руководителя лично (S97), и раздел или действие, снятые у его роли
     (T37), он не получает через чужую учётную запись: не создаёт такого сотрудника, не меняет
     ему роль, не включает его, не ставит пароль и не сбрасывает код."""
-    removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
-    lost = [code for code in ACTIONS if actor.role in ACTIONS[code] and not has_action(actor, code)]
-    if removed & sections_of(user) or any(has_action(user, code) for code in lost):
+    if beyond(actor, user):
         raise ApiProblem(403, "section_not_yours")
 
 
@@ -224,6 +222,8 @@ def update_user(actor: User, user_id: int, *, changes: dict, request=None) -> Us
                 done[name] = True
         if done:
             user.save()
+        if done.get("is_active") is False:
+            sessions.end(user)  # вернули сотрудника — старые входы не оживают
     if done:
         record("access.user_updated", actor=actor, request=request, obj=user, data=done)
     return user
@@ -239,6 +239,7 @@ def reset_password(actor: User, user_id: int, *, password: str, request=None) ->
         _check_password(password, user)
         user.set_password(password)
         user.save(update_fields=["password"])
+        sessions.end(user)
     record("access.password_reset", actor=actor, request=request, obj=user)
 
 
@@ -385,12 +386,14 @@ def drop_totp(user: User) -> None:
     user.save(update_fields=["totp_token", "totp_pending", "totp_on"])
 
 
-def totp_reset(actor: User, user_id: int, *, request=None) -> User:
-    """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе."""
+def totp_reset(actor: User, user_id: int, *, current_id=None, request=None) -> User:
+    """Сброс второго фактора: телефон потерян. Сотрудник настраивает код заново при входе.
+    Входы закрываются: на потерянном телефоне CRM могла остаться открытой."""
     with transaction.atomic():
         user = _target(actor, user_id)
         _not_beyond(actor, user)
         drop_totp(user)
+        sessions.end(user, keep=current_id)
     record("access.totp_reset", actor=actor, request=request, obj=user)
     return user
 
@@ -529,6 +532,49 @@ def set_person_section(actor: User, user_id: int, *, code: str, allowed: bool,
         record("access.section_changed", actor=actor, request=request, obj=user,
                data={"code": code, "allowed": allowed})  # fmt: skip
     return view
+
+
+# --- Входы сотрудника (S95) -----------------------------------------------------------------
+
+
+def _login_target(actor: User, user_id: int) -> User:
+    """Входы других людей видит и закрывает только владелец платформы."""
+    if actor.role != OWNER:
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        return _target(actor, user_id)
+
+
+def person_logins(actor: User, user_id: int, current_id: int) -> list[dict]:
+    return sessions.logins(_login_target(actor, user_id), current_id)
+
+
+def close_logins(actor: User, user_id: int, *, login_id, current_id: int, request) -> list[dict]:
+    user = _login_target(actor, user_id)
+    sessions.close(actor, user, login_id=login_id, current_id=current_id, request=request)
+    return sessions.logins(user, current_id)
+
+
+# --- «Смотреть как» (S96) -------------------------------------------------------------------
+
+
+def view_as(actor: User, user_id: int, code: str, login, *, request) -> None:
+    """Начинает просмотр экрана сотрудника. Код приложения вводит тот, кто смотрит."""
+    if actor.role not in viewing.VIEWERS:
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        user = _target(actor, user_id)
+    if not viewing.may(actor, user):
+        raise ApiProblem(409, "view_not_allowed")
+    if actor.totp_on is None:
+        raise ApiProblem(409, "view_needs_code")
+    if email_locked(actor.email, request=request):
+        raise ApiProblem(429, "too_many_attempts")
+    if not check_code(actor, code):
+        record("auth.login_failed", request=request,
+               data={"email": actor.email, "reason": "view"})  # fmt: skip
+        raise ApiProblem(403, "bad_code")
+    viewing.start(actor, user, login, request=request)
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

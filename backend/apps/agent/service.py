@@ -106,9 +106,11 @@ def current(user, dialog_id: int) -> Draft | None:
     """Черновик, который ждёт решения сотрудника. Ответ уже отправлен — черновика нет."""
     dialog = channels.get_dialog(user, dialog_id)
     draft = dialog.drafts.filter(status__in=LIVE).first()
-    if draft is None or runner.close_draft(draft):
+    if draft is None:
         return None
-    return draft
+    if getattr(user, "viewed", False):  # просмотр экрана (S96) черновик не закрывает
+        return None if channels.reply_after(draft.message) else draft
+    return None if runner.close_draft(draft) else draft
 
 
 def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:

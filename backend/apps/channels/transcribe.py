@@ -47,8 +47,8 @@ def own_is_on() -> bool:
 
 
 def policy() -> VoicePolicy:
-    row, _ = VoicePolicy.objects.get_or_create(pk=1)
-    return row
+    """Настройка расшифровки. Чтение строку не создаёт: просмотр экрана (S96) — без записи."""
+    return VoicePolicy.objects.filter(pk=1).first() or VoicePolicy(pk=1)
 
 
 def provider() -> str:

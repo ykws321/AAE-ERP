@@ -11,6 +11,8 @@ export type Me = {
   second_factor: boolean;
   second_factor_required: boolean;
   second_factor_setup: boolean;
+  // Экран сотрудника смотрит руководитель (S96): только чтение.
+  viewed: boolean;
 };
 
 // Ответ на пароль: вход готов или нужен код приложения.
@@ -62,9 +64,46 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     throw new ApiError(0, "server_error");
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await errorCode(response));
+    const code = await errorCode(response);
+    // Сервер закрыл экран (S95): блокировка после простоя или вход закрыт с другого устройства.
+    if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {
+      window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: sessionEnd(code) }));
+    }
+    // Просмотр кончился на сервере (S96): экран под полосой уже чужой, грузим свой.
+    if (code === "view_over") viewChanged();
+    throw new ApiError(response.status, code);
   }
   return response;
+}
+
+// Событие для App: показать экран блокировки или вход.
+export const SESSION_END = "aae-session-end";
+export type SessionEnd = "locked" | "anonymous";
+const sessionEnd = (code: string): SessionEnd => (code === "locked" ? "locked" : "anonymous");
+
+// «Смотреть как» (S96) началось или кончилось: весь экран грузится заново под другим человеком.
+// Другие вкладки этого браузера узнают об этом через хранилище: сессия у них общая.
+const VIEW_KEY = "aae-view-changed";
+
+export function viewChanged(): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, String(Date.now()));
+  } catch {
+    // Хранилище закрыто: другие вкладки обновит человек.
+  }
+  window.location.assign("/");
+}
+
+export function watchView(): () => void {
+  const changed = (event: StorageEvent) => {
+    if (event.key === VIEW_KEY) window.location.assign("/");
+  };
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+}
+
+export async function endView(): Promise<void> {
+  await post("/api/auth/view/end");
 }
 
 function post(path: string, body: object = {}): Promise<Response> {
@@ -127,11 +166,10 @@ export function fileName(header: string): string {
   return plain ? plain[1] : "file";
 }
 
-export async function fetchMe(): Promise<Me | null> {
+export async function fetchMe(): Promise<Me | SessionEnd> {
   const response = await fetch("/api/v1/me", { credentials: "same-origin" });
-  if (response.status === 401) {
-    return null;
-  }
+  if (response.status === 401) return "anonymous";
+  if (response.status === 423) return "locked";
   if (!response.ok) {
     throw new ApiError(response.status, "server_error");
   }
@@ -146,6 +184,22 @@ export async function login(email: string, password: string): Promise<LoginStep>
 export async function loginCode(code: string): Promise<Me> {
   const response = await post("/api/auth/login/code", { code });
   return (await response.json()) as Me;
+}
+
+// Экран блокировки (S95): чем открыть и чей это вход.
+export type LockState = { name: string; email: string; factor: "code" | "password" };
+
+export async function fetchLock(): Promise<LockState> {
+  return getJson<LockState>("/api/auth/lock");
+}
+
+export async function unlock(secret: string): Promise<Me> {
+  return postJson<Me>("/api/auth/unlock", { secret });
+}
+
+// Человек работает: срок сессии и блокировки начинается заново.
+export async function touchSession(): Promise<void> {
+  await post("/api/auth/alive");
 }
 
 export async function logout(): Promise<void> {

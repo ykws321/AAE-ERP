@@ -752,19 +752,21 @@ def _fields_of(kind: str) -> list[str]:
     return list(AUTO_FIELDS) if kind in PAYMENT_KINDS else list(AUTO_FIELDS[:2])
 
 
-def _auto_rows() -> dict[str, AutoMessage]:
-    """Все виды автосообщений. Нового вида нет в базе — он создаётся выключенным."""
+def _auto_rows(*, create: bool) -> dict[str, AutoMessage]:
+    """Все виды автосообщений. Нового вида нет в базе — он выключен. Чтение строк не пишет (S96)."""
     rows = {row.kind: row for row in AutoMessage.objects.select_related("channel", "updated_by")}
     for kind in AUTO_KINDS:
-        if kind not in rows:
+        if kind not in rows and create:
             rows[kind], _ = AutoMessage.objects.get_or_create(
                 kind=kind, defaults={"text": AUTO_TEXT[kind]}
             )
+        elif kind not in rows:
+            rows[kind] = AutoMessage(kind=kind, text=AUTO_TEXT[kind], updated_at=timezone.now())
     return rows
 
 
 def auto_list(user) -> dict:
-    rows = _auto_rows()
+    rows = _auto_rows(create=False)
     since = timezone.now() - timedelta(days=AUTO_DAYS)
     stats = {}
     for row in (
@@ -819,7 +821,7 @@ def auto_save(user, kind: str, data: dict, *, request=None) -> None:
         _channel(channel_id)
     enabled = bool(data.get("enabled"))
     with transaction.atomic():
-        _auto_rows()
+        _auto_rows(create=True)
         row = AutoMessage.objects.select_for_update().get(kind=kind)
         if enabled and not row.enabled:
             row.enabled_at = timezone.now()
