@@ -4,6 +4,7 @@ import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
 import { problemText } from "../hooks";
 import { countText, priceText } from "../pricecheck";
+import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
 import { Empty, ErrorLine, HeadAction, PageHint, Tiles } from "../ui";
@@ -262,7 +263,11 @@ export default function PriceCheck() {
             (key) => (
               <div className="stat-tile" key={key}>
                 <span>{c.counts[key]}</span>
-                <b className="num">{countText(data.counts[key])}</b>
+                <b className="num">
+                  {key === "pack_share"
+                    ? formatMetric("percent", String(data.counts[key]))
+                    : countText(data.counts[key])}
+                </b>
               </div>
             ),
           )}

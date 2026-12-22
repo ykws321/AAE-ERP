@@ -928,7 +928,9 @@ p.ok-line {
 @container (min-width: 820px) {
   .rows.products .rows-head,
   .rows.products .row {
-    grid-auto-columns: minmax(94px, 1fr);
+    /* 2-я колонка — «С документами»: подпись не делится, ей нужно 108 px. Остальным хватает 90. */
+    grid-auto-columns: minmax(90px, 1fr) minmax(108px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr)
+      minmax(90px, 1fr) minmax(90px, 1fr);
     grid-auto-flow: column;
   }
 }
