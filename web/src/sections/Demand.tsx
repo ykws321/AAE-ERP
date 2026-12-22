@@ -1,21 +1,24 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
+import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
+import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
 import type {
   OrderLine,
   OrderSubstitute,
   Product,
+  ProductAsk,
   ProductPage,
+  ProductPair,
   ProductRef,
   PurchaseTask,
   WaitingItem,
 } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { Empty, ErrorLine, Modal } from "../ui";
 import WriteButton from "./WriteButton";
 
 // Замены, лист ожидания и упущенный спрос (S35, D-141; вкладка «Товары и документы»).
@@ -219,6 +222,291 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
         );
       })}
     </section>
+  );
+}
+
+// Форма заказа: что ещё берут с товарами заказа (S80). Только пары, которые принял человек.
+export function Companions(props: { ids: number[]; onPick: (id: number) => Promise<void> }) {
+  const [rows, setRows] = useState<ProductRef[]>([]);
+  const [busy, setBusy] = useState(false);
+  const key = props.ids.join(",");
+
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    getJson<ProductRef[]>(`${API}/companions?ids=${key.replaceAll(",", "&ids=")}`)
+      .then((items) => active && setRows(items))
+      .catch(() => {
+        // Подсказка. Ошибка её чтения не мешает собрать заказ.
+      });
+    return () => {
+      active = false;
+    };
+  }, [key]);
+
+  // Заказ пуст или товар уже добавлен: прошлая подсказка не показывается.
+  const shown = key ? rows.filter((row) => !props.ids.includes(row.id)) : [];
+  if (shown.length === 0) return null;
+  return (
+    <div className="order-frequent">
+      <span>{d.companions}</span>
+      {shown.map((row) => (
+        <button
+          key={row.id}
+          type="button"
+          className="chip"
+          title={d.companionHint}
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void props.onPick(row.id).finally(() => setBusy(false));
+          }}
+        >
+          <Plus aria-hidden="true" />
+          {row.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Столько вопросов видно сразу: день не превращается в длинный список.
+const ASKS_SHOWN = 3;
+
+// Экран дня: клиент спросил товар, которого нет (S80). Менеджер пишет отказ или закрывает.
+export function AskBlock(props: { turn: number; onChanged: () => void }) {
+  const [rows, setRows] = useState<ProductAsk[]>([]);
+  const [open, setOpen] = useState<ProductAsk | null>(null);
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const openDialog = useContext(OpenDialog);
+  const { turn, onChanged } = props;
+
+  useEffect(() => {
+    let active = true;
+    getJson<ProductAsk[]>(`${API}/asks`)
+      .then((items) => active && setRows(items))
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn]);
+
+  async function drop(row: ProductAsk) {
+    setBusy(true);
+    setError("");
+    try {
+      setRows(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, { log: false }));
+      onChanged();
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+    setBusy(false);
+  }
+
+  if (rows.length === 0 && !error) return null;
+  return (
+    <section className="day-block">
+      <h2>
+        {d.asks}
+        <span className="num">{rows.length}</span>
+      </h2>
+      {error && <ErrorLine text={error} />}
+      {rows.slice(0, all ? rows.length : ASKS_SHOWN).map((row) => (
+        <article key={row.id} className="arrived-card">
+          <MessageCircleQuestion aria-hidden="true" />
+          <div className="arrived-text">
+            <b>{row.client}</b>
+            <span>{row.text}</span>
+            <small className="num">
+              {[
+                row.product ? d.askNoStock(row.product) : `${row.name}: ${d.askAbsent}`,
+                formatMoment(row.sent_at),
+              ].join(" · ")}
+            </small>
+          </div>
+          <span className="arrived-actions">
+            <button className="ghost compact" type="button" onClick={() => setOpen(row)}>
+              {d.askLog}
+            </button>
+            <button
+              className="ghost compact"
+              type="button"
+              onClick={() => openDialog(row.dialog_id)}
+            >
+              {d.askOpen}
+            </button>
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void drop(row)}
+            >
+              {d.askDrop}
+            </button>
+          </span>
+        </article>
+      ))}
+      {!all && rows.length > ASKS_SHOWN && (
+        <button className="ghost compact" type="button" onClick={() => setAll(true)}>
+          {d.askMore(rows.length - ASKS_SHOWN)}
+        </button>
+      )}
+      {open && (
+        <AskWindow
+          row={open}
+          onClose={() => setOpen(null)}
+          onDone={(items) => {
+            setOpen(null);
+            setRows(items);
+            onChanged();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function AskWindow(props: {
+  row: ProductAsk;
+  onClose: () => void;
+  onDone: (rows: ProductAsk[]) => void;
+}) {
+  const { row } = props;
+  const [quantity, setQuantity] = useState("");
+  const [docs, setDocs] = useState("without");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const body = { log: true, quantity: quantity.replace(",", "."), docs };
+      props.onDone(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, body));
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={d.askTitle(row.product || row.name)} onClose={props.onClose}>
+      <form className="form card-form" onSubmit={(event) => void submit(event)}>
+        <p className="form-hint">{d.askHint}</p>
+        <label className="field">
+          <span>{d.quantity(row.unit)}</span>
+          <input
+            className="num"
+            inputMode="decimal"
+            required
+            value={quantity}
+            onChange={(event) => setQuantity(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>{d.askDocs}</span>
+          <select value={docs} onChange={(event) => setDocs(event.target.value)}>
+            {Object.entries(d.askDocsNames).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {busy ? d.saving : d.save}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// «Товары» → «Пары товаров» (S80): закуп отвечает на каждую пару из продаж 1С.
+export function PairsView() {
+  const [data, setData] = useState<{ total: number; items: ProductPair[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getJson<{ total: number; items: ProductPair[] }>(`${API}/pairs`)
+      .then((page) => {
+        if (!active) return;
+        setData(page);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [round]);
+
+  async function answer(row: ProductPair, accept: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      setData(await postJson(`${API}/pairs/${row.id}`, { accept }));
+    } catch (problem) {
+      setError(problemText(problem));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <>
+      <p className="form-hint">{d.pairsHint}</p>
+      {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
+      {!data && !error && <p className="muted">{t.loading}</p>}
+      {data && data.total === 0 && <Empty title={d.pairsNone} hint={d.pairsNoneHint} />}
+      {data && data.total > 0 && (
+        <>
+          <p className="muted num">{d.pairsCount(data.total)}</p>
+          <ul className="pair-list">
+            {data.items.map((row) => (
+              <li key={row.id}>
+                <span className="badge">{d.pairKinds[row.kind]}</span>
+                <div className="pair-text">
+                  <b>{row.product.name}</b>
+                  <b>{row.other.name}</b>
+                  <small className="num">{d.pairText(row.kind, row.clients)}</small>
+                </div>
+                <span className="pair-actions">
+                  <button
+                    className="ghost compact"
+                    type="button"
+                    disabled={busy}
+                    aria-label={d.pairLabel(
+                      d.pairAccept[row.kind],
+                      row.product.name,
+                      row.other.name,
+                    )}
+                    onClick={() => void answer(row, true)}
+                  >
+                    {d.pairAccept[row.kind]}
+                  </button>
+                  <button
+                    className="ghost compact"
+                    type="button"
+                    disabled={busy}
+                    aria-label={d.pairLabel(d.pairReject, row.product.name, row.other.name)}
+                    onClick={() => void answer(row, false)}
+                  >
+                    {d.pairReject}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   );
 }
 

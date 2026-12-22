@@ -8,13 +8,35 @@ import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList } from "../hooks";
+import { useViews } from "../nav";
 import { Empty, ErrorLine, PageTitle } from "../ui";
-import { SubstitutesWindow } from "./Demand";
+import { PairsView, SubstitutesWindow } from "./Demand";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
 // Замены товара задаёт закуп: справочник и РОП (S35, D-141).
 export default function Products({ me }: { me: Me }) {
   const canSwap = me.actions.includes("catalog.substitutes");
+  const [view, setView] = useState("list");
+  // «Пары товаров» (S80) видит тот, кто задаёт замены.
+  useViews(
+    canSwap ? ["list", "pairs"].map((key) => ({ key, label: t.demand.views[key] })) : null,
+    view,
+    setView,
+  );
+  if (canSwap && view === "pairs") {
+    return (
+      <>
+        <div className="section-head">
+          <PageTitle />
+        </div>
+        <PairsView />
+      </>
+    );
+  }
+  return <ProductList canSwap={canSwap} />;
+}
+
+function ProductList({ canSwap }: { canSwap: boolean }) {
   const [swapping, setSwapping] = useState<Product | null>(null);
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());

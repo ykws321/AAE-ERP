@@ -16,6 +16,21 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Подсказки спроса (S80): слабый признак — не пара, чужой вопрос не виден, похожее — не то.
+    ("apps/demand/hints.py", "len(was) >= 2 and min(now) > max(was)", "min(now) > max(was)"),
+    ("apps/demand/hints.py", "min(now) > max(was) and new not in", "new not in"),
+    ("apps/demand/hints.py", "count / docs[pair[0]] >= TOGETHER_SHARE", "True"),
+    ("apps/demand/hints.py", "found[0] if exact else None, True", "found[0], True"),
+    (
+        "apps/demand/service.py",
+        "state=Ask.State.NEW, message__dialog__in=channels.dialog_ids(user)",
+        "state=Ask.State.NEW",
+    ),
+    (
+        "apps/demand/hints.py",
+        "kind=Pair.Kind.TOGETHER, state=Pair.State.ACCEPTED, product_id__in=inside",
+        "kind=Pair.Kind.TOGETHER, product_id__in=inside",
+    ),
     # Разделы человека (S97): убранный раздел закрыт, роль — максимум, ведёт только владелец.
     (
         "apps/accounts/permissions.py",

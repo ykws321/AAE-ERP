@@ -61,7 +61,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { ErrorLine, Modal } from "../ui";
-import { LineDemand, LostWindow } from "./Demand";
+import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
 
 const API = "/api/v1/orders";
@@ -417,6 +417,20 @@ function DraftEditor(props: {
         priceType={kind ? kind.id : null}
         docs={fields.docs}
         onPick={(row) => change(addLine(lines, row))}
+      />
+      <Companions
+        ids={lines.map((line) => line.product_id)}
+        onPick={async (id) => {
+          try {
+            const found = await getJson<OrderProduct[]>(`${API}/products`, {
+              id,
+              price_type_id: fields.price_type_id ?? undefined,
+            });
+            if (found[0]) change(addLine(lines, found[0]));
+          } catch (problem) {
+            setError(problemText(problem));
+          }
+        }}
       />
       {frequent.length > 0 && (
         <div className="order-frequent">

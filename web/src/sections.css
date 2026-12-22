@@ -5611,6 +5611,65 @@ select:not([multiple]):not([size]) {
   gap: 4px 12px;
   align-items: center;
 }
+/* Телефон: 3 действия карточки в 1 строке во всю её ширину. */
+@media (max-width: 860px) {
+  .arrived-actions {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .arrived-actions button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+/* «Пары товаров» (S80): 2 товара и ответ человека. */
+.pair-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.pair-list li {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.pair-list .badge {
+  justify-self: start;
+}
+.pair-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pair-text b {
+  overflow-wrap: anywhere;
+}
+.pair-text small {
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.pair-actions {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 860px) {
+  .pair-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pair-actions button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
 /* Окно замен товара: текущие замены и найденные товары. */
 .swap-list {
   display: grid;
