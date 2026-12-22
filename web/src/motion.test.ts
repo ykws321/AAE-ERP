@@ -84,7 +84,7 @@ describe("ожидание ответа (T62, круг 22)", () => {
   });
 
   it("каждая строка «Загрузка…» ждёт перед показом", () => {
-    const files = import.meta.glob<string>(["./sections/*.tsx", "./App.tsx"], {
+    const files = import.meta.glob<string>(["./sections/*.tsx", "./App.tsx", "./ui.tsx"], {
       query: "?raw",
       import: "default",
       eager: true,
@@ -92,7 +92,9 @@ describe("ожидание ответа (T62, круг 22)", () => {
     const lines = Object.values(files).flatMap((text) => [
       ...text.matchAll(/<p className="([^"]*)">\{t\.loading\}<\/p>/g),
     ]);
-    expect(lines.length).toBeGreaterThan(50);
+    // Общая строка чтения стоит в ui.tsx 1 раз, экраны зовут её через Reading.
+    const calls = Object.values(files).join("").split("<Reading ").length - 1;
+    expect(lines.length + calls).toBeGreaterThan(50);
     expect(lines.filter(([, name]) => !name.split(" ").includes("loading"))).toEqual([]);
   });
 });

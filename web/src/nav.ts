@@ -51,6 +51,12 @@ export type SectionViews = {
   pick: (key: string) => void;
 };
 
+// Когда ряду капсул снова встать на выбранную: сменилось представление или ширина чисел.
+// Числа приходят после капсул и раздвигают ряд: выбранная уезжала за край (T62). Само число
+// меняется часто и ширину не трогает: ряд, который человек прокрутил рукой, стоит на месте.
+export const rowMark = (views: SectionViews): string =>
+  [views.current, ...views.items.map((item) => String(item.count ?? "").length)].join("|");
+
 // Заголовок страницы, который ставит каркас: представление или раздел (shell.pageTitle).
 export const PageHeading = createContext<string>("");
 

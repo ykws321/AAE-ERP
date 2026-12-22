@@ -4,13 +4,22 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, NoteLine, SectionHead, TextField } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  Modal,
+  NoteLine,
+  Reading,
+  SearchNote,
+  SectionHead,
+  TextField,
+} from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import type { Note } from "../ui";
@@ -45,19 +54,9 @@ function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
 // Поиск товара для претензии: 1 товар, выбор из каталога.
 function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product | null) => void }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<Product[]>([]);
-
-  useEffect(() => {
-    if (!query) return;
-    let active = true;
-    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-      .then((page) => active && setFound(page.items))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
+  const search = useSearch<Product>(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
 
   return (
     <div className="field">
@@ -73,9 +72,10 @@ function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product |
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {query && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <div className="product-picks">
-          {found.map((row) => (
+          {search.rows.map((row) => (
             <button
               key={row.id}
               type="button"
@@ -104,6 +104,8 @@ function ClaimFacts(props: {
 }) {
   const kept = props.claim?.order_id ?? null;
   const [orders, setOrders] = useState<OrderList | null>(null);
+  const [lost, setLost] = useState("");
+  const [again, retry] = useAgain(setLost);
   const [order, setOrder] = useState<string>(String(props.claim?.order_id ?? ""));
   const [product, setProduct] = useState<Claim["product"]>(props.claim?.product ?? null);
   const [batch, setBatch] = useState(props.claim?.batch ?? "");
@@ -113,11 +115,11 @@ function ClaimFacts(props: {
     let active = true;
     getJson<OrderList>("/api/v1/orders/list", { client_id: props.clientId })
       .then((page) => active && setOrders(page))
-      .catch(() => active && setOrders(null));
+      .catch((trouble) => active && setLost(problemText(trouble)));
     return () => {
       active = false;
     };
-  }, [props.clientId]);
+  }, [props.clientId, again]);
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -149,6 +151,7 @@ function ClaimFacts(props: {
         </label>
         <TextField label={c.batch} value={batch} onChange={setBatch} />
       </div>
+      {lost && <ErrorLine text={c.ordersLost(lost)} onRetry={retry} />}
       <ProductChoice
         value={product}
         onPick={(row) => setProduct(row && { id: row.id, name: row.name })}
@@ -177,6 +180,7 @@ export function ClaimWindow(props: {
   const [item, setItem] = useState<Claim | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState<Note>(null);
   const [changed, setChanged] = useState(false);
   const [text, setText] = useState("");
@@ -192,7 +196,7 @@ export function ClaimWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.claimId]);
+  }, [props.claimId, again]);
 
   async function run(work: () => Promise<Claim>, done: string) {
     setBusy(true);
@@ -220,9 +224,9 @@ export function ClaimWindow(props: {
     void run(() => postJson<Claim>(path(end), body), done);
 
   return (
-    <Modal title={item ? c.title(item.id) : c.add} onClose={() => props.onClose(changed)} wide>
-      {error && <ErrorLine text={error} />}
-      {!item && !error && <p className="muted loading">{t.loading}</p>}
+    <Modal title={c.title(props.claimId)} onClose={() => props.onClose(changed)} wide>
+      {item && error && <ErrorLine text={error} />}
+      {!item && <Reading error={error} onRetry={retry} />}
       {item && (
         <>
           <section className="card-part">

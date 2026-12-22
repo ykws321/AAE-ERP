@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
@@ -7,9 +8,9 @@ import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { cardName, freshFacts, nameText } from "../dialogName";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, Reading } from "../ui";
 import { cardDeals } from "../care";
 import { stageName } from "../deals";
 import ClientForm from "./ClientForm";
@@ -35,7 +36,9 @@ export default function ClientCard(props: {
   me: Me;
   // Окно поверх экрана или панель справа в «Сообщениях» (S62).
   frame?: "modal" | "panel";
-  client: Client;
+  // null: карточка ещё читается, окно уже на экране и показывает reading.
+  client: Client | null;
+  reading?: ReactNode;
   // Имя собеседника: в «Сообщениях» клиент без имени назван им, а не номером.
   called?: string;
   canEdit: boolean;
@@ -43,7 +46,7 @@ export default function ClientCard(props: {
   onChange: (client: Client) => void;
   onClose: () => void;
 }) {
-  const { client, onClose } = props;
+  const { client: given, onClose } = props;
   // Написать клиенту может тот, кто ведёт диалоги.
   const writes = canWrite(props.me);
   const [editing, setEditing] = useState(false);
@@ -54,8 +57,9 @@ export default function ClientCard(props: {
 
   // Карточки, которые слиты в эту карточку. Ошибка здесь не мешает карточке.
   useEffect(() => {
+    if (!given) return;
     let active = true;
-    getJson<Merge[]>(`/api/v1/clients/${client.id}/merges`)
+    getJson<Merge[]>(`/api/v1/clients/${given.id}/merges`)
       .then((rows) => {
         if (active) setMerges(rows);
       })
@@ -63,13 +67,15 @@ export default function ClientCard(props: {
     return () => {
       active = false;
     };
-  }, [client]);
+  }, [given]);
 
   const canDeal = props.me.actions.includes("deals.work");
   // Заказы клиента видит тот, у кого есть раздел «Заказы».
   const seesOrders = props.me.menu.includes("orders");
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const [deals, setDeals] = useState<Deal[] | null>(null);
+  const [dealsError, setDealsError] = useState("");
+  const [again, retry] = useAgain(setDealsError);
   const work = deals && cardDeals(deals, props.me.menu.includes("claims"));
   const [dealOpen, setDealOpen] = useState<number | null>(null);
   const [sampleOpen, setSampleOpen] = useState<number | null>(null);
@@ -79,17 +85,28 @@ export default function ClientCard(props: {
 
   // Сделки клиента, которые видит человек.
   useEffect(() => {
-    if (!canDeal) return;
+    if (!canDeal || !given) return;
     let active = true;
-    getJson<Deal[]>(`/api/v1/deals/client/${client.id}`)
+    getJson<Deal[]>(`/api/v1/deals/client/${given.id}`)
       .then((rows) => {
-        if (active) setDeals(rows);
+        if (!active) return;
+        setDeals(rows);
+        setDealsError("");
       })
-      .catch(() => undefined);
+      .catch((problem) => active && setDealsError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [canDeal, client, turn]);
+  }, [canDeal, given, turn, again]);
+
+  // Ответ меняет текст этого же окна: 2 окна подряд мигали и стояли друг на друге (T62).
+  if (!given)
+    return (
+      <Modal title={t.chat.profileTitle} onClose={onClose}>
+        {props.reading}
+      </Modal>
+    );
+  const client = given;
 
   // Согласие на рассылку: сотрудник записывает его со слов клиента или снимает.
   async function consent(value: boolean) {
@@ -255,6 +272,9 @@ export default function ClientCard(props: {
       {canDeal && (
         <section className="card-part">
           <h3>{t.deals.inCard}</h3>
+          {/* Молчащая часть читается как «сделок нет», и человек заводит вторую (T62). */}
+          {deals && dealsError && <ErrorLine text={dealsError} />}
+          {!deals && <Reading error={dealsError} onRetry={retry} />}
           {work?.length === 0 && (
             <p className="muted">
               {client.lead

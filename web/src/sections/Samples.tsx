@@ -4,11 +4,20 @@ import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatMoment, formatPack, momentFact } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
-import { Empty, ErrorLine, Modal, NoteLine, SectionHead, TextField } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  Modal,
+  NoteLine,
+  Reading,
+  SearchNote,
+  SectionHead,
+  TextField,
+} from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import type { Note } from "../ui";
@@ -68,6 +77,7 @@ export function SampleWindow(props: {
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState<Note>(null);
   const [changed, setChanged] = useState(false);
 
@@ -84,7 +94,7 @@ export function SampleWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.sampleId, props.sample]);
+  }, [props.sampleId, props.sample, again]);
 
   async function run(path: string, body: object, done: string) {
     setBusy(true);
@@ -113,9 +123,9 @@ export function SampleWindow(props: {
   }
 
   return (
-    <Modal title={item ? s.title(item.id) : s.newTitle} onClose={() => props.onClose(changed)} wide>
-      {error && <ErrorLine text={error} />}
-      {!item && !error && <p className="muted loading">{t.loading}</p>}
+    <Modal title={s.title(props.sampleId)} onClose={() => props.onClose(changed)} wide>
+      {item && error && <ErrorLine text={error} />}
+      {!item && <Reading error={error} onRetry={retry} />}
       {item && (
         <>
           <section className="card-part">
@@ -252,22 +262,12 @@ type Line = { product: Product; quantity: string };
 export function SampleForm(props: { dealId: number; onClose: (changed: boolean) => void }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<Product[]>([]);
+  const search = useSearch<Product>(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!query) return;
-    let active = true;
-    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-      .then((page) => active && setFound(page.items))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -288,6 +288,7 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
   }
 
   const picked = new Set(lines.map((line) => line.product.id));
+  const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
     <Modal title={s.newTitle} onClose={() => props.onClose(false)} wide sticky>
       <form className="form" onSubmit={send}>
@@ -334,24 +335,23 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
             onChange={(event) => setText(event.target.value)}
           />
         </label>
-        {query && (
+        <SearchNote search={search} none={t.lookup.noProduct} left={offer.length} />
+        {offer.length > 0 && (
           <div className="product-picks">
-            {found
-              .filter((row) => !picked.has(row.id))
-              .map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  className="ghost with-icon"
-                  onClick={() => {
-                    setLines([...lines, { product: row, quantity: "1" }]);
-                    setText("");
-                  }}
-                >
-                  <Plus aria-hidden="true" />
-                  {row.name}
-                </button>
-              ))}
+            {offer.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                className="ghost with-icon"
+                onClick={() => {
+                  setLines([...lines, { product: row, quantity: "1" }]);
+                  setText("");
+                }}
+              >
+                <Plus aria-hidden="true" />
+                {row.name}
+              </button>
+            ))}
           </div>
         )}
         <TextField label={s.note} value={note} onChange={setNote} />
@@ -433,6 +433,7 @@ export default function Samples({ me }: { me: Me }) {
 export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
   const [rows, setRows] = useState<SampleRequest[] | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [form, setForm] = useState(false);
   const [view, setView] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
@@ -445,12 +446,12 @@ export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
     return () => {
       active = false;
     };
-  }, [props.dealId, turn]);
+  }, [props.dealId, turn, again]);
 
   return (
     <section className="card-part">
       <h3>{s.inDeal}</h3>
-      {error && <ErrorLine text={error} />}
+      {(error || !rows) && <Reading error={error} onRetry={retry} />}
       {rows && rows.length === 0 && <p className="muted">{s.noRequests}</p>}
       {rows && rows.length > 0 && (
         <div className="order-attention">

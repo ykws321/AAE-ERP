@@ -359,7 +359,8 @@ def test_lead_from_the_site_gives_a_client_a_deal_and_a_note(site):
     lead = Lead.objects.get()
     assert lead.client.name == "Пекарня Солнце"
     assert Deal.objects.get(client=lead.client).source == "site"
-    assert "Начинка «Яблоко» × 3" in Client.objects.get(pk=lead.client_id).note
+    note = Client.objects.get(pk=lead.client_id).note
+    assert note.endswith("Товары: Начинка «Яблоко» × 3. Комментарий: Нужна доставка")
     assert site.calls[-1]["body"] == {"ids": [LEAD["id"]]}
     # Сайт не удалил заявку: повтор опроса не даёт копию.
     assert service.take_leads() == 0

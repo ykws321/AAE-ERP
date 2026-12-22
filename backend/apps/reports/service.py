@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.accounts import service as accounts
 from apps.accounts.models import Role
-from apps.accounts.permissions import has_action, sections_of
+from apps.accounts.permissions import has_action, sections_of, sees_stock
 from apps.agent import service as agent
 from apps.audit.service import record
 from apps.catalog import service as catalog
@@ -1291,10 +1291,14 @@ ANALYSIS_SYSTEM = (
 )
 
 
-def _demand(today) -> list[dict]:
+def _demand(today, *, stock: bool = True) -> list[dict]:
+    """Спрос по товарам за 12 недель и сколько закупить с учётом остатка 1С (D-205).
+    stock=False — человек остатков не видит: «Закупить» считает весь спрос."""
     end = today - timedelta(days=1)
     start = end - timedelta(days=7 * fc.DEMAND_WEEKS - 1)
-    return fc.demand(orders.shipped_lines(start, end), end)
+    lines = orders.shipped_lines(start, end)
+    have = catalog.whole_stock({row["product_id"] for row in lines}) if stock else None
+    return fc.demand(lines, end, have)
 
 
 def _forecast() -> dict:
@@ -1342,10 +1346,12 @@ def _forecast() -> dict:
     }
 
 
-def _purchase() -> dict:
-    """Закуп по прогнозу спроса: количество на 4–12 недель, к заказу с запасом, рост и падение,
-    последняя закупка 1С: цена без НДС, поставщик, день."""
-    rows = _demand(timezone.localdate())
+def _purchase(user=None) -> dict:
+    """Закуп по прогнозу спроса: количество на 4–12 недель, остаток 1С, к заказу с запасом, рост
+    и падение, последняя закупка 1С: цена без НДС, поставщик, день. Товар, которого хватает,
+    стоит в конце: закупщик сначала видит, что заказать. user — кто смотрит: остаток видит
+    только тот, кто видит его в «Товарах»."""
+    rows = _demand(timezone.localdate(), stock=user is None or sees_stock(user))
     bought = ledger.last_purchases()
     for row in rows:
         last = bought.get(row["product_id"], {})
@@ -1357,6 +1363,7 @@ def _purchase() -> dict:
     rising = [row for row in rows if row["signal"] in ("up", "new")]
     falling = [row for row in rows if row["signal"] in ("down", "stopped")]
     trend_columns = _columns("product", "group", "sum_4w", "trend", "signal")
+    to_buy = sorted(rows, key=lambda row: not row["order_qty"])
     return {
         "tiles": [
             _tile("products", len(rows)),
@@ -1371,6 +1378,7 @@ def _purchase() -> dict:
                 "columns": _columns(
                     "product",
                     "order_qty",
+                    "stock_qty",
                     "signal",
                     "trend",
                     "week_qty",
@@ -1382,7 +1390,7 @@ def _purchase() -> dict:
                     "supplier",
                     "last_day",
                 ),  # fmt: skip
-                "rows": rows[:TOP_PURCHASE],
+                "rows": to_buy[:TOP_PURCHASE],
             },
             {"key": "rising", "columns": trend_columns, "rows": rising[:TOP_TREND]},
             {"key": "falling", "columns": trend_columns, "rows": falling[:TOP_TREND]},
@@ -1523,7 +1531,7 @@ def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
     elif name == "forecast":
         data = _forecast()
     elif name == "purchase":
-        data = _purchase()
+        data = _purchase(user)
     elif name == "market":
         data = _market(start, end, docs)
     elif name == "reconcile":

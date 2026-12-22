@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { countText, priceText } from "../pricecheck";
+import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
-import { Empty, ErrorLine, HeadAction, PageHint, Tiles } from "../ui";
+import { Empty, ErrorLine, HeadAction, PageHint, Reading, SearchNote, Tiles } from "../ui";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -41,22 +42,10 @@ function ProductLine({ product }: { product: CheckProduct }) {
 
 // Поиск товара 1С для строки прайса: по названию, коду или артикулу.
 function Search(props: { onPick: (id: number) => void; busy: boolean }) {
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ProductPage["items"]>([]);
-  const short = query.trim().length < 2;
-  useEffect(() => {
-    if (short) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-        .then((page) => active && setFound(page.items))
-        .catch(() => active && setFound([]));
-    }, 300);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [query, short]);
+  const [text, setText] = useState("");
+  const search = useSearch(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
   return (
     <div className="check-search">
       <label className="search">
@@ -65,11 +54,12 @@ function Search(props: { onPick: (id: number) => void; busy: boolean }) {
           type="search"
           placeholder={c.search}
           aria-label={c.search}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {(short ? [] : found).map((item) => (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.map((item) => (
         <div className="check-pick" key={item.id}>
           <span>
             {item.name} <small className="muted">{c.code(item.code)}</small>
@@ -155,6 +145,7 @@ export default function PriceCheck() {
   const [status, setStatus] = useState<string>("question");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
@@ -173,7 +164,7 @@ export default function PriceCheck() {
     return () => {
       active = false;
     };
-  }, [status, turn]);
+  }, [status, turn, again]);
 
   async function send(file: File) {
     setBusy(true);
@@ -254,7 +245,7 @@ export default function PriceCheck() {
           )}
         </p>
       )}
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {!data && <Reading error={error} onRetry={retry} />}
       {data && !data.sheet && <Empty title={c.none} hint={c.noneHint} />}
       {data?.sheet && (
         <Tiles>
@@ -262,13 +253,17 @@ export default function PriceCheck() {
             (key) => (
               <div className="stat-tile" key={key}>
                 <span>{c.counts[key]}</span>
-                <b className="num">{countText(data.counts[key])}</b>
+                <b className="num">
+                  {key === "pack_share"
+                    ? formatMetric("percent", String(data.counts[key]))
+                    : countText(data.counts[key])}
+                </b>
               </div>
             ),
           )}
         </Tiles>
       )}
-      {error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} />}
       {note && (
         <p className="muted" role="status">
           {note}

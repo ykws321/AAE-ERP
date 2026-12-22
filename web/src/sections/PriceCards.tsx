@@ -19,6 +19,7 @@ function NumberField(props: {
   value: string;
   onChange: (value: string) => void;
   required?: boolean;
+  hint?: string;
 }) {
   return (
     <label className="field">
@@ -30,6 +31,7 @@ function NumberField(props: {
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
       />
+      {props.hint && <small className="form-hint">{props.hint}</small>}
     </label>
   );
 }
@@ -121,6 +123,7 @@ function CardEditor(props: {
             label={c.otherShare}
             value={draft.other_share}
             onChange={(other_share) => change({ other_share })}
+            hint={c.otherHint}
           />
           <NumberField
             label={c.extraCost}
@@ -128,7 +131,6 @@ function CardEditor(props: {
             onChange={(extra_cost) => change({ extra_cost })}
           />
         </div>
-        <p className="form-hint">{c.otherHint}</p>
         <fieldset className="price-part">
           <legend>{c.products}</legend>
           {draft.lines.length === 0 && <p className="muted">{c.noLines}</p>}

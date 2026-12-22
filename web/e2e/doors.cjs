@@ -110,6 +110,8 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
   };
 
   const report = [];
+  // Охват: сколько представлений обход увидел в каждом разделе.
+  const covered = [];
   const seen = new Set();
   let pressed = 0;
   const shoot = async (code, trail) => {
@@ -176,6 +178,7 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
       await page.waitForTimeout(250);
       places.push(await page.evaluate(() => location.hash));
     }
+    covered.push(`${code} ${places.length}`);
     for (const place of places.length ? places : [`#/${code}`]) {
       try {
         await open(place);
@@ -192,6 +195,7 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
   console.log(
     `${role} ${size} ${scheme} ${only}: нажато ${pressed}, снимков ${report.length}, записей остановлено ${stopped}, сбоев ${crashes.length}`,
   );
+  if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
   for (const line of new Set(crashes)) console.log("СБОЙ", line);
   await browser.close();
 })().catch((error) => {

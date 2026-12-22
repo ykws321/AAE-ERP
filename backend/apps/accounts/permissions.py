@@ -70,6 +70,12 @@ def role_sections(user) -> set[str]:
     return sections
 
 
+def sees_stock(user) -> bool:
+    """Остаток 1С (и «без документов») видят люди с заказами или складом. Технолог и
+    ответственный за справочник видят товары и цены, но не остатки."""
+    return bool({"orders", "stock"} & sections_of(user))
+
+
 def menu_of(user) -> list[str]:
     return menu_from(getattr(user, "role", ""), sections_of(user))
 

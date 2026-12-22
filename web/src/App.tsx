@@ -56,6 +56,7 @@ import {
   PageHeading,
   StartView,
   ViewsSlot,
+  rowMark,
 } from "./nav";
 import type { SectionViews } from "./nav";
 import { usePickedInView } from "./hooks";
@@ -452,7 +453,7 @@ function Mark() {
 
 function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chips" }) {
   // Ряд капсул на телефоне прокручивается к выбранному представлению.
-  const box = usePickedInView<HTMLDivElement>(views.current);
+  const box = usePickedInView<HTMLDivElement>(rowMark(views));
   return (
     <div className={kind === "column" ? "view-list" : "view-chips"} role="group" ref={box}>
       {views.items.map((item) => (

@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
@@ -19,7 +19,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, PageHint } from "../ui";
+import { Empty, ErrorLine, Modal, PageHint, Reading, SearchNote } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
 import WriteButton from "./WriteButton";
@@ -155,17 +155,22 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
   const [rows, setRows] = useState<WaitingItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const { turn, onChanged } = props;
 
   useEffect(() => {
     let active = true;
     getJson<WaitingItem[]>(`${API}/waiting`)
-      .then((items) => active && setRows(items.filter((row) => row.state === "arrived")))
+      .then((items) => {
+        if (!active) return;
+        setRows(items.filter((row) => row.state === "arrived"));
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function close(row: WaitingItem, done: boolean) {
     setBusy(true);
@@ -184,9 +189,9 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
     <section className="day-block">
       <h2>
         {d.arrived}
-        <span className="num">{rows.length}</span>
+        {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
       {rows.map((row) => {
         const quantity = plainNumber(row.quantity);
         return (
@@ -285,18 +290,23 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const openDialog = useContext(OpenDialog);
   const { turn, onChanged } = props;
 
   useEffect(() => {
     let active = true;
     getJson<ProductAsk[]>(`${API}/asks`)
-      .then((items) => active && setRows(items))
+      .then((items) => {
+        if (!active) return;
+        setRows(items);
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function drop(row: ProductAsk) {
     setBusy(true);
@@ -315,9 +325,9 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
     <section className="day-block">
       <h2>
         {d.asks}
-        <span className="num">{rows.length}</span>
+        {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
       {rows.slice(0, all ? rows.length : ASKS_SHOWN).map((row) => (
         <article key={row.id} className="arrived-card">
           <MessageCircleQuestion aria-hidden="true" />
@@ -523,25 +533,14 @@ export function SubstitutesWindow(props: {
 }) {
   const [rows, setRows] = useState<ProductRef[]>(props.product.substitutes);
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<Product[]>([]);
+  const search = useSearch<Product>(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!query) return;
-    let active = true;
-    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-      .then((page) => active && setFound(page.items))
-      .catch((problem) => active && setError(problemText(problem)));
-    return () => {
-      active = false;
-    };
-  }, [query]);
-
   const taken = new Set([props.product.id, ...rows.map((row) => row.id)]);
-  // Пустой поиск — пустой список: прошлый ответ не показывается.
-  const offer = query ? found.filter((row) => !taken.has(row.id)) : [];
+  const offer = search.rows.filter((row) => !taken.has(row.id));
 
   async function save() {
     setBusy(true);
@@ -597,6 +596,7 @@ export function SubstitutesWindow(props: {
             onChange={(event) => setText(event.target.value)}
           />
         </label>
+        <SearchNote search={search} none={t.lookup.noProduct} left={offer.length} />
         {offer.length > 0 && (
           <ul className="swap-list found">
             {offer.map((row) => (
@@ -648,30 +648,37 @@ export function PurchaseBlock(props: {
   onOpen: (orderId: number) => void;
   showEmpty?: boolean;
 }) {
-  const [rows, setRows] = useState<PurchaseTask[]>([]);
+  const [answer, setAnswer] = useState<PurchaseTask[] | null>(null);
+  const rows = answer ?? [];
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [closing, setClosing] = useState<PurchaseTask | null>(null);
   const { turn } = props;
 
   useEffect(() => {
     let active = true;
     getJson<PurchaseTask[]>("/api/v1/orders/purchases")
-      .then((items) => active && setRows(items))
+      .then((items) => {
+        if (!active) return;
+        setAnswer(items);
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   if (rows.length === 0 && !error && !props.showEmpty) return null;
   return (
     <section className="day-block">
       <h2>
         {d.purchases}
-        <span className="num">{rows.length}</span>
+        {/* «0» до ответа читается как «задач нет». */}
+        {answer && <span className="num">{answer.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
-      {rows.length === 0 && !error && <p className="muted">{d.purchasesNone}</p>}
+      {(error || !answer) && <Reading error={error} onRetry={retry} />}
+      {answer?.length === 0 && !error && <p className="muted">{d.purchasesNone}</p>}
       {rows.map((row) => (
         <article key={row.line_id} className="arrived-card">
           <PackageX aria-hidden="true" />

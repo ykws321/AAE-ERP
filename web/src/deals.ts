@@ -5,24 +5,31 @@ import { t } from "./strings";
 import type { DealsMeta, TaskItem } from "./types";
 
 let cache: Promise<DealsMeta> | null = null;
+// Справочник не пришёл: следующая попытка через 3 с.
+const META_AGAIN = 3000;
 
 // Воронки, причины, источники и сотрудники. Сервер отдаёт их 1 раз за открытие приложения.
 export function useDealsMeta(): DealsMeta | null {
   const [meta, setMeta] = useState<DealsMeta | null>(null);
+  const [turn, setTurn] = useState(0);
   useEffect(() => {
     let active = true;
+    let timer = 0;
     cache ??= getJson<DealsMeta>("/api/v1/deals/meta");
     cache
       .then((data) => {
         if (active) setMeta(data);
       })
       .catch(() => {
+        // Связь пропала: этапы и причины отказа читаем снова сами, иначе окно сделки без них.
         cache = null;
+        if (active) timer = window.setTimeout(() => setTurn((value) => value + 1), META_AGAIN);
       });
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [turn]);
   return meta;
 }
 

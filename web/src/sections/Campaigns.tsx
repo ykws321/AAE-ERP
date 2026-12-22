@@ -15,7 +15,7 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced, useSearch } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -40,6 +40,8 @@ import {
   ErrorLine,
   HeadAction,
   Modal,
+  Reading,
+  SearchNote,
   SectionHead,
   TextField,
   Tiles,
@@ -47,6 +49,7 @@ import {
 import type { Action } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
+import { showInWindow } from "../windowFocus";
 
 const API = "/api/v1/campaigns";
 const c = t.campaigns;
@@ -110,19 +113,7 @@ function ProductPick(props: {
   onChange: (value: Picked | null) => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<{ key: string; rows: Picked[] }>({ key: "", rows: [] });
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<Picked[]>(`${API}/products`, { q: query })
-      .then((rows) => active && setFound({ key: query, rows }))
-      .catch(() => active && setFound({ key: query, rows: [] }));
-    return () => {
-      active = false;
-    };
-  }, [query]);
+  const search = useSearch(text, (q) => getJson<Picked[]>(`${API}/products`, { q }));
 
   if (props.value) {
     return (
@@ -137,7 +128,6 @@ function ProductPick(props: {
       </div>
     );
   }
-  const shown = query.length >= 2 && found.key === query ? found.rows : null;
   return (
     <div className="field">
       <label className="field">
@@ -149,10 +139,10 @@ function ProductPick(props: {
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {shown && shown.length === 0 && <span className="form-hint">{c.productNone}</span>}
-      {shown && shown.length > 0 && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <ul className="campaign-picks">
-          {shown.map((row) => (
+          {search.rows.map((row) => (
             <li key={row.id}>
               <button
                 className="link"
@@ -198,6 +188,7 @@ function CampaignEditor(props: {
   const [groupWithout, setGroupWithout] = useState(start?.group_without || groups[1] || "");
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
   const [previewError, setPreviewError] = useState("");
+  const [again, retry] = useAgain(setPreviewError);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const place = useDebounced(city.trim());
@@ -228,7 +219,7 @@ function CampaignEditor(props: {
         setPreviewError("");
       })
       .catch((problem) => mine === ask.current && setPreviewError(problemText(problem)));
-  }, [segment, place, channel, productId, group, groupWithout, waiting]);
+  }, [segment, place, channel, productId, group, groupWithout, waiting, again]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -333,7 +324,7 @@ function CampaignEditor(props: {
         )}
         <section className="campaign-audience" aria-live="polite">
           <h3>{c.audience}</h3>
-          {previewError && <ErrorLine text={previewError} />}
+          {previewError && <ErrorLine text={previewError} onRetry={retry} />}
           {!shown && !previewError && !waiting && <p className="muted">{c.checking}</p>}
           {shown && (
             <>
@@ -506,6 +497,7 @@ function CampaignWindow(props: {
 }) {
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<"launch" | "stop" | null>(null);
   const [count, setCount] = useState<number | null>(null);
@@ -518,7 +510,7 @@ function CampaignWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.campaignId]);
+  }, [props.campaignId, again]);
 
   async function act(action: "launch" | "approve" | "stop") {
     setBusy(true);
@@ -582,8 +574,8 @@ function CampaignWindow(props: {
     what === "launch" && row ? void askLaunch(row) : setAsking(what);
   return (
     <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
-      {error && <ErrorLine text={error} />}
-      {!row && !error && <p className="muted loading">{t.loading}</p>}
+      {row && error && <ErrorLine text={error} />}
+      {!row && <Reading error={error} onRetry={retry} />}
       {row && (
         <div className="order-layout">
           <aside className="order-props" aria-label={c.propsTitle}>
@@ -923,8 +915,15 @@ function ChainEditor(props: {
   const [channel, setChannel] = useState<number | null>(props.chain.channel_id ?? null);
   const [enabled, setEnabled] = useState(Boolean(props.chain.enabled));
   const [steps, setSteps] = useState<ChainStep[]>(props.chain.steps);
+  const list = useRef<HTMLOListElement>(null);
+  const [added, setAdded] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Новый шаг встаёт ниже видимой части окна: окно само прокручивается к нему.
+  useEffect(() => {
+    if (added) showInWindow(list.current?.lastElementChild as HTMLElement | null);
+  }, [added]);
 
   function change(index: number, step: ChainStep) {
     setSteps((rows) => rows.map((row, at) => (at === index ? step : row)));
@@ -989,7 +988,7 @@ function ChainEditor(props: {
           </button>
         </span>
         {enabled && !saved?.enabled && <p className="form-hint">{c.chainOnHint}</p>}
-        <ol className="chain-steps">
+        <ol className="chain-steps" ref={list}>
           {steps.map((step, index) => (
             <li key={index} className="chain-step">
               <div className="chain-step-head">
@@ -1070,7 +1069,10 @@ function ChainEditor(props: {
           className="ghost compact with-icon"
           type="button"
           disabled={steps.length >= 10}
-          onClick={() => setSteps((rows) => [...rows, nextStep(rows)])}
+          onClick={() => {
+            setSteps((rows) => [...rows, nextStep(rows)]);
+            setAdded((count) => count + 1);
+          }}
         >
           <Plus aria-hidden="true" />
           {c.chainAddStep}
@@ -1178,7 +1180,6 @@ export default function Campaigns() {
   const [view, setView] = useStartView<string>("draft");
   const goView = useContext(GoView);
   const [data, setData] = useState<OfView<CampaignList> | null>(null);
-  const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState<Campaign | "new" | null>(null);
@@ -1188,24 +1189,29 @@ export default function Campaigns() {
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
   // Представление назвал адрес или выбрал человек: ответ сервера его не меняет.
-  const picked = useRef(useContext(StartView) !== null);
+  const [picked, setPicked] = useState(useContext(StartView) !== null);
+  const shown = picked ? ofView(data, view) : null;
 
   useEffect(() => {
     let active = true;
     getJson<CampaignSetup>(`${API}/setup`)
-      .then(async (answer) => {
+      .then((answer) => active && setSetup(answer))
+      .catch((problem) => {
         if (!active) return;
-        setSetup(answer);
-        if (!answer.can_approve) return;
-        // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62).
-        const page = await getJson<CampaignList>(API, { status: "approval" });
-        if (active && !picked.current && page.items.length > 0) setView("approval");
-      })
-      .catch((problem) => active && setError(problemText(problem)));
+        setError(problemText(problem));
+        setPicked(true);
+      });
     return () => {
       active = false;
     };
-  }, [setView]);
+  }, []);
+
+  // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62). До выбора
+  // раздел пишет «Загрузка…»: показанные черновики не сменяются другим списком под рукой.
+  if (!picked && setup && data) {
+    setPicked(true);
+    if (setup.can_approve && (data.counts.approval ?? 0) > 0) setView("approval");
+  }
 
   useViews(
     [
@@ -1220,7 +1226,7 @@ export default function Campaigns() {
     ],
     view,
     (key) => {
-      picked.current = true;
+      setPicked(true);
       setView(key);
     },
   );

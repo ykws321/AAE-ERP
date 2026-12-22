@@ -458,7 +458,7 @@ p.muted.hint {
 .card-form .pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gap);
+  gap: 12px var(--gap);
 }
 .field textarea {
   width: 100%;
@@ -778,6 +778,14 @@ p.muted.pair-note {
 .pair:has(.form-hint) > .field {
   grid-row: span 3;
 }
+/* Поля столбиком ровнять не с чем: лишняя строка сетки только добавила бы отступ. */
+@media (max-width: 599px) {
+  .pair > .field,
+  .pair:has(.form-hint) > .field {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+}
 p.form-hint + :is(.toolbar, .form) {
   margin-top: 12px;
 }
@@ -787,10 +795,13 @@ p.form-hint {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-p.ok-line {
+p:is(.ok-line, .error-line) {
   margin: 0;
   font-weight: 600;
   color: var(--accent);
+}
+p.error-line {
+  color: var(--danger);
 }
 .rows.people .rows-head,
 .rows.people .row {
@@ -928,7 +939,9 @@ p.ok-line {
 @container (min-width: 820px) {
   .rows.products .rows-head,
   .rows.products .row {
-    grid-auto-columns: minmax(94px, 1fr);
+    /* 2-я колонка — «С документами»: подпись не делится, ей нужно 108 px. Остальным хватает 90. */
+    grid-auto-columns: minmax(90px, 1fr) minmax(108px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr)
+      minmax(90px, 1fr) minmax(90px, 1fr);
     grid-auto-flow: column;
   }
 }
@@ -1748,7 +1761,7 @@ p.note {
   color: var(--accent);
 }
 .chat-feed > .muted,
-.chat-feed > .error-line {
+.chat-feed > p.error {
   margin: 12px;
 }
 .chat-msgs {
@@ -1813,6 +1826,21 @@ p.note {
   display: block;
   max-width: 100%;
   border-radius: var(--r-s);
+}
+/* Новый ответ поиска в пути: строки прошлого текста видно, выбрать их нельзя (T62). */
+.search-late {
+  display: none;
+}
+.search-late + :is(ul, div),
+.search-late ~ .check-pick {
+  opacity: 0.45;
+  pointer-events: none;
+}
+/* Фото в пути: место занято и подписано. Иначе в пузыре видно только время, а лента прыгает. */
+.msg-media.waiting {
+  width: 220px;
+  aspect-ratio: 4 / 3;
+  background: var(--surface-2);
 }
 .msg-media img,
 video.msg-media {
@@ -5340,6 +5368,16 @@ p.order-debt {
     flex: 1 1 auto;
     justify-content: center;
   }
+  /* Главного действия нет — рядом 2 равных. Не помещаются — каждое своим рядом: подпись
+     кнопки не рвётся на 2 строки. */
+  .order-actions:not(:has(> .primary)) {
+    flex-wrap: wrap;
+  }
+  .order-actions:not(:has(> .primary)) > :not([aria-haspopup]) {
+    flex: 1 0 auto;
+    justify-content: center;
+    white-space: nowrap;
+  }
   .order-frequent {
     flex-wrap: nowrap;
     padding-bottom: 4px;
@@ -6245,6 +6283,10 @@ button.stat-tile:hover {
 .modal-body > button + .card-part {
   margin-top: 20px;
 }
+/* Пояснение окна над первой частью: заголовок части не прилипает к нему (T62). */
+.modal-body > .form-hint + .card-part {
+  margin-top: 16px;
+}
 .bonus-grids .bonus-actions,
 .bonus-rule-head {
   margin: 0;
@@ -6430,6 +6472,7 @@ button.stat-tile:hover {
 .price-card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 12px;
 }
 .price-card-lines {

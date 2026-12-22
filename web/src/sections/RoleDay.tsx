@@ -3,13 +3,13 @@ import { getJson, postJson } from "../api";
 import { tilePlace } from "../dayViews";
 import { stageName, useDealsMeta } from "../deals";
 import { formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { RoleDay, WorkOf } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal, Tiles } from "../ui";
+import { ErrorLine, Modal, Reading, Tiles } from "../ui";
 
 const r = t.roleDay;
 
@@ -177,6 +177,7 @@ function TransferWindow(props: { from: number; name: string; onClose: (moved: bo
   const [work, setWork] = useState<WorkOf | null>(null);
   const [to, setTo] = useState("");
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
 
@@ -188,7 +189,7 @@ function TransferWindow(props: { from: number; name: string; onClose: (moved: bo
     return () => {
       active = false;
     };
-  }, [from]);
+  }, [from, again]);
 
   async function send() {
     setBusy(true);
@@ -209,8 +210,8 @@ function TransferWindow(props: { from: number; name: string; onClose: (moved: bo
   const people = (meta?.people ?? []).filter((person) => person.id !== from);
   return (
     <Modal title={r.transferTitle(props.name)} onClose={() => onClose(done !== "")}>
-      {!work && !error && <p className="muted loading">{t.loading}</p>}
-      {error && <ErrorLine text={error} />}
+      {!work && <Reading error={error} onRetry={retry} />}
+      {work && error && <ErrorLine text={error} />}
       {work && (
         <form
           className="form"

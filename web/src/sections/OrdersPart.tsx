@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrdersSetup } from "../types";
-import { ErrorLine, MoneyInput } from "../ui";
+import { ErrorLine, MoneyInput, Reading } from "../ui";
 import { StageMark } from "./Orders";
 
 const API = "/api/v1/orders";
@@ -19,6 +19,7 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -32,7 +33,7 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
     return () => {
       active = false;
     };
-  }, [props.clientId]);
+  }, [props.clientId, again]);
 
   async function create(repeatOf?: number) {
     setBusy(true);
@@ -50,7 +51,14 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
     }
   }
 
-  if (!data) return error ? <ErrorLine text={error} /> : null;
+  if (!data) {
+    return (
+      <section className="card-part">
+        <h3>{o.inCard}</h3>
+        <Reading error={error} onRetry={retry} />
+      </section>
+    );
+  }
   const terms = data.terms;
   const last = data.orders.find((row) => row.stage !== "cancelled");
   return (

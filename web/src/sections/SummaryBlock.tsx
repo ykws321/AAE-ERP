@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { DOT, formatPhone } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { recipientLine } from "../summary";
 import type { SummaryState, TelegramState } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const s = t.summary;
 const g = t.telegram;
@@ -48,6 +48,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
   const [state, setState] = useState<SummaryState | null>(null);
   const [chats, setChats] = useState<TelegramState | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [person, setPerson] = useState("");
   const [phone, setPhone] = useState("");
@@ -68,7 +69,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function run<Data>(work: () => Promise<Data>, apply: (data: Data) => void) {
     setBusy(true);
@@ -103,8 +104,8 @@ export function SummaryBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{s.block}</h2>
       <p className="muted">{s.blockHint}</p>
-      {error && <ErrorLine text={error} />}
-      {!state && !error && <p className="muted loading">{t.loading}</p>}
+      {state && error && <ErrorLine text={error} />}
+      {!state && <Reading error={error} onRetry={retry} />}
       {state && (
         <>
           <h3>{s.whatsapp}</h3>

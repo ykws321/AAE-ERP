@@ -4,10 +4,10 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { claimRows, sampleRows } from "../care";
 import type { CareRow } from "../care";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { ClaimPage, SamplePage } from "../types";
-import { ErrorLine } from "../ui";
+import { Reading } from "../ui";
 
 function Part(props: { title: string; rows: CareRow[]; onOpen: (id: number) => void }) {
   if (props.rows.length === 0) return null;
@@ -44,9 +44,11 @@ export default function CarePart(props: {
   const { clientId, turn } = props;
   const seesSamples = props.me.menu.includes("samples");
   const seesClaims = props.me.menu.includes("claims");
+  const [ready, setReady] = useState(!seesSamples && !seesClaims);
   const [samples, setSamples] = useState<CareRow[]>([]);
   const [claims, setClaims] = useState<CareRow[]>([]);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -60,17 +62,28 @@ export default function CarePart(props: {
         if (!active) return;
         setSamples(given ? sampleRows(given.items) : []);
         setClaims(wrong ? claimRows(wrong.items) : []);
+        setReady(true);
         setError("");
       })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [clientId, turn, seesSamples, seesClaims]);
+  }, [clientId, turn, seesSamples, seesClaims, again]);
 
   return (
     <>
-      {error && <ErrorLine text={error} />}
+      {/* Что именно в пути, видно по имени: строка без заголовка читалась как часть соседа. */}
+      {(error || !ready) && (
+        <section className="card-part">
+          <h3>
+            {[seesSamples && t.samples.inDeal, seesClaims && t.claims.inCard]
+              .filter(Boolean)
+              .join(", ")}
+          </h3>
+          <Reading error={error} onRetry={retry} />
+        </section>
+      )}
       <Part title={t.samples.inDeal} rows={samples} onOpen={props.onSample} />
       <Part title={t.claims.inCard} rows={claims} onOpen={props.onClaim} />
     </>

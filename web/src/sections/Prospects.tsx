@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText, useDebounced, useList } from "../hooks";
+import { problemText, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
@@ -14,7 +14,7 @@ import type {
   ProspectRules,
   ProspectSetup,
 } from "../types";
-import { ActionMenu, Empty, ErrorLine, HeadAction, Modal } from "../ui";
+import { ActionMenu, Empty, ErrorLine, HeadAction, Modal, Reading } from "../ui";
 import ClientName from "./ClientName";
 
 const API = "/api/v1/prospects";
@@ -37,6 +37,7 @@ function rulesText(rules: ProspectRules | null, version: number | null): string 
 export default function Prospects() {
   const [setup, setSetup] = useState<ProspectSetup | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [turn, setTurn] = useState(0);
   const [criteria, setCriteria] = useState<number | null>(null);
   const [state, setState] = useState("");
@@ -59,7 +60,7 @@ export default function Prospects() {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   // Критерии ещё не выбраны: список пуст, запроса нет.
   const list = useList<Prospect, ProspectPage>(
@@ -75,8 +76,7 @@ export default function Prospects() {
     `${criteria}|${state}|${fit}|${query}|${turn}`,
   );
 
-  if (!setup)
-    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
+  if (!setup) return <Reading error={error} onRetry={retry} />;
   const current = setup.criteria.find((row) => row.id === criteria) ?? null;
   const refresh = () => {
     setPicked([]);
@@ -174,6 +174,7 @@ export default function Prospects() {
             </select>
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+          {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
           {list.data && <p className="muted num">{p.count(list.data.total)}</p>}
           {list.data && list.data.total === 0 && (
             <Empty title={emptyProspects(Boolean(state || fit || query), setup.can_manage)} />
@@ -347,6 +348,7 @@ function CriteriaWindow(props: {
   const [whatsapp, setWhatsapp] = useState(rules?.need_whatsapp ?? true);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -358,7 +360,7 @@ function CriteriaWindow(props: {
     return () => {
       active = false;
     };
-  }, [start]);
+  }, [start, again]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -492,7 +494,7 @@ function CriteriaWindow(props: {
             </ol>
           </section>
         )}
-        {error && <ErrorLine text={error} />}
+        {error && <ErrorLine text={error} onRetry={start && !full ? retry : undefined} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy}>
             {p.save}

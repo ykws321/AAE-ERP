@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { PriceSending, PriceTemplate } from "../types";
-import { Empty, ErrorLine, Modal } from "../ui";
+import { Empty, ErrorLine, Modal, Reading } from "../ui";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -20,6 +20,7 @@ export default function PriceListWindow(props: {
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
   const [caption, setCaption] = useState("");
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -34,7 +35,7 @@ export default function PriceListWindow(props: {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   const chosen = templates?.find((row) => row.id === listId) ?? null;
 
@@ -109,8 +110,8 @@ export default function PriceListWindow(props: {
             </label>
           </>
         )}
-        {!templates && !error && <p className="muted loading">{t.loading}</p>}
-        {error && <ErrorLine text={error} />}
+        {!templates && <Reading error={error} onRetry={retry} />}
+        {templates && error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !chosen}>
             {busy ? t.loading : p.sendNow}

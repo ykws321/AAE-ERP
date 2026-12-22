@@ -15,6 +15,7 @@ import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { groupSum } from "./format";
 import { usePhone, usePickedInView, useRoom } from "./hooks";
+import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
 import { PageHeading } from "./nav";
 import { useLayer } from "./place";
@@ -383,7 +384,10 @@ export function Modal(props: {
     const dialog = box.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    startFocus(dialog).focus();
+    const first = startFocus(dialog);
+    first.focus();
+    // Фокус прокручивает длинное значение к концу: в поле видно начало названия.
+    first.scrollLeft = 0;
   }, []);
 
   return (
@@ -505,6 +509,30 @@ export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => voi
   );
 }
 
+// Данных ещё нет: идёт чтение или оно не удалось. Без «Повторить» человек на телефоне закрывал
+// окно и открывал его снова (T62, круг 39).
+export function Reading({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  if (error) return <ErrorLine text={error} onRetry={onRetry} />;
+  return <p className="muted loading">{t.loading}</p>;
+}
+
+// Что с поиском в форме: идёт, ничего не нашлось, ошибка. Молчащее поле человек читает как
+// «не работает», а ошибку связи — как «такого нет». left — сколько найденных строк ещё не выбрано.
+export function SearchNote(props: { search: Searched<unknown>; none: string; left?: number }) {
+  const { rows, busy, done, error } = props.search;
+  if (error) return <ErrorLine text={error} onRetry={props.search.retry} />;
+  const offered = rows.length > 0 && props.left !== 0;
+  // Прошлые строки стоят на месте, но бледнеют и не нажимаются: они ответ на старый текст.
+  if (offered) return busy ? <i className="search-late" aria-hidden="true" /> : null;
+  const line = busy ? t.lookup.busy : rows.length > 0 ? t.lookup.taken : done ? props.none : "";
+  if (!line) return null;
+  return (
+    <p className="muted" role="status">
+      {line}
+    </p>
+  );
+}
+
 // Поле пароля с кнопкой «показать». Человек видит, что он ввёл.
 export function PasswordField(props: {
   label: string;
@@ -547,6 +575,7 @@ export function TextField(props: {
   type?: "text" | "email" | "tel" | "date";
   autoComplete?: string;
   required?: boolean;
+  hint?: string;
 }) {
   return (
     <label className="field">
@@ -558,6 +587,7 @@ export function TextField(props: {
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
       />
+      {props.hint && <small className="form-hint">{props.hint}</small>}
     </label>
   );
 }

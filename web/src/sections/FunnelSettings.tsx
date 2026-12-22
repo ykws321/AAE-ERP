@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { stageName } from "../deals";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { FunnelSettings as Settings } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, Reading } from "../ui";
 
 const API = "/api/v1/deals/settings";
 const s = t.funnelSettings;
@@ -46,6 +46,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   const [rhythm, setRhythm] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [done, setDone] = useState(false);
 
   function show(next: Settings) {
@@ -62,7 +63,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   async function save() {
     if (!data) return;
@@ -97,7 +98,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={s.title} onClose={onClose} wide sticky>
       <p className="muted">{s.hint}</p>
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {!data && <Reading error={error} onRetry={retry} />}
       {!edit && data && <p className="muted">{s.readOnly}</p>}
       {data && (
         <div className="settings-grid">
@@ -174,7 +175,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
           </section>
         </div>
       )}
-      {error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} />}
       {done && (
         <p className="muted" role="status">
           {s.saved}

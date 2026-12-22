@@ -2,7 +2,7 @@ import { FileDown, Percent, Target } from "lucide-react";
 import { Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getJson, postFile } from "../api";
 import type { Me } from "../api";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { saveFile } from "../prices";
@@ -23,7 +23,7 @@ import {
 import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, SectionHead, Tiles } from "../ui";
+import { Empty, ErrorLine, Reading, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
@@ -135,6 +135,10 @@ export default function Reports({ me }: { me: Me }) {
   const [to, setTo] = useState("");
   const [docs, setDocs] = useState("");
   const [data, setData] = useState<ReportPanel | null>(null);
+  // Отчёт и файл ошибаются отдельно: «Повторить» читает отчёт, а не сохраняет файл.
+  const [lost, setLost] = useState("");
+  const [again, retry] = useAgain(setLost);
+  const [readAgain, retryPanel] = useAgain(setLost);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [dialog, setDialog] = useState<"" | "plan" | "rules">("");
@@ -153,11 +157,11 @@ export default function Reports({ me }: { me: Me }) {
         setFrom(period.from);
         setTo(period.to);
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setLost(problemText(problem)));
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   useViews(
     setup ? setup.panels.map((key) => ({ key, label: t.reportPanels[key] ?? key })) : null,
@@ -173,10 +177,11 @@ export default function Reports({ me }: { me: Me }) {
       .then((answer) => {
         if (mine !== ask.current) return;
         setData(answer);
+        setLost("");
         setError("");
       })
-      .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [panel, from, to, docs, turn]);
+      .catch((problem) => mine === ask.current && setLost(problemText(problem)));
+  }, [panel, from, to, docs, turn, readAgain]);
 
   function closed(changed: boolean) {
     setDialog("");
@@ -298,8 +303,8 @@ export default function Reports({ me }: { me: Me }) {
       )}
       {dialog === "rules" && setup && <BonusGrids today={setup.today} onClose={closed} />}
       {error && <ErrorLine text={error} />}
-      {!shown && !error && setup && setup.panels.length > 0 && (
-        <p className="muted loading">{t.loading}</p>
+      {(lost || (!shown && setup?.panels.length !== 0)) && (
+        <Reading error={lost} onRetry={setup ? retryPanel : retry} />
       )}
       {shown && (
         <>

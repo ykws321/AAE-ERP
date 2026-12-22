@@ -5,7 +5,7 @@ import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatCount, formatDate, formatMoment } from "../format";
-import { problemText, useDebounced, useList } from "../hooks";
+import { problemText, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
 import type {
@@ -19,7 +19,7 @@ import type {
   AgentState,
   AgentStudy,
 } from "../types";
-import { Empty, ErrorLine, HeadAction, Modal, PageHint, SectionHead } from "../ui";
+import { Empty, ErrorLine, HeadAction, Modal, PageHint, Reading, SectionHead } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
 import { EffortField, ModelField } from "./EngineFields";
@@ -135,6 +135,7 @@ function StateLine({ state }: { state: AgentState }) {
 function Launches(props: { turn: number; canStop: boolean; onChange: () => void }) {
   const [data, setData] = useState<AgentLaunches | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AgentLaunch | "new" | null>(null);
 
@@ -150,7 +151,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
     return () => {
       active = false;
     };
-  }, [props.turn]);
+  }, [props.turn, again]);
 
   async function act(launch: AgentLaunch, path: string, body: object = {}, ask = "") {
     if (ask && !window.confirm(ask)) return;
@@ -166,8 +167,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
     }
   }
 
-  if (!data)
-    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
+  if (!data) return <Reading error={error} onRetry={retry} />;
   return (
     <>
       {data.can_edit && (
@@ -500,9 +500,9 @@ function LaunchForm(props: {
                 </option>
               ))}
             </select>
+            <small className="form-hint">{p.circleHints[circle]}</small>
           </label>
         </div>
-        <p className="form-hint">{p.circleHints[circle]}</p>
         <fieldset className="checks">
           <legend>{p.function}</legend>
           {Object.entries(t.agentFunctions).map(([key, title]) => (
@@ -1236,6 +1236,7 @@ function LessonCard(props: {
 function Costs() {
   const [rows, setRows] = useState<AgentCost[] | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -1245,10 +1246,9 @@ function Costs() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
-  if (!rows)
-    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
+  if (!rows) return <Reading error={error} onRetry={retry} />;
   const sum = (pick: (row: AgentCost) => number) => rows.reduce((all, row) => all + pick(row), 0);
   const own: Record<string, string> = { button: p.button, learning: p.learningCost };
   const name = (skill: string) => own[skill] ?? t.agentSkills[skill] ?? skill;

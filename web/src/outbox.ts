@@ -101,6 +101,36 @@ export function pendingFor(box: Box, orderId: number): Mark[] {
   return box.marks.filter((mark) => mark.order === orderId);
 }
 
+interface Marked {
+  actions: string[];
+  lines_items: { id: number; missing: boolean; missing_note: string }[];
+}
+
+// Заказ с отметками, которые ждут связи (T62): окно показывает последнее решение кладовщика.
+// Раньше строка выглядела неотмеченной, и отменить ошибку без связи было нечем.
+export function withMarks<T extends Marked>(order: T, marks: Mark[]): T {
+  const swap = (from: string, to: string, actions: string[]) =>
+    actions.map((action) => (action === from ? to : action));
+  return marks.reduce((seen, { path, body }) => {
+    if (path === "/packed") {
+      const done = body.packed !== false;
+      const actions = swap(done ? "pack" : "unpack", done ? "unpack" : "pack", seen.actions);
+      return { ...seen, actions };
+    }
+    const missing = body.missing !== false;
+    return {
+      ...seen,
+      // «Товара нет» снимает сборку: так же решает сервер.
+      actions: missing ? swap("unpack", "pack", seen.actions) : seen.actions,
+      lines_items: seen.lines_items.map((line) =>
+        line.id === body.line_id
+          ? { ...line, missing, missing_note: missing ? (body.note ?? "") : "" }
+          : line,
+      ),
+    };
+  }, order);
+}
+
 // Нет связи с CRM: fetch не дошёл до сервера (0) или прокси не достал сервер CRM (502–504).
 export function isNoLink(problem: unknown): boolean {
   return problem instanceof ApiError && [0, 502, 503, 504].includes(problem.status);

@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useSearch } from "../hooks";
 import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, SearchNote } from "../ui";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -23,8 +23,7 @@ export default function PriceSendWindow(props: {
   onClose: (sent: string | null) => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<PriceClient[]>([]);
+  const search = useSearch(text, (q) => getJson<PriceClient[]>(`${API}/clients`, { q }));
   const [client, setClient] = useState<PriceClient | null>(null);
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
   const [caption, setCaption] = useState(() =>
@@ -32,17 +31,6 @@ export default function PriceSendWindow(props: {
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<PriceClient[]>(`${API}/clients`, { q: query })
-      .then((rows) => active && setFound(rows))
-      .catch((problem) => active && setError(problemText(problem)));
-    return () => {
-      active = false;
-    };
-  }, [query]);
 
   const fits = client
     ? props.setup.industries.filter((industry) => client.industries.includes(industry.id))
@@ -88,13 +76,14 @@ export default function PriceSendWindow(props: {
                 onChange={(event) => setText(event.target.value)}
               />
             </label>
-            {query.length >= 2 && (
+            <SearchNote search={search} none={t.lookup.noClient} />
+            {search.rows.length > 0 && (
               <ul className="price-found">
-                {found.map((row) => (
+                {search.rows.map((row) => (
                   <li key={row.id}>
                     <button type="button" onClick={() => setClient(row)}>
                       <span>
-                        <b>{row.name}</b>
+                        <b>{nameText(row.name)}</b>
                         <small>{[row.city, row.activity].filter(Boolean).join(DOT)}</small>
                       </span>
                     </button>

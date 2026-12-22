@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { getJson } from "../api";
 import { formatDate, formatMoney } from "../format";
 import { linesText, yearText } from "../history";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { ClientHistory } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const h = t.orders.sales1c;
 
@@ -15,6 +15,7 @@ export default function SalesPart(props: { clientId: number }) {
   const [data, setData] = useState<ClientHistory | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -24,7 +25,7 @@ export default function SalesPart(props: { clientId: number }) {
     return () => {
       active = false;
     };
-  }, [url]);
+  }, [url, again]);
 
   async function more() {
     if (!data) return;
@@ -40,7 +41,14 @@ export default function SalesPart(props: { clientId: number }) {
     }
   }
 
-  if (!data) return error ? <ErrorLine text={error} /> : null;
+  if (!data) {
+    return (
+      <section className="card-part">
+        <h3>{h.title}</h3>
+        <Reading error={error} onRetry={retry} />
+      </section>
+    );
+  }
   return (
     <section className="card-part sales-part">
       <h3>{h.title}</h3>

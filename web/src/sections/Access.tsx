@@ -3,12 +3,12 @@ import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate } from "../format";
-import { problemText, useList } from "../hooks";
+import { problemText, useAgain, useList } from "../hooks";
 import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
-import { ErrorLine, Modal, NoteLine, PasswordField, SectionHead, TextField } from "../ui";
+import { ErrorLine, Modal, NoteLine, PasswordField, Reading, SectionHead, TextField } from "../ui";
 import type { Note } from "../ui";
 import { Sessions } from "./Sessions";
 import { ViewStart } from "./Views";
@@ -394,6 +394,7 @@ function EditPerson(props: {
 function PersonSections({ id, role }: { id: number; role: string }) {
   const [items, setItems] = useState<{ code: string; allowed: boolean }[] | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const path = `/api/v1/users/${id}/sections`;
 
@@ -401,7 +402,7 @@ function PersonSections({ id, role }: { id: number; role: string }) {
     getJson<{ items: { code: string; allowed: boolean }[] }>(path)
       .then((data) => setItems(data.items))
       .catch((problem: unknown) => setError(problemText(problem)));
-  }, [path]);
+  }, [path, again]);
 
   async function change(code: string, allowed: boolean) {
     setBusy(true);
@@ -420,7 +421,7 @@ function PersonSections({ id, role }: { id: number; role: string }) {
     <section className="form">
       <h3>{t.access.sectionsTitle}</h3>
       <p className="form-hint">{t.access.sectionsHint}</p>
-      {!items && !error && <p className="muted loading">{t.loading}</p>}
+      {!items && <Reading error={error} onRetry={retry} />}
       {items && (
         <fieldset className="checks pairs" aria-label={t.access.sectionsTitle}>
           {items.map((item) => (
@@ -436,7 +437,7 @@ function PersonSections({ id, role }: { id: number; role: string }) {
           ))}
         </fieldset>
       )}
-      {error && <ErrorLine text={error} />}
+      {items && error && <ErrorLine text={error} />}
     </section>
   );
 }

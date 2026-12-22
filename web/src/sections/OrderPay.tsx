@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { getJson } from "../api";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { onecPayText, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { OrderPay as Found } from "../types";
+import { Reading } from "../ui";
 
 const p = t.payments;
 
@@ -12,6 +13,7 @@ const p = t.payments;
 export default function OrderPay(props: { orderId: number }) {
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let live = true;
@@ -21,10 +23,9 @@ export default function OrderPay(props: { orderId: number }) {
     return () => {
       live = false;
     };
-  }, [props.orderId]);
+  }, [props.orderId, again]);
 
-  if (error) return <p className="error">{error}</p>;
-  if (!found) return <p className="muted loading">{t.loading}</p>;
+  if (!found) return <Reading error={error} onRetry={retry} />;
   const { check, payments } = found;
   const who = check ? whoText(check) : "";
   return (

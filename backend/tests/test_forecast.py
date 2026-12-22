@@ -6,9 +6,10 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import SectionOff
 from apps.agent import llm
 from apps.audit.models import AuditLog
-from apps.catalog.models import Product
+from apps.catalog.models import Base, Product, StockLine, Warehouse
 from apps.clients.models import Client
 from apps.deals import service as deals
 from apps.deals.models import Rhythm
@@ -155,6 +156,24 @@ def test_demand_signals_and_order_quantity():
     assert groups[0]["products_down"] == 1
 
 
+def test_stock_is_taken_off_the_order_quantity():
+    """Закуп вычитает остаток 1С (D-205): дробный остаток, минус в 1С и товар с запасом."""
+    end = date(2026, 12, 1)
+    rows = [line(end - timedelta(days=7 * week), product, 10, 1000)
+            for week in range(12) for product in (1, 2, 3, 4)]  # fmt: skip
+    # Нужно 10 × 37 ÷ 7 = 52,86. Товара 4 в остатке нет: это ноль, а не «не знаем».
+    stock = {1: Decimal("10.5"), 2: Decimal(-8), 3: Decimal(200)}
+    found = {row["product_id"]: row for row in fc.demand(rows, end, stock)}
+    assert {key: row["order_qty"] for key, row in found.items()} == {
+        1: Decimal(43), 2: Decimal(53), 3: Decimal(0), 4: Decimal(53)}  # fmt: skip
+    assert {key: row["stock_qty"] for key, row in found.items()} == {
+        1: Decimal("10.5"), 2: Decimal(-8), 3: Decimal(200), 4: Decimal(0)}  # fmt: skip
+    assert found[1]["qty_4w"] == Decimal("40.0")  # спрос от остатка не зависит
+    # Остаток не готов — закуп считается от спроса, а колонка пуста.
+    blind = fc.demand(rows, end)[0]
+    assert (blind["order_qty"], blind["stock_qty"]) == (Decimal(53), None)
+
+
 def test_expected_sorts_by_day_and_adds_the_check():
     rows = [{"client_id": number, "client": f"Проба {number}", "city": "", "interval_days": 7,
              "expected_on": TODAY + timedelta(days=shift)}
@@ -232,6 +251,52 @@ def test_purchase_panel_lists_what_to_order(client, staff, history, monkeypatch)
     row = {table["key"]: table["rows"] for table in data["tables"]}["purchase"][0]
     assert (row["product"], row["signal"]) == ("Проба начинка", "flat")
     assert (row["week_qty"], row["order_qty"]) == ("20.0", "106")  # 20 × 37 ÷ 7 = 105,7
+    assert row["stock_qty"] is None  # среза остатков нет
+
+
+def bought(client):
+    data = client.get(f"{URL}/purchase").json()
+    rows = {table["key"]: table["rows"] for table in data["tables"]}["purchase"]
+    return [(row["product"], row["order_qty"], row["stock_qty"]) for row in rows]
+
+
+def test_purchase_panel_counts_the_stock_of_the_whole_warehouse(
+    client,
+    staff,  # noqa: F811
+    history,
+    monkeypatch,
+):
+    """Панель «Что закупить» вычитает остаток 1С (D-205). 1 база: все её склады. 2 базы: только
+    вторая, иначе товар с документами посчитали бы дважды. Чего хватает, стоит в конце."""
+    monkeypatch.setattr(timezone, "now", lambda: at(TODAY, 9))
+    product = Product.objects.get()
+    twin = Product.objects.create(onec_ref="probe-1b", name="Проба копия", duplicate_of=product,
+                                  synced_at=timezone.now())  # fmt: skip
+    small = Product.objects.create(onec_ref="probe-2", name="Проба мелочь", group_name="Начинки",
+                                   synced_at=timezone.now())  # fmt: skip
+    order = Order.objects.filter(shipped_at__date=TODAY - timedelta(days=7)).first()
+    Line.objects.create(order=order, position=2, product=small, name=small.name,
+                        quantity=Decimal(12), price=Decimal(1), amount=Decimal(12))  # fmt: skip
+    chat.login(client, staff["head"])
+    # 12 за последнюю неделю: (12 ÷ 4 + 12 ÷ 12) ÷ 2 = 2 в неделю, на 37 дней — 10,6.
+    assert bought(client) == [("Проба начинка", "106", None), ("Проба мелочь", "11", None)]
+    for ref, item, quantity in (("w1", product, 60), ("w2", twin, 40), ("w1", small, 1)):
+        StockLine.objects.create(product=item, warehouse_ref=ref, quantity=Decimal(quantity))
+    Warehouse.objects.create(onec_ref="w1", name="Основной")
+    # Складам не задан режим документов: остаток не готов, вычитать его рано.
+    assert bought(client)[0] == ("Проба начинка", "106", None)
+    Warehouse.objects.update(docs="with")
+    assert bought(client) == [("Проба начинка", "6", "100.000"), ("Проба мелочь", "10", "1.000")]
+    StockLine.objects.filter(product=twin).update(quantity=Decimal(50))
+    assert bought(client) == [("Проба мелочь", "10", "1.000"), ("Проба начинка", "0", "110.000")]
+    # Вторая база: на складе 30, те же 110 с документами — часть того же товара.
+    Warehouse.objects.create(base=Base.SECOND, onec_ref="s1", name="Склад", docs="without")
+    StockLine.objects.create(base=Base.SECOND, product=product, warehouse_ref="s1",
+                             quantity=Decimal(30))  # fmt: skip
+    assert bought(client) == [("Проба начинка", "76", "30.000"), ("Проба мелочь", "11", "0")]
+    # Нет ни «Заказов», ни «Склада»: остаток закрыт в «Товарах», закрыт и здесь.
+    SectionOff.objects.create(user=staff["head"], code="orders")
+    assert bought(client) == [("Проба начинка", "106", None), ("Проба мелочь", "11", None)]
 
 
 # --- Разбор ИИ ---------------------------------------------------------------------------------

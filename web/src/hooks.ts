@@ -17,6 +17,71 @@ export function problemText(problem: unknown): string {
   return errorText(problem instanceof ApiError ? problem.code : "server_error");
 }
 
+// Повтор чтения по кнопке: ошибка уходит сразу, again в зависимостях эффекта читает заново.
+export function useAgain(setError: (text: string) => void): [number, () => void] {
+  const [again, setAgain] = useState(0);
+  const retry = () => {
+    setError("");
+    setAgain((value) => value + 1);
+  };
+  return [again, retry];
+}
+
+// Поиск в форме начинается со 2-го знака: 1 буква подходит почти всему каталогу.
+const SEARCH_FROM = 2;
+export type Searched<Row> = {
+  rows: Row[];
+  busy: boolean;
+  done: boolean;
+  error: string;
+  retry: () => void;
+};
+
+// Подбор товара или клиента в форме. Прошлые строки стоят, пока идёт новый ответ; ответ старого
+// запроса не учитывается. key — условия поиска, кроме текста: их смена ищет заново.
+export function useSearch<Row>(
+  text: string,
+  load: (query: string) => Promise<Row[]>,
+  key = "",
+): Searched<Row> {
+  const wanted = text.trim();
+  const late = useDebounced(wanted);
+  const on = wanted.length >= SEARCH_FROM;
+  const query = on && late === wanted ? late : "";
+  const [turn, setTurn] = useState(0);
+  const mark = `${query}|${key}|${turn}`;
+  const [state, setState] = useState<{ mark: string; rows: Row[]; error: string }>(NO_ANSWER);
+  const loader = useRef(load);
+
+  useEffect(() => {
+    loader.current = load;
+  });
+
+  useEffect(() => {
+    if (!query) return;
+    let active = true;
+    loader
+      .current(query)
+      .then((rows) => active && setState({ mark, rows, error: "" }))
+      .catch((problem) => active && setState({ mark, rows: [], error: problemText(problem) }));
+    return () => {
+      active = false;
+    };
+  }, [query, mark]);
+
+  // Пустое поле забывает прошлый ответ: новый поиск не начинается с чужих строк.
+  if (!on && state.mark) setState(NO_ANSWER);
+  const done = Boolean(query) && state.mark === mark;
+  return {
+    rows: on ? state.rows : [],
+    busy: on && !done,
+    done,
+    error: done ? state.error : "",
+    retry: () => setTurn((value) => value + 1),
+  };
+}
+const NO_ANSWER = { mark: "", rows: [], error: "" };
+
 type Page<Item> = { total: number; items: Item[] };
 type Loaded<Item, Data> = { mark: string; data: Data | null; items: Item[]; error: string };
 

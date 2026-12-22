@@ -24,8 +24,8 @@ import { browserStore as storage } from "../browser";
 import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
-import { problemText, useDebounced, usePickedInView } from "../hooks";
-import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox } from "../outbox";
+import { problemText, useAgain, usePickedInView, useSearch } from "../hooks";
+import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox, withMarks } from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
   checkText,
@@ -64,7 +64,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { ActionBar, ErrorLine, Modal, MoneyInput } from "../ui";
+import { ActionBar, ErrorLine, Modal, MoneyInput, Reading, SearchNote } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
@@ -152,25 +152,16 @@ function ProductSearch(props: {
   onPick: (row: OrderProduct) => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<OrderProduct[] | null>(null);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<OrderProduct[]>(`${API}/products`, {
-      q: query,
-      price_type_id: props.priceType ?? undefined,
-      docs: props.docs,
-    })
-      .then((rows) => active && setFound(rows))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query, props.priceType, props.docs]);
-
-  const shown = query.length >= 2 ? found : null;
+  const search = useSearch(
+    text,
+    (q) =>
+      getJson<OrderProduct[]>(`${API}/products`, {
+        q,
+        price_type_id: props.priceType ?? undefined,
+        docs: props.docs,
+      }),
+    `${props.priceType}|${props.docs}`,
+  );
   return (
     <div className="order-search">
       <label className="search">
@@ -183,17 +174,16 @@ function ProductSearch(props: {
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {shown && shown.length === 0 && <p className="muted">{o.noProducts}</p>}
-      {shown && shown.length > 0 && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <ul className="order-found">
-          {shown.map((row) => (
+          {search.rows.map((row) => (
             <li key={row.id}>
               <button
                 type="button"
                 onClick={() => {
                   props.onPick(row);
                   setText("");
-                  setFound(null);
                 }}
               >
                 <Plus aria-hidden="true" />
@@ -638,6 +628,8 @@ function DraftEditor(props: {
 
 function Lines(props: {
   order: Order;
+  // Строки, отметка которых ждёт связи (T62).
+  waiting: Set<number | undefined>;
   // Склад отмечает строку: товара нет / товар есть.
   onMissing?: (line: OrderLine) => void;
   onFound?: (line: OrderLine) => void;
@@ -662,18 +654,20 @@ function Lines(props: {
                   <span className="badge status-refused">{o.missingMark}</span>
                   {row.missing_note && <small>{row.missing_note}</small>}
                   <small>
-                    {row.purchase_received
-                      ? o.purchaseReceived(
-                          formatDate(row.purchase_received.day),
-                          row.purchase_received.number,
-                        )
-                      : row.purchase_ordered_at
-                        ? o.purchaseOrdered(
-                            formatMoment(row.purchase_ordered_at),
-                            row.purchase_ordered_by,
-                            row.purchase_note,
+                    {props.waiting.has(row.id)
+                      ? box.pendingHere
+                      : row.purchase_received
+                        ? o.purchaseReceived(
+                            formatDate(row.purchase_received.day),
+                            row.purchase_received.number,
                           )
-                        : o.purchaseWaiting}
+                        : row.purchase_ordered_at
+                          ? o.purchaseOrdered(
+                              formatMoment(row.purchase_ordered_at),
+                              row.purchase_ordered_by,
+                              row.purchase_note,
+                            )
+                          : o.purchaseWaiting}
                   </small>
                 </span>
               )}
@@ -836,6 +830,7 @@ export default function OrderWindow(props: {
   const [order, setOrder] = useState<Order | null>(null);
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
@@ -883,6 +878,7 @@ export default function OrderWindow(props: {
         if (!active) return;
         setSetup(options);
         setOrder(data);
+        setError("");
         if (data.skipped) setNotice(o.skipped(data.skipped));
       })
       .catch((problem) => {
@@ -893,7 +889,7 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId, reload]);
+  }, [props.orderId, reload, again]);
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
@@ -955,10 +951,11 @@ export default function OrderWindow(props: {
     ? `${o.title(order.id)}\u00a0· ${nameText(order.client_name)}`
     : o.title(props.orderId);
   const can = (action: string) => order?.actions.includes(action) ?? false;
+  const marked = order && withMarks(order, pending);
   return (
     <Modal title={title} onClose={props.onClose} beforeClose={beforeClose} wide xl sticky>
-      {!order && !error && <p className="muted loading">{t.loading}</p>}
-      {order && setup && (
+      {!order && <Reading error={error} onRetry={error === o.notYours ? undefined : retry} />}
+      {order && marked && setup && (
         <>
           <div className="order-layout">
             <aside className="order-props" aria-label={o.props.title}>
@@ -1039,7 +1036,8 @@ export default function OrderWindow(props: {
                 />
               ) : (
                 <Lines
-                  order={order}
+                  order={marked}
+                  waiting={new Set(pending.map((mark) => mark.body.line_id))}
                   onMissing={
                     can("missing")
                       ? (line) => {
@@ -1078,7 +1076,7 @@ export default function OrderWindow(props: {
           {/* Ошибка окна действия видна в нём самом, а не под затемнением (T62). */}
           {error && !dialog && <ErrorLine text={error} />}
           <OrderActions
-            order={order}
+            order={marked}
             busy={busy}
             onRun={run}
             onDialog={ask}
@@ -1115,7 +1113,6 @@ export default function OrderWindow(props: {
           )}
         </>
       )}
-      {error && !order && <ErrorLine text={error} />}
     </Modal>
   );
 }
@@ -1306,7 +1303,7 @@ function ActionWindow(props: {
         )}
         {kind === "upload" && (
           <>
-            <p className="muted">{o.uploadHint}</p>
+            {order.stage === "reserve" && <p className="muted">{o.uploadHint}</p>}
             <label className="field">
               <span>{o.uploadKind}</span>
               <select value={fileKind} onChange={(event) => setFileKind(event.target.value)}>
@@ -1341,7 +1338,10 @@ function ActionWindow(props: {
         )}
         {kind === "send" && (
           <>
-            <p className="muted">{o.sendHint}</p>
+            <p className="muted">
+              {o.sendHint}
+              {order.stage === "documents" && ` ${o.sendMovesHint}`}
+            </p>
             <label className="field">
               <span>{o.sendFile}</span>
               <select value={pick} onChange={(event) => setPick(event.target.value)}>

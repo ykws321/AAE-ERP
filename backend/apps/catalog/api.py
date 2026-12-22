@@ -6,7 +6,7 @@ from decimal import Decimal
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_action, require_section, sections_of
+from apps.accounts.permissions import require_action, require_section, sees_stock
 from apps.orders import service as orders
 
 from . import service
@@ -76,11 +76,9 @@ def list_products(
     """Активные товары с последними ценами и свободным остатком 1С по режимам документов."""
     items, total = service.search_products(q, limit=limit, offset=offset)
     swaps = service.substitutes(item.pk for item in items)
-    # Остаток (и «без документов») видят только роли с заказами или складом: технолог и
-    # ответственный за справочник видят товары и цены, но не остатки.
-    sees_stock = bool({"orders", "stock"} & sections_of(request.user))
-    free = orders.free_by_docs([item.pk for item in items]) if sees_stock else {}
-    stock = orders.stock_info() if sees_stock else HIDDEN_STOCK
+    visible = sees_stock(request.user)
+    free = orders.free_by_docs([item.pk for item in items]) if visible else {}
+    stock = orders.stock_info() if visible else HIDDEN_STOCK
     return {
         "total": total,
         "synced_at": service.synced_at(),

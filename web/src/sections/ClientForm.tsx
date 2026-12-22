@@ -170,6 +170,9 @@ export default function ClientForm(props: {
             label={card.manager}
             value={values.manager_name}
             onChange={set("manager_name")}
+            hint={
+              client?.owner_name && !values.manager_name ? form.managerNow(client.owner_name) : ""
+            }
           />
         </div>
         <div className="pair">

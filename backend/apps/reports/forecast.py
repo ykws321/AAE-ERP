@@ -159,12 +159,13 @@ def error(days: dict[date, Decimal], end: date) -> Decimal | None:
     return (sum(errors) / len(errors) * 100).quantize(TENTH, rounding=ROUND_HALF_UP)
 
 
-def demand(lines, end: date) -> list[dict]:
+def demand(lines, end: date, stock: dict | None = None) -> list[dict]:
     """Спрос по товару на 4, 8 и 12 недель после end и количество к закупу.
 
     Неделя спроса = среднее «сейчас» (4 последние недели) и «раньше» (12 недель): свежий спрос
-    весит больше. Закуп покрывает срок поставки и 4 недели запаса. Признак: рост, падение,
-    новый товар, продажи стоп, ровно."""
+    весит больше. Закуп покрывает срок поставки и 4 недели запаса и вычитает остаток stock
+    (D-205). Остатка нет — вычитать нечего, минус в 1С закуп не увеличивает. Признак: рост,
+    падение, новый товар, продажи стоп, ровно."""
     weeks: dict[int, list[Decimal]] = defaultdict(lambda: [Decimal(0)] * DEMAND_WEEKS)
     money: dict[int, Decimal] = defaultdict(Decimal)
     names = {}
@@ -183,6 +184,8 @@ def demand(lines, end: date) -> list[dict]:
         earlier = sum(series[:-RECENT_WEEKS]) / (DEMAND_WEEKS - RECENT_WEEKS)
         week = (recent + sum(series) / DEMAND_WEEKS) / 2
         price = money[product] / sum(series) if sum(series) else Decimal(0)
+        have = None if stock is None else stock.get(product, Decimal(0))
+        need = week * (LEAD_DAYS + COVER_DAYS) / 7 - max(have or Decimal(0), Decimal(0))
         rows.append({
             "product_id": product,
             "product": names[product][0],
@@ -191,8 +194,8 @@ def demand(lines, end: date) -> list[dict]:
             "qty_4w": (week * 4).quantize(TENTH, rounding=ROUND_HALF_UP),
             "qty_8w": (week * 8).quantize(TENTH, rounding=ROUND_HALF_UP),
             "qty_12w": (week * 12).quantize(TENTH, rounding=ROUND_HALF_UP),
-            "order_qty": (week * (LEAD_DAYS + COVER_DAYS) / 7).quantize(
-                Decimal(1), rounding=ROUND_CEILING),
+            "stock_qty": have,
+            "order_qty": max(need, Decimal(0)).quantize(Decimal(1), rounding=ROUND_CEILING),
             "sum_4w": _tenge(week * 4 * price),
             "trend": _money((recent / earlier - 1) * 100) if earlier else None,
             "signal": signal(recent, earlier),

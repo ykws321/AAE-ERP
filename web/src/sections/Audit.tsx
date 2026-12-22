@@ -4,11 +4,11 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { AUDIT_GROUPS, auditViews, detailText, objectTarget, objectText } from "../audit";
 import { DOT, formatStamp } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { AuditRow } from "../types";
-import { Empty, ErrorLine, SectionHead } from "../ui";
+import { Empty, Reading, SectionHead } from "../ui";
 import { ofView } from "../viewPage";
 
 const API = "/api/v1/audit";
@@ -91,6 +91,7 @@ export default function Audit({ me }: { me: Me }) {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const turn = useRef(0);
   const filtered = Boolean(query || actor || dayFrom || dayTo);
 
@@ -135,7 +136,7 @@ export default function Audit({ me }: { me: Me }) {
         setError("");
       })
       .catch((problem) => mine === turn.current && setError(problemText(problem)));
-  }, [load, group]);
+  }, [load, group, again]);
 
   async function next() {
     if (!rows?.length) return;
@@ -198,8 +199,7 @@ export default function Audit({ me }: { me: Me }) {
           </label>
         </div>
       </div>
-      {error && <ErrorLine text={error} />}
-      {rows === null && !error && <p className="muted loading">{t.loading}</p>}
+      {(error || rows === null) && <Reading error={error} onRetry={retry} />}
       {rows && rows.length === 0 && (
         <Empty title={a.empty} hint={filtered ? a.emptyHint : undefined} />
       )}

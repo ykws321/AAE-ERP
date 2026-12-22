@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
 import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type {
   AgentPolicy,
@@ -14,7 +14,7 @@ import type {
   SecretRow,
   VoiceState,
 } from "../types";
-import { ErrorLine, Modal, PasswordField, SectionHead, TextField } from "../ui";
+import { ErrorLine, Modal, PasswordField, Reading, SectionHead, TextField } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
 import OnecPart from "./OnecPart";
 import { useViews, useStartView } from "../nav";
@@ -194,6 +194,7 @@ function AgentBlock({ turn }: { turn: number }) {
   const [effort, setEffort] = useState("");
   const [limit, setLimit] = useState("");
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -214,7 +215,7 @@ function AgentBlock({ turn }: { turn: number }) {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -236,7 +237,7 @@ function AgentBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{t.agent.block}</h2>
       <p className="muted">{t.agent.blockHint}</p>
-      {!policy && !error && <p className="muted loading">{t.loading}</p>}
+      {!policy && <Reading error={error} onRetry={retry} />}
       {policy && (
         <form className="form agent-form" onSubmit={save}>
           {!policy.key_set && <p className="form-hint">{t.agent.noKey}</p>}
@@ -276,7 +277,6 @@ function AgentBlock({ turn }: { turn: number }) {
         </form>
       )}
       {policy && <WorkHours policy={policy} onSaved={setPolicy} />}
-      {!policy && error && <ErrorLine text={error} />}
     </section>
   );
 }
@@ -287,6 +287,7 @@ function VoiceBlock({ turn }: { turn: number }) {
   const [provider, setProvider] = useState("own");
   const [auto, setAuto] = useState(true);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -304,7 +305,7 @@ function VoiceBlock({ turn }: { turn: number }) {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -333,7 +334,7 @@ function VoiceBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{t.console.voice}</h2>
       <p className="muted">{t.console.voiceHint}</p>
-      {!state && !error && <p className="muted loading">{t.loading}</p>}
+      {!state && <Reading error={error} onRetry={retry} />}
       {state && (
         <form className="form agent-form" onSubmit={save}>
           <fieldset className="checks">
@@ -389,7 +390,6 @@ function VoiceBlock({ turn }: { turn: number }) {
           </div>
         </form>
       )}
-      {!state && error && <ErrorLine text={error} />}
     </section>
   );
 }
@@ -399,6 +399,7 @@ function VoiceBlock({ turn }: { turn: number }) {
 function BackupBlock() {
   const [state, setState] = useState<BackupState | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -408,14 +409,14 @@ function BackupBlock() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   const problem = state ? backupProblem(state) : "";
   return (
     <section className="console-block">
       <h2>{t.console.backup}</h2>
       <p className="muted">{t.console.backupHint}</p>
-      {error && <ErrorLine text={error} />}
+      {(error || !state) && <Reading error={error} onRetry={retry} />}
       {state && (
         <ul className="keys">
           <li>
@@ -436,6 +437,7 @@ function BackupBlock() {
 function LoginsBlock() {
   const [state, setState] = useState<LoginAlerts | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -446,7 +448,7 @@ function LoginsBlock() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   async function unlock(email: string) {
     setBusy(true);
@@ -466,7 +468,8 @@ function LoginsBlock() {
       {state && (
         <p className="muted">{t.console.loginsHint(state.limit, state.window, state.hours)}</p>
       )}
-      {error && <ErrorLine text={error} />}
+      {state && error && <ErrorLine text={error} />}
+      {!state && <Reading error={error} onRetry={retry} />}
       {state && state.items.length === 0 && <p className="muted">{t.console.loginsNone}</p>}
       {state && state.items.length > 0 && (
         <ul className="keys">
@@ -502,6 +505,7 @@ function LoginsBlock() {
 function JobsBlock() {
   const [state, setState] = useState<JobsState | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -519,13 +523,13 @@ function JobsBlock() {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [again]);
 
   return (
     <section className="console-block">
       <h2>{t.console.jobs}</h2>
       <p className="muted">{t.console.jobsHint}</p>
-      {error && <ErrorLine text={error} />}
+      {(error || !state) && <Reading error={error} onRetry={retry} />}
       {state && (
         <>
           <ul className="keys">

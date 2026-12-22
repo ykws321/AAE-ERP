@@ -5,10 +5,10 @@ import type { Me } from "../api";
 import { filledFunnels, stageName, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { Board, Deal } from "../types";
-import { ErrorLine, StageBoard } from "../ui";
+import { Reading, StageBoard } from "../ui";
 import DealWindow from "./DealWindow";
 import FunnelSettings from "./FunnelSettings";
 
@@ -75,6 +75,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   // Доска помнит свою воронку: пока грузится другая, этапы не теряют названий.
   const [board, setBoard] = useState<(Board & { funnel: string }) | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   const [settings, setSettings] = useState(false);
@@ -94,7 +95,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
     return () => {
       active = false;
     };
-  }, [funnel, scope, round, turn]);
+  }, [funnel, scope, round, turn, again]);
 
   const funnels = (meta?.funnels ?? [{ code: "new_client" }]).map((item) => item.code);
   const title = (code: string) => {
@@ -141,8 +142,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
           }}
         />
       )}
-      {error && <ErrorLine text={error} />}
-      {!board && !error && <p className="muted loading">{t.loading}</p>}
+      {(error || !board) && <Reading error={error} onRetry={retry} />}
       {elsewhere.length > 0 && (
         <p className="muted funnel-elsewhere">
           {t.deals.funnelElsewhere}
