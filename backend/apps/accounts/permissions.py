@@ -20,8 +20,9 @@ def totp_required(user) -> bool:
 
 
 def totp_setup_needed(user) -> bool:
-    """Код обязателен, а второй фактор не настроен: экран настройки до работы."""
-    return totp_required(user) and user.totp_on is None
+    """Код обязателен, а второй фактор не настроен: экран настройки до работы. В просмотре
+    чужого экрана (S96) код уже ввёл тот, кто смотрит."""
+    return totp_required(user) and user.totp_on is None and not getattr(user, "viewed", False)
 
 
 def grants_of(role: str) -> dict[tuple[str, str], bool]:
@@ -83,6 +84,13 @@ def has_action(user, action: str) -> bool:
     if found is not None:
         return found
     return getattr(user, "role", "") in ACTIONS[action]
+
+
+def beyond(actor, user) -> bool:
+    """Есть ли у user раздел или действие, снятые у actor: у его роли (T37) или лично (S97)."""
+    removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
+    lost = [code for code in ACTIONS if actor.role in ACTIONS[code] and not has_action(actor, code)]
+    return bool(removed & sections_of(user)) or any(has_action(user, code) for code in lost)
 
 
 def actions_of(user) -> list[str]:

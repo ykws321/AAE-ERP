@@ -139,6 +139,23 @@ class SectionOff(models.Model):
         return f"{self.user_id} {self.code}"
 
 
+class ViewAs(models.Model):
+    """Просмотр экрана сотрудника (S96): кто, чей, когда. Сотрудник видит это в профиле."""
+
+    viewer = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    target = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "просмотр экрана"
+        verbose_name_plural = "просмотры экрана"
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.viewer_id}:{self.target_id}"
+
+
 class LoginSession(models.Model):
     """Вход сотрудника на 1 устройстве (S95, D-195). Номер строки лежит в сессии браузера.
 
@@ -153,6 +170,10 @@ class LoginSession(models.Model):
     active_at = models.DateTimeField()
     locked_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
+    # Идёт просмотр экрана сотрудника (S96). Пусто — человек работает под собой.
+    view = models.ForeignKey(
+        ViewAs, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
 
     class Meta:
         verbose_name = "вход сотрудника"

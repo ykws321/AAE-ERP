@@ -48,6 +48,7 @@ class MeOut(Schema):
     second_factor: bool
     second_factor_required: bool
     second_factor_setup: bool
+    viewed: bool
 
 
 @api.get("/health", auth=None, response={200: HealthOut, 503: HealthOut})
@@ -80,6 +81,8 @@ def me_payload(user) -> dict:
         "second_factor_required": totp_required(user),
         # Роль обязана входить с кодом, а код не настроен: экран настройки до работы.
         "second_factor_setup": totp_setup_needed(user),
+        # Экран смотрит руководитель (S96): только чтение, сверху полоса «Вы смотрите как …».
+        "viewed": getattr(user, "viewed", False),
     }
 
 

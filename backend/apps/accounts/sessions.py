@@ -17,6 +17,7 @@ from django.utils import timezone
 from apps.audit.service import client_ip, record
 from config.errors import ApiProblem
 
+from . import viewing
 from .models import LoginSession
 
 KEY = "login_session"
@@ -57,6 +58,7 @@ def _opened(sender, request, user, **kwargs) -> None:
         active_at=now,
     )
     request.session[KEY] = row.pk
+    viewing.close_overdue()
 
 
 def _alive(rows):
@@ -66,9 +68,8 @@ def _alive(rows):
 
 
 def _current(request) -> LoginSession | None:
-    return _alive(
-        LoginSession.objects.filter(user=request.user, pk=request.session.get(KEY))
-    ).first()
+    rows = LoginSession.objects.filter(user=request.user, pk=request.session.get(KEY))
+    return _alive(rows.select_related("view__viewer", "view__target")).first()
 
 
 def is_locked(row: LoginSession) -> bool:
@@ -92,7 +93,13 @@ class SessionGuard:
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "locked"}, status=423)
                 return HttpResponseRedirect("/")
+            elif row.view is not None and not request.path.startswith(OPEN):
+                return viewing.respond(request, row, self.get_response)
         return self.get_response(request)
+
+    def process_exception(self, request, exception):
+        """Просмотр экрана сотрудника (S96): база не дала записать — отказ, а не сбой."""
+        return viewing.on_exception(exception)
 
 
 def _lock(row: LoginSession, request) -> None:
@@ -100,6 +107,7 @@ def _lock(row: LoginSession, request) -> None:
     now = timezone.now()
     if LoginSession.objects.filter(pk=row.pk, locked_at=None).update(locked_at=now):
         record("auth.locked", actor=request.user, request=request, data={"device": row.device})
+    viewing.finish(row, request=request)
 
 
 def _need(request) -> LoginSession:
@@ -164,7 +172,9 @@ def end(user, *, only: int | None = None, keep: int | None = None) -> list[Login
     rows = _alive(LoginSession.objects.filter(user=user)).exclude(pk=keep)
     if only is not None:
         rows = rows.filter(pk=only)
-    closed = list(rows)
+    closed = list(rows.select_related("view__viewer", "view__target"))
+    for row in closed:
+        viewing.finish(row)
     LoginSession.objects.filter(pk__in=[row.pk for row in closed]).update(ended_at=timezone.now())
     return closed
 

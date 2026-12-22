@@ -27,6 +27,7 @@ urlpatterns = [
     path("api/auth/alive", auth_views.alive_view),
     path("api/auth/lock", auth_views.lock_view),
     path("api/auth/unlock", auth_views.unlock_view),
+    path("api/auth/view/end", auth_views.view_end_view),
     path("api/auth/setup-state", auth_views.setup_state),
     path("api/auth/setup", auth_views.setup_view),
     path("api/v1/", api.urls),

@@ -131,10 +131,53 @@
  * и колонка представлений раздела со счётчиками. Рабочая область — плотная поверхность.
  */
 
+/* Экран сотрудника смотрит руководитель (S96): полоса сверху видна на любом разделе. */
+.viewing {
+  --band-h: 48px;
+}
+
+.view-band {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: var(--band-h);
+  padding: 0 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn);
+}
+
+.view-band > svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.view-band p {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.view-band b,
+.view-band small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-band .ghost {
+  flex-shrink: 0;
+}
+
 .shell {
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--band-h));
 }
 
 .shell.has-views {
@@ -195,12 +238,12 @@
 
 .rail {
   position: sticky;
-  top: 0;
+  top: var(--band-h);
   display: flex;
   flex-direction: column;
   gap: 12px;
   align-items: center;
-  height: 100dvh;
+  height: calc(100dvh - var(--band-h));
   padding: 14px 6px 12px;
   color: var(--rail-ink);
   background: var(--rail);
@@ -535,8 +578,8 @@
 /* Колонка представлений раздела */
 .views {
   position: sticky;
-  top: 0;
-  height: 100dvh;
+  top: var(--band-h);
+  height: calc(100dvh - var(--band-h));
   padding: 18px 10px;
   overflow-y: auto;
   background: var(--surface);
@@ -729,7 +772,7 @@
 
   .topbar {
     position: sticky;
-    top: 0;
+    top: var(--band-h);
     z-index: 9;
     display: flex;
     gap: 10px;

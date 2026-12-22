@@ -11,6 +11,8 @@ export type Me = {
   second_factor: boolean;
   second_factor_required: boolean;
   second_factor_setup: boolean;
+  // Экран сотрудника смотрит руководитель (S96): только чтение.
+  viewed: boolean;
 };
 
 // Ответ на пароль: вход готов или нужен код приложения.
@@ -67,6 +69,8 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {
       window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: sessionEnd(code) }));
     }
+    // Просмотр кончился на сервере (S96): экран под полосой уже чужой, грузим свой.
+    if (code === "view_over") viewChanged();
     throw new ApiError(response.status, code);
   }
   return response;
@@ -76,6 +80,31 @@ async function send(path: string, init: RequestInit): Promise<Response> {
 export const SESSION_END = "aae-session-end";
 export type SessionEnd = "locked" | "anonymous";
 const sessionEnd = (code: string): SessionEnd => (code === "locked" ? "locked" : "anonymous");
+
+// «Смотреть как» (S96) началось или кончилось: весь экран грузится заново под другим человеком.
+// Другие вкладки этого браузера узнают об этом через хранилище: сессия у них общая.
+const VIEW_KEY = "aae-view-changed";
+
+export function viewChanged(): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, String(Date.now()));
+  } catch {
+    // Хранилище закрыто: другие вкладки обновит человек.
+  }
+  window.location.assign("/");
+}
+
+export function watchView(): () => void {
+  const changed = (event: StorageEvent) => {
+    if (event.key === VIEW_KEY) window.location.assign("/");
+  };
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+}
+
+export async function endView(): Promise<void> {
+  await post("/api/auth/view/end");
+}
 
 function post(path: string, body: object = {}): Promise<Response> {
   return send(path, {

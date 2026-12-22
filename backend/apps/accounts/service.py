@@ -21,14 +21,14 @@ from apps.audit.service import events, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
-from . import sessions, totp
+from . import sessions, totp, viewing
 from .models import Role, RoleGrant, User, normalize_email
 from .permissions import (
+    beyond,
     grants_of,
     has_action,
     role_sections,
     sections_of,
-    sections_off,
     totp_required,
 )
 from .roles import (
@@ -159,9 +159,7 @@ def _not_beyond(actor: User, user: User) -> None:
     """Раздел, убранный у руководителя лично (S97), и раздел или действие, снятые у его роли
     (T37), он не получает через чужую учётную запись: не создаёт такого сотрудника, не меняет
     ему роль, не включает его, не ставит пароль и не сбрасывает код."""
-    removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
-    lost = [code for code in ACTIONS if actor.role in ACTIONS[code] and not has_action(actor, code)]
-    if removed & sections_of(user) or any(has_action(user, code) for code in lost):
+    if beyond(actor, user):
         raise ApiProblem(403, "section_not_yours")
 
 
@@ -555,6 +553,28 @@ def close_logins(actor: User, user_id: int, *, login_id, current_id: int, reques
     user = _login_target(actor, user_id)
     sessions.close(actor, user, login_id=login_id, current_id=current_id, request=request)
     return sessions.logins(user, current_id)
+
+
+# --- «Смотреть как» (S96) -------------------------------------------------------------------
+
+
+def view_as(actor: User, user_id: int, code: str, login, *, request) -> None:
+    """Начинает просмотр экрана сотрудника. Код приложения вводит тот, кто смотрит."""
+    if actor.role not in viewing.VIEWERS:
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        user = _target(actor, user_id)
+    if not viewing.may(actor, user):
+        raise ApiProblem(409, "view_not_allowed")
+    if actor.totp_on is None:
+        raise ApiProblem(409, "view_needs_code")
+    if email_locked(actor.email, request=request):
+        raise ApiProblem(429, "too_many_attempts")
+    if not check_code(actor, code):
+        record("auth.login_failed", request=request,
+               data={"email": actor.email, "reason": "view"})  # fmt: skip
+        raise ApiProblem(403, "bad_code")
+    viewing.start(actor, user, login, request=request)
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

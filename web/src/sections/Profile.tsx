@@ -10,6 +10,7 @@ import { Modal, NoteLine, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 import { CodeSetup } from "./SecondFactor";
 import { Sessions } from "./Sessions";
+import { ViewsPart } from "./Views";
 import { TelegramPart } from "./TelegramParts";
 
 // Профиль: человек меняет свой пароль и свою почту. Оба действия требуют текущий пароль.
@@ -210,6 +211,7 @@ export default function Profile(props: {
       </form>
       <SecondFactorPart me={props.me} onMe={props.onMe} />
       <Sessions />
+      {props.me.role !== "platform_owner" && <ViewsPart />}
       <TelegramPart />
     </Modal>
   );

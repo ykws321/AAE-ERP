@@ -1163,7 +1163,7 @@ p.note {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: calc(100dvh - var(--band-h));
   min-height: 0;
   padding: 0;
   margin: 0;
@@ -1996,7 +1996,7 @@ p.qr-done {
   /* Телефон: рабочее место идёт от верхней строки до низа экрана. Список прокручивается
      под стеклом нижнего меню: строки видны сквозь размытие (владелец, 4 декабря 2026). */
   .page.workspace {
-    height: calc(100dvh - var(--topbar-h));
+    height: calc(100dvh - var(--topbar-h) - var(--band-h));
   }
   .inbox-numbers {
     padding: 0 16px calc(98px + env(safe-area-inset-bottom));

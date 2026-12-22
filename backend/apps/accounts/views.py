@@ -15,7 +15,7 @@ from apps.audit.models import AuditLog
 from config.api import me_payload
 from config.errors import ApiProblem
 
-from . import service, sessions
+from . import service, sessions, viewing
 from .models import Role, normalize_email
 
 
@@ -162,6 +162,16 @@ def lock_view(request):
         return JsonResponse(sessions.lock_state(request))
     except ApiProblem as problem:
         return _problem(problem)
+
+
+@require_POST
+@csrf_protect
+def view_end_view(request):
+    """Закончить «Смотреть как» (S96): человек снова под собой."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "unauthorized"}, status=401)
+    viewing.finish(request.login_session, request=request)
+    return JsonResponse({"ok": True})
 
 
 UNLOCK_TRIES = "unlock_tries"

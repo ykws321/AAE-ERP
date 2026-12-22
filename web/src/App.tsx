@@ -42,6 +42,7 @@ import {
   logout,
   SESSION_END,
   unlock,
+  watchView,
 } from "./api";
 import type { LockState, SessionEnd } from "./api";
 import { watchActivity } from "./activity";
@@ -72,6 +73,7 @@ import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
 import SecondFactorGate, { CodeField } from "./sections/SecondFactor";
 import SetupForm from "./sections/Setup";
+import { ViewBand } from "./sections/Views";
 import { errorText, sectionName, sectionShort, t } from "./strings";
 import "./App.css";
 import "./sections.css";
@@ -163,6 +165,7 @@ export default function App() {
   // Действия человека продлевают сессию. Простой проверяет сервер: он и решает, закрыть ли экран.
   const working = state.kind === "user";
   useEffect(() => (working ? watchActivity() : undefined), [working]);
+  useEffect(() => watchView(), []);
 
   return (
     <>
@@ -195,7 +198,10 @@ export default function App() {
         />
       )}
       {state.kind === "user" && !state.me.second_factor_setup && (
-        <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
+        <div className={state.me.viewed ? "viewing" : undefined}>
+          {state.me.viewed && <ViewBand me={state.me} />}
+          <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
+        </div>
       )}
     </>
   );
@@ -722,13 +728,15 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       <header className="topbar">
         <Mark />
         <Brand />
-        <Account
-          me={me}
-          role={role}
-          className="topbar-actions"
-          onProfile={() => setProfile(true)}
-          onLeave={() => void leave()}
-        />
+        {!me.viewed && (
+          <Account
+            me={me}
+            role={role}
+            className="topbar-actions"
+            onProfile={() => setProfile(true)}
+            onLeave={() => void leave()}
+          />
+        )}
       </header>
       <aside className="rail">
         <div className="rail-brand" title={`${t.company} ${t.product}`}>
@@ -754,13 +762,16 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           {wide ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
           <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
         </button>
-        <Account
-          me={me}
-          role={role}
-          className="who"
-          onProfile={() => setProfile(true)}
-          onLeave={() => void leave()}
-        />
+        {/* Профиль сотрудника — его личное, «Выйти» закрыл бы вход смотрящего (S96). */}
+        {!me.viewed && (
+          <Account
+            me={me}
+            role={role}
+            className="who"
+            onProfile={() => setProfile(true)}
+            onLeave={() => void leave()}
+          />
+        )}
       </aside>
       {column && (
         <aside className="views" aria-label={t.shell.views}>

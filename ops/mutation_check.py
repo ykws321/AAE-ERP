@@ -16,6 +16,26 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # «Смотреть как» (S96): запись закрыта и по методу, и базой; право живое, срок конечен.
+    ("apps/accounts/viewing.py", "request.method not in READ or ", ""),
+    ("apps/accounts/viewing.py", " or request.path.startswith(CLOSED):", ":"),
+    ("apps/accounts/viewing.py", 'cursor.execute("SET TRANSACTION READ ONLY")', "pass"),
+    (
+        "apps/accounts/viewing.py",
+        "return _refuse() if isinstance(problem, InternalError) and refused",
+        "return _refuse() if isinstance(problem, InternalError)",
+    ),
+    ("apps/accounts/viewing.py", "timezone.now() >= _until(view) or not may", "not may"),
+    ("apps/accounts/viewing.py", " or not may(view.viewer, view.target)", ""),
+    ("apps/accounts/viewing.py", "        and not beyond(viewer, target)\n", ""),
+    ("apps/accounts/viewing.py", "        and target.is_active\n", ""),
+    ("apps/accounts/service.py", "    if not check_code(actor, code):", "    if False:"),
+    ("apps/accounts/admin.py", "        if not obj.is_active:", "        if False:"),
+    (
+        "apps/accounts/management/commands/reset_second_factor.py",
+        "        sessions.end(user)",
+        "        pass",
+    ),
     # Входы (S95): простой закрывает экран, действие его не открывает, чужой вход не закрыть.
     (
         "apps/accounts/sessions.py",
@@ -72,17 +92,17 @@ MUTATIONS = [
         "",
     ),
     (
-        "apps/accounts/service.py",
-        "    if removed & sections_of(user) or any(has_action(user, code) for code in lost):",
-        "    if False:",
+        "apps/accounts/permissions.py",
+        "return bool(removed & sections_of(user)) or any(",
+        "return any(",
     ),
     (
-        "apps/accounts/service.py",
-        " or any(has_action(user, code) for code in lost):",
-        ":",
+        "apps/accounts/permissions.py",
+        " or any(has_action(user, code) for code in lost)",
+        "",
     ),
     (
-        "apps/accounts/service.py",
+        "apps/accounts/permissions.py",
         "removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))",
         "removed = sections_off(actor)",
     ),

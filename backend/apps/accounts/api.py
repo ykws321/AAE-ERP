@@ -9,7 +9,7 @@ from pydantic import Field
 
 from config.api import me_payload
 
-from . import service, sessions
+from . import service, sessions, viewing
 from .permissions import require_section
 
 account = Router(tags=["account"])
@@ -91,6 +91,18 @@ class LoginCloseIn(Schema):
 def my_logins(request):
     """«Где вы вошли» (S95): свои открытые входы."""
     return sessions.logins(request.user, request.login_session.pk)
+
+
+class ViewOut(Schema):
+    viewer: str
+    started_at: datetime
+    ended_at: datetime | None
+
+
+@account.get("/views", response=list[ViewOut])
+def my_views(request):
+    """Кто смотрел мой экран (S96)."""
+    return viewing.seen(request.user)
 
 
 @account.post("/logins/close", response=list[LoginOut])
@@ -190,6 +202,14 @@ def close_person_logins(request, user_id: int, body: LoginCloseIn):
     return service.close_logins(
         request.user, user_id, login_id=body.id, current_id=current, request=request
     )
+
+
+@users.post("/{user_id}/view")
+@require_section("access")
+def view_as(request, user_id: int, body: CodeIn):
+    """«Смотреть как» (S96): экран сотрудника, только чтение. Право — viewing.may()."""
+    service.view_as(request.user, user_id, body.code, request.login_session, request=request)
+    return {"ok": True}
 
 
 @users.post("/{user_id}/password")

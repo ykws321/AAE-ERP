@@ -6,7 +6,7 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.accounts import service
+from apps.accounts import service, sessions
 from apps.accounts.models import User, normalize_email
 from apps.audit.service import record
 
@@ -22,5 +22,6 @@ class Command(BaseCommand):
         if user is None:
             raise CommandError("Сотрудника с этой почтой нет.")
         service.drop_totp(user)
+        sessions.end(user)  # на потерянном телефоне CRM могла остаться открытой (S95)
         record("access.totp_reset", obj=user, data={"by": "server"})
         self.stdout.write(f"Второй фактор сброшен: {user.email}")
