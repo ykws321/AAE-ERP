@@ -104,7 +104,7 @@ def test_manager_decides_and_the_model_keeps_the_decisions(client, world, model,
     work(clock)
     facts = {row.field: row for row in Fact.objects.all()}
     confirm = post_json(client, f"{AGENT}/facts/{facts['needs'].pk}", {"state": "confirmed"})
-    assert (confirm.json()["state"], confirm.json()["by"]) == ("confirmed", "m1@example.kz")
+    assert (confirm.json()["state"], confirm.json()["by"]) == ("confirmed", "Тимур")
     edited = post_json(
         client, f"{AGENT}/facts/{facts['hours'].pk}", {"value": "  пишет с 9 до 11 "}
     )

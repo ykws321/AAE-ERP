@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatMoment } from "../format";
+import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
-import { ErrorLine, Modal, TextField } from "../ui";
+import { ErrorLine, HeadAction, Modal, TextField } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices";
@@ -28,7 +28,7 @@ function ProductList(props: {
         <ul className="chips">
           {props.ids.map((id) => (
             <li key={id}>
-              {props.names[id] ?? `№ ${id}`}
+              {props.names[id] ?? `№\u00a0${id}`}
               <button
                 type="button"
                 aria-label={p.remove}
@@ -209,7 +209,7 @@ function HintCard(props: {
       <div>
         <b>{props.hint.group}</b>
         <small className="num">
-          {[p.hintCount(props.hint.count), props.hint.why].filter(Boolean).join(" · ")}
+          {[p.hintCount(props.hint.count), props.hint.why].filter(Boolean).join(DOT)}
         </small>
       </div>
       <div className="price-pills">
@@ -277,7 +277,7 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
       <p className="muted">{p.hintsHint}</p>
       <div className="toolbar">
         <button
-          className="primary"
+          className="ghost"
           type="button"
           disabled={!view || view.running}
           onClick={() => void act("run")}
@@ -331,12 +331,12 @@ export default function PriceIndustries(props: {
     <>
       <p className="form-hint">{props.setup.can_edit ? p.draftNote : p.readOnly}</p>
       {props.setup.can_edit && (
-        <div className="toolbar">
+        <HeadAction>
           <button className="primary with-icon" type="button" onClick={() => setOpen("new")}>
             <Plus aria-hidden="true" />
             {p.industryNew}
           </button>
-        </div>
+        </HeadAction>
       )}
       <ul className="file-list">
         {props.setup.industries.map((row) => (
@@ -358,7 +358,7 @@ export default function PriceIndustries(props: {
                       .join(", "),
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </span>
               <span className="file-side num">

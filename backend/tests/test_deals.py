@@ -281,6 +281,23 @@ def test_manager_sees_only_his_deals(client, staff):
     assert client.get(f"{DEALS}/board", {"funnel": "x"}).json() == {"error": "bad_funnel"}
 
 
+def test_board_counts_open_deals_of_every_funnel(client, staff):
+    # Список воронок показывает, где лежат сделки (T62): пустая доска не прячет соседнюю.
+    login(client, staff["other"])
+    new_lead(client, name="Чужой", phone="87010000003")
+    login(client, staff["manager"])
+    first = new_lead(client).json()
+    growth = {"client_id": first["client_id"], "funnel": "growth"}
+    assert post_json(client, DEALS, growth).status_code == 200
+    closed = new_lead(client, name="Отказ", phone="87010000004").json()
+    assert post_json(client, f"{DEALS}/{closed['id']}/lost", {"reason": "price"}).status_code == 200
+    board = client.get(f"{DEALS}/board", {"funnel": "export"}).json()
+    assert board["funnels"] == {"new_client": 1, "growth": 1}
+    login(client, staff["lead"])
+    everyone = client.get(f"{DEALS}/board", {"scope": "all"}).json()
+    assert everyone["funnels"] == {"new_client": 2, "growth": 1}
+
+
 def test_head_passes_a_deal_to_another_manager(client, staff):
     manager, other = staff["manager"], staff["other"]
     login(client, manager)

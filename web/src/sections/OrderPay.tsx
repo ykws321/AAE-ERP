@@ -24,7 +24,7 @@ export default function OrderPay(props: { orderId: number }) {
   }, [props.orderId]);
 
   if (error) return <p className="error">{error}</p>;
-  if (!found) return <p className="muted">{t.loading}</p>;
+  if (!found) return <p className="muted loading">{t.loading}</p>;
   const { check, payments } = found;
   const who = check ? whoText(check) : "";
   return (

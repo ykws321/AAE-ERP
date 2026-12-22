@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileSpreadsheet } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { formatPhone, fromMapping, toMapping } from "../format";
+import { DOT, formatPhone, fromMapping, toMapping } from "../format";
 import { t } from "../strings";
 import type { ImportData } from "../types";
 import { problemText } from "../hooks";
@@ -107,14 +107,18 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
       {step === 1 && data && (
         <>
           <p className="muted">
-            {data.file_name} · {t.imports.sheets(data.sheets.length)} · {t.imports.columnsHint}
+            {data.file_name}
+            {DOT}
+            {t.imports.sheets(data.sheets.length)}
+            {DOT}
+            {t.imports.columnsHint}
           </p>
           <ul className="columns">
             {data.columns.map((column) => (
               <li key={column.index}>
                 <div>
                   <b>{column.title || t.imports.noTitle(column.index + 1)}</b>
-                  <small>{column.samples.join(" · ")}</small>
+                  <small>{column.samples.join(DOT)}</small>
                 </div>
                 <select
                   value={choice[column.index] ?? ""}
@@ -207,7 +211,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
                       row.parsed.contact,
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                   <small className="num">
                     {row.parsed.phones.map((phone) => formatPhone(phone.number)).join(", ")}

@@ -2,11 +2,15 @@ import { useEffect, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatPhone, formatStamp } from "../format";
+import { DOT, formatDate, formatPhone, formatStamp } from "../format";
+import { OpenClient } from "../nav";
+import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
 import { problemText } from "../hooks";
+import { cardName, freshFacts, nameText } from "../dialogName";
 import { ErrorLine, Modal } from "../ui";
+import { cardDeals } from "../care";
 import { stageName } from "../deals";
 import ClientForm from "./ClientForm";
 import DealWindow from "./DealWindow";
@@ -17,6 +21,9 @@ import OrdersPart from "./OrdersPart";
 import SalesPart from "./SalesPart";
 import OrderWindow from "./OrderWindow";
 import ProfilePart from "./ProfilePart";
+import CarePart from "./CarePart";
+import { ClaimWindow } from "./Claims";
+import { SampleWindow } from "./Samples";
 
 // Карточка клиента: 1 реализация для раздела «Клиенты» (окно) и «Сообщений» (панель справа).
 export function Status({ code }: { code: string }) {
@@ -29,6 +36,8 @@ export default function ClientCard(props: {
   // Окно поверх экрана или панель справа в «Сообщениях» (S62).
   frame?: "modal" | "panel";
   client: Client;
+  // Имя собеседника: в «Сообщениях» клиент без имени назван им, а не номером.
+  called?: string;
   canEdit: boolean;
   canUndo: boolean;
   onChange: (client: Client) => void;
@@ -36,7 +45,7 @@ export default function ClientCard(props: {
 }) {
   const { client, onClose } = props;
   // Написать клиенту может тот, кто ведёт диалоги.
-  const canWrite = props.me.menu.includes("chat") && props.me.actions.includes("chat.work");
+  const writes = canWrite(props.me);
   const [editing, setEditing] = useState(false);
   const [merges, setMerges] = useState<Merge[]>([]);
   const [busy, setBusy] = useState(false);
@@ -60,8 +69,11 @@ export default function ClientCard(props: {
   // Заказы клиента видит тот, у кого есть раздел «Заказы».
   const seesOrders = props.me.menu.includes("orders");
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
-  const [deals, setDeals] = useState<Deal[]>([]);
+  const [deals, setDeals] = useState<Deal[] | null>(null);
+  const work = deals && cardDeals(deals, props.me.menu.includes("claims"));
   const [dealOpen, setDealOpen] = useState<number | null>(null);
+  const [sampleOpen, setSampleOpen] = useState<number | null>(null);
+  const [claimOpen, setClaimOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
 
@@ -116,14 +128,16 @@ export default function ClientCard(props: {
     [card.email, client.email],
     [card.site, client.site],
     [card.bin, client.bin],
-    [card.manager, client.manager_name],
+    [card.manager, client.manager_name || client.owner_name],
     [card.lastContact, formatDate(client.last_contact_on)],
     [card.nextContact, formatDate(client.next_contact_on)],
     [card.nextStep, client.next_step],
     [card.taskStatus, client.task_status],
     [card.statusText, client.status_text],
   ];
-  const window =
+  const known = facts.filter(([, value]) => value);
+  // Карточка уже открыта: в окнах из неё имя клиента — текст, а не ссылка на неё же.
+  const nested =
     orderOpen !== null ? (
       <OrderWindow
         key={orderOpen}
@@ -138,6 +152,24 @@ export default function ClientCard(props: {
         dealId={dealOpen}
         onClose={() => {
           setDealOpen(null);
+          setTurn((value) => value + 1);
+        }}
+      />
+    ) : sampleOpen !== null ? (
+      <SampleWindow
+        me={props.me}
+        sampleId={sampleOpen}
+        onClose={() => {
+          setSampleOpen(null);
+          setTurn((value) => value + 1);
+        }}
+      />
+    ) : claimOpen !== null ? (
+      <ClaimWindow
+        me={props.me}
+        claimId={claimOpen}
+        onClose={() => {
+          setClaimOpen(null);
           setTurn((value) => value + 1);
         }}
       />
@@ -160,9 +192,11 @@ export default function ClientCard(props: {
         }}
       />
     ) : null;
+  const window = nested && <OpenClient.Provider value={null}>{nested}</OpenClient.Provider>;
   const body = (
     <>
       <p className="card-line">
+        {client.lead && <em className="row-lead">{t.clients.lead}</em>}
         <Status code={client.status} />
         <span>{client.city}</span>
         {props.canEdit && (
@@ -186,15 +220,15 @@ export default function ClientCard(props: {
                   {formatPhone(contact.phone)}
                 </a>
                 <span>
-                  {[
+                  {freshFacts(client.name, [
                     contact.name,
                     contact.kind === "landline" ? card.landline : "",
                     contact.is_primary ? card.primary : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  ])
+                    .map(nameText)
+                    .join(DOT)}
                 </span>
-                {canWrite && contact.kind !== "landline" && (
+                {writes && contact.kind !== "landline" && (
                   <WriteButton clientId={client.id} contactId={contact.id} />
                 )}
               </li>
@@ -202,16 +236,80 @@ export default function ClientCard(props: {
           </ul>
         </section>
       )}
-      <dl className="facts">
-        {facts
-          .filter(([, value]) => value)
-          .map(([title, value]) => (
+      {known.length > 0 && (
+        <dl className="facts">
+          {known.map(([title, value]) => (
             <div key={title}>
               <dt>{title}</dt>
               <dd>{value}</dd>
             </div>
           ))}
-      </dl>
+        </dl>
+      )}
+      {client.note && (
+        <section className="card-part">
+          <h3>{card.note}</h3>
+          <p className="note">{client.note}</p>
+        </section>
+      )}
+      {canDeal && (
+        <section className="card-part">
+          <h3>{t.deals.inCard}</h3>
+          {work?.length === 0 && (
+            <p className="muted">
+              {client.lead
+                ? t.deals.leadElsewhere
+                : props.me.actions.includes("deals.all")
+                  ? t.deals.noneInCard
+                  : t.deals.noneOwn}
+            </p>
+          )}
+          {(work?.length ?? 0) > 0 && (
+            <ul className="merges">
+              {work?.map((item) => (
+                <li key={item.id}>
+                  <span>
+                    <b>{t.dealFunnels[item.funnel] ?? item.funnel}</b>
+                    <small>
+                      {[
+                        item.result === "open"
+                          ? stageName(item.funnel, item.stage)
+                          : item.result === "won"
+                            ? t.deals.resultWon
+                            : t.deals.resultLost(
+                                t.dealReasons[item.lost_reason] ?? item.lost_reason,
+                              ),
+                        item.owner,
+                      ]
+                        .filter(Boolean)
+                        .join(DOT)}
+                    </small>
+                  </span>
+                  <button className="link" type="button" onClick={() => setDealOpen(item.id)}>
+                    {t.open}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button className="link with-icon" type="button" onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            {t.deals.newDeal}
+          </button>
+        </section>
+      )}
+      {seesOrders && <OrdersPart clientId={client.id} onOpen={setOrderOpen} />}
+      {seesOrders && <SalesPart clientId={client.id} />}
+      <CarePart
+        me={props.me}
+        clientId={client.id}
+        turn={turn}
+        onSample={setSampleOpen}
+        onClaim={setClaimOpen}
+      />
+      {props.me.actions.includes("clients.act") && <ActPart clientId={client.id} />}
+      {/* Сначала работа с клиентом, потом то, что меняют редко: профиль и согласие (T62). */}
+      <ProfilePart clientId={client.id} canEdit={props.canEdit} />
       <section className="card-part consent-part">
         <h3>{card.consent}</h3>
         <p className="muted">
@@ -244,49 +342,6 @@ export default function ClientCard(props: {
         )}
         {consentError && <ErrorLine text={consentError} />}
       </section>
-      <ProfilePart clientId={client.id} canEdit={props.canEdit} />
-      {client.note && (
-        <section className="card-part">
-          <h3>{card.note}</h3>
-          <p className="note">{client.note}</p>
-        </section>
-      )}
-      {canDeal && (
-        <section className="card-part">
-          <h3>{t.deals.inCard}</h3>
-          <ul className="merges">
-            {deals.map((item) => (
-              <li key={item.id}>
-                <span>
-                  <b>{t.dealFunnels[item.funnel] ?? item.funnel}</b>
-                  <small>
-                    {[
-                      item.result === "open"
-                        ? stageName(item.funnel, item.stage)
-                        : item.result === "won"
-                          ? t.deals.resultWon
-                          : t.deals.resultLost(t.dealReasons[item.lost_reason] ?? item.lost_reason),
-                      item.owner,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                </span>
-                <button className="link" type="button" onClick={() => setDealOpen(item.id)}>
-                  {t.open}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button className="link with-icon" type="button" onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" />
-            {t.deals.newDeal}
-          </button>
-        </section>
-      )}
-      {seesOrders && <OrdersPart clientId={client.id} onOpen={setOrderOpen} />}
-      {seesOrders && <SalesPart clientId={client.id} />}
-      {props.me.actions.includes("clients.act") && <ActPart clientId={client.id} />}
       {merges.length > 0 && (
         <section className="card-part">
           <h3>{t.clients.merges.title}</h3>
@@ -298,7 +353,7 @@ export default function ClientCard(props: {
                   <small>
                     {[
                       merge.city,
-                      formatDate(merge.created_at.slice(0, 10)),
+                      formatDate(merge.created_at),
                       merge.auto
                         ? t.clients.merges.auto
                         : merge.by
@@ -307,7 +362,7 @@ export default function ClientCard(props: {
                       merge.undone ? t.clients.merges.undone : "",
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                 </span>
                 {props.canUndo && !merge.undone && (
@@ -329,10 +384,11 @@ export default function ClientCard(props: {
       )}
     </>
   );
+  const name = cardName(client.name, props.called);
   if (props.frame !== "panel")
     return (
       window ?? (
-        <Modal title={client.name} onClose={onClose}>
+        <Modal title={name} onClose={onClose}>
           {body}
         </Modal>
       )
@@ -340,9 +396,9 @@ export default function ClientCard(props: {
   // Панель справа: карточка остаётся на экране, окно сделки или заказа встаёт поверх.
   return (
     <>
-      <aside className="client-panel" aria-label={client.name}>
+      <aside className="client-panel" aria-label={name}>
         <header className="panel-head">
-          <h2>{client.name}</h2>
+          <h2>{name}</h2>
           <button
             className="icon-button"
             type="button"

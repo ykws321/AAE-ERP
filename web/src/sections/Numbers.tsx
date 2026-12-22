@@ -14,12 +14,12 @@ import {
 } from "lucide-react";
 import { postJson } from "../api";
 import type { Me } from "../api";
-import { clockOptions, formatCount, formatMoment, formatPhone } from "../format";
+import { DOT, clockOptions, formatCount, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
 import { t } from "../strings";
 import type { ChatChannel, ChatChannels } from "../types";
-import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import { ActionMenu, Empty, ErrorLine, HeadAction, Modal, TextField } from "../ui";
 import { useStudies } from "../study";
 import StudyLine from "./StudyLine";
 
@@ -611,24 +611,22 @@ export default function Numbers(props: {
     void act(() => postJson(`${API}/${channel.id}/pause`, { paused: false }));
   }
 
-  if (!data) return <p className="muted">{t.loading}</p>;
+  if (!data) return <p className="muted loading">{t.loading}</p>;
   return (
     <>
       {canManage && (
-        <div className="toolbar">
+        <HeadAction>
+          <ActionMenu
+            items={[
+              { label: t.chat.addMailbox, icon: Mail, onPick: () => setEditing("email") },
+              { label: t.chat.addInstagram, icon: AtSign, onPick: () => setEditing("instagram") },
+            ]}
+          />
           <button className="primary compact" type="button" onClick={() => setEditing("whatsapp")}>
             <Plus aria-hidden="true" />
             {t.chat.addNumber}
           </button>
-          <button className="ghost compact" type="button" onClick={() => setEditing("email")}>
-            <Mail aria-hidden="true" />
-            {t.chat.addMailbox}
-          </button>
-          <button className="ghost compact" type="button" onClick={() => setEditing("instagram")}>
-            <AtSign aria-hidden="true" />
-            {t.chat.addInstagram}
-          </button>
-        </div>
+        </HeadAction>
       )}
       {error && <ErrorLine text={error} />}
       {data.items.length === 0 && (
@@ -667,7 +665,7 @@ export default function Numbers(props: {
                 </p>
               )}
               <p className="num">
-                {[t.chatKinds[channel.kind], address].filter(Boolean).join(" · ")}
+                {[t.chatKinds[channel.kind], address].filter(Boolean).join(DOT)}
               </p>
               {channel.link_error && (
                 <p className="pause-note" role="status">

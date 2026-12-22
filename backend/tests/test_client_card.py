@@ -267,7 +267,7 @@ def merged_pair(client):
 
 
 def test_head_undoes_a_merge(client, make_user):
-    head = make_user(role=Role.SALES_HEAD)
+    head = make_user(role=Role.SALES_HEAD, first_name="Алия", last_name="Рахим")
     do_login(client)
     kept, gone, entry = merged_pair(client)
     kept.refresh_from_db()
@@ -277,7 +277,7 @@ def test_head_undoes_a_merge(client, make_user):
     post_json(client, f"{CLIENTS}/{kept.id}", {"contact_person": "Айгуль Сериковна"})
     history = client.get(f"{CLIENTS}/{kept.id}/merges").json()
     assert [(m["id"], m["name"], m["auto"], m["by"], m["undone"]) for m in history] == [
-        (entry.id, "ИП Сластена", False, head.email, False)
+        (entry.id, "ИП Сластена", False, "Алия Рахим", False)
     ]
 
     undone = post_json(client, f"{CLIENTS}/merges/{entry.id}/undo")

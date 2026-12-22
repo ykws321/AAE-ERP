@@ -1,10 +1,10 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { OctagonX, Pause, Pencil, Play, Plus, Power, Search } from "lucide-react";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatCount, formatDate, formatMoment } from "../format";
+import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
@@ -19,7 +19,7 @@ import type {
   AgentState,
   AgentStudy,
 } from "../types";
-import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
+import { Empty, ErrorLine, HeadAction, Modal, PageHint, SectionHead } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
 import { EffortField, ModelField } from "./EngineFields";
@@ -36,7 +36,7 @@ export default function Agent({ me }: { me: Me }) {
   const canChat = me.menu.includes("chat");
   const [state, setState] = useState<AgentState | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("launches");
+  const [tab, setTab] = useStartView<Tab>("launches");
   const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(() => setTurn((value) => value + 1), []);
@@ -71,45 +71,39 @@ export default function Agent({ me }: { me: Me }) {
   const tabs: Tab[] = ["launches", "skills"];
   if (state?.can_review) tabs.push("review", "journal", "learning");
   if (state?.can_edit) tabs.push("costs");
-  const pick = useCallback((key: string) => setTab(key as Tab), []);
-  useViews(
-    state && tabs.length > 1 ? tabs.map((key) => ({ key, label: p.tabs[key] })) : null,
-    tab,
-    pick,
-  );
+  const pick = useCallback((key: string) => setTab(key as Tab), [setTab]);
+  useViews(state ? tabs.map((key) => ({ key, label: p.tabs[key] })) : null, tab, pick);
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-        <div className="head-actions">
-          {state && !state.stopped && state.can_stop && (
-            <button
-              className="primary compact danger"
-              type="button"
-              disabled={busy}
-              onClick={() => void flip(true)}
-            >
-              <OctagonX aria-hidden="true" />
-              {p.stop}
-            </button>
-          )}
-          {state?.stopped && state.can_resume && (
-            <button
-              className="primary compact"
-              type="button"
-              disabled={busy}
-              onClick={() => void flip(false)}
-            >
-              <Play aria-hidden="true" />
-              {p.resume}
-            </button>
-          )}
-        </div>
-      </div>
+      <SectionHead>
+        {state && !state.stopped && state.can_stop && (
+          <button
+            className="ghost compact danger with-icon slim"
+            type="button"
+            title={p.stopHint}
+            disabled={busy}
+            onClick={() => void flip(true)}
+          >
+            <OctagonX aria-hidden="true" />
+            {p.stop}
+          </button>
+        )}
+        {state?.stopped && state.can_resume && (
+          <button
+            className="primary compact"
+            type="button"
+            disabled={busy}
+            onClick={() => void flip(false)}
+          >
+            <Play aria-hidden="true" />
+            {p.resume}
+          </button>
+        )}
+      </SectionHead>
       {state && <StateLine state={state} />}
       {error && <ErrorLine text={error} onRetry={refresh} />}
-      {!state && !error && <p className="muted">{t.loading}</p>}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && tab === "launches" && (
         <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
       )}
@@ -172,19 +166,22 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
     }
   }
 
-  if (!data) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  if (!data)
+    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
   return (
     <>
       {data.can_edit && (
-        <div className="toolbar">
+        <HeadAction>
           <button className="primary compact" type="button" onClick={() => setEditing("new")}>
             <Plus aria-hidden="true" />
             {p.add}
           </button>
-        </div>
+        </HeadAction>
       )}
       {error && <ErrorLine text={error} />}
-      {data.items.length === 0 && <Empty title={p.noLaunches} hint={p.noLaunchesHint} />}
+      {data.items.length === 0 && (
+        <Empty title={p.noLaunches} hint={data.can_edit ? p.noLaunchesHint : undefined} />
+      )}
       <ul className="numbers agent-cards">
         {data.items.map((launch) => (
           <li key={launch.id} className="number-card">
@@ -263,9 +260,11 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
     <>
       <header>
         <b>{launch.name || (t.agentSkills[launch.skill] ?? launch.skill)}</b>
-        <span className="badge">{t.agentFunctions[launch.function] ?? launch.function}</span>
-        <span className={`badge ${STATE_BADGE[launch.state] ?? ""}`}>
-          {t.agentStates[launch.state] ?? launch.state}
+        <span className="badges">
+          <span className="badge">{t.agentFunctions[launch.function] ?? launch.function}</span>
+          <span className={`badge ${STATE_BADGE[launch.state] ?? ""}`}>
+            {t.agentStates[launch.state] ?? launch.state}
+          </span>
         </span>
       </header>
       {launch.state === "paused" && launch.reason && (
@@ -335,7 +334,7 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
 }
 
 function percent(part: number, whole: number): string {
-  return whole ? `${Math.round((part * 100) / whole)}%` : "—";
+  return whole ? `${Math.round((part * 100) / whole)}\u00a0%` : "—";
 }
 
 // Таблица чисел: на компьютере — колонки, на телефоне — подписи у каждого числа.
@@ -680,7 +679,7 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
   return (
     <>
       {todo ? (
-        <p className="muted">{p.todoHint}</p>
+        <PageHint text={p.todoHint} />
       ) : (
         <div className="toolbar">
           <label className="search">
@@ -753,7 +752,7 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
           {list.busy ? t.loading : t.more}
         </button>
       )}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
     </>
   );
 }
@@ -793,16 +792,18 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
           <b>{run.who}</b>
         )}
         <span className="muted num">{formatMoment(run.created_at)}</span>
-        <span className="badge">{t.agentSkills[run.skill] ?? run.skill}</span>
-        {run.probe && (
-          <span className="badge">{p.probeBadge(run.probe.title, run.probe.number)}</span>
-        )}
-        <span className={`badge run-${run.status}`}>{t.agentRuns[run.status] ?? run.status}</span>
-        {run.review && (
-          <span className={`badge review-${run.review}`}>
-            {p.reviewed(t.agentReviews[run.review] ?? run.review, run.reviewed_by)}
-          </span>
-        )}
+        <span className="badges">
+          <span className="badge">{t.agentSkills[run.skill] ?? run.skill}</span>
+          {run.probe && (
+            <span className="badge">{p.probeBadge(run.probe.title, run.probe.number)}</span>
+          )}
+          <span className={`badge run-${run.status}`}>{t.agentRuns[run.status] ?? run.status}</span>
+          {run.review && (
+            <span className={`badge review-${run.review}`}>
+              {p.reviewed(t.agentReviews[run.review] ?? run.review, run.reviewed_by)}
+            </span>
+          )}
+        </span>
       </header>
       <dl>
         <dt>{p.client}</dt>
@@ -937,7 +938,7 @@ function Learning() {
     return error ? (
       <ErrorLine text={error} onRetry={refresh} />
     ) : (
-      <p className="muted">{t.loading}</p>
+      <p className="muted loading">{t.loading}</p>
     );
   const chat = data.examples.chat ?? 0;
   const draft = data.examples.draft ?? 0;
@@ -1000,7 +1001,7 @@ function Learning() {
             {list.busy ? t.loading : t.more}
           </button>
         )}
-        {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+        {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       </section>
     </>
   );
@@ -1139,9 +1140,6 @@ function LessonCard(props: {
             />
           </label>
           <div className="actions">
-            <button className="primary compact" type="submit" disabled={busy}>
-              {l.save}
-            </button>
             <button
               className="ghost compact"
               type="button"
@@ -1149,6 +1147,9 @@ function LessonCard(props: {
               onClick={() => setEditing(false)}
             >
               {l.cancel}
+            </button>
+            <button className="primary compact" type="submit" disabled={busy}>
+              {l.save}
             </button>
           </div>
         </form>
@@ -1161,7 +1162,12 @@ function LessonCard(props: {
             <dt>{l.comment}</dt>
             <dd>
               {lesson.comment}
-              {lesson.author && <span className="muted"> · {lesson.author}</span>}
+              {lesson.author && (
+                <span className="muted">
+                  {DOT}
+                  {lesson.author}
+                </span>
+              )}
             </dd>
           </>
         )}
@@ -1198,16 +1204,6 @@ function LessonCard(props: {
             <Pencil aria-hidden="true" />
             {l.edit}
           </button>
-          {lesson.text && lesson.state !== "on" && (
-            <button
-              className="primary compact"
-              type="button"
-              disabled={busy}
-              onClick={() => void save({ state: "on" })}
-            >
-              {lesson.state === "held" ? l.accept : l.turnOn}
-            </button>
-          )}
           {lesson.state === "on" && (
             <button
               className="ghost compact"
@@ -1216,6 +1212,16 @@ function LessonCard(props: {
               onClick={() => void save({ state: "off" })}
             >
               {l.turnOff}
+            </button>
+          )}
+          {lesson.text && lesson.state !== "on" && (
+            <button
+              className="primary compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void save({ state: "on" })}
+            >
+              {lesson.state === "held" ? l.accept : l.turnOn}
             </button>
           )}
         </div>
@@ -1241,7 +1247,8 @@ function Costs() {
     };
   }, []);
 
-  if (!rows) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  if (!rows)
+    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
   const sum = (pick: (row: AgentCost) => number) => rows.reduce((all, row) => all + pick(row), 0);
   const own: Record<string, string> = { button: p.button, learning: p.learningCost };
   const name = (skill: string) => own[skill] ?? t.agentSkills[skill] ?? skill;
@@ -1256,8 +1263,8 @@ function Costs() {
           head={p.costsHead}
           rows={[
             ...rows.map((row) => [
-              formatDate(row.day),
               name(row.skill),
+              formatDate(row.day),
               row.calls,
               row.tokens_in,
               row.tokens_out,

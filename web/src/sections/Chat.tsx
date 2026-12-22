@@ -22,13 +22,22 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { browserStore as storage } from "../browser";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatMoment, formatPhone } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
+import { DOT, formatMoment, formatPhone } from "../format";
+import { problemText, useDebounced, usePhone } from "../hooks";
+import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
-import { canForward, copyText, joinTexts, opensUp, plainText, toggleId } from "../messages";
+import {
+  canForward,
+  chooseHint,
+  copyText,
+  joinTexts,
+  opensUp,
+  plainText,
+  toggleId,
+} from "../messages";
 import { callText, errorText, lastLine, t } from "../strings";
 import type {
   AgentPolicy,
@@ -47,34 +56,45 @@ import type { MenuAction } from "./MessageMenu";
 import VoicePlayer from "./VoicePlayer";
 import Numbers from "./Numbers";
 import ClientPanel from "./ClientPanel";
-import { profileStart, rememberProfile } from "../panel";
+import { useProfile } from "../panel";
 
 const API = "/api/v1/chat";
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
 const LIST_EVERY = 10000;
 const FEED_EVERY = 5000;
 
-// Имя клиента из карточки. Экран показывает его, когда оно отличается от имени собеседника.
-function clientLabel(dialog: ChatDialog): string {
-  return dialog.client && dialog.client !== dialog.title ? dialog.client : "";
-}
-
 function Attachment({ message, mail = false }: { message: ChatMessage; mail?: boolean }) {
   const media = message.media;
+  const [broken, setBroken] = useState(false);
   if (!media) {
     if (!message.media_error) return null;
     // Вложение письма система не сохранила: оно больше предела или пустое (S25).
     return <p className="msg-note">{mail ? t.chat.mediaLostMail : t.chat.mediaLost}</p>;
   }
+  // Файл есть в списке, но не открылся: вместо значка битой картинки — причина и что сделать.
+  if (broken) return <p className="msg-note">{t.chat.mediaBroken}</p>;
   if (message.kind === "image") {
     return (
       <a className="msg-media" href={media.url} target="_blank" rel="noreferrer">
-        <img src={media.url} alt={media.name || t.chat.photo} loading="lazy" />
+        <img
+          src={media.url}
+          alt={(mail && media.name) || t.chat.photo}
+          loading="lazy"
+          onError={() => setBroken(true)}
+        />
       </a>
     );
   }
   if (message.kind === "video") {
-    return <video className="msg-media" src={media.url} controls preload="metadata" />;
+    return (
+      <video
+        className="msg-media"
+        src={media.url}
+        controls
+        preload="metadata"
+        onError={() => setBroken(true)}
+      />
+    );
   }
   if (message.kind === "voice" || message.kind === "audio") {
     return <VoicePlayer src={media.url} />;
@@ -372,11 +392,11 @@ function Bubble(props: {
         {message.pinned && <Pin role="img" aria-label={t.chat.pinnedMark} />}
         {message.starred && <Star role="img" aria-label={t.chat.starredMark} />}
         {formatMoment(message.sent_at)}
-        {out && from ? ` · ${from}` : ""}
-        {out ? ` · ${t.chatStatus[message.status] ?? message.status}` : ""}
+        {out && from ? `\u00a0· ${from}` : ""}
+        {out ? `\u00a0· ${t.chatStatus[message.status] ?? message.status}` : ""}
         {message.edited && (
           <>
-            {" · "}
+            {"\u00a0· "}
             <button
               className="link"
               type="button"
@@ -659,23 +679,18 @@ function Feed(props: {
           {dialog && (
             <>
               <div className="chat-who">
-                <b>
-                  {dialog.title || formatPhone(dialog.phone) || dialog.address || dialog.channel}
-                </b>
+                <b>{dialogName(dialog)}</b>
                 <small className="num">
-                  {[
-                    formatPhone(dialog.phone) || dialog.address,
+                  {dialogFacts(dialog, [
                     dialog.is_staff
                       ? t.chat.staffBadge
                       : dialog.client_id
-                        ? clientLabel(dialog)
+                        ? dialog.client
                         : t.chat.noCard,
                     dialog.channel,
                     feed?.stopped ? t.chat.stopBadge : "",
                     dialog.human_only && !dialog.is_staff ? t.chat.humanBadge : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  ]).join(DOT)}
                 </small>
               </div>
               {withProfile && (
@@ -796,7 +811,9 @@ function Feed(props: {
             {feed.starred.map((row) => (
               <button key={row.id} type="button" onClick={() => jump(row.id)}>
                 <small className="num">
-                  {formatMoment(row.sent_at)} · {whoOf(row, dialog)}
+                  {formatMoment(row.sent_at)}
+                  {DOT}
+                  {whoOf(row, dialog)}
                 </small>
                 <span>{quoteLine(row)}</span>
               </button>
@@ -804,7 +821,7 @@ function Feed(props: {
           </section>
         )}
         {error && <ErrorLine text={error} onRetry={reload} />}
-        {!feed && !error && <p className="muted">{t.loading}</p>}
+        {!feed && !error && <p className="muted loading">{t.loading}</p>}
         {feed && (
           <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"}>
             {more && items.length >= 50 && (
@@ -980,13 +997,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
-  const [profile, setProfile] = useState(() =>
-    profileStart(storage(), window.matchMedia("(min-width: 1100px)").matches),
-  );
-  const pickProfile = useCallback((open: boolean) => {
-    setProfile(open);
-    rememberProfile(storage(), open);
-  }, []);
+  const [profile, pickProfile] = useProfile();
   const [channel, setChannel] = useState("");
   const [kind, setKind] = useState("");
   const [text, setText] = useState("");
@@ -995,6 +1006,11 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
+  // На телефоне диалог и карточка клиента закрывают список: «Назад» снимает их по 1 (D-201).
+  const phone = usePhone();
+  const alone = phone && view === "dialogs" && open !== null;
+  useLayer(alone, () => setOpen(null));
+  useLayer(alone && profile, () => pickProfile(false));
 
   useEffect(() => {
     let active = true;
@@ -1127,7 +1143,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
               </select>
             </div>
             {error && <ErrorLine text={error} onRetry={reload} />}
-            {!dialogs && !error && <p className="muted">{t.loading}</p>}
+            {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
             {dialogs && dialogs.length === 0 && (
               <p className="muted">
                 {channels?.items.length === 0 ? t.chat.noNumbersForYou : t.chat.noDialogs}
@@ -1142,12 +1158,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
                     aria-current={open === dialog.id}
                     onClick={() => setOpen(dialog.id)}
                   >
-                    <b>
-                      {dialog.title ||
-                        formatPhone(dialog.phone) ||
-                        dialog.address ||
-                        dialog.channel}
-                    </b>
+                    <b>{dialogName(dialog)}</b>
                     <small className="num">{formatMoment(dialog.last_at)}</small>
                     <span>
                       {dialog.is_personal
@@ -1169,7 +1180,9 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
                         )}
                         aria-hidden="true"
                       />
-                      {[dialog.client, dialog.channel].filter(Boolean).join(" · ")}
+                      {[...freshFacts(dialogName(dialog), [dialog.client]), dialog.channel]
+                        .map(nameText)
+                        .join(DOT)}
                     </small>
                   </button>
                 </li>
@@ -1177,7 +1190,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
             </ul>
           </section>
           {open === null ? (
-            <p className="chat-feed chat-empty muted">{t.chat.choose}</p>
+            <p className="chat-feed chat-empty muted">{chooseHint(dialogs)}</p>
           ) : (
             <Feed
               key={open}

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { getJson, postJson } from "../api";
-import { formatDate, formatPhone } from "../format";
+import { DOT, formatDate, formatPhone } from "../format";
 import { problemText, useList } from "../hooks";
 import { t } from "../strings";
 import type { Client, Pair, PairPage } from "../types";
+import { nameText } from "../dialogName";
 import { ErrorLine, Modal } from "../ui";
 
 const PAIRS = "/api/v1/clients/pairs";
@@ -15,18 +16,18 @@ function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep?
     client.activity,
     client.status ? t.clientStatus[client.status] : "",
     formatDate(client.last_contact_on),
-    client.manager_name,
+    client.manager_name || client.owner_name,
   ];
   return (
     <div className="side">
       <div className="side-text">
-        <b>{client.name}</b>
+        <b>{nameText(client.name)}</b>
         <span className="num">
           {client.contacts.length > 0
             ? client.contacts.map((contact) => formatPhone(contact.phone)).join(", ")
             : t.clients.noPhone}
         </span>
-        <small>{facts.filter(Boolean).join(" · ")}</small>
+        <small>{facts.filter(Boolean).join(DOT)}</small>
         {client.note && <small className="side-note">{client.note}</small>}
       </div>
       {onKeep && (
@@ -39,7 +40,7 @@ function Side({ client, busy, onKeep }: { client: Client; busy: boolean; onKeep?
 }
 
 // Вопросы о похожих клиентах. Человек отвечает: 1 клиент или 2 разных.
-// head — у человека есть право руководителя: новый поиск и пары 2 разных исполнителей.
+// head — у человека есть право руководителя: новый поиск и пары 2 разных менеджеров.
 export default function Pairs({
   head,
   onClose,

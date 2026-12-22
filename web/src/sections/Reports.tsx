@@ -1,32 +1,39 @@
 import { FileDown, Percent, Target } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getJson, postFile } from "../api";
+import type { Me } from "../api";
 import { problemText } from "../hooks";
-import { useViews } from "../nav";
+import { tilePlace } from "../dayViews";
+import { OpenSection, useViews, StartView } from "../nav";
 import { saveFile } from "../prices";
 import {
+  asCards,
   cellText,
+  clientOf,
   fileLabels,
   formatMetric,
+  formatTile,
   headLabel,
   itemLabel,
+  orderIds,
   PERIODS,
   periodOf,
+  TEXT_KINDS,
 } from "../reports";
-import type { Preset } from "../reports";
+import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
+import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
+import OrderName from "./OrderName";
 import PlanWindow from "./PlanWindow";
 
 const API = "/api/v1/reports";
 const r = t.reports;
 
 // Полосы: 1 цвет (величина), подпись и число рядом с полосой. Таблица ниже даёт те же числа.
-// Столбцы со словами, а не числами: выравнивание влево.
-const TEXT_KINDS = new Set(["text", "reason"]);
 
 function Bars({ bar }: { bar: ReportBar }) {
   const values = bar.items.map((item) => Number(item.value) || 0);
@@ -52,13 +59,28 @@ function Bars({ bar }: { bar: ReportBar }) {
   );
 }
 
+// Ячейка таблицы: номер заказа и имя клиента открывают свою карточку, остальное — текст.
+function Cell({ column, row }: { column: ReportTable["columns"][number]; row: ReportRow }) {
+  const value = row[column.key];
+  const client = clientOf(column.key, row);
+  if (client) return <ClientName id={client.id} name={client.name} />;
+  const ids = orderIds(column.key, value);
+  if (!ids) return cellText(column.key, column.kind, value);
+  return ids.map((id, place) => (
+    <Fragment key={id}>
+      {place > 0 && ", "}
+      <OrderName id={id} text={String(id)} />
+    </Fragment>
+  ));
+}
+
 function Table({ table }: { table: ReportTable }) {
   if (table.rows.length === 0) return null;
   return (
     <section className="report-part">
       <h2>{r.tables[table.key] ?? table.key}</h2>
       <div className="report-table-wrap">
-        <table className="report-table">
+        <table className={asCards(table.columns) ? "report-table cards" : "report-table"}>
           <thead>
             <tr>
               {table.columns.map((column) => (
@@ -72,8 +94,12 @@ function Table({ table }: { table: ReportTable }) {
             {table.rows.map((row, index) => (
               <tr key={index}>
                 {table.columns.map((column) => (
-                  <td key={column.key} className={TEXT_KINDS.has(column.kind) ? "" : "num"}>
-                    {cellText(column.key, column.kind, row[column.key])}
+                  <td
+                    key={column.key}
+                    className={TEXT_KINDS.has(column.kind) ? "" : "num"}
+                    data-title={headLabel(column.key)}
+                  >
+                    <Cell column={column} row={row} />
                   </td>
                 ))}
               </tr>
@@ -85,9 +111,24 @@ function Table({ table }: { table: ReportTable }) {
   );
 }
 
+// Правило расчёта панели. Стоит в подсказке раздела: на телефоне она свёрнута (T62).
+const PANEL_HINTS: Record<string, string> = {
+  plan: r.bonusHint,
+  mine: r.bonusHint,
+  agents: r.agentsHint,
+  forecast: r.forecastHint,
+  purchase: r.purchaseHint,
+  market: r.marketHint,
+  payments: r.paymentsHint,
+  reconcile: r.reconcileHint,
+};
+
 // Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
-export default function Reports() {
+export default function Reports({ me }: { me: Me }) {
+  const openSection = useContext(OpenSection);
   const [setup, setSetup] = useState<ReportSetup | null>(null);
+  // Панель, которую назвали адрес страницы или плитка дня.
+  const wanted = useRef(useContext(StartView));
   const [panel, setPanel] = useState("");
   const [preset, setPreset] = useState<Preset>("month");
   const [from, setFrom] = useState("");
@@ -106,7 +147,8 @@ export default function Reports() {
       .then((answer) => {
         if (!active) return;
         setSetup(answer);
-        setPanel(answer.panels[0] ?? "");
+        const first = answer.panels.find((name) => name === wanted.current) ?? answer.panels[0];
+        setPanel(first ?? "");
         const period = periodOf("month", answer.today);
         setFrom(period.from);
         setTo(period.to);
@@ -177,10 +219,27 @@ export default function Reports() {
   const empty = shown && shown.tiles.every((tile) => !tile.value);
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      <p className="muted hint-line">{r.hint}</p>
+      <SectionHead
+        hint={[
+          r.hint,
+          panel && !dated ? r.onDayHint : "",
+          PANEL_HINTS[panel] ?? "",
+          shown?.tiles.some((tile) => tile.key === "margin_1c") ? r.marginHint : "",
+        ].filter(Boolean)}
+      >
+        {setup?.export && shown && (
+          <button
+            type="button"
+            className="ghost with-icon tight slim"
+            title={r.export}
+            disabled={saving}
+            onClick={() => void download()}
+          >
+            <FileDown size={16} aria-hidden="true" />
+            <span>{saving ? r.exporting : r.export}</span>
+          </button>
+        )}
+      </SectionHead>
       {setup && setup.panels.length === 0 && <Empty title={r.noPanels} />}
       {setup && panel && (
         <div className="toolbar report-tools">
@@ -198,7 +257,7 @@ export default function Reports() {
             </select>
           )}
           {dated && preset === "custom" && (
-            <>
+            <div className="day-range">
               <label className="day-field">
                 <span>{r.dayFrom}</span>
                 <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
@@ -207,7 +266,7 @@ export default function Reports() {
                 <span>{r.dayTo}</span>
                 <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
               </label>
-            </>
+            </div>
           )}
           {withDocs && (
             <select
@@ -232,45 +291,44 @@ export default function Reports() {
               {r.rulesOpen}
             </button>
           )}
-          {setup.export && shown && (
-            <button
-              type="button"
-              className="ghost with-icon"
-              disabled={saving}
-              onClick={() => void download()}
-            >
-              <FileDown size={16} aria-hidden="true" />
-              {saving ? r.exporting : r.export}
-            </button>
-          )}
         </div>
-      )}
-      {!dated && <p className="muted">{r.onDayHint}</p>}
-      {(panel === "plan" || panel === "mine") && <p className="muted">{r.bonusHint}</p>}
-      {panel === "agents" && <p className="muted">{r.agentsHint}</p>}
-      {panel === "forecast" && <p className="muted">{r.forecastHint}</p>}
-      {panel === "purchase" && <p className="muted">{r.purchaseHint}</p>}
-      {panel === "market" && <p className="muted">{r.marketHint}</p>}
-      {panel === "payments" && <p className="muted">{r.paymentsHint}</p>}
-      {shown?.tiles.some((tile) => tile.key === "margin_1c") && (
-        <p className="muted">{r.marginHint}</p>
       )}
       {dialog === "plan" && shown && (
         <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
       )}
       {dialog === "rules" && setup && <BonusGrids today={setup.today} onClose={closed} />}
       {error && <ErrorLine text={error} />}
-      {!shown && !error && setup && setup.panels.length > 0 && <p className="muted">{t.loading}</p>}
+      {!shown && !error && setup && setup.panels.length > 0 && (
+        <p className="muted loading">{t.loading}</p>
+      )}
       {shown && (
         <>
-          <div className="stat-tiles">
-            {shown.tiles.map((tile) => (
-              <div className="stat-tile" key={tile.key}>
-                <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
-                <b className="num">{formatMetric(tile.kind, tile.value)}</b>
-              </div>
-            ))}
-          </div>
+          <Tiles>
+            {shown.tiles.map((tile) => {
+              const body = (
+                <>
+                  <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
+                  <b className="num">{formatTile(tile.kind, tile.value)}</b>
+                </>
+              );
+              // Число из другого раздела открывает свой список (D-200).
+              const place = tilePlace(tile.key, me.menu);
+              return place && place[0] !== "reports" ? (
+                <button
+                  className="stat-tile"
+                  type="button"
+                  key={tile.key}
+                  onClick={() => openSection(...place)}
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="stat-tile" key={tile.key}>
+                  {body}
+                </div>
+              );
+            })}
+          </Tiles>
           {empty && <p className="muted">{r.noData}</p>}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {shown.bars.map((bar) => (

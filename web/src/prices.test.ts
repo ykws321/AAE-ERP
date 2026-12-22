@@ -77,8 +77,8 @@ describe("состав прайса", () => {
 
 describe("строки прайса", () => {
   it("пишет цену с тенге и «по запросу» без цены", () => {
-    expect(priceText("12500.00", setup.price_types[0])).toBe(`12${NBSP}500 ₸`);
-    expect(priceText("99.50", { id: 1, name: "USD", currency: "USD" })).toBe("99,50 $");
+    expect(priceText("12500.00", setup.price_types[0])).toBe(`12${NBSP}500${NBSP}₸`);
+    expect(priceText("99.50", { id: 1, name: "USD", currency: "USD" })).toBe(`99,50${NBSP}$`);
     expect(priceText("10.00", { id: 1, name: "Без валюты", currency: "" })).toBe("10");
     expect(priceText(null, setup.price_types[0])).toBe("по запросу");
   });

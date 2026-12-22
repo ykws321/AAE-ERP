@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { exitMs, playLeave } from "./motion";
+import { exitMs, playLeave, unseen } from "./motion";
 
 describe("движение: уход копии (D-150)", () => {
   afterEach(() => {
@@ -41,5 +41,37 @@ describe("движение: уход копии (D-150)", () => {
     playLeave(document.createElement("div"), new DOMRect(0, 0, 10, 10));
     expect(document.body.children.length).toBe(0);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("ожидание ответа (T62, круг 22)", () => {
+  const box = (inside: string) => {
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML = `<div class="modal-body">${inside}</div>`;
+    return dialog;
+  };
+
+  it("окно, которое ещё не показалось, уходит без копии; показанное — с ней", () => {
+    const waiting = box('<p class="muted loading">Загрузка…</p>');
+    expect(unseen(waiting, 200)).toBe(true);
+    expect(unseen(waiting, 900)).toBe(false);
+    expect(unseen(box("<p>Карточка</p>"), 200)).toBe(false);
+    // Ждёт часть карточки, а не окно: само окно человек уже видит.
+    expect(unseen(box('<section><p class="muted loading">Загрузка…</p></section>'), 200)).toBe(
+      false,
+    );
+  });
+
+  it("каждая строка «Загрузка…» ждёт перед показом", () => {
+    const files = import.meta.glob<string>(["./sections/*.tsx", "./App.tsx"], {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const lines = Object.values(files).flatMap((text) => [
+      ...text.matchAll(/<p className="([^"]*)">\{t\.loading\}<\/p>/g),
+    ]);
+    expect(lines.length).toBeGreaterThan(50);
+    expect(lines.filter(([, name]) => !name.split(" ").includes("loading"))).toEqual([]);
   });
 });

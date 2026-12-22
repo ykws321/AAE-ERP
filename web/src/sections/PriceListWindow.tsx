@@ -109,7 +109,7 @@ export default function PriceListWindow(props: {
             </label>
           </>
         )}
-        {!templates && !error && <p className="muted">{t.loading}</p>}
+        {!templates && !error && <p className="muted loading">{t.loading}</p>}
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !chosen}>

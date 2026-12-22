@@ -149,8 +149,16 @@ def test_sample_request_rules_and_scope(client, staff, goods):
     assert [line["quantity"] for line in one["lines"]] == ["2.000"]
     assert ask(client, deal_id, goods, note="я" * 501).json() == {"error": "too_long"}
 
+    # Карточка клиента: его заявки во всех состояниях; чужой клиент — пусто (T62).
+    owner_id = one["client"]["id"]
+    assert [row["id"] for row in client.get(SAMPLES, {"client_id": owner_id}).json()["items"]] == [
+        one["id"]
+    ]
+    assert client.get(SAMPLES, {"client_id": owner_id + 1000}).json()["total"] == 0
+
     # Чужую сделку менеджер не видит; другой менеджер не видит чужую заявку.
     login(client, staff["other"])
+    assert client.get(SAMPLES, {"client_id": owner_id}).json()["total"] == 0
     assert ask(client, deal_id, goods).json() == {"error": "not_found"}
     assert client.get(f"{SAMPLES}/{one['id']}").json() == {"error": "not_found"}
     assert client.get(SAMPLES).json()["total"] == 0
@@ -170,6 +178,7 @@ def test_sample_request_rules_and_scope(client, staff, goods):
     # Отмена до выдачи; после отмены склад заявку не видит и не выдаёт.
     cancelled = post_json(client, f"{SAMPLES}/{one['id']}/cancel").json()
     assert cancelled["status"] == "cancelled"
+    assert client.get(SAMPLES, {"client_id": owner_id}).json()["total"] == 1
     assert post_json(client, f"{SAMPLES}/{one['id']}/cancel").json() == {"error": "sample_status"}
     login(client, staff["store"])
     assert post_json(client, f"{STOCK}/{one['id']}/issue").json() == {"error": "sample_status"}
@@ -221,3 +230,15 @@ def test_head_sees_all_and_the_menu_has_samples(client, staff, goods):
     assert "samples" in me["menu"]
     login(client, staff["tech"])
     assert client.get("/api/v1/me").json()["menu"][0] == "samples"  # главный экран технолога
+
+
+def test_people_are_named_by_name_and_only_then_by_mail(client, make_user, goods):
+    """T62: в заявке стоял адрес почты менеджера. Имя есть — имя, имени нет — почта."""
+    from apps.accounts.service import person_name
+
+    named = make_user(email="n1@example.kz", first_name="Дана", last_name="Сеитова")
+    login(client, named)
+    deal_id = deal_at_samples(client, named)
+    assert ask(client, deal_id, goods).json()["owner"] == "Дана Сеитова"
+    assert person_name(make_user(email="n2@example.kz")) == "n2@example.kz"
+    assert person_name(None) == ""

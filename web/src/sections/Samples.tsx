@@ -3,13 +3,17 @@ import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatMoment, formatPack } from "../format";
+import { DOT, formatMoment, formatPack, momentFact } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
-import { Empty, ErrorLine, Modal, NoteLine, PageTitle, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, SectionHead, TextField } from "../ui";
+import { ofView } from "../viewPage";
+import type { OfView } from "../viewPage";
 import type { Note } from "../ui";
+import ClientName from "./ClientName";
+import { nameText } from "../dialogName";
 
 const API = "/api/v1/samples";
 const s = t.samples;
@@ -25,15 +29,21 @@ export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDe
   return (
     <button className="deal-card order-card" type="button" onClick={props.onOpen}>
       <span className="order-card-top">
-        {props.inDeal ? <b className="num">{s.title(row.id)}</b> : <b>{row.client.name}</b>}
-        {!props.inDeal && <span className="num">{s.title(row.id)}</span>}
+        {props.inDeal ? (
+          <b className="num">{s.title(row.id)}</b>
+        ) : (
+          <b>{nameText(row.client.name)}</b>
+        )}
+        {!props.inDeal && <span className="num">{s.short(row.id)}</span>}
       </span>
       <span className="badge">{s.status[row.status]}</span>
       <small>
-        {row.lines.map((line) => `${line.name} ${formatPack(line.quantity, line.unit)}`).join(", ")}
+        {row.lines
+          .map((line) => `${line.name}\u00a0—\u00a0${formatPack(line.quantity, line.unit)}`)
+          .join("; ")}
       </small>
       <small>
-        {[row.owner, formatMoment(row.issued_at ?? row.created_at)].filter(Boolean).join(" · ")}
+        {[row.owner, formatMoment(row.issued_at ?? row.created_at)].filter(Boolean).join(DOT)}
       </small>
     </button>
   );
@@ -51,6 +61,8 @@ export function SampleWindow(props: {
 }) {
   const can = (action: string) => props.me.actions.includes(action);
   const [item, setItem] = useState<SampleRequest | null>(props.sample ?? null);
+  // Отменённую заявку технолог не дополняет: без заметки части «Заметка технолога» нет.
+  const writesTech = can("samples.tech") && item?.status !== "cancelled";
   const [tech, setTech] = useState(props.sample?.tech_note ?? "");
   const [result, setResult] = useState("");
   const [answer, setAnswer] = useState("");
@@ -103,12 +115,15 @@ export function SampleWindow(props: {
   return (
     <Modal title={item ? s.title(item.id) : s.newTitle} onClose={() => props.onClose(changed)} wide>
       {error && <ErrorLine text={error} />}
-      {!item && !error && <p className="muted">{t.loading}</p>}
+      {!item && !error && <p className="muted loading">{t.loading}</p>}
       {item && (
         <>
           <section className="card-part">
             <p>
-              <b>{item.client.name}</b> · <span className="badge">{s.status[item.status]}</span>
+              <b>
+                <ClientName id={item.client.id} name={item.client.name} />
+              </b>{" "}
+              <span className="badge">{s.status[item.status]}</span>
             </p>
             <ul className="sample-lines">
               {item.lines.map((line) => (
@@ -118,16 +133,20 @@ export function SampleWindow(props: {
                 </li>
               ))}
             </ul>
-            {item.note && <p className="form-hint">{item.note}</p>}
+            {item.note && (
+              <p>
+                {s.note}: {item.note}
+              </p>
+            )}
             <p className="muted num">
               {[
                 `${s.owner}: ${item.owner}`,
-                `${s.created}: ${formatMoment(item.created_at)}`,
-                item.issued_at ? `${s.issuedAt}: ${formatMoment(item.issued_at)}` : "",
-                item.done_at ? `${s.doneAt}: ${formatMoment(item.done_at)}` : "",
+                momentFact(s.created, item.created_at),
+                momentFact(s.issuedAt, item.issued_at),
+                momentFact(s.doneAt, item.done_at),
               ]
                 .filter(Boolean)
-                .join(" · ")}
+                .join(DOT)}
             </p>
           </section>
           {props.issuePath && item.status === "requested" && (
@@ -151,10 +170,10 @@ export function SampleWindow(props: {
               {item.result_note && <p>{item.result_note}</p>}
             </section>
           )}
-          {!props.issuePath && (item.tech_note || can("samples.tech")) && (
+          {!props.issuePath && (item.tech_note || writesTech) && (
             <section className="card-part">
               <h3>{s.techNote}</h3>
-              {can("samples.tech") && item.status !== "cancelled" ? (
+              {writesTech ? (
                 <form
                   className="form"
                   onSubmit={(event) => {
@@ -178,7 +197,7 @@ export function SampleWindow(props: {
             </section>
           )}
           {!props.issuePath && item.status === "issued" && can("samples.result") && (
-            <section className="card-part">
+            <section className="card-part step">
               <form className="form" onSubmit={saveResult}>
                 <fieldset className="checks">
                   <legend>{s.result}</legend>
@@ -349,8 +368,9 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
 
 // Раздел «Образцы»: заявки по состоянию. Технолог видит все заявки, менеджер — свои.
 export default function Samples({ me }: { me: Me }) {
-  const [view, setView] = useState<View>("requested");
-  const [data, setData] = useState<SamplePage | null>(null);
+  const [view, setView] = useStartView<View>("requested");
+  const [data, setData] = useState<OfView<SamplePage> | null>(null);
+  const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
@@ -375,24 +395,21 @@ export default function Samples({ me }: { me: Me }) {
     load()
       .then((page) => {
         if (mine !== ask.current) return;
-        setData(page);
+        setData({ ...page, view });
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [load, turn]);
+  }, [load, turn, view]);
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      <p className="muted hint-line">{s.hints[view]}</p>
+      <SectionHead hint={s.hints[view]} />
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
-      {data && data.items.length === 0 && <Empty title={s.empty[view]} />}
-      {data && data.items.length > 0 && (
+      {!shown && !error && <p className="muted loading">{t.loading}</p>}
+      {shown && shown.items.length === 0 && <Empty title={s.empty[view]} />}
+      {shown && shown.items.length > 0 && (
         <div className="order-attention">
-          {data.items.map((row) => (
+          {shown.items.map((row) => (
             <SampleCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
@@ -443,8 +460,8 @@ export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
         </div>
       )}
       {props.open && props.me.actions.includes("samples.request") && (
-        <div className="actions">
-          <button className="ghost with-icon" type="button" onClick={() => setForm(true)}>
+        <div className="deal-ends">
+          <button className="link with-icon" type="button" onClick={() => setForm(true)}>
             <Plus aria-hidden="true" />
             {s.ask}
           </button>

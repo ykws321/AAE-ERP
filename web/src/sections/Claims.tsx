@@ -1,41 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatMoment } from "../format";
+import { DOT, formatDate, momentFact } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { useViews } from "../nav";
+import { CLAIM_STEPS, claimStart } from "../care";
+import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
-import { Empty, ErrorLine, Modal, NoteLine, PageTitle, TextField } from "../ui";
+import { nameText } from "../dialogName";
+import { Empty, ErrorLine, Modal, NoteLine, SectionHead, TextField } from "../ui";
+import { ofView } from "../viewPage";
+import type { OfView } from "../viewPage";
 import type { Note } from "../ui";
 import { ClientPick } from "./Orders";
+import ClientName from "./ClientName";
+import OrderName from "./OrderName";
 
 const API = "/api/v1/claims";
 const c = t.claims;
 const VIEWS = ["accepted", "check", "decision", "execution", "closed"] as const;
 type View = (typeof VIEWS)[number];
-// Этап, где претензия ждёт человека: число цветное у того, кто её двигает.
-const WAITING: Record<string, string> = {
-  accepted: "claims.create",
-  check: "claims.check",
-  decision: "claims.decide",
-  execution: "claims.execute",
-};
 
 function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
   return (
     <button className="deal-card order-card" type="button" onClick={onOpen}>
       <span className="order-card-top">
-        <b>{row.client.name}</b>
+        <b>{nameText(row.client.name)}</b>
         <span className="num">{c.title(row.id)}</span>
       </span>
       <span className="badge">{c.status[row.status]}</span>
       {row.late && <span className="badge late">{c.late}</span>}
-      <small>{[row.product?.name, row.batch, row.problem].filter(Boolean).join(" · ")}</small>
+      <small>{[row.product?.name, row.batch, row.problem].filter(Boolean).join(DOT)}</small>
       <small>
-        {[row.owner, `${c.due}: ${formatMoment(row.due_at)}`].filter(Boolean).join(" · ")}
+        {[row.owner, row.status !== "closed" && momentFact(c.due, row.due_at)]
+          .filter(Boolean)
+          .join(DOT)}
       </small>
     </button>
   );
@@ -101,6 +102,7 @@ function ClaimFacts(props: {
   busy: boolean;
   onSave: (body: Record<string, unknown>) => void;
 }) {
+  const kept = props.claim?.order_id ?? null;
   const [orders, setOrders] = useState<OrderList | null>(null);
   const [order, setOrder] = useState<string>(String(props.claim?.order_id ?? ""));
   const [product, setProduct] = useState<Claim["product"]>(props.claim?.product ?? null);
@@ -134,6 +136,10 @@ function ClaimFacts(props: {
           {c.order}
           <select value={order} onChange={(event) => setOrder(event.target.value)}>
             <option value="">{c.noOrder}</option>
+            {/* Заказ претензии бывает у другого менеджера: в списке его нет, а в поле он стоит. */}
+            {kept !== null && !orders?.items.some((row) => row.id === kept) && (
+              <option value={kept}>{`№\u00a0${kept}`}</option>
+            )}
             {(orders?.items ?? []).map((row) => (
               <option key={row.id} value={row.id}>
                 {c.orderOption(row.id, formatDate(row.created_at))}
@@ -152,7 +158,8 @@ function ClaimFacts(props: {
         <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
       </label>
       <div className="actions">
-        <button className="primary" type="submit" disabled={props.busy}>
+        {/* У принятой претензии главный шаг — «Передать на проверку», сохранение второе. */}
+        <button className={props.claim ? "ghost" : "primary"} type="submit" disabled={props.busy}>
           {props.claim ? c.save : c.create}
         </button>
       </div>
@@ -161,7 +168,11 @@ function ClaimFacts(props: {
 }
 
 // Окно претензии: данные, фото и шаг этапа по правам сотрудника.
-function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolean) => void }) {
+export function ClaimWindow(props: {
+  me: Me;
+  claimId: number;
+  onClose: (changed: boolean) => void;
+}) {
   const can = (action: string) => props.me.actions.includes(action);
   const [item, setItem] = useState<Claim | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,22 +222,25 @@ function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolea
   return (
     <Modal title={item ? c.title(item.id) : c.add} onClose={() => props.onClose(changed)} wide>
       {error && <ErrorLine text={error} />}
-      {!item && !error && <p className="muted">{t.loading}</p>}
+      {!item && !error && <p className="muted loading">{t.loading}</p>}
       {item && (
         <>
           <section className="card-part">
             <p>
-              <b>{item.client.name}</b> · <span className="badge">{c.status[item.status]}</span>{" "}
+              <b>
+                <ClientName id={item.client.id} name={item.client.name} />
+              </b>{" "}
+              <span className="badge">{c.status[item.status]}</span>{" "}
               {item.late && <span className="badge late">{c.late}</span>}
             </p>
             <p className="muted num">
               {[
                 `${c.owner}: ${item.owner}`,
-                `${c.created}: ${formatMoment(item.created_at)}`,
-                item.status !== "closed" ? `${c.due}: ${formatMoment(item.due_at)}` : "",
+                momentFact(c.created, item.created_at),
+                item.status !== "closed" ? momentFact(c.due, item.due_at) : "",
               ]
                 .filter(Boolean)
-                .join(" · ")}
+                .join(DOT)}
             </p>
           </section>
           {item.status === "accepted" && can("claims.create") ? (
@@ -242,7 +256,15 @@ function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolea
             <section className="card-part">
               <dl className="claim-facts">
                 <dt>{c.order}</dt>
-                <dd className="num">{item.order_id ? `№ ${item.order_id}` : c.noOrder}</dd>
+                <dd className="num">
+                  {item.order_id && item.order_open ? (
+                    <OrderName id={item.order_id} text={`№\u00a0${item.order_id}`} />
+                  ) : item.order_id ? (
+                    `№\u00a0${item.order_id}`
+                  ) : (
+                    c.noOrder
+                  )}
+                </dd>
                 <dt>{c.product}</dt>
                 <dd>{item.product?.name ?? c.noProduct}</dd>
                 <dt>{c.batch}</dt>
@@ -318,7 +340,7 @@ function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolea
             </section>
           )}
           {item.status === "check" && can("claims.check") && (
-            <section className="card-part">
+            <section className="card-part step">
               <form
                 className="form"
                 onSubmit={(event) => {
@@ -346,13 +368,15 @@ function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolea
             <section className="card-part">
               <h3>{c.decision}</h3>
               <p>
-                <b>{c.decisions[item.decision]}</b> · {c.sources[item.source]}
+                <b>{c.decisions[item.decision]}</b>
+                {DOT}
+                {c.sources[item.source]}
               </p>
               {item.decision_note && <p>{item.decision_note}</p>}
             </section>
           )}
           {item.status === "decision" && can("claims.decide") && (
-            <section className="card-part">
+            <section className="card-part step">
               <form
                 className="form"
                 onSubmit={(event) => {
@@ -406,7 +430,7 @@ function ClaimWindow(props: { me: Me; claimId: number; onClose: (changed: boolea
             </section>
           )}
           {item.status === "execution" && can("claims.execute") && (
-            <section className="card-part">
+            <section className="card-part step">
               <form
                 className="form"
                 onSubmit={(event) => {
@@ -463,8 +487,12 @@ function NewClaim(props: { onDone: (claim: Claim | null) => void }) {
 
 // Раздел «Претензии»: этапы воронки 5. Технолог, склад и бухгалтерия видят все претензии.
 export default function Claims({ me }: { me: Me }) {
-  const [view, setView] = useState<View>("accepted");
-  const [data, setData] = useState<ClaimPage | null>(null);
+  const [view, setView] = useStartView<View>("accepted");
+  const goView = useContext(GoView);
+  // Представление назвал адрес, плитка или выбрал человек: ответ сервера его не меняет.
+  const picked = useRef(useContext(StartView) !== null);
+  const [data, setData] = useState<OfView<ClaimPage> | null>(null);
+  const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -476,10 +504,13 @@ export default function Claims({ me }: { me: Me }) {
       key,
       label: c.views[key],
       count: data ? data.counts[key] : null,
-      alarm: Boolean(WAITING[key] && me.actions.includes(WAITING[key])),
+      alarm: Boolean(CLAIM_STEPS[key] && me.actions.includes(CLAIM_STEPS[key])),
     })),
     view,
-    (key) => setView(key as View),
+    (key) => {
+      picked.current = true;
+      setView(key as View);
+    },
   );
 
   const load = useCallback(() => getJson<ClaimPage>(API, { view }), [view]);
@@ -490,30 +521,34 @@ export default function Claims({ me }: { me: Me }) {
     load()
       .then((page) => {
         if (mine !== ask.current) return;
-        setData(page);
+        const first = picked.current ? view : (claimStart(me.actions, page.counts) as View);
+        picked.current = true;
+        if (first !== view) {
+          setView(first);
+          return;
+        }
+        setData({ ...page, view });
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [load, turn]);
+  }, [load, turn, view, me.actions, setView]);
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
+      <SectionHead hint={c.hints[view]}>
         {me.actions.includes("claims.create") && (
-          <button className="primary with-icon" type="button" onClick={() => setAdding(true)}>
+          <button className="primary compact" type="button" onClick={() => setAdding(true)}>
             <Plus aria-hidden="true" />
             {c.add}
           </button>
         )}
-      </div>
-      <p className="muted hint-line">{c.hints[view]}</p>
+      </SectionHead>
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
-      {data && data.items.length === 0 && <Empty title={c.empty[view]} />}
-      {data && data.items.length > 0 && (
+      {!shown && !error && <p className="muted loading">{t.loading}</p>}
+      {shown && shown.items.length === 0 && <Empty title={c.empty[view]} />}
+      {shown && shown.items.length > 0 && (
         <div className="order-attention">
-          {data.items.map((row) => (
+          {shown.items.map((row) => (
             <ClaimCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
@@ -523,7 +558,7 @@ export default function Claims({ me }: { me: Me }) {
           onDone={(claim) => {
             setAdding(false);
             if (claim) {
-              setView("accepted");
+              goView("accepted");
               setTurn((value) => value + 1);
               setOpen(claim.id);
             }

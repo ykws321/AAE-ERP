@@ -1,4 +1,5 @@
 // Права ролей (T37, D-172): умолчание роли и поправка руководителя.
+import type { Me } from "./api";
 import { t } from "./strings";
 
 export type Right = {
@@ -10,6 +11,11 @@ export type Right = {
   locked: boolean;
 };
 export type RoleRights = { role: string; items: Right[] };
+
+// Написать клиенту может тот, кто ведёт диалоги.
+export function canWrite(me: Pick<Me, "menu" | "actions">): boolean {
+  return me.menu.includes("chat") && me.actions.includes("chat.work");
+}
 
 // Действия по группам: группа — начало кода до точки, в порядке первого действия группы.
 export function actionGroups(items: Right[]): { group: string; items: Right[] }[] {

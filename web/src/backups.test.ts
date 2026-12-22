@@ -22,7 +22,9 @@ function state(extra: Partial<BackupState>): BackupState {
 
 describe("карточка резервных копий", () => {
   it("называет время, размер и число последней целой копии", () => {
-    expect(backupLine(state({}))).toBe(`${formatMoment(AT)} · 5,5 МБ · копий хранится: 3 из 14`);
+    expect(backupLine(state({}))).toBe(
+      `${formatMoment(AT)}\u00a0· 5,5\u00a0МБ\u00a0· копий хранится: 3 из 14`,
+    );
     expect(backupBadge(state({}))).toBe("state-working");
     expect(backupProblem(state({}))).toBe("");
   });
@@ -40,7 +42,7 @@ describe("карточка резервных копий", () => {
 
   it("предупреждает, когда новой копии нет дольше 26 часов", () => {
     const stale = state({ state: "stale" });
-    expect(backupProblem(stale)).toContain("дольше 26 часов");
+    expect(backupProblem(stale)).toContain("дольше 26\u00a0часов");
     expect(backupBadge(stale)).toBe("state-failed");
   });
 

@@ -1,5 +1,5 @@
 // Строки карточки «Резервные копии» в консоли платформы (T03, D-068).
-import { formatMoment } from "./format";
+import { DOT, formatMoment } from "./format";
 import { t } from "./strings";
 import type { BackupState } from "./types";
 
@@ -18,7 +18,7 @@ export function backupLine(state: BackupState): string {
     formatMoment(state.last_ok_at),
     t.chat.size(state.size),
     t.console.backupCopies(state.copies, state.keep),
-  ].join(" · ");
+  ].join(DOT);
 }
 
 // Предупреждение: копия не сделана или новой копии нет дольше 26 часов. Иначе пустая строка.

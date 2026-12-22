@@ -1,14 +1,15 @@
+import { DOT } from "../format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import type { Me } from "../api";
 import { problemText, useDebounced, useList } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
-import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
+import { ActionBar, Empty, ErrorLine, Flyout, Modal, SectionHead, TextField } from "../ui";
 
 const API = "/api/v1/library";
 const l = t.library;
@@ -77,7 +78,11 @@ function FileEditor(props: {
     <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
       <form className="form" onSubmit={save}>
         <p className="form-hint num">
-          {file.name} · {t.chat.size(file.size)} · {l.sent(file.sent)}
+          {file.name}
+          {DOT}
+          {t.chat.size(file.size)}
+          {DOT}
+          {l.sent(file.sent)}
         </p>
         <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>
         <fieldset className="plain" disabled={!props.canEdit}>
@@ -102,93 +107,84 @@ function FileEditor(props: {
             </label>
             <TextField label={l.note} value={note} onChange={setNote} />
           </div>
-          <div className="file-products">
-            <b>{l.products}</b>
-            {products.length > 0 && (
-              <ul className="chips">
-                {products.map((row) => (
-                  <li key={row.id}>
-                    {row.name}
-                    {props.canEdit && (
-                      <button
-                        type="button"
-                        aria-label={`${l.removeProduct}: ${row.name}`}
-                        title={l.removeProduct}
-                        onClick={() => setProducts(products.filter((item) => item.id !== row.id))}
-                      >
-                        <X aria-hidden="true" />
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {props.canEdit && (
-              <>
-                <label className="search">
-                  <Search aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={query}
-                    placeholder={l.productSearch}
-                    aria-label={l.productSearch}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </label>
-                {wanted && (
-                  <div className="product-picks">
-                    {found
-                      .filter((row) => !picked.has(row.id))
-                      .map((row) => (
+          {(props.canEdit || products.length > 0) && (
+            <div className="file-products">
+              <b>{l.products}</b>
+              {products.length > 0 && (
+                <ul className="chips">
+                  {products.map((row) => (
+                    <li key={row.id}>
+                      {row.name}
+                      {props.canEdit && (
                         <button
-                          key={row.id}
-                          className="ghost compact"
                           type="button"
-                          onClick={() => {
-                            setProducts([...products, { id: row.id, name: row.name }]);
-                            setQuery("");
-                          }}
+                          aria-label={`${l.removeProduct}: ${row.name}`}
+                          title={l.removeProduct}
+                          onClick={() => setProducts(products.filter((item) => item.id !== row.id))}
                         >
-                          {row.name}
+                          <X aria-hidden="true" />
                         </button>
-                      ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </fieldset>
-        {error && (
-          <p className="form-hint msg-problem" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="actions">
-          <a className="ghost" href={`${API}/${file.id}/file`} download>
-            <Download aria-hidden="true" />
-            {l.download}
-          </a>
-          {props.canEdit && (
-            <button
-              className="ghost with-icon"
-              type="button"
-              disabled={busy}
-              onClick={toggleArchive}
-            >
-              {file.archived ? (
-                <ArchiveRestore aria-hidden="true" />
-              ) : (
-                <Archive aria-hidden="true" />
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
-              {file.archived ? l.fromArchive : l.toArchive}
-            </button>
+              {props.canEdit && (
+                <>
+                  <label className="search">
+                    <Search aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={query}
+                      placeholder={l.productSearch}
+                      aria-label={l.productSearch}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  {wanted && (
+                    <div className="product-picks">
+                      {found
+                        .filter((row) => !picked.has(row.id))
+                        .map((row) => (
+                          <button
+                            key={row.id}
+                            className="ghost compact"
+                            type="button"
+                            onClick={() => {
+                              setProducts([...products, { id: row.id, name: row.name }]);
+                              setQuery("");
+                            }}
+                          >
+                            {row.name}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           )}
-          {props.canEdit && (
-            <button className="primary" type="submit" disabled={busy || !title.trim()}>
-              {l.save}
-            </button>
-          )}
-        </div>
+        </fieldset>
+        {error && <ErrorLine text={error} />}
+        {/* На телефоне 3 кнопки в ряд шире экрана: на виду «Сохранить», остальное в «Ещё» (T62). */}
+        <ActionBar
+          busy={busy}
+          main={
+            props.canEdit ? { label: l.save, submit: true, disabled: !title.trim() } : undefined
+          }
+          items={[
+            { label: l.download, icon: Download, href: `${API}/${file.id}/file` },
+            ...(props.canEdit
+              ? [
+                  {
+                    label: file.archived ? l.fromArchive : l.toArchive,
+                    icon: file.archived ? ArchiveRestore : Archive,
+                    onPick: toggleArchive,
+                  },
+                ]
+              : []),
+          ]}
+        />
       </form>
     </Modal>
   );
@@ -200,17 +196,20 @@ export default function Documents({ me }: { me: Me }) {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [kind, setKind] = useState("");
-  const [archived, setArchived] = useState(false);
-  const pick = useCallback((key: string) => setArchived(key === "archive"), []);
+  const [view, setView] = useStartView("active");
+  const archived = view === "archive";
   useViews(
     [
       { key: "active", label: l.active },
       { key: "archive", label: l.archive },
     ],
-    archived ? "archive" : "active",
-    pick,
+    view,
+    setView,
   );
+  // Вид новых файлов человек выбирает в меню кнопки «Загрузить файлы»: забыть его нельзя (T62).
   const [newKind, setNewKind] = useState("other");
+  const [kindMenu, setKindMenu] = useState<HTMLElement | null>(null);
+  const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
   const [notice, setNotice] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -240,10 +239,55 @@ export default function Documents({ me }: { me: Me }) {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      <p className="muted">{l.hint}</p>
+      <SectionHead hint={l.hint}>
+        {canEdit && !archived && (
+          <>
+            <button
+              className="primary with-icon"
+              type="button"
+              disabled={busy}
+              aria-haspopup="true"
+              aria-expanded={kindMenu !== null}
+              onClick={(event) => setKindMenu(kindMenu ? null : event.currentTarget)}
+            >
+              <Upload aria-hidden="true" />
+              {busy ? t.loading : l.upload}
+            </button>
+            {kindMenu && (
+              <Flyout anchor={kindMenu} label={l.uploadKind} onClose={closeKinds}>
+                {KINDS.map((key) => {
+                  const Icon = KIND_ICONS[key] ?? FileText;
+                  return (
+                    <button
+                      type="button"
+                      key={key}
+                      onClick={() => {
+                        setNewKind(key);
+                        closeKinds();
+                        picker.current?.click();
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                      {t.libraryKinds[key]}
+                    </button>
+                  );
+                })}
+              </Flyout>
+            )}
+            <input
+              ref={picker}
+              type="file"
+              hidden
+              multiple
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp4,.mp3,.ogg,.m4a"
+              onChange={(event) => {
+                void add(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }}
+            />
+          </>
+        )}
+      </SectionHead>
       <div className="toolbar">
         <label className="search">
           <Search aria-hidden="true" />
@@ -265,42 +309,6 @@ export default function Documents({ me }: { me: Me }) {
         </select>
         {list.data && <span className="count num">{l.count(total)}</span>}
       </div>
-      {canEdit && !archived && (
-        <div className="toolbar library-upload">
-          <select
-            value={newKind}
-            aria-label={l.uploadKind}
-            title={l.uploadKind}
-            onChange={(event) => setNewKind(event.target.value)}
-          >
-            {KINDS.map((key) => (
-              <option key={key} value={key}>
-                {t.libraryKinds[key]}
-              </option>
-            ))}
-          </select>
-          <button
-            className="primary with-icon"
-            type="button"
-            disabled={busy}
-            onClick={() => picker.current?.click()}
-          >
-            <Upload aria-hidden="true" />
-            {busy ? t.loading : l.upload}
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            hidden
-            multiple
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp4,.mp3,.ogg,.m4a"
-            onChange={(event) => {
-              void add(Array.from(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
-        </div>
-      )}
       {notice.length > 0 && (
         <div className="library-notice" role="status">
           {notice.map((line) => (
@@ -309,7 +317,12 @@ export default function Documents({ me }: { me: Me }) {
         </div>
       )}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && !query && !kind && <Empty title={l.empty} />}
+      {list.data && total === 0 && !query && !kind && (
+        <Empty
+          title={archived ? l.emptyArchive : l.empty}
+          hint={!archived && canEdit ? l.emptyHint : undefined}
+        />
+      )}
       {list.data && total === 0 && (query || kind) && <Empty title={l.nothing} />}
       {list.items.length > 0 && (
         <ul className="file-list" aria-busy={list.busy}>
@@ -324,11 +337,11 @@ export default function Documents({ me }: { me: Me }) {
                     <small>
                       {[
                         t.libraryKinds[file.kind],
-                        file.products.map((row) => row.name).join(", "),
+                        t.shortList(file.products.map((row) => row.name)),
                         file.note,
                       ]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .join(DOT)}
                     </small>
                   </span>
                   <span className="file-side num">
@@ -338,7 +351,9 @@ export default function Documents({ me }: { me: Me }) {
                       </span>
                     )}
                     <small>
-                      {t.chat.size(file.size)} · {l.sent(file.sent)}
+                      {t.chat.size(file.size)}
+                      {DOT}
+                      {l.sent(file.sent)}
                     </small>
                   </span>
                 </button>
@@ -352,7 +367,7 @@ export default function Documents({ me }: { me: Me }) {
           {list.busy ? t.loading : t.more}
         </button>
       )}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {open && (
         <FileEditor
           file={open}

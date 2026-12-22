@@ -5,9 +5,9 @@ const NBSP = "\u00a0";
 
 describe("сверка с прайсом (T16)", () => {
   it("цена строки прайса", () => {
-    expect(priceText({ price: "815.00", price_docs: "815.00" })).toBe("815 ₸");
+    expect(priceText({ price: "815.00", price_docs: "815.00" })).toBe("815\u00a0₸");
     expect(priceText({ price: "1350.00", price_docs: "1450.00" })).toBe(
-      `1${NBSP}350 ₸ без документов / 1${NBSP}450 ₸ с документами`,
+      `1${NBSP}350${NBSP}₸ без документов / 1${NBSP}450${NBSP}₸ с документами`,
     );
     expect(priceText({ price: null, price_docs: null })).toBe("нет цены: может, нет в наличии");
   });

@@ -66,7 +66,7 @@ def test_band_widens_with_spread_and_error_follows_the_fact():
     row = fc.revenue(days, end, end - timedelta(days=111))[0]
     assert row["forecast_sum"] == Decimal("7000.00")
     assert row["forecast_low"] < Decimal(7000) < row["forecast_high"]
-    assert fc.error(days, end) == Decimal("14.58")  # (1/8 + 1/6) ÷ 2 = 14,58 %
+    assert fc.error(days, end) == Decimal("14.6")  # (1/8 + 1/6) ÷ 2 = 14,58 → 14,6 %
 
 
 def test_season_needs_a_year_and_lifts_the_strong_months():
@@ -84,6 +84,16 @@ def test_season_needs_a_year_and_lifts_the_strong_months():
     assert fc.season(days, date(2026, 11, 15), date(2025, 11, 15)) == {}
     december = fc.revenue(days, end, date(2024, 12, 1))[1]  # 30 дней: весь декабрь
     assert december["forecast_sum"] > Decimal(55000)  # без сезона было бы 30 000
+
+
+def test_money_forecast_has_no_tiyn():
+    """Прогноз — оценка: «8 455 714,29 ₸» обещает точность, которой нет."""
+    end = date(2026, 12, 1)
+    days = {end - timedelta(days=step): Decimal(1000 + step * 37) / 3 for step in range(56)}
+    row = fc.revenue(days, end, end - timedelta(days=55))[1]
+    month = fc.month_forecast(days, date(2026, 12, 10))
+    for value in (row["forecast_sum"], row["forecast_low"], row["forecast_high"], month):
+        assert value > 0 and value == value.to_integral_value()
 
 
 def test_month_forecast_adds_base_to_the_fact():
@@ -133,7 +143,9 @@ def test_demand_signals_and_order_quantity():
     rising = found["Проба товар 2"]
     # Неделя = (20 сейчас + 13,33 за 12 недель) ÷ 2; закуп 16,667 × 37 ÷ 7 = 88,1 → 89 вверх.
     assert (rising["trend"], rising["week_qty"], rising["order_qty"]) == (
-        Decimal("100.00"), Decimal("16.667"), Decimal(89))  # fmt: skip
+        Decimal("100.00"), Decimal("16.7"), Decimal(89))  # fmt: skip
+    # Прогноз суммы — целые тенге: 3,333 в неделю × 4 × 20 ₸ = 266,67. Копейки — ложная точность.
+    assert str(found["Проба товар 4"]["sum_4w"]) == "267"
     assert fc.signal(Decimal(7), Decimal(10)) == "down"
     assert fc.signal(Decimal(5), Decimal(4)) == "up"  # ровно +25 % — рост
     assert fc.signal(Decimal(3), Decimal(4)) == "down"  # ровно −25 % — падение
@@ -200,12 +212,12 @@ def test_forecast_panel_for_the_head(client, staff, history, monkeypatch):  # no
     chat.login(client, staff["head"])
     data = client.get(f"{URL}/forecast").json()
     values = tiles(data)
-    assert values["forecast_error"] == "0.00" and values["risk_clients"] == 1
+    assert values["forecast_error"] == "0.0" and values["risk_clients"] == 1
     # Декабрь: 2 дня факта (0) + 2 000 в день × 29 оставшихся дней.
-    assert values["forecast"] == "58000.00"
+    assert values["forecast"] == "58000"
     tables = {table["key"]: table["rows"] for table in data["tables"]}
     # 14 000 в неделю: 2 000 в день.
-    assert tables["horizons"][0]["forecast_sum"] == "14000.00"
+    assert tables["horizons"][0]["forecast_sum"] == "14000"
     assert tables["groups_ahead"][0]["group"] == "Начинки"
     assert [row["client"] for row in tables["expected"]] == ["Проба пекарня"]
     assert tables["expected"][0]["avg_check"] == "7000.00"
@@ -219,7 +231,7 @@ def test_purchase_panel_lists_what_to_order(client, staff, history, monkeypatch)
     assert tiles(data)["products"] == 1
     row = {table["key"]: table["rows"] for table in data["tables"]}["purchase"][0]
     assert (row["product"], row["signal"]) == ("Проба начинка", "flat")
-    assert (row["week_qty"], row["order_qty"]) == ("20.000", "106")  # 20 × 37 ÷ 7 = 105,7
+    assert (row["week_qty"], row["order_qty"]) == ("20.0", "106")  # 20 × 37 ÷ 7 = 105,7
 
 
 # --- Разбор ИИ ---------------------------------------------------------------------------------

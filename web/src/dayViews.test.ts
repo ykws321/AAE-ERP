@@ -1,0 +1,64 @@
+import { expect, test } from "vitest";
+import { dayViews, quietLists, tilePlace } from "./dayViews";
+import { t } from "./strings";
+import type { Day } from "./types";
+
+const empty = { overdue: [], today: [], risk: [], due: [], leads: [], idle: [], open: 0, later: 0 };
+const day = (part: object) => ({ ...empty, ...part }) as unknown as Day;
+
+test("дел нет или день ещё грузится: 1 представление", () => {
+  expect(dayViews(null, 0).map((item) => item.key)).toEqual(["all"]);
+  expect(dayViews(day({}), 0).map((item) => item.key)).toEqual(["all"]);
+});
+
+test("число складывает оба блока вида, пустой вид не стоит", () => {
+  const views = dayViews(day({ overdue: [1], today: [2, 3], due: [4], idle: [5, 6] }), 7);
+  expect(views.map((item) => [item.key, item.count])).toEqual([
+    ["all", undefined],
+    ["orders", 7],
+    ["tasks", 3],
+    ["clients", 1],
+    ["deals", 2],
+  ]);
+});
+
+test("задачи тревожны, когда есть просрочка", () => {
+  expect(dayViews(day({ today: [1] }), 0)[1].alarm).toBe(false);
+  expect(dayViews(day({ overdue: [1] }), 0)[1].alarm).toBe(true);
+});
+
+test("пустые списки дня названы 1 строкой, список с делами в неё не входит", () => {
+  expect(quietLists(day({ today: [1], idle: [2] }))).toEqual(["Просрочено", "Новые лиды"]);
+  expect(t.day.quiet(quietLists(day({ today: [1], idle: [2] })))).toBe(
+    "Пусто: просрочено, новые лиды.",
+  );
+});
+
+test("плитка дня ведёт в представление, где лежит её число", () => {
+  const names: Record<string, Record<string, string>> = {
+    reports: t.reportPanels,
+    campaigns: t.campaigns.views,
+    claims: t.claims.views,
+    clients: t.clients.views,
+    agent: t.agentPage.tabs,
+  };
+  const menu = Object.keys(names);
+  const name = (key: string) => {
+    const place = tilePlace(key, menu);
+    return place && names[place[0]][place[1]];
+  };
+  expect(name("claims")).toBe("Ждёт решения");
+  expect(name("campaigns")).toBe("Ждут РОП");
+  expect(name("risk")).toBe("Под риском");
+  // Плитка «Прогноза компании» в «Отчётах» ведёт туда же.
+  expect(name("risk_clients")).toBe("Под риском");
+  expect(name("overdue")).toBe("Долги");
+  expect(name("shipped_sum")).toBe("Отдел продаж");
+  expect(name("exchange")).toBe("Сверка с 1С");
+  expect(name("drafts")).toBe("Журнал");
+});
+
+test("раздела нет в меню — плитка никуда не ведёт", () => {
+  expect(tilePlace("exchange", ["my_day", "orders"])).toBeNull();
+  expect(tilePlace("неизвестная", ["reports"])).toBeNull();
+});

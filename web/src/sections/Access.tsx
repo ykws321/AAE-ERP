@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatDate } from "../format";
+import { DOT, formatDate } from "../format";
 import { problemText, useList } from "../hooks";
 import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
-import { ErrorLine, Modal, NoteLine, PageTitle, PasswordField, TextField } from "../ui";
+import { ErrorLine, Modal, NoteLine, PasswordField, SectionHead, TextField } from "../ui";
 import type { Note } from "../ui";
 import { Sessions } from "./Sessions";
 import { ViewStart } from "./Views";
@@ -57,7 +57,7 @@ function RoleSelect(props: {
 
 // Раздел «Доступы»: сотрудники, их роли и доступ. Пароль сотрудника система не показывает.
 export default function Access() {
-  const [view, setView] = useState("people");
+  const [view, setView] = useStartView("people");
   useViews(
     ["people", "rights"].map((key) => ({ key, label: t.access.views[key] })),
     view,
@@ -80,18 +80,17 @@ function Staff() {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
+      <SectionHead>
         {manages && (
           <button className="primary compact" type="button" onClick={() => setAdding(true)}>
             <UserPlus aria-hidden="true" />
             {t.access.add}
           </button>
         )}
-      </div>
+      </SectionHead>
       {list.data && <p className="muted num">{t.access.count(list.items.length)}</p>}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {list.items.length > 0 && (
         <div className="rows people" role="table" aria-label={t.menu.access}>
           <div className="rows-head" role="row">
@@ -118,7 +117,7 @@ function Staff() {
                     person.id === list.data?.me ? t.access.you : "",
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </span>
               <span className="cell-role" role="cell">
@@ -294,7 +293,12 @@ function EditPerson(props: {
   }
 
   return (
-    <Modal title={person.email} sticky onClose={() => props.onClose(changed)}>
+    <Modal
+      title={[person.first_name, person.last_name].filter(Boolean).join(" ") || person.email}
+      sticky
+      onClose={() => props.onClose(changed)}
+    >
+      <p className="muted form-hint">{person.email}</p>
       <form className="form" onSubmit={save}>
         <div className="pair">
           <TextField label={t.access.firstName} value={firstName} onChange={setFirstName} />
@@ -323,35 +327,17 @@ function EditPerson(props: {
           </button>
         </div>
       </form>
-      {!props.mine && !locked && (
-        <form className="form" onSubmit={setNewPassword}>
-          <h3>{t.access.newPasswordTitle}</h3>
-          <PasswordField
-            label={t.access.newPassword}
-            autoComplete="new-password"
-            value={password}
-            onChange={setPassword}
-          />
-          <p className="form-hint">
-            {t.passwordRules} {t.access.passwordHint}
-          </p>
-          {note && (
-            <p className="ok-line" role="status">
-              {note}
-            </p>
-          )}
-          <div className="actions">
-            <button className="ghost" type="submit" disabled={busy}>
-              {t.access.setPassword}
-            </button>
-          </div>
-        </form>
-      )}
-      {/* Разделы человека ведёт владелец платформы: только он выдаёт роль владельца. */}
-      {!props.mine && props.roles.includes("platform_owner") && person.role !== "platform_owner" &&
-        person.role !== "agent" && <PersonSections id={person.id} role={person.role} />}
-      {!props.mine && !locked && person.is_active && person.role !== "platform_owner" &&
+      {/* Частое выше: «Смотреть как», разделы. Код и пароль меняют редко — они внизу (T62). */}
+      {!props.mine &&
+        !locked &&
+        person.is_active &&
+        person.role !== "platform_owner" &&
         person.role !== "agent" && <ViewStart userId={person.id} />}
+      {/* Разделы человека ведёт владелец платформы: только он выдаёт роль владельца. */}
+      {!props.mine &&
+        props.roles.includes("platform_owner") &&
+        person.role !== "platform_owner" &&
+        person.role !== "agent" && <PersonSections id={person.id} role={person.role} />}
       {!props.mine && props.roles.includes("platform_owner") && person.role !== "agent" && (
         <Sessions userId={person.id} />
       )}
@@ -376,6 +362,30 @@ function EditPerson(props: {
           <NoteLine note={codeNote} />
         </section>
       )}
+      {!props.mine && !locked && (
+        <form className="form" onSubmit={setNewPassword}>
+          <h3>{t.access.newPasswordTitle}</h3>
+          <PasswordField
+            label={t.access.newPassword}
+            autoComplete="new-password"
+            value={password}
+            onChange={setPassword}
+          />
+          <p className="form-hint">
+            {t.passwordRules} {t.access.passwordHint}
+          </p>
+          {note && (
+            <p className="ok-line" role="status">
+              {note}
+            </p>
+          )}
+          <div className="actions">
+            <button className="ghost" type="submit" disabled={busy}>
+              {t.access.setPassword}
+            </button>
+          </div>
+        </form>
+      )}
     </Modal>
   );
 }
@@ -398,9 +408,7 @@ function PersonSections({ id, role }: { id: number; role: string }) {
     setError("");
     try {
       const body = { code, allowed };
-      setItems(
-        (await postJson<{ items: { code: string; allowed: boolean }[] }>(path, body)).items,
-      );
+      setItems((await postJson<{ items: { code: string; allowed: boolean }[] }>(path, body)).items);
     } catch (problem) {
       setError(problemText(problem));
     } finally {
@@ -412,9 +420,9 @@ function PersonSections({ id, role }: { id: number; role: string }) {
     <section className="form">
       <h3>{t.access.sectionsTitle}</h3>
       <p className="form-hint">{t.access.sectionsHint}</p>
-      {!items && !error && <p className="muted">{t.loading}</p>}
+      {!items && !error && <p className="muted loading">{t.loading}</p>}
       {items && (
-        <fieldset className="checks" aria-label={t.access.sectionsTitle}>
+        <fieldset className="checks pairs" aria-label={t.access.sectionsTitle}>
           {items.map((item) => (
             <label key={item.code}>
               <input
@@ -479,7 +487,10 @@ function Rights() {
         <span>
           {label}
           {rightNotes(item).map((note) => (
-            <small key={note}> · {note}</small>
+            <small key={note}>
+              {DOT}
+              {note}
+            </small>
           ))}
         </span>
       </label>
@@ -490,11 +501,9 @@ function Rights() {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
+      <SectionHead />
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!roles && !error && <p className="muted">{t.loading}</p>}
+      {!roles && !error && <p className="muted loading">{t.loading}</p>}
       {roles && !current && <p className="muted">{t.access.rightsNone}</p>}
       {current && (
         <div className="form">
@@ -504,7 +513,7 @@ function Rights() {
             onChange={setRole}
           />
           <p className="form-hint">{t.access.rightsHint}</p>
-          <fieldset className="checks">
+          <fieldset className="checks pairs">
             <legend>{t.access.rightsSections}</legend>
             {current.items
               .filter((item) => item.kind === "section")
@@ -512,7 +521,7 @@ function Rights() {
           </fieldset>
           <h3>{t.access.rightsActions}</h3>
           {groups.map(({ group, items }) => (
-            <fieldset className="checks" key={group}>
+            <fieldset className="checks pairs" key={group}>
               <legend>{t.access.rightGroups[group] ?? group}</legend>
               {items.map((item) => line(item, t.rightNames[item.code] ?? item.code))}
             </fieldset>

@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { showInWindow, startFocus } from "./windowFocus";
+
+function dialog(body: string): HTMLElement {
+  document.body.innerHTML = `<dialog tabindex="-1"><header><button id="cross">×</button></header>
+    <div class="modal-body">${body}</div></dialog>`;
+  return document.querySelector("dialog")!;
+}
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("фокус при открытии окна", () => {
+  it("окно начинается с поля: курсор в нём", () => {
+    const box = dialog('<p>Подсказка</p><input id="name" /><button>Создать</button>');
+    expect(startFocus(box, true).id).toBe("name");
+  });
+
+  it("окно начинается с кнопки или ссылки: фокус у окна, не у крестика", () => {
+    const box = dialog('<button>Изменить</button><input id="name" />');
+    expect(startFocus(box, true)).toBe(box);
+    expect(startFocus(dialog("<p>Загрузка…</p>"), true).tagName).toBe("DIALOG");
+  });
+
+  it("выключенное и скрытое поле, отметка и файл курсор не получают", () => {
+    const off = dialog(
+      '<fieldset disabled><input id="off" /></fieldset><div hidden><input /></div><select id="kind"></select>',
+    );
+    expect(startFocus(off, true).id).toBe("kind");
+    const check = dialog('<input type="checkbox" /><input id="name" />');
+    expect(startFocus(check, true)).toBe(check);
+    const file = dialog('<input type="file" /><input id="name" />');
+    expect(startFocus(file, true)).toBe(file);
+  });
+
+  it("окно внутри окна: крестик внутреннего окна не считается первым", () => {
+    const outer = dialog(
+      `<button>Решение</button><dialog id="inner"><header><button>×</button></header>
+       <div class="modal-body"><textarea id="note"></textarea><button>Да</button></div></dialog>`,
+    );
+    expect(startFocus(outer.querySelector<HTMLElement>("#inner")!, true).id).toBe("note");
+    expect(startFocus(outer, true)).toBe(outer);
+  });
+
+  it("телефон: фокус у окна, клавиатура сама не открывается", () => {
+    const box = dialog('<input id="name" />');
+    expect(startFocus(box, false)).toBe(box);
+  });
+});
+
+describe("итог действия в окне", () => {
+  function line(box: HTMLElement): HTMLElement & { scrollIntoView: ReturnType<typeof vi.fn> } {
+    const found = box.querySelector<HTMLElement>("#line")!;
+    return Object.assign(found, { scrollIntoView: vi.fn() });
+  }
+
+  it("строка встаёт над полосой кнопок", () => {
+    const box = dialog(
+      '<p id="line">Ошибка</p><div class="actions" style="position: sticky"></div><div class="actions"></div>',
+    );
+    const [bar, plain] = box.querySelectorAll<HTMLElement>(".actions");
+    Object.defineProperty(bar, "offsetHeight", { value: 80 });
+    Object.defineProperty(plain, "offsetHeight", { value: 300 });
+    const shown = line(box);
+    showInWindow(shown);
+    expect(shown.style.scrollMarginBottom).toBe("92px");
+    expect(shown.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("строка на странице экран не двигает", () => {
+    document.body.innerHTML = '<main><p id="line">Ошибка</p></main>';
+    const shown = line(document.body);
+    showInWindow(shown);
+    expect(shown.scrollIntoView).not.toHaveBeenCalled();
+    showInWindow(null);
+  });
+});

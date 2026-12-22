@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Pencil, Plus, Send, Sparkles, Square, X } from "lucide-react";
+import { Check, Copy, Pencil, Plus, Send, Sparkles, Square, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import {
   campaignMetric,
@@ -13,9 +13,9 @@ import {
   VARIANT_METRICS,
   withCondition,
 } from "../campaigns";
-import { formatStamp } from "../format";
+import { DOT, formatStamp } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { useViews } from "../nav";
+import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
   AutoMessage,
@@ -32,7 +32,20 @@ import type {
   ChainList,
   ChainStep,
 } from "../types";
-import { Empty, ErrorLine, Modal, PageTitle, TextField } from "../ui";
+import {
+  ActionBar,
+  ActionMenu,
+  Empty,
+  ErrorLine,
+  HeadAction,
+  Modal,
+  SectionHead,
+  TextField,
+  Tiles,
+} from "../ui";
+import type { Action } from "../ui";
+import { ofView } from "../viewPage";
+import type { OfView } from "../viewPage";
 
 const API = "/api/v1/campaigns";
 const c = t.campaigns;
@@ -52,7 +65,7 @@ function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
         <b>{row.name}</b>
         <StatusMark status={row.status} />
       </span>
-      <small>{[segmentText(row), row.channel].join(" · ")}</small>
+      <small>{[segmentText(row), row.channel].join(DOT)}</small>
       {started && (
         <>
           <span className="campaign-progress" aria-hidden="true">
@@ -127,7 +140,7 @@ function ProductPick(props: {
   return (
     <div className="field">
       <label className="field">
-        {props.optional ? `${c.product} · ${c.productAny}` : c.product}
+        {props.optional ? `${c.product}\u00a0· ${c.productAny}` : c.product}
         <input
           type="search"
           value={text}
@@ -420,18 +433,18 @@ function Results({ results }: { results: CampaignResults }) {
   return (
     <>
       <p className="muted">{c.resultsHint}</p>
-      <div className="stat-tiles campaign-tiles">
+      <Tiles>
         {shown.map(([key, kind]) => (
           <div className="stat-tile" key={key}>
             <span>{c.metrics[key]}</span>
             <b className="num">{campaignMetric(kind, results[key as keyof CampaignResults])}</b>
           </div>
         ))}
-      </div>
+      </Tiles>
       {results.variants.length > 0 && <h3 className="campaign-variants">{c.variants}</h3>}
       {results.variants.length > 0 && (
         <div className="report-table-wrap">
-          <table className="report-table">
+          <table className="report-table cards">
             <thead>
               <tr>
                 <th>{c.message}</th>
@@ -447,7 +460,7 @@ function Results({ results }: { results: CampaignResults }) {
                 <tr key={row.variant}>
                   <td>{c.variant(row.variant)}</td>
                   {VARIANT_METRICS.map(([key, kind]) => (
-                    <td key={key} className="num">
+                    <td key={key} className="num" data-title={c.metrics[key]}>
                       {campaignMetric(kind, row[key as keyof typeof row])}
                     </td>
                   ))}
@@ -461,7 +474,29 @@ function Results({ results }: { results: CampaignResults }) {
   );
 }
 
-// Окно кампании: свойства слева, сообщение, результат и действия справа.
+// Действия кампании стоят внизу окна, как у заказа: главное первым (T62).
+function CampaignActions(props: {
+  row: Campaign;
+  busy: boolean;
+  onAct: (action: "approve") => void;
+  onAsk: (action: "launch" | "stop") => void;
+  onEdit: (campaign: Campaign) => void;
+}) {
+  const { row } = props;
+  const can = (action: string) => row.actions.includes(action);
+  const main: Action | undefined = can("launch")
+    ? { label: c.launch, icon: Send, onPick: () => props.onAsk("launch") }
+    : can("approve")
+      ? { label: c.approve, icon: Check, onPick: () => props.onAct("approve") }
+      : undefined;
+  const items: Action[] = [];
+  if (can("edit")) items.push({ label: c.edit, icon: Pencil, onPick: () => props.onEdit(row) });
+  if (can("stop"))
+    items.push({ label: c.stop, icon: Square, danger: true, onPick: () => props.onAsk("stop") });
+  return <ActionBar main={main} items={items} busy={props.busy} />;
+}
+
+// Окно кампании: свойства слева, сообщение и результат справа, действия внизу.
 function CampaignWindow(props: {
   campaignId: number;
   setup: CampaignSetup;
@@ -529,7 +564,7 @@ function CampaignWindow(props: {
             {t.back}
           </button>
           <button
-            className="primary compact"
+            className={asking === "stop" ? "primary compact danger" : "primary compact"}
             type="button"
             disabled={busy}
             onClick={() => act(asking)}
@@ -542,10 +577,12 @@ function CampaignWindow(props: {
   }
   const row = campaign;
   const labels = c.props;
+  const ask = (what: "launch" | "stop") =>
+    what === "launch" && row ? void askLaunch(row) : setAsking(what);
   return (
-    <Modal title={row?.name ?? c.message} xl onClose={props.onClose}>
+    <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
       {error && <ErrorLine text={error} />}
-      {!row && !error && <p className="muted">{t.loading}</p>}
+      {!row && !error && <p className="muted loading">{t.loading}</p>}
       {row && (
         <div className="order-layout">
           <aside className="order-props" aria-label={c.propsTitle}>
@@ -614,52 +651,6 @@ function CampaignWindow(props: {
             </dl>
           </aside>
           <div className="order-work">
-            {row.actions.length > 0 && (
-              <div className="head-actions campaign-actions">
-                {row.actions.includes("edit") && (
-                  <button
-                    className="ghost with-icon"
-                    type="button"
-                    onClick={() => props.onEdit(row)}
-                  >
-                    <Pencil aria-hidden="true" />
-                    {c.edit}
-                  </button>
-                )}
-                {row.actions.includes("launch") && (
-                  <button
-                    className="primary compact with-icon"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => askLaunch(row)}
-                  >
-                    <Send aria-hidden="true" />
-                    {c.launch}
-                  </button>
-                )}
-                {row.actions.includes("approve") && (
-                  <button
-                    className="primary compact"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => act("approve")}
-                  >
-                    {c.approve}
-                  </button>
-                )}
-                {row.actions.includes("stop") && (
-                  <button
-                    className="ghost danger with-icon"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setAsking("stop")}
-                  >
-                    <Square aria-hidden="true" />
-                    {c.stop}
-                  </button>
-                )}
-              </div>
-            )}
             {row.status === "approval" && <p className="muted">{c.hints.approval}</p>}
             <MessagePreview
               text={row.text}
@@ -681,6 +672,9 @@ function CampaignWindow(props: {
             )}
           </div>
         </div>
+      )}
+      {row && (
+        <CampaignActions row={row} busy={busy} onAct={act} onAsk={ask} onEdit={props.onEdit} />
       )}
     </Modal>
   );
@@ -818,7 +812,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
   return (
     <>
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && (
         <div className="order-attention">
           {data.items.map((row) => (
@@ -846,7 +840,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
                   row.channel,
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join(DOT)}
               </small>
             </button>
           ))}
@@ -1115,14 +1109,16 @@ function Chains({ setup }: { setup: CampaignSetup }) {
   return (
     <>
       {data?.can_work && (
-        <div className="head-actions chain-actions">
-          <button
-            className="ghost compact"
-            type="button"
-            onClick={() => setOpen({ ...data.sample, enabled: false })}
-          >
-            {c.chainSample}
-          </button>
+        <HeadAction>
+          <ActionMenu
+            items={[
+              {
+                label: c.chainSample,
+                icon: Copy,
+                onPick: () => setOpen({ ...data.sample, enabled: false }),
+              },
+            ]}
+          />
           <button
             className="primary compact with-icon"
             type="button"
@@ -1131,10 +1127,10 @@ function Chains({ setup }: { setup: CampaignSetup }) {
             <Plus aria-hidden="true" />
             {c.chainNew}
           </button>
-        </div>
+        </HeadAction>
       )}
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && data.items.length === 0 && <Empty title={c.chainEmpty} />}
       {data && data.items.length > 0 && (
         <div className="order-attention">
@@ -1154,7 +1150,7 @@ function Chains({ setup }: { setup: CampaignSetup }) {
               </span>
               <small>{c.chainTriggers[row.trigger] ?? row.trigger}</small>
               <small>
-                {[c.chainSteps(row.steps.length), row.channel].filter(Boolean).join(" · ")}
+                {[c.chainSteps(row.steps.length), row.channel].filter(Boolean).join(DOT)}
               </small>
               <small className="num">{c.chainRuns(row.runs)}</small>
             </button>
@@ -1178,8 +1174,10 @@ function Chains({ setup }: { setup: CampaignSetup }) {
 // Раздел «Кампании»: этапы кампаний — представления, окно кампании, редактор черновика.
 export default function Campaigns() {
   const [setup, setSetup] = useState<CampaignSetup | null>(null);
-  const [view, setView] = useState<string>("draft");
-  const [data, setData] = useState<CampaignList | null>(null);
+  const [view, setView] = useStartView<string>("draft");
+  const goView = useContext(GoView);
+  const [data, setData] = useState<OfView<CampaignList> | null>(null);
+  const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState<Campaign | "new" | null>(null);
@@ -1188,21 +1186,25 @@ export default function Campaigns() {
   const [idea, setIdea] = useState<CampaignSuggestion | null>(null);
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
+  // Представление назвал адрес или выбрал человек: ответ сервера его не меняет.
+  const picked = useRef(useContext(StartView) !== null);
 
   useEffect(() => {
     let active = true;
     getJson<CampaignSetup>(`${API}/setup`)
-      .then((answer) => {
+      .then(async (answer) => {
         if (!active) return;
         setSetup(answer);
-        // РОП начинает с того, что ждёт его решения.
-        if (answer.can_approve) setView("approval");
+        if (!answer.can_approve) return;
+        // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62).
+        const page = await getJson<CampaignList>(API, { status: "approval" });
+        if (active && !picked.current && page.items.length > 0) setView("approval");
       })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, []);
+  }, [setView]);
 
   useViews(
     [
@@ -1216,7 +1218,10 @@ export default function Campaigns() {
       { key: "auto", label: c.autoView },
     ],
     view,
-    setView,
+    (key) => {
+      picked.current = true;
+      setView(key);
+    },
   );
   const chains = view === "chains";
   // «Цепочки» и «Автосообщения» — не этапы кампаний: свой список и свои кнопки.
@@ -1231,7 +1236,7 @@ export default function Campaigns() {
     load()
       .then((page) => {
         if (mine !== ask.current) return;
-        setData(page);
+        setData({ ...page, view });
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
@@ -1240,10 +1245,9 @@ export default function Campaigns() {
   const noChannels = setup !== null && setup.channels.length === 0;
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
+      <SectionHead hint={chains ? c.chainsHint : auto ? c.autoHint : c.hints[view]}>
         {setup?.can_work && !noChannels && !auto && (
-          <div className="head-actions">
+          <>
             <button
               className="ghost compact with-icon"
               type="button"
@@ -1263,20 +1267,19 @@ export default function Campaigns() {
               <Plus aria-hidden="true" />
               {c.newButton}
             </button>
-          </div>
+          </>
         )}
-      </div>
-      <p className="muted hint-line">{chains ? c.chainsHint : auto ? c.autoHint : c.hints[view]}</p>
+      </SectionHead>
       {noChannels && setup?.can_work && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}
       {chains && setup && <Chains setup={setup} />}
       {auto && !chains && setup && <AutoMessages setup={setup} />}
       {!auto && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!auto && !data && !error && <p className="muted">{t.loading}</p>}
-      {!auto && data && data.items.length === 0 && <Empty title={c.empty[view]} />}
-      {!auto && data && data.items.length > 0 && (
+      {!auto && !shown && !error && <p className="muted loading">{t.loading}</p>}
+      {!auto && shown && shown.items.length === 0 && <Empty title={c.empty[view]} />}
+      {!auto && shown && shown.items.length > 0 && (
         <div className="order-attention">
-          {data.items.map((row) => (
+          {shown.items.map((row) => (
             <CampaignCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
@@ -1291,7 +1294,7 @@ export default function Campaigns() {
             setIdea(null);
             setTurn((value) => value + 1);
             if (saved) {
-              setView("draft");
+              goView("draft");
               setOpen(saved.id);
             }
           }}

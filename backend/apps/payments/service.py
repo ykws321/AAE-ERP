@@ -140,15 +140,19 @@ def view(start, end, *, owner_id: int | None = None) -> dict:
     for pay in pays:
         if not start <= pay["day"] <= end or not own_pay(pay):
             continue
+        # Оплата за заказы 2 менеджеров: чужой номер менеджер не видит и не откроет.
+        shown = [order_id for order_id in sorted(pay["part"])
+                 if owner_id is None or found[order_id]["owner_id"] == owner_id]  # fmt: skip
         state = ""
         if pay["part"]:
             paid = all(found[order_id]["paid"] for order_id in pay["part"])
             state = "marked" if paid else "not_marked"
         rows.append({"day": pay["day"], "pay_kind": pay["kind"], "pay_doc": pay["number"],
-                     "client_name": pay["client"], "pay_sum": pay["total"],
+                     "client_name": pay["client"], "client_id": pay["client_id"],
+                     "pay_sum": pay["total"],
                      "currency": pay["currency"], "purpose": pay["purpose"],
                      "match": pay["match"],
-                     "orders": ", ".join(str(order_id) for order_id in sorted(pay["part"])),
+                     "orders": ", ".join(str(order_id) for order_id in shown),
                      "pay_state": state})  # fmt: skip
     wait = []
     for order_id, row in sorted(found.items()):
@@ -157,7 +161,8 @@ def view(start, end, *, owner_id: int | None = None) -> dict:
         if owner_id is not None and row["owner_id"] != owner_id:
             continue
         pay = by_order.get(order_id)
-        wait.append({"order": order_id, "client_name": row["client"], "crm_sum": row["total"],
+        wait.append({"order": order_id, "client_name": row["client"],
+                     "client_id": row["client_id"], "crm_sum": row["total"],
                      "due_on": row["due_on"], "pay_number": pay["number"] if pay else "",
                      "pay_day": pay["day"] if pay else None})  # fmt: skip
     return {"payments": rows, "waiting": wait}
@@ -392,6 +397,7 @@ def counts(user, day: date | None = None) -> dict:
     return {
         "new": rows.filter(state=Check.State.NEW, day__lte=day).count(),
         "due": rows.filter(state=Check.State.WAITING, wait_until__lte=day).count(),
+        "waiting": rows.filter(state=Check.State.WAITING).count(),
         "unpaid": rows.filter(state=Check.State.UNPAID).count(),
         "paid": rows.filter(state=Check.State.PAID, day=day).count(),
     }
@@ -415,7 +421,7 @@ def order_payment(user, order_id: int) -> dict:
     )
     if row is None:
         return {"check": None, "payments": []}
-    return {"check": _out(row), "payments": ledger.payments_by_refs(row.seen)}
+    return {"check": _out(row, {order_id}), "payments": ledger.payments_by_refs(row.seen)}
 
 
 def _late_order(row: Check) -> tuple:
@@ -446,11 +452,12 @@ def checks(user, *, day: date | None = None, scope: str = "day") -> dict:
         state = Check.State.WAITING if scope == "waiting" else Check.State.UNPAID
         listed = rows.filter(state=state).order_by("wait_until", "day", "pk")
         shown = [(row, False) for row in listed]
+    known = _openable(user, [row for row, _ in shown])
     return {
         "day": day,
         "scope": scope,
         "counts": counts(user, day),
-        "rows": [_out(row, carried=carried) for row, carried in shown],
+        "rows": [_out(row, known, carried=carried) for row, carried in shown],
     }
 
 
@@ -460,9 +467,15 @@ def _person(user) -> str:
     return user.get_full_name() or user.email
 
 
-def _out(row: Check, *, carried: bool = False) -> dict:
+def _openable(user, rows) -> set[int]:
+    """Заказы строк, которые сотрудник откроет: ссылка на чужой заказ вела бы в ошибку (T62)."""
+    return orders.openable(user, {row.order_id for row in rows if row.order_id})
+
+
+def _out(row: Check, known: set[int], *, carried: bool = False) -> dict:
     return {
-        "id": row.pk, "day": row.day, "order_id": row.order_id, "number": row.number,
+        "id": row.pk, "day": row.day, "order_id": row.order_id,
+        "order_open": row.order_id in known, "number": row.number,
         "client_id": row.client_id, "client": row.client.name if row.client else row.party,
         "total": row.total, "state": row.state, "method": row.method, "source": row.source,
         "wait_until": row.wait_until, "note": row.note, "onec_paid": row.onec_paid,
@@ -510,4 +523,4 @@ def mark(user, check_id: int, *, state: str, method: str = "", wait_until: date 
     record("payments.checked", actor=user, request=request, obj=row,
            data={"state": state, "before": before, "method": row.method,
                  "wait_until": str(row.wait_until or "")})  # fmt: skip
-    return _out(row)
+    return _out(row, _openable(user, [row]))

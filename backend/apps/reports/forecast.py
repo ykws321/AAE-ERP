@@ -29,11 +29,17 @@ TREND_STEP = Decimal("0.25")
 LEAD_DAYS = 9
 COVER_DAYS = 28
 CENT = Decimal("0.01")
-GRAM = Decimal("0.001")
+# Прогноз — оценка: граммы дали бы ложную точность («6,667 кг в неделю»).
+TENTH = Decimal("0.1")
 
 
 def _money(value) -> Decimal:
     return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _tenge(value) -> Decimal:
+    """Прогноз денег — оценка: тиыны в «8 455 714,29 ₸» обещают точность, которой нет."""
+    return Decimal(value).quantize(Decimal(1), rounding=ROUND_HALF_UP)
 
 
 def by_day(rows, *, field="total", day="shipped_on") -> dict[date, Decimal]:
@@ -113,9 +119,9 @@ def revenue(days: dict[date, Decimal], end: date, first: date | None) -> list[di
         factor = _factor(index, end + timedelta(days=1), horizon, end)
         total = daily * horizon * factor
         band = Z80 * spread * math.sqrt(horizon / 7) * factor
-        rows.append({"horizon": horizon, "forecast_sum": _money(total),
-                     "forecast_low": _money(max(0.0, total - band)),
-                     "forecast_high": _money(total + band)})  # fmt: skip
+        rows.append({"horizon": horizon, "forecast_sum": _tenge(total),
+                     "forecast_low": _tenge(max(0.0, total - band)),
+                     "forecast_high": _tenge(total + band)})  # fmt: skip
     return rows
 
 
@@ -129,7 +135,7 @@ def month_forecast(days: dict[date, Decimal], today: date) -> Decimal:
     if left <= 0:
         return _money(fact)
     weeks = week_sums(days, today - timedelta(days=1), BASE_WEEKS)
-    return _money(float(fact) + float(sum(weeks)) / (7 * BASE_WEEKS) * left)
+    return _tenge(float(fact) + float(sum(weeks)) / (7 * BASE_WEEKS) * left)
 
 
 def outlook_start(today: date) -> date:
@@ -150,7 +156,7 @@ def error(days: dict[date, Decimal], end: date) -> Decimal | None:
         errors.append(abs(fact - base) / fact)
     if not errors:
         return None
-    return _money(sum(errors) / len(errors) * 100)
+    return (sum(errors) / len(errors) * 100).quantize(TENTH, rounding=ROUND_HALF_UP)
 
 
 def demand(lines, end: date) -> list[dict]:
@@ -181,13 +187,13 @@ def demand(lines, end: date) -> list[dict]:
             "product_id": product,
             "product": names[product][0],
             "group": names[product][1],
-            "week_qty": week.quantize(GRAM, rounding=ROUND_HALF_UP),
-            "qty_4w": (week * 4).quantize(GRAM, rounding=ROUND_HALF_UP),
-            "qty_8w": (week * 8).quantize(GRAM, rounding=ROUND_HALF_UP),
-            "qty_12w": (week * 12).quantize(GRAM, rounding=ROUND_HALF_UP),
+            "week_qty": week.quantize(TENTH, rounding=ROUND_HALF_UP),
+            "qty_4w": (week * 4).quantize(TENTH, rounding=ROUND_HALF_UP),
+            "qty_8w": (week * 8).quantize(TENTH, rounding=ROUND_HALF_UP),
+            "qty_12w": (week * 12).quantize(TENTH, rounding=ROUND_HALF_UP),
             "order_qty": (week * (LEAD_DAYS + COVER_DAYS) / 7).quantize(
                 Decimal(1), rounding=ROUND_CEILING),
-            "sum_4w": _money(week * 4 * price),
+            "sum_4w": _tenge(week * 4 * price),
             "trend": _money((recent / earlier - 1) * 100) if earlier else None,
             "signal": signal(recent, earlier),
         })  # fmt: skip
@@ -226,8 +232,8 @@ def group_trends(rows: list[dict]) -> list[dict]:
 
 def expected(rhythms: list[dict], checks: dict[int, Decimal]) -> list:
     """Клиенты, чей заказ ждём по ритму (окно выбирает источник), и обычный чек клиента."""
-    rows = [{"client": row["client"], "city": row["city"], "expected_on": row["expected_on"],
-             "interval_days": row["interval_days"],
+    rows = [{"client": row["client"], "client_id": row["client_id"], "city": row["city"],
+             "expected_on": row["expected_on"], "interval_days": row["interval_days"],
              "avg_check": checks.get(row["client_id"])}
             for row in rhythms]  # fmt: skip
     rows.sort(key=lambda row: (row["expected_on"], row["client"]))

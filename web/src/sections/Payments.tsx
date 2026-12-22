@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getJson, postJson } from "../api";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { formatDate } from "../format";
 import { problemText } from "../hooks";
 import { money } from "../orders";
-import { METHODS, docText, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
+import { METHODS, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { Me } from "../api";
 import type { PayCheck, PayChecks } from "../types";
-import { ErrorLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, SectionHead } from "../ui";
+import ClientName from "./ClientName";
+import OrderName from "./OrderName";
 
 const p = t.payments;
 const URL = "/api/v1/payments/checks";
@@ -23,7 +25,7 @@ type Mark = { state: string; method?: string; wait_until?: string; note?: string
 
 // Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки за день и перенесённых.
 export default function Payments(props: { me: Me }) {
-  const [scope, setScope] = useState("day");
+  const [scope, setScope] = useStartView("day");
   const [day, setDay] = useState(localToday);
   const [data, setData] = useState<PayChecks | null>(null);
   const [error, setError] = useState("");
@@ -56,9 +58,9 @@ export default function Payments(props: { me: Me }) {
         count: counts
           ? key === "day"
             ? counts.new + counts.due
-            : key === "unpaid"
-              ? counts.unpaid
-              : null
+            : key === "waiting"
+              ? counts.waiting
+              : counts.unpaid
           : null,
         alarm: key === "day" && !!counts && counts.new + counts.due > 0,
       })),
@@ -91,8 +93,7 @@ export default function Payments(props: { me: Me }) {
   const shown = data && data.scope === scope ? data.rows : null;
   return (
     <>
-      <PageTitle />
-      <p className="muted">{p.hint}</p>
+      <SectionHead hint={p.hint} />
       {scope === "day" && (
         <div className="pay-bar">
           <label className="day-field">
@@ -108,8 +109,8 @@ export default function Payments(props: { me: Me }) {
         </div>
       )}
       {error && <ErrorLine text={error} onRetry={() => void load()} />}
-      {!shown && !error && <p className="muted">{t.loading}</p>}
-      {shown && shown.length === 0 && <p className="muted">{p.empty[scope]}</p>}
+      {!shown && !error && <p className="muted loading">{t.loading}</p>}
+      {shown && shown.length === 0 && <Empty title={p.empty[scope]} />}
       {shown && shown.length > 0 && (
         <ul className="pay-list">
           {shown.map((row) => (
@@ -144,11 +145,17 @@ function PayRow(props: {
   return (
     <li className={`pay-row state-${row.state}`}>
       <div className="pay-head">
-        <b>{row.client || "—"}</b>
+        <b>{row.client ? <ClientName id={row.client_id} name={row.client} /> : "—"}</b>
         <span className="num">{money(row.total)}</span>
       </div>
       <div className="pay-meta">
-        <span>{docText(row)}</span>
+        {row.order_id !== null &&
+          (row.order_open ? (
+            <OrderName id={row.order_id} text={p.order(row.order_id)} />
+          ) : (
+            <span className="num">{p.order(row.order_id)}</span>
+          ))}
+        {row.number && <span>{p.waybill(row.number)}</span>}
         <span className="num">{formatDate(row.day)}</span>
         {row.carried && <span className="badge">{p.carried(formatDate(row.day))}</span>}
       </div>

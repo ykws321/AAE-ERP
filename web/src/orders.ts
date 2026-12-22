@@ -102,6 +102,11 @@ export function orderSum(lines: DraftLine[]): string {
   return unscaled(total, 2);
 }
 
+// Роли без цен сервер отдаёт сумму null: колонка «Сумма» была бы пустой.
+export function seesSums(rows: { total: string | null }[]): boolean {
+  return rows.some((row) => row.total !== null);
+}
+
 // Ручная цена: человек ввёл цену, и она не равна цене прайса.
 export function isManual(line: DraftLine): boolean {
   const price = linePrice(line);
@@ -275,4 +280,35 @@ export function onecSaleText(sale: OnecSale): string {
   if (sale.status === "failed")
     return s.failed(label, s.reasons[sale.error] ?? s.reasons.onec_refused);
   return s[sale.status](label);
+}
+
+// Главное действие окна заказа (T62): шаг, который двигает этап. Нет права на шаг этапа —
+// первое из складских и денежных действий роли. Нет и их — главного действия нет.
+const STAGE_STEPS: Record<string, string[]> = {
+  draft: ["submit"],
+  check: ["approve"],
+  reserve: ["upload", "onec_sale"],
+  documents: ["handed"],
+  payment: ["pay"],
+  shipment: ["ship"],
+};
+const ANY_STEPS = ["pack", "ship", "pay"];
+
+export function mainAction(stage: string, actions: string[]): string | null {
+  const steps = [...(STAGE_STEPS[stage] ?? []), ...ANY_STEPS];
+  return steps.find((step) => actions.includes(step)) ?? null;
+}
+
+// Имя документа заказа с его видом. Имя из 1С уже начинается с вида: «Накладная 0004767.pdf».
+export function fileTitle(file: { kind: string; name: string }): string {
+  const kind = t.orderFileKinds[file.kind] ?? file.kind;
+  const named = file.name.toLowerCase().startsWith(kind.toLowerCase());
+  return named ? file.name : `${kind}: ${file.name}`;
+}
+
+// Пустой список заказов: поиск и фильтр ничего не нашли или заказов ещё нет.
+// Совет «Создайте заказ» видит тот, у кого есть кнопка «Новый заказ».
+export function emptyOrders(filtered: boolean, canAdd: boolean): { title: string; hint?: string } {
+  if (filtered) return { title: t.orders.nothingFound };
+  return { title: t.orders.empty, hint: canAdd ? t.orders.emptyHint : undefined };
 }

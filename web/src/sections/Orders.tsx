@@ -2,21 +2,24 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatMoment } from "../format";
+import { DOT, formatDate, formatMoment } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
+  emptyOrders,
   loadOrdersSetup,
   money,
   OPEN_STAGES,
   resetOrdersSetup,
+  seesSums,
   stepsOf,
   stepState,
 } from "../orders";
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
-import { Empty, ErrorLine, Modal, PageTitle } from "../ui";
+import { nameText } from "../dialogName";
+import { Empty, ErrorLine, Modal, SectionHead, StageBoard } from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -76,18 +79,20 @@ export function StageMark({ stage, deferral }: { stage: string; deferral: number
 }
 
 // Карточка заказа в воронке и в списке «Ждут вас».
-export function OrderCard({ row, onOpen }: { row: OrderRow; onOpen: () => void }) {
+// На доске этапов этап назван столбцом: метка в карточке его повторяла бы.
+export function OrderCard(props: { row: OrderRow; onOpen: () => void; staged?: boolean }) {
+  const { row, onOpen } = props;
   return (
     <button className="deal-card order-card" type="button" onClick={onOpen}>
       <span className="order-card-top">
-        <b>{row.client_name}</b>
+        <b>{nameText(row.client_name)}</b>
         <span className="num">{o.title(row.id)}</span>
       </span>
-      <StageMark stage={row.stage} deferral={row.deferral_days} />
+      {!props.staged && <StageMark stage={row.stage} deferral={row.deferral_days} />}
       <small>
         {[row.total !== null ? money(row.total) : "", row.owner, formatMoment(row.stage_at)]
           .filter(Boolean)
-          .join(" · ")}
+          .join(DOT)}
       </small>
       <OrderMarks row={row} />
     </button>
@@ -124,7 +129,6 @@ export function ClientPick(props: {
         <Search aria-hidden="true" />
         <input
           type="search"
-          autoFocus
           value={text}
           placeholder={o.pickClientHint}
           aria-label={o.pickClient}
@@ -139,7 +143,7 @@ export function ClientPick(props: {
               <button type="button" onClick={() => props.onPick(row.id)}>
                 <Plus aria-hidden="true" />
                 <span>
-                  <b>{row.name}</b>
+                  <b>{nameText(row.name)}</b>
                   <small>{row.city}</small>
                 </span>
               </button>
@@ -153,7 +157,7 @@ export function ClientPick(props: {
 
 function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => void }) {
   return (
-    <div className="rows orders">
+    <div className={seesSums(items) ? "rows orders" : "rows orders no-sum"}>
       <div className="rows-head" aria-hidden="true">
         <span>{o.columns.number}</span>
         <span>{o.columns.client}</span>
@@ -166,15 +170,19 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
         <button className="row" type="button" key={row.id} onClick={() => onOpen(row.id)}>
           <span className="num">{row.id}</span>
           <span>
-            <b>{row.client_name}</b>
+            <b>{nameText(row.client_name)}</b>
             <OrderMarks row={row} />
             {/* Номер заказа на телефоне: столбца «№» там нет. */}
-            <small className="row-number">{o.title(row.id)}</small>
+            <small className="row-number num">
+              {o.title(row.id)}
+              {DOT}
+              {formatMoment(row.created_at)}
+            </small>
           </span>
           <span>
             <StageMark stage={row.stage} deferral={row.deferral_days} />
           </span>
-          <span className="num cell-price">{money(row.total)}</span>
+          <span className="num cell-price">{row.total !== null && money(row.total)}</span>
           <span>{row.owner}</span>
           <span className="num">{formatMoment(row.created_at)}</span>
         </button>
@@ -184,7 +192,12 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
 }
 
 // Список заказов. mine: представление «Мои заказы».
-function ListTab(props: { mine: boolean; turn: number; onOpen: (id: number) => void }) {
+function ListTab(props: {
+  mine: boolean;
+  canAdd: boolean;
+  turn: number;
+  onOpen: (id: number) => void;
+}) {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [stage, setStage] = useState("");
@@ -216,14 +229,17 @@ function ListTab(props: { mine: boolean; turn: number; onOpen: (id: number) => v
           {Object.entries(t.orderStages).map(([code, label]) => (
             <option key={code} value={code}>
               {label}
-              {counts[code] ? ` · ${counts[code].count}` : ""}
+              {counts[code] ? `\u00a0· ${counts[code].count}` : ""}
             </option>
           ))}
         </select>
-        {list.data && <span className="count num">{list.data.total}</span>}
+        {list.data && <span className="count num">{o.count(list.data.total)}</span>}
       </div>
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && list.items.length === 0 && <Empty title={o.empty} hint={o.emptyHint} />}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
+      {list.data && list.items.length === 0 && (
+        <Empty {...emptyOrders(Boolean(query || stage), props.canAdd)} />
+      )}
       {list.items.length > 0 && <Rows items={list.items} onOpen={props.onOpen} />}
       {list.data && list.items.length < list.data.total && (
         <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
@@ -253,28 +269,29 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
   }, [props.turn]);
 
   if (error) return <ErrorLine text={error} />;
-  if (!columns) return <p className="muted">{t.loading}</p>;
+  if (!columns) return <p className="muted loading">{t.loading}</p>;
   return (
-    <div className="board orders-board">
-      {OPEN_STAGES.map((stage) => {
+    <StageBoard
+      label={o.columns.stage}
+      columns={OPEN_STAGES.map((stage) => {
         const page = columns[stage];
         const sum = page.counts[stage]?.sum ?? null;
-        return (
-          <section className="board-column" key={stage} aria-label={t.orderStages[stage]}>
-            <h3>
-              {t.orderStages[stage]}
-              <span className="num">
-                {page.total}
-                {sum !== null && page.total > 0 ? ` · ${money(sum)}` : ""}
-              </span>
-            </h3>
-            {page.items.map((row) => (
-              <OrderCard key={row.id} row={row} onOpen={() => props.onOpen(row.id)} />
-            ))}
-          </section>
-        );
+        return {
+          key: stage,
+          title: t.orderStages[stage],
+          total: page.total,
+          note: sum !== null && page.total > 0 ? money(sum) : undefined,
+          body:
+            page.items.length === 0 ? (
+              <p className="muted">{o.stageEmpty}</p>
+            ) : (
+              page.items.map((row) => (
+                <OrderCard key={row.id} row={row} staged onOpen={() => props.onOpen(row.id)} />
+              ))
+            ),
+        };
       })}
-    </div>
+    />
   );
 }
 
@@ -298,7 +315,7 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
   }, [props.turn]);
 
   if (error) return <ErrorLine text={error} />;
-  if (!rows) return <p className="muted">{t.loading}</p>;
+  if (!rows) return <p className="muted loading">{t.loading}</p>;
   if (rows.length === 0) return <Empty title={o.attentionEmpty} hint={o.attentionHint} />;
   return (
     <div className="order-attention">
@@ -378,14 +395,14 @@ function OrderSettings(props: { setup: OrdersSetup; onClose: () => void; onChang
 // Раздел «Заказы»: «Ждут вас», все заказы, воронка 2 по этапам.
 export default function Orders({ me }: { me: Me }) {
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
-  const [tab, setTab] = useState<Tab>("attention");
+  const [tab, setTab] = useStartView<Tab>("attention");
   const [open, setOpen] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
   const [settings, setSettings] = useState(false);
   const [turn, setTurn] = useState(0);
   const [counts, setCounts] = useState<OrderCounts | null>(null);
   const [error, setError] = useState("");
-  const pick = useCallback((key: string) => setTab(key as Tab), []);
+  const pick = useCallback((key: string) => setTab(key as Tab), [setTab]);
 
   // Числа представлений обновляются после каждого изменения заказа.
   useEffect(() => {
@@ -437,31 +454,38 @@ export default function Orders({ me }: { me: Me }) {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-        <div className="head-actions">
-          {(setup?.can_settings || setup?.can_onec_post) && (
-            <button className="ghost compact" type="button" onClick={() => setSettings(true)}>
-              <Settings aria-hidden="true" />
-              {o.settings}
-            </button>
-          )}
-          {setup?.can_work && (
-            <button className="primary compact" type="button" onClick={() => setPicking(true)}>
-              <Plus aria-hidden="true" />
-              {o.newOrder}
-            </button>
-          )}
-        </div>
-      </div>
-      <p className="muted hint-line">{o.hint}</p>
+      <SectionHead hint={o.hint}>
+        {(setup?.can_settings || setup?.can_onec_post) && (
+          <button
+            className={`ghost compact with-icon tight${setup.can_work ? "" : " slim"}`}
+            type="button"
+            title={o.settings}
+            onClick={() => setSettings(true)}
+          >
+            <Settings aria-hidden="true" />
+            <span>{o.settings}</span>
+          </button>
+        )}
+        {setup?.can_work && (
+          <button className="primary compact" type="button" onClick={() => setPicking(true)}>
+            <Plus aria-hidden="true" />
+            {o.newOrder}
+          </button>
+        )}
+      </SectionHead>
       {error && <ErrorLine text={error} />}
       {setup && (
         <>
           <div className="tab-body">
             {tab === "attention" && <AttentionTab turn={turn} onOpen={setOpen} />}
             {(tab === "list" || tab === "mine") && (
-              <ListTab key={tab} mine={tab === "mine"} turn={turn} onOpen={setOpen} />
+              <ListTab
+                key={tab}
+                mine={tab === "mine"}
+                canAdd={setup.can_work}
+                turn={turn}
+                onOpen={setOpen}
+              />
             )}
             {tab === "board" && <BoardTab turn={turn} onOpen={setOpen} />}
           </div>

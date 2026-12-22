@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
   checkText,
   addLine,
@@ -6,14 +6,18 @@ import {
   checkLevel,
   cleanNumber,
   draftFrom,
+  emptyOrders,
   isManual,
   isShort,
   lineAmount,
   lineBody,
+  fileTitle,
+  mainAction,
   onecSaleText,
   orderSum,
   plainNumber,
   replaceLine,
+  seesSums,
   stepState,
   stepsOf,
   stockText,
@@ -208,17 +212,17 @@ describe("строка проверки заказа", () => {
 describe("остаток 1С под строкой заказа (S35)", () => {
   it("остаток и свободный остаток; свободно меньше нуля — 0; нет среза — ничего", () => {
     expect(stockText({ stock: "60.000", free: "8.000" }, "кг")).toBe(
-      "Остаток 1С: 60 кг, свободно 8 кг",
+      "Остаток 1С: 60\u00a0кг, свободно 8\u00a0кг",
     );
     expect(stockText({ stock: "1250.500", free: "-3.000" }, "кг")).toBe(
-      "Остаток 1С: 1\u00a0250,5 кг, свободно 0 кг",
+      "Остаток 1С: 1\u00a0250,5\u00a0кг, свободно 0\u00a0кг",
     );
     // Товар без единицы: без лишнего пробела.
     expect(stockText({ stock: "6.000", free: "4.000" }, "")).toBe("Остаток 1С: 6, свободно 4");
     expect(stockText({ stock: null, free: null }, "кг")).toBeNull();
     // 2 базы 1С (S69): оба числа, меньше нуля — 0; 1 база (null) — прежняя строка.
     const both = { stock: "5.000", free: "2.000", free_shelf: "9.000", free_docs: "-1.000" };
-    expect(stockText(both, "кг")).toBe("На складе 9 кг · с документами 0 кг");
+    expect(stockText(both, "кг")).toBe("На складе 9\u00a0кг\u00a0· с документами 0\u00a0кг");
     const one = { stock: "6.000", free: "4.000", free_shelf: null, free_docs: null };
     expect(stockText(one, "")).toBe("Остаток 1С: 6, свободно 4");
     expect(stockText(undefined, "кг")).toBeNull();
@@ -264,16 +268,16 @@ describe("накладная в 1С (S10)", () => {
     expect(onecSaleText(sale({}))).toContain("ждёт обмена");
     expect(onecSaleText(sale({ status: "taken" }))).toContain("создаёт");
     expect(onecSaleText(sale({ status: "done", number: "00000004762" }))).toBe(
-      "Накладная в 1С № 00000004762: создана, ждёт проведения бухгалтерией",
+      "Накладная в 1С №\u00a000000004762: создана, ждёт проведения бухгалтерией",
     );
   });
 
   it("различает проведённую накладную и отказ 1С в проведении (A-022)", () => {
     expect(onecSaleText(sale({ status: "done", number: "7", posted: true }))).toBe(
-      "Накладная в 1С № 7: создана и проведена",
+      "Накладная в 1С №\u00a07: создана и проведена",
     );
     expect(onecSaleText(sale({ status: "done", number: "7", error_text: "Нет товара" }))).toBe(
-      "Накладная в 1С № 7: создана, 1С не провела: Нет товара",
+      "Накладная в 1С №\u00a07: создана, 1С не провела: Нет товара",
     );
   });
 
@@ -288,10 +292,51 @@ describe("накладная в 1С (S10)", () => {
 
   it("называет вторую базу 1С (T43)", () => {
     expect(onecSaleText(sale({ base: "second", status: "done", number: "71" }))).toBe(
-      "Накладная во второй базе 1С № 71: создана, ждёт проведения бухгалтерией",
+      "Накладная во второй базе 1С №\u00a071: создана, ждёт проведения бухгалтерией",
     );
     expect(onecSaleText(sale({ base: "second" }))).toBe(
-      "Накладная во второй базе 1С: ждёт обмена с 1С, до 5 минут",
+      "Накладная во второй базе 1С: ждёт обмена с 1С, до 5\u00a0минут",
     );
   });
+});
+
+test("главное действие заказа — шаг этапа, а не первое попавшееся", () => {
+  const all = ["upload", "onec_sale", "handed", "pay", "pack", "ship", "cancel"];
+  expect(mainAction("draft", ["submit", "cancel"])).toBe("submit");
+  expect(mainAction("check", ["approve", "draft"])).toBe("approve");
+  expect(mainAction("reserve", all)).toBe("upload");
+  expect(mainAction("documents", all)).toBe("handed");
+  expect(mainAction("payment", all)).toBe("pay");
+  expect(mainAction("shipment", all)).toBe("ship");
+});
+
+test("нет права на шаг этапа: склад видит «Собран», чтение — без главного действия", () => {
+  expect(mainAction("documents", ["pack", "picking"])).toBe("pack");
+  expect(mainAction("closed", ["send", "repeat"])).toBe(null);
+  // РОП документ не кладёт: его шаг на резерве — накладная в 1С.
+  expect(mainAction("reserve", ["onec_sale", "extend", "cancel"])).toBe("onec_sale");
+});
+
+test("имя документа не повторяет его вид", () => {
+  expect(fileTitle({ kind: "invoice", name: "Счёт 17.pdf" })).toBe("Счёт 17.pdf");
+  expect(fileTitle({ kind: "invoice", name: "scan-17.pdf" })).toBe("Счёт: scan-17.pdf");
+});
+
+describe("пустой список заказов (T62)", () => {
+  it("совет «Создайте заказ» видит только тот, кто создаёт заказы", () => {
+    expect(emptyOrders(false, true)).toEqual({
+      title: "Заказов нет.",
+      hint: "Создайте заказ кнопкой «Новый заказ» или из карточки клиента.",
+    });
+    expect(emptyOrders(false, false).hint).toBeUndefined();
+  });
+
+  it("поиск без результата не советует создать заказ", () => {
+    expect(emptyOrders(true, true)).toEqual({ title: "По этому запросу заказов нет." });
+  });
+});
+
+test("колонка «Сумма» есть, если роль видит хотя бы 1 сумму", () => {
+  expect(seesSums([{ total: null }, { total: "0.00" }])).toBe(true);
+  expect(seesSums([{ total: null }, { total: null }])).toBe(false);
 });

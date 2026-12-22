@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Check, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatCount, formatDate, formatMoment } from "../format";
+import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
@@ -17,12 +17,12 @@ function sourceLine(fact: ProfileFact): string {
   const seen = new Set<string>();
   const parts: string[] = [];
   for (const source of fact.sources) {
-    const line = f.fromChat(formatDate(source.at.slice(0, 10)), source.channel);
+    const line = f.fromChat(formatDate(source.at), source.channel);
     if (!seen.has(line)) parts.push(line);
     seen.add(line);
   }
   const who = fact.state === "confirmed" && fact.by ? f.editedBy(fact.by) : "";
-  return [...parts, who].filter(Boolean).join(" · ");
+  return [...parts, who].filter(Boolean).join(DOT);
 }
 
 function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => void }) {
@@ -64,17 +64,19 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
             onChange={(event) => setValue(event.target.value)}
             required
           />
-          <button className="primary compact" type="submit" disabled={busy}>
-            {f.save}
-          </button>
-          <button
-            className="ghost compact"
-            type="button"
-            disabled={busy}
-            onClick={() => setEditing(false)}
-          >
-            {f.cancel}
-          </button>
+          <span className="pair-buttons">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {f.save}
+            </button>
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+            >
+              {f.cancel}
+            </button>
+          </span>
         </form>
       ) : (
         <span className="profile-value">
@@ -189,9 +191,9 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
   return (
     <section className="card-part profile-part">
       <h3>{f.title}</h3>
-      <p className="muted">{f.hint}</p>
+      <p className="muted">{canEdit ? f.hint : f.hintRead}</p>
       {error && <ErrorLine text={error} onRetry={refresh} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && !data.state && facts.length === 0 && <p className="muted">{f.empty}</p>}
       {stateLine && <p className="muted">{stateLine}</p>}
       {data?.state === "ready" && data.built_at && (
@@ -227,12 +229,14 @@ export default function ProfilePart({ clientId, canEdit }: { clientId: number; c
             onChange={(event) => setValue(event.target.value)}
             required
           />
-          <button className="primary compact" type="submit" disabled={busy}>
-            {f.save}
-          </button>
-          <button className="ghost compact" type="button" onClick={() => setAdding(false)}>
-            {f.cancel}
-          </button>
+          <span className="pair-buttons">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {f.save}
+            </button>
+            <button className="ghost compact" type="button" onClick={() => setAdding(false)}>
+              {f.cancel}
+            </button>
+          </span>
         </form>
       )}
       {canEdit && data && (

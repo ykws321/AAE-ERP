@@ -8,7 +8,8 @@ from django.db import transaction
 from django.db.models import Case, Exists, OuterRef, Q, When
 from django.utils import timezone
 
-from apps.audit.service import record
+from apps.accounts.permissions import has_action
+from apps.audit.service import marked, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
 from config.text import ascii_digits, number_text
@@ -25,6 +26,8 @@ from .models import (
 )
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
+# Отметка в журнале: менеджера в карточке заменил или убрал не руководитель (D-204).
+REPLACED = "manager_replaced"
 SAMPLE_ROWS = 50
 # Поля клиента, которые загрузка заполняет из строки: поле клиента -> поле строки.
 PLAIN_FIELDS = {
@@ -50,13 +53,56 @@ LABELS = {
     "address": "адрес",
     "email": "почта",
     "site": "сайт",
-    "manager_name": "исполнитель",
+    "manager_name": "менеджер",
     "next_step": "задача",
     "task_status": "статус задачи",
 }
 
 
 # --- Чтение -----------------------------------------------------------------
+
+
+def crm_managers(rows) -> dict[int, int]:
+    """Менеджер клиента по работе в CRM (T62): клиент → сотрудник.
+
+    Это менеджер последнего заказа, а без заказов — последней сделки."""
+    # Сделки и заказы зовут клиентов: импорт при вызове.
+    from apps.deals import service as deals
+    from apps.orders import service as orders
+
+    ids = [client.pk for client in rows]
+    return {**deals.client_owners(ids), **orders.client_owners(ids)}
+
+
+def card_managers(rows) -> dict[int, set]:
+    """Все менеджеры карточки: кто вёл её сделки и заказы и кто записан в поле (T62, D-204).
+
+    Имя в поле пишут по-разному: «Тимур» и «Тимур Ахметов» — 1 человек. Имя подходит ровно
+    1 сотруднику — это он, иначе имя считаем отдельным человеком. Прежний менеджер, которого
+    заменил не руководитель, тоже идёт в счёт: поле правит и менеджер."""
+    from apps.accounts.service import person_names
+    from apps.deals import service as deals
+    from apps.orders import service as orders
+
+    ids = [client.pk for client in rows]
+    found: dict[int, set] = {pk: set() for pk in ids}
+    for client, person in (*deals.client_people(ids), *orders.client_people(ids)):
+        found[client].add(person)
+    words = {pk: set(importer.clean(name).split()) for pk, name in person_names().items()}
+    for client in rows:
+        text = importer.clean(client.manager_name)
+        if text:
+            same = [pk for pk, name in words.items() if set(text.split()) <= name]
+            found[client.pk].add(same[0] if len(same) == 1 else text)
+    for pk in replaced_managers(ids):
+        found[pk].add(f"прежний менеджер карточки {pk}")
+    return found
+
+
+def replaced_managers(ids) -> set[int]:
+    """Карточки, где менеджера заменил или убрал не руководитель. Отметка переходит в карточку,
+    которая осталась после слияния: иначе слияние с пустой карточкой стирало бы след."""
+    return marked(("clients.updated", "clients.merged"), Client, ids, REPLACED)
 
 
 def search_clients(
@@ -66,16 +112,21 @@ def search_clients(
     status: str | None = None,
     leads=None,
     only_leads: bool | None = None,
+    only_ids=None,
+    order: tuple[str, ...] = (),
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Client], int]:
     """Клиенты по названию, контакту, городу, БИН или телефону. Отдаёт страницу и общее число.
 
     leads — подзапрос id лидов (модуль сделок). only_leads: True — только лиды, False — без лидов.
+    only_ids — список из этих клиентов. order — порядок до названия: худший ритм первым.
     """
     rows = Client.objects.all()
     if only_leads is not None:
         rows = rows.filter(id__in=leads) if only_leads else rows.exclude(id__in=leads)
+    if only_ids is not None:
+        rows = rows.filter(id__in=only_ids)
     if city:
         rows = rows.filter(city=city)
     if status is not None:
@@ -96,7 +147,7 @@ def search_clients(
     # Названия с буквы идут первыми. Названия из цифр и знаков идут в конце списка.
     ordered = rows.annotate(
         no_letter=Case(When(name_key__regex=r"^[a-zа-яәғқңөұүһі]", then=0), default=1)
-    ).order_by("no_letter", "name_key", "id")
+    ).order_by(*order, "no_letter", "name_key", "id")
     page = list(ordered.prefetch_related("contacts")[offset : offset + limit])
     return page, total
 
@@ -310,6 +361,7 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
             phones = _clean_phones(data["contacts"], clean.get("city", client.city))
         _check_free(clean, phones, client.pk)
         changed = [name for name, value in clean.items() if getattr(client, name) != value]
+        replaced = "manager_name" in changed and bool(client.manager_name)
         for name in changed:
             setattr(client, name, clean[name])
         if "name" in changed:
@@ -331,16 +383,18 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
                     contact.name, contact.is_primary = item["name"], index == 0
                     contact.save(update_fields=["name", "is_primary"])
                     relabeled += 1
-    if not (changed or added or removed or relabeled):
-        return get_client(client_id)
-    # Журнал хранит имена полей, а не значения: в полях стоят имена и телефоны людей.
-    record(
-        "clients.updated",
-        actor=actor,
-        request=request,
-        obj=client,
-        data={"fields": changed, "phones_added": added, "phones_removed": removed},
-    )
+        if not (changed or added or removed or relabeled):
+            return get_client(client_id)
+        # Журнал хранит имена полей, а не значения: в полях стоят имена и телефоны людей.
+        # Запись идёт вместе с правкой: по отметке о замене менеджера работает запрет (D-204).
+        mark = {REPLACED: True} if replaced and not has_action(actor, "clients.merge") else {}
+        record(
+            "clients.updated",
+            actor=actor,
+            request=request,
+            obj=client,
+            data={"fields": changed, "phones_added": added, "phones_removed": removed, **mark},
+        )
     if KEY_FIELDS & set(changed) or added or removed:
         return _after_change(client_id, actor=actor, request=request)
     return get_client(client_id)

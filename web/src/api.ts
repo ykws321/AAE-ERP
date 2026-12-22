@@ -114,6 +114,27 @@ function post(path: string, body: object = {}): Promise<Response> {
   });
 }
 
+// Связь моргнула или CRM перезапускается (T62): чтение повторяется само, 2 раза.
+// Запись не повторяется никогда: первая могла дойти, и сообщение ушло бы 2 раза.
+const RETRY_MS = [400, 1500];
+const GATEWAY = [0, 502, 503, 504];
+
+async function patient<T>(read: () => Promise<T>): Promise<T> {
+  for (const wait of RETRY_MS) {
+    try {
+      return await read();
+    } catch (problem) {
+      const blink =
+        problem instanceof ApiError &&
+        problem.code === "server_error" &&
+        GATEWAY.includes(problem.status);
+      if (!blink) throw problem;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
+  return read();
+}
+
 type Params = Record<string, string | number | boolean | undefined>;
 
 // Чтение данных. Пустой параметр в адрес не идёт.
@@ -123,7 +144,8 @@ export async function getJson<T>(path: string, params: Params = {}): Promise<T> 
     if (value !== undefined && value !== "") query.set(name, String(value));
   }
   const text = query.toString();
-  const response = await send(text ? `${path}?${text}` : path, { method: "GET" });
+  const address = text ? `${path}?${text}` : path;
+  const response = await patient(() => send(address, { method: "GET" }));
   return (await response.json()) as T;
 }
 
@@ -167,13 +189,17 @@ export function fileName(header: string): string {
 }
 
 export async function fetchMe(): Promise<Me | SessionEnd> {
-  const response = await fetch("/api/v1/me", { credentials: "same-origin" });
-  if (response.status === 401) return "anonymous";
-  if (response.status === 423) return "locked";
-  if (!response.ok) {
-    throw new ApiError(response.status, "server_error");
-  }
-  return (await response.json()) as Me;
+  return patient(async () => {
+    const response = await fetch("/api/v1/me", { credentials: "same-origin" }).catch(() => {
+      throw new ApiError(0, "server_error");
+    });
+    if (response.status === 401) return "anonymous";
+    if (response.status === 423) return "locked";
+    if (!response.ok) {
+      throw new ApiError(response.status, "server_error");
+    }
+    return (await response.json()) as Me;
+  });
 }
 
 export async function login(email: string, password: string): Promise<LoginStep> {

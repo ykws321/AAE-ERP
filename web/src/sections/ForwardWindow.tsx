@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatPhone } from "../format";
+import { DOT, formatPhone } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { MAX_FORWARD_DIALOGS } from "../messages";
 import { errorText, t } from "../strings";
 import type { ChatDialog, ForwardResult } from "../types";
-import { Modal } from "../ui";
+import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/chat";
 
@@ -81,7 +81,7 @@ export default function ForwardWindow(props: {
           {result
             .filter((row) => row.error)
             .map((row) => (
-              <p key={row.dialog} className="form-hint msg-problem">
+              <p key={row.dialog} className="error">
                 {t.chat.forwardFailed(names.get(row.dialog) ?? "", errorText(row.error))}
               </p>
             ))}
@@ -104,7 +104,7 @@ export default function ForwardWindow(props: {
               onChange={(event) => setText(event.target.value)}
             />
           </label>
-          {!dialogs && !error && <p className="muted">{t.loading}</p>}
+          {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
           <fieldset className="checks forward-list" aria-label={t.chat.dialogs}>
             {rows.map((dialog) => (
               <label key={dialog.id}>
@@ -114,15 +114,11 @@ export default function ForwardWindow(props: {
                   onChange={() => toggle(dialog)}
                 />
                 {title(dialog)}
-                <small>{[dialog.client, dialog.channel].filter(Boolean).join(" · ")}</small>
+                <small>{[dialog.client, dialog.channel].filter(Boolean).join(DOT)}</small>
               </label>
             ))}
           </fieldset>
-          {error && (
-            <p className="form-hint msg-problem" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <ErrorLine text={error} />}
           <div className="actions">
             <button className="ghost" type="button" onClick={() => props.onClose(false)}>
               {t.chat.cancel}

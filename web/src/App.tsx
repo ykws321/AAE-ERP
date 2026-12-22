@@ -47,8 +47,20 @@ import {
 import type { LockState, SessionEnd } from "./api";
 import { watchActivity } from "./activity";
 import type { Me } from "./api";
-import { OpenDialog, OpenSection, PageHeading, ViewsSlot } from "./nav";
+import {
+  OpenClient,
+  OpenDialog,
+  OpenOrder,
+  GoView,
+  OpenSection,
+  PageHeading,
+  StartView,
+  ViewsSlot,
+} from "./nav";
 import type { SectionViews } from "./nav";
+import { usePickedInView } from "./hooks";
+import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
+import type { Place } from "./place";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
@@ -64,6 +76,8 @@ import Chat from "./sections/Chat";
 import Console from "./sections/Console";
 import MyDay from "./sections/MyDay";
 import Clients from "./sections/Clients";
+import ClientWindow from "./sections/ClientWindow";
+import OrderWindow from "./sections/OrderWindow";
 import Products from "./sections/Products";
 import Documents from "./sections/Documents";
 import Orders from "./sections/Orders";
@@ -169,7 +183,7 @@ export default function App() {
 
   return (
     <>
-      {state.kind === "loading" && <p className="center">{t.loading}</p>}
+      {state.kind === "loading" && <p className="center loading">{t.loading}</p>}
       {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
       {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
       {state.kind === "locked" && (
@@ -198,10 +212,10 @@ export default function App() {
         />
       )}
       {state.kind === "user" && !state.me.second_factor_setup && (
-        <div className={state.me.viewed ? "viewing" : undefined}>
+        <>
           {state.me.viewed && <ViewBand me={state.me} />}
           <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
-        </div>
+        </>
       )}
     </>
   );
@@ -397,7 +411,9 @@ function LockScreen(props: { onOpen: (me: Me) => void; onLogout: () => void }) {
             <p>
               <b>{lock.name || lock.email}</b>
             </p>
-            <p className="muted">{lock.factor === "code" ? t.lock.hintCode : t.lock.hintPassword}</p>
+            <p className="muted">
+              {lock.factor === "code" ? t.lock.hintCode : t.lock.hintPassword}
+            </p>
             {lock.factor === "code" ? (
               <CodeField value={secret} onChange={setSecret} />
             ) : (
@@ -435,13 +451,8 @@ function Mark() {
 }
 
 function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chips" }) {
-  const box = useRef<HTMLDivElement>(null);
   // Ряд капсул на телефоне прокручивается к выбранному представлению.
-  useEffect(() => {
-    box.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [views.current]);
+  const box = usePickedInView<HTMLDivElement>(views.current);
   return (
     <div className={kind === "column" ? "view-list" : "view-chips"} role="group" ref={box}>
       {views.items.map((item) => (
@@ -493,16 +504,20 @@ function Account(props: {
   me: Me;
   role: string;
   className: string;
+  // Развёрнутая колонка: рядом со знаком имя и роль. Видно, чей это вход.
+  wide?: boolean;
   onProfile: () => void;
   onLeave: () => void;
 }) {
   // Открытое меню помнит свою кнопку: меню встаёт рядом с ней.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
+  const letter = (props.me.first_name || props.me.email).slice(0, 1).toUpperCase();
+  const name = [props.me.first_name, props.me.last_name].filter(Boolean).join(" ");
   return (
     <div className={props.className}>
       <button
-        className="avatar"
+        className={props.wide ? "who-line" : "avatar"}
         type="button"
         aria-label={`${t.shell.account}: ${props.me.email}, ${props.role}`}
         title={`${props.me.email}\n${props.role}`}
@@ -510,7 +525,17 @@ function Account(props: {
         aria-expanded={anchor !== null}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
-        {props.me.email.slice(0, 1).toUpperCase()}
+        {props.wide ? (
+          <>
+            <span className="avatar">{letter}</span>
+            <span className="who-name">
+              <b>{name || props.me.email}</b>
+              <small>{props.role}</small>
+            </span>
+          </>
+        ) : (
+          letter
+        )}
       </button>
       {anchor && (
         <Flyout anchor={anchor} label={t.shell.account} onClose={close}>
@@ -674,18 +699,37 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const [me, setMe] = useState(first);
   const [profile, setProfile] = useState(false);
   const [more, setMore] = useState(false);
-  const [section, setSection] = useState(me.menu[0] ?? "");
-  const [views, setViews] = useState<SectionViews | null>(null);
+  // Адрес страницы помнит место: обновление, блокировка экрана и ссылка его не теряют (D-201).
+  const [startPlace] = useState(() => {
+    const place = readPlace(window.location.hash);
+    return place && me.menu.includes(place.section) ? place : null;
+  });
+  const [section, setSection] = useState(startPlace?.section ?? me.menu[0] ?? "");
+  const [views, putViews] = useState<SectionViews | null>(null);
+  // Представления нет в списке сотрудника (адрес чужой или право сняли) — открываем первое.
+  const setViews = useCallback((next: SectionViews | null) => {
+    putViews(next);
+    if (next && next.items.length > 0 && !next.items.some((item) => item.key === next.current))
+      next.pick(next.items[0].key);
+  }, []);
   // Диалог, который раздел «Сообщения» открывает сразу: сотрудник нажал «Написать» в карточке.
   const [chatStart, setChatStart] = useState<{ id: number; text: string } | null>(null);
+  // Счёт открытий: «Написать» из самих «Сообщений» открывает названный диалог заново.
+  const [chatTurn, setChatTurn] = useState(0);
+  // Карточка клиента и заказ поверх раздела. Переход в другой раздел закрывает их.
+  const [clientOpen, setClientOpen] = useState<number | null>(null);
+  const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const openDialog = useCallback((dialogId: number, text?: string) => {
     setChatStart({ id: dialogId, text: text ?? "" });
+    setChatTurn((turn) => turn + 1);
     setSection("chat");
+    setClientOpen(null);
+    setOrderOpen(null);
   }, []);
   const [error, setError] = useState("");
 
   // Представление, с которого раздел открывается: экран дня открывает воронку (S49).
-  const [startView, setStartView] = useState<string | null>(null);
+  const [startView, setStartView] = useState<string | null>(startPlace?.view || null);
   // Другой раздел: представления прошлого раздела уходят сразу, в том же кадре.
   // Иначе колонка показывает чужие представления, пока новый раздел не поставит свои.
   const pick = useCallback(
@@ -693,15 +737,62 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       setMore(false);
       setChatStart(null);
       setStartView(view ?? null);
-      if (code !== section) setViews(null);
+      setClientOpen(null);
+      setOrderOpen(null);
+      if (code !== section) putViews(null);
+      else if (view) views?.pick(view);
       setSection(code);
     },
-    [section],
+    [section, views],
   );
+
+  // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
+  const byHand = useRef(false);
+  const pickView = (key: string) => {
+    if (key === views?.current) return;
+    byHand.current = true;
+    views?.pick(key);
+  };
+  const latestPick = useRef(pickView);
+  useEffect(() => {
+    latestPick.current = pickView;
+  });
+  const goView = useCallback((key: string) => latestPick.current(key), []);
+  const place = views?.current ?? null;
+  const written = useRef("");
+  useEffect(() => {
+    if (!section) return;
+    const known = readPlace(window.location.hash);
+    // Представления раздела ещё не пришли, а адрес уже этого раздела: уточнять нечего.
+    if (place === null && known?.section === section) return;
+    const moved = byHand.current || (written.current !== "" && written.current !== section);
+    byHand.current = false;
+    written.current = section;
+    writePlace({ section, view: place ?? "" }, moved);
+  }, [section, place]);
+
+  const goTo = useRef<(place: Place | null) => boolean>(() => false);
+  useEffect(() => {
+    goTo.current = (next) => {
+      const known = next && me.menu.includes(next.section) ? next : null;
+      const code = known?.section ?? me.menu[0] ?? "";
+      const view = known?.view ?? "";
+      if (code === section) {
+        if (!view || !views || view === views.current) return false;
+        views.pick(view);
+        return true;
+      }
+      written.current = code;
+      pick(code, view || undefined);
+      return true;
+    };
+  });
+  useEffect(() => watchBack((next) => goTo.current(next)), []);
 
   async function leave() {
     try {
       await logout();
+      forgetPlace();
       onLogout();
     } catch {
       setError(errorText("server_error"));
@@ -713,6 +804,14 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const role = t.roles[me.role] ?? me.role;
   const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
+  const tab = t.shell.tabName(sectionName(section, me.role), title);
+  useEffect(() => {
+    const before = document.title;
+    document.title = tab;
+    return () => {
+      document.title = before;
+    };
+  }, [tab]);
   // Колонка представлений стоит у каждого раздела, кроме рабочего места (D-166).
   const column = hasViewsColumn(section);
   // Колонка разделов развёрнута: полные имена разделов. Выбор помнит браузер.
@@ -721,171 +820,218 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     saveRailOpen(browserStore(), !wide);
     setWide(!wide);
   };
-  const shellClass = ["shell", column && "has-views", wide && "rail-wide"].filter(Boolean).join(" ");
+  // Другой раздел или представление открывается с начала: на телефоне прокручивается каркас,
+  // на компьютере — страница.
+  const shell = useRef<HTMLDivElement>(null);
+  const current = views?.current;
+  useEffect(() => {
+    if (shell.current) shell.current.scrollTop = 0;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+  }, [section, current]);
+  const shellClass = ["shell", column && "has-views", wide && "rail-wide"]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={shellClass}>
-      <header className="topbar">
-        <Mark />
-        <Brand />
-        {!me.viewed && (
-          <Account
-            me={me}
-            role={role}
-            className="topbar-actions"
-            onProfile={() => setProfile(true)}
-            onLeave={() => void leave()}
-          />
-        )}
-      </header>
-      <aside className="rail">
-        <div className="rail-brand" title={`${t.company} ${t.product}`}>
-          <Mark />
-          <Brand />
-        </div>
-        <nav className="nav" aria-label={t.navLabel}>
-          <RailItems
-            entries={entries}
-            role={me.role}
-            section={section}
-            wide={wide}
-            onPick={pick}
-          />
-        </nav>
-        <button
-          type="button"
-          className="rail-toggle"
-          aria-expanded={wide}
-          title={wide ? t.shell.railClose : t.shell.railOpen}
-          onClick={toggleWide}
-        >
-          {wide ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
-          <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
-        </button>
-        {/* Профиль сотрудника — его личное, «Выйти» закрыл бы вход смотрящего (S96). */}
-        {!me.viewed && (
-          <Account
-            me={me}
-            role={role}
-            className="who"
-            onProfile={() => setProfile(true)}
-            onLeave={() => void leave()}
-          />
-        )}
-      </aside>
-      {column && (
-        <aside className="views" aria-label={t.shell.views}>
-          <p className="views-title">{sectionName(section, me.role)}</p>
-          {views && <ViewList views={views} kind="column" />}
-        </aside>
-      )}
-      {views && (
-        <div className="views-bar">
-          <ViewList views={views} kind="chips" />
-        </div>
-      )}
-      <PageHeading.Provider value={title}>
-        <OpenDialog.Provider value={openDialog}>
-          <OpenSection.Provider value={pick}>
-            <ViewsSlot.Provider value={setViews}>
-              <main className={pageClass(section)} key={section}>
-                {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
-                {me.actions.includes("orders.ship") && <StockOutbox />}
-                {error && (
-                  <p className="error" role="alert">
-                    {error}
-                  </p>
-                )}
-                {section === "clients" && <Clients me={me} startView={startView} />}
-                {section === "products" && <Products me={me} />}
-                {section === "access" && <Access />}
-                {section === "catalog_queue" && <CatalogQueue />}
-                {section === "my_day" && <MyDay me={me} />}
-                {section === "chat" && (
-                  <Chat me={me} startWith={chatStart?.id} startText={chatStart?.text} />
-                )}
-                {section === "console" && <Console />}
-                {section === "agent" && <Agent me={me} />}
-                {section === "documents" && <Documents me={me} />}
-                {section === "prices" && <Prices me={me} />}
-                {section === "orders" && <Orders me={me} />}
-                {section === "payments" && <Payments me={me} />}
-                {section === "audit" && <Audit />}
-                {section === "stock" && <Stock me={me} />}
-                {section === "reports" && <Reports />}
-                {section === "campaigns" && <Campaigns />}
-                {section === "site" && <Site />}
-                {section === "samples" && <Samples me={me} />}
-                {section === "claims" && <Claims me={me} />}
-                {section && !BUILT.includes(section) && (
-                  <>
-                    <PageTitle />
-                    <p>{t.sectionInWork}</p>
-                  </>
-                )}
-                {!section && <p>{t.noSections}</p>}
-              </main>
-            </ViewsSlot.Provider>
-          </OpenSection.Provider>
-        </OpenDialog.Provider>
-      </PageHeading.Provider>
-      {/* Проверка оплат (T32): напоминание раз в час вне раздела, плашка живёт между разделами. */}
-      {me.actions.includes("payments.check") && me.menu.includes("payments") && (
+    <>
+      {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
+          там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя. */}
+      {!me.viewed && me.actions.includes("payments.check") && me.menu.includes("payments") && (
         <PayReminder away={section === "payments"} onOpen={() => pick("payments")} />
       )}
-      <nav className="tabbar glass" aria-label={t.navLabel}>
-        {tabs.map((code) => (
-          <SectionButton
-            key={code}
-            code={code}
-            role={me.role}
-            current={code === section}
-            onPick={pick}
-          />
-        ))}
-        {rest.length > 0 && (
+      <div className={shellClass} ref={shell}>
+        <header className="topbar">
+          <Mark />
+          {/* Где я (T62): имя раздела. Имя компании стоит на входе и в колонке разделов. */}
+          <p className="topbar-title">{sectionName(section, me.role) || t.company}</p>
+          {!me.viewed && (
+            <Account
+              me={me}
+              role={role}
+              className="topbar-actions"
+              onProfile={() => setProfile(true)}
+              onLeave={() => void leave()}
+            />
+          )}
+        </header>
+        <aside className="rail">
+          <div className="rail-brand" title={`${t.company} ${t.product}`}>
+            <Mark />
+            <Brand />
+          </div>
+          <nav className="nav" aria-label={t.navLabel}>
+            <RailItems
+              entries={entries}
+              role={me.role}
+              section={section}
+              wide={wide}
+              onPick={pick}
+            />
+          </nav>
           <button
             type="button"
-            aria-current={rest.includes(section) ? "page" : undefined}
-            aria-haspopup="dialog"
-            onClick={() => setMore(true)}
+            className="rail-toggle"
+            aria-expanded={wide}
+            title={wide ? t.shell.railClose : t.shell.railOpen}
+            onClick={toggleWide}
           >
-            <Ellipsis aria-hidden="true" />
-            <span>{t.shell.more}</span>
+            {wide ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
+            <span>{wide ? t.shell.railClose : t.shell.railOpen}</span>
           </button>
+          {/* Профиль сотрудника — его личное, «Выйти» закрыл бы вход смотрящего (S96). */}
+          {!me.viewed && (
+            <Account
+              me={me}
+              role={role}
+              className="who"
+              wide={wide}
+              onProfile={() => setProfile(true)}
+              onLeave={() => void leave()}
+            />
+          )}
+        </aside>
+        {column && (
+          <aside className="views" aria-label={t.shell.views}>
+            <p className="views-title">{sectionName(section, me.role)}</p>
+            {views && <ViewList views={{ ...views, pick: pickView }} kind="column" />}
+          </aside>
         )}
-      </nav>
-      {more && (
-        <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
-          <nav className="more-groups" aria-label={t.navLabel}>
-            {moreGroups(rest).map((group) => (
-              <section key={group.key || "rest"}>
-                {group.key && <h3>{t.shell.groups[group.key] ?? group.key}</h3>}
-                <div className="more-grid">
-                  {group.codes.map((code) => (
-                    <SectionButton
-                      key={code}
-                      code={code}
-                      role={me.role}
-                      current={code === section}
-                      onPick={pick}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </nav>
-        </Modal>
-      )}
-      {profile && (
-        <Profile
-          me={me}
-          onClose={() => setProfile(false)}
-          onEmail={(email) => setMe({ ...me, email })}
-          onMe={setMe}
-        />
-      )}
-    </div>
+        {/* 1 представление — выбирать не из чего: ряд капсул не нужен. */}
+        {views && views.items.length > 1 && (
+          <div className="views-bar">
+            <p className="bar-title">{sectionName(section, me.role)}</p>
+            <ViewList views={{ ...views, pick: pickView }} kind="chips" />
+          </div>
+        )}
+        <PageHeading.Provider value={title}>
+          <OpenDialog.Provider value={openDialog}>
+            <OpenSection.Provider value={pick}>
+              <OpenClient.Provider value={me.menu.includes("clients") ? setClientOpen : null}>
+                <OpenOrder.Provider value={me.menu.includes("orders") ? setOrderOpen : null}>
+                  <GoView.Provider value={goView}>
+                    <ViewsSlot.Provider value={setViews}>
+                      <StartView.Provider value={startView}>
+                        <main className={pageClass(section)} key={section}>
+                          {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
+                          {me.actions.includes("orders.ship") && <StockOutbox />}
+                          {error && (
+                            <p className="error" role="alert">
+                              {error}
+                            </p>
+                          )}
+                          {section === "clients" && <Clients me={me} />}
+                          {section === "products" && <Products me={me} />}
+                          {section === "access" && <Access />}
+                          {section === "catalog_queue" && <CatalogQueue />}
+                          {section === "my_day" && <MyDay me={me} />}
+                          {section === "chat" && (
+                            <Chat
+                              key={chatTurn}
+                              me={me}
+                              startWith={chatStart?.id}
+                              startText={chatStart?.text}
+                            />
+                          )}
+                          {section === "console" && <Console />}
+                          {section === "agent" && <Agent me={me} />}
+                          {section === "documents" && <Documents me={me} />}
+                          {section === "prices" && <Prices me={me} />}
+                          {section === "orders" && <Orders me={me} />}
+                          {section === "payments" && <Payments me={me} />}
+                          {section === "audit" && <Audit me={me} />}
+                          {section === "stock" && <Stock me={me} />}
+                          {section === "reports" && <Reports me={me} />}
+                          {section === "campaigns" && <Campaigns />}
+                          {section === "site" && <Site />}
+                          {section === "samples" && <Samples me={me} />}
+                          {section === "claims" && <Claims me={me} />}
+                          {section && !BUILT.includes(section) && (
+                            <>
+                              <PageTitle />
+                              <p>{t.sectionInWork}</p>
+                            </>
+                          )}
+                          {!section && <p>{t.noSections}</p>}
+                        </main>
+                      </StartView.Provider>
+                    </ViewsSlot.Provider>
+                  </GoView.Provider>
+                </OpenOrder.Provider>
+                {orderOpen !== null && (
+                  <OrderWindow
+                    key={orderOpen}
+                    me={me}
+                    orderId={orderOpen}
+                    onOpen={setOrderOpen}
+                    onClose={() => setOrderOpen(null)}
+                  />
+                )}
+                {clientOpen !== null && (
+                  <ClientWindow
+                    key={`client-${clientOpen}`}
+                    me={me}
+                    clientId={clientOpen}
+                    onClose={() => setClientOpen(null)}
+                  />
+                )}
+              </OpenClient.Provider>
+            </OpenSection.Provider>
+          </OpenDialog.Provider>
+        </PageHeading.Provider>
+        <nav className="tabbar glass" aria-label={t.navLabel}>
+          {tabs.map((code) => (
+            <SectionButton
+              key={code}
+              code={code}
+              role={me.role}
+              current={code === section}
+              onPick={pick}
+            />
+          ))}
+          {rest.length > 0 && (
+            <button
+              type="button"
+              aria-current={rest.includes(section) ? "page" : undefined}
+              aria-haspopup="dialog"
+              onClick={() => setMore(true)}
+            >
+              <Ellipsis aria-hidden="true" />
+              <span>{t.shell.more}</span>
+            </button>
+          )}
+        </nav>
+        {more && (
+          <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
+            <nav className="more-groups" aria-label={t.navLabel}>
+              {moreGroups(rest).map((group) => (
+                <section key={group.key || "rest"}>
+                  {group.key && <h3>{t.shell.groups[group.key] ?? group.key}</h3>}
+                  <div className="more-grid">
+                    {group.codes.map((code) => (
+                      <SectionButton
+                        key={code}
+                        code={code}
+                        role={me.role}
+                        current={code === section}
+                        onPick={pick}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </nav>
+          </Modal>
+        )}
+        {profile && (
+          <Profile
+            me={me}
+            onClose={() => setProfile(false)}
+            onEmail={(email) => setMe({ ...me, email })}
+            onMe={setMe}
+          />
+        )}
+      </div>
+    </>
   );
 }
 

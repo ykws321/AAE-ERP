@@ -1,22 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { callText, lastLine, sectionName, sectionShort, t } from "./strings";
+import source from "./strings.ts?raw";
 
 describe("размер файла в ленте диалога", () => {
   it("пишет малый файл в КБ и округляет вверх", () => {
-    expect(t.chat.size(1)).toBe("1 КБ");
-    expect(t.chat.size(1536)).toBe("2 КБ");
-    expect(t.chat.size(1048575)).toBe("1024 КБ");
+    expect(t.chat.size(1)).toBe("1\u00a0КБ");
+    expect(t.chat.size(1536)).toBe("2\u00a0КБ");
+    expect(t.chat.size(1048575)).toBe("1024\u00a0КБ");
   });
 
   it("пишет большой файл в МБ с запятой", () => {
-    expect(t.chat.size(1048576)).toBe("1,0 МБ");
-    expect(t.chat.size(5767168)).toBe("5,5 МБ");
+    expect(t.chat.size(1048576)).toBe("1,0\u00a0МБ");
+    expect(t.chat.size(5767168)).toBe("5,5\u00a0МБ");
   });
 
   it("пишет копию базы от 1 ГБ в ГБ", () => {
-    expect(t.chat.size(1073741823)).toBe("1024,0 МБ");
-    expect(t.chat.size(1073741824)).toBe("1,0 ГБ");
-    expect(t.chat.size(2684354560)).toBe("2,5 ГБ");
+    expect(t.chat.size(1073741823)).toBe("1024,0\u00a0МБ");
+    expect(t.chat.size(1073741824)).toBe("1,0\u00a0ГБ");
+    expect(t.chat.size(2684354560)).toBe("2,5\u00a0ГБ");
   });
 });
 
@@ -75,8 +76,8 @@ describe("факты заказа", () => {
 
 describe("экран дня по роли", () => {
   it("пишет норму ответа в часах, если она делится на 60", () => {
-    expect(t.roleDay.dialogsLate(3, 120)).toBe("Ждут дольше 2 ч: 3.");
-    expect(t.roleDay.dialogsLate(1, 90)).toBe("Ждут дольше 90 мин: 1.");
+    expect(t.roleDay.dialogsLate(3, 120)).toBe("Ждут дольше 2\u00a0ч: 3.");
+    expect(t.roleDay.dialogsLate(1, 90)).toBe("Ждут дольше 90\u00a0мин: 1.");
   });
 });
 
@@ -85,8 +86,15 @@ describe("главный экран роли", () => {
     expect(sectionName("my_day", "manager")).toBe("Мой день");
     expect(sectionName("my_day", "sales_head")).toBe("Отдел сегодня");
     expect(sectionName("my_day", "director")).toBe("Компания");
-    expect(sectionShort("my_day", "accountant")).toBe("Оплаты");
+    expect(sectionShort("my_day", "accountant")).toBe("Сегодня");
     expect(sectionShort("my_day", "platform_owner")).toBe("Мой день");
+  });
+
+  it("подпись главного экрана не повторяет подпись другого раздела меню", () => {
+    const others = Object.entries(t.menuShort)
+      .filter(([code]) => code !== "my_day")
+      .map(([, label]) => label);
+    for (const label of Object.values(t.homeShort)) expect(others).not.toContain(label);
   });
 
   it("не меняет подпись других разделов", () => {
@@ -101,5 +109,40 @@ describe("текст файла базы (S74)", () => {
     expect(t.library.text("empty", 0)).toBe("Текста нет: скан или пустой файл");
     expect(t.library.text("", 0)).toBe("Текст ещё читается");
     expect(t.library.text("strange", 0)).toBe("Текст ещё читается");
+  });
+});
+
+describe("число и единица", () => {
+  it("не расходятся по строкам", () => {
+    expect(t.orders.stockBoth("20", "0", "кг")).toBe(
+      "На складе 20\u00a0кг\u00a0· с документами 0\u00a0кг",
+    );
+    expect(t.orders.stock("20", "5", "кг")).toBe("Остаток 1С: 20\u00a0кг, свободно 5\u00a0кг");
+    expect(t.orders.packsLine("2", "20\u00a0кг", "40", "кг")).toBe("2 × 20\u00a0кг = 40\u00a0кг");
+    expect(t.demand.purchaseLine("Мак", "3", "шт")).toBe("Мак: 3\u00a0шт");
+  });
+
+  // Обычный пробел рвёт строку на узком экране: «порог 11» и «дн.» на следующей (T62, круг 21).
+  const loose = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .filter((line) =>
+        /[\d}] (дн\.|дня|дней|мин|минут|час|часа|часов|ч|месяца|месяцев|недель|недели|₸|%|шт|кг|КБ|МБ|ГБ)(?![а-яё])/.test(
+          line,
+        ),
+      );
+
+  it("в текстах экрана стоит неразрывный пробел", () => {
+    expect(loose("`порог ${days} дн.`")).toHaveLength(1);
+    expect(loose('"за 30 дней"')).toHaveLength(1);
+    expect(loose('"за 30\\u00a0дней"')).toHaveLength(0);
+    expect(source.length).toBeGreaterThan(100000);
+    expect(loose(source)).toEqual([]);
+  });
+
+  it("без единицы — только число, без пробела в конце", () => {
+    expect(t.orders.baseLine("3", "")).toBe("3");
+    expect(t.orders.stockBoth("20", "0", "")).toBe("На складе 20\u00a0· с документами 0");
   });
 });

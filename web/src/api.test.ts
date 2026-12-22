@@ -194,14 +194,6 @@ describe("getJson", () => {
       code: "forbidden",
     });
   });
-
-  it("turns a network failure into server_error", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    await expect(getJson("/api/v1/clients")).rejects.toMatchObject({
-      status: 0,
-      code: "server_error",
-    });
-  });
 });
 
 describe("postJson and upload", () => {
@@ -258,5 +250,72 @@ describe("first run", () => {
     fetchMock.mockResolvedValueOnce(json(422, { error: "weak_password" }));
     await expect(setup("a@b.kz", "short", "")).rejects.toMatchObject({ code: "weak_password" });
     expect(errorText("weak_password")).toBe(t.errors.weak_password);
+  });
+});
+
+describe("краткий обрыв связи", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("чтение повторяет запрос само и отдаёт данные", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response("Bad Gateway", { status: 502 }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(json(200, { items: [1] }));
+    const answer = getJson("/api/v1/clients");
+    await vi.runAllTimersAsync();
+    expect(await answer).toEqual({ items: [1] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("после 2 повторов говорит об ошибке", async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response("Bad Gateway", { status: 502 })),
+    );
+    const answer = expect(getJson("/api/v1/clients")).rejects.toMatchObject({
+      status: 502,
+      code: "server_error",
+    });
+    await vi.runAllTimersAsync();
+    await answer;
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("сети нет: код тот же, что у сбоя сервера", async () => {
+    fetchMock.mockRejectedValue(new TypeError("offline"));
+    const answer = expect(getJson("/api/v1/clients")).rejects.toMatchObject({
+      status: 0,
+      code: "server_error",
+    });
+    await vi.runAllTimersAsync();
+    await answer;
+  });
+
+  it("вход в CRM тоже ждёт: профиль читается со второго раза", async () => {
+    fetchMock
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(json(200, me));
+    const answer = fetchMe();
+    await vi.runAllTimersAsync();
+    expect(await answer).toEqual(me);
+  });
+
+  it("ответ сервера с кодом и сбой в коде не повторяет", async () => {
+    fetchMock.mockResolvedValueOnce(json(502, { error: "model_unavailable" }));
+    await expect(getJson("/api/v1/agent")).rejects.toMatchObject({ code: "model_unavailable" });
+    fetchMock.mockResolvedValueOnce(json(500, {}));
+    await expect(getJson("/api/v1/agent")).rejects.toMatchObject({ status: 500 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("запись не повторяет: сообщение ушло бы 2 раза", async () => {
+    document.cookie = "csrftoken=abc; path=/";
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(new Response("Bad Gateway", { status: 502 })),
+    );
+    const answer = expect(postJson("/api/v1/chat/send")).rejects.toMatchObject({ status: 502 });
+    await vi.runAllTimersAsync();
+    await answer;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

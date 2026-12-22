@@ -30,6 +30,8 @@ class ClaimOut(Schema):
     deal_id: int
     owner: str
     order_id: int | None
+    # Заказ претензии откроется у этого сотрудника: экран ставит ссылку.
+    order_open: bool
     product: Ref | None
     batch: str
     problem: str
@@ -78,29 +80,34 @@ class DecisionIn(Schema):
     note: str = ""
 
 
-def one(item) -> dict:
-    return service.out(item)
+def one(request, item) -> dict:
+    return many(request, [item])[0]
+
+
+def many(request, items) -> list[dict]:
+    known = service.open_orders(request.user, items)
+    return [{**service.out(item), "order_open": item.order_id in known} for item in items]
 
 
 @router.get("", response=ClaimPage)
 @require_section("claims")
 def listing(request, view: str = "accepted", client_id: int | None = None,
             offset: int = Query(0, ge=0)):  # fmt: skip
-    """Виды: accepted, check, decision, execution — этапы; closed — закрытые."""
+    """Виды: accepted, check, decision, execution — этапы; closed — закрытые; all — все."""
     data = service.listing(request.user, view=view, client_id=client_id, offset=offset)
-    return {**data, "items": [one(item) for item in data["items"]]}
+    return {**data, "items": many(request, data["items"])}
 
 
 @router.post("", response=ClaimOut)
 @require_section("claims")
 def create(request, body: ClaimIn):
-    return one(service.create(request.user, body.dict(), request=request))
+    return one(request, service.create(request.user, body.dict(), request=request))
 
 
 @router.get("/{claim_id}", response=ClaimOut)
 @require_section("claims")
 def detail(request, claim_id: int):
-    return one(service.get_claim(request.user, claim_id))
+    return one(request, service.get_claim(request.user, claim_id))
 
 
 @router.post("/{claim_id}", response=ClaimOut)
@@ -108,7 +115,7 @@ def detail(request, claim_id: int):
 def edit(request, claim_id: int, body: ClaimEdit):
     """Правка на этапе «Принята»: в запросе только поля, которые меняются."""
     data = body.dict(exclude_unset=True)
-    return one(service.edit(request.user, claim_id, data, request=request))
+    return one(request, service.edit(request.user, claim_id, data, request=request))
 
 
 @router.post("/{claim_id}/photos", response=ClaimOut)
@@ -116,7 +123,7 @@ def edit(request, claim_id: int, body: ClaimEdit):
 def add_photo(request, claim_id: int, file: File[UploadedFile]):
     item = service.add_photo(request.user, claim_id, name=file.name or "", data=file.read(),
                              request=request)  # fmt: skip
-    return one(item)
+    return one(request, item)
 
 
 @router.get("/{claim_id}/photos/{photo_id}")
@@ -129,13 +136,13 @@ def photo(request, claim_id: int, photo_id: int):
 @router.post("/{claim_id}/to-check", response=ClaimOut)
 @require_section("claims")
 def to_check(request, claim_id: int):
-    return one(service.to_check(request.user, claim_id, request=request))
+    return one(request, service.to_check(request.user, claim_id, request=request))
 
 
 @router.post("/{claim_id}/checked", response=ClaimOut)
 @require_section("claims")
 def checked(request, claim_id: int, body: NoteIn):
-    return one(service.checked(request.user, claim_id, body.note, request=request))
+    return one(request, service.checked(request.user, claim_id, body.note, request=request))
 
 
 @router.post("/{claim_id}/decide", response=ClaimOut)
@@ -143,10 +150,10 @@ def checked(request, claim_id: int, body: NoteIn):
 def decide(request, claim_id: int, body: DecisionIn):
     item = service.decide(request.user, claim_id, body.decision, body.source, body.note,
                           request=request)  # fmt: skip
-    return one(item)
+    return one(request, item)
 
 
 @router.post("/{claim_id}/executed", response=ClaimOut)
 @require_section("claims")
 def executed(request, claim_id: int, body: NoteIn):
-    return one(service.executed(request.user, claim_id, body.note, request=request))
+    return one(request, service.executed(request.user, claim_id, body.note, request=request))

@@ -73,7 +73,7 @@ describe("сетки бонусов (S59)", () => {
       activated_at: null,
     };
     expect(gridPeriod(grid)).toBe("Архив: 01.2026–11.2026");
-    expect(gridPeriod({ ...grid, status: "active", until: null })).toBe("В работе с 01.2026");
+    expect(gridPeriod({ ...grid, status: "active", until: null })).toBe("В работе с\u00a001.2026");
     expect(gridPeriod({ ...grid, status: "draft", since: null })).toBe("Черновик");
     expect(monthText("2026-12-01")).toBe("12.2026");
     expect(firstDay("2027-01")).toBe("2027-01-01");

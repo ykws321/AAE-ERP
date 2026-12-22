@@ -15,6 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
+from apps.accounts.service import person_name
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
@@ -121,6 +122,9 @@ def edit(user, claim_id: int, data: dict, *, request=None) -> Claim:
     with transaction.atomic():
         item = get_claim(user, claim_id, lock=True)
         _stage(item, "accepted")
+        # Прежний заказ проверку не проходит заново: он мог остаться у другого менеджера.
+        if data.get("order_id") == item.order_id:
+            data = {name: value for name, value in data.items() if name != "order_id"}
         facts = _facts(user, item.deal.client_id, data)
         for name, value in facts.items():
             setattr(item, name, value)
@@ -252,21 +256,31 @@ def waiting_decision() -> dict:
 
 
 def _view(rows, view: str):
+    if view == "all":
+        return rows
     if view == "closed":
         return rows.exclude(deal__result="open")
     return rows.filter(deal__result="open", deal__stage=view)
 
 
 def listing(user, *, view: str = "accepted", client_id: int | None = None, offset: int = 0):
-    """Претензии по этапу и счётчики этапов. С client_id — претензии этого клиента."""
+    """Претензии по этапу и счётчики этапов. С client_id — претензии этого клиента.
+    Вид all — все этапы и закрытые: карточка клиента."""
     rows = visible(user)
     if client_id is not None:
         rows = rows.filter(deal__client_id=client_id)
-    if view not in VIEWS:
+    if view not in (*VIEWS, "all"):
         raise ApiProblem(422, "claim_view")
     counts = {key: _view(rows, key).count() for key in VIEWS}
     page = _view(rows, view).prefetch_related("photos")
-    return {"items": list(page[offset : offset + PAGE]), "counts": counts, "total": counts[view]}
+    return {"items": list(page[offset : offset + PAGE]), "counts": counts,
+            "total": counts[view] if view in counts else page.count()}  # fmt: skip
+
+
+def open_orders(user, items) -> set[int]:
+    """Заказы претензий, которые сотрудник откроет. После передачи работы закрытый заказ
+    остаётся у прежнего менеджера: ссылка на него вела бы в «не найдено» (T62)."""
+    return orders.openable(user, {item.order_id for item in items if item.order_id})
 
 
 def out(item: Claim) -> dict:
@@ -279,7 +293,7 @@ def out(item: Claim) -> dict:
         "status": status,
         "client": {"id": deal.client_id, "name": deal.client.name},
         "deal_id": deal.pk,
-        "owner": deal.owner.email if deal.owner else "",
+        "owner": person_name(deal.owner),
         "order_id": item.order_id,
         "product": {"id": item.product_id, "name": item.product.name} if item.product else None,
         "batch": item.batch,

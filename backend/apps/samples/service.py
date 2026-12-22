@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
+from apps.accounts.service import person_name
 from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.deals import service as deals
@@ -175,13 +176,18 @@ def cancel(user, request_id: int, *, request=None) -> SampleRequest:
     return item
 
 
-def listing(user, *, view: str = "requested", deal_id: int | None = None, offset: int = 0):
-    """Заявки по виду и счётчики видов. С deal_id — все заявки этой сделки."""
+def listing(user, *, view: str = "requested", deal_id: int | None = None,
+            client_id: int | None = None, offset: int = 0):  # fmt: skip
+    """Заявки по виду и счётчики видов. С deal_id или client_id — все заявки сделки, клиента."""
     rows = visible(user)
-    if deal_id is not None:
-        deals.get_deal(user, deal_id)  # сделка видна сотруднику, иначе 404
-        page = rows.filter(deal_id=deal_id)
-        return {"items": list(page.prefetch_related("lines__product")), "counts": {},
+    if deal_id is not None or client_id is not None:
+        page = rows
+        if deal_id is not None:
+            deals.get_deal(user, deal_id)  # сделка видна сотруднику, иначе 404
+            page = page.filter(deal_id=deal_id)
+        if client_id is not None:
+            page = page.filter(client_id=client_id)
+        return {"items": list(page.prefetch_related("lines__product")[:PAGE]), "counts": {},
                 "total": page.count()}  # fmt: skip
     if view not in VIEWS:
         raise ApiProblem(422, "sample_view")
@@ -197,7 +203,7 @@ def out(item: SampleRequest) -> dict:
         "status": item.status,
         "client": {"id": item.client_id, "name": item.client.name},
         "deal_id": item.deal_id,
-        "owner": item.owner.email if item.owner else "",
+        "owner": person_name(item.owner),
         "note": item.note,
         "tech_note": item.tech_note,
         "result": item.result,

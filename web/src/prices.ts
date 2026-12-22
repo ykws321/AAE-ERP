@@ -29,11 +29,15 @@ export function specFrom(saved: Partial<PriceSpec>, setup: PriceSetup | null): P
   return { ...emptySpec(setup), ...saved };
 }
 
+// Сумма со знаком валюты: «12 500 ₸». 1С отдаёт код валюты, человек читает знак.
+export function moneyIn(value: string, currency: string): string {
+  const mark = MARKS[currency] ?? currency;
+  return mark ? `${formatMoney(value)}\u00a0${mark}` : formatMoney(value);
+}
+
 // Цена строки: «12 500 ₸» или «по запросу».
 export function priceText(value: string | null, kind: PriceKind): string {
-  if (value === null) return t.prices.noPrice;
-  const mark = MARKS[kind.currency] ?? kind.currency;
-  return mark ? `${formatMoney(value)} ${mark}` : formatMoney(value);
+  return value === null ? t.prices.noPrice : moneyIn(value, kind.currency);
 }
 
 // Почему товар в прайсе: «рубрика: Кондитерское производство».

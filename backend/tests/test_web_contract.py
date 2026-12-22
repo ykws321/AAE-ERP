@@ -127,6 +127,24 @@ def test_every_audit_action_has_a_label():
     assert keys_of("auditActions") == codes
 
 
+def test_every_audit_field_has_a_label():
+    """Подробности записи журнала (T62): код поля из record(data={…}) имеет подпись."""
+    fields = set()
+    for path in BACKEND.glob("apps/**/*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            if getattr(node.func, "id", getattr(node.func, "attr", "")) != "record":
+                continue
+            for item in node.keywords:
+                if item.arg == "data" and isinstance(item.value, ast.Dict):
+                    fields |= {
+                        key.value for key in item.value.keys if isinstance(key, ast.Constant)
+                    }
+    assert {"reason", "phones_added", "client"} <= fields
+    assert fields - keys_of("auditFields") == set()
+
+
 def test_every_section_has_a_label():
     assert keys_of("menu") == set(ALL_SECTIONS)
     # Короткое имя для тёмной колонки и нижнего меню телефона.

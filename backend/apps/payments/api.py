@@ -16,6 +16,7 @@ class CheckOut(Schema):
     id: int
     day: date
     order_id: int | None
+    order_open: bool  # сотрудник откроет этот заказ: иначе номер на экране — текст
     number: str
     client_id: int | None
     client: str
@@ -36,6 +37,7 @@ class CheckOut(Schema):
 class CountsOut(Schema):
     new: int
     due: int
+    waiting: int
     unpaid: int
     paid: int
 

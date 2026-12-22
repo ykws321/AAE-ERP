@@ -1,0 +1,57 @@
+// Представления экрана дня (T62): колонка на компьютере и капсулы на телефоне показывают,
+// сколько дел каждого вида ждёт. Раньше колонка стояла пустой, а день был 1 длинной лентой.
+import type { ViewItem } from "./nav";
+import { t } from "./strings";
+import type { Day } from "./types";
+
+export function dayViews(day: Day | null, orders: number): ViewItem[] {
+  const count = (key: keyof typeof t.day.views, size: number, alarm = false): ViewItem[] =>
+    size > 0 ? [{ key, label: t.day.views[key], count: size, alarm }] : [];
+  return [
+    { key: "all", label: t.day.views.all },
+    ...count("orders", orders, true),
+    ...(day
+      ? [
+          ...count("tasks", day.overdue.length + day.today.length, day.overdue.length > 0),
+          ...count("clients", day.risk.length + day.due.length),
+          ...count("deals", day.leads.length + day.idle.length),
+        ]
+      : []),
+  ];
+}
+
+// Куда ведёт плитка дня: раздел и представление, где лежит её число (T62). Раньше плитка
+// открывала раздел с начала: «Претензии ждут решения» показывала «Принята».
+const TILE_PLACES: Record<string, [section: string, view: string]> = {
+  shipped_sum: ["reports", "sales"],
+  month_before: ["reports", "sales"],
+  forecast: ["reports", "forecast"],
+  debt: ["reports", "debts"],
+  overdue: ["reports", "debts"],
+  debt_orders: ["reports", "debts"],
+  exchange: ["reports", "reconcile"],
+  campaigns: ["campaigns", "approval"],
+  claims: ["claims", "decision"],
+  risk: ["clients", "risk"],
+  risk_clients: ["clients", "risk"],
+  sent: ["agent", "journal"],
+  handoffs: ["agent", "journal"],
+  drafts: ["agent", "journal"],
+};
+
+// Раздела нет в меню сотрудника (S97) — плитка только показывает число.
+export function tilePlace(key: string, menu: string[]): [string, string] | null {
+  const place = TILE_PLACES[key];
+  return place && menu.includes(place[0]) ? place : null;
+}
+
+// Списки дня, где сейчас пусто: их имена стоят 1 строкой под делами (T62).
+export function quietLists(day: Day): string[] {
+  const lists: [string, unknown[]][] = [
+    [t.day.overdue, day.overdue],
+    [t.day.today, day.today],
+    [t.day.leads, day.leads],
+    [t.day.idle, day.idle],
+  ];
+  return lists.filter(([, rows]) => rows.length === 0).map(([name]) => name);
+}

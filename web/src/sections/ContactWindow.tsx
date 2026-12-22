@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
-import { formatPhone } from "../format";
+import { DOT, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ChatChannels } from "../types";
-import { Modal, TextField } from "../ui";
+import { ErrorLine, Modal, TextField } from "../ui";
 
 const API = "/api/v1/chat";
 
@@ -64,7 +64,9 @@ export default function ContactWindow(props: {
                   setPhone(item.phone);
                 }}
               >
-                {item.title} · <span className="num">{formatPhone(item.phone)}</span>
+                {item.title}
+                {DOT}
+                <span className="num">{formatPhone(item.phone)}</span>
               </button>
             ))}
           </div>
@@ -78,11 +80,7 @@ export default function ContactWindow(props: {
           required
         />
         <TextField label={t.chat.contactCompany} value={company} onChange={setCompany} />
-        {error && (
-          <p className="form-hint msg-problem" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="ghost" type="button" onClick={() => props.onClose(false)}>
             {t.chat.cancel}

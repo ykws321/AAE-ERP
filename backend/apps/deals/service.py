@@ -492,7 +492,7 @@ def load() -> list[dict]:
         mine = tasks.filter(assignee=person)
         out.append({
             "user_id": person.pk,
-            "name": person.first_name or person.email,
+            "name": person.get_full_name() or person.email,
             "active": person.is_active and person.role in OWNER_ROLES,
             "open": Deal.objects.filter(owner=person, result=Deal.Result.OPEN).count(),
             "overdue": mine.filter(due_at__lt=now).count(),
@@ -519,7 +519,7 @@ def work_of(user, owner_id: int) -> dict:
     if source is None:
         raise ApiProblem(404, "not_found")
     deals, tasks, rhythms = _work(owner_id)
-    return {"user_id": source.pk, "name": source.first_name or source.email,
+    return {"user_id": source.pk, "name": source.get_full_name() or source.email,
             "deals": deals.count(), "tasks": tasks.count(), "rhythm": rhythms.count(),
             "orders": orders.open_of(owner_id).count()}  # fmt: skip
 
@@ -555,10 +555,11 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
 
 
 def board(user, funnel: str, scope: str = "mine") -> dict:
-    """Воронка: открытые сделки по этапам и итог за 30 дней."""
+    """Воронка: открытые сделки по этапам, итог за 30 дней и число сделок в каждой воронке."""
     if funnel not in funnels.FUNNELS:
         raise ApiProblem(422, "bad_funnel")
-    base = _scope(user, scope).filter(funnel=funnel)
+    seen = _scope(user, scope)
+    base = seen.filter(funnel=funnel)
     live = base.filter(result=Deal.Result.OPEN).select_related("client", "owner")
     counts = dict(live.values_list("stage").annotate(total=Count("id")))
     since = timezone.now() - timedelta(days=30)
@@ -576,6 +577,9 @@ def board(user, funnel: str, scope: str = "mine") -> dict:
             }
             for code in funnels.stages(funnel)
         ],
+        "funnels": dict(
+            seen.filter(result=Deal.Result.OPEN).values_list("funnel").annotate(total=Count("id"))
+        ),
         "won": closed.filter(result=Deal.Result.WON).count(),
         "lost": closed.filter(result=Deal.Result.LOST).count(),
     }
@@ -778,6 +782,12 @@ RHYTHM_JOB = "deals.rhythm"
 SIGNAL_STATUSES = ("risk", "high", "sleeping")
 
 
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: ритм есть у обеих — остаётся 1. Его пересчитает refresh_rhythm."""
+    if Rhythm.objects.filter(client_id=target_id).exists():
+        Rhythm.objects.filter(client_id=source_id).delete()
+
+
 def refresh_rhythm(client_id: int, *, today: date | None = None) -> Rhythm | None:
     """Ритм клиента по истории отгрузок. Нарушение ритма или сигнал — сделка «Возврат клиента»."""
     from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
@@ -933,6 +943,20 @@ def risk_count() -> int:
     return Rhythm.objects.filter(status__in=SIGNAL_STATUSES).count()
 
 
+def risk_rhythms(user) -> dict[int, dict]:
+    """Список «Под риском» в «Клиентах» (T62): дни без заказа, порог и статус ритма.
+
+    Менеджер видит своих клиентов по ритму, как в «Моём дне»; всех — право deals.all.
+    """
+    rows = Rhythm.objects.filter(status__in=SIGNAL_STATUSES)
+    if not has_action(user, "deals.all"):
+        rows = rows.filter(owner=user)
+    return {
+        row.client_id: {"days": row.days, "threshold": row.threshold_days, "status": row.status}
+        for row in rows
+    }
+
+
 def rhythm_lists(user, scope: str = "mine") -> dict:
     """«Мой день»: кто должен заказать сегодня по ритму и кто под риском."""
     rows = Rhythm.objects.select_related("client", "owner")
@@ -1010,6 +1034,12 @@ def stale_leads(days: int) -> set[int]:
     since = timezone.now() - timedelta(days=days)
     rows = Deal.objects.filter(funnel="new_client", result=Deal.Result.OPEN, created_at__lt=since)
     return set(rows.values_list("client_id", flat=True))
+
+
+def client_people(client_ids) -> list[tuple[int, int]]:
+    """Все менеджеры сделок клиентов: пары (клиент, сотрудник) без повторов."""
+    rows = Deal.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
+    return list(rows.order_by().values_list("client_id", "owner_id").distinct())
 
 
 def client_owners(client_ids) -> dict[int, int]:

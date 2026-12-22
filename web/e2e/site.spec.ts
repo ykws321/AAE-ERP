@@ -89,7 +89,7 @@ test("сайт: ключ, адрес, черновик, предпросмотр
   await openView(page, s.tabMain);
   await page.getByRole("radio", { name: new RegExp(s.layouts.task.name) }).click();
   await page.getByLabel(t.siteContacts.phone).fill(PHONE);
-  await page.getByRole("button", { name: s.save }).click();
+  await page.getByRole("button", { name: s.save, exact: true }).click();
   await expect(page.getByText(s.saved)).toBeVisible();
   const before = await page.request.get(`${SITE}/`);
   expect(await before.text()).not.toContain(PHONE);

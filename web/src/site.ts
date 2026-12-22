@@ -167,6 +167,16 @@ export function textGroups(fields: SiteTextField[]): { key: string; fields: Site
   ].filter((group) => group.fields.length > 0);
 }
 
+// Тексту длиннее 40 знаков поле в 1 строку показывает только начало: он правится в 2 строки.
+const LINE_MAX = 40;
+export function textRows(field: Pick<SiteTextField, "format" | "max">): number | undefined {
+  if (field.format === "br" || field.format === "lines") return 3;
+  return field.max > LINE_MAX ? 2 : undefined;
+}
+
+// Текст, который сайт ставит в 1 строку: Enter и вставка с переносом дают пробел.
+export const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
+
 // Код новой записи: основа и номер, которого ещё нет.
 export function uniqueId(base: string, taken: string[]): string {
   const used = new Set(taken);
@@ -269,4 +279,18 @@ export function numberField(value: string): number | string | null {
   if (!text) return null;
   const found = Number(text.replace(",", ".").replace(/\s/g, ""));
   return Number.isFinite(found) ? found : text;
+}
+
+// Подписи галочек товаров: короткое имя. 2 товара с 1 коротким именем названы полностью (T62).
+export function pickLabels(
+  products: readonly { id: string; name: string; short: string }[],
+): Map<string, string> {
+  const times = new Map<string, number>();
+  for (const { short } of products) times.set(short, (times.get(short) ?? 0) + 1);
+  return new Map(
+    products.map(({ id, name, short }) => [
+      id,
+      short && times.get(short) === 1 ? short : name || short || id,
+    ]),
+  );
 }

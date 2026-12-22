@@ -220,6 +220,25 @@ test("рамка полей ввода — --field-line во всех прави
   );
 });
 
+// Сетка с колонками «не уже N px» на узком телефоне выталкивает карточку за правый край.
+// Поэтому ширина колонки пишется minmax(min(Npx, 100%), 1fr) (T62, круг 20).
+function rigidGrids(text: string): string[] {
+  return [...text.matchAll(/repeat\(\s*auto-(?:fill|fit)\s*,\s*minmax\(\s*([^,]+),/g)]
+    .map((match) => match[1].trim())
+    .filter((width) => !width.startsWith("min("));
+}
+
+test("проверка сеток ловит жёсткую ширину колонки и пропускает min()", () => {
+  expect(rigidGrids("repeat(auto-fill, minmax(280px, 1fr))")).toEqual(["280px"]);
+  expect(rigidGrids("repeat(\n  auto-fit,\n  minmax(\n 200px, 1fr))")).toEqual(["200px"]);
+  expect(rigidGrids("repeat(auto-fill, minmax(min(280px, 100%), 1fr))")).toEqual([]);
+});
+
+test("карточки в сетке не выходят за край узкого экрана", () => {
+  expect([...sectionsCss.matchAll(/auto-(fill|fit)/g)].length).toBeGreaterThan(10);
+  expect([...rigidGrids(appCss), ...rigidGrids(sectionsCss)]).toEqual([]);
+});
+
 test("значок приложения указан для браузера и для iPhone (D-122)", () => {
   expect(page).toContain('<link rel="icon" type="image/png" href="/icon-192.png" />');
   expect(page).toContain('<link rel="apple-touch-icon" href="/icon-192.png" />');

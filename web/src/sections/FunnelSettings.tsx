@@ -34,6 +34,9 @@ function label(minutes: number | null): string {
   return `${part.value} ${s.units[part.unit]}`;
 }
 
+// Дробь пишем с запятой, как во всей CRM: «1,5». Сервер получает точку.
+const shown = (value: number | string) => String(value).replace(".", ",");
+
 type Row = { funnel: string; stage: string; default: number | null; value: string; unit: string };
 
 // Настройки воронок без программиста: сроки этапов и параметры ритма (S24).
@@ -48,7 +51,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   function show(next: Settings) {
     setData(next);
     setRows(next.stages.map((row) => ({ ...row, ...split(row.minutes) })));
-    setRhythm(Object.fromEntries(Object.entries(next.rhythm).map(([key, v]) => [key, String(v)])));
+    setRhythm(Object.fromEntries(Object.entries(next.rhythm).map(([key, v]) => [key, shown(v)])));
   }
 
   useEffect(() => {
@@ -94,6 +97,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={s.title} onClose={onClose} wide sticky>
       <p className="muted">{s.hint}</p>
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {!edit && data && <p className="muted">{s.readOnly}</p>}
       {data && (
         <div className="settings-grid">
@@ -156,7 +160,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
               <label className="settings-row rhythm-row" key={key}>
                 <span>
                   {t.rhythmFields[key] ?? key}
-                  <small>{s.defaultValue(String(data.rhythm_default[key]))}</small>
+                  <small>{s.defaultValue(shown(data.rhythm_default[key]))}</small>
                 </span>
                 <input
                   className="num"

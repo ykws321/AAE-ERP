@@ -218,7 +218,7 @@ def test_manager_answers_but_a_pair_of_2_managers_waits_for_the_head(client, mak
     assert post_json(client, f"{PAIRS}/{items['Сластена']['id']}", same).json() == {"ok": True}
     different = {"verdict": "different"}
     assert post_json(client, f"{PAIRS}/{items['Ромашка']['id']}", different).json() == {"ok": True}
-    # Пару 2 разных исполнителей менеджер не решает: ни «один», ни «разные».
+    # Пару 2 разных менеджеров сотрудник не решает: ни «один», ни «разные».
     for body in ({"verdict": "same", "keep": mine.id}, different):
         refused = post_json(client, f"{PAIRS}/{items['Лютик']['id']}", body)
         assert (refused.status_code, refused.json()) == (403, {"error": "needs_head"})

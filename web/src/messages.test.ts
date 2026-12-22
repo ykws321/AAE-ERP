@@ -4,6 +4,7 @@ import {
   canEdit,
   canForward,
   canReply,
+  chooseHint,
   DELETE_MS,
   EDIT_MS,
   inWhatsApp,
@@ -120,6 +121,12 @@ describe("пересылка и текст", () => {
     const noPhone = message({ kind: "contact", text: "", contacts: [{ ...card, phone: "" }] });
     expect(canForward(noPhone)).toBe(false);
     expect(plainText(noPhone)).toBe("Иван");
+  });
+
+  it("«Выберите диалог» — только когда есть из чего выбрать", () => {
+    expect(chooseHint([{}])).toBe("Выберите диалог из списка.");
+    expect(chooseHint([])).toBe("");
+    expect(chooseHint(null)).toBe("");
   });
 
   it("выбор сообщения: повторное нажатие снимает выбор", () => {

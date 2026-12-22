@@ -1038,9 +1038,14 @@ def cards() -> list[dict]:
     ids = {line["product_id"] for row in rows for line in row.lines}
     products = catalog.order_products(ids)
     counts = _segment_counts() if rows else {}
+    # Товар снят с продажи: цены у него нет, а имя строка показывает.
+    gone = catalog.product_names(ids - products.keys())
     out = []
     for row in rows:
-        out.append(card_view(row, products, _card_type(row), counts))
+        view = card_view(row, products, _card_type(row), counts)
+        for line in view["lines"]:
+            line["name"] = line["name"] or gone.get(line["product_id"], "")
+        out.append(view)
     return out
 
 
