@@ -7,10 +7,8 @@
 	{$CADDY_DEFAULT_SNI}
 }
 
-# Caddy — вход в систему из сети.
-# SITE_ADDRESS=:80            — работа по HTTP (проба на своём компьютере).
-# SITE_ADDRESS=crm.example.kz — Caddy сам получает сертификат и включает HTTPS.
-{$SITE_ADDRESS::80} {
+# Сама CRM: одна и та же по адресу ПК и по имени.
+(crm) {
 	encode zstd gzip
 
 	header {
@@ -48,3 +46,14 @@
 		file_server
 	}
 }
+
+# Caddy — вход в систему из сети.
+# SITE_ADDRESS=:80            — работа по HTTP (проба на своём компьютере).
+# SITE_ADDRESS=crm.example.kz — Caddy сам получает сертификат и включает HTTPS.
+{$SITE_ADDRESS::80} {
+	import crm
+}
+
+# Имя CRM в домене компании (T59, D-191): файл site-name.caddy входит, только когда в .env
+# есть и CRM_NAME, и CF_DNS_TOKEN (compose.yml ставит CADDY_SITE=name). Иначе файла для * нет.
+import site-{$CADDY_SITE}.caddy*

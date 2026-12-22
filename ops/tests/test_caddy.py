@@ -4,7 +4,8 @@ import re
 import unittest
 from pathlib import Path
 
-CADDY = Path(__file__).resolve().parents[1] / "Caddyfile"
+OPS = Path(__file__).resolve().parents[1]
+CADDY = OPS / "Caddyfile"
 
 
 def header(name: str) -> str:
@@ -37,6 +38,23 @@ class CaddyHeaders(unittest.TestCase):
         self.assertEqual(policy["microphone"], "(self)")
         self.assertEqual(policy["camera"], "()")
         self.assertEqual(policy["geolocation"], "()")
+
+    def test_name_and_address_open_the_same_crm(self):
+        # Имя CRM (T59) — те же правила и заголовки, что и адрес ПК: 1 блок crm на оба входа.
+        main = CADDY.read_text(encoding="utf-8")
+        name = (OPS / "site-name.caddy").read_text(encoding="utf-8")
+        self.assertEqual(main.count("import crm\n"), 1)
+        self.assertEqual(name.count("import crm\n"), 1)
+        self.assertNotIn("reverse_proxy", name)
+
+    def test_name_joins_only_with_the_key_and_the_key_stays_in_web(self):
+        compose = (OPS.parent / "compose.yml").read_text(encoding="utf-8")
+        self.assertIn("CADDY_SITE: ${CRM_NAME:+${CF_DNS_TOKEN:+name}}", compose)
+        self.assertEqual(compose.count("CF_DNS_TOKEN: "), 1)
+        # {env.…} Caddy читает при работе: ключа в конфигурации нет. {$…} вставил бы его в текст.
+        name = (OPS / "site-name.caddy").read_text(encoding="utf-8")
+        self.assertIn("dns cloudflare {env.CF_DNS_TOKEN}", name)
+        self.assertNotIn("{$CF_DNS_TOKEN}", name)
 
     def test_check_sees_a_missing_header(self):
         self.assertEqual(header("No-Such-Header"), "")

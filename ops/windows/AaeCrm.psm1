@@ -38,6 +38,12 @@ function Select-LanAddress {
     return $good[0].IPAddress
 }
 
+function Test-Admin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Get-LanAddress {
     $rows = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         ForEach-Object {
@@ -281,6 +287,63 @@ function Get-CrmUrl {
     return "https://${Address}:$HttpsPort/"
 }
 
+function Get-StaffUrl {
+    # Адрес CRM для сотрудников: имя в домене компании, если оно подключено (T59), иначе адрес ПК.
+    param([System.Collections.IDictionary]$Values, [string]$Address, [int]$HttpsPort)
+    if ($Values['CRM_NAME'] -and $Values['CF_DNS_TOKEN']) { return "https://$($Values['CRM_NAME'])/" }
+    return Get-CrmUrl -Address $Address -HttpsPort $HttpsPort
+}
+
+function Test-CrmName {
+    # Имя CRM: строчные латинские буквы, цифры и дефис, не меньше 3 частей (crm.example.kz).
+    param([string]$Name)
+    return $Name.Length -le 253 -and
+        $Name -cmatch '\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z]{2,63}\z'
+}
+
+function Test-DnsToken {
+    # Вид ключа Cloudflare: тот же, что ждёт модуль Caddy. Негодный ключ модуль пишет в журнал целиком,
+    # поэтому в .env попадает только ключ верного вида.
+    param([string]$Token)
+    return $Token -cmatch '\A([A-Za-z0-9_-]{35,50}|cf(ut|at)_[A-Za-z0-9_-]{32,256})\z'
+}
+
+function Select-DnsZone {
+    # Домен, в котором лежит имя CRM. Ключ обязан открывать 1 домен: лишний домен — лишний риск.
+    param([object[]]$Zones, [string]$Name)
+    $all = @($Zones | Where-Object { $_ })
+    if ($all.Count -eq 0) {
+        throw 'Ключ не открывает ни одного домена. Нужны права Zone → Zone → Read и Zone → DNS → Edit.'
+    }
+    if ($all.Count -gt 1) {
+        throw "Ключ открывает доменов: $($all.Count). Создайте ключ только для домена CRM (Zone Resources → Specific zone)."
+    }
+    if (-not $Name.EndsWith('.' + $all[0].name, [StringComparison]::Ordinal)) {
+        throw "Ключ открывает домен $($all[0].name), а имя CRM — $Name."
+    }
+    return $all[0]
+}
+
+function Test-OfficeAddress {
+    # Внутренний адрес сети офиса: из интернета он недоступен.
+    param([string]$Address)
+    return $Address -match '\A(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\z'
+}
+
+function Get-DnsChange {
+    # Что сделать с записью DNS имени CRM: create, update или keep.
+    # Чужую запись (сайт, почта, внешний адрес) сценарий не меняет.
+    param([object[]]$Records, [string]$Address)
+    if (-not (Test-OfficeAddress -Address $Address)) { throw "Адрес $Address не из сети офиса: запись DNS не создана." }
+    $all = @($Records | Where-Object { $_ -and $_.type -cin @('A', 'AAAA', 'CNAME') })
+    if ($all.Count -eq 0) { return [pscustomobject]@{ Action = 'create'; Id = '' } }
+    if ($all.Count -gt 1 -or $all[0].type -cne 'A' -or -not (Test-OfficeAddress -Address $all[0].content)) {
+        throw 'Имя уже занято другой записью DNS. Выберите другое имя CRM.'
+    }
+    $same = $all[0].content -ceq $Address -and $all[0].proxied -eq $false
+    return [pscustomobject]@{ Action = $(if ($same) { 'keep' } else { 'update' }); Id = [string]$all[0].id }
+}
+
 function Invoke-Native {
     # Программа (docker, git) с проверкой кода выхода: ошибка программы останавливает сценарий.
     # Windows PowerShell 5.1 при «Stop» и выводе в файл превращает каждую строку программы в
@@ -416,4 +479,4 @@ Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Rea
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
     Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Test-StaleFile, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
     Get-WslMemoryGb, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
-    Update-ConnectorFiles
+    Update-ConnectorFiles, Test-Admin, Get-StaffUrl, Test-CrmName, Test-DnsToken, Select-DnsZone, Test-OfficeAddress, Get-DnsChange

@@ -78,7 +78,11 @@ jobs:
       # Известные уязвимости пакетов (T42, база PyPI и OSV): сервер — по uv.lock, служба
       # расшифровки — по её requirements.txt. Уязвимый пакет останавливает проверку.
       - run: uv export --frozen --no-hashes --no-dev --no-emit-project -o "$RUNNER_TEMP/backend.txt"
-      - run: uvx pip-audit==2.10.1 --progress-spinner off --no-deps -r "$RUNNER_TEMP/backend.txt"
+      # Исключение D-192: ошибка Pillow в ImageMath без исправленной версии. CRM ImageMath не зовёт:
+      # это держит тест ops/tests/test_audit_exceptions.py. Вышла версия — убрать исключение (T60).
+      - run: >-
+          uvx pip-audit==2.10.1 --progress-spinner off --no-deps
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "$RUNNER_TEMP/backend.txt"
       # Служба расшифровки на Python 3.13 (D-183): её колёса (av, ctranslate2) есть под 3.13.
       - run: uvx --python 3.13 pip-audit==2.10.1 --progress-spinner off --no-deps -r ../transcriber/requirements.txt
       # Стиль всех папок Python репозитория (T21): правила в ruff.toml в корне.
@@ -171,6 +175,17 @@ jobs:
       - run: docker compose up -d --build --wait
       - name: Сервер отвечает через Caddy
         run: curl --fail --silent http://localhost/api/v1/health
+      # Имя CRM (T59): образ несёт модуль DNS, имя входит только вместе с ключом, ключа в разборе нет.
+      - name: Caddy принимает имя CRM и работает без него
+        run: |
+          web=$(docker compose images -q web)
+          show() { docker run --rm --network none -e CADDY_CERTS=local_certs -e "SITE_ADDRESS=192.168.1.10, localhost" "$@" "$web" caddy adapt --config /etc/caddy/Caddyfile; }
+          show -e CADDY_SITE= > lan.json
+          show -e CADDY_SITE=name -e CRM_NAME=crm.example.kz -e CF_DNS_TOKEN=ci-only-not-a-real-dns-key-000000000000 > name.json
+          if grep -q cloudflare lan.json; then echo 'имя входит без ключа'; exit 1; fi
+          jq -e '.apps.tls.automation.policies[0] | .subjects == ["crm.example.kz"] and .issuers[0].module == "acme" and .issuers[0].challenges.dns.provider.name == "cloudflare"' name.json
+          jq -e '.apps.tls.automation.policies[1].issuers == [{"module": "internal"}]' name.json
+          if grep -q ci-only-not-a-real-dns-key name.json; then echo 'ключ виден в конфигурации'; exit 1; fi
       - name: Веб-приложение открывается
         run: curl --fail --silent http://localhost/ | grep -q '<div id="root">'
       # Проба в настоящем браузере через Caddy (T04): каждая роль входит, видит своё меню,
