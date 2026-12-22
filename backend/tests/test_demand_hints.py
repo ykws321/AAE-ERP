@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import SectionOff
 from apps.audit.models import AuditLog
 from apps.catalog.models import Product, StockLine, Warehouse
 from apps.channels.models import Channel, Dialog, Message
@@ -315,3 +316,16 @@ def test_question_is_seen_only_by_people_of_the_number(client, people, talk):  #
     row.refresh_from_db()
     assert row.state == "new"
     assert Client.objects.count() == 1
+
+
+def test_question_is_hidden_without_the_chat_section(client, people, talk):  # noqa: F811
+    """Раздел «Сообщения» убран (S97): текст клиента не виден и через «Заказы»."""
+    say(talk, "Есть ли у вас агар-агар?")
+    asked()
+    row = Ask.objects.get()
+    SectionOff.objects.create(user=people["manager"], code="chat")
+    chat.login(client, people["manager"])
+    assert client.get("/api/v1/orders/list").status_code == 200
+    assert client.get(f"{API}/asks").json() == []
+    assert post_json(client, f"{API}/asks/{row.pk}", {"log": True}).status_code == 404
+    assert not Lost.objects.exists()

@@ -1621,8 +1621,10 @@ def client_texts(since: datetime) -> list[Message]:
 
 
 def dialog_ids(user):
-    """Диалоги номеров сотрудника: подзапрос для списков других модулей (S80)."""
-    return Dialog.objects.filter(channel__in=visible_channels(user)).values("pk")
+    """Диалоги номеров сотрудника: подзапрос для списков других модулей (S80). Нет права на
+    диалоги или раздел «Сообщения» убран — пусто: чужой раздел текста клиента не покажет."""
+    rows = Dialog.objects.filter(channel__in=visible_channels(user))
+    return (rows if has_action(user, "chat.work") else rows.none()).values("pk")
 
 
 def new_messages(channel_id: int, after: int, limit: int) -> tuple[list[int], int]:

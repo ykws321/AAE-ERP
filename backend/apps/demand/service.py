@@ -17,13 +17,14 @@ from django.utils import timezone
 from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.catalog import service as catalog
+from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.orders import service as orders
 from config.errors import ApiProblem
 
-from .models import Docs, Lost, Waiting
+from .models import Ask, Docs, Lost, Waiting
 
 ARRIVALS_JOB = "demand.arrivals"
 # Срез остатков 1С приходит раз в 5 минут (D-115): проверка прихода идёт так же часто.
@@ -264,3 +265,17 @@ def lost_between(start: date, end: date, *, docs: str = "") -> list[dict]:
             "reason": row.reason,
         })  # fmt: skip
     return out
+
+
+# ---------- Вопросы о товаре из переписки (S80): подсказки находит hints.py ----------
+
+
+def open_asks(user):
+    """Вопросы без ответа в диалогах сотрудника. Ведёт тот, кто работает с заказами."""
+    _need(user)
+    return Ask.objects.filter(state=Ask.State.NEW, message__dialog__in=channels.dialog_ids(user))
+
+
+def asks_count(user) -> int:
+    """Число вопросов для экрана дня. Роль без заказов — 0, как у листа ожидания."""
+    return open_asks(user).count() if has_action(user, "orders.work") else 0
