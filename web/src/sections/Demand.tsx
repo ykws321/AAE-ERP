@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
@@ -19,7 +19,8 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, PageHint, Reading, SearchNote } from "../ui";
+import { Empty, ErrorLine, FaultLine, Modal, PageHint, Reading, SearchNote } from "../ui";
+import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
 import WriteButton from "./WriteButton";
@@ -37,6 +38,7 @@ export function LineDemand(props: {
   onReplace: (row: OrderSubstitute) => void;
   onWait: () => void;
   onLost: () => void;
+  refused: ReactNode;
 }) {
   const { item } = props;
   return (
@@ -81,6 +83,7 @@ export function LineDemand(props: {
           {d.lost}
         </button>
       </span>
+      {props.refused}
     </div>
   );
 }
@@ -155,6 +158,8 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
   const [rows, setRows] = useState<WaitingItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Карточка, где отказал сервер: строка над списком уходила за край экрана (T62, круг 44).
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const { turn, onChanged } = props;
 
@@ -174,12 +179,12 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
 
   async function close(row: WaitingItem, done: boolean) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       await postJson(`${API}/waiting/${row.id}/${done ? "done" : "cancel"}`);
       onChanged();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(row.id), text: problemText(problem) });
     }
     setBusy(false);
   }
@@ -191,7 +196,7 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
         {d.arrived}
         {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {rows.map((row) => {
         const quantity = plainNumber(row.quantity);
         return (
@@ -228,6 +233,7 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
                 {d.cancel}
               </button>
             </span>
+            <FaultLine fault={fault} at={String(row.id)} />
           </article>
         );
       })}
@@ -290,6 +296,7 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const openDialog = useContext(OpenDialog);
   const { turn, onChanged } = props;
@@ -310,12 +317,12 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
 
   async function drop(row: ProductAsk) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       setRows(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, { log: false }));
       onChanged();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(row.id), text: problemText(problem) });
     }
     setBusy(false);
   }
@@ -327,7 +334,7 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
         {d.asks}
         {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {rows.slice(0, all ? rows.length : ASKS_SHOWN).map((row) => (
         <article key={row.id} className="arrived-card">
           <MessageCircleQuestion aria-hidden="true" />
@@ -361,6 +368,7 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
               {d.askDrop}
             </button>
           </span>
+          <FaultLine fault={fault} at={String(row.id)} />
         </article>
       ))}
       {!all && rows.length > ASKS_SHOWN && (

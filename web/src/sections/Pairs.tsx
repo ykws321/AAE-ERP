@@ -5,7 +5,8 @@ import { problemText, useList } from "../hooks";
 import { t } from "../strings";
 import type { Client, Pair, PairPage } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, FaultLine, Modal } from "../ui";
+import type { Fault } from "../ui";
 
 const PAIRS = "/api/v1/clients/pairs";
 
@@ -55,26 +56,27 @@ export default function Pairs({
   const [done, setDone] = useState<number[]>([]);
   const [merged, setMerged] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  // Пара, на которую не записался ответ: окно не прыгает от неё к началу списка.
+  const [fault, setFault] = useState<Fault>(null);
   const [note, setNote] = useState("");
   const shown = list.items.filter((pair) => !done.includes(pair.id));
   const left = Math.max((list.data?.total ?? 0) - done.length, 0);
 
-  async function run(work: () => Promise<void>) {
+  async function run(at: string, work: () => Promise<void>) {
     setBusy(true);
-    setError("");
+    setFault(null);
     setNote("");
     try {
       await work();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
   }
 
   function answer(pair: Pair, verdict: "same" | "different", keep?: number) {
-    void run(async () => {
+    void run(`pair/${pair.id}`, async () => {
       await postJson(`${PAIRS}/${pair.id}`, { verdict, keep });
       if (verdict === "same") {
         // Слияние убирает карточку. Вопросы с этой карточкой сервер снял: читаем список заново.
@@ -88,7 +90,7 @@ export default function Pairs({
   }
 
   function scan() {
-    void run(async () => {
+    void run("scan", async () => {
       const result = await postJson<{ merged: number; new_questions: number }>(`${PAIRS}/scan`);
       setNote(t.pairs.scanned(result.merged, result.new_questions));
       if (result.merged > 0) setMerged(true);
@@ -113,10 +115,10 @@ export default function Pairs({
           {note}
         </p>
       )}
-      {error && <ErrorLine text={error} />}
-      {!error && list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      <FaultLine fault={fault} at="scan" />
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {/* Поиск не удался: «не нашла» было бы неправдой. */}
-      {list.data && !error && shown.length === 0 && left === 0 && (
+      {list.data && !fault && shown.length === 0 && left === 0 && (
         <p className="muted">{t.pairs.empty}</p>
       )}
       <ul className="pairs" aria-busy={busy || list.busy}>
@@ -156,6 +158,7 @@ export default function Pairs({
               ) : (
                 <p className="muted pair-note">{t.pairs.needsHead}</p>
               )}
+              <FaultLine fault={fault} at={`pair/${pair.id}`} />
             </li>
           );
         })}

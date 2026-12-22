@@ -1,6 +1,7 @@
 // Окна и меню за кнопками (T62). audit.cjs открывает карточки списков, а этот обход нажимает
 // каждую кнопку раздела и его окон и снимает то, что открылось: форму, меню, подтверждение,
-// строку ошибки. Записи не уходят: каждый запрос, кроме чтения, обход обрывает сам.
+// строку ошибки. Записи не уходят: каждый запрос, кроме чтения, обход обрывает сам. После отказа
+// и ошибка, и сама кнопка должны быть на экране: иначе человек не видит, что не прошло.
 // node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
 const fs = require("fs");
 const path = require("path");
@@ -15,6 +16,8 @@ const role = email.split("@")[0].replace(/^audit-/, "");
 const READS = /\/(prices\/preview|login|csrf)/;
 const CARD = "(^| )(order-card|deal-card|row|chat-row|prospect-row)( |$)";
 const OPEN = "dialog[open], .flyout, [role=menu]";
+// Выбор и галочка вне формы пишут сразу, как кнопка; в форме они только меняют поле.
+const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
@@ -81,37 +84,66 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
       };
     }, OPEN);
   const buttons = () =>
-    page.evaluate((card) => {
-      const root = window.auditRoot();
-      return [...root.querySelectorAll("button")]
-        .map((button, index) => ({
-          index,
-          text: (
-            (button.textContent ?? "").trim() ||
-            button.getAttribute("aria-label") ||
-            button.title ||
-            button.className
-          )
-            .replace(/\s+/g, " ")
-            .slice(0, 60),
-          on: button.checkVisibility() && !button.disabled,
-          card: new RegExp(card).test(button.className),
-        }))
-        .filter((one) => one.on);
-    }, CARD);
+    page.evaluate(
+      ([card, doors]) => {
+        const root = window.auditRoot();
+        return [...root.querySelectorAll(doors)]
+          .map((button, index) => ({
+            index,
+            text: (
+              (button.localName === "button" ? button.textContent : "").trim() ||
+              button.getAttribute("aria-label") ||
+              button.title ||
+              button.className
+            )
+              .replace(/\s+/g, " ")
+              .slice(0, 60),
+            on: button.checkVisibility() && !button.disabled,
+            card: new RegExp(card).test(button.className),
+          }))
+          .filter((one) => one.on);
+      },
+      [CARD, DOORS],
+    );
   const press = async (index) => {
-    await page.evaluate((at) => {
-      const root = window.auditRoot();
-      const button = [...root.querySelectorAll("button")][at];
-      button?.scrollIntoView({ block: "center" });
-      button?.click();
-    }, index);
+    await page.evaluate(
+      ([at, doors]) => {
+        const button = [...window.auditRoot().querySelectorAll(doors)][at];
+        window.auditPressed = button;
+        button?.scrollIntoView({ block: "center" });
+        if (button?.localName !== "select") return button?.click();
+        const next = [...button.options].find((one) => !one.selected && !one.disabled);
+        if (!next) return;
+        button.value = next.value;
+        button.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      [index, DOORS],
+    );
     await settle();
   };
+  // Что ушло с экрана после отказа: строка ошибки или кнопка, которую нажали.
+  const lost = () =>
+    page.evaluate(() => {
+      const shown = (el) => {
+        const box = el.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return Boolean(top && (el.contains(top) || top.contains(el)));
+      };
+      const errors = [...document.querySelectorAll("[role=alert]")].filter((el) =>
+        el.checkVisibility(),
+      );
+      const button = window.auditPressed;
+      const gone = [];
+      if (!errors.some(shown)) gone.push("ошибка");
+      if (button?.isConnected && button.checkVisibility() && !shown(button)) gone.push("кнопка");
+      return gone.join(" и ");
+    });
 
   const report = [];
   // Охват: сколько представлений обход увидел в каждом разделе.
   const covered = [];
+  const hidden = [];
+  let refused = 0;
   const seen = new Set();
   let pressed = 0;
   const shoot = async (code, trail) => {
@@ -160,6 +192,11 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
         now.errors > start.errors ||
         (now.windows === start.windows && now.title !== start.title);
       if (!changed) continue;
+      if (now.errors > start.errors && !grown) {
+        refused += 1;
+        const gone = await lost();
+        if (gone) hidden.push(`${name}: ${gone}`);
+      }
       await shoot(code, name);
       if (depth >= 2 || (!grown && now.layers <= start.layers)) continue;
       await walk(code, name, depth + 1, async () => {
@@ -196,6 +233,8 @@ const OPEN = "dialog[open], .flyout, [role=menu]";
     `${role} ${size} ${scheme} ${only}: нажато ${pressed}, снимков ${report.length}, записей остановлено ${stopped}, сбоев ${crashes.length}`,
   );
   if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
+  console.log(`отказов проверено ${refused}, не видно на экране ${hidden.length}`);
+  for (const line of hidden) console.log("НЕ ВИДНО", line);
   for (const line of new Set(crashes)) console.log("СБОЙ", line);
   await browser.close();
 })().catch((error) => {

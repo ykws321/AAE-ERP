@@ -27,6 +27,8 @@ export function showInWindow(line: HTMLElement | null) {
   const bars = [...body.querySelectorAll<HTMLElement>(".actions, .order-actions")].filter(
     (bar) => bar.closest(".modal-body") === body && getComputedStyle(bar).position === "sticky",
   );
+  // Строка в самой полосе уже на экране: прокрутка увела бы человека от строки, которую он правил.
+  if (bars.some((bar) => bar.contains(line))) return;
   const height = Math.max(0, ...bars.map((bar) => bar.offsetHeight));
   line.style.scrollMarginBottom = `${height + 12}px`;
   line.scrollIntoView({ block: "nearest" });

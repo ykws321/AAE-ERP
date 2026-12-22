@@ -247,9 +247,10 @@ function ActionItem(props: {
 
 // Действия окна (T62): главное — 1 и всегда на виду. На компьютере рядом стоят ещё 2–4,
 // на телефоне остальные ждут в меню «Ещё»: раньше они закрывали половину окна.
-export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean }) {
+// fault — отказ сервера. Полоса всегда на экране, поэтому окно не прыгает к строке ошибки.
+export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean; fault: string }) {
   const { shown, hidden } = splitActions(props.items, useRoom(), Boolean(props.main));
-  if (!props.main && props.items.length === 0) return null;
+  if (!props.main && props.items.length === 0 && !props.fault) return null;
   return (
     <div className="order-actions">
       {props.main && (
@@ -264,6 +265,7 @@ export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean
         />
       ))}
       <ActionMenu items={hidden} text={t.shell.moreActions} disabled={props.busy} />
+      {props.fault && <ErrorLine text={props.fault} />}
     </div>
   );
 }

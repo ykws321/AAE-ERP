@@ -29,12 +29,26 @@ function onTop(text: string): string[] {
     .flatMap((lines) => lines.filter((line) => /<ErrorLine(?![^>]*onRetry)/.test(line)));
 }
 
-// Действия, у которых нет своей строки ошибки: отказ сервера человек не увидит.
+// Действия, у которых нет своей строки ошибки: отказ сервера человек не увидит. Окну с полосой
+// действий строка у каждой кнопки не нужна: отказ стоит в полосе.
 function silent(text: string): string[] {
-  const asked = [...text.matchAll(/\b(?:send|step|run|onSend)\(\s*"([^"]*)"/g)].map((m) => m[1]);
+  const calls = /<ActionBar\b/.test(text)
+    ? []
+    : text.matchAll(/\b(?:send|step|run|act|onSend)\(\s*"([^"]*)"/g);
+  const asked = [...calls].map((m) => m[1]);
   const direct = [...text.matchAll(/setFault\(\{ at: "([^"]*)"/g)].map((m) => m[1]);
-  return [...new Set([...asked, ...direct])].filter((at) => !text.includes(`at="${at}"`));
+  // У строки списка место составное: at={`decide/${имя}`}.
+  const places = ['at="$"', 'at="$/', "at={`$/"];
+  return [...new Set([...asked, ...direct])].filter(
+    (at) => !places.some((place) => text.includes(place.replace("$", at))),
+  );
 }
+
+// Строка ошибки над полосой действий: окно прыгало к ней, а полоса и так всегда на экране.
+const overBar = (text: string) =>
+  text.match(
+    /<ErrorLine(?![^>]*onRetry)[^\n]*\n(?:\s*\{\/\*.*\*\/\}\n)?(?:\s*\{\w+ && \(\n)?\s*<\w*Action(?:Bar|s)\b/g,
+  ) ?? [];
 
 describe("сторож места ошибки", () => {
   it("плохой вход пойман", () => {
@@ -45,6 +59,8 @@ describe("сторож места ошибки", () => {
     expect(onTop(bad.replace("error} />", "error} onRetry={retry} />"))).toEqual([]);
     expect(silent('void send("/owner", {});')).toEqual(["/owner"]);
     expect(silent('void send("/owner", {}); <FaultLine fault={fault} at="/owner" />')).toEqual([]);
+    expect(silent('void act("decide", body); at={`decided/${id}`}')).toEqual(["decide"]);
+    expect(silent('void act("decide", body); at={`decide/${id}`}')).toEqual([]);
   });
 
   it("ни в одном окне ошибка действия не стоит вверху", () => {
@@ -53,13 +69,38 @@ describe("сторож места ошибки", () => {
     expect(all.flatMap(([file, text]) => onTop(text).map((line) => file + line))).toEqual([]);
   });
 
+  it("у окна с полосой действий отказ стоит в самой полосе", () => {
+    const bad = "{error && <ErrorLine text={error} />}\n  <ActionBar busy fault={error} />";
+    expect(overBar(bad)).toHaveLength(1);
+    expect(overBar(bad.replace("<ActionBar", "{row && (\n  <CampaignActions"))).toHaveLength(1);
+    expect(overBar(bad.replace("\n", "\n  <p />\n"))).toEqual([]);
+    expect(Object.entries(files).filter(([, text]) => overBar(text).length > 0)).toEqual([]);
+    const bars = Object.values(files).flatMap(
+      (text) => text.match(/<(?:ActionBar|OrderActions|CampaignActions)\b[\s\S]*?\/>/g) ?? [],
+    );
+    // Просмотр документа только читает: отказывать там нечему.
+    expect(bars).toHaveLength(6);
+    expect(bars.filter((bar) => !/fault=\{/.test(bar))).toEqual([
+      '<ActionBar busy={false} fault="" items={[fileLink(file)]} />',
+    ]);
+  });
+
   it("у каждого действия окон с FaultLine есть своя строка ошибки", () => {
     const users = Object.entries(files).filter(([, text]) => /useState<Fault>/.test(text));
     expect(users.map(([file]) => file).sort()).toEqual([
       "./sections/AgentSkills.tsx",
       "./sections/Claims.tsx",
+      "./sections/Console.tsx",
       "./sections/DealWindow.tsx",
+      "./sections/Demand.tsx",
+      "./sections/Numbers.tsx",
+      "./sections/OnecPart.tsx",
+      "./sections/OrderWindow.tsx",
+      "./sections/Pairs.tsx",
+      "./sections/PriceIndustries.tsx",
+      "./sections/ProfilePart.tsx",
       "./sections/Samples.tsx",
+      "./sections/SummaryBlock.tsx",
     ]);
     expect(users.flatMap(([file, text]) => silent(text).map((at) => file + at))).toEqual([]);
   });
@@ -84,6 +125,79 @@ const order = {
   ...{ id: 7, client_id: 3, client_name: "Проба", stage: "reserve", docs: "with", note: "" },
   ...{ price_type_id: null, deferral_days: 0, total: null, checks: [], files: [], history: [] },
   ...{ actions: ["missing"], lines_items: [line] },
+};
+const fact = { id: 1, field: "needs", value: "глазурь", state: "confirmed", by: "", sources: [] };
+const load = { runs: 0, measured: 0, requests: 0, read_seconds: 0, slowest: null };
+const onec = {
+  ...{ state: "ok", at: null, interval_minutes: 15, slow_limit: null, day: load, week: load },
+  ...{ runs: [] },
+  warehouses: [1, 2].map((id) => ({ id, name: `Склад ${id}`, base: "main", docs: "", lines: 5 })),
+  tokens: [1, 2].map((id) => ({
+    ...{ id, name: `ПК ${id}`, base: "main", is_active: true },
+    ...{ created_at: "2026-12-01T10:00:00Z", last_seen_at: null },
+  })),
+};
+const hints = {
+  ...{ running: false, started_at: null, finished_at: null, error: "", made: 2 },
+  items: ["Глазурь", "Специи"].map((group) => ({ group, count: 3, industries: [4], why: "" })),
+};
+const draft = {
+  ...order,
+  ...{ id: 8, stage: "draft", actions: ["edit", "submit"] },
+  lines_items: [2, 3].map((id) => ({
+    ...line,
+    ...{ id, product_id: id, name: `Товар ${id}`, stock: "0", free: "0", substitutes: [] },
+  })),
+};
+const asks = [1, 2].map((id) => ({
+  ...{ id, dialog_id: id, client_id: id, client: `Клиент ${id}`, name: "мука", product: "" },
+  ...{ unit: "кг", text: "Есть мука?", sent_at: "2026-12-01T10:00:00Z" },
+}));
+const arrived = [1, 2].map((id) => ({
+  ...{ id, client_id: id, client: `Клиент ${id}`, product_id: 1, product: "Мука", unit: "кг" },
+  ...{ quantity: "5", docs: "with", order_id: null, state: "arrived" },
+  ...{ created_at: "2026-12-01T10:00:00Z", arrived_at: null },
+}));
+const two = [1, 2];
+const summary = {
+  ...{ on: true, channel_id: 1, channels: [{ id: 1, title: "Отдел", working: true }], max: 9 },
+  ...{ people: [{ id: 5, name: "Пятый" }], metrics: ["orders", "sales"] },
+  recipients: two.map((id) => ({
+    ...{ id, user_id: id, name: `Получатель ${id}`, active: true, phone: "", sent_on: null },
+    ...{ metrics: ["orders"], status: "", error: "" },
+  })),
+};
+const telegram = {
+  ...{ on: true, token_set: true, bot_name: "bot" },
+  links: two.map((id) => ({ id, name: `Чат ${id}`, morning: true, metrics: ["orders"] })),
+};
+const logins = {
+  ...{ limit: 5, window: 15, hours: 24 },
+  items: two.map((id) => ({
+    ...{ email: `user${id}@example.test`, failures: 9, addresses: 1, locked: true },
+    last_at: "2026-12-01T10:00:00Z",
+  })),
+};
+const numbers = {
+  ...{ people: [], rules: [] },
+  items: two.map((id) => ({
+    ...{ id, kind: "whatsapp", title: `Номер ${id}`, phone: "", state: "working", mode: "off" },
+    ...{ lead_rule: "owner", owner_id: null, members: [], dialogs: 0, paused: false },
+    ...{ pause_reason: "", link_error: "", label: 1, history_progress: null },
+    ...{ history_done_at: null, first_today: 0, first_week: 0 },
+    ...{ mailing_new_limit: 5, mailing_known_limit: 5 },
+  })),
+};
+const side = (id: number) => ({
+  ...{ id, name: `Клиент ${id}`, city: "", contact_person: "", activity: "", status: "" },
+  ...{ last_contact_on: null, contacts: [], note: "" },
+});
+const pairs = {
+  total: 2,
+  items: two.map((id) => ({
+    ...{ id, score: 0.9, reasons: [], needs_head: false },
+    ...{ low: side(id * 10), high: side(id * 10 + 1) },
+  })),
 };
 let posts: string[] = [];
 vi.mock("./api", async (load) => {
@@ -111,6 +225,20 @@ vi.mock("./api", async (load) => {
         });
       if (path.endsWith("/orders/setup")) return Promise.resolve({ price_types: [], reasons: [] });
       if (path.endsWith("/orders/7")) return Promise.resolve(order);
+      if (path.endsWith("/orders/8")) return Promise.resolve(draft);
+      if (path.endsWith("/summary/state")) return Promise.resolve(summary);
+      if (path.endsWith("/telegram/state")) return Promise.resolve(telegram);
+      if (path.endsWith("/console/logins")) return Promise.resolve(logins);
+      // Соседние блоки «Состояния» ещё читают: проверяются только «Попытки входа».
+      if (/\/console\/(jobs|backup)$/.test(path)) return new Promise(() => undefined);
+      if (path.endsWith("/clients/pairs")) return Promise.resolve(pairs);
+      if (path.includes("/orders/clients/")) return Promise.resolve({ frequent: [], items: [] });
+      if (path.endsWith("/demand/asks")) return Promise.resolve(asks);
+      if (path.endsWith("/demand/waiting")) return Promise.resolve(arrived);
+      if (path.endsWith("/profile"))
+        return Promise.resolve({ state: "ready", built_at: null, messages: 0, facts: [fact] });
+      if (path.endsWith("/console/onec")) return Promise.resolve(onec);
+      if (path.endsWith("/prices/hints")) return Promise.resolve(hints);
       return Promise.resolve([]);
     },
   };
@@ -158,6 +286,173 @@ test("окно сделки: отказ этапа стоит у этапов, �
   );
   expect(posts.at(-1)).toContain("/tasks");
   expect(part()).toEqual([t.deals.tasks]);
+});
+
+// Блок с длинным списком (круг 44): строка вверху блока уводила человека от нажатой кнопки.
+test("профиль клиента: отказ стоит у «Собрать заново», отказ факта — в его форме", async () => {
+  const { default: ProfilePart } = await import("./sections/ProfilePart");
+  await show(createElement(ProfilePart, { clientId: 3, canEdit: true }));
+  await act(async () => button(t.clientProfile.build).click());
+  expect(posts).toEqual(["/api/v1/agent/clients/3/profile"]);
+  expect(errors().map((item) => item.parentElement!.className)).toEqual(["profile-buttons"]);
+  await act(async () => button(t.clientProfile.add).click());
+  await act(async () =>
+    document
+      .querySelector("form.profile-edit")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(posts.at(-1)).toContain("/profile/facts");
+  expect(errors().map((item) => item.parentElement!.className)).toEqual(["profile-edit"]);
+  expect(errors()[0].nextElementSibling!.contains(button(t.clientProfile.save))).toBe(true);
+});
+
+test("обмен с 1С: отказ стоит в строке своего склада и своего ключа", async () => {
+  vi.stubGlobal("confirm", () => true);
+  const { default: OnecPart } = await import("./sections/OnecPart");
+  await show(createElement(OnecPart));
+  const row = () => errors().map((item) => item.closest("li")!.querySelector("b")!.textContent);
+  const store = document.querySelectorAll<HTMLSelectElement>(".keys select")[1];
+  await act(async () => {
+    store.value = "both";
+    store.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(posts).toEqual(["/api/v1/console/onec/warehouses/2"]);
+  expect(row()).toEqual(["Склад 2"]);
+  await act(async () => button(t.console.onec.off).click());
+  expect(posts.at(-1)).toBe("/api/v1/console/onec/tokens/1/off");
+  expect(row()).toEqual(["ПК 1"]);
+  vi.unstubAllGlobals();
+});
+
+test("подсказка ИИ: отказ стоит у своей рубрики, отказ подбора — у кнопки подбора", async () => {
+  const { default: PriceIndustries } = await import("./sections/PriceIndustries");
+  const setup = {
+    ...{ industries: [], groups: [], price_types: [], names: {}, synced_at: null },
+    ...{ can_edit: true, can_send: true, can_discount: true, can_history: true },
+  };
+  const none = () => undefined;
+  await show(createElement(PriceIndustries, { setup, onChanged: none, onReload: none }));
+  const second = document.querySelectorAll(".price-hint")[1];
+  await act(async () => second.querySelector<HTMLButtonElement>(".actions .ghost")!.click());
+  expect(errors()).toHaveLength(1);
+  expect(errors()[0].parentElement).toBe(second);
+  expect(errors()[0].nextElementSibling!.className).toBe("actions");
+  await act(async () => button(t.prices.hintsRun).click());
+  expect(errors()).toHaveLength(1);
+  expect(errors()[0].previousElementSibling!.contains(button(t.prices.hintsRun))).toBe(true);
+});
+
+// Нажать все кнопки с подписью name по очереди: ошибка 1 и стоит в строке своей кнопки.
+async function eachRow(name: string, row: string, count: number) {
+  const find = () =>
+    [...document.querySelectorAll("button")].filter((item) => item.textContent === name);
+  expect(find()).toHaveLength(count);
+  for (let at = 0; at < count; at += 1) {
+    const own = find()[at].closest(row);
+    await act(async () => find()[at].click());
+    expect(errors()).toHaveLength(1);
+    expect(errors()[0].closest(row)).toBe(own);
+  }
+}
+
+test("«Утренняя сводка»: отказ стоит у своего получателя, чата, выключателя и формы", async () => {
+  const { SummaryBlock } = await import("./sections/SummaryBlock");
+  await show(createElement(SummaryBlock, { turn: 0 }));
+  const s = t.summary;
+  await eachRow(s.remove, "li", 2);
+  // 2 выключателя: WhatsApp и Telegram.
+  await eachRow(s.turnOff, "li", 2);
+  // Метка числа: 2 получателя, форма, где отмечены все числа и нажатие не пишет, и 2 чата.
+  const picks = [...document.querySelectorAll("li.summary-row")].map((row) =>
+    row.querySelector<HTMLElement>(".metric-picks button[aria-pressed=false]")!,
+  );
+  expect(picks).toHaveLength(4);
+  for (const pick of picks) {
+    await act(async () => pick.click());
+    expect(errors().map((item) => item.closest("li"))).toEqual([pick.closest("li")]);
+  }
+  const type = (element: HTMLInputElement | HTMLSelectElement, value: string) =>
+    act(async () => {
+      const proto = Object.getPrototypeOf(element) as object;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(element, value);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await type(document.querySelector<HTMLSelectElement>(".summary-add select")!, "5");
+  await type(document.querySelector<HTMLInputElement>(".summary-add input")!, "77000000000");
+  await eachRow(s.add, ".summary-add", 1);
+});
+
+test("«Попытки входа» и «Номера»: отказ стоит в своей строке", async () => {
+  vi.stubGlobal("confirm", () => true);
+  const { default: Console } = await import("./sections/Console");
+  await show(createElement(Console));
+  await eachRow(t.console.unlock, "li", 2);
+  const { default: Numbers } = await import("./sections/Numbers");
+  const boss = { menu: ["chat"], actions: ["chat.numbers"] } as unknown as Me;
+  const props = { me: boss, data: numbers as never, onChange: () => undefined };
+  await show(createElement(Numbers, props));
+  await eachRow(t.chat.check, "li", 2);
+  await eachRow(t.chat.logout, "li", 2);
+  vi.unstubAllGlobals();
+});
+
+test("«Похожие клиенты»: отказ стоит у своей пары, отказ поиска — у «Искать»", async () => {
+  const { default: Pairs } = await import("./sections/Pairs");
+  await show(createElement(Pairs, { head: true, onClose: () => undefined }));
+  await eachRow(t.pairs.different, "li", 2);
+  await eachRow(t.pairs.keep, "li", 4);
+  await act(async () => button(t.pairs.scan).click());
+  expect(errors()).toHaveLength(1);
+  expect(errors()[0].previousElementSibling!.className).toBe("pairs-bar");
+});
+
+test("«Мой день»: отказ стоит в карточке, где нажали кнопку", async () => {
+  const { ArrivedBlock, AskBlock } = await import("./sections/Demand");
+  const own = () =>
+    errors().map((item) => item.closest("article")?.querySelector("b")?.textContent);
+  for (const [Block, name] of [
+    [AskBlock, t.demand.askDrop],
+    [ArrivedBlock, t.demand.done],
+  ] as const) {
+    await show(createElement(Block, { key: name, turn: 0, onChanged: () => undefined }));
+    const pressed = [...document.querySelectorAll("button")].filter(
+      (item) => item.textContent === name,
+    );
+    expect(pressed).toHaveLength(2);
+    await act(async () => pressed[1].click());
+    expect(own()).toEqual(["Клиент 2"]);
+    await act(async () => pressed[0].click());
+    expect(own()).toEqual(["Клиент 1"]);
+  }
+});
+
+test("черновик заказа: отказ сохранения — в полосе действий, отказ строки — в строке", async () => {
+  const { default: OrderWindow } = await import("./sections/OrderWindow");
+  await show(createElement(OrderWindow, { me, orderId: 8, onClose: () => undefined }));
+  const waits = [...document.querySelectorAll("button")].filter(
+    (item) => item.textContent === t.demand.wait,
+  );
+  expect(waits).toHaveLength(2);
+  await act(async () => waits[1].click());
+  expect(posts).toEqual(["/api/v1/demand/waiting"]);
+  expect(errors()).toHaveLength(1);
+  expect(errors()[0].closest("li")!.textContent).toContain("Товар 3");
+  vi.useFakeTimers();
+  await act(async () =>
+    document.querySelector<HTMLElement>(`button[aria-label="${t.orders.more}"]`)!.click(),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(700));
+  vi.useRealTimers();
+  expect(posts.at(-1)).toBe("/api/v1/orders/8");
+  expect(errors().map((item) => item.parentElement!.className)).toEqual([
+    "line-demand",
+    "order-actions",
+  ]);
+  // Ошибка — свой ряд над кнопками. С пределом ширины абзаца она вставала рядом и двигала их.
+  expect(css.replace(/\s+/g, " ")).toContain(
+    ".order-actions > p.error { flex: 1 0 100%; order: -1; max-width: none;",
+  );
 });
 
 test("строка заказа у склада: количество справа, отметка «Товара нет» последняя", async () => {

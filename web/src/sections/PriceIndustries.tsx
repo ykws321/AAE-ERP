@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
@@ -7,7 +7,8 @@ import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
-import { ErrorLine, HeadAction, Modal, Reading, TextField } from "../ui";
+import { ErrorLine, FaultLine, HeadAction, Modal, Reading, TextField } from "../ui";
+import type { Fault } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices";
@@ -204,6 +205,7 @@ function IndustryEditor(props: {
 function HintCard(props: {
   hint: PriceHint;
   industries: PriceIndustry[];
+  refused: ReactNode;
   onDecide: (accept: boolean, industries: number[]) => void;
 }) {
   const [chosen, setChosen] = useState<number[]>(props.hint.industries);
@@ -228,6 +230,7 @@ function HintCard(props: {
           </button>
         ))}
       </div>
+      {props.refused}
       <div className="actions">
         <button className="ghost" type="button" onClick={() => props.onDecide(false, [])}>
           {p.decline}
@@ -248,7 +251,7 @@ function HintCard(props: {
 // Подсказка ИИ по рубрикам 1С. Пока подбор идёт, блок спрашивает состояние каждые 5 секунд.
 function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
   const [view, setView] = useState<PriceHints | null>(null);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   // Чтение идёт по таймеру: своя ошибка уходит с первым ответом, ошибка кнопки остаётся.
   const [lost, setLost] = useState("");
   const [again, retry] = useAgain(setLost);
@@ -271,13 +274,14 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
     };
   }, [again]);
 
-  async function act(path: string, body: object = {}) {
+  // at — чья строка покажет отказ: рубрика 1С или кнопка подбора. Имя рубрики бывает любым.
+  async function act(path: string, body: { group?: string } = {}) {
     try {
       setView(await postJson<PriceHints>(`${API}/hints/${path}`, body));
-      setError("");
+      setFault(null);
       if (path === "decide") props.onChanged();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: `${path}/${body.group ?? ""}`, text: problemText(problem) });
     }
   }
 
@@ -304,7 +308,7 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
       {view && !view.running && view.error && (
         <ErrorLine text={p.hintsFailed(t.errors[view.error] ?? view.error)} />
       )}
-      {error && <ErrorLine text={error} />}
+      <FaultLine fault={fault} at="run/" />
       {(lost || !view) && <Reading error={lost} onRetry={retry} />}
       {view && !view.running && view.items.length === 0 && view.finished_at && !view.error && (
         <p className="muted">{p.hintsEmpty}</p>
@@ -316,9 +320,11 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
               key={hint.group}
               hint={hint}
               industries={props.setup.industries}
-              onDecide={(accept, industries) =>
-                void act("decide", { group: hint.group, accept, industries })
-              }
+              refused={<FaultLine fault={fault} at={`decide/${hint.group}`} />}
+              onDecide={(accept, industries) => {
+                const body = { group: hint.group, accept, industries };
+                void act("decide", body);
+              }}
             />
           ))}
         </ul>

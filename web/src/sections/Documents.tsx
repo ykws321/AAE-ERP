@@ -83,7 +83,7 @@ function FileCard({ file, onClose }: { file: LibraryFile; onClose: () => void })
             </ul>
           </div>
         )}
-        <ActionBar busy={false} items={[fileLink(file)]} />
+        <ActionBar busy={false} fault="" items={[fileLink(file)]} />
       </div>
     </Modal>
   );
@@ -211,10 +211,10 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
             )}
           </div>
         </fieldset>
-        {error && <ErrorLine text={error} />}
         {/* На телефоне 3 кнопки в ряд шире экрана: на виду «Сохранить», остальное в «Ещё» (T62). */}
         <ActionBar
           busy={busy}
+          fault={error}
           main={{ label: l.save, submit: true, disabled: !title.trim() }}
           items={[
             fileLink(file),

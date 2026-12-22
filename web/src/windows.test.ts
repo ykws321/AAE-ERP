@@ -149,6 +149,36 @@ describe("вид окна не зависит от места, откуда ег
     expect(rules.join("\n")).toContain("max-width: none");
   });
 
+  // Ряд ячеек выравнивает высоту: число под подписью в 2 строки вставало ниже соседних (круг 44).
+  it("числа ряда «Кому уйдёт рассылка» и тексты макетов сайта стоят на 1 линии", () => {
+    expect(/^\.campaign-funnel div \{[^}]*\}/m.exec(styles)?.[0]).toContain(
+      "align-content: space-between",
+    );
+    expect(/^\.site-layout \{[^}]*\}/m.exec(styles)?.[0]).toContain("align-content: start");
+  });
+
+  // Выбор с длинным именем не уже своего текста, пока min-width: auto: «…» падала на новый ряд.
+  it("длинное имя критериев сжимает выбор, а не выталкивает кнопки", () => {
+    const [field] = /^\.toolbar\.fields \.compact-field \{[^}]*\}/m.exec(styles) ?? [""];
+    expect(field).toContain("min-width: 0");
+    expect(field).toContain("max-width: max-content");
+    expect(styles).toMatch(/^\.toolbar\.fields \.compact-field select \{\s*width: 100%;/m);
+    expect(/^\.search \{[^}]*\}/m.exec(styles)?.[0]).toContain("flex: 1 1 240px");
+  });
+
+  // Имя просило 260 px: на телефоне «Убрать» вставала отдельным рядом между именем и числами.
+  it("«Убрать» получателя сводки стоит справа от имени", () => {
+    expect(styles).toMatch(/^\.keys li\.summary-row > div:first-child \{\s*flex-basis: 160px;/m);
+  });
+
+  it("на телефоне кнопки без главной занимают весь ряд", () => {
+    const phone = styles.split("@media (max-width: 860px) {").slice(1).join("\n");
+    expect(phone).toMatch(/\.actions:not\(:has\(> \.primary\)\) > :last-child \{\s*flex: 1;/);
+    expect(phone).toMatch(
+      /\.modal \.toolbar > \.primary:only-child \{\s*flex: 1 1 auto;\s*justify-content: center;/,
+    );
+  });
+
   it("общие правила абзаца действуют и в окнах", () => {
     expect(styles.length).toBeGreaterThan(100_000);
     expect(pageOnly(styles)).toEqual([]);

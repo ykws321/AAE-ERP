@@ -5,7 +5,8 @@ import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { recipientLine } from "../summary";
 import type { SummaryState, TelegramState } from "../types";
-import { ErrorLine, Reading } from "../ui";
+import { FaultLine, Reading } from "../ui";
+import type { Fault } from "../ui";
 
 const s = t.summary;
 const g = t.telegram;
@@ -49,6 +50,8 @@ export function SummaryBlock({ turn }: { turn: number }) {
   const [chats, setChats] = useState<TelegramState | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
+  // Строка списка или форма, где отказал сервер: список получателей длиннее экрана телефона.
+  const [fault, setFault] = useState<Fault>(null);
   const [busy, setBusy] = useState(false);
   const [person, setPerson] = useState("");
   const [phone, setPhone] = useState("");
@@ -64,6 +67,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
         if (!active) return;
         setState(summary);
         setChats(telegram);
+        setError("");
       })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
@@ -71,14 +75,14 @@ export function SummaryBlock({ turn }: { turn: number }) {
     };
   }, [turn, again]);
 
-  async function run<Data>(work: () => Promise<Data>, apply: (data: Data) => void) {
+  async function run<Data>(at: string, work: () => Promise<Data>, apply: (data: Data) => void) {
     setBusy(true);
+    setFault(null);
     try {
       apply(await work());
-      setError("");
       return true;
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
       return false;
     } finally {
       setBusy(false);
@@ -86,12 +90,20 @@ export function SummaryBlock({ turn }: { turn: number }) {
   }
 
   const configure = (on: boolean, channel: number | null) =>
-    run(() => postJson<SummaryState>(`${API}/state`, { on, channel_id: channel }), setState);
+    run(
+      "send",
+      () => postJson<SummaryState>(`${API}/state`, { on, channel_id: channel }),
+      setState,
+    );
 
   async function add() {
     if (!state) return;
     const body = { user_id: Number(person), phone, metrics: picked ?? state.metrics };
-    const done = await run(() => postJson<SummaryState>(`${API}/recipients`, body), setState);
+    const done = await run(
+      "add",
+      () => postJson<SummaryState>(`${API}/recipients`, body),
+      setState,
+    );
     if (done) {
       setPerson("");
       setPhone("");
@@ -104,8 +116,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{s.block}</h2>
       <p className="muted">{s.blockHint}</p>
-      {state && error && <ErrorLine text={error} />}
-      {!state && <Reading error={error} onRetry={retry} />}
+      {(error || !state) && <Reading error={error} onRetry={retry} />}
       {state && (
         <>
           <h3 aria-level={2}>{s.whatsapp}</h3>
@@ -153,6 +164,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
               >
                 {state.on ? s.turnOff : s.turnOn}
               </button>
+              <FaultLine fault={fault} at="send" />
             </li>
             {state.recipients.map((row) => (
               <li key={row.id} className="summary-row">
@@ -171,6 +183,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   aria-label={s.removeOf(row.name)}
                   onClick={() =>
                     void run(
+                      `person/${row.id}`,
                       () => postJson<SummaryState>(`${API}/recipients/${row.id}/remove`, {}),
                       setState,
                     )
@@ -185,11 +198,13 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   disabled={busy}
                   onChange={(metrics) =>
                     void run(
+                      `person/${row.id}`,
                       () => postJson<SummaryState>(`${API}/recipients/${row.id}`, { metrics }),
                       setState,
                     )
                   }
                 />
+                <FaultLine fault={fault} at={`person/${row.id}`} />
               </li>
             ))}
           </ul>
@@ -242,6 +257,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
               >
                 {s.add}
               </button>
+              <FaultLine fault={fault} at="add" />
             </div>
           )}
         </>
@@ -265,6 +281,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                 disabled={busy || (!chats.on && !chats.token_set)}
                 onClick={() =>
                   void run(
+                    "telegram",
                     () => postJson<TelegramState>(`${TELEGRAM}/state`, { on: !chats.on }),
                     setChats,
                   )
@@ -272,6 +289,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
               >
                 {chats.on ? s.turnOff : s.turnOn}
               </button>
+              <FaultLine fault={fault} at="telegram" />
             </li>
             {chats.links.map((chat) => (
               <li key={chat.id} className="summary-row">
@@ -286,6 +304,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   disabled={busy}
                   onChange={(metrics) =>
                     void run(
+                      `chat/${chat.id}`,
                       () =>
                         postJson<TelegramState>(`${TELEGRAM}/links/${chat.id}/metrics`, {
                           metrics,
@@ -294,6 +313,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                     )
                   }
                 />
+                <FaultLine fault={fault} at={`chat/${chat.id}`} />
               </li>
             ))}
           </ul>

@@ -64,7 +64,8 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { ActionBar, ErrorLine, Modal, MoneyInput, Reading, SearchNote } from "../ui";
+import { ActionBar, ErrorLine, FaultLine, Modal, MoneyInput, Reading, SearchNote } from "../ui";
+import type { Fault } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
@@ -222,8 +223,8 @@ function DraftEditor(props: {
   order: Order;
   setup: OrdersSetup;
   onSaved: (order: Order) => void;
-  // failed: последнее сохранение не прошло, и человек видит ошибку.
-  registerFlush: (flush: () => Promise<boolean>, failed: boolean) => void;
+  // failed: чем кончилось последнее сохранение. Текст отказа стоит в полосе действий окна.
+  registerFlush: (flush: () => Promise<boolean>, failed: string) => void;
 }) {
   const { order } = props;
   const [lines, setLines] = useState<DraftLine[]>(() => draftFrom(order));
@@ -240,6 +241,8 @@ function DraftEditor(props: {
   const [demandBusy, setDemandBusy] = useState(false);
   const [state, setState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
+  // Товар строки, где не прошли замена или «Сообщить о поступлении».
+  const [fault, setFault] = useState<Fault>(null);
   const turn = useRef(0);
   const latest = useRef({ lines, fields });
   const saving = useRef<Promise<boolean> | null>(null);
@@ -310,7 +313,7 @@ function DraftEditor(props: {
   }, [state, save]);
 
   const register = props.registerFlush;
-  useEffect(() => register(flush, error !== ""), [register, flush, error]);
+  useEffect(() => register(flush, error), [register, flush, error]);
 
   // Окно ушло раньше, чем сработала пауза автосохранения (другой раздел, диалог, «Назад»):
   // последняя правка уходит на сервер сразу, а не пропадает.
@@ -344,6 +347,7 @@ function DraftEditor(props: {
   // Замена (S35): товар строки меняется, количество в базовой единице остаётся.
   async function replace(index: number, row: OrderSubstitute, quantity: string) {
     setDemandBusy(true);
+    setFault(null);
     try {
       const found = await getJson<OrderProduct[]>(`${API}/products`, {
         id: row.product_id,
@@ -351,7 +355,7 @@ function DraftEditor(props: {
       });
       if (found[0]) change(replaceLine(lines, index, found[0], quantity));
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(lines[index].product_id), text: problemText(problem) });
     }
     setDemandBusy(false);
   }
@@ -359,6 +363,7 @@ function DraftEditor(props: {
   // «Сообщить о поступлении»: запись в лист ожидания клиента с количеством строки.
   async function wait(item: OrderLine) {
     setDemandBusy(true);
+    setFault(null);
     try {
       const row = await postJson<WaitingItem>("/api/v1/demand/waiting", {
         order_id: order.id,
@@ -367,7 +372,7 @@ function DraftEditor(props: {
       });
       setWaiting((rows) => [row, ...rows.filter((other) => other.id !== row.id)]);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(item.product_id), text: problemText(problem) });
     }
     setDemandBusy(false);
   }
@@ -587,6 +592,7 @@ function DraftEditor(props: {
                     }
                     onWait={() => void wait(item)}
                     onLost={() => setLost(item)}
+                    refused={<FaultLine fault={fault} at={String(item.product_id)} />}
                   />
                 )}
               </li>
@@ -621,7 +627,6 @@ function DraftEditor(props: {
       <p className="save-state" role="status">
         {state === "saving" ? o.saving : state === "saved" ? o.saved : ""}
       </p>
-      {error && <ErrorLine text={error} />}
     </>
   );
 }
@@ -722,6 +727,7 @@ type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | "missin
 function OrderActions(props: {
   order: Order;
   busy: boolean;
+  fault: string;
   onRun: (path: string, body?: object) => Promise<void>;
   onDialog: (kind: Dialog) => void;
   onSubmit: () => Promise<void>;
@@ -817,7 +823,7 @@ function OrderActions(props: {
   const first = mainAction(order.stage, order.actions);
   const main = actions.find((item) => item.key === first);
   const rest = actions.filter((item) => item !== main);
-  return <ActionBar main={main} items={rest} busy={props.busy} />;
+  return <ActionBar main={main} items={rest} busy={props.busy} fault={props.fault} />;
 }
 
 // Окно заказа: черновик для правки или карточка заказа с действиями роли.
@@ -836,13 +842,15 @@ export default function OrderWindow(props: {
   const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
   const [notice, setNotice] = useState("");
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
-  const failedRef = useRef(false);
-  const registerFlush = useCallback((flush: () => Promise<boolean>, failed: boolean) => {
+  // Правка черновика не сохранилась. Полоса действий всегда на экране: отказ виден и у «+»
+  // первой строки, и у «Отправить заказ» (T62, круг 44).
+  const [unsaved, setUnsaved] = useState("");
+  const registerFlush = useCallback((flush: () => Promise<boolean>, failed: string) => {
     flushRef.current = flush;
-    failedRef.current = failed;
+    setUnsaved(failed);
   }, []);
   // Закрытие ждёт последнее сохранение. Ошибку человек уже видел — окно закрывается сразу.
-  const beforeClose = async () => failedRef.current || flushRef.current();
+  const beforeClose = async () => unsaved !== "" || flushRef.current();
   const onSaved = useCallback((saved: Order) => setOrder(saved), []);
   // Отметки склада этого заказа, которые ждут связи (S64).
   const [pending, setPending] = useState<Mark[]>([]);
@@ -1073,11 +1081,11 @@ export default function OrderWindow(props: {
               </details>
             </div>
           </div>
-          {/* Ошибка окна действия видна в нём самом, а не под затемнением (T62). */}
-          {error && !dialog && <ErrorLine text={error} />}
           <OrderActions
             order={marked}
             busy={busy}
+            // Ошибка окна действия видна в нём самом, а не под затемнением (T62).
+            fault={(!dialog && error) || (can("edit") ? unsaved : "")}
             onRun={run}
             onDialog={ask}
             onSubmit={submit}

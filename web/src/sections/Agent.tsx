@@ -341,7 +341,9 @@ function percent(part: number, whole: number): string {
 }
 
 // Таблица чисел: на компьютере — колонки, на телефоне — подписи у каждого числа.
-function Figures(props: { label: string; head: string[]; rows: ReactNode[][] }) {
+// `words` — номера колонок с текстом: они стоят слева, числа — справа.
+function Figures(props: { label: string; head: string[]; rows: ReactNode[][]; words?: number[] }) {
+  const word = (column: number) => props.words?.includes(column);
   return (
     <div
       className="rows figures"
@@ -350,8 +352,8 @@ function Figures(props: { label: string; head: string[]; rows: ReactNode[][] }) 
       style={{ "--figure-columns": props.head.length - 1 } as CSSProperties}
     >
       <div className="rows-head" role="row">
-        {props.head.map((title) => (
-          <span role="columnheader" key={title}>
+        {props.head.map((title, column) => (
+          <span role="columnheader" key={title} className={word(column) ? "word" : undefined}>
             {title}
           </span>
         ))}
@@ -365,7 +367,7 @@ function Figures(props: { label: string; head: string[]; rows: ReactNode[][] }) 
               <span
                 role="cell"
                 key={column}
-                className={column ? "num" : undefined}
+                className={word(column) ? "word" : column ? "num" : undefined}
                 data-title={column ? props.head[column] : undefined}
               >
                 {typeof cell === "number" ? formatCount(cell) : cell}
@@ -1264,6 +1266,7 @@ function Costs() {
         <Figures
           label={p.tabs.costs}
           head={p.costsHead}
+          words={[1]}
           rows={[
             ...rows.map((row) => [
               name(row.skill),
