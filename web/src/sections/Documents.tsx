@@ -1,15 +1,24 @@
 import { DOT, formatDate } from "../format";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { useViews, useStartView } from "../nav";
 import type { Me } from "../api";
-import { problemText, useDebounced, useList } from "../hooks";
+import { problemText, useDebounced, useList, useSearch } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
-import { ActionBar, Empty, ErrorLine, Flyout, Modal, SectionHead, TextField } from "../ui";
+import {
+  ActionBar,
+  Empty,
+  ErrorLine,
+  Flyout,
+  Modal,
+  SearchNote,
+  SectionHead,
+  TextField,
+} from "../ui";
 
 const API = "/api/v1/library";
 const l = t.library;
@@ -89,21 +98,11 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
   const [valid, setValid] = useState(file.valid_until ?? "");
   const [products, setProducts] = useState(file.products);
   const [query, setQuery] = useState("");
-  const wanted = useDebounced(query.trim());
-  const [found, setFound] = useState<Product[]>([]);
+  const search = useSearch<Product>(query, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    if (!wanted) return;
-    getJson<ProductPage>("/api/v1/products", { q: wanted, limit: 8 })
-      .then((page) => active && setFound(page.items))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [wanted]);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -136,6 +135,7 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
   }
 
   const picked = new Set(products.map((row) => row.id));
+  const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
     <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
       <form className="form" onSubmit={save}>
@@ -191,23 +191,22 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
-            {wanted && (
+            <SearchNote search={search} none={t.lookup.noProduct} left={offer.length} />
+            {offer.length > 0 && (
               <div className="product-picks">
-                {found
-                  .filter((row) => !picked.has(row.id))
-                  .map((row) => (
-                    <button
-                      key={row.id}
-                      className="ghost compact"
-                      type="button"
-                      onClick={() => {
-                        setProducts([...products, { id: row.id, name: row.name }]);
-                        setQuery("");
-                      }}
-                    >
-                      {row.name}
-                    </button>
-                  ))}
+                {offer.map((row) => (
+                  <button
+                    key={row.id}
+                    className="ghost compact"
+                    type="button"
+                    onClick={() => {
+                      setProducts([...products, { id: row.id, name: row.name }]);
+                      setQuery("");
+                    }}
+                  >
+                    {row.name}
+                  </button>
+                ))}
               </div>
             )}
           </div>

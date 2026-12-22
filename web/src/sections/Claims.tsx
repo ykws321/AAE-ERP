@@ -4,13 +4,13 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useSearch } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, NoteLine, SectionHead, TextField } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, SearchNote, SectionHead, TextField } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import type { Note } from "../ui";
@@ -45,19 +45,9 @@ function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
 // Поиск товара для претензии: 1 товар, выбор из каталога.
 function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product | null) => void }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<Product[]>([]);
-
-  useEffect(() => {
-    if (!query) return;
-    let active = true;
-    getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-      .then((page) => active && setFound(page.items))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
+  const search = useSearch<Product>(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
 
   return (
     <div className="field">
@@ -73,9 +63,10 @@ function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product |
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {query && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <div className="product-picks">
-          {found.map((row) => (
+          {search.rows.map((row) => (
             <button
               key={row.id}
               type="button"

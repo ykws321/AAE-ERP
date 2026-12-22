@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useSearch } from "../hooks";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
-import { Empty, ErrorLine, HeadAction, PageHint, Tiles } from "../ui";
+import { Empty, ErrorLine, HeadAction, PageHint, SearchNote, Tiles } from "../ui";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -42,22 +42,10 @@ function ProductLine({ product }: { product: CheckProduct }) {
 
 // Поиск товара 1С для строки прайса: по названию, коду или артикулу.
 function Search(props: { onPick: (id: number) => void; busy: boolean }) {
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ProductPage["items"]>([]);
-  const short = query.trim().length < 2;
-  useEffect(() => {
-    if (short) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      getJson<ProductPage>("/api/v1/products", { q: query, limit: 8 })
-        .then((page) => active && setFound(page.items))
-        .catch(() => active && setFound([]));
-    }, 300);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [query, short]);
+  const [text, setText] = useState("");
+  const search = useSearch(text, (q) =>
+    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+  );
   return (
     <div className="check-search">
       <label className="search">
@@ -66,11 +54,12 @@ function Search(props: { onPick: (id: number) => void; busy: boolean }) {
           type="search"
           placeholder={c.search}
           aria-label={c.search}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {(short ? [] : found).map((item) => (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.map((item) => (
         <div className="check-pick" key={item.id}>
           <span>
             {item.name} <small className="muted">{c.code(item.code)}</small>

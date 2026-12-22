@@ -57,14 +57,21 @@ async function bottom(page) {
   failures.length = 0;
   const me = await page.evaluate(() => fetch("/api/v1/me").then((answer) => answer.json()));
   const report = [];
+  // Охват: сколько представлений обход увидел в каждом разделе. Число печатается в итоге.
+  const covered = [];
   const settle = async () => {
     // Данные пришли: «Загрузка…» ушла с экрана. Ждём не дольше 9 секунд — это тоже находка.
+    // Экран без единого слова тоже ждёт: немой раздел обход снимал 1 раз вместо всех (круг 38).
     await page.waitForTimeout(120);
     await page
       .waitForFunction(
         (waits) => {
           const seen = document.querySelector("#root")?.innerText ?? "";
-          return !waits.some((wait) => seen.includes(wait));
+          const main = document.querySelector("main.page");
+          const size = (text) => text.replace(/\s/g, "").length;
+          const heads = [...(main?.querySelectorAll("h1") ?? [])].map((h) => h.innerText);
+          const words = main && size(main.innerText) > size(heads.join(""));
+          return words && !waits.some((wait) => seen.includes(wait));
         },
         loading,
         { timeout: 9000 },
@@ -160,6 +167,9 @@ async function bottom(page) {
       // Узкое окно компьютера показывает капсулы, широкое — колонку: берём то, что видно.
       const views = page.locator(":is(.view-chips, .view-list) button:visible");
       const count = await views.count();
+      covered.push(`${code} ${count}`);
+      // Колонка представлений есть у каждого раздела, кроме «Сообщений» (D-166).
+      if (!count && !phone && code !== "chat") failures.push("нет колонки представлений");
       if (!count) await look(code, "");
       for (let index = 0; index < count; index += 1) {
         const label = (await views.nth(index).locator("span").first().innerText()).trim();
@@ -187,6 +197,7 @@ async function bottom(page) {
   );
   const total = report.reduce((sum, item) => sum + item.found.length + item.failures.length, 0);
   console.log(`${role} ${size} ${scheme}: экранов ${report.length}, мест ${total}`);
+  console.log(`представлений: ${covered.join(", ")}`);
 })().catch((error) => {
   console.error(String(error).slice(0, 400));
   process.exit(1);

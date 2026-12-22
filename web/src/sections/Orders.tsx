@@ -3,7 +3,7 @@ import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
-import { problemText, useDebounced, useList } from "../hooks";
+import { problemText, useDebounced, useList, useSearch } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
@@ -19,7 +19,7 @@ import {
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, SectionHead, StageBoard } from "../ui";
+import { Empty, ErrorLine, Modal, SearchNote, SectionHead, StageBoard } from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -106,23 +106,9 @@ export function ClientPick(props: {
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<{ id: number; name: string; city: string }[] | null>(null);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, {
-      q: query,
-    })
-      .then((rows) => active && setFound(rows))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
-
-  const shown = query.length >= 2 ? found : null;
+  const search = useSearch(text, (q) =>
+    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, { q }),
+  );
   return (
     <Modal title={props.title ?? o.pickClient} onClose={props.onClose}>
       <label className="search wide-search">
@@ -135,10 +121,10 @@ export function ClientPick(props: {
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {shown && shown.length === 0 && <p className="muted">{o.noClients}</p>}
-      {shown && shown.length > 0 && (
+      <SearchNote search={search} none={t.lookup.noClient} />
+      {search.rows.length > 0 && (
         <ul className="order-found">
-          {shown.map((row) => (
+          {search.rows.map((row) => (
             <li key={row.id}>
               <button type="button" onClick={() => props.onPick(row.id)}>
                 <Plus aria-hidden="true" />

@@ -3,7 +3,7 @@
 import { act, createElement, useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
-import { ViewsSlot, useViews } from "./nav";
+import { ViewsSlot, rowMark, useViews } from "./nav";
 import type { SectionViews } from "./nav";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,4 +70,17 @@ test("«Сообщения» открывают названный диалог 
   })["./App.tsx"];
   expect(app).toMatch(/setChatStart\(\{ id: dialogId[^}]*\}\);\s*setChatTurn\(/);
   expect(app).toMatch(/<Chat\s+key=\{chatTurn\}/);
+});
+
+test("ряд капсул встаёт на выбранную, когда числа раздвинули его, а не на каждое число", () => {
+  const row = (current: string, ...counts: (number | null)[]) =>
+    rowMark({
+      items: counts.map((count, at) => ({ key: String(at), label: "", count })),
+      current,
+      pick: () => undefined,
+    });
+  expect(row("1", null, null)).not.toBe(row("1", 2, 1));
+  expect(row("1", 9, 1)).not.toBe(row("1", 10, 1));
+  expect(row("1", 2, 1)).not.toBe(row("0", 2, 1));
+  expect(row("1", 2, 1)).toBe(row("1", 3, 5));
 });

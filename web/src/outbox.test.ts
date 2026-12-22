@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { dismissRejected, flush, isNoLink, OUTBOX_KEY, pendingFor, queue, readBox } from "./outbox";
+import {
+  dismissRejected,
+  flush,
+  isNoLink,
+  OUTBOX_KEY,
+  pendingFor,
+  queue,
+  readBox,
+  withMarks,
+} from "./outbox";
 import type { Mark } from "./outbox";
 
 function memory(): Storage {
@@ -153,5 +162,47 @@ describe("очередь отметок склада без связи (S64)", (
       expect(result).toEqual({ sent: 0, left: 1 });
       expect(readBox(store).rejected).toEqual([]);
     }
+  });
+});
+
+describe("заказ с отметками из очереди (T62)", () => {
+  const order = {
+    actions: ["missing", "pack", "ship"],
+    lines_items: [
+      { id: 1, missing: false, missing_note: "" },
+      { id: 2, missing: true, missing_note: "порвана" },
+    ],
+  };
+  const mark = (path: Mark["path"], body: Mark["body"]): Mark => ({
+    id: "m",
+    order: 7,
+    path,
+    body,
+    label: "",
+    at: "",
+  });
+
+  it("очередь пуста: заказ прежний", () => {
+    expect(withMarks(order, [])).toBe(order);
+  });
+
+  it("«Товара нет» и «Товар есть» видны в своей строке, другая строка прежняя", () => {
+    const none = withMarks(order, [
+      mark("/missing", { line_id: 1, missing: true, note: "нет 2 кг" }),
+    ]);
+    expect(none.lines_items[0]).toEqual({ id: 1, missing: true, missing_note: "нет 2 кг" });
+    expect(none.lines_items[1]).toBe(order.lines_items[1]);
+    const back = withMarks(order, [mark("/missing", { line_id: 2, missing: false })]);
+    expect(back.lines_items[1]).toEqual({ id: 2, missing: false, missing_note: "" });
+    expect(back.actions).toEqual(order.actions);
+  });
+
+  it("«Собран» ждёт связи: дальше предлагается «Не собран», «Товара нет» снимает сборку", () => {
+    const packed = mark("/packed", { packed: true });
+    expect(withMarks(order, [packed]).actions).toEqual(["missing", "unpack", "ship"]);
+    const lost = mark("/missing", { line_id: 1, missing: true });
+    expect(withMarks(order, [packed, lost]).actions).toEqual(["missing", "pack", "ship"]);
+    const undone = mark("/packed", { packed: false });
+    expect(withMarks({ ...order, actions: ["unpack"] }, [undone]).actions).toEqual(["pack"]);
   });
 });

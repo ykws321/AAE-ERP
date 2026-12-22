@@ -1824,6 +1824,21 @@ p.note {
   max-width: 100%;
   border-radius: var(--r-s);
 }
+/* Новый ответ поиска в пути: строки прошлого текста видно, выбрать их нельзя (T62). */
+.search-late {
+  display: none;
+}
+.search-late + :is(ul, div),
+.search-late ~ .check-pick {
+  opacity: 0.45;
+  pointer-events: none;
+}
+/* Фото в пути: место занято и подписано. Иначе в пузыре видно только время, а лента прыгает. */
+.msg-media.waiting {
+  width: 220px;
+  aspect-ratio: 4 / 3;
+  background: var(--surface-2);
+}
 .msg-media img,
 video.msg-media {
   display: block;
@@ -6264,6 +6279,10 @@ button.stat-tile:hover {
 /* Новая часть окна не касается кнопки, которая стоит над ней. */
 .modal-body > button + .card-part {
   margin-top: 20px;
+}
+/* Пояснение окна над первой частью: заголовок части не прилипает к нему (T62). */
+.modal-body > .form-hint + .card-part {
+  margin-top: 16px;
 }
 .bonus-grids .bonus-actions,
 .bonus-rule-head {

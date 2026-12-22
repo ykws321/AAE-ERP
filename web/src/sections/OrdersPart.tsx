@@ -50,7 +50,14 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
     }
   }
 
-  if (!data) return error ? <ErrorLine text={error} /> : null;
+  if (!data) {
+    return (
+      <section className="card-part">
+        <h3>{o.inCard}</h3>
+        {error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>}
+      </section>
+    );
+  }
   const terms = data.terms;
   const last = data.orders.find((row) => row.stage !== "cancelled");
   return (

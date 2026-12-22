@@ -15,7 +15,7 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useDebounced, useSearch } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -40,6 +40,7 @@ import {
   ErrorLine,
   HeadAction,
   Modal,
+  SearchNote,
   SectionHead,
   TextField,
   Tiles,
@@ -111,19 +112,7 @@ function ProductPick(props: {
   onChange: (value: Picked | null) => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<{ key: string; rows: Picked[] }>({ key: "", rows: [] });
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<Picked[]>(`${API}/products`, { q: query })
-      .then((rows) => active && setFound({ key: query, rows }))
-      .catch(() => active && setFound({ key: query, rows: [] }));
-    return () => {
-      active = false;
-    };
-  }, [query]);
+  const search = useSearch(text, (q) => getJson<Picked[]>(`${API}/products`, { q }));
 
   if (props.value) {
     return (
@@ -138,7 +127,6 @@ function ProductPick(props: {
       </div>
     );
   }
-  const shown = query.length >= 2 && found.key === query ? found.rows : null;
   return (
     <div className="field">
       <label className="field">
@@ -150,10 +138,10 @@ function ProductPick(props: {
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {shown && shown.length === 0 && <span className="form-hint">{c.productNone}</span>}
-      {shown && shown.length > 0 && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <ul className="campaign-picks">
-          {shown.map((row) => (
+          {search.rows.map((row) => (
             <li key={row.id}>
               <button
                 className="link"
@@ -1189,7 +1177,6 @@ export default function Campaigns() {
   const [view, setView] = useStartView<string>("draft");
   const goView = useContext(GoView);
   const [data, setData] = useState<OfView<CampaignList> | null>(null);
-  const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState<Campaign | "new" | null>(null);
@@ -1199,24 +1186,29 @@ export default function Campaigns() {
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
   // Представление назвал адрес или выбрал человек: ответ сервера его не меняет.
-  const picked = useRef(useContext(StartView) !== null);
+  const [picked, setPicked] = useState(useContext(StartView) !== null);
+  const shown = picked ? ofView(data, view) : null;
 
   useEffect(() => {
     let active = true;
     getJson<CampaignSetup>(`${API}/setup`)
-      .then(async (answer) => {
+      .then((answer) => active && setSetup(answer))
+      .catch((problem) => {
         if (!active) return;
-        setSetup(answer);
-        if (!answer.can_approve) return;
-        // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62).
-        const page = await getJson<CampaignList>(API, { status: "approval" });
-        if (active && !picked.current && page.items.length > 0) setView("approval");
-      })
-      .catch((problem) => active && setError(problemText(problem)));
+        setError(problemText(problem));
+        setPicked(true);
+      });
     return () => {
       active = false;
     };
-  }, [setView]);
+  }, []);
+
+  // РОП начинает с того, что ждёт его решения. Не ждёт ничего — с черновиков (T62). До выбора
+  // раздел пишет «Загрузка…»: показанные черновики не сменяются другим списком под рукой.
+  if (!picked && setup && data) {
+    setPicked(true);
+    if (setup.can_approve && (data.counts.approval ?? 0) > 0) setView("approval");
+  }
 
   useViews(
     [
@@ -1231,7 +1223,7 @@ export default function Campaigns() {
     ],
     view,
     (key) => {
-      picked.current = true;
+      setPicked(true);
       setView(key);
     },
   );

@@ -780,7 +780,7 @@ export default function Numbers(props: {
           );
         })}
       </ul>
-      <p className="muted">{t.chat.gateway}</p>
+      {canManage && <p className="muted">{t.chat.gateway}</p>}
       {editing !== null && (
         <NumberForm
           channel={typeof editing === "string" ? null : editing}

@@ -60,7 +60,8 @@ function measure(isPhone) {
     )
       say("шире капсулы", el, `${Math.round(over)} ${text(el)}`);
     // Строка без переносов длиннее плитки: текст вышел за её край на соседа (T62, круг 37).
-    if (words && !tiny && !scrollsX(el)) {
+    // Поле ввода прокручивает свой текст само: длинный текст в нём не вылезает.
+    if (words && !tiny && !scrollsX(el) && !el.matches("textarea, input, select")) {
       let card = el;
       while (
         card &&
@@ -77,7 +78,9 @@ function measure(isPhone) {
       el.matches("label") &&
       el.querySelector("input:not([type=checkbox], [type=radio]), select, textarea")
     ) {
-      const caption = (el.querySelector(":scope > span") || el).innerText.trim().split("\n")[0];
+      // Имя поля стоит первым. Подсказка под полем — предложение, точка в ней нужна.
+      const first = [...el.childNodes].find((node) => node.textContent.trim());
+      const caption = first?.textContent.trim().split("\n")[0] ?? "";
       if (/[^.…]\.$/.test(caption) && !/(^| )[\p{L}]{1,3}\.$/u.test(caption))
         say("подпись с точкой", el, caption);
     }

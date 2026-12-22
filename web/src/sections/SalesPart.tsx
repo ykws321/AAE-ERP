@@ -40,7 +40,14 @@ export default function SalesPart(props: { clientId: number }) {
     }
   }
 
-  if (!data) return error ? <ErrorLine text={error} /> : null;
+  if (!data) {
+    return (
+      <section className="card-part">
+        <h3>{h.title}</h3>
+        {error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>}
+      </section>
+    );
+  }
   return (
     <section className="card-part sales-part">
       <h3>{h.title}</h3>

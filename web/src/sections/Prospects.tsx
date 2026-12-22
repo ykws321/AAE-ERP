@@ -174,6 +174,7 @@ export default function Prospects() {
             </select>
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+          {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
           {list.data && <p className="muted num">{p.count(list.data.total)}</p>}
           {list.data && list.data.total === 0 && (
             <Empty title={emptyProspects(Boolean(state || fit || query), setup.can_manage)} />

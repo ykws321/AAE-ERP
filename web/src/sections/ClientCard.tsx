@@ -70,6 +70,7 @@ export default function ClientCard(props: {
   const seesOrders = props.me.menu.includes("orders");
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
   const [deals, setDeals] = useState<Deal[] | null>(null);
+  const [dealsError, setDealsError] = useState("");
   const work = deals && cardDeals(deals, props.me.menu.includes("claims"));
   const [dealOpen, setDealOpen] = useState<number | null>(null);
   const [sampleOpen, setSampleOpen] = useState<number | null>(null);
@@ -83,9 +84,11 @@ export default function ClientCard(props: {
     let active = true;
     getJson<Deal[]>(`/api/v1/deals/client/${client.id}`)
       .then((rows) => {
-        if (active) setDeals(rows);
+        if (!active) return;
+        setDeals(rows);
+        setDealsError("");
       })
-      .catch(() => undefined);
+      .catch((problem) => active && setDealsError(problemText(problem)));
     return () => {
       active = false;
     };
@@ -255,6 +258,9 @@ export default function ClientCard(props: {
       {canDeal && (
         <section className="card-part">
           <h3>{t.deals.inCard}</h3>
+          {/* Молчащая часть читается как «сделок нет», и человек заводит вторую (T62). */}
+          {dealsError && <ErrorLine text={dealsError} />}
+          {!deals && !dealsError && <p className="muted loading">{t.loading}</p>}
           {work?.length === 0 && (
             <p className="muted">
               {client.lead

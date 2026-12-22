@@ -81,6 +81,13 @@ export const t = {
     purchaser: "Закуп",
   } as Record<string, string>,
   loading: "Загрузка…",
+  // Подбор товара или клиента в форме.
+  lookup: {
+    busy: "Ищу…",
+    noProduct: "Товар не найден. Измените поиск.",
+    noClient: "Клиент не найден. Измените поиск.",
+    taken: "Всё найденное уже в списке.",
+  },
   loadError: "Система не отвечает. Проверьте связь и обновите страницу.",
   login: {
     title: "Вход в\u00a0систему",
@@ -2134,7 +2141,6 @@ export const t = {
     returned: "вернулся от РОП",
     pickClient: "Клиент заказа",
     pickClientHint: "Название, город, телефон",
-    noClients: "Клиент не найден.",
     creating: "Создаю заказ…",
     repeatLast: "Повторить последний",
     skipped: (count: number) =>
@@ -2151,7 +2157,6 @@ export const t = {
     note: "Заметка для склада и бухгалтерии",
     addProduct: "Добавить товар",
     productSearch: "Название, код, артикул",
-    noProducts: "Товар не найден.",
     frequent: "Часто берёт",
     frequentHint: "Нажмите товар, чтобы добавить его в заказ.",
     lineHead: {
@@ -3317,7 +3322,6 @@ export const t = {
     product: "Товар",
     productSearch: "Название, код, артикул",
     productAny: "Любой товар",
-    productNone: "Товар не найден. Измените поиск.",
     productChange: "Другой товар",
     groupHave: "Берёт группу",
     groupStopped: "Группа товаров",

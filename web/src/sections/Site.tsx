@@ -994,6 +994,7 @@ function AgentPart({
         </button>
       </form>
       {error && <ErrorLine text={error} />}
+      {!asks && !error && <p className="muted loading">{t.loading}</p>}
       {asks && asks.length === 0 && <Empty title={s.agentEmpty} />}
       <ul className="site-asks">
         {(asks ?? []).map((row) => (
@@ -1105,6 +1106,7 @@ function LeadsPart({ state }: { state: SiteState }) {
         </p>
       )}
       {error && <ErrorLine text={error} />}
+      {!leads && !error && <p className="muted loading">{t.loading}</p>}
       {leads && leads.length === 0 && <Empty title={s.leadsEmpty} />}
       <ul className="site-asks">
         {(leads ?? []).map((row) => (

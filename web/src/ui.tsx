@@ -15,6 +15,7 @@ import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { groupSum } from "./format";
 import { usePhone, usePickedInView, useRoom } from "./hooks";
+import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
 import { PageHeading } from "./nav";
 import { useLayer } from "./place";
@@ -504,6 +505,23 @@ export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => voi
           {t.retry}
         </button>
       )}
+    </p>
+  );
+}
+
+// Что с поиском в форме: идёт, ничего не нашлось, ошибка. Молчащее поле человек читает как
+// «не работает», а ошибку связи — как «такого нет». left — сколько найденных строк ещё не выбрано.
+export function SearchNote(props: { search: Searched<unknown>; none: string; left?: number }) {
+  const { rows, busy, done, error } = props.search;
+  if (error) return <ErrorLine text={error} />;
+  const offered = rows.length > 0 && props.left !== 0;
+  // Прошлые строки стоят на месте, но бледнеют и не нажимаются: они ответ на старый текст.
+  if (offered) return busy ? <i className="search-late" aria-hidden="true" /> : null;
+  const line = busy ? t.lookup.busy : rows.length > 0 ? t.lookup.taken : done ? props.none : "";
+  if (!line) return null;
+  return (
+    <p className="muted" role="status">
+      {line}
     </p>
   );
 }

@@ -89,6 +89,7 @@ export default function ActPart(props: { clientId: number }) {
       </form>
       <p className="muted">{a.hint}</p>
       {error && <ErrorLine text={error} />}
+      {!acts && !error && <p className="muted loading">{t.loading}</p>}
       {acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
       {acts && acts.length > 0 && (
         <ul className="act-list">

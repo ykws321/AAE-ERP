@@ -298,7 +298,7 @@ export default function Reports({ me }: { me: Me }) {
       )}
       {dialog === "rules" && setup && <BonusGrids today={setup.today} onClose={closed} />}
       {error && <ErrorLine text={error} />}
-      {!shown && !error && setup && setup.panels.length > 0 && (
+      {!shown && !error && setup?.panels.length !== 0 && (
         <p className="muted loading">{t.loading}</p>
       )}
       {shown && (

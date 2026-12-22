@@ -1,10 +1,11 @@
 import { DOT } from "../format";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson } from "../api";
-import { useDebounced } from "../hooks";
+import { useSearch } from "../hooks";
 import { t } from "../strings";
 import type { PriceProduct } from "../types";
+import { SearchNote } from "../ui";
 
 const p = t.prices;
 
@@ -14,19 +15,7 @@ export default function PriceProductPicker(props: {
   onPick: (product: PriceProduct) => void;
 }) {
   const [text, setText] = useState("");
-  const query = useDebounced(text.trim());
-  const [found, setFound] = useState<PriceProduct[]>([]);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    let active = true;
-    getJson<PriceProduct[]>("/api/v1/prices/products", { q: query })
-      .then((rows) => active && setFound(rows))
-      .catch(() => active && setFound([]));
-    return () => {
-      active = false;
-    };
-  }, [query]);
+  const search = useSearch(text, (q) => getJson<PriceProduct[]>("/api/v1/prices/products", { q }));
 
   return (
     <div className="price-picker">
@@ -40,16 +29,16 @@ export default function PriceProductPicker(props: {
           onChange={(event) => setText(event.target.value)}
         />
       </label>
-      {query.length >= 2 && found.length > 0 && (
+      <SearchNote search={search} none={t.lookup.noProduct} />
+      {search.rows.length > 0 && (
         <ul className="price-found">
-          {found.map((product) => (
+          {search.rows.map((product) => (
             <li key={product.id}>
               <button
                 type="button"
                 onClick={() => {
                   props.onPick(product);
                   setText("");
-                  setFound([]);
                 }}
               >
                 <Plus aria-hidden="true" />

@@ -416,6 +416,7 @@ function BackupBlock() {
       <h2>{t.console.backup}</h2>
       <p className="muted">{t.console.backupHint}</p>
       {error && <ErrorLine text={error} />}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && (
         <ul className="keys">
           <li>
@@ -467,6 +468,7 @@ function LoginsBlock() {
         <p className="muted">{t.console.loginsHint(state.limit, state.window, state.hours)}</p>
       )}
       {error && <ErrorLine text={error} />}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && state.items.length === 0 && <p className="muted">{t.console.loginsNone}</p>}
       {state && state.items.length > 0 && (
         <ul className="keys">
@@ -526,6 +528,7 @@ function JobsBlock() {
       <h2>{t.console.jobs}</h2>
       <p className="muted">{t.console.jobsHint}</p>
       {error && <ErrorLine text={error} />}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && (
         <>
           <ul className="keys">
