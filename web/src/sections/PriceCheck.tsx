@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText, useSearch } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
-import { Empty, ErrorLine, HeadAction, PageHint, SearchNote, Tiles } from "../ui";
+import { Empty, ErrorLine, HeadAction, PageHint, Reading, SearchNote, Tiles } from "../ui";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -145,6 +145,7 @@ export default function PriceCheck() {
   const [status, setStatus] = useState<string>("question");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
@@ -163,7 +164,7 @@ export default function PriceCheck() {
     return () => {
       active = false;
     };
-  }, [status, turn]);
+  }, [status, turn, again]);
 
   async function send(file: File) {
     setBusy(true);
@@ -244,7 +245,7 @@ export default function PriceCheck() {
           )}
         </p>
       )}
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {!data && <Reading error={error} onRetry={retry} />}
       {data && !data.sheet && <Empty title={c.none} hint={c.noneHint} />}
       {data?.sheet && (
         <Tiles>
@@ -262,7 +263,7 @@ export default function PriceCheck() {
           )}
         </Tiles>
       )}
-      {error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} />}
       {note && (
         <p className="muted" role="status">
           {note}

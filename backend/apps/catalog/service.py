@@ -484,6 +484,15 @@ def base_stock(ids, base: str) -> dict[int, Decimal]:
     return _stock_on(ids, Q(base=base))
 
 
+def whole_stock(ids) -> dict[int, Decimal] | None:
+    """Весь товар на складе для закупа (D-205): 2 базы — вторая база, 1 база — все её склады.
+    Режим документов тут не важен: закупщик смотрит, сколько товара есть. Остаток не готов
+    (stock_state) — None: ноль и «не знаем» — разные ответы."""
+    if stock_state() != "ready":
+        return None
+    return base_stock(ids, Base.SECOND if two_bases() else Base.MAIN)
+
+
 def _stock_on(ids, stores: Q) -> dict[int, Decimal]:
     """Сумма строк среза по главным товарам ids и их копиям на складах stores."""
     ids = list(ids)

@@ -3,11 +3,11 @@ import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
-import { ErrorLine, HeadAction, Modal, TextField } from "../ui";
+import { ErrorLine, HeadAction, Modal, Reading, TextField } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices";
@@ -249,20 +249,27 @@ function HintCard(props: {
 function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
   const [view, setView] = useState<PriceHints | null>(null);
   const [error, setError] = useState("");
+  // Чтение идёт по таймеру: своя ошибка уходит с первым ответом, ошибка кнопки остаётся.
+  const [lost, setLost] = useState("");
+  const [again, retry] = useAgain(setLost);
 
   useEffect(() => {
     let active = true;
     const load = () =>
       getJson<PriceHints>(`${API}/hints`)
-        .then((data) => active && setView(data))
-        .catch((problem) => active && setError(problemText(problem)));
+        .then((data) => {
+          if (!active) return;
+          setView(data);
+          setLost("");
+        })
+        .catch((problem) => active && setLost(problemText(problem)));
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [again]);
 
   async function act(path: string, body: object = {}) {
     try {
@@ -298,6 +305,7 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
         <ErrorLine text={p.hintsFailed(t.errors[view.error] ?? view.error)} />
       )}
       {error && <ErrorLine text={error} />}
+      {(lost || !view) && <Reading error={lost} onRetry={retry} />}
       {view && !view.running && view.items.length === 0 && view.finished_at && !view.error && (
         <p className="muted">{p.hintsEmpty}</p>
       )}

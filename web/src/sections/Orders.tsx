@@ -3,7 +3,7 @@ import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
-import { problemText, useDebounced, useList, useSearch } from "../hooks";
+import { problemText, useAgain, useDebounced, useList, useSearch } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
@@ -19,7 +19,7 @@ import {
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, SearchNote, SectionHead, StageBoard } from "../ui";
+import { Empty, ErrorLine, Modal, Reading, SearchNote, SectionHead, StageBoard } from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -239,6 +239,7 @@ function ListTab(props: {
 function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
   const [columns, setColumns] = useState<Record<string, OrderList> | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -252,10 +253,9 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
     return () => {
       active = false;
     };
-  }, [props.turn]);
+  }, [props.turn, again]);
 
-  if (error) return <ErrorLine text={error} />;
-  if (!columns) return <p className="muted loading">{t.loading}</p>;
+  if (!columns || error) return <Reading error={error} onRetry={retry} />;
   return (
     <StageBoard
       label={o.columns.stage}
@@ -284,6 +284,7 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
 function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
   const [rows, setRows] = useState<OrderRow[] | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -298,10 +299,9 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
     return () => {
       active = false;
     };
-  }, [props.turn]);
+  }, [props.turn, again]);
 
-  if (error) return <ErrorLine text={error} />;
-  if (!rows) return <p className="muted loading">{t.loading}</p>;
+  if (!rows || error) return <Reading error={error} onRetry={retry} />;
   if (rows.length === 0) return <Empty title={o.attentionEmpty} hint={o.attentionHint} />;
   return (
     <div className="order-attention">
@@ -388,6 +388,7 @@ export default function Orders({ me }: { me: Me }) {
   const [turn, setTurn] = useState(0);
   const [counts, setCounts] = useState<OrderCounts | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const pick = useCallback((key: string) => setTab(key as Tab), [setTab]);
 
   // Числа представлений обновляются после каждого изменения заказа.
@@ -425,7 +426,7 @@ export default function Orders({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [setupTurn]);
+  }, [setupTurn, again]);
 
   async function create(clientId: number) {
     setPicking(false);
@@ -459,7 +460,8 @@ export default function Orders({ me }: { me: Me }) {
           </button>
         )}
       </SectionHead>
-      {error && <ErrorLine text={error} />}
+      {!setup && <Reading error={error} onRetry={retry} />}
+      {setup && error && <ErrorLine text={error} />}
       {setup && (
         <>
           <div className="tab-body">

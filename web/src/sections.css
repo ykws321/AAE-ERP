@@ -795,10 +795,13 @@ p.form-hint {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-p.ok-line {
+p:is(.ok-line, .error-line) {
   margin: 0;
   font-weight: 600;
   color: var(--accent);
+}
+p.error-line {
+  color: var(--danger);
 }
 .rows.people .rows-head,
 .rows.people .row {
@@ -1758,7 +1761,7 @@ p.note {
   color: var(--accent);
 }
 .chat-feed > .muted,
-.chat-feed > .error-line {
+.chat-feed > p.error {
   margin: 12px;
 }
 .chat-msgs {

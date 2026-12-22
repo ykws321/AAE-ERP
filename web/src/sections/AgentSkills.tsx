@@ -3,10 +3,10 @@ import type { FormEvent } from "react";
 import { BadgeCheck, FlaskConical, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
-import { ErrorLine, HeadAction, Modal } from "../ui";
+import { ErrorLine, HeadAction, Modal, Reading } from "../ui";
 
 const API = "/api/v1/agent/skills";
 const p = t.agentPage;
@@ -16,6 +16,7 @@ const PARTS = ["cross", "task", "own"] as const;
 export default function AgentSkillsTab() {
   const [data, setData] = useState<AgentSkills | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [turn, setTurn] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -32,10 +33,9 @@ export default function AgentSkillsTab() {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
-  if (!data)
-    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
+  if (!data) return <Reading error={error} onRetry={retry} />;
   return (
     <>
       {data.can_edit && (
@@ -124,6 +124,7 @@ function SkillWindow(props: {
 }) {
   const [skill, setSkill] = useState<AgentSkill | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
@@ -141,7 +142,7 @@ function SkillWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.id]);
+  }, [props.id, again]);
 
   async function send(path: string, body: object, ask = "") {
     if (ask && !window.confirm(ask)) return;
@@ -165,8 +166,8 @@ function SkillWindow(props: {
 
   return (
     <Modal title={skill?.title ?? p.history} onClose={props.onClose} wide sticky>
-      {!skill && !error && <p className="muted loading">{t.loading}</p>}
-      {error && <ErrorLine text={error} />}
+      {!skill && <Reading error={error} onRetry={retry} />}
+      {skill && error && <ErrorLine text={error} />}
       {skill && (
         <div className="form">
           <p className="form-hint">{p.activateHint}</p>

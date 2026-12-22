@@ -449,6 +449,8 @@ function stopLabel(stopped: boolean, canLift: boolean): string {
 function Feed(props: {
   me: Me;
   dialogId: number;
+  // Строка списка: имя стоит в шапке сразу, а не после ответа (T62).
+  row?: ChatDialog;
   // Карточка клиента справа (S62): видна тому, у кого есть раздел «Клиенты».
   canProfile: boolean;
   profile: boolean;
@@ -669,10 +671,11 @@ function Feed(props: {
   }
 
   const dialog = feed?.dialog;
+  const called = dialog ?? props.row;
   const withProfile = Boolean(dialog && props.canProfile && !dialog.is_staff);
   return (
     <>
-      <section className="chat-feed" aria-label={dialog?.title || dialog?.phone || t.chat.dialogs}>
+      <section className="chat-feed" aria-label={called?.title || called?.phone || t.chat.dialogs}>
         <header className="chat-top">
           <button
             className="icon-button chat-back"
@@ -683,6 +686,11 @@ function Feed(props: {
           >
             <ArrowLeft aria-hidden="true" />
           </button>
+          {!dialog && called && (
+            <div className="chat-who">
+              <b>{dialogName(called)}</b>
+            </div>
+          )}
           {dialog && (
             <>
               <div className="chat-who">
@@ -1203,6 +1211,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
               key={open}
               me={me}
               dialogId={open}
+              row={dialogs?.find((dialog) => dialog.id === open)}
               canProfile={me.menu.includes("clients")}
               profile={profile}
               onProfile={pickProfile}

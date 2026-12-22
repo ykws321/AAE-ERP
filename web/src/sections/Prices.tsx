@@ -5,7 +5,7 @@ import { GoView, useViews, useStartView } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced } from "../hooks";
 import {
   addProduct,
   discountValue,
@@ -103,6 +103,9 @@ function Builder(props: {
   const [title, setTitle] = useState(template?.title ?? p.defaultTitle);
   const [discount, setDiscount] = useState(spec.discount === "0" ? "" : spec.discount);
   const [doc, setDoc] = useState<PricePreview | null>(null);
+  // Просмотр и кнопки ошибаются отдельно: «Повторить» собирает просмотр, а не сохраняет прайс.
+  const [lost, setLost] = useState("");
+  const [again, retry] = useAgain(setLost);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -117,13 +120,14 @@ function Builder(props: {
       .then((data) => {
         if (!active) return;
         setDoc(data);
+        setLost("");
         setError("");
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setLost(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [wanted, props.listId]);
+  }, [wanted, props.listId, again]);
 
   function change(next: Partial<PriceSpec>) {
     setSpec((current) => ({ ...current, ...next }));
@@ -377,7 +381,8 @@ function Builder(props: {
           </p>
         )}
         {error && <ErrorLine text={error} />}
-        {!doc && !error && <p className="muted">{p.loading}</p>}
+        {lost && <ErrorLine text={lost} onRetry={retry} />}
+        {!doc && !lost && <p className="muted">{p.loading}</p>}
         {doc && (
           <>
             <p className="muted num price-summary">

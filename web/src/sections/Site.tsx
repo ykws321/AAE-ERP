@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
   changeLabel,
@@ -47,7 +47,7 @@ import type {
   SiteTask,
 } from "../site";
 import { errorText, t } from "../strings";
-import { Empty, ErrorLine, Modal, NoteLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
 import type { Note } from "../ui";
 import ClientName from "./ClientName";
 
@@ -947,13 +947,14 @@ function AgentPart({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [asks, setAsks] = useState<SiteAsk[] | null>(null);
   const load = useCallback(() => {
     getJson<SiteAsk[]>(`${API}/asks`)
       .then(setAsks)
       .catch((problem) => setError(problemText(problem)));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, again]);
   const send = () => {
     setBusy(true);
     setError("");
@@ -993,8 +994,8 @@ function AgentPart({
           {busy ? s.agentWorking : s.agentSend}
         </button>
       </form>
-      {error && <ErrorLine text={error} />}
-      {!asks && !error && <p className="muted loading">{t.loading}</p>}
+      {asks && error && <ErrorLine text={error} />}
+      {!asks && <Reading error={error} onRetry={retry} />}
       {asks && asks.length === 0 && <Empty title={s.agentEmpty} />}
       <ul className="site-asks">
         {(asks ?? []).map((row) => (
@@ -1064,13 +1065,14 @@ const leadName = (row: SiteLead) => [row.company, row.name].filter(Boolean).join
 function LeadsPart({ state }: { state: SiteState }) {
   const [leads, setLeads] = useState<SiteLead[] | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   useEffect(() => {
     getJson<SiteLead[]>(`${API}/leads`)
       .then(setLeads)
       .catch((problem) => setError(problemText(problem)));
-  }, []);
+  }, [again]);
   const poll = () => {
     setBusy(true);
     setNote(null);
@@ -1105,8 +1107,7 @@ function LeadsPart({ state }: { state: SiteState }) {
           )}
         </p>
       )}
-      {error && <ErrorLine text={error} />}
-      {!leads && !error && <p className="muted loading">{t.loading}</p>}
+      {(error || !leads) && <Reading error={error} onRetry={retry} />}
       {leads && leads.length === 0 && <Empty title={s.leadsEmpty} />}
       <ul className="site-asks">
         {(leads ?? []).map((row) => (

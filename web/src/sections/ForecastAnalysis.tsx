@@ -2,10 +2,10 @@ import { Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { formatStamp } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { ForecastAnalysis } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const r = t.reports;
 const API = "/api/v1/reports/forecast/analysis";
@@ -14,6 +14,7 @@ const API = "/api/v1/reports/forecast/analysis";
 export default function ForecastAnalysisBlock() {
   const [data, setData] = useState<ForecastAnalysis | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export default function ForecastAnalysisBlock() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   async function ask() {
     setBusy(true);
@@ -53,7 +54,8 @@ export default function ForecastAnalysisBlock() {
         </button>
       </div>
       <p className="muted">{r.analysisHint}</p>
-      {error && <ErrorLine text={error} />}
+      {!data && <Reading error={error} onRetry={retry} />}
+      {data && error && <ErrorLine text={error} />}
       {data && !data.text && !busy && <p className="muted">{r.analysisNone}</p>}
       {data?.text && (
         <>

@@ -210,6 +210,44 @@ test("карточка клиента: сделок нет — сказано п
   expect(part(t.deals.inCard)).not.toContain(t.loading);
 });
 
+// 2 окна подряд мигали и на миг стояли друг на друге: ответ меняет текст того же окна (круг 39).
+test("окно карточки клиента: ответ приходит в то же окно, обрыв даёт «Повторить»", async () => {
+  answers = { [`${API}/clients/3`]: { id: 3, name: "Проба", contacts: [] } };
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const { default: ClientWindow } = await import("./sections/ClientWindow");
+  const me = { menu: [], actions: [] };
+  await show(
+    createElement(ClientWindow, { me: me as never, clientId: 3, onClose: () => undefined }),
+  );
+  const first = document.querySelector("dialog")!;
+  expect(first.textContent).toContain(t.loading);
+  await act(async () => failing[`${API}/clients/3`]());
+  expect(first.textContent).toContain(t.errors.server_error);
+  const again = [...first.querySelectorAll("button")].find((item) => item.textContent === t.retry);
+  await act(async () => again!.click());
+  expect(first.textContent).not.toContain(t.errors.server_error);
+  await release("/clients/3");
+  expect(document.querySelectorAll("dialog")).toHaveLength(1);
+  expect(document.querySelector("dialog")).toBe(first);
+  expect(first.querySelector("h2")!.textContent).toBe("Проба");
+});
+
+test("диалог: имя стоит в шапке до ответа и при обрыве", async () => {
+  const row = { id: 7, title: "Проба диалога", phone: "", channel: "Номер" };
+  answers = { [`${API}/chat/dialogs`]: { items: [row], waiting: 0 } };
+  const { default: Chat } = await import("./sections/Chat");
+  const me = { menu: ["chat"], actions: [] };
+  await show(createElement(Chat, { me: me as never, startWith: 7 }));
+  await release("/chat/dialogs");
+  const head = () => document.querySelector(".chat-top")!.textContent;
+  expect(head()).toBe("Проба диалога");
+  await act(async () => failing[`${API}/chat/dialogs/7/messages`]());
+  expect(head()).toBe("Проба диалога");
+  expect(text()).toContain(t.errors.server_error);
+});
+
 test.each([
   [["samples", "claims"], `${t.samples.inDeal}, ${t.claims.inCard}`],
   [["claims"], t.claims.inCard],

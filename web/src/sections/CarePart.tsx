@@ -4,10 +4,10 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { claimRows, sampleRows } from "../care";
 import type { CareRow } from "../care";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { ClaimPage, SamplePage } from "../types";
-import { ErrorLine } from "../ui";
+import { Reading } from "../ui";
 
 function Part(props: { title: string; rows: CareRow[]; onOpen: (id: number) => void }) {
   if (props.rows.length === 0) return null;
@@ -48,6 +48,7 @@ export default function CarePart(props: {
   const [samples, setSamples] = useState<CareRow[]>([]);
   const [claims, setClaims] = useState<CareRow[]>([]);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -68,7 +69,7 @@ export default function CarePart(props: {
     return () => {
       active = false;
     };
-  }, [clientId, turn, seesSamples, seesClaims]);
+  }, [clientId, turn, seesSamples, seesClaims, again]);
 
   return (
     <>
@@ -80,7 +81,7 @@ export default function CarePart(props: {
               .filter(Boolean)
               .join(", ")}
           </h3>
-          {error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>}
+          <Reading error={error} onRetry={retry} />
         </section>
       )}
       <Part title={t.samples.inDeal} rows={samples} onOpen={props.onSample} />

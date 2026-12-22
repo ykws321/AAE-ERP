@@ -138,3 +138,16 @@ test("ответ старого запроса не показывается, с
   await answer(["Рис оптом"]);
   expect(seen()).toBe("Рис оптом");
 });
+
+test("обрыв связи: «Повторить» ищет тот же текст ещё раз", async () => {
+  await type("мак");
+  await pause();
+  await act(async () => asks.at(-1)!.fail());
+  const button = document.querySelector<HTMLButtonElement>("p.error button")!;
+  expect(button.textContent).toBe(t.retry);
+  await act(async () => button.click());
+  expect(asks.map((ask) => ask.q)).toEqual(["мак", "мак"]);
+  expect(seen()).toBe(t.lookup.busy);
+  await answer(["мак"]);
+  expect(seen()).toBe("мак");
+});

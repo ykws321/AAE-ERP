@@ -891,8 +891,24 @@ MUTATIONS = [
     ("apps/reports/forecast.py", "    if len(per_month) < 12:\n        return {}\n", ""),
     (
         "apps/reports/forecast.py",
-        "                Decimal(1), rounding=ROUND_CEILING),",
-        "                Decimal(1), rounding=ROUND_HALF_UP),",
+        "quantize(Decimal(1), rounding=ROUND_CEILING)",
+        "quantize(Decimal(1), rounding=ROUND_HALF_UP)",
+    ),
+    # Закуп вычитает остаток 1С (D-205): без остатка — лишний закуп, минус в 1С его не растит.
+    (
+        "apps/reports/forecast.py",
+        " - max(have or Decimal(0), Decimal(0))",
+        "",
+    ),
+    (
+        "apps/reports/forecast.py",
+        " - max(have or Decimal(0), Decimal(0))",
+        " - (have or Decimal(0))",
+    ),
+    (
+        "apps/catalog/service.py",
+        "base_stock(ids, Base.SECOND if two_bases() else Base.MAIN)",
+        "base_stock(ids, Base.MAIN)",
     ),
     (
         "apps/deals/service.py",

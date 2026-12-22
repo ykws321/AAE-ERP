@@ -1292,9 +1292,11 @@ ANALYSIS_SYSTEM = (
 
 
 def _demand(today) -> list[dict]:
+    """Спрос по товарам за 12 недель и сколько закупить с учётом остатка 1С (D-205)."""
     end = today - timedelta(days=1)
     start = end - timedelta(days=7 * fc.DEMAND_WEEKS - 1)
-    return fc.demand(orders.shipped_lines(start, end), end)
+    lines = orders.shipped_lines(start, end)
+    return fc.demand(lines, end, catalog.whole_stock({row["product_id"] for row in lines}))
 
 
 def _forecast() -> dict:
@@ -1343,8 +1345,9 @@ def _forecast() -> dict:
 
 
 def _purchase() -> dict:
-    """Закуп по прогнозу спроса: количество на 4–12 недель, к заказу с запасом, рост и падение,
-    последняя закупка 1С: цена без НДС, поставщик, день."""
+    """Закуп по прогнозу спроса: количество на 4–12 недель, остаток 1С, к заказу с запасом, рост
+    и падение, последняя закупка 1С: цена без НДС, поставщик, день. Товар, которого хватает,
+    стоит в конце: закупщик сначала видит, что заказать."""
     rows = _demand(timezone.localdate())
     bought = ledger.last_purchases()
     for row in rows:
@@ -1357,6 +1360,7 @@ def _purchase() -> dict:
     rising = [row for row in rows if row["signal"] in ("up", "new")]
     falling = [row for row in rows if row["signal"] in ("down", "stopped")]
     trend_columns = _columns("product", "group", "sum_4w", "trend", "signal")
+    to_buy = sorted(rows, key=lambda row: not row["order_qty"])
     return {
         "tiles": [
             _tile("products", len(rows)),
@@ -1371,6 +1375,7 @@ def _purchase() -> dict:
                 "columns": _columns(
                     "product",
                     "order_qty",
+                    "stock_qty",
                     "signal",
                     "trend",
                     "week_qty",
@@ -1382,7 +1387,7 @@ def _purchase() -> dict:
                     "supplier",
                     "last_day",
                 ),  # fmt: skip
-                "rows": rows[:TOP_PURCHASE],
+                "rows": to_buy[:TOP_PURCHASE],
             },
             {"key": "rising", "columns": trend_columns, "rows": rising[:TOP_TREND]},
             {"key": "falling", "columns": trend_columns, "rows": falling[:TOP_TREND]},

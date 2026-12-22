@@ -6,12 +6,12 @@ import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment, toLocalInput } from "../format";
-import { problemText, usePickedInView } from "../hooks";
+import { problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { DealFull, RhythmSignal } from "../types";
-import { ErrorLine, Modal, TextField } from "../ui";
+import { ErrorLine, Modal, Reading, TextField } from "../ui";
 import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
 
@@ -31,12 +31,14 @@ export default function DealWindow(props: {
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState(() => toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)));
   const [losing, setLosing] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
-  const strip = usePickedInView<HTMLOListElement>(deal?.stage);
+  // Этапы воронки приходят отдельным ответом: ряд ставим к этапу, когда пришли оба.
+  const strip = usePickedInView<HTMLOListElement>(meta && deal?.stage);
 
   function show(next: DealFull) {
     setDeal(next);
@@ -55,7 +57,7 @@ export default function DealWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.dealId]);
+  }, [props.dealId, again]);
 
   async function send(path: string, body: object = {}) {
     setBusy(true);
@@ -95,7 +97,7 @@ export default function DealWindow(props: {
   if (!deal) {
     return (
       <Modal title={t.deals.window} wide onClose={close}>
-        {error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>}
+        <Reading error={error} onRetry={retry} />
       </Modal>
     );
   }
@@ -170,7 +172,7 @@ export default function DealWindow(props: {
               deal.due_at
                 ? deal.overdue
                   ? t.deals.overdueLine
-                  : t.deals.due(formatMoment(deal.due_at))
+                  : t.deals.dueLine(formatMoment(deal.due_at))
                 : "",
               system ? "" : t.deals.stageHint,
             ]

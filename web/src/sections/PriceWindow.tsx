@@ -3,11 +3,11 @@ import { Search } from "lucide-react";
 import { getJson } from "../api";
 import { priceLine } from "../compose";
 import { DOT, formatPack } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced } from "../hooks";
 import { moneyIn } from "../prices";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { Modal, Reading } from "../ui";
 
 // «+» → Каталог и прайс (S29): несколько товаров с ценой выбранного типа идут строками в поле.
 // Цены приходят из 1С. Человек правит текст и отправляет сам (limits.md, п. 6).
@@ -21,6 +21,7 @@ export default function PriceWindow(props: {
   const [type, setType] = useState("");
   const [picked, setPicked] = useState<Product[]>([]);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -35,7 +36,7 @@ export default function PriceWindow(props: {
     return () => {
       active = false;
     };
-  }, [query]);
+  }, [query, again]);
 
   function toggle(product: Product) {
     setPicked((rows) =>
@@ -80,8 +81,7 @@ export default function PriceWindow(props: {
             </select>
           )}
         </div>
-        {!page && !error && <p className="muted loading">{t.loading}</p>}
-        {error && <ErrorLine text={error} />}
+        {(error || !page) && <Reading error={error} onRetry={retry} />}
         {page && rows.length === 0 && <p className="muted">{t.chat.priceEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.priceTitle}>
           {rows.map((product) => {

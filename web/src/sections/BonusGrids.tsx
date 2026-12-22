@@ -12,10 +12,10 @@ import {
   withKind,
 } from "../bonus";
 import { DOT, formatMoney } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, Reading } from "../ui";
 
 const API = "/api/v1/plans";
 const b = t.bonus;
@@ -458,6 +458,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   const [since, setSince] = useState(props.today.slice(0, 7));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const [changed, setChanged] = useState(false);
 
@@ -473,7 +474,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
     return () => {
       active = false;
     };
-  }, []);
+  }, [again]);
 
   function show(grid: BonusGrid | "new") {
     setOpen(grid);
@@ -516,7 +517,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   return (
     <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
       <p className="muted">{b.hint}</p>
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {!data && <Reading error={error} onRetry={retry} />}
       {data && !data.can_edit && <p className="muted">{b.readOnly}</p>}
       {data && !open && (
         <>
@@ -658,7 +659,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
           {data.can_edit && <TestBlock rules={rules} today={props.today} />}
         </>
       )}
-      {error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} />}
       {note && (
         <p className="muted" role="status">
           {note}

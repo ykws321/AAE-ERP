@@ -459,9 +459,9 @@ def _lead_note(lead: Lead) -> str:
         parts.append(lead.company)
     items = "; ".join(f"{item.get('name', '')} × {item.get('qty', 1)}" for item in lead.items)
     if items:
-        parts.append(f"товары: {items}")
+        parts.append(f"Товары: {items}")
     if lead.comment:
-        parts.append(f"комментарий: {lead.comment}")
+        parts.append(f"Комментарий: {lead.comment}")
     return ". ".join(parts)
 
 

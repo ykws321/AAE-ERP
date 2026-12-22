@@ -3,11 +3,11 @@ import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatPhone } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced } from "../hooks";
 import { MAX_FORWARD_DIALOGS } from "../messages";
 import { errorText, t } from "../strings";
 import type { ChatDialog, ForwardResult } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, Reading } from "../ui";
 
 const API = "/api/v1/chat";
 
@@ -26,17 +26,22 @@ export default function ForwardWindow(props: {
   const [picked, setPicked] = useState<ChatDialog[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [result, setResult] = useState<ForwardResult[] | null>(null);
 
   useEffect(() => {
     let active = true;
     getJson<{ items: ChatDialog[] }>(`${API}/dialogs`, { q: query })
-      .then((data) => active && setDialogs(data.items.filter((row) => !row.is_personal)))
+      .then((data) => {
+        if (!active) return;
+        setDialogs(data.items.filter((row) => !row.is_personal));
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [query]);
+  }, [query, again]);
 
   function toggle(dialog: ChatDialog) {
     if (picked.some((row) => row.id === dialog.id)) {
@@ -104,7 +109,7 @@ export default function ForwardWindow(props: {
               onChange={(event) => setText(event.target.value)}
             />
           </label>
-          {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
+          {!dialogs && <Reading error={error} onRetry={retry} />}
           <fieldset className="checks forward-list" aria-label={t.chat.dialogs}>
             {rows.map((dialog) => (
               <label key={dialog.id}>
@@ -118,7 +123,7 @@ export default function ForwardWindow(props: {
               </label>
             ))}
           </fieldset>
-          {error && <ErrorLine text={error} />}
+          {dialogs && error && <ErrorLine text={error} />}
           <div className="actions">
             <button className="ghost" type="button" onClick={() => props.onClose(false)}>
               {t.chat.cancel}

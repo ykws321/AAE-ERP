@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { formatStamp, monthName } from "../format";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { PlanLine, PlanView } from "../types";
-import { ErrorLine, Modal, MoneyInput } from "../ui";
+import { ErrorLine, Modal, MoneyInput, Reading } from "../ui";
 
 const API = "/api/v1/plans";
 const p = t.plans;
@@ -22,6 +22,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
   const [groups, setGroups] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
   const [changed, setChanged] = useState(false);
 
@@ -46,7 +47,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     return () => {
       active = false;
     };
-  }, [props.month]);
+  }, [props.month, again]);
 
   async function run(path: string, body: object, done: string) {
     setBusy(true);
@@ -102,7 +103,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
       sticky
     >
       <p className="muted">{p.hint}</p>
-      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {!data && <Reading error={error} onRetry={retry} />}
       {data && (
         <p className="muted">
           {p.status(t.reports.planStatus[data.status] ?? data.status)}
@@ -175,7 +176,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
           </section>
         </div>
       )}
-      {error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} />}
       {note && (
         <p className="muted" role="status">
           {note}

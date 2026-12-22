@@ -3,10 +3,10 @@ import type { FormEvent } from "react";
 import { FileText } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
-import { problemText } from "../hooks";
+import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { ClientAct } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, Reading } from "../ui";
 
 const a = t.clients.acts;
 // Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
@@ -25,13 +25,20 @@ export default function ActPart(props: { clientId: number }) {
   const [period, setPeriod] = useState(() => defaultPeriod(today()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Чтение идёт по таймеру: своя ошибка уходит с первым ответом, ошибка кнопки остаётся.
+  const [lost, setLost] = useState("");
+  const [again, retry] = useAgain(setLost);
 
   useEffect(() => {
     let active = true;
     const load = () =>
       getJson<ClientAct[]>(url)
-        .then((rows) => active && setActs(rows))
-        .catch((problem) => active && setError(problemText(problem)));
+        .then((rows) => {
+          if (!active) return;
+          setActs(rows);
+          setLost("");
+        })
+        .catch((problem) => active && setLost(problemText(problem)));
     void load();
     const timer = window.setInterval(() => {
       if (!document.hidden) void load();
@@ -40,7 +47,7 @@ export default function ActPart(props: { clientId: number }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [url]);
+  }, [url, again]);
 
   async function ask(event: FormEvent) {
     event.preventDefault();
@@ -89,7 +96,7 @@ export default function ActPart(props: { clientId: number }) {
       </form>
       <p className="muted">{a.hint}</p>
       {error && <ErrorLine text={error} />}
-      {!acts && !error && <p className="muted loading">{t.loading}</p>}
+      {(lost || !acts) && <Reading error={lost} onRetry={retry} />}
       {acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
       {acts && acts.length > 0 && (
         <ul className="act-list">

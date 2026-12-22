@@ -157,6 +157,7 @@ CATALOG = {
     "qty_8w": "qty",
     "qty_12w": "qty",
     "order_qty": "qty",
+    "stock_qty": "qty",
     "sum_4w": "money",
     "trend": "percent",
     "signal": "text",

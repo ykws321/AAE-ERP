@@ -3,11 +3,11 @@ import { useEffect, useState } from "react";
 import { FileText, Search } from "lucide-react";
 import { getJson } from "../api";
 import { MAX_FILES } from "../compose";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced } from "../hooks";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage } from "../types";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
-import { ErrorLine, Modal } from "../ui";
+import { Modal, Reading } from "../ui";
 
 const API = "/api/v1/chat/library";
 
@@ -22,6 +22,7 @@ export default function LibraryWindow(props: {
   const [page, setPage] = useState<LibraryPage | null>(null);
   const [picked, setPicked] = useState<LibraryFile[]>([]);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
 
   useEffect(() => {
     let active = true;
@@ -35,7 +36,7 @@ export default function LibraryWindow(props: {
     return () => {
       active = false;
     };
-  }, [query, kind]);
+  }, [query, kind, again]);
 
   function toggle(file: LibraryFile) {
     if (picked.some((row) => row.id === file.id)) {
@@ -77,8 +78,7 @@ export default function LibraryWindow(props: {
             ))}
           </select>
         </div>
-        {!page && !error && <p className="muted loading">{t.loading}</p>}
-        {error && <ErrorLine text={error} />}
+        {(error || !page) && <Reading error={error} onRetry={retry} />}
         {page && rows.length === 0 && <p className="muted">{t.chat.libraryEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.libraryTitle}>
           {rows.map((file) => {

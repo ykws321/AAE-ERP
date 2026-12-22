@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
-import { problemText, useSearch } from "../hooks";
+import { problemText, useAgain, useSearch } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
@@ -19,7 +19,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, PageHint, SearchNote } from "../ui";
+import { Empty, ErrorLine, Modal, PageHint, Reading, SearchNote } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
 import WriteButton from "./WriteButton";
@@ -155,17 +155,22 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
   const [rows, setRows] = useState<WaitingItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const { turn, onChanged } = props;
 
   useEffect(() => {
     let active = true;
     getJson<WaitingItem[]>(`${API}/waiting`)
-      .then((items) => active && setRows(items.filter((row) => row.state === "arrived")))
+      .then((items) => {
+        if (!active) return;
+        setRows(items.filter((row) => row.state === "arrived"));
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function close(row: WaitingItem, done: boolean) {
     setBusy(true);
@@ -184,9 +189,9 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
     <section className="day-block">
       <h2>
         {d.arrived}
-        <span className="num">{rows.length}</span>
+        {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
       {rows.map((row) => {
         const quantity = plainNumber(row.quantity);
         return (
@@ -285,18 +290,23 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const openDialog = useContext(OpenDialog);
   const { turn, onChanged } = props;
 
   useEffect(() => {
     let active = true;
     getJson<ProductAsk[]>(`${API}/asks`)
-      .then((items) => active && setRows(items))
+      .then((items) => {
+        if (!active) return;
+        setRows(items);
+        setError("");
+      })
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   async function drop(row: ProductAsk) {
     setBusy(true);
@@ -315,9 +325,9 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
     <section className="day-block">
       <h2>
         {d.asks}
-        <span className="num">{rows.length}</span>
+        {rows.length > 0 && <span className="num">{rows.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={rows.length === 0 ? retry : undefined} />}
       {rows.slice(0, all ? rows.length : ASKS_SHOWN).map((row) => (
         <article key={row.id} className="arrived-card">
           <MessageCircleQuestion aria-hidden="true" />
@@ -641,6 +651,7 @@ export function PurchaseBlock(props: {
   const [answer, setAnswer] = useState<PurchaseTask[] | null>(null);
   const rows = answer ?? [];
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [closing, setClosing] = useState<PurchaseTask | null>(null);
   const { turn } = props;
 
@@ -656,7 +667,7 @@ export function PurchaseBlock(props: {
     return () => {
       active = false;
     };
-  }, [turn]);
+  }, [turn, again]);
 
   if (rows.length === 0 && !error && !props.showEmpty) return null;
   return (
@@ -666,8 +677,7 @@ export function PurchaseBlock(props: {
         {/* «0» до ответа читается как «задач нет». */}
         {answer && <span className="num">{answer.length}</span>}
       </h2>
-      {error && <ErrorLine text={error} />}
-      {!answer && !error && <p className="muted loading">{t.loading}</p>}
+      {(error || !answer) && <Reading error={error} onRetry={retry} />}
       {answer?.length === 0 && !error && <p className="muted">{d.purchasesNone}</p>}
       {rows.map((row) => (
         <article key={row.line_id} className="arrived-card">

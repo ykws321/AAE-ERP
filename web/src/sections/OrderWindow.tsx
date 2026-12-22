@@ -24,7 +24,7 @@ import { browserStore as storage } from "../browser";
 import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
-import { problemText, usePickedInView, useSearch } from "../hooks";
+import { problemText, useAgain, usePickedInView, useSearch } from "../hooks";
 import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox, withMarks } from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
@@ -64,7 +64,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { ActionBar, ErrorLine, Modal, MoneyInput, SearchNote } from "../ui";
+import { ActionBar, ErrorLine, Modal, MoneyInput, Reading, SearchNote } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
@@ -830,6 +830,7 @@ export default function OrderWindow(props: {
   const [order, setOrder] = useState<Order | null>(null);
   const [setup, setSetup] = useState<OrdersSetup | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
@@ -877,6 +878,7 @@ export default function OrderWindow(props: {
         if (!active) return;
         setSetup(options);
         setOrder(data);
+        setError("");
         if (data.skipped) setNotice(o.skipped(data.skipped));
       })
       .catch((problem) => {
@@ -887,7 +889,7 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId, reload]);
+  }, [props.orderId, reload, again]);
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
@@ -952,7 +954,7 @@ export default function OrderWindow(props: {
   const marked = order && withMarks(order, pending);
   return (
     <Modal title={title} onClose={props.onClose} beforeClose={beforeClose} wide xl sticky>
-      {!order && !error && <p className="muted loading">{t.loading}</p>}
+      {!order && <Reading error={error} onRetry={error === o.notYours ? undefined : retry} />}
       {order && marked && setup && (
         <>
           <div className="order-layout">
@@ -1111,7 +1113,6 @@ export default function OrderWindow(props: {
           )}
         </>
       )}
-      {error && !order && <ErrorLine text={error} />}
     </Modal>
   );
 }

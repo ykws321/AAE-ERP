@@ -15,7 +15,7 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useDebounced, useSearch } from "../hooks";
+import { problemText, useAgain, useDebounced, useSearch } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -40,6 +40,7 @@ import {
   ErrorLine,
   HeadAction,
   Modal,
+  Reading,
   SearchNote,
   SectionHead,
   TextField,
@@ -187,6 +188,7 @@ function CampaignEditor(props: {
   const [groupWithout, setGroupWithout] = useState(start?.group_without || groups[1] || "");
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
   const [previewError, setPreviewError] = useState("");
+  const [again, retry] = useAgain(setPreviewError);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const place = useDebounced(city.trim());
@@ -217,7 +219,7 @@ function CampaignEditor(props: {
         setPreviewError("");
       })
       .catch((problem) => mine === ask.current && setPreviewError(problemText(problem)));
-  }, [segment, place, channel, productId, group, groupWithout, waiting]);
+  }, [segment, place, channel, productId, group, groupWithout, waiting, again]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -322,7 +324,7 @@ function CampaignEditor(props: {
         )}
         <section className="campaign-audience" aria-live="polite">
           <h3>{c.audience}</h3>
-          {previewError && <ErrorLine text={previewError} />}
+          {previewError && <ErrorLine text={previewError} onRetry={retry} />}
           {!shown && !previewError && !waiting && <p className="muted">{c.checking}</p>}
           {shown && (
             <>
@@ -495,6 +497,7 @@ function CampaignWindow(props: {
 }) {
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<"launch" | "stop" | null>(null);
   const [count, setCount] = useState<number | null>(null);
@@ -507,7 +510,7 @@ function CampaignWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.campaignId]);
+  }, [props.campaignId, again]);
 
   async function act(action: "launch" | "approve" | "stop") {
     setBusy(true);
@@ -571,8 +574,8 @@ function CampaignWindow(props: {
     what === "launch" && row ? void askLaunch(row) : setAsking(what);
   return (
     <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
-      {error && <ErrorLine text={error} />}
-      {!row && !error && <p className="muted loading">{t.loading}</p>}
+      {row && error && <ErrorLine text={error} />}
+      {!row && <Reading error={error} onRetry={retry} />}
       {row && (
         <div className="order-layout">
           <aside className="order-props" aria-label={c.propsTitle}>
