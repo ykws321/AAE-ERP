@@ -7,7 +7,7 @@ import { problemText, useList } from "../hooks";
 import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews } from "../nav";
-import { t } from "../strings";
+import { sectionName, t } from "../strings";
 import { ErrorLine, Modal, NoteLine, PageTitle, PasswordField, TextField } from "../ui";
 import type { Note } from "../ui";
 
@@ -345,6 +345,9 @@ function EditPerson(props: {
           </div>
         </form>
       )}
+      {/* Разделы человека ведёт владелец платформы: только он выдаёт роль владельца. */}
+      {!props.mine && props.roles.includes("platform_owner") && person.role !== "platform_owner" &&
+        person.role !== "agent" && <PersonSections id={person.id} role={person.role} />}
       {!props.mine && !locked && (
         <section className="form">
           <h3>{t.secondFactor.title}</h3>
@@ -367,6 +370,59 @@ function EditPerson(props: {
         </section>
       )}
     </Modal>
+  );
+}
+
+// Разделы человека (S97): отметка снята — раздела нет в меню, и сервер отвечает отказом.
+function PersonSections({ id, role }: { id: number; role: string }) {
+  const [items, setItems] = useState<{ code: string; allowed: boolean }[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const path = `/api/v1/users/${id}/sections`;
+
+  useEffect(() => {
+    getJson<{ items: { code: string; allowed: boolean }[] }>(path)
+      .then((data) => setItems(data.items))
+      .catch((problem: unknown) => setError(problemText(problem)));
+  }, [path]);
+
+  async function change(code: string, allowed: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const body = { code, allowed };
+      setItems(
+        (await postJson<{ items: { code: string; allowed: boolean }[] }>(path, body)).items,
+      );
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="form">
+      <h3>{t.access.sectionsTitle}</h3>
+      <p className="form-hint">{t.access.sectionsHint}</p>
+      {!items && !error && <p className="muted">{t.loading}</p>}
+      {items && (
+        <fieldset className="checks" aria-label={t.access.sectionsTitle}>
+          {items.map((item) => (
+            <label key={item.code}>
+              <input
+                type="checkbox"
+                checked={item.allowed}
+                disabled={busy}
+                onChange={(event) => void change(item.code, event.target.checked)}
+              />
+              <span>{sectionName(item.code, role)}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {error && <ErrorLine text={error} />}
+    </section>
   );
 }
 

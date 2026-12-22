@@ -23,7 +23,7 @@ from config.errors import ApiProblem
 
 from . import totp
 from .models import Role, RoleGrant, User, normalize_email
-from .permissions import grants_of, has_action, sections_of, totp_required
+from .permissions import grants_of, has_action, role_sections, sections_of, totp_required
 from .roles import (
     ACTIONS,
     ALL_SECTIONS,
@@ -453,6 +453,59 @@ def set_grant(actor: User, *, role: str, kind: str, code: str, allowed: bool | N
         data = {"role": role, "kind": kind, "code": code, "allowed": wanted, "was": was}
         record("access.right_changed", actor=actor, request=request, data=data)
     return rights_view(actor)
+
+
+# --- Разделы человека (S97) -----------------------------------------------------------------
+
+
+def _person_sections(user: User) -> dict:
+    """Разделы роли человека в порядке меню: виден раздел ему или убран."""
+    off = set(user.sections_off.values_list("code", flat=True))
+    most = role_sections(user)
+    return {"items": [{"code": code, "allowed": code not in off}
+                      for code in ALL_SECTIONS if code in most]}  # fmt: skip
+
+
+def _section_target(actor: User, user_id: int) -> User:
+    """Разделы человека ведёт только владелец платформы. Владельцев и агента не ограничивают:
+    иначе в системе не останется человека, который вернёт доступ."""
+    if actor.role != OWNER:
+        raise ApiProblem(403, "forbidden")
+    user = _target(actor, user_id)
+    if user.role in (OWNER, Role.AGENT):
+        raise ApiProblem(409, "sections_not_for_role")
+    return user
+
+
+def person_sections(actor: User, user_id: int) -> dict:
+    with transaction.atomic():
+        return _person_sections(_section_target(actor, user_id))
+
+
+def set_person_section(actor: User, user_id: int, *, code: str, allowed: bool,
+                       request=None) -> dict:  # fmt: skip
+    """Убирает раздел у человека или возвращает его. Раздел вне роли дать нельзя: роль —
+    максимум. Последний раздел не убирают: для закрытия доступа есть «Работает»."""
+    if code not in ALL_SECTIONS:
+        raise ApiProblem(422, "bad_right")
+    with transaction.atomic():
+        user = _section_target(actor, user_id)
+        most = role_sections(user)
+        if code not in most:
+            raise ApiProblem(409, "section_not_in_role")
+        off = set(user.sections_off.values_list("code", flat=True))
+        changed = (code in off) == allowed
+        if changed and allowed:
+            user.sections_off.filter(code=code).delete()
+        elif changed:
+            if not most - off - {code}:
+                raise ApiProblem(409, "last_section")
+            user.sections_off.create(code=code, changed_by=actor)
+        view = _person_sections(user)
+    if changed:
+        record("access.section_changed", actor=actor, request=request, obj=user,
+               data={"code": code, "allowed": allowed})  # fmt: skip
+    return view
 
 
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.

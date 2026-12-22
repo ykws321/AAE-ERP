@@ -16,6 +16,25 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # (файл, текст в коде, чем заменить)
 MUTATIONS = [
+    # Разделы человека (S97): убранный раздел закрыт, роль — максимум, ведёт только владелец.
+    (
+        "apps/accounts/permissions.py",
+        "return role_sections(user) - _off(user) if",
+        "return role_sections(user) if",
+    ),
+    (
+        "apps/accounts/service.py",
+        '    if actor.role != OWNER:\n        raise ApiProblem(403, "forbidden")\n'
+        "    user = _target(actor, user_id)\n",
+        "    user = _target(actor, user_id)\n",
+    ),
+    ("apps/accounts/service.py", "    if user.role in (OWNER, Role.AGENT):", "    if False:"),
+    ("apps/accounts/service.py", "        if code not in most:\n", "        if False:\n"),
+    (
+        "apps/accounts/service.py",
+        "            if not most - off - {code}:",
+        "            if False:",
+    ),
     # Файл Instagram только с хостов Meta (T41): проверка хоста и перенаправления.
     (
         "apps/channels/instagram.py",

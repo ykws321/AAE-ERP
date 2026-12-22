@@ -8,7 +8,7 @@ import pytest
 from django.test import RequestFactory
 from django.utils import timezone
 
-from apps.accounts.models import Role, RoleGrant, User
+from apps.accounts.models import Role, RoleGrant, SectionOff, User
 from apps.accounts.permissions import actions_of, menu_of
 from apps.accounts.roles import ACTIONS, MENU, actions_for
 from apps.audit.models import AuditLog
@@ -237,3 +237,107 @@ def test_old_grant_of_a_removed_right_opens_nothing(db):
     user = User(email="m@example.kz", role="manager")
     assert menu_of(user) == MENU["manager"]
     assert actions_of(user) == actions_for("manager")
+
+
+# --- Разделы человека (S97) ---
+
+
+def sections_url(user):
+    return f"/api/v1/users/{user.pk}/sections"
+
+
+def off(client, user, code, allowed=False):
+    return post_json(client, sections_url(user), {"code": code, "allowed": allowed})
+
+
+def test_owner_hides_a_section_from_one_person_and_returns_it(client, staff):
+    do_login(client, "owner@example.kz")
+    answer = off(client, staff["director"], "orders")
+    assert answer.status_code == 200, answer.json()
+    shown = {row["code"]: row["allowed"] for row in answer.json()["items"]}
+    assert shown["orders"] is False
+    assert set(shown) == set(MENU["director"])  # показаны разделы роли, не все разделы
+    log = AuditLog.objects.get(action="access.section_changed")
+    assert log.object_id == str(staff["director"].pk)
+    assert log.data == {"code": "orders", "allowed": False}
+
+    do_login(client, "boss@example.kz")
+    assert client.get("/api/v1/orders/list").json() == {"error": "forbidden"}
+    menu = client.get("/api/v1/me").json()["menu"]
+    assert menu == [code for code in MENU["director"] if code != "orders"]
+
+    do_login(client, "owner@example.kz")
+    assert off(client, staff["director"], "orders", allowed=True).status_code == 200
+    assert not SectionOff.objects.exists()
+    do_login(client, "boss@example.kz")
+    assert client.get("/api/v1/orders/list").status_code == 200
+    assert AuditLog.objects.filter(action="access.section_changed").count() == 2
+
+
+def test_section_is_hidden_from_that_person_only(client, staff):
+    do_login(client, "owner@example.kz")
+    assert off(client, staff["manager"], "clients").status_code == 200
+    assert "clients" not in menu_of(User.objects.get(pk=staff["manager"].pk))
+    assert "clients" in menu_of(User.objects.get(pk=staff["other"].pk))
+
+
+def test_same_answer_twice_changes_nothing(client, staff):
+    do_login(client, "owner@example.kz")
+    for _ in range(2):
+        assert off(client, staff["manager"], "clients").status_code == 200
+    assert off(client, staff["other"], "clients", allowed=True).status_code == 200
+    assert SectionOff.objects.count() == 1
+    assert AuditLog.objects.filter(action="access.section_changed").count() == 1
+
+
+def test_person_never_gets_more_than_the_role(client, staff):
+    do_login(client, "owner@example.kz")
+    for allowed in (True, False):
+        answer = off(client, staff["manager"], "console", allowed=allowed)
+        assert (answer.status_code, answer.json()) == (409, {"error": "section_not_in_role"})
+    assert off(client, staff["manager"], "no_such").json() == {"error": "bad_right"}
+    assert not SectionOff.objects.exists()
+
+
+def test_section_turned_off_for_the_role_stays_off_for_the_person(client, staff):
+    do_login(client, "owner@example.kz")
+    assert right(client, "manager", "orders", False, kind="section").status_code == 200
+    codes = [row["code"] for row in client.get(sections_url(staff["manager"])).json()["items"]]
+    assert "orders" not in codes
+    assert off(client, staff["manager"], "orders", allowed=True).status_code == 409
+
+
+def test_last_section_stays(client, staff, make_user):
+    cashier = make_user(email="cash@example.kz", role=Role.CASHIER)
+    do_login(client, "owner@example.kz")
+    assert off(client, cashier, "audit").status_code == 200
+    answer = off(client, cashier, "payments")
+    assert (answer.status_code, answer.json()) == (409, {"error": "last_section"})
+    assert menu_of(User.objects.get(pk=cashier.pk)) == ["payments"]
+
+
+@pytest.mark.parametrize("email", ["boss@example.kz", "head@example.kz"])
+def test_only_the_platform_owner_sets_sections_of_a_person(client, staff, email):
+    do_login(client, email)
+    assert client.get(sections_url(staff["manager"])).json() == {"error": "forbidden"}
+    assert off(client, staff["manager"], "orders").json() == {"error": "forbidden"}
+    assert not SectionOff.objects.exists()
+
+
+def test_owner_and_agent_accounts_are_not_limited(client, staff, make_user):
+    second = make_user(email="owner2@example.kz", role=Role.PLATFORM_OWNER)
+    agent = make_user(email="agent@example.kz", role=Role.AGENT)
+    do_login(client, "owner@example.kz")
+    for user in (staff["owner"], second, agent):
+        answer = off(client, user, "access")
+        assert (answer.status_code, answer.json()) == (409, {"error": "sections_not_for_role"})
+    assert client.get("/api/v1/users/999999/sections").status_code == 404
+
+
+def test_hidden_section_refuses_every_route_of_it(db, make_user):
+    user = make_user(email="m9@example.kz", role=Role.MANAGER)
+    SectionOff.objects.create(user=user, code="orders")
+    user = User.objects.get(pk=user.pk)
+    routes = [operation for full, operation, section in _operations() if section == "orders"]
+    assert len(routes) > 20
+    assert {_refused(operation, user) for operation in routes} == {"403 forbidden"}
