@@ -574,7 +574,6 @@ function CampaignWindow(props: {
     what === "launch" && row ? void askLaunch(row) : setAsking(what);
   return (
     <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
-      {row && error && <ErrorLine text={error} />}
       {!row && <Reading error={error} onRetry={retry} />}
       {row && (
         <div className="order-layout">
@@ -666,6 +665,7 @@ function CampaignWindow(props: {
           </div>
         </div>
       )}
+      {row && error && <ErrorLine text={error} />}
       {row && (
         <CampaignActions row={row} busy={busy} onAct={act} onAsk={ask} onEdit={props.onEdit} />
       )}

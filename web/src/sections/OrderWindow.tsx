@@ -671,16 +671,6 @@ function Lines(props: {
                   </small>
                 </span>
               )}
-              {props.onMissing && !row.missing && (
-                <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
-                  {o.actions.markMissing}
-                </button>
-              )}
-              {props.onFound && row.missing && (
-                <button className="link" type="button" onClick={() => props.onFound?.(row)}>
-                  {o.actions.found}
-                </button>
-              )}
             </span>
             <span className="num order-line-qty">
               {row.packs !== null
@@ -702,6 +692,16 @@ function Lines(props: {
             )}
             {prices && (
               <b className="num order-line-amount">{row.price !== null && money(row.amount)}</b>
+            )}
+            {props.onMissing && !row.missing && (
+              <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
+                {o.actions.markMissing}
+              </button>
+            )}
+            {props.onFound && row.missing && (
+              <button className="link" type="button" onClick={() => props.onFound?.(row)}>
+                {o.actions.found}
+              </button>
             )}
           </li>
         ))}

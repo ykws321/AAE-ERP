@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { BadgeCheck, FlaskConical, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
-import { ErrorLine, HeadAction, Modal, Reading } from "../ui";
+import { ErrorLine, FaultLine, HeadAction, Modal, Reading } from "../ui";
+import type { Fault } from "../ui";
 
 const API = "/api/v1/agent/skills";
 const p = t.agentPage;
@@ -124,6 +125,7 @@ function SkillWindow(props: {
 }) {
   const [skill, setSkill] = useState<AgentSkill | null>(null);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
@@ -144,15 +146,15 @@ function SkillWindow(props: {
     };
   }, [props.id, again]);
 
-  async function send(path: string, body: object, ask = "") {
+  async function send(at: string, path: string, body: object, ask = "") {
     if (ask && !window.confirm(ask)) return;
     setBusy(true);
+    setFault(null);
     try {
       setSkill(await postJson<AgentSkill>(path, body));
-      setError("");
       return true;
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
       return false;
     } finally {
       setBusy(false);
@@ -161,13 +163,12 @@ function SkillWindow(props: {
 
   async function saveVersion(event: FormEvent) {
     event.preventDefault();
-    if (await send(`${API}/${props.id}/versions`, { text, note })) setNote("");
+    if (await send("new", `${API}/${props.id}/versions`, { text, note })) setNote("");
   }
 
   return (
     <Modal title={skill?.title ?? p.history} onClose={props.onClose} wide sticky>
       {!skill && <Reading error={error} onRetry={retry} />}
-      {skill && error && <ErrorLine text={error} />}
       {skill && (
         <div className="form">
           <p className="form-hint">{p.activateHint}</p>
@@ -181,9 +182,17 @@ function SkillWindow(props: {
                 busy={busy}
                 canEdit={props.canEdit}
                 canActivate={props.canActivate}
-                onProbe={(task) => void send(`${API}/versions/${version.id}/probe`, { task })}
+                refused={<FaultLine fault={fault} at={String(version.id)} />}
+                onProbe={(task) =>
+                  void send(String(version.id), `${API}/versions/${version.id}/probe`, { task })
+                }
                 onActivate={() =>
-                  void send(`${API}/versions/${version.id}/activate`, {}, p.activateAsk)
+                  void send(
+                    String(version.id),
+                    `${API}/versions/${version.id}/activate`,
+                    {},
+                    p.activateAsk,
+                  )
                 }
               />
             ))}
@@ -212,6 +221,7 @@ function SkillWindow(props: {
                 />
                 <small className="form-hint">{p.skillNoteHint}</small>
               </label>
+              <FaultLine fault={fault} at="new" />
               <div className="actions">
                 <button className="primary" type="submit" disabled={busy}>
                   {p.saveVersion}
@@ -232,6 +242,7 @@ function VersionRow(props: {
   busy: boolean;
   canEdit: boolean;
   canActivate: boolean;
+  refused: ReactNode;
   onProbe: (task: string) => void;
   onActivate: () => void;
 }) {
@@ -273,6 +284,7 @@ function VersionRow(props: {
         <summary>{p.showText}</summary>
         <pre className="skill-text">{version.text}</pre>
       </details>
+      {props.refused}
       {!version.active && (canProbe || canActivate) && (
         <div className="version-actions">
           {canProbe && (

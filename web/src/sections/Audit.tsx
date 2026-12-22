@@ -4,7 +4,7 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { AUDIT_GROUPS, auditViews, detailText, objectTarget, objectText } from "../audit";
 import { DOT, formatStamp } from "../format";
-import { problemText, useAgain, useDebounced } from "../hooks";
+import { problemText, useAgain, useDebounced, useReveal } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { AuditRow } from "../types";
@@ -36,8 +36,9 @@ function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
   const [open, setOpen] = useState(false);
   const details = Object.entries(row.data ?? {});
   const Icon = open ? ChevronDown : ChevronRight;
+  const box = useReveal<HTMLLIElement>(open);
   return (
-    <li className={open ? "audit-row open" : "audit-row"}>
+    <li className={open ? "audit-row open" : "audit-row"} ref={box}>
       <button type="button" className="row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="num audit-time">{formatStamp(row.created_at)}</span>
         <span className="audit-actor">

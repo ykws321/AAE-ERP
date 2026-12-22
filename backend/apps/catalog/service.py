@@ -678,13 +678,14 @@ def synced_at():
 
 def quality() -> dict:
     """Справочник для панели «Качество данных»: активные товары, лишние коды 1С, товары без
-    фасовки, без группы и без цены. Копию считает только «лишний код»: её поля не важны."""
+    фасовки, без группы и без цены. Копию считает только «лишний код»: товаров здесь столько же,
+    сколько в разделе «Товары» (T62)."""
     rows = Product.objects.filter(is_active=True, is_service=False)
     mains = rows.filter(duplicate_of=None)
     # Цена неактивного типа в прайс не идёт (price_products, price_of): товар без цены.
     priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
     return {
-        "products": rows.count(),
+        "products": mains.count(),
         "extra_codes": extra_codes(rows).count(),
         "no_pack": mains.filter(pack_size=None).count(),
         "no_group": mains.filter(group_name="").count(),

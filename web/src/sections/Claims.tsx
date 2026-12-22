@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
@@ -13,6 +13,7 @@ import { nameText } from "../dialogName";
 import {
   Empty,
   ErrorLine,
+  FaultLine,
   Modal,
   NoteLine,
   Reading,
@@ -22,7 +23,7 @@ import {
 } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
-import type { Note } from "../ui";
+import type { Fault, Note } from "../ui";
 import { ClientPick } from "./Orders";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -101,6 +102,8 @@ function ClaimFacts(props: {
   claim: Claim | null;
   busy: boolean;
   onSave: (body: Record<string, unknown>) => void;
+  // Сервер отказал: строка стоит над кнопкой формы.
+  refused: ReactNode;
 }) {
   const kept = props.claim?.order_id ?? null;
   const [orders, setOrders] = useState<OrderList | null>(null);
@@ -160,6 +163,7 @@ function ClaimFacts(props: {
         {c.problem}
         <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
       </label>
+      {props.refused}
       <div className="actions">
         {/* У принятой претензии главный шаг — «Передать на проверку», сохранение второе. */}
         <button className={props.claim ? "ghost" : "primary"} type="submit" disabled={props.busy}>
@@ -180,6 +184,7 @@ export function ClaimWindow(props: {
   const [item, setItem] = useState<Claim | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [note, setNote] = useState<Note>(null);
   const [changed, setChanged] = useState(false);
@@ -198,9 +203,9 @@ export function ClaimWindow(props: {
     };
   }, [props.claimId, again]);
 
-  async function run(work: () => Promise<Claim>, done: string) {
+  async function run(at: string, work: () => Promise<Claim>, done: string) {
     setBusy(true);
-    setError("");
+    setFault(null);
     setNote(null);
     try {
       setItem(await work());
@@ -208,7 +213,7 @@ export function ClaimWindow(props: {
       setText("");
       setNote({ ok: true, text: done });
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -221,11 +226,10 @@ export function ClaimWindow(props: {
     (item.status === "accepted" || item.status === "check") &&
     can("claims.create");
   const step = (end: string, body: object, done: string) =>
-    void run(() => postJson<Claim>(path(end), body), done);
+    void run(end, () => postJson<Claim>(path(end), body), done);
 
   return (
     <Modal title={c.title(props.claimId)} onClose={() => props.onClose(changed)} wide>
-      {item && error && <ErrorLine text={error} />}
       {!item && <Reading error={error} onRetry={retry} />}
       {item && (
         <>
@@ -254,6 +258,7 @@ export function ClaimWindow(props: {
                 claim={item}
                 busy={busy}
                 onSave={(body) => step("", body, t.saved)}
+                refused={<FaultLine fault={fault} at="" />}
               />
             </section>
           ) : (
@@ -307,9 +312,10 @@ export function ClaimWindow(props: {
                       const picked = event.target.files?.[0];
                       event.target.value = "";
                       if (!picked) return;
-                      void run(() => upload<Claim>(path("/photos"), picked), t.saved);
+                      void run("/photos", () => upload<Claim>(path("/photos"), picked), t.saved);
                     }}
                   />
+                  <FaultLine fault={fault} at="/photos" />
                   <div className="actions">
                     <button
                       className="ghost with-icon"
@@ -326,16 +332,19 @@ export function ClaimWindow(props: {
             </section>
           )}
           {item.status === "accepted" && can("claims.create") && (
-            <div className="actions">
-              <button
-                className="primary"
-                type="button"
-                disabled={busy}
-                onClick={() => step("/to-check", {}, c.status.check)}
-              >
-                {c.toCheck}
-              </button>
-            </div>
+            <>
+              <FaultLine fault={fault} at="/to-check" />
+              <div className="actions">
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => step("/to-check", {}, c.status.check)}
+                >
+                  {c.toCheck}
+                </button>
+              </div>
+            </>
           )}
           {item.check_note && (
             <section className="card-part">
@@ -360,6 +369,7 @@ export function ClaimWindow(props: {
                     onChange={(event) => setText(event.target.value)}
                   />
                 </label>
+                <FaultLine fault={fault} at="/checked" />
                 <div className="actions">
                   <button className="primary" type="submit" disabled={busy}>
                     {c.checked}
@@ -419,6 +429,7 @@ export function ClaimWindow(props: {
                   </fieldset>
                 </div>
                 <TextField label={c.decisionNote} value={text} onChange={setText} />
+                <FaultLine fault={fault} at="/decide" />
                 <div className="actions">
                   <button className="primary" type="submit" disabled={busy}>
                     {c.decide}
@@ -443,6 +454,7 @@ export function ClaimWindow(props: {
                 }}
               >
                 <TextField label={c.executionHint} value={text} onChange={setText} />
+                <FaultLine fault={fault} at="/executed" />
                 <div className="actions">
                   <button className="primary" type="submit" disabled={busy}>
                     {c.executed}
@@ -483,8 +495,8 @@ function NewClaim(props: { onDone: (claim: Claim | null) => void }) {
             .catch((problem) => setError(problemText(problem)))
             .finally(() => setBusy(false));
         }}
+        refused={error && <ErrorLine text={error} />}
       />
-      {error && <ErrorLine text={error} />}
     </Modal>
   );
 }

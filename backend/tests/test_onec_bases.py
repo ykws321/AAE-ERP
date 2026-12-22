@@ -68,6 +68,9 @@ def test_each_base_keeps_its_own_records_products_and_stock(client, db):
     # Двойник второй базы — не «лишний код»: очередь справочника и качество данных его не видят.
     assert catalog.list_groups()[1:] == (0, 0)
     assert catalog.quality()["extra_codes"] == 0
+    # Товар есть в обеих базах, а в отчёте он 1: число то же, что в разделе «Товары» (T62).
+    listed = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None).count()
+    assert catalog.quality()["products"] == listed < Product.objects.count()
 
     snapshot(client, main_key, RUN.replace("aaaa", "acac"), [("p-1", 5), ("p-2", 7)])
     snapshot(client, second_key, SECOND_RUN.replace("bbbb", "bcbc"), [("p-1", 12), ("p-9", 4)])

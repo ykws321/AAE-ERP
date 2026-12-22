@@ -229,8 +229,8 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     data = client.get(f"{URL}/quality").json()
     found = tiles(data)
     assert (found["clients_total"], found["cards_full"], found["pairs_open"]) == (2, "50.0", 1)
-    # Копия считается только «лишним кодом»; фасовки нет у главных записей глазури и мака.
-    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (4, 1, 3)
+    # Копия считается только «лишним кодом»: товаров столько же, сколько в разделе «Товары».
+    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (3, 1, 3)
     assert (found["no_group"], found["no_price"]) == (1, 2)
     assert (found["exchange"], found["exchange_hours"]) == ("never", None)
     fields = {row["field"]: (row["filled"], row["share"]) for row in table(data, "fields")["rows"]}

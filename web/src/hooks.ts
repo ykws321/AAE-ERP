@@ -163,6 +163,16 @@ export function usePickedInView<T extends HTMLElement>(mark: unknown) {
   return row;
 }
 
+// Строка раскрылась под кнопкой: у нижнего края экрана новое уходило под меню, и казалось, что
+// нажатие не сработало (T62). Место под верхнюю строку и меню держит scroll-padding каркаса.
+export function useReveal<T extends HTMLElement>(open: unknown) {
+  const box = useRef<T>(null);
+  useEffect(() => {
+    if (open || open === 0) box.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+  return box;
+}
+
 export function useMedia(rule: string): boolean {
   const [fits, setFits] = useState(() => window.matchMedia?.(rule).matches ?? false);
   useEffect(() => {

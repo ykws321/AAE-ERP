@@ -1,17 +1,18 @@
 import { useContext, useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { UserRound } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
-import { DOT, formatMoment, toLocalInput } from "../format";
+import { DOT, formatMoment, nextDue, toLocalInput } from "../format";
 import { problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { DealFull, RhythmSignal } from "../types";
-import { ErrorLine, Modal, Reading, TextField } from "../ui";
+import { FaultLine, Modal, Reading, TextField } from "../ui";
+import type { Fault } from "../ui";
 import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
 
@@ -31,9 +32,10 @@ export default function DealWindow(props: {
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [title, setTitle] = useState("");
-  const [due, setDue] = useState(() => toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)));
+  const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
   const [losing, setLosing] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
@@ -61,13 +63,13 @@ export default function DealWindow(props: {
 
   async function send(path: string, body: object = {}) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       show(await postJson<DealFull>(`${DEALS}/${props.dealId}${path}`, body));
       setChanged(true);
       return true;
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: path, text: problemText(problem) });
       return false;
     } finally {
       setBusy(false);
@@ -76,13 +78,13 @@ export default function DealWindow(props: {
 
   async function finish(taskId: number) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       await postJson(`${DEALS}/tasks/${taskId}/done`);
       show(await getJson<DealFull>(`${DEALS}/${props.dealId}`));
       setChanged(true);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: "/done", text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -141,10 +143,14 @@ export default function DealWindow(props: {
               )}
         </p>
       )}
-      {error && <ErrorLine text={error} />}
-
       {deal.funnel === "return" && (
-        <ReturnPart deal={deal} busy={busy} reasons={meta?.reasons ?? []} onSend={send} />
+        <ReturnPart
+          deal={deal}
+          busy={busy}
+          reasons={meta?.reasons ?? []}
+          refused={<FaultLine fault={fault} at="/outcome" />}
+          onSend={send}
+        />
       )}
       {deal.funnel === "complaint" && <p className="form-hint">{t.claims.inDeal}</p>}
       <section className="card-part">
@@ -166,6 +172,7 @@ export default function DealWindow(props: {
             </li>
           ))}
         </ol>
+        <FaultLine fault={fault} at="/stage" />
         {open && (
           <p className="muted">
             {[
@@ -182,6 +189,7 @@ export default function DealWindow(props: {
         )}
         {open && deal.funnel !== "complaint" && (
           <>
+            <FaultLine fault={fault} at="/won" />
             <div className="deal-ends">
               {last && (
                 <button
@@ -220,6 +228,7 @@ export default function DealWindow(props: {
                   </label>
                   <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
                 </div>
+                <FaultLine fault={fault} at="/lost" />
                 <div className="actions">
                   <button
                     className="ghost"
@@ -278,6 +287,7 @@ export default function DealWindow(props: {
             </li>
           ))}
         </ul>
+        <FaultLine fault={fault} at="/done" />
         {open && (
           <form className="task-add" onSubmit={addTask}>
             <TextField label={t.deals.taskTitle} required value={title} onChange={setTitle} />
@@ -295,6 +305,7 @@ export default function DealWindow(props: {
             </button>
           </form>
         )}
+        <FaultLine fault={fault} at="/tasks" />
       </section>
 
       <section className="card-part">
@@ -318,6 +329,7 @@ export default function DealWindow(props: {
         ) : (
           <p>{deal.owner}</p>
         )}
+        <FaultLine fault={fault} at="/owner" />
       </section>
 
       {deal.funnel === "new_client" && (
@@ -334,6 +346,7 @@ export default function DealWindow(props: {
                 />
               ))}
             </div>
+            <FaultLine fault={fault} at="/facts" />
             {open && dirty && (
               <div className="actions">
                 <button
@@ -386,6 +399,7 @@ function ReturnPart(props: {
   deal: DealFull;
   busy: boolean;
   reasons: string[];
+  refused: ReactNode;
   onSend: (path: string, body: object) => Promise<boolean>;
 }) {
   const { deal } = props;
@@ -461,6 +475,7 @@ function ReturnPart(props: {
               />
             </label>
           )}
+          {props.refused}
           <div className="actions">
             <button
               className="primary compact"
