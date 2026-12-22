@@ -24,6 +24,12 @@ def client_ip(request) -> str | None:
 
 def record(action: str, *, actor=None, request=None, obj=None, data: dict | None = None):
     """Добавляет 1 запись. Не передавайте в data пароли, ключи и токены."""
+    later = getattr(actor, "view_log", None)
+    if later is not None:
+        # Просмотр чужого экрана (S96): база закрыта на запись. Строку запишет viewing.respond()
+        # после запроса — от имени того, кто смотрит.
+        later.append({"action": action, "obj": obj, "data": data or {}})
+        return None
     if actor is not None and not getattr(actor, "is_authenticated", False):
         actor = None
     return AuditLog.objects.create(

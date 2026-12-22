@@ -87,13 +87,19 @@ def respond(request, login: LoginSession, get_response):
         return JsonResponse({"error": "view_over"}, status=409)
     if request.method not in READ or request.path.startswith(CLOSED):
         return _refuse()
-    request.user = login.view.target
-    request.user.viewed = True  # второй фактор уже прошёл тот, кто смотрит
+    viewer, target = login.view.viewer, login.view.target
+    request.user = target
+    target.viewed = True  # второй фактор уже прошёл тот, кто смотрит
+    target.view_log = []
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION READ ONLY")
         response = get_response(request)
         transaction.set_rollback(True)  # записей нет: сохранять нечего
+    if response.status_code < 400:
+        for row in target.view_log:
+            row["data"] = {**row["data"], "viewed_as": target.email}
+            record(**row, actor=viewer, request=request)
     return response
 
 

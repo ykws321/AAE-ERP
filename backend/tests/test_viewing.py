@@ -9,8 +9,9 @@ from django.utils import timezone
 
 from apps.accounts.models import LoginSession, Role, RoleGrant, SectionOff, User, ViewAs
 from apps.accounts.roles import SECTIONS
+from apps.agent.models import Draft, Run
 from apps.audit.models import AuditLog
-from apps.channels.models import Channel
+from apps.channels.models import Channel, Dialog, Message
 from config.api import api
 
 from .conftest import do_login, post_json
@@ -247,6 +248,59 @@ def test_number_is_not_linked_in_the_name_of_the_employee(client, make_user, mon
     assert begin(client, owner, head).status_code == 200
     assert said(client.get(path)) == ONLY
     assert asked == ["n1"]
+
+
+@pytest.fixture
+def chat(make_user):
+    """Диалог с клиентом, черновик агента и ответ агента в стол."""
+    number = Channel.objects.create(code="n1", title="Номер 1", kind=Channel.Kind.WHATSAPP)
+    dialog = Dialog.objects.create(channel=number, chat_id="77001112233@c.us", title="Клиент")
+    asked = Message.objects.create(
+        dialog=dialog, direction="in", kind="text", text="Есть глазурь?", sent_at=timezone.now()
+    )
+    Draft.objects.create(dialog=dialog, message=asked, status="ready", text="Да, есть")
+    Run.objects.create(dialog=dialog, message=asked, skill="first_reply", function="learn",
+                       status="shadow", text="Да")  # fmt: skip
+    return dialog
+
+
+def test_reading_the_client_texts_is_logged_on_the_viewer(client, make_user, chat):
+    """Чтение переписки пишется в журнал и в просмотре — от имени того, кто смотрит."""
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    do_login(client, owner.email)
+    assert begin(client, owner, head).status_code == 200
+    assert client.get("/api/v1/agent/runs").json()["total"] == 1
+    row = AuditLog.objects.get(action="agent.runs_opened")
+    assert (row.actor, row.data["viewed_as"]) == (owner, head.email)
+    # Отказ не пишет, что текст прочитан.
+    assert client.get("/api/v1/agent/runs", {"offset": -1}).status_code == 422
+    assert AuditLog.objects.filter(action="agent.runs_opened").count() == 1
+
+
+def test_dialog_opens_in_the_view_on_a_fresh_base(client, make_user, chat):
+    """Настройку расшифровки ещё никто не менял: строки в базе нет, чтение её не создаёт."""
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    do_login(client, owner.email)
+    assert begin(client, owner, head).status_code == 200
+    feed = client.get(f"/api/v1/chat/dialogs/{chat.pk}/messages")
+    assert (feed.status_code, len(feed.json()["items"])) == (200, 1)
+
+
+def test_draft_is_seen_but_not_closed_in_the_view(client, make_user, chat):
+    owner = make_user(email="owner@example.kz", role=Role.PLATFORM_OWNER)
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    do_login(client, owner.email)
+    assert begin(client, owner, head).status_code == 200
+    path = f"/api/v1/agent/dialogs/{chat.pk}/draft"
+    assert client.get(path).json()["draft"]["text"] == "Да, есть"
+    Message.objects.create(dialog=chat, direction="out", kind="text", text="Есть, 20 кг",
+                           status="delivered", remote_id="r2", sent_at=timezone.now())  # fmt: skip
+    assert said(client.get(path)) == (200, {"draft": None})
+    assert Draft.objects.get().status == "ready"  # закроет его сам сотрудник или система
+    assert second_device(head.email).get(path).json() == {"draft": None}
+    assert Draft.objects.get().status == "used"
 
 
 def said_only(answer) -> bool:

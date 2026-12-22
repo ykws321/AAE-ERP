@@ -50,7 +50,7 @@ def tick(monkeypatch):
 
 
 def enable(*kinds, **texts):
-    service._auto_rows()
+    service._auto_rows(create=True)
     for kind in kinds:
         row = AutoMessage.objects.get(kind=kind)
         row.enabled, row.enabled_at = True, timezone.now()
