@@ -1,0 +1,200 @@
+// Окна и меню за кнопками (T62). audit.cjs открывает карточки списков, а этот обход нажимает
+// каждую кнопку раздела и его окон и снимает то, что открылось: форму, меню, подтверждение,
+// строку ошибки. Записи не уходят: каждый запрос, кроме чтения, обход обрывает сам.
+// node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
+const fs = require("fs");
+const path = require("path");
+const { chromium } = require("@playwright/test");
+const { measure } = require("./measure.cjs");
+
+const [base, email, passwordFile, out, size, scheme = "light", only = ""] = process.argv.slice(2);
+const [width, height] = size.split("x").map(Number);
+const phone = width <= 860;
+const role = email.split("@")[0].replace(/^audit-/, "");
+// Просмотр прайса — чтение: у него длинный запрос, поэтому POST.
+const READS = /\/(prices\/preview|login|csrf)/;
+const CARD = "(^| )(order-card|deal-card|row|chat-row|prospect-row)( |$)";
+const OPEN = "dialog[open], .flyout, [role=menu]";
+
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width, height },
+    colorScheme: scheme,
+    hasTouch: phone,
+    locale: "ru-RU",
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  let entered = false;
+  let stopped = 0;
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    if (!entered || request.method() === "GET" || READS.test(request.url()))
+      return route.continue();
+    stopped += 1;
+    return route.abort();
+  });
+  const crashes = [];
+  page.on("pageerror", (error) => crashes.push(error.message.slice(0, 160)));
+  // Где искать кнопки: открытое меню, иначе верхнее окно, иначе страница.
+  await page.addInitScript(() => {
+    window.auditRoot = () =>
+      [...document.querySelectorAll(".flyout, [role=menu]")].findLast((el) =>
+        el.checkVisibility(),
+      ) ??
+      [...document.querySelectorAll("dialog[open]")].at(-1) ??
+      document.querySelector("main.page");
+  });
+  await page.goto(base);
+  await page.locator("input[type=email]").fill(email);
+  await page.locator("input[type=password]").fill(fs.readFileSync(passwordFile, "utf8").trim());
+  await page.locator("button[type=submit]").click();
+  await page.locator("main.page").waitFor();
+  entered = true;
+  const me = await page.evaluate(() => fetch("/api/v1/me").then((answer) => answer.json()));
+
+  const settle = async () => {
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(300);
+  };
+  const open = async (hash) => {
+    await page.goto(`${base}?r=${Math.random()}${hash}`);
+    await page.locator("main.page h1").first().waitFor({ state: "attached" });
+    await settle();
+  };
+  // Что открыто: окна и меню, поля и ошибки. Разница после нажатия — повод для снимка.
+  const state = () =>
+    page.evaluate((layers) => {
+      const seen = (el) => el.checkVisibility();
+      const windows = [...document.querySelectorAll("dialog[open]")];
+      const top = windows.at(-1) ?? document.querySelector("main.page");
+      const fields = [...(top?.querySelectorAll("input,select,textarea") ?? [])].filter(seen);
+      return {
+        hash: location.hash,
+        windows: windows.length,
+        layers: [...document.querySelectorAll(layers)].filter(seen).length,
+        title: top?.querySelector("h1,h2")?.textContent ?? "",
+        fields: fields.length,
+        errors: [...document.querySelectorAll("[role=alert]")].filter(seen).length,
+      };
+    }, OPEN);
+  const buttons = () =>
+    page.evaluate((card) => {
+      const root = window.auditRoot();
+      return [...root.querySelectorAll("button")]
+        .map((button, index) => ({
+          index,
+          text: (
+            (button.textContent ?? "").trim() ||
+            button.getAttribute("aria-label") ||
+            button.title ||
+            button.className
+          )
+            .replace(/\s+/g, " ")
+            .slice(0, 60),
+          on: button.checkVisibility() && !button.disabled,
+          card: new RegExp(card).test(button.className),
+        }))
+        .filter((one) => one.on);
+    }, CARD);
+  const press = async (index) => {
+    await page.evaluate((at) => {
+      const root = window.auditRoot();
+      const button = [...root.querySelectorAll("button")][at];
+      button?.scrollIntoView({ block: "center" });
+      button?.click();
+    }, index);
+    await settle();
+  };
+
+  const report = [];
+  const seen = new Set();
+  let pressed = 0;
+  const shoot = async (code, trail) => {
+    const file = `${role}-${width}-${scheme}-${code}-${String(report.length).padStart(3, "0")}.png`;
+    await page.screenshot({ path: path.join(out, file) });
+    report.push({
+      code,
+      view: trail,
+      file,
+      ...(await page.evaluate(measure, phone)),
+      failures: [],
+    });
+    const body = page.locator("dialog[open] .modal-body").last();
+    if (!(await body.count())) return;
+    const rest = await body.evaluate((el) => el.scrollHeight - el.clientHeight);
+    if (rest < 60) return;
+    await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await page.waitForTimeout(150);
+    const low = file.replace(".png", "n.png");
+    await page.screenshot({ path: path.join(out, low) });
+    report.push({ code, view: `${trail}, низ`, file: low, found: [], steps: [], failures: [] });
+    await body.evaluate((el) => (el.scrollTop = 0));
+  };
+  // Кнопки места или окна: нажать, снять новое, закрыть. back возвращает к началу.
+  const walk = async (code, trail, depth, back) => {
+    const start = await state();
+    let first = true;
+    for (const one of await buttons()) {
+      const kind = one.card ? "карточка" : one.text.replace(/\d+/g, "N").replace(/«.*?»/g, "«»");
+      const where = depth ? start.title.replace(/\d+/g, "N").split(/[:·]/)[0] : code;
+      const key = `${where}|${one.card ? `${trail}|` : ""}${kind}`;
+      if (seen.has(key) || /^(Закрыть|Выйти)/.test(one.text)) continue;
+      seen.add(key);
+      if (!first && JSON.stringify(await state()) !== JSON.stringify(start)) await back();
+      first = false;
+      await press(one.index);
+      pressed += 1;
+      const now = await state();
+      const name = `${trail} → ${one.card ? "карточка" : one.text}`;
+      if (now.hash !== start.hash && now.windows <= start.windows) continue;
+      const grown = now.windows > start.windows;
+      const changed =
+        grown ||
+        now.layers > start.layers ||
+        now.fields !== start.fields ||
+        now.errors > start.errors ||
+        (now.windows === start.windows && now.title !== start.title);
+      if (!changed) continue;
+      await shoot(code, name);
+      if (depth >= 2 || (!grown && now.layers <= start.layers)) continue;
+      await walk(code, name, depth + 1, async () => {
+        await back();
+        await press(one.index);
+      });
+    }
+  };
+
+  for (const code of me.menu.filter((item) => !only || only.split(",").includes(item))) {
+    await open(`#/${code}`);
+    const views = page.locator(phone ? ".view-chips button" : ".view-list button");
+    const places = [];
+    for (let at = 0; at < (await views.count()); at += 1) {
+      await views.nth(at).click();
+      await page.waitForTimeout(250);
+      places.push(await page.evaluate(() => location.hash));
+    }
+    for (const place of places.length ? places : [`#/${code}`]) {
+      try {
+        await open(place);
+        await walk(code, place, 0, () => open(place));
+      } catch (error) {
+        console.log("НЕ ПРОЙДЕНО", place, String(error).split("\n")[0].slice(0, 200));
+      }
+    }
+  }
+  fs.writeFileSync(
+    path.join(out, `${role}-${width}-${scheme}${only ? `-${only.split(",")[0]}` : ""}.json`),
+    JSON.stringify(report, null, 1),
+  );
+  console.log(
+    `${role} ${size} ${scheme} ${only}: нажато ${pressed}, снимков ${report.length}, записей остановлено ${stopped}, сбоев ${crashes.length}`,
+  );
+  for (const line of new Set(crashes)) console.log("СБОЙ", line);
+  await browser.close();
+})().catch((error) => {
+  console.error(String(error).slice(0, 400));
+  process.exit(1);
+});

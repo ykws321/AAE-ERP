@@ -1607,6 +1607,19 @@ def client_messages(client_id: int, limit: int) -> list[Message]:
     return list(rows)[::-1]
 
 
+def last_contacts(client_ids) -> dict[int, datetime]:
+    """Последняя переписка или звонок с клиентом (T62): клиент → время. Клиента без переписки нет.
+
+    Исходящее идёт в счёт, только когда ушло. Личные и служебные диалоги не считаются."""
+    rows = (
+        Message.objects.filter(dialog__client_id__in=list(client_ids), dialog__is_personal=False,
+                               dialog__is_staff=False)
+        .filter(Q(direction=Message.Direction.IN) | Q(status__in=Message.GONE))
+        .order_by().values_list("dialog__client_id").annotate(at=Max("sent_at"))
+    )  # fmt: skip
+    return dict(rows)
+
+
 def client_texts(since: datetime) -> list[Message]:
     """Сообщения клиентов с карточкой с момента since для поиска вопросов о товаре (S80): текст
     или расшифровка голосового. Истории, личных и служебных диалогов нет."""

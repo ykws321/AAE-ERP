@@ -22,6 +22,8 @@ export type Client = {
   site: string;
   note: string;
   manager_name: string;
+  // Менеджер последнего заказа или сделки, когда поле карточки пустое.
+  owner_name: string;
   last_contact_on: string | null;
   next_contact_on: string | null;
   next_step: string;
@@ -29,8 +31,10 @@ export type Client = {
   mailing_consent: boolean;
   mailing_consent_at: string | null;
   contacts: Contact[];
-  // Лид: открытая сделка в воронке «Новый клиент» (S70). Ставит только список.
+  // Лид: открытая сделка в воронке «Новый клиент» (S70).
   lead: boolean;
+  // Дни без заказа и порог: только в списке «Под риском» (T62).
+  rhythm: { days: number; threshold: number; status: string } | null;
 };
 
 export type ClientPage = { total: number; cities: string[]; items: Client[] };
@@ -294,6 +298,8 @@ export type FunnelSettings = {
 
 export type Board = {
   stages: { code: string; total: number; deals: Deal[] }[];
+  // Открытые сделки по воронкам: код воронки → число.
+  funnels: Record<string, number>;
   won: number;
   lost: number;
 };
@@ -1675,6 +1681,7 @@ export type Claim = {
   deal_id: number;
   owner: string;
   order_id: number | null;
+  order_open: boolean;
   product: { id: number; name: string } | null;
   batch: string;
   problem: string;
@@ -1799,6 +1806,8 @@ export type PayCheck = {
   id: number;
   day: string;
   order_id: number | null;
+  // Сотрудник откроет этот заказ. Иначе номер — текст, а не ссылка.
+  order_open: boolean;
   number: string;
   client_id: number | null;
   client: string;
@@ -1819,7 +1828,7 @@ export type PayCheck = {
 export type PayChecks = {
   day: string;
   scope: string;
-  counts: { new: number; due: number; unpaid: number; paid: number };
+  counts: { new: number; due: number; waiting: number; unpaid: number; paid: number };
   rows: PayCheck[];
 };
 

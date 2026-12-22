@@ -630,7 +630,17 @@ MUTATIONS = [
     ("apps/claims/service.py", '    _need(user, "claims.decide")', "    pass"),
     ("apps/claims/service.py", '    _need(user, "claims.execute")', "    pass"),
     ("apps/claims/service.py", '        _stage(item, "check")', "        pass"),
-    ("apps/claims/service.py", '        _stage(item, "accepted")\n        facts', "        facts"),
+    (
+        "apps/claims/service.py",
+        '        _stage(item, "accepted")\n        # Прежний заказ',
+        "        # Прежний заказ",
+    ),
+    ("apps/claims/service.py", 'if data.get("order_id") == item.order_id:', "if False:"),
+    (
+        "apps/orders/service.py",
+        "visible(user).filter(pk__in=ids)",
+        "Order.objects.filter(pk__in=ids)",
+    ),
     (
         "apps/claims/service.py",
         '"late": status != "closed" and due < timezone.now()',

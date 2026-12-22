@@ -2,13 +2,15 @@ import { useContext, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatMoment } from "../format";
+import { DOT, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
-import { problemText } from "../hooks";
-import { OpenSection } from "../nav";
+import { problemText, usePhone } from "../hooks";
+import { dayViews, quietLists } from "../dayViews";
+import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
-import { ErrorLine, PageTitle } from "../ui";
+import { nameText } from "../dialogName";
+import { ErrorLine, SectionHead } from "../ui";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
 import { DealCard, ScopeSwitch } from "./Funnel";
@@ -16,6 +18,7 @@ import LeadForm from "./LeadForm";
 import { OrderCard } from "./Orders";
 import OrderWindow from "./OrderWindow";
 import { DayBlocks, DayTiles } from "./RoleDay";
+import ClientName from "./ClientName";
 
 // Главный экран роли. Отдел продаж: просроченные задачи, задачи на сегодня, новые лиды,
 // сделки без задачи. Директор и бухгалтер: деньги, согласования, обмен с 1С (S47).
@@ -121,7 +124,7 @@ export default function MyDay({ me }: { me: Me }) {
     }
   }
 
-  // Клиенты по ритму: кто должен заказать и кто под риском. Нажатие открывает карточку.
+  // Клиенты по ритму: кто должен заказать и кто под риском. Имя открывает карточку.
   function clients(title: string, rows: RhythmRow[]) {
     if (rows.length === 0) return null;
     return (
@@ -134,7 +137,9 @@ export default function MyDay({ me }: { me: Me }) {
           {rows.map((row) => (
             <li key={row.client_id}>
               <span>
-                <b>{row.client}</b>
+                <b>
+                  <ClientName id={row.client_id} name={row.client} />
+                </b>
                 <small className="num">
                   {[
                     row.status === "active"
@@ -143,7 +148,7 @@ export default function MyDay({ me }: { me: Me }) {
                     scope === "all" ? row.owner : "",
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </span>
               <span className={row.status === "active" ? "badge" : "badge status-refused"}>
@@ -157,22 +162,22 @@ export default function MyDay({ me }: { me: Me }) {
   }
 
   function tasks(title: string, rows: TaskItem[]) {
+    if (rows.length === 0) return null;
     return (
       <section className="day-block">
         <h2>
           {title}
           <span className="num">{rows.length}</span>
         </h2>
-        {rows.length === 0 && <p className="muted">{t.day.none}</p>}
         <ul className="task-list">
           {rows.map((task) => (
             <li key={task.id}>
               <button className="task-open" type="button" onClick={() => setOpen(task.deal_id)}>
-                <b>{task.client}</b>
+                <b>{nameText(task.client)}</b>
                 <small className={task.overdue ? "late num" : "num"}>
                   {[taskText(task), formatMoment(task.due_at), scope === "all" ? task.assignee : ""]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </button>
               <button
@@ -190,20 +195,31 @@ export default function MyDay({ me }: { me: Me }) {
     );
   }
 
+  // Представления дня (T62): всё сразу или 1 вид дел. Вид без дел уходит, экран — на «Весь день».
+  const views = dayViews(day, orders.length);
+  const [picked, setPicked] = useStartView("all");
+  const view = views.some((item) => item.key === picked) ? picked : "all";
+  useViews(views, view, setPicked);
+  const all = view === "all";
+  // Телефон: сначала дела, числа дня под ними — первый экран занят работой, а не нулями.
+  const phone = usePhone();
+  const shown = (key: string) => all || view === key;
+  // Пустые списки — 1 строкой: 4 заголовка со словом «Пусто» занимали весь первый экран.
+  const quiet = sales && day ? quietLists(day) : [];
+
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
+      <SectionHead>
         {sales && (
-          <span className="head-actions">
+          <>
             {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
             <button className="primary compact" type="button" onClick={() => setAdding(true)}>
               <Plus aria-hidden="true" />
               {t.deals.newLead}
             </button>
-          </span>
+          </>
         )}
-      </div>
+      </SectionHead>
       {error && <ErrorLine text={error} onRetry={reload} />}
       {roleError && <ErrorLine text={roleError} onRetry={reload} />}
       {alerts.map((alert) => (
@@ -215,15 +231,17 @@ export default function MyDay({ me }: { me: Me }) {
           )}
         </p>
       ))}
-      {!role && !roleError && <p className="muted">{t.loading}</p>}
-      {sales && !day && !error && role && <p className="muted">{t.loading}</p>}
-      {sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
-      {role && <DayTiles day={role} />}
+      {!role && !roleError && <p className="muted loading">{t.loading}</p>}
+      {sales && !day && !error && role && <p className="muted loading">{t.loading}</p>}
+      {all && sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
+      {all && role && !phone && <DayTiles day={role} menu={me.menu} />}
       <div className="day-grid">
-        {role && <DayBlocks day={role} onChanged={reload} />}
-        {sales && (role?.arrived ?? 0) > 0 && <ArrivedBlock turn={turn} onChanged={reload} />}
-        {sales && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
-        {(role?.payments ?? 0) > 0 && (
+        {all && role && <DayBlocks day={role} onChanged={reload} />}
+        {all && sales && (role?.arrived ?? 0) > 0 && (
+          <ArrivedBlock turn={turn} onChanged={reload} />
+        )}
+        {all && sales && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
+        {all && (role?.payments ?? 0) > 0 && (
           <section className="day-block">
             <h2>
               {t.day.payments}
@@ -241,7 +259,7 @@ export default function MyDay({ me }: { me: Me }) {
             </p>
           </section>
         )}
-        {role?.purchases != null && (role.purchases > 0 || me.role === "purchaser") && (
+        {all && role?.purchases != null && (role.purchases > 0 || me.role === "purchaser") && (
           <PurchaseBlock
             turn={turn}
             onChanged={reload}
@@ -249,7 +267,7 @@ export default function MyDay({ me }: { me: Me }) {
             showEmpty={me.role === "purchaser"}
           />
         )}
-        {seesOrders && orders.length > 0 && (
+        {shown("orders") && seesOrders && orders.length > 0 && (
           <section className="day-block">
             <h2>
               {t.day.orders}
@@ -263,62 +281,60 @@ export default function MyDay({ me }: { me: Me }) {
               />
             ))}
             {orders.length > ORDERS_SHOWN && (
-              <p className="day-line num">
+              <button
+                className="link num day-more"
+                type="button"
+                onClick={() => openSection("orders")}
+              >
                 {t.day.ordersMore(orders.length - ORDERS_SHOWN)}
-                <button
-                  className="ghost compact"
-                  type="button"
-                  onClick={() => openSection("orders")}
-                >
-                  {t.day.openOrders}
-                </button>
-              </p>
+              </button>
             )}
           </section>
         )}
         {sales && day && (
           <>
-            {tasks(t.day.overdue, day.overdue)}
-            {tasks(t.day.today, day.today)}
-            {clients(t.rhythm.atRisk, day.risk)}
-            {clients(t.rhythm.dueToday, day.due)}
-            <section className="day-block">
-              <h2>
-                {t.day.leads}
-                <span className="num">{day.leads.length}</span>
-              </h2>
-              {day.leads.length === 0 && <p className="muted">{t.day.none}</p>}
-              {day.leads.map((deal) => (
-                <DealCard
-                  key={deal.id}
-                  deal={deal}
-                  showOwner={scope === "all"}
-                  onOpen={() => setOpen(deal.id)}
-                />
-              ))}
-            </section>
-            <section className="day-block">
-              <h2>
-                {t.day.idle}
-                <span className="num">{day.idle.length}</span>
-              </h2>
-              {day.idle.length === 0 ? (
-                <p className="muted">{t.day.none}</p>
-              ) : (
+            {shown("tasks") && tasks(t.day.overdue, day.overdue)}
+            {shown("tasks") && tasks(t.day.today, day.today)}
+            {shown("clients") && clients(t.rhythm.atRisk, day.risk)}
+            {shown("clients") && clients(t.rhythm.dueToday, day.due)}
+            {shown("deals") && day.leads.length > 0 && (
+              <section className="day-block">
+                <h2>
+                  {t.day.leads}
+                  <span className="num">{day.leads.length}</span>
+                </h2>
+                {day.leads.map((deal) => (
+                  <DealCard
+                    key={deal.id}
+                    deal={deal}
+                    showOwner={scope === "all"}
+                    onOpen={() => setOpen(deal.id)}
+                  />
+                ))}
+              </section>
+            )}
+            {shown("deals") && day.idle.length > 0 && (
+              <section className="day-block">
+                <h2>
+                  {t.day.idle}
+                  <span className="num">{day.idle.length}</span>
+                </h2>
                 <p className="muted">{t.day.idleHint}</p>
-              )}
-              {day.idle.map((deal) => (
-                <DealCard
-                  key={deal.id}
-                  deal={deal}
-                  showOwner={scope === "all"}
-                  onOpen={() => setOpen(deal.id)}
-                />
-              ))}
-            </section>
+                {day.idle.map((deal) => (
+                  <DealCard
+                    key={deal.id}
+                    deal={deal}
+                    showOwner={scope === "all"}
+                    onOpen={() => setOpen(deal.id)}
+                  />
+                ))}
+              </section>
+            )}
           </>
         )}
       </div>
+      {all && quiet.length > 0 && <p className="muted">{t.day.quiet(quiet)}</p>}
+      {all && role && phone && <DayTiles day={role} menu={me.menu} />}
       {open !== null && (
         <DealWindow
           me={me}

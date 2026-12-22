@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
-import { clockOptions, formatMoment, formatStamp } from "../format";
+import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type {
@@ -14,10 +14,10 @@ import type {
   SecretRow,
   VoiceState,
 } from "../types";
-import { ErrorLine, Modal, PageTitle, PasswordField, TextField } from "../ui";
+import { ErrorLine, Modal, PasswordField, SectionHead, TextField } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
 import OnecPart from "./OnecPart";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { EffortField, ModelField } from "./EngineFields";
 
 const API = "/api/v1/console/secrets";
@@ -236,7 +236,7 @@ function AgentBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{t.agent.block}</h2>
       <p className="muted">{t.agent.blockHint}</p>
-      {!policy && !error && <p className="muted">{t.loading}</p>}
+      {!policy && !error && <p className="muted loading">{t.loading}</p>}
       {policy && (
         <form className="form agent-form" onSubmit={save}>
           {!policy.key_set && <p className="form-hint">{t.agent.noKey}</p>}
@@ -333,7 +333,7 @@ function VoiceBlock({ turn }: { turn: number }) {
     <section className="console-block">
       <h2>{t.console.voice}</h2>
       <p className="muted">{t.console.voiceHint}</p>
-      {!state && !error && <p className="muted">{t.loading}</p>}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && (
         <form className="form agent-form" onSubmit={save}>
           <fieldset className="checks">
@@ -533,7 +533,7 @@ function JobsBlock() {
               <div>
                 <b>{t.console.worker}</b>
                 <small>
-                  {`${t.console.jobsQueued}: ${state.queued} · ${t.console.jobsRunning}: ${state.running} · ${t.console.jobsFailed}: ${state.failed_day}`}
+                  {`${t.console.jobsQueued}: ${state.queued}\u00a0· ${t.console.jobsRunning}: ${state.running}\u00a0· ${t.console.jobsFailed}: ${state.failed_day}`}
                 </small>
               </div>
               <span className={`badge ${state.worker_alive ? "state-on" : "state-failed"}`}>
@@ -569,7 +569,7 @@ function JobsBlock() {
 const VIEWS = ["health", "onec", "keys", "agent", "numbers", "summary"];
 
 export default function Console() {
-  const [view, setView] = useState("health");
+  const [view, setView] = useStartView("health");
   useViews(
     VIEWS.map((key) => ({ key, label: t.console.views[key] })),
     view,
@@ -581,20 +581,30 @@ export default function Console() {
   // Ключ задан или удалён: блок агента читает настройку заново.
   const [keysTurn, setKeysTurn] = useState(0);
   const [error, setError] = useState("");
+  // Ошибка чтения стоит в своём представлении: чужая красная строка сбивает с толку (T62).
+  const [unread, setUnread] = useState<{ keys?: string; numbers?: string }>({});
+  const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const failed = (part: "keys" | "numbers") => (problem: unknown) =>
+      active && setUnread((now) => ({ ...now, [part]: problemText(problem) }));
     getJson<Rows>(API)
       .then((data) => active && setRows(data.items))
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch(failed("keys"));
     getJson<ChatChannels>("/api/v1/chat/channels")
       .then((data) => active && setChannels(data))
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch(failed("numbers"));
     return () => {
       active = false;
     };
-  }, []);
+  }, [turn]);
+
+  const again = () => {
+    setUnread({});
+    setTurn((value) => value + 1);
+  };
 
   async function clear(name: string) {
     if (!window.confirm(t.console.clearAsk)) return;
@@ -622,10 +632,8 @@ export default function Console() {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      {error && <ErrorLine text={error} />}
+      <SectionHead />
+      {view === "keys" && error && <ErrorLine text={error} />}
       {/* 1 блок в представлении: заголовок блока повторил бы заголовок страницы. */}
       <div
         className="console-view"
@@ -643,7 +651,8 @@ export default function Console() {
           <section className="console-block">
             <h2>{t.console.keys}</h2>
             <p className="muted">{t.console.keysHint}</p>
-            {!rows && !error && <p className="muted">{t.loading}</p>}
+            {unread.keys && <ErrorLine text={unread.keys} onRetry={again} />}
+            {!rows && !unread.keys && <p className="muted loading">{t.loading}</p>}
             <ul className="keys">
               {(rows ?? []).map((row) => (
                 <li key={row.name}>
@@ -687,6 +696,8 @@ export default function Console() {
           <section className="console-block">
             <h2>{t.console.channels}</h2>
             <p className="muted">{t.console.channelsHint}</p>
+            {unread.numbers && <ErrorLine text={unread.numbers} onRetry={again} />}
+            {!channels && !unread.numbers && <p className="muted loading">{t.loading}</p>}
             {channels && channels.items.length === 0 && (
               <p className="muted">{t.console.noChannels}</p>
             )}
@@ -698,7 +709,7 @@ export default function Console() {
                     <small>
                       {[t.chatKinds[channel.kind], t.chatModes[channel.mode]]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .join(DOT)}
                     </small>
                   </div>
                   <span className={`badge state-${channel.state}`}>

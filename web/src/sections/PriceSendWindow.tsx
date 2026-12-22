@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatDate } from "../format";
+import { DOT, formatDate } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
+import { nameText } from "../dialogName";
 import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/prices";
@@ -64,7 +65,7 @@ export default function PriceSendWindow(props: {
         caption,
         list_id: props.listId,
       });
-      props.onClose(p.sent(client.name));
+      props.onClose(p.sent(nameText(client.name)));
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -94,7 +95,7 @@ export default function PriceSendWindow(props: {
                     <button type="button" onClick={() => setClient(row)}>
                       <span>
                         <b>{row.name}</b>
-                        <small>{[row.city, row.activity].filter(Boolean).join(" · ")}</small>
+                        <small>{[row.city, row.activity].filter(Boolean).join(DOT)}</small>
                       </span>
                     </button>
                   </li>
@@ -106,8 +107,8 @@ export default function PriceSendWindow(props: {
         {client && (
           <div className="price-client">
             <span>
-              <b>{client.name}</b>
-              <small>{[client.city, client.activity].filter(Boolean).join(" · ")}</small>
+              <b>{nameText(client.name)}</b>
+              <small>{[client.city, client.activity].filter(Boolean).join(DOT)}</small>
             </span>
             <button className="link" type="button" onClick={() => setClient(null)}>
               {p.otherClient}

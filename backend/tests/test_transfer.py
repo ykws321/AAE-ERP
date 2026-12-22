@@ -131,6 +131,16 @@ def test_load_shows_disabled_people_who_still_have_work(client, staff, work):
     assert rows == {"Алия", "Ерлан"}
 
 
+def test_people_with_the_same_first_name_are_told_apart(client, staff, work):
+    # Нагрузка и окно передачи зовут человека по имени и фамилии: 2 Тимура — 2 разные строки (T62).
+    User.objects.filter(pk=staff["m1"].pk).update(last_name="Ахметов")
+    User.objects.filter(pk=staff["m2"].pk).update(first_name="Тимур", last_name="Садыков")
+    login(client, staff["head"])
+    names = {row["name"] for row in client.get(TODAY).json()["load"]}
+    assert {"Тимур Ахметов", "Тимур Садыков"} <= names
+    assert client.get(f"{DEALS}/work/{staff['m1'].pk}").json()["name"] == "Тимур Ахметов"
+
+
 def test_service_checks_the_right_itself(staff, work):
     # Модуль проверяет право сам: вызов не из маршрута API тоже не обходит его.
     from apps.deals import service

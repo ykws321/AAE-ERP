@@ -21,7 +21,7 @@ export const METHODS = [
 export function stateText(row: PayCheck): string {
   const state = p.states[row.state] ?? row.state;
   if (row.state === "paid" && row.method)
-    return `${state} · ${p.methods[row.method] ?? row.method}`;
+    return `${state}\u00a0· ${p.methods[row.method] ?? row.method}`;
   if (row.state === "waiting" && row.wait_until)
     return `${state} ${p.waitUntil(formatDate(row.wait_until))}`;
   return state;
@@ -33,14 +33,6 @@ export function whoText(row: PayCheck): string {
   if (row.source && row.source !== "person") return p.sources[row.source] ?? "";
   if (!row.checked_by) return "";
   return p.checked(row.checked_by, formatMoment(row.checked_at));
-}
-
-// Документ строки: заказ CRM, иначе накладная 1С.
-export function docText(row: PayCheck): string {
-  const parts = [];
-  if (row.order_id !== null) parts.push(p.order(row.order_id));
-  if (row.number) parts.push(p.waybill(row.number));
-  return parts.join(" · ");
 }
 
 // Оплата 1С: сколько оплачено в 1С, если не вся сумма отмечена.
@@ -62,7 +54,7 @@ export function shiftDay(day: string, days: number): string {
   return moved.toISOString().slice(0, 10);
 }
 
-// Напоминание раз в час (T32): «Скрыть» убирает плашку на час. Время скрытия помнит браузер.
+// Напоминание раз в час (T32): «Скрыть» убирает полосу на час. Время скрытия помнит браузер.
 export const REMIND_KEY = "aae.payments.hidden";
 export const REMIND_MS = 3_600_000;
 
@@ -79,12 +71,12 @@ export function saveHiddenAt(store: Pick<Storage, "setItem"> | null, at: number)
   try {
     store?.setItem(REMIND_KEY, String(at));
   } catch {
-    // Браузер запретил хранилище: плашка вернётся при следующем открытии CRM.
+    // Браузер запретил хранилище: полоса вернётся при следующем открытии CRM.
   }
 }
 
-// Пора напомнить: плашку не скрывали или с «Скрыть» прошёл час. Время из будущего
-// (часы устройства перевели назад) плашку не держит.
+// Пора напомнить: полосу не скрывали или с «Скрыть» прошёл час. Время из будущего
+// (часы устройства перевели назад) полосу не держит.
 export function remindDue(hiddenAt: number, now: number): boolean {
   return hiddenAt <= 0 || hiddenAt > now || now - hiddenAt >= REMIND_MS;
 }

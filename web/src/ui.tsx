@@ -1,14 +1,270 @@
-import { useContext, useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import {
+  Children,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff, X } from "lucide-react";
+import { CircleHelp, Ellipsis, Eye, EyeOff, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { splitActions } from "./actions";
+import { groupSum } from "./format";
+import { usePhone, usePickedInView, useRoom } from "./hooks";
 import { useLeave } from "./motion";
 import { PageHeading } from "./nav";
+import { useLayer } from "./place";
 import { t } from "./strings";
+import { tileColumns } from "./tiles";
+import { showInWindow, startFocus } from "./windowFocus";
 
 // Заголовок страницы: каркас знает представление и раздел, раздел только ставит место.
 export function PageTitle() {
   return <h1>{useContext(PageHeading)}</h1>;
+}
+
+// Доска этапов: воронка сделок и заказы по этапам. Компьютер: столбцы рядом. Телефон: 1 этап и ряд
+// этапов над ним — до второго этапа не нужно листать все карточки первого (T62).
+export type StageColumn = {
+  key: string;
+  title: string;
+  total: number;
+  note?: string;
+  body: ReactNode;
+};
+
+export function StageBoard(props: { label: string; columns: StageColumn[] }) {
+  const phone = usePhone();
+  const [picked, setPicked] = useState("");
+  const { columns } = props;
+  const open =
+    columns.find((column) => column.key === picked) ??
+    columns.find((column) => column.total > 0) ??
+    columns[0];
+  const row = usePickedInView<HTMLDivElement>(open?.key);
+  const count = (column: StageColumn) => (
+    <span className="num">
+      {column.total}
+      {column.note && `\u00a0· ${column.note}`}
+    </span>
+  );
+  if (phone && open) {
+    return (
+      <>
+        <div className="stage-tabs" role="group" aria-label={props.label} ref={row}>
+          {columns.map((column) => (
+            <button
+              key={column.key}
+              type="button"
+              aria-pressed={column.key === open.key}
+              onClick={() => setPicked(column.key)}
+            >
+              {column.title}
+              <span className="num">{column.total}</span>
+            </button>
+          ))}
+        </div>
+        <section className="board-column" aria-label={open.title}>
+          {open.note && open.total > 0 && <p className="muted num">{open.note}</p>}
+          {open.body}
+        </section>
+      </>
+    );
+  }
+  return (
+    <div className="board">
+      {columns.map((column) => (
+        <section className="board-column" key={column.key} aria-label={column.title}>
+          <h3>
+            {column.title}
+            {count(column)}
+          </h3>
+          {column.body}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// Место для кнопок представления в шапке раздела (T62). Шапка на экране одна, поэтому и место одно.
+let headPlace: HTMLElement | null = null;
+const headReaders = new Set<() => void>();
+
+function setHeadPlace(node: HTMLElement | null) {
+  headPlace = node;
+  headReaders.forEach((read) => read());
+}
+
+function readHead(read: () => void) {
+  headReaders.add(read);
+  return () => {
+    headReaders.delete(read);
+  };
+}
+
+// Главная кнопка представления: стоит в шапке раздела, как у всех разделов. Раздел без шапки
+// («Сообщения») показывает её строкой над содержимым.
+export function HeadAction({ children }: { children: ReactNode }) {
+  const place = useSyncExternalStore(readHead, () => headPlace);
+  return place ? createPortal(children, place) : <div className="toolbar">{children}</div>;
+}
+
+// Шапка раздела, одна на все разделы (T62): заголовок, кнопки, подсказка. На телефоне имя раздела
+// стоит в верхней строке, представление — в капсуле: заголовок остаётся для чтения с экрана.
+export function SectionHead(props: { hint?: string | string[]; children?: ReactNode }) {
+  const actions = Children.toArray(props.children);
+  return (
+    <>
+      <div className="section-head">
+        <PageTitle />
+        <div className="head-actions">
+          {actions}
+          <span className="head-slot" ref={setHeadPlace} />
+        </div>
+      </div>
+      {props.hint && <PageHint text={props.hint} />}
+    </>
+  );
+}
+
+// Подсказка раздела. Длинная на телефоне свёрнута в 1 строку: сотрудник читает её 1 раз,
+// а место на экране она занимает каждый день (T62).
+const LONG_HINT = 90;
+
+export function PageHint({ text }: { text: string | string[] }) {
+  const [open, setOpen] = useState(false);
+  const parts = [text].flat();
+  const lines = parts.map((part) => (
+    <p className="muted hint-line" key={part}>
+      {part}
+    </p>
+  ));
+  if (parts.join(" ").length <= LONG_HINT) return lines;
+  return (
+    <div className={open ? "page-hint open" : "page-hint"}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <CircleHelp aria-hidden="true" />
+        {open ? t.shell.hintHide : t.shell.hintShow}
+      </button>
+      {lines}
+    </div>
+  );
+}
+
+// Редкие действия раздела за 1 кнопкой: главное действие остаётся на виду (T62).
+export type Action = {
+  label: string;
+  icon?: LucideIcon;
+  onPick?: () => void;
+  // Файл: пункт — ссылка на скачивание.
+  href?: string;
+  hint?: string;
+  danger?: boolean;
+  // Кнопка формы: сохраняет по нажатию и по Enter в поле.
+  submit?: boolean;
+  disabled?: boolean;
+};
+
+export function ActionMenu({
+  items,
+  text,
+  disabled,
+}: {
+  items: Action[];
+  text?: string;
+  disabled?: boolean;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  if (items.length === 0) return null;
+  return (
+    <>
+      <button
+        className={text ? "ghost with-icon" : "ghost icon-only"}
+        type="button"
+        disabled={disabled}
+        aria-label={t.shell.actions}
+        title={t.shell.actions}
+        aria-haspopup="true"
+        aria-expanded={anchor !== null}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
+      >
+        <Ellipsis aria-hidden="true" />
+        {text}
+      </button>
+      {anchor && (
+        <Flyout anchor={anchor} label={t.shell.actions} onClose={close}>
+          {items.map((item) => (
+            <ActionItem key={item.label} item={item} onPicked={close} />
+          ))}
+        </Flyout>
+      )}
+    </>
+  );
+}
+
+// 1 действие: кнопка или ссылка на файл. В меню класс не нужен: вид даёт само меню.
+function ActionItem(props: {
+  item: Action;
+  className?: string;
+  disabled?: boolean;
+  onPicked?: () => void;
+}) {
+  const { label, icon: Icon, onPick, href, hint, danger, submit } = props.item;
+  const look = [props.className, danger && "danger"].filter(Boolean).join(" ") || undefined;
+  const body = (
+    <>
+      {Icon && <Icon aria-hidden="true" />}
+      {label}
+    </>
+  );
+  if (href)
+    return (
+      <a className={look} href={href} title={hint} download onClick={props.onPicked}>
+        {body}
+      </a>
+    );
+  return (
+    <button
+      className={look}
+      type={submit ? "submit" : "button"}
+      title={hint}
+      disabled={props.disabled || props.item.disabled}
+      onClick={() => {
+        props.onPicked?.();
+        onPick?.();
+      }}
+    >
+      {body}
+    </button>
+  );
+}
+
+// Действия окна (T62): главное — 1 и всегда на виду. На компьютере рядом стоят ещё 2–4,
+// на телефоне остальные ждут в меню «Ещё»: раньше они закрывали половину окна.
+export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean }) {
+  const { shown, hidden } = splitActions(props.items, useRoom(), Boolean(props.main));
+  if (!props.main && props.items.length === 0) return null;
+  return (
+    <div className="order-actions">
+      {props.main && (
+        <ActionItem item={props.main} className="primary compact" disabled={props.busy} />
+      )}
+      {shown.map((item) => (
+        <ActionItem
+          key={item.label}
+          item={item}
+          className="ghost with-icon"
+          disabled={props.busy}
+        />
+      ))}
+      <ActionMenu items={hidden} text={t.shell.moreActions} disabled={props.busy} />
+    </div>
+  );
 }
 
 // Всплывающее меню у кнопки: меню профиля, группа «Управление» (S62). Стоит справа от кнопки
@@ -24,6 +280,7 @@ export function Flyout(props: {
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const { anchor, onClose } = props;
   useLeave(box);
+  useLayer(true, onClose);
 
   useEffect(() => {
     const menu = box.current;
@@ -31,13 +288,15 @@ export function Flyout(props: {
     const spot = anchor.getBoundingClientRect();
     const height = menu.offsetHeight;
     const width = menu.offsetWidth;
+    const under = spot.bottom + 8;
     if (spot.right + 8 + width <= window.innerWidth - 8) {
       // Справа от кнопки: колонка разделов на компьютере.
       const top = Math.max(8, Math.min(spot.top, window.innerHeight - height - 8));
       setPlace({ left: spot.right + 8, top });
     } else {
-      // Места справа нет (верхняя строка телефона): под кнопкой, по её правому краю.
-      setPlace({ left: Math.max(8, spot.right - width), top: spot.bottom + 8 });
+      // Места справа нет: под кнопкой, по её правому краю. Кнопка у низа окна — меню над ней.
+      const top = under + height > window.innerHeight - 8 ? spot.top - height - 8 : under;
+      setPlace({ left: Math.max(8, spot.right - width), top: Math.max(8, top) });
     }
     menu.querySelector<HTMLElement>("button, a")?.focus();
   }, [anchor]);
@@ -50,6 +309,8 @@ export function Flyout(props: {
     }
     function key(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
+      // Esc закрывает только меню: окно под ним остаётся.
+      event.preventDefault();
       onClose();
       anchor?.focus();
     }
@@ -73,8 +334,18 @@ export function Flyout(props: {
     >
       {props.children}
     </div>,
-    document.body,
+    // Окно (dialog) лежит в верхнем слое: меню из окна стоит внутри него, иначе оно под окном.
+    anchor?.closest("dialog") ?? document.body,
   );
+}
+
+// Ответ на нажатие в окне виден сразу (T62): строка встаёт над полосой кнопок, а не под ней.
+function useSeen(text: string) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (text) showInWindow(line.current);
+  }, [text]);
+  return line;
 }
 
 // Окно поверх экрана. Материал — плотная поверхность с тенью. На телефоне окно выезжает снизу.
@@ -85,25 +356,46 @@ export function Modal(props: {
   // Окно-карточка: свойства слева, работа справа.
   xl?: boolean;
   sticky?: boolean;
+  // Окно, которое сохраняет само: закрытие ждёт ответ. false — не сохранилось, окно остаётся.
+  beforeClose?: () => Promise<boolean>;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const heading = useId();
   useLeave(box);
+  // «Назад» закрывает окно так же, как крестик (D-201).
+  useLayer(true, () => {
+    if (!box.current?.open) return false;
+    leave();
+  });
+
+  function leave() {
+    if (!props.beforeClose) box.current?.close();
+    else void props.beforeClose().then((ready) => ready && box.current?.close());
+  }
 
   useEffect(() => {
     const dialog = box.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    startFocus(dialog).focus();
   }, []);
 
   return (
     <dialog
       ref={box}
+      tabIndex={-1}
       className={["modal", props.wide && "wide", props.xl && "xl"].filter(Boolean).join(" ")}
       aria-labelledby={heading}
       onClose={props.onClose}
+      onCancel={(event) => {
+        // Клавиша Esc: у окна с автосохранением она ждёт ответ, как крестик.
+        if (!props.beforeClose || event.target !== box.current) return;
+        event.preventDefault();
+        leave();
+      }}
       onClick={(event) => {
-        if (!props.sticky && event.target === box.current) box.current.close();
+        if (!props.sticky && event.target === box.current) leave();
       }}
     >
       <header className="modal-head">
@@ -113,13 +405,29 @@ export function Modal(props: {
           type="button"
           aria-label={t.close}
           title={t.close}
-          onClick={() => box.current?.close()}
+          onClick={leave}
         >
           <X aria-hidden="true" />
         </button>
       </header>
       <div className="modal-body">{props.children}</div>
     </dialog>
+  );
+}
+
+// Плитки чисел: сколько их в ряду, решает tileColumns по их числу и по ширине места.
+export function Tiles(props: { kind?: string; children: ReactNode }) {
+  const { mid, wide, full, tail } = tileColumns(Children.toArray(props.children).length);
+  const name = ["stat-tiles", props.kind, tail && "tail"].filter(Boolean).join(" ");
+  return (
+    <div className="tiles-box">
+      <div
+        className={name}
+        style={{ "--mid": mid, "--wide": wide, "--full": full } as CSSProperties}
+      >
+        {props.children}
+      </div>
+    </div>
   );
 }
 
@@ -145,17 +453,43 @@ export function Empty({
 export type Note = { ok: boolean; text: string } | null;
 
 export function NoteLine({ note }: { note: Note }) {
+  const line = useSeen(note?.text ?? "");
   if (!note) return null;
   return (
-    <p className={note.ok ? "ok-line" : "error"} role={note.ok ? "status" : "alert"}>
+    <p ref={line} className={note.ok ? "ok-line" : "error"} role={note.ok ? "status" : "alert"}>
       {note.text}
     </p>
   );
 }
 
-export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => void }) {
+// Поле суммы: пока человек не печатает, разряды разделены — «5 000 000», а не «5000000».
+export function MoneyInput({
+  value,
+  onChange,
+  ...rest
+}: Omit<ComponentProps<"input">, "value" | "onChange"> & {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [typing, setTyping] = useState(false);
   return (
-    <p className="error" role="alert">
+    <input
+      className="num"
+      inputMode="decimal"
+      autoComplete="off"
+      {...rest}
+      value={typing ? value : groupSum(value)}
+      onFocus={() => setTyping(true)}
+      onBlur={() => setTyping(false)}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  const line = useSeen(text);
+  return (
+    <p ref={line} className="error" role="alert">
       {text}{" "}
       {onRetry && (
         <button className="link" type="button" onClick={onRetry}>

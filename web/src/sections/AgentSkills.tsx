@@ -6,7 +6,7 @@ import { formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, HeadAction, Modal } from "../ui";
 
 const API = "/api/v1/agent/skills";
 const p = t.agentPage;
@@ -34,16 +34,17 @@ export default function AgentSkillsTab() {
     };
   }, [turn]);
 
-  if (!data) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  if (!data)
+    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
   return (
     <>
       {data.can_edit && (
-        <div className="toolbar">
+        <HeadAction>
           <button className="primary compact" type="button" onClick={() => setAdding(true)}>
             <Plus aria-hidden="true" />
             {p.newSkill}
           </button>
-        </div>
+        </HeadAction>
       )}
       {error && <ErrorLine text={error} />}
       {PARTS.map((part) => {
@@ -108,7 +109,8 @@ function SkillCard({ skill }: { skill: AgentSkill }) {
         </span>
       </header>
       {where && <p className="muted">{where}</p>}
-      <p className="muted num">{p.skillVersions(skill.versions)}</p>
+      {/* 1 версия видна в метке рядом с именем. */}
+      {skill.versions > 1 && <p className="muted num">{p.skillVersions(skill.versions)}</p>}
     </>
   );
 }
@@ -163,7 +165,7 @@ function SkillWindow(props: {
 
   return (
     <Modal title={skill?.title ?? p.history} onClose={props.onClose} wide sticky>
-      {!skill && !error && <p className="muted">{t.loading}</p>}
+      {!skill && !error && <p className="muted loading">{t.loading}</p>}
       {error && <ErrorLine text={error} />}
       {skill && (
         <div className="form">
@@ -255,7 +257,7 @@ function VersionRow(props: {
       </header>
       <p className="muted">
         {p.versionBy(version.author, formatMoment(version.created_at))}
-        {version.note ? ` · ${version.note}` : ""}
+        {version.note ? `\u00a0· ${version.note}` : ""}
       </p>
       {probe && !version.active && (
         <p className="muted num">

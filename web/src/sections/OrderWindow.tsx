@@ -21,10 +21,10 @@ import {
   X,
 } from "lucide-react";
 import { browserStore as storage } from "../browser";
-import { getJson, postJson, upload } from "../api";
+import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatMoment } from "../format";
-import { problemText, useDebounced } from "../hooks";
+import { DOT, formatDate, formatMoment, formatMoney } from "../format";
+import { problemText, useDebounced, usePickedInView } from "../hooks";
 import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox } from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
@@ -33,12 +33,14 @@ import {
   baseQuantity,
   checkLevel,
   draftFrom,
+  fileTitle,
   isManual,
   isShort,
   onecSaleText,
   lineAmount,
   lineBody,
   loadOrdersSetup,
+  mainAction,
   money,
   orderSum,
   plainNumber,
@@ -48,6 +50,7 @@ import {
   stockText,
 } from "../orders";
 import type { DraftLine } from "../orders";
+import { canWrite } from "../rights";
 import { t } from "../strings";
 import type {
   ClientOrders,
@@ -60,9 +63,13 @@ import type {
   OrderSubstitute,
   WaitingItem,
 } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { nameText } from "../dialogName";
+import { ActionBar, ErrorLine, Modal, MoneyInput } from "../ui";
+import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
+import ClientName from "./ClientName";
+import WriteButton from "./WriteButton";
 
 const API = "/api/v1/orders";
 const o = t.orders;
@@ -77,18 +84,13 @@ function markLabel(order: Order, path: MarkPath, body: MarkBody): string {
 
 // Шаги воронки: пройдено, сейчас, впереди. Отменённый заказ показывает 1 метку.
 function Steps({ order }: { order: Order }) {
-  const strip = useRef<HTMLOListElement>(null);
   // Телефон: лента шагов прокручивается к текущему шагу.
-  useEffect(() => {
-    const box = strip.current;
-    const now = box?.querySelector<HTMLElement>('[aria-current="step"]')?.parentElement;
-    if (box && now) box.scrollLeft = now.offsetLeft - box.offsetLeft - 8;
-  }, [order.stage]);
+  const strip = usePickedInView<HTMLOListElement>(order.stage);
   if (order.stage === "cancelled") {
     return (
       <p className="order-cancelled" role="status">
         {o.cancelled(t.orderCancel[order.cancel_reason] ?? order.cancel_reason)}
-        {order.cancel_note && ` — ${order.cancel_note}`}
+        {order.cancel_note && `\u00a0— ${order.cancel_note}`}
       </p>
     );
   }
@@ -200,7 +202,7 @@ function ProductSearch(props: {
                   <small className="num">
                     {[row.code, row.pack_label && o.packLabel(row.pack_label), row.group]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                   {stockText(row, row.unit) && (
                     <small className="order-line-stock num">{stockText(row, row.unit)}</small>
@@ -230,7 +232,8 @@ function DraftEditor(props: {
   order: Order;
   setup: OrdersSetup;
   onSaved: (order: Order) => void;
-  registerFlush: (flush: () => Promise<boolean>) => void;
+  // failed: последнее сохранение не прошло, и человек видит ошибку.
+  registerFlush: (flush: () => Promise<boolean>, failed: boolean) => void;
 }) {
   const { order } = props;
   const [lines, setLines] = useState<DraftLine[]>(() => draftFrom(order));
@@ -317,7 +320,15 @@ function DraftEditor(props: {
   }, [state, save]);
 
   const register = props.registerFlush;
-  useEffect(() => register(flush), [register, flush]);
+  useEffect(() => register(flush, error !== ""), [register, flush, error]);
+
+  // Окно ушло раньше, чем сработала пауза автосохранения (другой раздел, диалог, «Назад»):
+  // последняя правка уходит на сервер сразу, а не пропадает.
+  const unsaved = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    unsaved.current = state === "dirty" ? () => void save() : null;
+  }, [state, save]);
+  useEffect(() => () => unsaved.current?.(), []);
 
   useEffect(() => {
     latest.current = { lines, fields };
@@ -480,7 +491,7 @@ function DraftEditor(props: {
                   <small className="num">
                     {[row.code, row.pack_label && o.packLabel(row.pack_label)]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                   {stock && <small className="order-line-stock num">{stock}</small>}
                 </span>
@@ -547,14 +558,12 @@ function DraftEditor(props: {
                         : ""}
                   </small>
                 </span>
-                <span className="order-line-price">
-                  <input
-                    className="num"
-                    inputMode="decimal"
+                <span className="order-line-price" data-title={o.price}>
+                  <MoneyInput
                     aria-label={o.priceLabel(row.name)}
-                    placeholder={row.list_price ? plainNumber(row.list_price) : "—"}
+                    placeholder={row.list_price ? formatMoney(row.list_price) : "—"}
                     value={row.price}
-                    onChange={(event) => patch(index, { price: event.target.value })}
+                    onChange={(price) => patch(index, { price })}
                   />
                   <small>
                     {isManual(row) ? (
@@ -566,7 +575,9 @@ function DraftEditor(props: {
                     )}
                   </small>
                 </span>
-                <b className="num order-line-amount">{money(amount)}</b>
+                <b className="num order-line-amount" data-title={o.columns.total}>
+                  {money(amount)}
+                </b>
                 <button
                   type="button"
                   className="icon-button"
@@ -668,7 +679,7 @@ function Lines(props: {
               )}
               {props.onMissing && !row.missing && (
                 <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
-                  {o.actions.missing}
+                  {o.actions.markMissing}
                 </button>
               )}
               {props.onFound && row.missing && (
@@ -688,12 +699,16 @@ function Lines(props: {
                 : o.baseLine(plainNumber(row.quantity), row.unit)}
             </span>
             {prices && (
-              <span className="num order-line-price">
-                {money(row.price)}
+              <span
+                className={row.price === null ? "order-line-price none" : "num order-line-price"}
+              >
+                {row.price === null ? o.linePriceNone : money(row.price)}
                 {row.manual && <span className="badge status-refused">{o.manual}</span>}
               </span>
             )}
-            {prices && <b className="num order-line-amount">{money(row.amount)}</b>}
+            {prices && (
+              <b className="num order-line-amount">{row.price !== null && money(row.amount)}</b>
+            )}
           </li>
         ))}
       </ul>
@@ -708,6 +723,108 @@ function Lines(props: {
 }
 
 type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | "missing" | null;
+
+// Строка действий заказа (T62).
+function OrderActions(props: {
+  order: Order;
+  busy: boolean;
+  onRun: (path: string, body?: object) => Promise<void>;
+  onDialog: (kind: Dialog) => void;
+  onSubmit: () => Promise<void>;
+  onRepeat: () => Promise<void>;
+}) {
+  const { order } = props;
+  // Действия роли по порядку важности. Главное — шаг этапа, остальные стоят рядом или в меню.
+  const every: (Action & { key: string })[] = [
+    { key: "submit", label: o.actions.submit, icon: Send, onPick: () => void props.onSubmit() },
+    {
+      key: "approve",
+      label: o.decideTitle,
+      icon: ClipboardCheck,
+      onPick: () => props.onDialog("decide"),
+    },
+    {
+      key: "upload",
+      label: o.actions.upload,
+      icon: FileUp,
+      onPick: () => props.onDialog("upload"),
+    },
+    {
+      key: "onec_sale",
+      label: o.actions.onec_sale,
+      icon: FileOutput,
+      hint: o.actionHints.onec_sale,
+      onPick: () => void props.onRun("/onec-sale"),
+    },
+    {
+      key: "handed",
+      label: o.actions.handed,
+      icon: Check,
+      hint: o.actionHints.handed,
+      onPick: () => void props.onRun("/handed"),
+    },
+    {
+      key: "pay",
+      label: o.actions.pay,
+      icon: Wallet,
+      hint: o.actionHints.pay,
+      onPick: () => props.onDialog("pay"),
+    },
+    {
+      key: "pack",
+      label: o.actions.pack,
+      icon: PackageCheck,
+      hint: o.actionHints.pack,
+      onPick: () => void props.onRun("/packed", { packed: true }),
+    },
+    {
+      key: "ship",
+      label: o.actions.ship,
+      icon: Truck,
+      hint: o.actionHints.ship,
+      onPick: () => props.onDialog("ship"),
+    },
+    {
+      key: "unpack",
+      label: o.actions.unpack,
+      icon: RotateCcw,
+      hint: o.actionHints.unpack,
+      onPick: () => void props.onRun("/packed", { packed: false }),
+    },
+    {
+      key: "picking",
+      label: o.actions.picking,
+      icon: FileDown,
+      href: `${API}/${order.id}/picking`,
+    },
+    { key: "send", label: o.copy, icon: FileDown, href: `${API}/${order.id}/copy` },
+    {
+      key: "extend",
+      label: o.actions.extend,
+      icon: Timer,
+      onPick: () => void props.onRun("/reserve"),
+    },
+    {
+      key: "draft",
+      label: o.actions.draft,
+      icon: RotateCcw,
+      onPick: () => void props.onRun("/draft"),
+    },
+    { key: "repeat", label: o.actions.repeat, icon: Copy, onPick: () => void props.onRepeat() },
+    {
+      key: "cancel",
+      label: o.actions.cancel,
+      icon: Ban,
+      danger: true,
+      onPick: () => props.onDialog("cancel"),
+    },
+  ];
+  const actions = every.filter((item) => order.actions.includes(item.key));
+  const first = mainAction(order.stage, order.actions);
+  const main = actions.find((item) => item.key === first);
+  const rest = actions.filter((item) => item !== main);
+  return <ActionBar main={main} items={rest} busy={props.busy} />;
+}
 
 // Окно заказа: черновик для правки или карточка заказа с действиями роли.
 export default function OrderWindow(props: {
@@ -724,9 +841,13 @@ export default function OrderWindow(props: {
   const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
   const [notice, setNotice] = useState("");
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
-  const registerFlush = useCallback((flush: () => Promise<boolean>) => {
+  const failedRef = useRef(false);
+  const registerFlush = useCallback((flush: () => Promise<boolean>, failed: boolean) => {
     flushRef.current = flush;
+    failedRef.current = failed;
   }, []);
+  // Закрытие ждёт последнее сохранение. Ошибку человек уже видел — окно закрывается сразу.
+  const beforeClose = async () => failedRef.current || flushRef.current();
   const onSaved = useCallback((saved: Order) => setOrder(saved), []);
   // Отметки склада этого заказа, которые ждут связи (S64).
   const [pending, setPending] = useState<Mark[]>([]);
@@ -764,7 +885,11 @@ export default function OrderWindow(props: {
         setOrder(data);
         if (data.skipped) setNotice(o.skipped(data.skipped));
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => {
+        if (!active) return;
+        const lost = problem instanceof ApiError && problem.code === "not_found";
+        setError(lost ? o.notYours : problemText(problem));
+      });
     return () => {
       active = false;
     };
@@ -797,6 +922,12 @@ export default function OrderWindow(props: {
     }
   }
 
+  // Новое действие начинается с чистого листа: ошибка прошлого к нему не относится.
+  function ask(next: Dialog) {
+    setError("");
+    setDialog(next);
+  }
+
   async function submit() {
     setBusy(true);
     const saved = await flushRef.current();
@@ -820,11 +951,13 @@ export default function OrderWindow(props: {
     }
   }
 
-  const title = order ? `${o.title(order.id)} · ${order.client_name}` : o.title(props.orderId);
+  const title = order
+    ? `${o.title(order.id)}\u00a0· ${nameText(order.client_name)}`
+    : o.title(props.orderId);
   const can = (action: string) => order?.actions.includes(action) ?? false;
   return (
-    <Modal title={title} onClose={props.onClose} wide xl sticky>
-      {!order && !error && <p className="muted">{t.loading}</p>}
+    <Modal title={title} onClose={props.onClose} beforeClose={beforeClose} wide xl sticky>
+      {!order && !error && <p className="muted loading">{t.loading}</p>}
       {order && setup && (
         <>
           <div className="order-layout">
@@ -841,7 +974,10 @@ export default function OrderWindow(props: {
                 </div>
                 <div>
                   <dt>{o.props.client}</dt>
-                  <dd>{order.client_name}</dd>
+                  <dd>
+                    <ClientName id={order.client_id} name={order.client_name} />
+                    {canWrite(props.me) && <WriteButton clientId={order.client_id} />}
+                  </dd>
                 </div>
                 <div>
                   <dt>{o.props.docs}</dt>
@@ -871,7 +1007,7 @@ export default function OrderWindow(props: {
                 )}
               </dl>
               <Facts order={order} />
-              <Files order={order} canSend={can("send")} onSend={() => setDialog("send")} />
+              <Files order={order} canSend={can("send")} onSend={() => ask("send")} />
             </aside>
             <div className="order-work">
               <Steps order={order} />
@@ -885,6 +1021,12 @@ export default function OrderWindow(props: {
               {order.approval_note && (
                 <p className="order-note" role="note">
                   <b>{o.approvalNote}:</b> {order.approval_note}
+                </p>
+              )}
+              {/* Заметка менеджера стоит до товаров: склад читает её раньше сборки (T62). */}
+              {order.note && order.stage !== "draft" && (
+                <p className="order-note" role="note">
+                  <b>{o.note}:</b> {order.note}
                 </p>
               )}
               {can("edit") ? (
@@ -902,7 +1044,7 @@ export default function OrderWindow(props: {
                     can("missing")
                       ? (line) => {
                           setMissingLine(line);
-                          setDialog("missing");
+                          ask("missing");
                         }
                       : undefined
                   }
@@ -923,7 +1065,9 @@ export default function OrderWindow(props: {
                     <li key={`${row.at}-${index}`}>
                       <span>{t.orderEvents[row.action] ?? row.action}</span>
                       <small>
-                        {row.actor} · {formatMoment(row.at)}
+                        {row.actor}
+                        {DOT}
+                        {formatMoment(row.at)}
                       </small>
                     </li>
                   ))}
@@ -931,168 +1075,25 @@ export default function OrderWindow(props: {
               </details>
             </div>
           </div>
-          {error && <ErrorLine text={error} />}
-          <div className="order-actions">
-            {can("submit") && (
-              <button className="primary compact" type="button" disabled={busy} onClick={submit}>
-                <Send aria-hidden="true" />
-                {o.actions.submit}
-              </button>
-            )}
-            {can("approve") && (
-              <button
-                className="primary compact"
-                type="button"
-                disabled={busy}
-                onClick={() => setDialog("decide")}
-              >
-                <ClipboardCheck aria-hidden="true" />
-                {o.decideTitle}
-              </button>
-            )}
-            {can("upload") && (
-              <button
-                className={order.stage === "reserve" ? "primary compact" : "ghost with-icon"}
-                type="button"
-                disabled={busy}
-                onClick={() => setDialog("upload")}
-              >
-                <FileUp aria-hidden="true" />
-                {o.actions.upload}
-              </button>
-            )}
-            {can("onec_sale") && (
-              <button
-                className="ghost with-icon"
-                type="button"
-                disabled={busy}
-                title={o.actionHints.onec_sale}
-                onClick={() => void run("/onec-sale")}
-              >
-                <FileOutput aria-hidden="true" />
-                {o.actions.onec_sale}
-              </button>
-            )}
-            {can("handed") && (
-              <button
-                className="ghost with-icon"
-                type="button"
-                disabled={busy}
-                title={o.actionHints.handed}
-                onClick={() => void run("/handed")}
-              >
-                <Check aria-hidden="true" />
-                {o.actions.handed}
-              </button>
-            )}
-            {can("pay") && (
-              <button
-                className={order.stage === "payment" ? "primary compact" : "ghost with-icon"}
-                type="button"
-                disabled={busy}
-                title={o.actionHints.pay}
-                onClick={() => setDialog("pay")}
-              >
-                <Wallet aria-hidden="true" />
-                {o.actions.pay}
-              </button>
-            )}
-            {can("pack") && (
-              <button
-                className={order.stage === "shipment" ? "ghost with-icon" : "primary compact"}
-                type="button"
-                disabled={busy}
-                title={o.actionHints.pack}
-                onClick={() => void run("/packed", { packed: true })}
-              >
-                <PackageCheck aria-hidden="true" />
-                {o.actions.pack}
-              </button>
-            )}
-            {can("unpack") && (
-              <button
-                className="ghost with-icon"
-                type="button"
-                disabled={busy}
-                title={o.actionHints.unpack}
-                onClick={() => void run("/packed", { packed: false })}
-              >
-                <RotateCcw aria-hidden="true" />
-                {o.actions.unpack}
-              </button>
-            )}
-            {can("ship") && (
-              <button
-                className="primary compact"
-                type="button"
-                disabled={busy}
-                title={o.actionHints.ship}
-                onClick={() => setDialog("ship")}
-              >
-                <Truck aria-hidden="true" />
-                {o.actions.ship}
-              </button>
-            )}
-            {can("picking") && (
-              <a className="ghost with-icon" href={`${API}/${order.id}/picking`} download>
-                <FileDown aria-hidden="true" />
-                {o.actions.picking}
-              </a>
-            )}
-            {can("send") && (
-              <a className="ghost with-icon" href={`${API}/${order.id}/copy`} download>
-                <FileDown aria-hidden="true" />
-                {o.copy}
-              </a>
-            )}
-            {can("extend") && (
-              <button
-                className="ghost with-icon"
-                type="button"
-                disabled={busy}
-                onClick={() => void run("/reserve")}
-              >
-                <Timer aria-hidden="true" />
-                {o.actions.extend}
-              </button>
-            )}
-            {can("draft") && (
-              <button
-                className="ghost with-icon"
-                type="button"
-                disabled={busy}
-                onClick={() => void run("/draft")}
-              >
-                <RotateCcw aria-hidden="true" />
-                {o.actions.draft}
-              </button>
-            )}
-            {can("repeat") && (
-              <button className="ghost with-icon" type="button" disabled={busy} onClick={repeat}>
-                <Copy aria-hidden="true" />
-                {o.actions.repeat}
-              </button>
-            )}
-            {can("cancel") && (
-              <button
-                className="ghost danger with-icon"
-                type="button"
-                disabled={busy}
-                onClick={() => setDialog("cancel")}
-              >
-                <Ban aria-hidden="true" />
-                {o.actions.cancel}
-              </button>
-            )}
-          </div>
+          {/* Ошибка окна действия видна в нём самом, а не под затемнением (T62). */}
+          {error && !dialog && <ErrorLine text={error} />}
+          <OrderActions
+            order={order}
+            busy={busy}
+            onRun={run}
+            onDialog={ask}
+            onSubmit={submit}
+            onRepeat={repeat}
+          />
           {dialog && (
             <ActionWindow
               kind={dialog}
               order={order}
               line={missingLine}
               busy={busy}
+              error={error}
               payInfo={props.me.actions.includes("payments.check")}
-              onClose={() => setDialog(null)}
+              onClose={() => ask(null)}
               onRun={run}
               onUpload={async (file, kind) => {
                 setBusy(true);
@@ -1106,7 +1107,6 @@ export default function OrderWindow(props: {
                   setDialog(null);
                 } catch (problem) {
                   setError(problemText(problem));
-                  setDialog(null);
                 } finally {
                   setBusy(false);
                 }
@@ -1132,22 +1132,13 @@ function Facts({ order }: { order: Order }) {
   if (order.shipped_at) rows.push(o.shippedBy(order.shipped_by, formatMoment(order.shipped_at)));
   if (order.due_on && !order.paid_at) rows.push(o.dueOn(formatDate(order.due_on)));
   if (order.ship_note) rows.push(`${o.shipNote}: ${order.ship_note}`);
-  if (!order.lines_items.length && !rows.length) return null;
+  if (rows.length === 0) return null;
   return (
-    <>
-      {order.note && order.stage !== "draft" && (
-        <p className="order-note">
-          <b>{o.note}:</b> {order.note}
-        </p>
-      )}
-      {rows.length > 0 && (
-        <ul className="order-facts">
-          {rows.map((row) => (
-            <li key={row}>{row}</li>
-          ))}
-        </ul>
-      )}
-    </>
+    <ul className="order-facts">
+      {rows.map((row) => (
+        <li key={row}>{row}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -1166,9 +1157,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
           {order.files.map((item) => (
             <li key={item.id}>
               <span>
-                <b>
-                  {t.orderFileKinds[item.kind] ?? item.kind}: {item.name}
-                </b>
+                <b>{fileTitle(item)}</b>
                 <small>
                   {[
                     o.fileLine(item.added_by, formatMoment(item.added_at)),
@@ -1176,7 +1165,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
                     item.state ? (t.priceStates[item.state] ?? item.state) : "",
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </span>
               <a className="link" href={`${API}/${order.id}/files/${item.id}`} download>
@@ -1210,6 +1199,7 @@ function ActionWindow(props: {
   kind: Exclude<Dialog, null>;
   order: Order;
   busy: boolean;
+  error: string;
   line?: OrderLine | null;
   // Проверка оплат (T35): окно «Отметить оплату» показывает найденную оплату 1С.
   payInfo: boolean;
@@ -1234,6 +1224,7 @@ function ActionWindow(props: {
     pay: o.actions.pay,
     missing: o.missingTitle,
   };
+  const failed = props.error && <ErrorLine text={props.error} />;
   return (
     <Modal title={titles[kind]} onClose={props.onClose}>
       <div className="form">
@@ -1256,16 +1247,8 @@ function ActionWindow(props: {
               />
               <small>{o.decideRejectHint}</small>
             </label>
+            {failed}
             <div className="actions">
-              <button
-                className="primary compact"
-                type="button"
-                disabled={props.busy}
-                onClick={() => void props.onRun("/decide", { approve: true, note })}
-              >
-                <Check aria-hidden="true" />
-                {o.actions.approve}
-              </button>
               <button
                 className="ghost danger with-icon"
                 type="button"
@@ -1274,6 +1257,15 @@ function ActionWindow(props: {
               >
                 <RotateCcw aria-hidden="true" />
                 {o.actions.reject}
+              </button>
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy}
+                onClick={() => void props.onRun("/decide", { approve: true, note })}
+              >
+                <Check aria-hidden="true" />
+                {o.actions.approve}
               </button>
             </div>
           </>
@@ -1298,15 +1290,18 @@ function ActionWindow(props: {
                 onChange={(event) => setNote(event.target.value)}
               />
             </label>
-            <button
-              className="ghost danger with-icon"
-              type="button"
-              disabled={props.busy}
-              onClick={() => void props.onRun("/cancel", { reason, note })}
-            >
-              <Ban aria-hidden="true" />
-              {o.actions.cancel}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact danger"
+                type="button"
+                disabled={props.busy}
+                onClick={() => void props.onRun("/cancel", { reason, note })}
+              >
+                <Ban aria-hidden="true" />
+                {o.actions.cancel}
+              </button>
+            </div>
           </>
         )}
         {kind === "upload" && (
@@ -1330,15 +1325,18 @@ function ActionWindow(props: {
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
               />
             </label>
-            <button
-              className="primary compact"
-              type="button"
-              disabled={props.busy || !file}
-              onClick={() => file && void props.onUpload(file, fileKind)}
-            >
-              <FileUp aria-hidden="true" />
-              {o.actions.upload}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy || !file}
+                onClick={() => file && void props.onUpload(file, fileKind)}
+              >
+                <FileUp aria-hidden="true" />
+                {o.actions.upload}
+              </button>
+            </div>
           </>
         )}
         {kind === "send" && (
@@ -1349,7 +1347,7 @@ function ActionWindow(props: {
               <select value={pick} onChange={(event) => setPick(event.target.value)}>
                 {documents.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {t.orderFileKinds[item.kind]}: {item.name}
+                    {fileTitle(item)}
                   </option>
                 ))}
                 <option value="">{o.copy}</option>
@@ -1364,20 +1362,23 @@ function ActionWindow(props: {
                 onChange={(e) => setNote(e.target.value)}
               />
             </label>
-            <button
-              className="primary compact"
-              type="button"
-              disabled={props.busy}
-              onClick={() =>
-                void props.onRun("/send", {
-                  file_id: pick ? Number(pick) : null,
-                  caption: note,
-                })
-              }
-            >
-              <Send aria-hidden="true" />
-              {o.actions.send}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy}
+                onClick={() =>
+                  void props.onRun("/send", {
+                    file_id: pick ? Number(pick) : null,
+                    caption: note,
+                  })
+                }
+              >
+                <Send aria-hidden="true" />
+                {o.actions.send}
+              </button>
+            </div>
           </>
         )}
         {kind === "missing" && props.line && (
@@ -1395,17 +1396,20 @@ function ActionWindow(props: {
                 onChange={(e) => setNote(e.target.value)}
               />
             </label>
-            <button
-              className="primary compact danger"
-              type="button"
-              disabled={props.busy}
-              onClick={() =>
-                void props.onRun("/missing", { line_id: props.line?.id, missing: true, note })
-              }
-            >
-              <PackageX aria-hidden="true" />
-              {o.actions.missing}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact danger"
+                type="button"
+                disabled={props.busy}
+                onClick={() =>
+                  void props.onRun("/missing", { line_id: props.line?.id, missing: true, note })
+                }
+              >
+                <PackageX aria-hidden="true" />
+                {o.actions.missing}
+              </button>
+            </div>
           </>
         )}
         {kind === "ship" && (
@@ -1420,34 +1424,43 @@ function ActionWindow(props: {
                 onChange={(e) => setNote(e.target.value)}
               />
             </label>
-            <button
-              className="primary compact"
-              type="button"
-              disabled={props.busy}
-              onClick={() => void props.onRun("/shipped", { note })}
-            >
-              <Truck aria-hidden="true" />
-              {o.actions.ship}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy}
+                onClick={() => void props.onRun("/shipped", { note })}
+              >
+                <Truck aria-hidden="true" />
+                {o.actions.ship}
+              </button>
+            </div>
           </>
         )}
         {kind === "pay" && (
           <>
             <p>
-              {o.title(order.id)} · {order.client_name} ·{" "}
+              {o.title(order.id)}
+              {DOT}
+              {nameText(order.client_name)}
+              {DOT}
               <b className="num">{money(order.total)}</b>
             </p>
             <p className="muted">{o.actionHints.pay}</p>
             {props.payInfo && <OrderPay orderId={order.id} />}
-            <button
-              className="primary compact"
-              type="button"
-              disabled={props.busy}
-              onClick={() => void props.onRun("/paid")}
-            >
-              <Wallet aria-hidden="true" />
-              {o.confirm}
-            </button>
+            {failed}
+            <div className="actions">
+              <button
+                className="primary compact"
+                type="button"
+                disabled={props.busy}
+                onClick={() => void props.onRun("/paid")}
+              >
+                <Wallet aria-hidden="true" />
+                {o.confirm}
+              </button>
+            </div>
           </>
         )}
       </div>

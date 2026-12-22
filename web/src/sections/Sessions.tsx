@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
-import { formatMoment } from "../format";
+import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import { ErrorLine } from "../ui";
 
 const s = t.sessions;
+// Столько входов видно сразу: код и новый пароль сотрудника стоят ниже списка (T62).
+const SHOWN = 5;
 
 type LoginSession = {
   id: number;
@@ -23,6 +25,7 @@ export function Sessions({ userId }: { userId?: number }) {
   const [rows, setRows] = useState<LoginSession[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [all, setAll] = useState(false);
 
   const load = useCallback(() => {
     getJson<LoginSession[]>(path)
@@ -48,15 +51,16 @@ export function Sessions({ userId }: { userId?: number }) {
   }
 
   const others = (rows ?? []).filter((row) => !row.current);
+  const hidden = all ? 0 : Math.max(0, (rows?.length ?? 0) - SHOWN);
   return (
     <section className="form">
       <h3>{userId ? s.titleOf : s.title}</h3>
       <p className="form-hint">{userId ? s.hintOf : s.hint}</p>
-      {!rows && !error && <p className="muted">{t.loading}</p>}
+      {!rows && !error && <p className="muted loading">{t.loading}</p>}
       {rows && rows.length === 0 && <p className="muted">{s.none}</p>}
       {rows && rows.length > 0 && (
         <ul className="login-list">
-          {rows.map((row) => (
+          {rows.slice(0, rows.length - hidden).map((row) => (
             <li key={row.id}>
               <div>
                 <b>{row.device || s.unknown}</b>
@@ -65,7 +69,7 @@ export function Sessions({ userId }: { userId?: number }) {
                 <small className="num">
                   {[s.line(formatMoment(row.created_at), formatMoment(row.active_at)), row.ip]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </div>
               {!row.current && (
@@ -82,6 +86,11 @@ export function Sessions({ userId }: { userId?: number }) {
             </li>
           ))}
         </ul>
+      )}
+      {hidden > 0 && (
+        <button className="ghost compact" type="button" onClick={() => setAll(true)}>
+          {s.more(hidden)}
+        </button>
       )}
       {others.length > 1 && (
         <button

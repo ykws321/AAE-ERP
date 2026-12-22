@@ -185,9 +185,11 @@ export default function Profile(props: {
         />
         <p className="form-hint">{t.passwordRules}</p>
         <NoteLine note={passwordNote} />
-        <button className="primary compact" type="submit" disabled={busy}>
-          {t.profile.changePassword}
-        </button>
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {t.profile.changePassword}
+          </button>
+        </div>
       </form>
       <form className="form" onSubmit={changeEmail}>
         <h3>{t.profile.emailTitle}</h3>
@@ -205,9 +207,11 @@ export default function Profile(props: {
           onChange={setConfirm}
         />
         <NoteLine note={emailNote} />
-        <button className="primary compact" type="submit" disabled={busy}>
-          {t.profile.changeEmail}
-        </button>
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy}>
+            {t.profile.changeEmail}
+          </button>
+        </div>
       </form>
       <SecondFactorPart me={props.me} onMe={props.onMe} />
       <Sessions />

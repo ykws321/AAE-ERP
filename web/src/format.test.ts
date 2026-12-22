@@ -5,11 +5,13 @@ import {
   formatDecimal,
   formatDate,
   formatMoment,
+  momentFact,
   formatMoney,
   formatStamp,
   formatPack,
   formatPhone,
   fromMapping,
+  groupSum,
   secondsBetween,
   toLocalInput,
   toMapping,
@@ -28,6 +30,8 @@ describe("formatPhone", () => {
 describe("formatDate", () => {
   it("shows day, month, year", () => {
     expect(formatDate("2024-06-10")).toBe("10.06.2024");
+    // Момент — день по часам устройства: 02:30 в Алматы ещё вчера по UTC (T62).
+    expect(formatDate(new Date(2026, 11, 2, 2, 30).toISOString())).toBe("02.12.2026");
     expect(formatDate("2026-11-30T15:00:00Z")).toBe("30.11.2026");
   });
   it("gives an empty text for no date", () => {
@@ -42,6 +46,21 @@ describe("formatCount", () => {
     expect(formatCount(1234567)).toBe("1\u00a0234\u00a0567");
     expect(formatCount(60)).toBe("60");
     expect(formatCount(0)).toBe("0");
+  });
+});
+
+describe("groupSum", () => {
+  it("разделяет разряды введённой суммы", () => {
+    expect(groupSum("5000000")).toBe(formatMoney("5000000"));
+    expect(groupSum("5000000")).toHaveLength(9);
+    expect(groupSum("5 000 000")).toBe(formatMoney("5000000"));
+    expect(groupSum("1250.5")).toBe(`${formatMoney("1250")},5`);
+    expect(groupSum("1250,")).toBe(`${formatMoney("1250")},`);
+  });
+  it("не трогает пустое поле и текст, который не сумма", () => {
+    expect(groupSum("")).toBe("");
+    expect(groupSum("12а")).toBe("12а");
+    expect(groupSum("1.2.3")).toBe("1.2.3");
   });
 });
 
@@ -84,11 +103,23 @@ describe("mapping", () => {
   });
 });
 
+describe("momentFact", () => {
+  it("держит дату на строке со своей подписью", () => {
+    const moment = new Date(2026, 11, 22, 16, 36).toISOString();
+    expect(momentFact("Принята", moment)).toBe("Принята:\u00a022.12\u00a016:36");
+  });
+
+  it("без момента не пишет и подпись", () => {
+    expect(momentFact("Выдано", null)).toBe("");
+  });
+});
+
 describe("formatMoment", () => {
   it("shows day, month and time by the clock of the device", () => {
     // Момент собран из местных частей: тест не зависит от часового пояса.
     const moment = new Date(2026, 10, 30, 18, 5);
-    expect(formatMoment(moment.toISOString())).toBe("30.11 18:05");
+    // Неразрывный пробел: в узкой карточке время не отрывается от даты.
+    expect(formatMoment(moment.toISOString())).toBe("30.11\u00a018:05");
   });
   it("gives an empty text for a bad moment", () => {
     expect(formatMoment(null)).toBe("");
@@ -99,7 +130,7 @@ describe("formatMoment", () => {
 describe("formatStamp", () => {
   it("shows the year: the journal keeps records for years", () => {
     const moment = new Date(2026, 10, 30, 18, 5);
-    expect(formatStamp(moment.toISOString())).toBe("30.11.2026 18:05");
+    expect(formatStamp(moment.toISOString())).toBe("30.11.2026\u00a018:05");
   });
   it("gives an empty text for a bad moment", () => {
     expect(formatStamp("завтра")).toBe("");
@@ -148,4 +179,37 @@ test("секунды между моментами: нет конца — null, 
   expect(secondsBetween("2026-12-02T10:00:00Z", null)).toBeNull();
   expect(secondsBetween("2026-12-02T10:01:00Z", "2026-12-02T10:00:00Z")).toBe(0);
   expect(secondsBetween("плохо", "2026-12-02T10:00:00Z")).toBeNull();
+});
+
+describe("точка, тире и знак единицы", () => {
+  // Обычный пробел перед знаком переносит его в начало строки: «· Решить до 25.12», «— все.», «₸».
+  const sources = import.meta.glob<string>("./**/*.{ts,tsx}", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const files = Object.entries(sources).filter(([name]) => !name.includes(".test."));
+
+  it("точка нигде не стоит после обычного пробела", () => {
+    expect(files.length).toBeGreaterThan(80);
+    const bad = files.flatMap(([name, text]) =>
+      text
+        .split("\n")
+        .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line) && line.includes(" ·"))
+        .map((line) => `${name}: ${line.trim()}`),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("тире, «₸», «%» и число после «ещё» держатся за слово слева", () => {
+    const strings = files.filter(([name]) => name === "./strings.ts");
+    expect(strings).toHaveLength(1);
+    const lines = strings[0][1].split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
+    expect(lines.length).toBeGreaterThan(3000);
+    const bad = lines
+      .filter((line) => / — |, [₸%](?=[" ])|ещё \$\{/i.test(line))
+      // Текст сообщения клиенту уходит в WhatsApp с обычными пробелами.
+      .filter((line) => !/\$\{name\} — \$\{price\}|• Глазурь шоколадная/.test(line));
+    expect(bad).toEqual([]);
+  });
 });

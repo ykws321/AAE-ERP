@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { formatMoney, formatStamp } from "../format";
+import { DOT, formatMoney, formatStamp } from "../format";
 import { problemText } from "../hooks";
 import { countText, priceText } from "../pricecheck";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
-import { ErrorLine } from "../ui";
+import { Empty, ErrorLine, HeadAction, PageHint, Tiles } from "../ui";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -21,6 +22,8 @@ const COUNTS = [
   "packs_from_price",
   "pack_share",
 ] as const;
+// Остальные счётчики видны, когда больше 0: плитка с нулём отодвигала вопросы за край экрана.
+const ALWAYS: readonly string[] = ["rows", "question"];
 
 function ProductLine({ product }: { product: CheckProduct }) {
   const parts = [c.code(product.code)];
@@ -31,7 +34,7 @@ function ProductLine({ product }: { product: CheckProduct }) {
   return (
     <div className="check-product">
       <b>{product.name}</b>
-      <small className="muted">{parts.join(" · ")}</small>
+      <small className="muted">{parts.join(DOT)}</small>
     </div>
   );
 }
@@ -97,7 +100,7 @@ function RowCard(props: {
           {row.group && <small className="muted">{row.group}</small>}
           <b>{row.name}</b>
           <small className="muted">
-            {[priceText(row), row.pack && c.pack(row.pack)].filter(Boolean).join(" · ")}
+            {[priceText(row), row.pack && c.pack(row.pack)].filter(Boolean).join(DOT)}
           </small>
         </div>
         <span className={`badge check-${row.status}`}>{c.status[row.status]}</span>
@@ -201,7 +204,7 @@ export default function PriceCheck() {
 
   return (
     <>
-      <p className="muted hint">{c.hint}</p>
+      <PageHint text={c.hint} />
       <div className="bonus-actions">
         <input
           ref={input}
@@ -213,25 +216,31 @@ export default function PriceCheck() {
             if (file) void send(file);
           }}
         />
-        <button
-          type="button"
-          className="primary compact"
-          disabled={busy}
-          onClick={() => input.current?.click()}
-        >
-          {busy ? c.loading : c.load}
-        </button>
-        <label className="field check-filter">
-          <span>{c.filter}</span>
-          <select value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="">{c.all}</option>
-            {STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {c.status[item]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <HeadAction>
+          <button
+            type="button"
+            className="primary compact"
+            disabled={busy}
+            onClick={() => input.current?.click()}
+          >
+            <Upload aria-hidden="true" />
+            {busy ? c.loading : c.load}
+          </button>
+        </HeadAction>
+        {/* Выбирать строки не из чего, пока прайс не загружен. */}
+        {data?.sheet && (
+          <label className="field check-filter">
+            <span>{c.filter}</span>
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">{c.all}</option>
+              {STATUSES.map((item) => (
+                <option key={item} value={item}>
+                  {c.status[item]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {data?.sheet && (
         <p className="muted">
@@ -242,16 +251,19 @@ export default function PriceCheck() {
           )}
         </p>
       )}
-      {data && !data.sheet && <p className="muted">{c.none}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
+      {data && !data.sheet && <Empty title={c.none} hint={c.noneHint} />}
       {data?.sheet && (
-        <div className="stat-tiles">
-          {COUNTS.map((key) => (
-            <div className="stat-tile" key={key}>
-              <span>{c.counts[key]}</span>
-              <b className="num">{countText(data.counts[key])}</b>
-            </div>
-          ))}
-        </div>
+        <Tiles>
+          {COUNTS.filter((key) => ALWAYS.includes(key) || (data.counts[key] ?? 0) > 0).map(
+            (key) => (
+              <div className="stat-tile" key={key}>
+                <span>{c.counts[key]}</span>
+                <b className="num">{countText(data.counts[key])}</b>
+              </div>
+            ),
+          )}
+        </Tiles>
       )}
       {error && <ErrorLine text={error} />}
       {note && (

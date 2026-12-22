@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { FileDown, FileSpreadsheet, Save, Send, X } from "lucide-react";
-import { useViews } from "../nav";
+import { GoView, useViews, useStartView } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
-import { formatDate } from "../format";
+import { DOT, formatDate } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import {
   addProduct,
@@ -23,7 +23,7 @@ import {
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, HeadAction, SectionHead } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
 import PriceCards from "./PriceCards";
@@ -314,6 +314,19 @@ function Builder(props: {
 
       <section className="price-sheet" aria-busy={!doc}>
         <div className="price-actions">
+          {setup.can_send && (
+            <HeadAction>
+              <button
+                className="primary with-icon"
+                type="button"
+                disabled={busy || !doc?.total || !title.trim()}
+                onClick={() => setSending(true)}
+              >
+                <Send aria-hidden="true" />
+                {p.send}
+              </button>
+            </HeadAction>
+          )}
           <button
             className="ghost with-icon"
             type="button"
@@ -353,17 +366,6 @@ function Builder(props: {
               {p.saveAsNew}
             </button>
           )}
-          {setup.can_send && (
-            <button
-              className="primary with-icon"
-              type="button"
-              disabled={busy || !doc?.total || !title.trim()}
-              onClick={() => setSending(true)}
-            >
-              <Send aria-hidden="true" />
-              {p.send}
-            </button>
-          )}
         </div>
         {notice && (
           <p className="ok-line" role="status">
@@ -381,7 +383,7 @@ function Builder(props: {
                 doc.industries.length ? p.forIndustries(doc.industries) : "",
               ]
                 .filter(Boolean)
-                .join(" · ")}
+                .join(DOT)}
             </p>
             {doc.total === 0 && <Empty title={p.empty} hint={p.emptyHint} />}
             {doc.total > 0 && (
@@ -412,7 +414,7 @@ function Builder(props: {
                         <span className="cell-name" role="cell">
                           <b>{row.name}</b>
                           <small className="num">
-                            {[row.code, row.pack, reasonText(row)].filter(Boolean).join(" · ")}
+                            {[row.code, row.pack, reasonText(row)].filter(Boolean).join(DOT)}
                           </small>
                         </span>
                         {kinds.map((kind, index) => (
@@ -498,7 +500,7 @@ function Templates(props: {
               <b>{row.title}</b>
               <small className="num">
                 {p.author(row.created_by, formatDate(row.updated_at))}
-                {row.mine ? ` · ${p.mine}` : ""}
+                {row.mine ? `\u00a0· ${p.mine}` : ""}
               </small>
             </span>
             <span className="price-list-actions">
@@ -520,7 +522,8 @@ function Templates(props: {
 
 // Раздел «Прайс» (S34, D-069): сборка под индустрию, шаблоны, история, индустрии.
 export default function Prices({ me }: { me: Me }) {
-  const [tab, setTab] = useState<Tab>("build");
+  const [tab, setTab] = useStartView<Tab>("build");
+  const goView = useContext(GoView);
   const [setup, setSetup] = useState<PriceSetup | null>(null);
   const [templates, setTemplates] = useState<PriceTemplate[]>([]);
   const [listId, setListId] = useState<number | null>(null);
@@ -556,20 +559,15 @@ export default function Prices({ me }: { me: Me }) {
     "industries",
     "cards",
   ];
-  const pick = useCallback((key: string) => setTab(key as Tab), []);
-  useViews(
-    tabs.map((key) => ({ key, label: p.tabs[key] })),
-    tab,
-    pick,
-  );
+  const pick = useCallback((key: string) => setTab(key as Tab), [setTab]);
+  // «Историю» разрешает сервер: до его ответа список представлений неполный.
+  useViews(setup || error ? tabs.map((key) => ({ key, label: p.tabs[key] })) : null, tab, pick);
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      <p className="muted">{p.hint}</p>
+      {/* «Индустрии» и «Экономика клиента» объясняют себя сами: вторая подсказка там лишняя. */}
+      <SectionHead hint={tab === "cards" || tab === "industries" ? undefined : p.hint} />
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!setup && !error && <p className="muted">{t.loading}</p>}
+      {!setup && !error && <p className="muted loading">{t.loading}</p>}
       {setup && setup.price_types.length === 0 && <Empty title={p.noTypes} hint={p.noTypesHint} />}
       {setup && setup.price_types.length > 0 && tab === "build" && (
         <Builder
@@ -594,7 +592,7 @@ export default function Prices({ me }: { me: Me }) {
           templates={templates}
           onOpen={(id) => {
             openList(id);
-            setTab("build");
+            goView("build");
           }}
           onArchived={() => {
             openList(null);

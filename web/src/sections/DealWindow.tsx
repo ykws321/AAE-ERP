@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { UserRound } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
-import { formatMoment, toLocalInput } from "../format";
-import { problemText } from "../hooks";
+import { nameText } from "../dialogName";
+import { DOT, formatMoment, toLocalInput } from "../format";
+import { problemText, usePickedInView } from "../hooks";
+import { OpenClient } from "../nav";
+import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { DealFull, RhythmSignal } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
@@ -20,6 +24,7 @@ export default function DealWindow(props: {
   onClose: (changed: boolean) => void;
 }) {
   const { me } = props;
+  const openClient = useContext(OpenClient);
   const meta = useDealsMeta();
   const [deal, setDeal] = useState<DealFull | null>(null);
   const [facts, setFacts] = useState<Record<string, string>>({});
@@ -31,6 +36,7 @@ export default function DealWindow(props: {
   const [losing, setLosing] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const strip = usePickedInView<HTMLOListElement>(deal?.stage);
 
   function show(next: DealFull) {
     setDeal(next);
@@ -88,8 +94,8 @@ export default function DealWindow(props: {
   const close = () => props.onClose(changed);
   if (!deal) {
     return (
-      <Modal title={t.loading} onClose={close}>
-        {error && <ErrorLine text={error} />}
+      <Modal title={t.deals.window} wide onClose={close}>
+        {error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>}
       </Modal>
     );
   }
@@ -105,14 +111,22 @@ export default function DealWindow(props: {
   const canAssign = me.actions.includes("deals.all");
 
   return (
-    <Modal title={deal.client} wide onClose={close}>
+    <Modal title={nameText(deal.client)} wide onClose={close}>
       <p className="card-line">
         <span className="badge">{t.dealFunnels[deal.funnel] ?? deal.funnel}</span>
         {deal.source && <span className="badge">{t.dealSources[deal.source] ?? deal.source}</span>}
-        <span>{[deal.city, deal.title].filter(Boolean).join(" · ")}</span>
-        {me.menu.includes("chat") && me.actions.includes("chat.work") && (
-          <WriteButton clientId={deal.client_id} />
+        <span>{[deal.city, deal.title].filter(Boolean).join(DOT)}</span>
+        {openClient && (
+          <button
+            className="link with-icon"
+            type="button"
+            onClick={() => openClient(deal.client_id)}
+          >
+            <UserRound aria-hidden="true" />
+            {t.clients.openCard}
+          </button>
         )}
+        {canWrite(me) && <WriteButton clientId={deal.client_id} />}
       </p>
       {!open && (
         <p className={deal.result === "won" ? "ok-line" : "error-line"} role="status">
@@ -133,7 +147,7 @@ export default function DealWindow(props: {
       {deal.funnel === "complaint" && <p className="form-hint">{t.claims.inDeal}</p>}
       <section className="card-part">
         <h3>{t.deals.stage}</h3>
-        <ol className="stage-steps">
+        <ol className="stage-steps" ref={strip}>
           {stages.map((item, at) => (
             <li key={item.code}>
               <button
@@ -155,7 +169,7 @@ export default function DealWindow(props: {
             {[
               deal.due_at
                 ? deal.overdue
-                  ? t.deals.overdue
+                  ? t.deals.overdueLine
                   : t.deals.due(formatMoment(deal.due_at))
                 : "",
               system ? "" : t.deals.stageHint,
@@ -163,6 +177,121 @@ export default function DealWindow(props: {
               .filter(Boolean)
               .join(". ")}
           </p>
+        )}
+        {open && deal.funnel !== "complaint" && (
+          <>
+            <div className="deal-ends">
+              {last && (
+                <button
+                  className="primary compact"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void send("/won")}
+                >
+                  {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
+                </button>
+              )}
+              {!losing && (
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setLosing(true)}
+                >
+                  {t.deals.lost}
+                </button>
+              )}
+            </div>
+            {losing && (
+              <div className="form card-form">
+                <div className="pair">
+                  <label className="field">
+                    {t.deals.lostReason}
+                    <select value={reason} onChange={(event) => setReason(event.target.value)}>
+                      <option value="">{t.deals.pickReason}</option>
+                      {(meta?.reasons ?? []).map((code) => (
+                        <option key={code} value={code}>
+                          {t.dealReasons[code] ?? code}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
+                </div>
+                <div className="actions">
+                  <button
+                    className="ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setLosing(false)}
+                  >
+                    {t.deals.keep}
+                  </button>
+                  <button
+                    className="ghost danger"
+                    type="button"
+                    disabled={busy || reason === ""}
+                    onClick={() => void send("/lost", { reason, note })}
+                  >
+                    {t.deals.confirmLost}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="card-part">
+        <h3>{t.deals.tasks}</h3>
+        <ul className="task-list">
+          {deal.tasks.map((task) => (
+            <li key={task.id} className={task.state === "open" ? "" : "closed"}>
+              <span>
+                <b>{taskText(task)}</b>
+                <small className={task.overdue ? "late num" : "num"}>
+                  {[
+                    formatMoment(task.due_at),
+                    task.assignee,
+                    task.state === "done"
+                      ? t.deals.taskDone
+                      : task.state === "cancelled"
+                        ? t.deals.taskCancelled
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(DOT)}
+                </small>
+              </span>
+              {task.state === "open" && (
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finish(task.id)}
+                >
+                  {t.deals.done}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {open && (
+          <form className="task-add" onSubmit={addTask}>
+            <TextField label={t.deals.taskTitle} required value={title} onChange={setTitle} />
+            <label className="field">
+              {t.deals.taskDue}
+              <input
+                type="datetime-local"
+                required
+                value={due}
+                onChange={(event) => setDue(event.target.value)}
+              />
+            </label>
+            <button className="ghost" type="submit" disabled={busy}>
+              {t.deals.addTask}
+            </button>
+          </form>
         )}
       </section>
 
@@ -176,7 +305,7 @@ export default function DealWindow(props: {
               disabled={busy}
               onChange={(event) => void send("/owner", { owner_id: Number(event.target.value) })}
             >
-              {deal.owner_id === null && <option value="" />}
+              {deal.owner_id === null && <option value="">{t.deals.noOwner}</option>}
               {(meta?.people ?? []).map((person) => (
                 <option key={person.id} value={person.id}>
                   {person.name}
@@ -223,114 +352,6 @@ export default function DealWindow(props: {
         me.menu.includes("samples") && <DealSamples me={me} dealId={deal.id} open={open} />}
 
       <section className="card-part">
-        <h3>{t.deals.tasks}</h3>
-        <ul className="task-list">
-          {deal.tasks.map((task) => (
-            <li key={task.id} className={task.state === "open" ? "" : "closed"}>
-              <span>
-                <b>{taskText(task)}</b>
-                <small className={task.overdue ? "late num" : "num"}>
-                  {[
-                    formatMoment(task.due_at),
-                    task.assignee,
-                    task.state === "done"
-                      ? t.deals.taskDone
-                      : task.state === "cancelled"
-                        ? t.deals.taskCancelled
-                        : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </small>
-              </span>
-              {task.state === "open" && (
-                <button
-                  className="ghost"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void finish(task.id)}
-                >
-                  {t.deals.done}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-        {open && (
-          <form className="task-add" onSubmit={addTask}>
-            <TextField label={t.deals.taskTitle} required value={title} onChange={setTitle} />
-            <label className="field">
-              {t.deals.taskDue}
-              <input
-                type="datetime-local"
-                required
-                value={due}
-                onChange={(event) => setDue(event.target.value)}
-              />
-            </label>
-            <button className="ghost" type="submit" disabled={busy}>
-              {t.deals.addTask}
-            </button>
-          </form>
-        )}
-      </section>
-
-      {open && deal.funnel !== "complaint" && (
-        <section className="card-part">
-          <div className="deal-ends">
-            {last && (
-              <button
-                className="primary compact"
-                type="button"
-                disabled={busy}
-                onClick={() => void send("/won")}
-              >
-                {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
-              </button>
-            )}
-            {!losing && (
-              <button
-                className="ghost"
-                type="button"
-                disabled={busy}
-                onClick={() => setLosing(true)}
-              >
-                {t.deals.lost}
-              </button>
-            )}
-          </div>
-          {losing && (
-            <div className="form card-form">
-              <div className="pair">
-                <label className="field">
-                  {t.deals.lostReason}
-                  <select value={reason} onChange={(event) => setReason(event.target.value)}>
-                    <option value="" />
-                    {(meta?.reasons ?? []).map((code) => (
-                      <option key={code} value={code}>
-                        {t.dealReasons[code] ?? code}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <TextField label={t.deals.lostNote} value={note} onChange={setNote} />
-              </div>
-              <div className="actions">
-                <button
-                  className="ghost danger"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void send("/lost", { reason, note })}
-                >
-                  {t.deals.confirmLost}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      <section className="card-part">
         <h3>{t.deals.history}</h3>
         <ul className="events">
           {deal.events.map((event, at) => {
@@ -343,7 +364,7 @@ export default function DealWindow(props: {
               <li key={at}>
                 <span>{[t.dealEvents[code] ?? code, to, why].filter(Boolean).join(": ")}</span>
                 <small className="num">
-                  {[formatMoment(event.at), event.by].filter(Boolean).join(" · ")}
+                  {[formatMoment(event.at), event.by].filter(Boolean).join(DOT)}
                 </small>
               </li>
             );
@@ -413,7 +434,7 @@ function ReturnPart(props: {
               <label className="field">
                 {t.deals.lostReason}
                 <select value={reason} onChange={(event) => setReason(event.target.value)}>
-                  <option value="" />
+                  <option value="">{t.deals.pickReason}</option>
                   {props.reasons.map((code) => (
                     <option key={code} value={code}>
                       {t.dealReasons[code] ?? code}

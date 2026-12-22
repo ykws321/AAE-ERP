@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatMoment } from "../format";
+import { DOT, formatMoment } from "../format";
 import { problemText, useDebounced } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
@@ -18,7 +18,10 @@ import type {
   PurchaseTask,
   WaitingItem,
 } from "../types";
-import { Empty, ErrorLine, Modal } from "../ui";
+import { nameText } from "../dialogName";
+import { Empty, ErrorLine, Modal, PageHint } from "../ui";
+import ClientName from "./ClientName";
+import OrderName from "./OrderName";
 import WriteButton from "./WriteButton";
 
 // Замены, лист ожидания и упущенный спрос (S35, D-141; вкладка «Товары и документы»).
@@ -190,7 +193,9 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
           <article key={row.id} className="arrived-card">
             <PackageCheck aria-hidden="true" />
             <div className="arrived-text">
-              <b>{row.client}</b>
+              <b>
+                <ClientName id={row.client_id} name={row.client} />
+              </b>
               <span className="num">{d.arrivedLine(row.product, quantity, row.unit)}</span>
               {row.arrived_at && (
                 <small className="num">{d.arrivedAt(formatMoment(row.arrived_at))}</small>
@@ -317,13 +322,13 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
         <article key={row.id} className="arrived-card">
           <MessageCircleQuestion aria-hidden="true" />
           <div className="arrived-text">
-            <b>{row.client}</b>
+            <b>{nameText(row.client)}</b>
             <span>{row.text}</span>
             <small className="num">
               {[
                 row.product ? d.askNoStock(row.product) : `${row.name}: ${d.askAbsent}`,
                 formatMoment(row.sent_at),
-              ].join(" · ")}
+              ].join(DOT)}
             </small>
           </div>
           <span className="arrived-actions">
@@ -461,9 +466,9 @@ export function PairsView() {
 
   return (
     <>
-      <p className="form-hint">{d.pairsHint}</p>
+      <PageHint text={d.pairsHint} />
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && data.total === 0 && <Empty title={d.pairsNone} hint={d.pairsNoneHint} />}
       {data && data.total > 0 && (
         <>
@@ -674,7 +679,11 @@ export function PurchaseBlock(props: {
             <b className="num">
               {d.purchaseLine(row.product, plainNumber(row.quantity), row.unit)}
             </b>
-            <span>{d.purchaseFrom(row.order_id, row.client)}</span>
+            <span>
+              <OrderName id={row.order_id} text={d.purchaseFrom(row.order_id)} />
+              {DOT}
+              {row.client}
+            </span>
             <small className="num">
               {d.purchaseMark(
                 row.missing_at ? formatMoment(row.missing_at) : "",

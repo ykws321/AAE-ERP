@@ -215,8 +215,38 @@ def test_claim_rules_rights_and_views(client, staff, world):
     early = post_json(client, f"{CLAIMS}/{bare['id']}/checked", {"note": "Партия в норме"})
     assert early.json() == {"error": "claim_stage"}
     assert client.get(CLAIMS, {"client_id": world["shop"].pk}).json()["total"] == 0
+    # Карточка клиента: претензии на всех этапах, и закрытая тоже (T62).
+    everything = {"client_id": world["cafe"].pk, "view": "all"}
+    Deal.objects.filter(pk=deal_id).update(stage="check")
+    assert [row["id"] for row in client.get(CLAIMS, everything).json()["items"]] == [bare["id"]]
+    Deal.objects.filter(pk=deal_id).update(result="won")
+    assert client.get(CLAIMS, everything).json()["total"] == 1
+    login(client, staff["other"])
+    assert client.get(CLAIMS, everything).json()["total"] == 0
     login(client, staff["marketer"])
     assert client.get(CLAIMS).status_code == 403
+
+
+def test_claim_order_opens_only_for_who_sees_it(client, staff, world):
+    """T62: менеджер нажимал номер чужого заказа в своей претензии и видел «Запись не найдена».
+
+    Закрытый заказ после передачи работы остаётся у прежнего менеджера."""
+    login(client, staff["manager"])
+    item = new_claim(client, world).json()
+    assert item["order_open"] is True
+    assert new_claim(client, world, order_id=None).json()["order_open"] is False
+    type(world["order"]).objects.filter(pk=world["order"].pk).update(owner=staff["other"])
+    mine = client.get(f"{CLAIMS}/{item['id']}").json()
+    assert (mine["order_id"], mine["order_open"]) == (world["order"].pk, False)
+    rows = {row["id"]: row["order_open"] for row in client.get(CLAIMS).json()["items"]}
+    assert rows[item["id"]] is False
+    # Правка партии не требует открыть чужой заказ: номер заказа остаётся прежним.
+    saved = post_json(client, f"{CLAIMS}/{item['id']}",
+                      {"order_id": world["order"].pk, "batch": "П-0500"})  # fmt: skip
+    assert (saved.status_code, saved.json()["batch"]) == (200, "П-0500")
+    assert saved.json()["order_id"] == world["order"].pk
+    login(client, staff["head"])
+    assert client.get(f"{CLAIMS}/{item['id']}").json()["order_open"] is True
 
 
 def test_due_is_3_working_days():
@@ -242,3 +272,11 @@ def test_old_complaint_deals_get_a_claim(staff, world):
     assert Claim.objects.get(deal=deal).problem == ""
     migration.fill(registry, None)  # второй проход ничего не добавляет
     assert Claim.objects.filter(deal=deal).count() == 1
+
+
+def test_claim_names_the_manager(client, staff, world):
+    """T62: в претензии стоял адрес почты менеджера, а не имя."""
+    staff["manager"].first_name, staff["manager"].last_name = "Дана", "Сеитова"
+    staff["manager"].save()
+    login(client, staff["manager"])
+    assert new_claim(client, world).json()["owner"] == "Дана Сеитова"

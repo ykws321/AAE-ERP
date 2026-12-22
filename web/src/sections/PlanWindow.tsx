@@ -4,7 +4,7 @@ import { formatStamp, monthName } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { PlanLine, PlanView } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, MoneyInput } from "../ui";
 
 const API = "/api/v1/plans";
 const p = t.plans;
@@ -102,11 +102,13 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
       sticky
     >
       <p className="muted">{p.hint}</p>
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && (
         <p className="muted">
           {p.status(t.reports.planStatus[data.status] ?? data.status)}
-          {data.updated_by && ` · ${p.updated(data.updated_by, formatStamp(data.updated_at))}`}
-          {data.approved_by && ` · ${p.approved(data.approved_by, formatStamp(data.approved_at))}`}
+          {data.updated_by && `\u00a0· ${p.updated(data.updated_by, formatStamp(data.updated_at))}`}
+          {data.approved_by &&
+            `\u00a0· ${p.approved(data.approved_by, formatStamp(data.approved_at))}`}
         </p>
       )}
       {data && !edit && <p className="muted">{p.readOnly}</p>}
@@ -122,13 +124,11 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
             {data.people.map((person) => (
               <div className="settings-row plan-row" key={person.id}>
                 <span>{person.name}</span>
-                <input
-                  className="num"
-                  inputMode="decimal"
+                <MoneyInput
                   disabled={!edit}
                   aria-label={`${p.sum}: ${person.name}`}
                   value={sums[person.id] ?? ""}
-                  onChange={(event) => setSums({ ...sums, [person.id]: event.target.value })}
+                  onChange={(value) => setSums({ ...sums, [person.id]: value })}
                 />
                 <input
                   className="num"
@@ -148,13 +148,11 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
             {Object.keys(groups).map((group) => (
               <label className="settings-row plan-group" key={group}>
                 <span>{group}</span>
-                <input
-                  className="num"
-                  inputMode="decimal"
+                <MoneyInput
                   disabled={!edit}
                   aria-label={`${p.sum}: ${group}`}
                   value={groups[group]}
-                  onChange={(event) => setGroups({ ...groups, [group]: event.target.value })}
+                  onChange={(value) => setGroups({ ...groups, [group]: value })}
                 />
               </label>
             ))}
@@ -184,6 +182,17 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
       )}
       {data && (edit || data.can_approve) && (
         <div className="actions">
+          {/* План ждёт решения: главный шаг — «Утвердить», сохранение второе. */}
+          {edit && (
+            <button
+              className={data.can_approve ? "ghost compact" : "primary compact"}
+              type="button"
+              disabled={busy}
+              onClick={save}
+            >
+              {p.save}
+            </button>
+          )}
           {data.can_approve && (
             <button
               className="primary compact"
@@ -192,11 +201,6 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
               onClick={() => void run(`${API}/${props.month}/approve`, {}, p.approvedDone)}
             >
               {p.approve}
-            </button>
-          )}
-          {edit && (
-            <button className="primary compact" type="button" disabled={busy} onClick={save}>
-              {p.save}
             </button>
           )}
         </div>

@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 // Просьба открыть диалог в разделе «Сообщения». Её ставит карточка клиента или сделки.
 // Открыть диалог в «Сообщениях». text — черновик в поле ввода: менеджер правит и отправляет сам.
@@ -6,6 +14,27 @@ export const OpenDialog = createContext<(dialogId: number, text?: string) => voi
 
 // Просьба открыть раздел меню и, если нужно, его представление. Её ставит экран дня (S46).
 export const OpenSection = createContext<(section: string, view?: string) => void>(() => {});
+
+// Перейти в другое представление своего раздела по кнопке сотрудника: «Открыть» у шаблона прайса.
+// «Назад» вернёт прошлое. Свой setView раздела историю не пишет: так он ставит первое сам (D-201).
+export const GoView = createContext<(view: string) => void>(() => {});
+
+// Открыть карточку клиента поверх любого раздела (T62): из заказа, сделки, претензии, «Моего дня».
+// null — раздела «Клиенты» у сотрудника нет, имя клиента остаётся текстом.
+export const OpenClient = createContext<((clientId: number) => void) | null>(null);
+
+// Открыть заказ поверх любого раздела (T62): из отчёта и претензии. null — раздела «Заказы» нет.
+export const OpenOrder = createContext<((orderId: number) => void) | null>(null);
+
+// Представление, с которого раздел открывается: его назвали адрес страницы, «Назад» или плитка
+// дня (D-201). null — раздел начинает со своего первого.
+export const StartView = createContext<string | null>(null);
+
+// Выбранное представление раздела. Чужое или закрытое право каркас меняет на первое.
+export function useStartView<T extends string = string>(first: NoInfer<T>) {
+  const start = useContext(StartView) as T | null;
+  return useState<T>(start ?? first);
+}
 
 // Представление раздела: строка в колонке представлений (компьютер) и капсула (телефон).
 // count: число в строке. alarm: число требует действия, оно цветное.

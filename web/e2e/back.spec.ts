@@ -1,0 +1,76 @@
+// «Назад» и обновление страницы в настоящем браузере (D-201): окно закрывается раньше, чем человек
+// уходит из раздела, а место переживает обновление. Пользователей создаёт ops/e2e_users.py.
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { sectionName, t } from "../src/strings";
+
+const PASSWORD = process.env.E2E_PASSWORD ?? "Probe-E2e-2026";
+const clients = sectionName("clients", "manager");
+const views = t.clients.views;
+
+function phone(page: Page) {
+  return (page.viewportSize()?.width ?? 1440) < 861;
+}
+
+// Выбранное представление: капсула на телефоне, строка колонки на компьютере.
+function current(page: Page) {
+  const row = phone(page) ? ".view-chips" : ".view-list";
+  return page.locator(`${row} button[aria-pressed="true"] > span`);
+}
+
+async function pickView(page: Page, name: string) {
+  const row = phone(page) ? ".view-chips" : ".view-list";
+  await page.locator(`${row} button`).filter({ hasText: name }).click();
+  await expect(current(page)).toHaveText(name);
+}
+
+test("«Назад» закрывает окно, затем возвращает прошлое место; обновление место не теряет", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("input[type=email]").fill("e2e-manager@example.kz");
+  await page.locator("input[type=password]").fill(PASSWORD);
+  await page.locator("button[type=submit]").click();
+  await expect(page.locator(".shell")).toBeVisible();
+  await expect(page).toHaveURL(/#\/my_day/);
+
+  const bar = phone(page) ? ".tabbar" : ".rail .nav";
+  await page.locator(`${bar} button[title="${clients}"]`).click();
+  await expect(current(page)).toHaveText(views.list);
+  await pickView(page, views.board);
+  await expect(page).toHaveURL(/#\/clients\/board$/);
+  await expect(page).toHaveTitle(t.shell.tabName(clients, views.board));
+
+  // Окно поверх раздела: «Назад» закрывает окно, раздел и представление на месте.
+  const windows = page.locator("dialog[open]");
+  await page.getByRole("button", { name: t.deals.newLead }).first().click();
+  await expect(windows).toHaveCount(1);
+  await page.goBack();
+  await expect(windows).toHaveCount(0);
+  await expect(current(page)).toHaveText(views.board);
+
+  // Окно закрыли крестиком: 1 нажатие «Назад» возвращает прошлое представление.
+  await page.getByRole("button", { name: t.deals.newLead }).first().click();
+  await expect(windows).toHaveCount(1);
+  await windows.getByRole("button", { name: t.close, exact: true }).click();
+  await expect(windows).toHaveCount(0);
+  await page.goBack();
+  await expect(current(page)).toHaveText(views.list);
+
+  await page.goForward();
+  await expect(current(page)).toHaveText(views.board);
+  await page.reload();
+  await expect(page.locator(".shell")).toBeVisible();
+  await expect(current(page)).toHaveText(views.board);
+
+  await page.goBack();
+  await expect(current(page)).toHaveText(views.list);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/my_day/);
+
+  // Адрес с представлением, которого у роли нет: раздел открывается с первого.
+  await page.goto("/#/clients/none");
+  await page.reload();
+  await expect(current(page)).toHaveText(views.list);
+  await expect(page).toHaveURL(/#\/clients\/list$/);
+});

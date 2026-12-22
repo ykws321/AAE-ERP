@@ -212,3 +212,21 @@ def test_payments_panel_for_sales_and_accounting(client, people, cafe):  # noqa:
     assert [len(table["rows"]) for table in data["tables"]] == [0, 0]
     chat.login(client, people["manager"])  # своя оплата и оплата в долларах своего клиента
     assert [len(table["rows"]) for table in client.get(URL).json()["tables"]] == [2, 1]
+
+
+def test_manager_sees_only_own_orders_of_a_shared_payment(db, people, cafe):  # noqa: F811
+    """1 оплата закрывает заказы 2 менеджеров: чужой номер менеджер не открыл бы."""
+    party = Counterparty.objects.create(onec_ref="party-1", name="ТОО Кафе", client=cafe)
+    mine = order(cafe, people["manager"], "3000", days=3)
+    alien = order(cafe, people["other"], "2000", days=3)
+    for row, ref in ((mine, "sale-m"), (alien, "sale-o")):
+        WriteTask.objects.create(order_id=row.pk, status="done", payload={}, onec_ref=ref)
+    payment(1, party, "5000", sales=("sale-m", "sale-o"))
+    today = timezone.localdate()
+
+    def numbers(owner):
+        return [row["orders"] for row in payments.view(today, today, owner_id=owner)["payments"]]
+
+    assert numbers(None) == [f"{mine.pk}, {alien.pk}"]
+    assert numbers(people["manager"].pk) == [str(mine.pk)]
+    assert numbers(people["other"].pk) == [str(alien.pk)]

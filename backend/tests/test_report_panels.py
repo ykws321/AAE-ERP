@@ -199,9 +199,9 @@ def test_products_and_company_panels(client, staff, monkeypatch):  # noqa: F811
     assert (found["shipped_sum"], found["shipped_orders"], found["debt"]) == (
         "1500.00", 2, "1800.00")  # fmt: skip
     # 11 ноября: факт 1500 + база 1500 за 8 недель по вчера / 56 дней × 19 оставшихся дней.
-    assert found["forecast"] == "2008.93"
+    assert found["forecast"] == "2009"
     only = tiles(client.get(f"{URL}/company", {**PERIOD, "docs": "without"}).json())
-    assert (only["forecast"], only["shipped_sum"]) == ("669.64", "500.00")
+    assert (only["forecast"], only["shipped_sum"]) == ("670", "500.00")
     assert [row["product"] for row in table(company, "products")["rows"]] == ["Глазурь", "Мак"]
     top = [row["client"] for row in table(company, "top")["rows"]]
     assert top == ["Проба кафе", "Проба пекарня"]
@@ -238,6 +238,24 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     assert fields["activity"] == (1, "50.0") and fields["onec_ref"] == (0, "0.0")
     chat.login(client, staff["head"])
     assert client.get(f"{URL}/quality").json() == {"error": "forbidden"}
+
+
+def test_every_client_in_a_report_leads_to_the_card(client, staff, monkeypatch):  # noqa: F811
+    """Имя клиента в таблице отчёта — ссылка: в строке стоит номер его карточки (T62, круг 23)."""
+    cafe, bakery = goods(staff)
+    ids = {cafe.name: cafe.pk, bakery.name: bakery.pk}
+    chat.login(client, staff["boss"])
+    monkeypatch.setattr(timezone, "now", lambda: at(DAY + timedelta(days=1), 18))
+    checked = set()
+    for panel in client.get(f"{URL}/setup").json()["panels"]:
+        for item in client.get(f"{URL}/{panel}", PERIOD).json()["tables"]:
+            names = [column["key"] for column in item["columns"]
+                     if column["key"] in ("client", "client_name")]  # fmt: skip
+            for row in item["rows"] if names else ():
+                assert row["client_id"] == ids[row[names[0]]], (panel, item["key"])
+                checked.add((panel, item["key"]))
+    assert {("debts", "clients"), ("clients", "top"), ("company", "top"),
+            ("reconcile", "reconcile_docs"), ("payments", "payments_wait")} <= checked  # fmt: skip
 
 
 # --- Выгрузка в Excel -------------------------------------------------------------------------

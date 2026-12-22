@@ -99,8 +99,14 @@
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
+/* Мелкий текст — не мельче 13 px: браузер сам делает <small> 10,8 px (T62). */
+:where(small) {
+  font-size: var(--t-s);
+}
+
 .primary {
   min-height: 48px;
+  padding: 0 18px;
   margin-top: 6px;
   font-weight: 600;
   color: var(--action-ink);
@@ -120,10 +126,16 @@
   transform: scale(0.98);
 }
 
+/* Недоступная кнопка: своя заливка, серый текст, обычный курсор. Прозрачность одна — не знак. */
 .primary:disabled {
-  cursor: progress;
-  filter: saturate(0.5);
-  opacity: 0.7;
+  color: var(--ink-2);
+  cursor: default;
+  background: var(--surface-2);
+  filter: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.primary:disabled:active {
+  transform: none;
 }
 
 /* ---------- Каркас: компьютер ----------
@@ -131,12 +143,13 @@
  * и колонка представлений раздела со счётчиками. Рабочая область — плотная поверхность.
  */
 
-/* Экран сотрудника смотрит руководитель (S96): полоса сверху видна на любом разделе. */
-.viewing {
+/* Полоса над экраном: «Вы смотрите как …» (S96) и «Проверка оплат» (T32). Она видна в любом
+   разделе и сдвигает экран вниз: данные под ней не прячутся (T62). */
+:root:has(.top-band) {
   --band-h: 48px;
 }
 
-.view-band {
+.top-band {
   position: sticky;
   top: 0;
   z-index: 10;
@@ -150,28 +163,56 @@
   border-bottom: 1px solid var(--warn);
 }
 
-.view-band > svg {
+.top-band > svg {
   flex-shrink: 0;
   width: 20px;
   height: 20px;
 }
 
-.view-band p {
+.top-band p {
   display: grid;
   flex: 1;
   min-width: 0;
   margin: 0;
 }
 
-.view-band b,
-.view-band small {
+.top-band b,
+.top-band small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.view-band .ghost {
+.top-band button {
   flex-shrink: 0;
+}
+
+/* Узкий телефон: числа важнее значка. */
+@media (max-width: 380px) {
+  .top-band > svg {
+    display: none;
+  }
+
+  .top-band > button {
+    padding-inline: 10px;
+  }
+}
+
+/* 320 px: «Без отметки: 3 · обещали: 1» видно целиком. */
+@media (max-width: 374px) {
+  .top-band {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .top-band > button.ghost {
+    padding-inline: 6px;
+  }
+
+  .top-band > .icon-button {
+    width: 36px;
+    min-width: 36px;
+  }
 }
 
 .shell {
@@ -258,6 +299,12 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
+  /* Разделы не вошли по высоте: у края тень, она исчезает в конце списка. */
+  background:
+    linear-gradient(var(--rail) 50%, transparent) top / 100% 32px no-repeat local,
+    linear-gradient(transparent, var(--rail) 50%) bottom / 100% 32px no-repeat local,
+    linear-gradient(var(--rail-shade), transparent) top / 100% 16px no-repeat scroll,
+    linear-gradient(transparent, var(--rail-shade)) bottom / 100% 16px no-repeat scroll;
 }
 
 .rail .nav button {
@@ -410,9 +457,19 @@
   outline-color: var(--rail-ink-on);
 }
 
-/* Невысокий экран: колонка показывает только значки. Имя раздела — во всплывающей подсказке
-   и для чтения с экрана. Так 13 разделов помещаются в экран 1280×720 без прокрутки (S62). */
-@media (max-height: 820px) {
+/* Ноутбук: имена разделов остаются на виду, строки чуть теснее. Значок без имени новому
+   сотруднику ничего не говорит (T62). */
+@media (max-height: 679px) {
+  .shell:not(.rail-wide) .rail .nav button {
+    gap: 2px;
+    min-height: 44px;
+    padding: 3px 2px;
+  }
+}
+
+/* Совсем невысокое окно: только значки. Имя раздела — во всплывающей подсказке и для чтения
+   с экрана. Так все разделы стоят без прокрутки (S62). */
+@media (max-height: 609px) {
   .shell:not(.rail-wide) .rail .nav button {
     min-height: 40px;
     padding: 0;
@@ -444,7 +501,10 @@
   gap: 2px;
   min-width: 220px;
   max-width: calc(100vw - 16px);
+  /* Телефон боком: длинное меню заказа прокручивается, а не уходит за край. */
+  max-height: calc(100dvh - 16px);
   padding: 6px;
+  overflow-y: auto;
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -456,7 +516,8 @@
   animation: pop-out var(--exit) var(--ease-in) both;
 }
 
-.flyout button {
+/* Пункт меню: кнопка или ссылка на файл, вид 1. */
+.flyout :is(button, a) {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -465,12 +526,13 @@
   font-weight: 500;
   color: var(--ink);
   text-align: left;
+  text-decoration: none;
   background: none;
   border: 0;
   border-radius: var(--r-s);
 }
 
-.flyout button:hover {
+.flyout :is(button, a):hover {
   background: var(--surface-2);
 }
 
@@ -486,10 +548,21 @@
   color: var(--ink-2);
 }
 
+.flyout .danger,
+.flyout .danger svg {
+  color: var(--danger);
+}
+
 .flyout hr {
   margin: 4px 0;
   border: 0;
   border-top: 1px solid var(--line);
+}
+
+@media (max-width: 860px) {
+  .flyout :is(button, a) {
+    min-height: 44px;
+  }
 }
 
 .flyout-who {
@@ -530,6 +603,46 @@
   width: 100%;
   padding-top: 10px;
   border-top: 1px solid var(--rail-line);
+}
+
+/* Развёрнутая колонка: знак, имя и роль — 1 кнопка, в линию с пунктами меню. */
+.who-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--rail-ink);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-m);
+  transition: background var(--fast) var(--ease);
+}
+
+.who-line:hover {
+  background: var(--rail-hover);
+}
+
+.who-name {
+  display: grid;
+  min-width: 0;
+}
+
+.who-name :is(b, small) {
+  overflow-wrap: anywhere;
+}
+
+.who-name b {
+  font-size: var(--t-m);
+  font-weight: 600;
+  color: var(--rail-ink-on);
+}
+
+.who-name small {
+  font-size: var(--t-s);
 }
 
 .avatar {
@@ -645,6 +758,94 @@
 .views-bar {
   display: none;
 }
+.bar-title {
+  display: none;
+}
+
+/* Телефон и узкое окно: представления — ряд капсул над рабочей областью. */
+@media (max-width: 1099px) {
+  .views-bar {
+    display: block;
+  }
+
+  .view-chips {
+    display: flex;
+    gap: 8px;
+    padding: 10px 10px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-chips button {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 6px;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 14px;
+    font-weight: 600;
+    color: var(--ink-2);
+    white-space: nowrap;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-pill);
+  }
+
+  /* Метка выбора из многих: тон, рамка и текст акцентом (design.md, «Переключатель»). */
+  .view-chips button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .view-chips .view-count {
+    min-width: 0;
+    padding: 0 6px;
+    line-height: 20px;
+  }
+}
+
+/* Узкое окно компьютера и планшет на боку: колонка представлений забирала у таблиц половину
+   ширины, и столбцы обрывались. Капсулы отдают её рабочей области (T62). */
+@media (min-width: 861px) and (max-width: 1099px) {
+  .shell.has-views {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  }
+
+  .shell.rail-wide.has-views {
+    grid-template-columns: var(--rail-w-wide) minmax(0, 1fr);
+  }
+
+  .shell.has-views > .rail {
+    grid-row: 1 / span 2;
+  }
+
+  .shell.has-views > :is(.views-bar, .page) {
+    grid-column: 2;
+  }
+
+  .shell.has-views > .views {
+    display: none;
+  }
+
+  .views-bar {
+    min-width: 0;
+    padding: 14px 16px 0;
+  }
+
+  .views-bar .view-chips {
+    padding: 8px 0 0;
+  }
+
+  .bar-title {
+    display: block;
+    margin: 0;
+    font-size: var(--t-l);
+    font-weight: 700;
+    line-height: 1.25;
+  }
+}
 
 .page {
   min-width: 0;
@@ -669,14 +870,28 @@
   overflow-wrap: break-word;
 }
 
-.page p {
+/* :where — правило страницы слабее любого класса: цвет и отступ класса действуют (урок 248). */
+/* Окно заказа и карточка клиента открываются и поверх раздела, вне .page: абзацы там те же. */
+:where(.page, .modal) p {
   max-width: 62ch;
   margin: 0;
   color: var(--ink-2);
 }
-/* Правило .page p сильнее простого класса. Строка ошибки в разделе остаётся красной. */
-.page p.error {
+:is(.page, .modal) p.error {
+  margin: 0 0 12px;
   color: var(--danger);
+}
+:is(.page, .modal) .form > p.error {
+  margin: 0;
+}
+/* Ошибка страницы стоит над списком. Кнопка бывает в сотой строке под ней: строка ошибки
+   остаётся у верхнего края экрана, пока человек не вернётся к началу (T62, круг 21). */
+.page > p.error {
+  position: sticky;
+  top: calc(var(--band-h, 0px) + 8px);
+  z-index: 4;
+  background: var(--surface);
+  box-shadow: 0 0 0 8px var(--surface);
 }
 
 .topbar,
@@ -746,10 +961,17 @@
 /* ---------- Каркас: телефон ---------- */
 
 @media (max-width: 860px) {
+  /* Прокручивается каркас, а не страница (T62, В1). Страница стоит — панель браузера не
+     сворачивается, и нижнее меню не повисает над пустой полосой. */
   .shell,
   .shell.has-views {
     display: block;
-    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+    height: calc(100dvh - var(--band-h));
+    min-height: 0;
+    padding: 0 env(safe-area-inset-right) calc(88px + env(safe-area-inset-bottom))
+      env(safe-area-inset-left);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
   }
 
   /* Рабочее место «Сообщений» само держит отступ под меню; открытый диалог прячет меню. */
@@ -772,7 +994,7 @@
 
   .topbar {
     position: sticky;
-    top: var(--band-h);
+    top: 0;
     z-index: 9;
     display: flex;
     gap: 10px;
@@ -788,67 +1010,68 @@
     height: 34px;
   }
 
-  .topbar .brand {
+  .topbar-title {
     flex: 1;
     min-width: 0;
-    font-size: var(--t-m);
-  }
-
-  /* Представления раздела на телефоне — ряд капсул над рабочей областью. */
-  .views-bar {
-    display: block;
-  }
-
-  .view-chips {
-    display: flex;
-    gap: 8px;
-    padding: 10px 10px 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .view-chips button {
-    display: inline-flex;
-    flex-shrink: 0;
-    gap: 6px;
-    align-items: center;
-    min-height: 38px;
-    padding: 0 14px;
-    font-weight: 600;
-    color: var(--ink-2);
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--t-l);
+    font-weight: 700;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
   }
 
-  .view-chips button[aria-pressed="true"] {
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-color: transparent;
+  /* Имя раздела стоит в верхней строке, представление — в капсуле. Заголовок страницы
+     повторил бы их: он остаётся для чтения с экрана (T62). */
+  .page .section-head h1,
+  .page .inbox-head h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
-  .view-chips .view-count {
-    min-width: 0;
-    padding: 0 6px;
-    line-height: 20px;
+  /* Открытый диалог: шапка диалога стоит на месте верхней строки. */
+  .shell:has(.chat.opened) .topbar {
+    display: none;
   }
 
   .page {
-    padding: 18px 16px 20px;
+    padding: 16px;
     margin: 10px;
+  }
+
+  .page > p.error {
+    top: calc(var(--topbar-h) + 8px);
   }
 
   .page h1 {
     font-size: var(--t-xl);
   }
 
+  /* Под меню и по бокам от него строки гаснут: обрывок текста под меню не виден (T62). */
+  .shell::after {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 9;
+    height: calc(44px + env(safe-area-inset-bottom));
+    pointer-events: none;
+    content: "";
+    background: linear-gradient(to top, var(--bg) 40%, transparent);
+  }
+
+  .shell:has(.chat.opened)::after {
+    display: none;
+  }
+
   /* Нижнее меню телефона — единственное стекло в системе (D-074). */
   .tabbar {
     position: fixed;
-    right: 10px;
+    right: calc(10px + env(safe-area-inset-right));
     bottom: calc(10px + env(safe-area-inset-bottom));
-    left: 10px;
+    left: calc(10px + env(safe-area-inset-left));
     z-index: 10;
     display: flex;
     gap: 2px;
@@ -860,14 +1083,15 @@
       visibility var(--enter);
   }
 
+  /* Ширина кнопки — по слову: «Сообщения» длиннее «Ещё» и на 360 px не режется. */
   .tabbar button {
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: 3px;
     align-items: center;
     justify-content: center;
-    min-width: 0;
+    min-width: 44px;
     min-height: 54px;
     padding: 0 2px;
     font-size: 11px;
@@ -897,5 +1121,43 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+}
+
+/* Телефон боком: высоты мало, поэтому шапка уезжает со строками, а меню — 1 строка (T62). */
+@media (max-width: 860px) and (max-height: 480px) and (orientation: landscape) {
+  :root:has(.top-band) {
+    --band-h: 40px;
+  }
+
+  .top-band p {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+
+  .top-band button {
+    height: 32px;
+    min-height: 32px;
+  }
+
+  .topbar {
+    position: static;
+  }
+
+  .tabbar button {
+    flex-direction: row;
+    gap: 8px;
+    min-height: 40px;
+  }
+
+  .tabbar {
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    padding: 4px;
+  }
+
+  .tabbar svg {
+    width: 20px;
+    height: 20px;
   }
 }

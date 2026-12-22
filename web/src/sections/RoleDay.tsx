@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
+import { tilePlace } from "../dayViews";
 import { stageName, useDealsMeta } from "../deals";
 import { formatMoment } from "../format";
 import { problemText } from "../hooks";
@@ -7,7 +8,8 @@ import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { RoleDay, WorkOf } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { nameText } from "../dialogName";
+import { ErrorLine, Modal, Tiles } from "../ui";
 
 const r = t.roleDay;
 
@@ -16,12 +18,11 @@ type TileProps = {
   value: number | string;
   note: string;
   late?: boolean;
-  section?: string;
+  place: [section: string, view: string] | null;
 };
 
-// Плитка числа. Нажатие открывает раздел, где сотрудник делает работу.
-// Плитка без раздела только показывает число: например, обмен с 1С.
-function Tile({ label, value, note, late = false, section }: TileProps) {
+// Плитка числа. Нажатие открывает представление, где лежит это число (dayViews.tilePlace).
+function Tile({ label, value, note, late = false, place }: TileProps) {
   const open = useContext(OpenSection);
   const body = (
     <>
@@ -30,16 +31,16 @@ function Tile({ label, value, note, late = false, section }: TileProps) {
       <small className={late ? "late num" : "num"}>{note}</small>
     </>
   );
-  if (!section) return <div className="stat-tile day-tile">{body}</div>;
+  if (!place) return <div className="stat-tile day-tile">{body}</div>;
   return (
-    <button className="stat-tile day-tile" type="button" onClick={() => open(section)}>
+    <button className="stat-tile day-tile" type="button" onClick={() => open(...place)}>
       {body}
     </button>
   );
 }
 
 // Деньги компании (S47): числа панелей «Продажи» и «Долги». Плитка открывает «Отчёты».
-function moneyTiles(day: RoleDay) {
+function moneyTiles(day: RoleDay, menu: string[]) {
   return (day.money ?? []).map((tile) => (
     <Tile
       key={tile.key}
@@ -47,14 +48,14 @@ function moneyTiles(day: RoleDay) {
       value={formatMetric(tile.kind, tile.value)}
       note={r.moneyNotes[tile.key] ?? ""}
       late={tile.key === "overdue" && Number(tile.value) > 0}
-      section="reports"
+      place={tilePlace(tile.key, menu)}
     />
   ));
 }
 
 // Плитки роли: деньги, обмен с 1С, согласования, риски, агент (вкладка «Роли и экраны»).
-export function DayTiles({ day }: { day: RoleDay }) {
-  const tiles = moneyTiles(day);
+export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
+  const tiles = moneyTiles(day, menu);
   if (day.exchange) {
     const { state, at, base } = day.exchange;
     const lastAt = base === "second" ? r.exchangeSecondAt : r.exchangeAt;
@@ -65,13 +66,20 @@ export function DayTiles({ day }: { day: RoleDay }) {
         value={t.exchangeStates[state] ?? state}
         note={at ? lastAt(formatMoment(at)) : r.exchangeNone}
         late={state !== "ok"}
+        place={tilePlace("exchange", menu)}
       />,
     );
   }
   const campaigns = day.approvals?.campaigns;
   if (campaigns != null) {
     tiles.push(
-      <Tile key="campaigns" label={r.campaigns} value={campaigns} note="" section="campaigns" />,
+      <Tile
+        key="campaigns"
+        label={r.campaigns}
+        value={campaigns}
+        note=""
+        place={tilePlace("campaigns", menu)}
+      />,
     );
   }
   const claims = day.approvals?.claims;
@@ -83,7 +91,7 @@ export function DayTiles({ day }: { day: RoleDay }) {
         value={claims.count}
         note={claims.late > 0 ? r.claimsLate(claims.late) : r.inTime}
         late={claims.late > 0}
-        section="claims"
+        place={tilePlace("claims", menu)}
       />,
     );
   }
@@ -95,31 +103,21 @@ export function DayTiles({ day }: { day: RoleDay }) {
         value={day.risk}
         note={r.riskNote}
         late={day.risk > 0}
-        section="clients"
+        place={tilePlace("risk", menu)}
       />,
     );
   }
   if (day.agent) {
+    const place = tilePlace("sent", menu);
+    const { sent, handoffs, drafts } = day.agent;
     tiles.push(
-      <Tile key="sent" label={r.agentSent} value={day.agent.sent} note={r.today} section="agent" />,
-      <Tile
-        key="handoffs"
-        label={r.agentHandoffs}
-        value={day.agent.handoffs}
-        note={r.today}
-        section="agent"
-      />,
-      <Tile
-        key="drafts"
-        label={r.agentDrafts}
-        value={day.agent.drafts}
-        note={r.today}
-        section="agent"
-      />,
+      <Tile key="sent" label={r.agentSent} value={sent} note={r.today} place={place} />,
+      <Tile key="handoffs" label={r.agentHandoffs} value={handoffs} note={r.today} place={place} />,
+      <Tile key="drafts" label={r.agentDrafts} value={drafts} note={r.today} place={place} />,
     );
   }
   if (tiles.length === 0) return null;
-  return <div className="stat-tiles day-tiles">{tiles}</div>;
+  return <Tiles kind="day-tiles">{tiles}</Tiles>;
 }
 
 // Диалоги, где клиент ждёт ответа, и черновики агента: блок менеджера.
@@ -147,7 +145,7 @@ function Dialogs({
         {dialogs.items.map((row) => (
           <li key={row.dialog_id}>
             <button className="task-open" type="button" onClick={() => openDialog(row.dialog_id)}>
-              <b>{row.name}</b>
+              <b>{nameText(row.name)}</b>
               <small className={row.late ? "late num" : "num"}>
                 {r.waiting(formatMoment(row.since))}
               </small>
@@ -155,7 +153,11 @@ function Dialogs({
           </li>
         ))}
       </ul>
-      {rest > 0 && <p className="muted num">{r.more(rest)}</p>}
+      {rest > 0 && (
+        <button className="link num" type="button" onClick={() => openSection("chat")}>
+          {r.more(rest)}
+        </button>
+      )}
       {drafts > 0 && (
         <p className="day-line num">
           {r.drafts(drafts)}
@@ -169,7 +171,8 @@ function Dialogs({
 }
 
 // Передача работы сотрудника (S48): окно показывает, что уйдёт, и спрашивает кому.
-function TransferWindow({ from, onClose }: { from: number; onClose: (moved: boolean) => void }) {
+function TransferWindow(props: { from: number; name: string; onClose: (moved: boolean) => void }) {
+  const { from, onClose } = props;
   const meta = useDealsMeta();
   const [work, setWork] = useState<WorkOf | null>(null);
   const [to, setTo] = useState("");
@@ -205,8 +208,8 @@ function TransferWindow({ from, onClose }: { from: number; onClose: (moved: bool
   const empty = work !== null && work.deals + work.tasks + work.rhythm + work.orders === 0;
   const people = (meta?.people ?? []).filter((person) => person.id !== from);
   return (
-    <Modal title={r.transferTitle(work?.name ?? "")} onClose={() => onClose(done !== "")}>
-      {!work && !error && <p className="muted">{t.loading}</p>}
+    <Modal title={r.transferTitle(props.name)} onClose={() => onClose(done !== "")}>
+      {!work && !error && <p className="muted loading">{t.loading}</p>}
       {error && <ErrorLine text={error} />}
       {work && (
         <form
@@ -228,7 +231,7 @@ function TransferWindow({ from, onClose }: { from: number; onClose: (moved: bool
               <label className="field">
                 {r.transferTo}
                 <select value={to} onChange={(event) => setTo(event.target.value)}>
-                  <option value="" />
+                  <option value="">{r.transferPick}</option>
                   {people.map((person) => (
                     <option key={person.id} value={person.id}>
                       {person.name}
@@ -256,7 +259,7 @@ function TransferWindow({ from, onClose }: { from: number; onClose: (moved: bool
 
 // Нагрузка менеджеров: руководитель группы и РОП видят, кому передать работу.
 function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChanged: () => void }) {
-  const [from, setFrom] = useState<number | null>(null);
+  const [from, setFrom] = useState<{ user_id: number; name: string } | null>(null);
   return (
     <section className="day-block">
       <h2>{r.load}</h2>
@@ -281,7 +284,7 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
                         {row.name}
                         {!row.active && <small className="late"> {r.loadOff}</small>}
                       </span>
-                      <button className="link" type="button" onClick={() => setFrom(row.user_id)}>
+                      <button className="link" type="button" onClick={() => setFrom(row)}>
                         {r.transfer}
                       </button>
                     </div>
@@ -297,7 +300,8 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
       )}
       {from !== null && (
         <TransferWindow
-          from={from}
+          from={from.user_id}
+          name={from.name}
           onClose={(moved) => {
             setFrom(null);
             if (moved) onChanged();

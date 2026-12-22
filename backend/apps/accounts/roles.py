@@ -308,7 +308,7 @@ ACTIONS: dict[str, set[str]] = {
         Role.DIRECTOR,
         Role.PLATFORM_OWNER,
     },
-    # Пару с 2 разными исполнителями и новый поиск решает руководитель.
+    # Пару с 2 разными менеджерами и новый поиск решает руководитель.
     "clients.merge": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},
     # Поиск компаний (S78, D-139): критерии, файл 2ГИС и «Не подходит» — РОП.
     "prospects.manage": {Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER},

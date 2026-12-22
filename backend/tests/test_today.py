@@ -296,7 +296,7 @@ def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, ma
     day = client.get(TODAY).json()
     # Прогноз: факт 1500 + 3100 за 8 недель по 9 марта / 56 дней × 21 оставшийся день.
     assert money(day) == {"shipped_sum": "1500.00", "month_before": "700.00",
-                          "forecast": "2662.50", "debt": "1400.00", "overdue": "500.00",
+                          "forecast": "2663", "debt": "1400.00", "overdue": "500.00",
                           "debt_orders": 2}  # fmt: skip
     assert (day["sales"], day["risk"]) == (False, 3)
     assert day["approvals"] == {"campaigns": None, "claims": {"count": 0, "late": 0}}
@@ -311,7 +311,7 @@ def test_forecast_from_first_day_without_today_in_base(client, staff, monkeypatc
     login(client, staff["director"])
     # 1 марта: прогноз уже есть, база пустая — только факт. 6 марта: факт 880, а база по вчера
     # без неполного сегодня — 600 / 56 дней × 25 оставшихся дней.
-    for day, forecast in ((1, "600.00"), (6, "1147.86")):
+    for day, forecast in ((1, "600"), (6, "1148")):
         moment = timezone.make_aware(datetime(2026, 3, day, 12, 0))
         monkeypatch.setattr(timezone, "now", lambda moment=moment: moment)
         assert money(client.get(TODAY).json())["forecast"] == forecast, day

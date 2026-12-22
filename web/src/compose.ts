@@ -1,5 +1,5 @@
 // Окно сообщений (S29): эмодзи, вставка в текст и файлы к отправке.
-import { formatMoney } from "./format";
+import { moneyIn } from "./prices";
 import { t } from "./strings";
 
 // Эмодзи панели: частые в переписке с клиентами. Это данные, а не текст экрана.
@@ -118,7 +118,7 @@ export function priceLine(
 ): string {
   const price = product.prices.find((row) => row.type === type);
   if (!price) return product.name;
-  const money = `${formatMoney(price.value)} ${price.currency}`.trim();
+  const money = moneyIn(price.value, price.currency);
   return t.chat.priceLine(product.name, money, product.unit);
 }
 

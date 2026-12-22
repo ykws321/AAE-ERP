@@ -1,3 +1,4 @@
+import type { Room } from "./actions";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { errorText } from "./strings";
@@ -78,4 +79,44 @@ export function useList<Item, Data extends Page<Item>>(
     more,
     reload: () => setRound((value) => value + 1),
   };
+}
+
+// Телефон — та же граница, что в стилях: 860 px. Поворот экрана меняет ответ сразу.
+const PHONE = "(max-width: 860px)";
+
+// Ряд с прокруткой (капсулы, шаги, этапы) показывает выбранный элемент посередине: видно, что
+// справа и слева есть ещё. Прокручивается только ряд, экран стоит на месте.
+export function usePickedInView<T extends HTMLElement>(mark: unknown) {
+  const row = useRef<T>(null);
+  useEffect(() => {
+    const box = row.current;
+    const item = box?.querySelector<HTMLElement>('[aria-pressed="true"], [aria-current="step"]');
+    if (!box || !item) return;
+    const [a, b] = [box.getBoundingClientRect(), item.getBoundingClientRect()];
+    box.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
+  }, [mark]);
+  return row;
+}
+
+export function useMedia(rule: string): boolean {
+  const [fits, setFits] = useState(() => window.matchMedia?.(rule).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(rule);
+    if (!query) return;
+    const change = () => setFits(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, [rule]);
+  return fits;
+}
+
+export function usePhone(): boolean {
+  return useMedia(PHONE);
+}
+
+// Сколько места ряду действий окна: телефон, узкое окно компьютера, широкое (T62).
+export function useRoom(): Room {
+  const phone = usePhone();
+  const narrow = useMedia("(max-width: 1179px)");
+  return phone ? "phone" : narrow ? "narrow" : "wide";
 }

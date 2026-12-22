@@ -206,6 +206,11 @@ def get_order(user, order_id: int, *, lock=False) -> Order:
     return order
 
 
+def openable(user, ids) -> set[int]:
+    """Какие из заказов ids сотрудник откроет. Ссылку на чужой заказ экран не показывает."""
+    return set(visible(user).filter(pk__in=ids).values_list("pk", flat=True)) if ids else set()
+
+
 def _may_work(user, order: Order) -> bool:
     """Заказ ведёт его менеджер или руководитель, который видит все заказы."""
     if not has_action(user, "orders.work"):
@@ -295,6 +300,18 @@ def set_terms(user, client_id: int, data: dict, *, request=None) -> Terms:
     record("orders.terms_changed", actor=user, request=request, obj=terms,
            data={"client": client.pk, "before": before, "after": _terms_out(terms)})  # fmt: skip
     return terms_of(client.pk)
+
+
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: условия есть у обеих. Одинаковые — остаются 1. Разные решает человек:
+    это деньги."""
+    found = Terms.objects.select_for_update().filter(client_id__in=[source_id, target_id])
+    rows = {row.client_id: row for row in found}
+    if len(rows) < 2:
+        return
+    if _terms_out(rows[source_id]) != _terms_out(rows[target_id]):
+        raise ApiProblem(409, "merge_terms")
+    rows[source_id].delete()
 
 
 def _terms_out(terms: Terms) -> dict:
@@ -561,8 +578,9 @@ def onec_reconcile() -> dict:
     docs = []
     for order in orders:
         task = tasks.get(order.pk)
-        row = {"order": order.pk, "client_name": order.client.name, "crm_sum": order.total,
-               "onec_sum": None, "number": task.onec_number if task else ""}  # fmt: skip
+        row = {"order": order.pk, "client_name": order.client.name, "client_id": order.client_id,
+               "crm_sum": order.total, "onec_sum": None,
+               "number": task.onec_number if task else ""}  # fmt: skip
         if task is None:
             if order.shipped_at is not None and order.pk not in filed:
                 docs.append({**row, "issue": "no_waybill"})
@@ -1034,7 +1052,7 @@ def _sales_to_queue(order: Order) -> list[tuple[str, bool]]:
 
 
 def _may_onec_sale(user, order: Order, work: bool) -> bool:
-    """Кнопка «Сформировать накладную в 1С» (S10, T43): подтверждённый заказ.
+    """Кнопка «Создать накладную в 1С» (S10, T43): подтверждённый заказ.
 
     Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ в каждой базе:
     кнопка есть, пока в одной из баз заказа документа нет (задания не было или 1С отказала)."""
@@ -2099,6 +2117,12 @@ def paid_between(start, end) -> list[dict]:
     return [{"id": order.pk, "owner_id": order.owner_id, "client_id": order.client_id,
              "paid_on": timezone.localtime(order.paid_at).date(), "total": order.total}
             for order in rows.order_by("id")]  # fmt: skip
+
+
+def client_people(client_ids) -> list[tuple[int, int]]:
+    """Все менеджеры заказов клиентов: пары (клиент, сотрудник) без повторов."""
+    rows = Order.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
+    return list(rows.order_by().values_list("client_id", "owner_id").distinct())
 
 
 def client_owners(client_ids) -> dict[int, int]:

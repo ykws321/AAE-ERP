@@ -29,7 +29,7 @@ export function ViewBand({ me }: { me: Me }) {
 
   const name = `${me.first_name} ${me.last_name}`.trim() || me.email;
   return (
-    <div className="view-band" role="status">
+    <div className="top-band" role="status">
       <Eye aria-hidden="true" />
       <p>
         <b>{s.band(name)}</b>
@@ -109,7 +109,7 @@ export function ViewsPart() {
     <section className="form">
       <h3>{s.seenTitle}</h3>
       <p className="form-hint">{s.seenHint}</p>
-      {!rows && !error && <p className="muted">{t.loading}</p>}
+      {!rows && !error && <p className="muted loading">{t.loading}</p>}
       {rows && rows.length === 0 && <p className="muted">{s.seenNone}</p>}
       {rows && rows.length > 0 && (
         <ul className="login-list">

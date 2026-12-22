@@ -235,7 +235,8 @@ def test_day_list_puts_carried_rows_first_and_counts(client, people, cafe, cashi
         for key, carried in (("s:promised", True), ("s:old-new", True), ("s:today-hint", False),
                              ("s:today-new", False), ("s:other", False), ("s:today-paid", False))
     ]  # fmt: skip
-    assert data["counts"] == {"new": 4, "due": 1, "unpaid": 1, "paid": 1}
+    # «Ждём оплату» считает все обещания, а не только сегодняшние: число капсулы = число строк.
+    assert data["counts"] == {"new": 4, "due": 1, "waiting": 2, "unpaid": 1, "paid": 1}
     waiting = client.get(URL, {"scope": "waiting"}).json()["rows"]
     assert [row["wait_until"] for row in waiting] == [str(today), str(today + timedelta(days=1))]
     assert len(client.get(URL, {"scope": "unpaid"}).json()["rows"]) == 1
@@ -254,6 +255,28 @@ def test_day_list_puts_carried_rows_first_and_counts(client, people, cafe, cashi
     assert client.get(ATTENTION).status_code == 403
     chat.login(client, people["purchaser"])  # экран дня есть, проверки оплат нет
     assert client.get("/api/v1/today").json()["payments"] is None
+
+
+def test_order_number_is_a_link_only_for_an_order_the_person_opens(client, people, cafe):  # noqa: F811
+    """Строка оплаты осталась у менеджера, а заказ ведёт другой: ссылка вела бы в «не найдено»."""
+    me = people["manager"]
+    mine, alien = order(cafe, me, "100"), order(cafe, people["other"], "200")
+    for row in (mine, alien):
+        check = make(f"o:{row.pk}", cafe, me, "new", days=0)
+        Check.objects.filter(pk=check.pk).update(order_id=row.pk)
+    make("s:no-order", cafe, me, "new", days=0)
+
+    def links():
+        return {row["order_id"]: row["order_open"] for row in client.get(URL).json()["rows"]}
+
+    chat.login(client, me)
+    assert links() == {mine.pk: True, alien.pk: False, None: False}
+    assert client.get(f"/api/v1/orders/{alien.pk}").status_code == 404
+    check = Check.objects.get(order_id=alien.pk)
+    marked = post_json(client, f"{URL}/{check.pk}", {"state": "unpaid"})
+    assert (marked.status_code, marked.json()["order_open"]) == (200, False)
+    chat.login(client, people["accountant"])
+    assert links() == {mine.pk: True, alien.pk: True, None: False}
 
 
 def ledger_party(cafe):  # noqa: F811

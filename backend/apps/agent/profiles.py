@@ -9,6 +9,7 @@
 from django.db import transaction
 from django.utils import timezone
 
+from apps.accounts.service import person_name
 from apps.audit.service import record
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -73,6 +74,19 @@ def mark(dialog, messages) -> None:
     fresh = sum(1 for message in messages if message.pk > profile.seen)
     if fresh >= REFRESH or (profile.built_at is None and fresh):
         Profile.objects.filter(pk=profile.pk).update(stale=True)
+
+
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: профиль есть у обеих. Факты, которые решил менеджер, переходят,
+    профиль ждёт новой сборки: переписки стало больше."""
+    found = Profile.objects.filter(client_id__in=[source_id, target_id])
+    rows = {row.client_id: row for row in found}
+    if len(rows) < 2:
+        return
+    decided = Fact.objects.filter(profile=rows[source_id]).exclude(state=Fact.State.NEW)
+    decided.update(profile=rows[target_id])
+    rows[source_id].delete()
+    Profile.objects.filter(pk=rows[target_id].pk).update(stale=True)
 
 
 def _said(message) -> str:
@@ -255,7 +269,7 @@ def fact_view(row: Fact) -> dict:
         "value": row.value,
         "state": row.state,
         "sources": row.sources,
-        "by": row.by.email if row.by else "",
+        "by": person_name(row.by),
         "changed_at": row.changed_at,
     }
 

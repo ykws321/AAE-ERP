@@ -1,34 +1,33 @@
 import { useState } from "react";
-import type { CSSProperties } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatMoney, formatPack } from "../format";
+import { DOT, formatDate, formatPack } from "../format";
+import { moneyIn } from "../prices";
 import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList } from "../hooks";
-import { useViews } from "../nav";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { useViews, useStartView } from "../nav";
+import { Empty, ErrorLine, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
 // Замены товара задаёт закуп: справочник и РОП (S35, D-141).
 export default function Products({ me }: { me: Me }) {
   const canSwap = me.actions.includes("catalog.substitutes");
-  const [view, setView] = useState("list");
-  // «Пары товаров» (S80) видит тот, кто задаёт замены.
+  const [view, setView] = useStartView("list");
+  // «Пары товаров» (S80) видит тот, кто задаёт замены. У остальных 1 представление: колонка
+  // раздела не пустая (T62).
   useViews(
-    canSwap ? ["list", "pairs"].map((key) => ({ key, label: t.demand.views[key] })) : null,
+    ["list", ...(canSwap ? ["pairs"] : [])].map((key) => ({ key, label: t.demand.views[key] })),
     view,
     setView,
   );
   if (canSwap && view === "pairs") {
     return (
       <>
-        <div className="section-head">
-          <PageTitle />
-        </div>
+        <SectionHead />
         <PairsView />
       </>
     );
@@ -53,9 +52,7 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
+      <SectionHead />
       <div className="toolbar">
         <label className="search">
           <Search aria-hidden="true" />
@@ -69,10 +66,13 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
         </label>
         {list.data && <span className="count num">{t.products.count(total)}</span>}
       </div>
-      {list.data?.synced_at && (
-        <p className="muted num">{t.products.synced(formatDate(list.data.synced_at))}</p>
+      {(list.data?.synced_at || note) && (
+        <p className="muted num">
+          {[note, list.data?.synced_at && t.products.synced(formatDate(list.data.synced_at))]
+            .filter(Boolean)
+            .join(" ")}
+        </p>
       )}
-      {note && <p className="muted num">{note}</p>}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && !query && (
         <Empty title={t.products.empty} hint={t.products.emptyHint} />
@@ -84,23 +84,30 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
           role="table"
           aria-label={t.menu.products}
           aria-busy={list.busy}
-          style={
-            { "--price-columns": types.length, "--stock-columns": stock.length } as CSSProperties
-          }
         >
           <div className="rows-head" role="row">
-            {[columns.name, columns.code, columns.unit, columns.pack, ...stock, ...types].map(
-              (title) => (
-                <span role="columnheader" key={title}>
-                  {title}
-                </span>
-              ),
-            )}
+            <span role="columnheader">{columns.name}</span>
+            {[columns.code, columns.unit, columns.pack].map((title) => (
+              <span className="cell-fact" role="columnheader" key={title}>
+                {title}
+              </span>
+            ))}
+            {[...stock, ...types].map((title) => (
+              <span role="columnheader" key={title}>
+                {title}
+              </span>
+            ))}
           </div>
           {list.items.map((product) => (
             <div className="row" role="row" key={product.id}>
               <span className="cell-name" role="cell">
                 <b>{product.name}</b>
+                {/* Узкая таблица и карточка: код, единица и фасовка — строка под именем. */}
+                <small className="name-facts num">
+                  {[product.code, product.unit, formatPack(product.pack_size, product.pack_unit)]
+                    .filter(Boolean)
+                    .join(DOT)}
+                </small>
                 <small>
                   {[
                     product.article,
@@ -109,7 +116,7 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
                       : product.group_name,
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
                 {product.substitutes.length > 0 && (
                   <small title={t.products.substitutes(product.substitutes.map((row) => row.name))}>
@@ -122,13 +129,13 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
                   </button>
                 )}
               </span>
-              <span className="cell-code num" role="cell">
+              <span className="cell-fact num" role="cell">
                 {product.code}
               </span>
-              <span className="cell-unit" role="cell">
+              <span className="cell-fact" role="cell">
                 {product.unit}
               </span>
-              <span className="cell-pack num" role="cell">
+              <span className="cell-fact num" role="cell">
                 {formatPack(product.pack_size, product.pack_unit)}
               </span>
               {stock.length > 0 &&
@@ -145,8 +152,13 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
               {types.map((type) => {
                 const price = product.prices.find((item) => item.type === type);
                 return (
-                  <span className="cell-price num" role="cell" data-title={type} key={type}>
-                    {price ? `${formatMoney(price.value)} ${price.currency}` : t.products.noPrice}
+                  <span
+                    className={price ? "cell-price num" : "cell-price num none"}
+                    role="cell"
+                    data-title={type}
+                    key={type}
+                  >
+                    {price ? moneyIn(price.value, price.currency) : t.products.noPrice}
                   </span>
                 );
               })}
@@ -159,7 +171,7 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
           {list.busy ? t.loading : t.more}
         </button>
       )}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {swapping && (
         <SubstitutesWindow
           product={swapping}

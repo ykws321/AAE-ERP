@@ -193,3 +193,14 @@ def test_cards_api_rights_segment_and_journal(client, shop, make_user):  # noqa:
     store = make_user(email="store@example.kz", role=Role.STOREKEEPER)
     chat.login(client, store)
     assert client.get(API).status_code == 403
+
+
+def test_a_product_off_sale_keeps_its_name_in_the_card(shop, kinds):  # noqa: F811
+    """T62: строка снятого с продажи товара показывала «№ 4459» вместо имени."""
+    make_card(shop)
+    Product.objects.filter(pk=shop["filling"].pk).update(is_active=False)
+    [card] = service.cards()
+    assert [(line["name"], line["price"] is None) for line in card["lines"]] == [
+        (shop["glaze"].name, False),
+        (shop["filling"].name, True),
+    ]

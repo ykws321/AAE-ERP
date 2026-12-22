@@ -591,6 +591,11 @@ def order_products(ids) -> dict[int, Product]:
     return {product.pk: product for product in rows}
 
 
+def product_names(ids) -> dict[int, str]:
+    """Имя товара по номеру, и у снятого с продажи: старая строка называет товар, а не номер."""
+    return dict(Product.objects.filter(pk__in=list(ids)).values_list("pk", "name"))
+
+
 def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
     """Цена товара для типа цен и дата цены из 1С. Нет цены или тип выключен — (None, None).
 

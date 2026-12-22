@@ -1,17 +1,18 @@
+import { DOT } from "../format";
 import { useState } from "react";
 import { getJson, postJson } from "../api";
 import { problemText, useList } from "../hooks";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Group, GroupPage } from "../types";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, PageHint, SectionHead } from "../ui";
 import PriceCheck from "./PriceCheck";
 
 const GROUPS = "/api/v1/products/groups";
 
 // Раздел «Справочник»: лишние коды 1С и сверка с прайсом Excel (T16).
 export default function CatalogQueue() {
-  const [view, setView] = useState("codes");
+  const [view, setView] = useStartView("codes");
   useViews(
     ["codes", "price"].map((key) => ({ key, label: t.queue.views[key] })),
     view,
@@ -19,9 +20,7 @@ export default function CatalogQueue() {
   );
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
+      <SectionHead />
       {view === "codes" ? <Codes /> : <PriceCheck />}
     </>
   );
@@ -53,13 +52,13 @@ function Codes() {
 
   return (
     <>
-      <p className="muted hint">{t.queue.hint}</p>
+      <PageHint text={t.queue.hint} />
       {list.data && total > 0 && (
         <p className="muted num">{t.queue.count(total, list.data.copies)}</p>
       )}
       {(error || list.error) && <ErrorLine text={error || list.error} onRetry={list.reload} />}
       {list.data && total === 0 && <Empty title={t.queue.empty} />}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {list.items.length > 0 && (
         <ul className="groups" aria-busy={busy || list.busy}>
           {list.items.map((group) => (
@@ -67,7 +66,7 @@ function Codes() {
               <div className="group-name">
                 <b>{group.name}</b>
                 <small>
-                  {[group.unit, group.chosen ? t.queue.chosen : ""].filter(Boolean).join(" · ")}
+                  {[group.unit, group.chosen ? t.queue.chosen : ""].filter(Boolean).join(DOT)}
                 </small>
               </div>
               <div className="codes">

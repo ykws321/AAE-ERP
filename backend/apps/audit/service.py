@@ -49,6 +49,17 @@ def events(actions, since) -> list[dict]:
     return list(rows.values("action", "actor_email", "ip", "created_at", "data"))
 
 
+def marked(actions, model, ids, key: str) -> set[int]:
+    """Номера объектов, у которых в журнале есть запись с 1 из кодов actions и отметкой key."""
+    rows = AuditLog.objects.filter(
+        action__in=list(actions),
+        object_type=model._meta.label_lower,
+        object_id__in=[str(pk) for pk in ids],
+        data__has_key=key,
+    )
+    return {int(pk) for pk in rows.values_list("object_id", flat=True)}
+
+
 def history(obj, limit: int = 100) -> list[AuditLog]:
     """Записи журнала об 1 объекте: новые сверху."""
     rows = AuditLog.objects.filter(object_type=obj._meta.label_lower, object_id=str(obj.pk))

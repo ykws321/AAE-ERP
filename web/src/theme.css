@@ -59,6 +59,8 @@
   --rail-on: rgb(255 255 255 / 14%);
   --rail-hover: rgb(255 255 255 / 8%);
   --rail-line: rgb(255 255 255 / 16%);
+  /* Тень у края списка разделов: ниже есть ещё пункты. */
+  --rail-shade: rgb(0 0 0 / 32%);
 
   /* Стекло: только нижнее меню телефона. Матовое, как у iPhone: содержимое под ним видно
      пятнами цвета, текст не читается (владелец, 4 декабря 2026). */
@@ -93,14 +95,14 @@
   --t-2xl: 24px;
 
   /* Размер каркаса */
-  --rail-w: 84px;
+  --rail-w: 88px;
   /* Развёрнутая колонка разделов: значки с полными именами (D-166). */
   --rail-w-wide: 232px;
   /* Колонка представлений и колонка списка «Сообщений» — 1 ширина (D-166). */
   --views-w: 264px;
   /* Верхняя строка телефона: рабочее место «Сообщений» считает высоту от неё. */
   --topbar-h: 56px;
-  --band-h: 0px; /* полоса «Вы смотрите как …» (S96) сдвигает всё, что липнет к верху */
+  --band-h: 0px; /* полоса над экраном (.top-band) сдвигает всё, что липнет к верху */
 
   /* Движение */
   --fast: 140ms;
@@ -109,6 +111,8 @@
   /* Появление и уход (D-150): появление дольше и мягче, уход короче и быстрее. */
   --enter: 200ms;
   --exit: 150ms;
+  /* Сколько экран ждёт ответа молча: быстрый ответ обходится без мигания «Загрузка…». */
+  --wait: 300ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
 }
@@ -159,6 +163,7 @@
   --rail-on: rgb(255 255 255 / 12%);
   --rail-hover: rgb(255 255 255 / 7%);
   --rail-line: rgb(255 255 255 / 9%);
+  --rail-shade: rgb(0 0 0 / 50%);
   --glass-bg: rgb(29 30 32 / 72%);
   --glass-bg-strong: rgb(29 30 32 / 94%);
   --glass-rim: linear-gradient(
@@ -212,6 +217,11 @@ body {
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
+/* Последнее слово не остаётся одно на своей строке: «мешок 10 / кг» (T62). Строки фактов через
+   точку сюда не входят: там правило рвало имя, «Дана / Демо · 01.12». */
+:where(h1, h2, h3, p, b, td) {
+  text-wrap: pretty;
+}
 
 button,
 input,
@@ -223,6 +233,40 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+/* Поле без своего стиля выглядит как поле CRM, а не как серая рамка браузера (T62).
+   :where не имеет веса: стиль раздела всегда сильнее. */
+:where(
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]),
+  select,
+  textarea
+) {
+  padding: 0 12px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-m);
+}
+
+:where(textarea) {
+  padding-block: 8px;
+}
+
+/* Выбор файла: кнопка внутри поля — кнопка CRM, а не серая кнопка браузера (T62). */
+input[type="file"] {
+  align-content: center;
+}
+input[type="file"]::file-selector-button {
+  min-height: 32px;
+  padding: 0 12px;
+  margin-right: 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
 }
 
 :focus-visible {

@@ -37,7 +37,7 @@ describe("segmentText", () => {
     expect(segmentText({ ...row, segment: "city" })).toBe("Регион");
     expect(segmentText({ ...row, segment: "vip" })).toBe("vip");
     expect(segmentText({ ...row, segment: "product", product: "Глазурь" })).toBe(
-      "Покупатели товара за 90 дней: Глазурь",
+      "Покупатели товара за 90\u00a0дней: Глазурь",
     );
     expect(segmentText({ ...row, segment: "waitlist" })).toBe("Лист ожидания: товара не было");
     expect(

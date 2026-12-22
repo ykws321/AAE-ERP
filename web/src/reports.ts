@@ -18,6 +18,13 @@ export type Kind =
   | "qty"
   | "reason"
   | "text";
+// Столбцы со словами, а не числами: выравнивание влево.
+export const TEXT_KINDS = new Set(["text", "reason"]);
+// На телефоне строка таблицы — карточка: от 4 колонок или от 2 колонок со словами. Слова не
+// сжимаются, и на 360 px последняя колонка уходила за край (T62, круг 28).
+export function asCards(columns: { kind: string }[]): boolean {
+  return columns.length > 3 || columns.filter((one) => TEXT_KINDS.has(one.kind)).length > 1;
+}
 export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
 
@@ -42,12 +49,17 @@ export function periodOf(preset: Preset, today: string): { from: string; to: str
 }
 
 // Число метрики на экране. Нет числа — прочерк.
+// Доля на экране — до десятых: сотые доли процента ничего не решают.
+function oneDigit(text: string): string {
+  return String(Math.round(Number(text) * 10) / 10);
+}
+
 export function formatMetric(kind: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   const text = String(value);
   if (kind === "money") return money(text);
   if (kind === "count") return formatCount(Number(text));
-  if (kind === "percent") return `${formatMoney(text).replace(/,(\d)0$/, ",$1")} %`;
+  if (kind === "percent") return `${formatMoney(oneDigit(text)).replace(/,(\d)0$/, ",$1")} %`;
   if (kind === "days") return t.reports.days(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "minutes") return t.reports.minutes(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "hours") return t.reports.hours(formatMoney(text).replace(/,(\d)0$/, ",$1"));
@@ -58,6 +70,13 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "reason") return t.reports.lostReasons[text] ?? text;
   if (kind === "qty") return quantity(text);
   return text;
+}
+
+// Число плитки: деньги без тиынов — плитку читают взглядом. Точная сумма стоит в таблице и в Excel.
+export function formatTile(kind: string, value: unknown): string {
+  if (kind !== "money" || value === null || value === undefined || value === "")
+    return formatMetric(kind, value);
+  return money(String(Math.round(Number(value))));
 }
 
 // Количество товара: «18.250» → «18,25», «20.000» → «20». Разряды — как у счёта.
@@ -161,4 +180,22 @@ export function fileLabels(
     }
   }
   return labels;
+}
+
+// Клиент в ячейке: строка с номером карточки даёт ссылку. Без карточки (контрагент 1С) — null.
+export type ReportRow = Record<string, unknown>;
+export function clientOf(key: string, row: ReportRow): { id: number; name: string } | null {
+  if (key !== "client" && key !== "client_name") return null;
+  const { client_id: id } = row;
+  const name = String(row[key] ?? "").trim();
+  return typeof id === "number" && name ? { id, name } : null;
+}
+
+// Номера заказов в ячейке: «325» и «325, 326» — ссылки на заказы. Другая ячейка — null.
+export function orderIds(key: string, value: unknown): number[] | null {
+  if (key !== "order" && key !== "orders") return null;
+  const ids = String(value ?? "")
+    .split(",")
+    .map((part) => Number(part.trim()));
+  return ids.every((id) => Number.isInteger(id) && id > 0) ? ids : null;
 }

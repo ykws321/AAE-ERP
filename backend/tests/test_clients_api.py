@@ -200,7 +200,7 @@ def test_commit_creates_clients_and_keeps_every_text(client, head):
         "дозвон",
         "второй номер",
         "Из файла (Алматы строка 3): название «Ромашка (склад)»; деятельность «склад»; "
-        "статус «Отказ»; контакт «Олег»; исполнитель «Тимур»",
+        "статус «Отказ»; контакт «Олег»; менеджер «Тимур»",
     ]
     lily = Client.objects.get(name="Лютик")
     assert (lily.city, lily.status, lily.contact_person) == ("Астана", "in_progress", "Марат")
@@ -465,3 +465,52 @@ def test_clients_and_leads_are_split(client, head):
     assert names("clients") == {"Проба клиент": False, "Проба бывший лид": False}
     assert names("") == {"Проба лид": True, "Проба клиент": False, "Проба бывший лид": False}
     assert client.get(URL, {"kind": "all"}).status_code == 422
+    # Карточка называет лида так же, как список (T62).
+    assert client.get(f"{URL}/{lead.pk}").json()["lead"] is True
+    assert client.get(f"{URL}/{won.pk}").json()["lead"] is False
+
+
+def test_risk_view_lists_clients_out_of_rhythm_worst_first(client, head, make_user):
+    """T62: плитка «Клиенты под риском» ведёт в список этих клиентов: худший ритм сверху."""
+    from datetime import date
+    from decimal import Decimal
+
+    from apps.deals.models import Rhythm
+
+    for name, status, ratio, days in (
+        ("Проба риск", "risk", "1.2", 18),
+        ("Проба уснул", "sleeping", "3.1", 47),
+        ("Проба в ритме", "active", "0.4", 6),
+        ("Проба потерян", "lost", "9", 200),
+    ):
+        buyer = Client.objects.create(name=name, name_key=name.lower())
+        Rhythm.objects.create(client=buyer, orders=3, last_order_on=date(2026, 1, 5),
+                              threshold_days=15, expected_on=date(2026, 2, 5), days=days,
+                              ratio=Decimal(ratio), status=status)  # fmt: skip
+    Client.objects.create(name="Проба без заказов", name_key="проба без заказов")
+
+    page = client.get(URL, {"kind": "risk"}).json()
+    assert page["total"] == 2
+    assert [(row["name"], row["rhythm"]) for row in page["items"]] == [
+        ("Проба уснул", {"days": 47, "threshold": 15, "status": "sleeping"}),
+        ("Проба риск", {"days": 18, "threshold": 15, "status": "risk"}),
+    ]
+    assert [
+        row["name"] for row in client.get(URL, {"kind": "risk", "q": "риск"}).json()["items"]
+    ] == ["Проба риск"]
+    # Остальные списки ритм не несут: он нужен только здесь.
+    assert {row["rhythm"] for row in client.get(URL).json()["items"]} == {None}
+
+    # Менеджер видит только своих клиентов по ритму, как в «Моём дне».
+    manager = make_user(email="own@example.test", role=Role.MANAGER)
+    Rhythm.objects.filter(client__name="Проба риск").update(owner=manager)
+    do_login(client, "own@example.test")
+    page = client.get(URL, {"kind": "risk"}).json()
+    assert (page["total"], [row["name"] for row in page["items"]]) == (1, ["Проба риск"])
+
+    # Ритм — данные сделок: без права на сделки список закрыт.
+    make_user(email="market@example.test", role=Role.MARKETER)
+    do_login(client, "market@example.test")
+    assert client.get(URL).status_code == 200
+    answer = client.get(URL, {"kind": "risk"})
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})

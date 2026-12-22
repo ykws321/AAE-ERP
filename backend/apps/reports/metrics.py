@@ -427,8 +427,9 @@ def margin(lines) -> dict:
 def _margin_key(row: dict, field: str):
     if field == "client":  # карточка CRM, а без неё — контрагент 1С
         if row["client_id"]:
-            return ("client", row["client_id"]), {"client": row["client"]}
-        return ("party", row["party_id"]), {"client": row["client"]}
+            return ("client", row["client_id"]), {"client": row["client"],
+                                                  "client_id": row["client_id"]}  # fmt: skip
+        return ("party", row["party_id"]), {"client": row["client"], "client_id": None}
     if field == "product":
         return row["product_id"], {"product": row["product"], "group": row["group"]}
     return row["group"] or "", {"group": row["group"] or ""}
@@ -669,7 +670,8 @@ def calls(messages) -> dict:
             waiting.setdefault(dialog, row)
     for row in waiting.values():
         found[row["author_id"]]["calls_not_returned"] += 1
-        lost.append({"client": row["title"], "channel": row["channel"],
+        lost.append({"client": row["title"], "client_id": row.get("client_id"),
+                     "channel": row["channel"],
                      "owner": row["author"], "missed_at": row["sent_at"]})  # fmt: skip
     lost.sort(key=lambda row: row["missed_at"])
     return {"people": found, "not_returned": lost}

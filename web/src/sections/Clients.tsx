@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import { CopyCheck, Plus, Search, Upload } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
@@ -7,7 +7,9 @@ import { formatDate, formatPhone } from "../format";
 import { t } from "../strings";
 import type { Client, ClientPage, PairPage } from "../types";
 import { useDebounced, useList } from "../hooks";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { nameText } from "../dialogName";
+import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
+import type { Action } from "../ui";
 import ClientForm from "./ClientForm";
 import DealWindow from "./DealWindow";
 import Funnel from "./Funnel";
@@ -19,17 +21,19 @@ import ClientCard, { Status } from "./ClientCard";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
 
-export default function Clients({ me, startView }: { me: Me; startView?: string | null }) {
+export default function Clients({ me }: { me: Me }) {
   const [text, setText] = useState("");
   const [city, setCity] = useState("");
-  const [status, setStatus] = useState("");
+  const [picked, setStatus] = useState("");
   const [open, setOpen] = useState<Client | null>(null);
   const [importing, setImporting] = useState(false);
   const query = useDebounced(text.trim());
   const canDeal = me.actions.includes("deals.work");
-  const [view, setView] = useState(startView === "board" && canDeal ? "board" : "list");
-  // Вкладки «Клиенты» и «Лиды» — тот же список с фильтром (S70).
-  const kind = view === "clients" || view === "leads" ? view : "";
+  const [view, setView] = useStartView("list");
+  // Под риском колонка «Статус» — статус ритма: отбора по статусу клиента там нет.
+  const status = view === "risk" ? "" : picked;
+  // «Клиенты», «Лиды» (S70) и «Под риском» (T62) — тот же список с фильтром.
+  const kind = ["clients", "leads", "risk"].includes(view) ? view : "";
   const list = useList<Client, ClientPage>(
     (offset) =>
       getJson<ClientPage>("/api/v1/clients", { q: query, city, status, kind, offset, limit: 50 }),
@@ -37,13 +41,18 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
   );
   const canImport = me.actions.includes("clients.import");
   const canEdit = me.actions.includes("clients.edit");
-  // Представления: все клиенты, клиенты, лиды и воронка сделок. Воронка — с правом на сделки.
+  // Представления: все клиенты, клиенты, лиды. «Под риском» и воронка — с правом на сделки.
   useViews(
     [
       { key: "list", label: t.clients.views.list },
       { key: "clients", label: t.clients.views.clients },
       { key: "leads", label: t.clients.views.leads },
-      ...(canDeal ? [{ key: "board", label: t.clients.views.board }] : []),
+      ...(canDeal
+        ? [
+            { key: "risk", label: t.clients.views.risk },
+            { key: "board", label: t.clients.views.board },
+          ]
+        : []),
       { key: "search", label: t.clients.views.search },
     ],
     view,
@@ -74,42 +83,56 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
   const filtered = Boolean(query || city || status);
   const total = list.data?.total ?? 0;
 
-  const importButton = canImport && (
-    <button className="primary compact" type="button" onClick={() => setImporting(true)}>
-      <Upload aria-hidden="true" />
-      {t.clients.importButton}
-    </button>
-  );
+  // 1 главное действие (T62): в «Клиентах» — новый клиент, в остальных представлениях — новый лид.
+  // Редкое — слияние похожих и загрузка файла — в меню «Другие действия».
+  const all: (Action & { key: string; on: boolean })[] = [
+    {
+      key: "lead",
+      on: canDeal,
+      label: t.deals.newLead,
+      icon: Plus,
+      onPick: () => setLeading(true),
+    },
+    {
+      key: "client",
+      on: canEdit,
+      label: t.clients.newButton,
+      icon: Plus,
+      onPick: () => setCreating(true),
+    },
+    {
+      key: "pairs",
+      on: canAnswer && (canMerge || questions > 0),
+      label: t.pairs.button(questions),
+      icon: CopyCheck,
+      onPick: () => setPairs(true),
+    },
+    {
+      key: "import",
+      on: canImport,
+      label: t.clients.importButton,
+      icon: Upload,
+      onPick: () => setImporting(true),
+    },
+  ];
+  const actions = all.filter((item) => item.on);
+  const first = view === "clients" ? "client" : "lead";
+  const main = actions.find((item) => item.key === first) ?? actions[0];
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
+      <SectionHead>
         {/* Поиск компаний (S78) — свои кнопки: кнопки карточек клиентов там не нужны. */}
-        {view !== "search" && (
-          <span className="head-actions">
-            {canDeal && (
-              <button className="ghost with-icon" type="button" onClick={() => setLeading(true)}>
-                <Plus aria-hidden="true" />
-                {t.deals.newLead}
-              </button>
-            )}
-            {canAnswer && (canMerge || questions > 0) && (
-              <button className="ghost with-icon" type="button" onClick={() => setPairs(true)}>
-                <CopyCheck aria-hidden="true" />
-                {t.pairs.button(questions)}
-              </button>
-            )}
-            {canEdit && (
-              <button className="ghost with-icon" type="button" onClick={() => setCreating(true)}>
-                <Plus aria-hidden="true" />
-                {t.clients.newButton}
-              </button>
-            )}
-            {importButton}
-          </span>
+        {view !== "search" && main && (
+          <>
+            <ActionMenu items={actions.filter((item) => item !== main)} />
+            <button className="primary compact" type="button" onClick={main.onPick}>
+              {main.icon && <main.icon aria-hidden="true" />}
+              {main.label}
+            </button>
+          </>
         )}
-      </div>
+      </SectionHead>
       {view === "board" && <Funnel me={me} round={round} />}
       {view === "search" && <Prospects />}
       {view !== "board" && view !== "search" && (
@@ -135,28 +158,50 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
                 <option key={name}>{name}</option>
               ))}
             </select>
-            <select
-              value={status}
-              aria-label={t.clients.columns.status}
-              onChange={(event) => setStatus(event.target.value)}
-            >
-              <option value="">{t.clients.allStatuses}</option>
-              {STATUSES.map((code) => (
-                <option key={code} value={code}>
-                  {t.clientStatus[code]}
-                </option>
-              ))}
-            </select>
+            {view !== "risk" && (
+              <select
+                value={status}
+                aria-label={t.clients.columns.status}
+                onChange={(event) => setStatus(event.target.value)}
+              >
+                <option value="">{t.clients.allStatuses}</option>
+                {STATUSES.map((code) => (
+                  <option key={code} value={code}>
+                    {t.clientStatus[code]}
+                  </option>
+                ))}
+              </select>
+            )}
             {list.data && (
               <span className="count num">
-                {kind === "leads" ? t.clients.leadCount(total) : t.clients.count(total)}
+                {(view === "list"
+                  ? t.clients.allCount
+                  : view === "leads"
+                    ? t.clients.leadCount
+                    : t.clients.count)(total)}
               </span>
             )}
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-          {list.data && total === 0 && !filtered && (
+          {list.data && total === 0 && !filtered && (view === "leads" || view === "risk") && (
+            <Empty
+              title={
+                view === "leads"
+                  ? t.clients.noLeads
+                  : me.actions.includes("deals.all")
+                    ? t.clients.noRisk
+                    : t.clients.noRiskMine
+              }
+            />
+          )}
+          {list.data && total === 0 && !filtered && view !== "leads" && view !== "risk" && (
             <Empty title={t.clients.empty} hint={canImport ? t.clients.emptyHint : undefined}>
-              {importButton}
+              {canImport && (
+                <button className="ghost compact" type="button" onClick={() => setImporting(true)}>
+                  <Upload aria-hidden="true" />
+                  {t.clients.importButton}
+                </button>
+              )}
             </Empty>
           )}
           {list.data && total === 0 && filtered && <Empty title={t.clients.nothingFound} />}
@@ -186,10 +231,17 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
                   >
                     <span className="cell-name" role="cell">
                       <b>
-                        {client.lead && <em className="row-lead">{t.clients.lead}</em>}
-                        {client.name}
+                        {client.lead && view !== "leads" && (
+                          <em className="row-lead">{t.clients.lead}</em>
+                        )}
+                        {nameText(client.name)}
                       </b>
-                      <small>{client.activity || client.contact_person}</small>
+                      {/* Под риском: сколько дней клиент молчит и какой у него порог. */}
+                      <small className={client.rhythm ? "num" : undefined}>
+                        {client.rhythm
+                          ? t.rhythm.days(client.rhythm.days, client.rhythm.threshold)
+                          : client.activity || client.contact_person}
+                      </small>
                     </span>
                     <span className="cell-city" role="cell">
                       {client.city}
@@ -201,13 +253,19 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
                       )}
                     </span>
                     <span className="cell-status" role="cell">
-                      <Status code={client.status} />
+                      {client.rhythm ? (
+                        <span className="badge status-refused">
+                          {t.rhythmStatus[client.rhythm.status]}
+                        </span>
+                      ) : (
+                        <Status code={client.status} />
+                      )}
                     </span>
                     <span className="cell-date num" role="cell">
                       {formatDate(client.last_contact_on)}
                     </span>
                     <span className="cell-manager" role="cell">
-                      {client.manager_name}
+                      {client.manager_name || client.owner_name}
                     </span>
                   </button>
                 );
@@ -219,7 +277,7 @@ export default function Clients({ me, startView }: { me: Me; startView?: string 
               {list.busy ? t.loading : t.more}
             </button>
           )}
-          {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+          {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
         </>
       )}
       {leading && (

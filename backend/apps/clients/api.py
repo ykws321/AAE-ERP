@@ -4,14 +4,18 @@ from datetime import date, datetime
 from typing import Literal
 
 from django.http import FileResponse
+from django.utils import timezone
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
+from apps.accounts.service import person_name, person_names
+from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
+from config.errors import ApiProblem
 
 from . import dedup, importer, service
 
@@ -24,6 +28,12 @@ class ContactOut(Schema):
     phone: str
     kind: str
     is_primary: bool
+
+
+class RhythmDays(Schema):
+    days: int
+    threshold: int
+    status: str
 
 
 class ClientOut(Schema):
@@ -40,6 +50,10 @@ class ClientOut(Schema):
     site: str
     note: str
     manager_name: str
+    # Поле «Менеджер» пустое: менеджер последнего заказа или сделки. Видит тот, кто видит все
+    # сделки отдела; менеджер видит себя (T62).
+    owner_name: str = ""
+    # Дата из файла или последняя переписка: что позже (T62).
     last_contact_on: date | None
     next_contact_on: date | None
     next_step: str
@@ -48,8 +62,10 @@ class ClientOut(Schema):
     mailing_consent: bool
     mailing_consent_at: datetime | None
     contacts: list[ContactOut]
-    # Лид: открытая сделка в воронке «Новый клиент» (S70). Список ставит метку, карточка — нет.
+    # Лид: открытая сделка в воронке «Новый клиент» (S70). Метка в списке и в карточке.
     lead: bool = False
+    # Дни без заказа и порог: только в списке «Под риском» (T62).
+    rhythm: RhythmDays | None = None
 
 
 class ClientPage(Schema):
@@ -92,12 +108,36 @@ class MappingIn(Schema):
     city_from_sheet: bool | None = None
 
 
-def _client(client, leads: set[int] = frozenset()) -> dict:
-    skip = ("contacts", "lead")
+def _facts(user, rows) -> dict:
+    """Что CRM знает о клиентах страницы: лиды, последняя переписка, менеджер. По 1 запросу на
+    список, а не на клиента."""
+    ids = [client.id for client in rows]
+    managers = service.crm_managers(rows)
+    empty = {client.id for client in rows if not client.manager_name}
+    owners = {client: owner for client, owner in managers.items() if client in empty}
+    if not has_action(user, "deals.all"):
+        owners = {client: owner for client, owner in owners.items() if owner == user.pk}
+    names = person_names(set(owners.values()))
+    return {
+        "leads": deals.lead_ids(ids),
+        "talks": channels.last_contacts(ids),
+        "owners": {client: names.get(owner, "") for client, owner in owners.items()},
+    }
+
+
+def _client(user, client, facts: dict | None = None, rhythm: dict | None = None) -> dict:
+    """facts — данные всей страницы списка (_facts). Без них карточка узнаёт сама."""
+    skip = ("contacts", "lead", "rhythm", "owner_name", "last_contact_on")
+    facts = facts or _facts(user, [client])
+    talk = facts["talks"].get(client.id)
+    days = [day for day in (client.last_contact_on, talk and timezone.localdate(talk)) if day]
     return {
         **{name: getattr(client, name) for name in ClientOut.model_fields if name not in skip},
         "contacts": list(client.contacts.all()),
-        "lead": client.id in leads,
+        "lead": client.id in facts["leads"],
+        "rhythm": rhythm,
+        "owner_name": facts["owners"].get(client.id, ""),
+        "last_contact_on": max(days, default=None),
     }
 
 
@@ -128,25 +168,35 @@ def list_clients(
     q: str = "",
     city: str = "",
     status: str | None = None,
-    kind: Literal["", "clients", "leads"] = "",
+    kind: Literal["", "clients", "leads", "risk"] = "",
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
-    """Клиенты по названию, контакту, городу, БИН или телефону. kind: «Клиенты» или «Лиды» (S70)."""
+    """Клиенты по названию, контакту, городу, БИН или телефону.
+
+    kind: «Клиенты» или «Лиды» (S70), «Под риском» — ритм заказов нарушен (T62). Ритм — данные
+    сделок: список видит тот, кто ведёт сделки.
+    """
+    if kind == "risk" and not has_action(request.user, "deals.work"):
+        raise ApiProblem(403, "forbidden")
+    risk = deals.risk_rhythms(request.user) if kind == "risk" else None
+    split = kind in ("clients", "leads")
     items, total = service.search_clients(
         q,
         city=city,
         status=status,
-        leads=deals.lead_client_ids() if kind else None,
-        only_leads={"": None, "clients": False, "leads": True}[kind],
+        leads=deals.lead_client_ids() if split else None,
+        only_leads=kind == "leads" if split else None,
+        only_ids=risk,
+        order=("-rhythm__ratio",) if risk is not None else (),
         limit=limit,
         offset=offset,
     )
-    leads = deals.lead_ids(item.id for item in items)
+    facts = _facts(request.user, items)
     return {
         "total": total,
         "cities": service.cities(),
-        "items": [_client(item, leads) for item in items],
+        "items": [_client(request.user, item, facts, (risk or {}).get(item.id)) for item in items],
     }
 
 
@@ -217,6 +267,8 @@ class VerdictIn(Schema):
 def list_pairs(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
     """Вопросы о похожих клиентах: сначала самые похожие."""
     items, total = dedup.list_pairs(limit=limit, offset=offset)
+    cards = [row for pair in items for row in (pair.low, pair.high)]
+    facts, managers = _facts(request.user, cards), service.card_managers(cards)
     return {
         "total": total,
         "items": [
@@ -224,9 +276,9 @@ def list_pairs(request, limit: int = Query(20, ge=1, le=50), offset: int = Query
                 "id": pair.id,
                 "score": pair.score,
                 "reasons": pair.reasons,
-                "low": _client(pair.low),
-                "high": _client(pair.high),
-                "needs_head": dedup.needs_head(pair),
+                "low": _client(request.user, pair.low, facts),
+                "high": _client(request.user, pair.high, facts),
+                "needs_head": dedup.needs_head(pair, managers),
             }
             for pair in items
         ],
@@ -298,7 +350,8 @@ class MergeOut(Schema):
 def create_client(request, body: ClientIn):
     """Новая карточка клиента. Название обязательно."""
     data = body.dict(exclude_unset=True)
-    return _client(service.create_client(data, actor=request.user, request=request))
+    made = service.create_client(data, actor=request.user, request=request)
+    return _client(request.user, made)
 
 
 @router.post("/merges/{record_id}/undo", response=ClientOut)
@@ -306,7 +359,7 @@ def create_client(request, body: ClientIn):
 @require_action("clients.merge")
 def undo_merge(request, record_id: int):
     """Отмена слияния. Ответ — карточка, которая вернулась."""
-    return _client(dedup.undo(record_id, actor=request.user, request=request))
+    return _client(request.user, dedup.undo(record_id, actor=request.user, request=request))
 
 
 @router.get("/{client_id}/merges", response=list[MergeOut])
@@ -321,7 +374,7 @@ def list_merges(request, client_id: int):
             "city": entry.snapshot.get("city", ""),
             "created_at": entry.created_at,
             "auto": entry.auto,
-            "by": entry.merged_by.email if entry.merged_by else "",
+            "by": person_name(entry.merged_by),
             "reasons": entry.reasons,
             "undone": entry.undone_at is not None,
         }
@@ -339,7 +392,7 @@ class ConsentIn(Schema):
 def set_consent(request, client_id: int, body: ConsentIn):
     """Согласие клиента на рассылку: сотрудник записывает его или снимает."""
     service.set_consent(client_id, body.consent, actor=request.user, request=request)
-    return _client(service.get_client(client_id))
+    return _client(request.user, service.get_client(client_id))
 
 
 @router.post("/{client_id}", response=ClientOut)
@@ -348,14 +401,15 @@ def set_consent(request, client_id: int, body: ConsentIn):
 def update_client(request, client_id: int, body: ClientIn):
     """Правка карточки клиента."""
     data = body.dict(exclude_unset=True)
-    return _client(service.update_client(client_id, data, actor=request.user, request=request))
+    client = service.update_client(client_id, data, actor=request.user, request=request)
+    return _client(request.user, client)
 
 
 @router.get("/{client_id}", response=ClientOut)
 @require_section("clients")
 def read_client(request, client_id: int):
     """Карточка клиента. Клиента видит каждая роль с разделом «Клиенты»."""
-    return _client(service.get_client(client_id))
+    return _client(request.user, service.get_client(client_id))
 
 
 class ActIn(Schema):

@@ -2,12 +2,13 @@ import { useState } from "react";
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { formatMoment } from "../format";
+import { DOT, formatMoment } from "../format";
 import { useList } from "../hooks";
 import { stateBadge } from "../prices";
 import { t } from "../strings";
 import type { PriceHistory as Page, PriceSending } from "../types";
 import { Empty, ErrorLine } from "../ui";
+import ClientName from "./ClientName";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -44,7 +45,9 @@ export default function PriceHistory({ me }: { me: Me }) {
               <li key={row.id} className="file-row price-sent">
                 <Icon aria-hidden="true" />
                 <span className="file-main">
-                  <b>{row.client_name}</b>
+                  <b>
+                    <ClientName id={row.client_id} name={row.client_name} />
+                  </b>
                   <small>
                     {[
                       row.title,
@@ -52,7 +55,7 @@ export default function PriceHistory({ me }: { me: Me }) {
                       Number(row.discount) > 0 ? p.withDiscount(row.discount) : "",
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                 </span>
                 <span className="file-side num">
@@ -80,7 +83,7 @@ export default function PriceHistory({ me }: { me: Me }) {
           {list.busy ? t.loading : t.more}
         </button>
       )}
-      {!list.data && !list.error && <p className="muted">{t.loading}</p>}
+      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
     </>
   );
 }

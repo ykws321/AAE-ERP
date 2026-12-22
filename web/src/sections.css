@@ -18,7 +18,8 @@
   margin: 0;
 }
 
-.primary.compact {
+.primary.compact,
+.primary.with-icon {
   display: inline-flex;
   gap: 8px;
   align-items: center;
@@ -28,9 +29,27 @@
   margin: 0;
   font-size: var(--t-m);
 }
-.primary.compact svg {
+.primary.compact svg,
+.primary.with-icon svg {
+  flex: none;
   width: 18px;
   height: 18px;
+}
+/* Кнопка меню «Другие действия»: квадрат высотой с соседние кнопки. */
+.ghost.icon-only {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+}
+.ghost.icon-only svg {
+  width: 20px;
+  height: 20px;
+}
+/* Подсказка раздела: на компьютере текст виден всегда, на телефоне его открывает кнопка (T62). */
+.page-hint button {
+  display: none;
 }
 .ghost {
   min-height: 44px;
@@ -58,8 +77,9 @@
   height: 18px;
 }
 .ghost:disabled {
-  cursor: progress;
-  opacity: 0.6;
+  color: var(--ink-2);
+  cursor: default;
+  background: var(--surface-2);
 }
 .link {
   padding: 0;
@@ -89,6 +109,15 @@ p.muted {
   max-width: none;
   margin: 0 0 12px;
 }
+/* «Загрузка…» — только когда ответ и правда идёт: быстрый ответ встаёт сразу (T62, круг 22). */
+p.loading {
+  animation: fade-in var(--enter) var(--ease-out) var(--wait) both;
+}
+/* Окно ждёт вместе со своим текстом и открывается сразу полным: пустая рамка не мигает. */
+.modal[open]:has(> .modal-body > .loading),
+.modal[open]:has(> .modal-body > .loading)::backdrop {
+  animation-delay: var(--wait);
+}
 /* Длинная подсказка: строка не длиннее 80 знаков. */
 p.muted.hint {
   max-width: 80ch;
@@ -99,6 +128,42 @@ p.muted.hint {
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+/* Этапы доски на телефоне: ряд имён с числом, выбранный подчёркнут. Капсулы представлений стоят
+   выше, поэтому вид другой: второй ряд капсул читался бы как продолжение первого. */
+.stage-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+.stage-tabs button {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+.stage-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.stage-tabs .num {
+  font-weight: 400;
+}
+/* Место кнопок представления: сами кнопки стоят в ряду шапки. */
+.head-slot {
+  display: contents;
 }
 .ghost.with-icon {
   display: inline-flex;
@@ -113,6 +178,8 @@ p.muted.hint {
 /* Сделки: переключатель, воронка, «Мой день», окно сделки */
 .switch {
   display: inline-flex;
+  /* В сетке формы переключатель шириной по своим кнопкам, а не во всё поле. */
+  justify-self: start;
   padding: 3px;
   background: var(--field-bg);
   border: 1px solid var(--line);
@@ -137,6 +204,9 @@ p.muted.hint {
   color: var(--ink);
 }
 /* Тема в профиле (D-176): переключатель на всю ширину окна, 3 равных положения. */
+.theme-switch {
+  justify-self: stretch;
+}
 .theme-switch button {
   flex: 1;
   white-space: nowrap;
@@ -149,12 +219,30 @@ p.muted.hint {
   padding-bottom: 8px;
   overflow-x: auto;
 }
+/* Монитор 1920 px: 7 этапов видны сразу, без прокрутки вбок. */
+@media (min-width: 1700px) {
+  .board {
+    grid-auto-columns: minmax(196px, 1fr);
+  }
+}
+/* Колонка этапа узкая: номер заказа под именем, иначе имя рвётся на 3 строки. */
+@media (min-width: 861px) {
+  .board .order-card-top {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
 .board-column,
 .day-block {
   display: grid;
   gap: 8px;
   align-content: start;
   min-width: 0;
+}
+/* «Ещё 15 — в разделе…» продолжает список: стоит по его левому краю. */
+.day-block > .link {
+  justify-self: start;
+  margin: 0;
 }
 .board-column h3,
 .day-block h2 {
@@ -175,6 +263,7 @@ p.muted.hint {
 .deal-card {
   display: grid;
   gap: 4px;
+  align-content: start;
   width: 100%;
   padding: 12px;
   color: var(--ink);
@@ -205,10 +294,28 @@ p.muted.hint {
 .deal-marks:empty {
   display: none;
 }
+/* 2 столбца текут сверху вниз: под коротким блоком нет пустоты высотой с соседний. */
 .day-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  columns: 2;
+  column-gap: 24px;
+}
+.day-grid > * {
+  margin-bottom: 24px;
+  break-inside: avoid;
+}
+/* Отступ последнего блока столбцы съедают: строка «Пусто: …» держит его сама. */
+.day-grid:has(> *) + p {
+  margin-top: 24px;
+}
+/* 1 вид дел на экране: карточки идут сеткой во всю ширину, а не узкой колонкой. */
+.day-grid:has(> :only-child) {
+  columns: auto;
+}
+.day-grid > .day-block:only-child {
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+.day-grid > .day-block:only-child > :is(h2, p, ul, div, .day-more) {
+  grid-column: 1 / -1;
 }
 .task-list,
 .events,
@@ -243,6 +350,11 @@ p.muted.hint {
   cursor: pointer;
   background: none;
   border: 0;
+}
+/* Имя клиента внутри текста: ссылка держит размер и вес соседнего текста. */
+.client-name {
+  font: inherit;
+  text-align: left;
 }
 .task-list small.late {
   color: var(--danger);
@@ -285,14 +397,25 @@ p.muted.hint {
   border-color: var(--accent);
 }
 .stage-step:disabled:not(.now) {
+  color: var(--ink-2);
   cursor: default;
-  opacity: 0.6;
+  background: var(--surface-2);
 }
 .events li {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
   justify-content: space-between;
+}
+/* Ответ на нажатие внутри блока карточки стоит отдельной строкой, а не вплотную к кнопке. */
+.card-part > p:is(.error, .ok-line),
+.modal-body > .order-layout ~ p.error,
+.link.with-icon + p.error {
+  margin-top: 8px;
+}
+/* Вопрос окна («Остановить кампанию?») не касается черты над кнопками. */
+.modal-body > p:has(+ .actions) {
+  margin-bottom: 16px;
 }
 .deal-ends {
   display: flex;
@@ -317,6 +440,9 @@ p.muted.hint {
   border: 1px solid var(--field-line);
   border-radius: var(--r-m);
   min-height: 96px;
+  /* Поле растёт вместе с текстом: длинный список слов и заметка видны целиком. */
+  max-height: 50dvh;
+  field-sizing: content;
   padding: 10px 14px;
   font-family: inherit;
   line-height: 1.4;
@@ -349,6 +475,7 @@ p.muted.hint {
 }
 .icon-button {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
   width: 40px;
   height: 40px;
@@ -372,9 +499,11 @@ p.muted.hint {
 }
 .link.with-icon {
   display: inline-flex;
+  flex: none;
   gap: 6px;
   align-items: center;
   justify-self: start;
+  white-space: nowrap;
 }
 .card-edit {
   margin-left: auto;
@@ -386,12 +515,36 @@ p.muted.hint {
   margin: 0;
   list-style: none;
 }
+/* Кнопка под списком стоит отдельно от его последней строки. */
+.form-hint + .file-list {
+  margin-top: 12px;
+}
+/* Этап в карточке и в строке списка: метка и полоса шагов в 1 строку. */
+:is(.order-card, .merges) .stage-mark {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 0;
+}
+.merges + .link,
+.merges + .deal-ends,
+.stage-steps ~ .deal-ends {
+  margin-top: 12px;
+}
 .merges li {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
   align-items: center;
   justify-content: space-between;
+}
+/* Образцы и претензии: длинное имя переносится, «Открыть» остаётся справа. */
+.merges.care li {
+  flex-wrap: nowrap;
+}
+.merges.care li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .merges small {
   display: block;
@@ -534,8 +687,11 @@ p.muted.pair-note {
   outline: none;
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
-.field select:disabled {
-  opacity: 0.6;
+:is(.field, .settings-row, .plan-row) :is(input, select, textarea):disabled {
+  color: var(--ink-2);
+  cursor: default;
+  background: var(--surface-2);
+  opacity: 1;
 }
 .password {
   position: relative;
@@ -554,6 +710,15 @@ p.muted.pair-note {
   gap: 12px;
   margin-bottom: 24px;
 }
+/* Последняя форма окна: снизу хватает отступа самого окна. */
+.modal-body > .form:last-child,
+.modal .card-part.step > .form:last-child {
+  margin-bottom: 0;
+}
+/* Полоса с главным шагом лежит у края окна: под ней нет отступа части. */
+.modal-body > .card-part.step:last-child {
+  margin-bottom: 0;
+}
 .form h3 {
   margin: 4px 0 0;
   font-size: var(--t-l);
@@ -566,6 +731,12 @@ p.muted.pair-note {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+/* Телефон: поля столбиком. На планшете места на 2 поля хватает. */
+@media (max-width: 599px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* Поля пары стоят на одной линии при подписи в 1 и в 2 строки: подпись, поле и пояснение
    делят строки сетки пары. */
 .pair > .field {
@@ -574,6 +745,9 @@ p.muted.pair-note {
 }
 .pair:has(.form-hint) > .field {
   grid-row: span 3;
+}
+p.form-hint + :is(.toolbar, .form) {
+  margin-top: 12px;
 }
 p.form-hint {
   max-width: none;
@@ -598,6 +772,18 @@ p.ok-line {
   gap: 10px;
   align-items: center;
   margin-bottom: 12px;
+}
+/* Поле с подписью и кнопка в 1 ряду стоят на 1 линии по нижнему краю. */
+.toolbar.fields {
+  align-items: end;
+}
+@media (max-width: 860px) {
+  .toolbar.fields .compact-field {
+    flex: 1 1 100%;
+  }
+  .toolbar.fields > :is(.primary, .ghost):not(.icon-only) {
+    flex: 1 1 auto;
+  }
 }
 .search {
   position: relative;
@@ -647,10 +833,33 @@ p.ok-line {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
+.tool-end {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-left: auto;
+}
+/* Воронка пуста: ссылки на воронки, где сделки есть. */
+.funnel-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+@media (max-width: 860px) {
+  .funnel-elsewhere .link {
+    min-height: 44px;
+  }
+}
 
 /* Список: таблица на компьютере, карточки на телефоне */
 .rows {
   border-top: 1px solid var(--line);
+}
+/* Колонки этих списков считаем по рабочей области: меню и представления забирают до 496 px. */
+.rows:is(.clients, .orders) {
+  container-type: inline-size;
 }
 .rows-head,
 .rows .row {
@@ -663,52 +872,86 @@ p.ok-line {
 .rows.clients .rows-head,
 .rows.clients .row {
   grid-template-columns:
-    minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr)
+    /* 120 px — метка «Высокий риск» целиком. */
+    minmax(0, 2.4fr) minmax(0, 1fr) minmax(124px, 1.4fr) minmax(120px, 1.2fr) minmax(0, 1.2fr)
     minmax(0, 1fr);
+}
+/* Имя и фамилия менеджера — в 2 строки, а не с многоточием. */
+.rows.clients .cell-manager {
+  white-space: normal;
+}
+/* «Товары»: ширину меряем по рабочей области, а не по окну: колонки меню забирают 352 px (T62).
+   Широко — 10 колонок. Уже — код, единица и фасовка встают под имя. Ещё уже — карточка товара. */
+.rows.products {
+  container-type: inline-size;
 }
 .rows.products .rows-head,
 .rows.products .row {
-  grid-template-columns:
-    minmax(0, 3fr) minmax(0, 1fr) 48px 76px repeat(var(--stock-columns, 0), minmax(96px, 1fr))
-    repeat(var(--price-columns), minmax(72px, 1fr));
+  grid-template-columns: minmax(240px, 3fr) minmax(100px, 0.9fr) 48px 76px;
   column-gap: 10px;
 }
-/* Имя товара важнее строки: переносится на 2-ю строку, а не режется. */
-.rows.products .cell-name b {
+/* Остаток и цены: столько колонок, сколько чисел видит роль. repeat(0, …) ломал всю сетку,
+   когда остаток роли закрыт (T62). */
+@container (min-width: 820px) {
+  .rows.products .rows-head,
+  .rows.products .row {
+    grid-auto-columns: minmax(94px, 1fr);
+    grid-auto-flow: column;
+  }
+}
+.rows.products .name-facts {
+  display: none;
+}
+/* Имя важнее строки: переносится, а не режется. Обрезанное имя не отличить от похожего. */
+.rows .cell-name b,
+.rows .cell-name small {
   white-space: normal;
 }
-/* «Товары» — 10 колонок: таблица нужна от 1181 px. Уже — карточка товара, как на телефоне
-   (S04: на 1024 px колонки остатка и цен выдавливали имя товара). */
-@media (max-width: 1180px) {
+@container (max-width: 1139px) {
+  .rows.products .cell-fact {
+    display: none;
+  }
+  .rows.products .name-facts {
+    display: block;
+  }
+  .rows.products .rows-head,
+  .rows.products .row {
+    grid-template-columns: minmax(180px, 3fr);
+  }
+}
+@container (max-width: 819px) {
   .rows.products .rows-head {
     display: none;
   }
   .rows.products .row {
-    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
-    justify-content: start;
-  }
-  .rows.products .cell-name {
-    grid-column: 1 / -1;
-  }
-  .rows.products .cell-code,
-  .rows.products .cell-unit,
-  .rows.products .cell-pack {
-    font-size: var(--t-s);
-    color: var(--ink-2);
+    grid-template-columns: minmax(0, 1fr);
   }
   .rows.products .cell-price,
   .rows.products .cell-stock {
     display: flex;
-    grid-column: 1 / -1;
     gap: 12px;
     justify-content: space-between;
     text-align: left;
+  }
+  /* Пустая цена в карточке товара — строка без смысла: её нет (T62). */
+  .rows.products .cell-price.none {
+    display: none;
   }
   .rows.products .cell-stock::before,
   .rows.products .cell-price::before {
     font-size: var(--t-s);
     color: var(--ink-2);
     content: attr(data-title);
+  }
+}
+/* Половина экрана и планшет: числа карточки в 2 колонки, подпись стоит рядом с числом (T62). */
+@container (min-width: 520px) and (max-width: 819px) {
+  .rows.products .row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .rows.products .cell-name {
+    grid-column: 1 / -1;
   }
 }
 .cell-stock {
@@ -720,10 +963,10 @@ p.ok-line {
   font-weight: 600;
   color: var(--ink-2);
 }
+/* Имя колонки переносится, а не режется: «Последний ко…» ничего не говорит (T62). */
 .rows-head span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .rows .row {
   width: 100%;
@@ -774,8 +1017,8 @@ p.ok-line {
 .rows.products .rows-head span:nth-child(n + 5) {
   text-align: right;
 }
-/* Имя колонки цены или остатка переносится, а не режется: «С документами», «Приходная». */
-.rows.products .rows-head span {
+/* Роль, сотрудник и действие журнала — слова: переносятся целиком. Числа и телефоны — 1 строка. */
+.rows .row > :is(.cell-role, .audit-actor, .audit-action, .audit-object) {
   white-space: normal;
 }
 .more {
@@ -814,8 +1057,9 @@ p.ok-line {
   display: grid;
   gap: 8px;
   justify-items: center;
-  padding: 56px 16px;
+  padding: 40px 16px;
   text-align: center;
+  text-wrap: balance;
 }
 .empty b {
   font-size: var(--t-l);
@@ -826,7 +1070,7 @@ p.ok-line {
 
 /* Окно поверх экрана: плотная поверхность с тенью (D-074). */
 .modal {
-  width: min(560px, calc(100vw - 32px));
+  width: min(560px, calc(100% - 32px));
   max-height: min(86dvh, 860px);
   padding: 0;
   overflow: hidden;
@@ -837,7 +1081,19 @@ p.ok-line {
   box-shadow: var(--raise-shadow);
 }
 .modal.wide {
-  width: min(920px, calc(100vw - 32px));
+  width: min(920px, calc(100% - 32px));
+}
+/* Пока данные загружаются, окно уже почти своего роста: оно не прыгает из полоски в карточку. */
+.modal:has(> .modal-body > p.muted:only-child) {
+  min-height: min(420px, 60dvh);
+}
+/* Фокус при открытии стоит у самого окна (windowFocus.ts): рамка вокруг окна не нужна. */
+.modal:focus {
+  outline: none;
+}
+/* В окне поиск шириной с остальные поля. */
+.modal .search {
+  max-width: none;
 }
 /* Движение окна (D-150): появляется с лёгким подъёмом, фон темнеет плавно; уходит быстрее. */
 .modal[open] {
@@ -876,7 +1132,10 @@ p.ok-line {
   overflow-wrap: anywhere;
 }
 .modal-body {
-  padding: 0 24px 24px;
+  --modal-end: 24px;
+  --modal-side: 24px;
+
+  padding: 0 var(--modal-side) var(--modal-end);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -951,8 +1210,11 @@ p[role="status"] {
 /* Карточка клиента */
 p.card-line {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   align-items: center;
+  /* Строка со ссылкой справа — не абзац: предел длины строки ей не нужен. */
+  max-width: none;
   margin: 0 0 20px;
   color: var(--ink-2);
 }
@@ -972,7 +1234,7 @@ p.card-line {
 }
 .phones {
   display: grid;
-  gap: 2px;
+  gap: 8px;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -982,7 +1244,6 @@ p.card-line {
   flex-wrap: wrap;
   gap: 4px 12px;
   align-items: baseline;
-  min-height: 36px;
 }
 .phones a {
   font-size: var(--t-l);
@@ -1120,6 +1381,7 @@ p.note {
   margin-bottom: 8px;
 }
 .check input {
+  flex: none;
   width: 20px;
   height: 20px;
   accent-color: var(--accent);
@@ -1130,9 +1392,13 @@ p.note {
   justify-content: flex-end;
   padding-top: 8px;
 }
+/* Кнопки 1 ряда одной высоты: верхний отступ главной кнопки растягивал соседнюю. */
+.actions > .primary {
+  margin-top: 0;
+}
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
   gap: 10px;
   margin: 0 0 var(--gap);
 }
@@ -1263,8 +1529,17 @@ p.note {
   flex-basis: 100%;
   max-width: none;
 }
-.chat-list .toolbar select {
-  flex: 1 1 140px;
+/* Номер и вид диалогов — 1 ряд: колонка узкая, списку нужна высота. Стрелка стоит у края,
+   иначе «Все диалоги» режется до «Все диа…» (T62). */
+.chat-list .toolbar select:not([multiple]):not([size]) {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 20px 0 8px;
+  font-size: var(--t-s);
+  text-overflow: ellipsis;
+  background-position:
+    right 12px center,
+    right 7px center;
 }
 .chat-rows {
   flex: 1;
@@ -1317,6 +1592,10 @@ p.note {
 }
 .chat-row span {
   color: var(--ink-2);
+}
+/* Прочитанный диалог: счётчика справа нет, текст идёт до края. */
+.chat-row > span:not(:has(+ i)) {
+  grid-column: 1 / -1;
 }
 .chat-row small {
   font-size: var(--t-s);
@@ -1584,7 +1863,7 @@ video.msg-media {
 /* Номера: карточка номера с состоянием, сотрудниками и действиями. */
 .numbers {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--gap);
   padding: 0;
   margin: 0;
@@ -1639,8 +1918,38 @@ video.msg-media {
   overflow-wrap: anywhere;
   font-size: var(--t-l);
 }
+.number-card p.badges,
+:is(.number-card, .agent-run) header .badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .number-card p {
   margin: 0;
+}
+/* Выбор компании: нажать можно и на имя, а не только на квадратик. */
+.prospect-pick {
+  display: flex;
+  flex: 1 1 60%;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+  cursor: pointer;
+}
+.prospect-pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+/* Кнопки карточек 1 ряда стоят на 1 линии, даже когда у соседней нет строки пояснения. */
+.agent-cards .number-card {
+  display: flex;
+  flex-direction: column;
+}
+.agent-cards .number-card > .actions {
+  margin-top: auto;
 }
 .number-card dl {
   display: grid;
@@ -1700,6 +2009,18 @@ p.alert-line {
   padding: 0;
   font-weight: 600;
 }
+/* Разделы и права: короткие подписи встают в столько колонок, сколько входит (T62). */
+.checks.pairs {
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 2px 20px;
+}
+.checks.pairs legend {
+  grid-column: 1 / -1;
+}
+/* Выбор роли — короткое поле: на широком экране оно не тянется во всю ширину. */
+.form:has(> .checks.pairs) > .field {
+  max-width: 420px;
+}
 /* Правило называет вид поля: в группе бывают и числовые поля. */
 .checks label:not(.field) {
   display: flex;
@@ -1709,6 +2030,7 @@ p.alert-line {
 }
 .checks input[type="checkbox"],
 .checks input[type="radio"] {
+  flex: none;
   width: 18px;
   height: 18px;
   accent-color: var(--accent);
@@ -1789,9 +2111,16 @@ p.qr-done {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  justify-content: flex-start;
 }
 .draft .actions button {
   white-space: nowrap;
+}
+/* Телефон: кнопки черновика делят ряд целиком, правый край ровный. */
+@media (max-width: 860px) {
+  .draft .actions button {
+    flex: 1 1 auto;
+  }
 }
 .draft-redo {
   display: flex;
@@ -1843,7 +2172,7 @@ p.qr-done {
   margin: 8px 0;
   font-size: var(--t-m);
 }
-.onec-load .stat-tiles {
+.onec-load .tiles-box {
   margin-bottom: 0;
 }
 .onec-steps {
@@ -1960,7 +2289,7 @@ p.qr-done {
 }
 .summary-add {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 12px;
   align-items: end;
   padding: 12px 0;
@@ -1979,7 +2308,10 @@ p.qr-done {
 /* Экран средней ширины: карточка клиента выезжает поверх ленты, лента не сжимается. */
 @media (min-width: 861px) and (max-width: 1279px) {
   .chat.with-profile {
-    grid-template-columns: clamp(260px, 22vw, 340px) minmax(0, 1fr);
+    grid-template-columns: var(--views-w) minmax(0, 1fr);
+  }
+  .page.workspace .chat.with-profile > .chat-feed {
+    margin-right: 16px;
   }
   .chat.with-profile .client-panel {
     position: absolute;
@@ -1993,10 +2325,198 @@ p.qr-done {
 }
 
 @media (max-width: 860px) {
+  /* Шапка раздела на телефоне: только кнопки во всю ширину. Кнопок нет — нет и строки. */
+  .section-head {
+    min-height: 0;
+    margin-bottom: 12px;
+  }
+  .section-head:not(:has(.head-actions :is(button, a))) {
+    margin: 0;
+  }
+  .section-head .head-actions {
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .section-head :is(.head-actions, .head-slot) > :is(.primary, .ghost):not(.icon-only) {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 12px;
+  }
+  /* Главное действие во всех разделах стоит первым, остальные — справа от него. */
+  .section-head :is(.head-actions, .head-slot) > .ghost {
+    order: 1;
+  }
+  .section-head :is(.head-actions, .head-slot) > .ghost.tight {
+    order: 2;
+  }
+  /* «Стоп» во всех представлениях агента стоит в 1 месте: у правого края, по ширине слова. */
+  .section-head .head-actions > .slim:not(.icon-only) {
+    flex: none;
+  }
+  /* Подпись кнопки шапки — 1 строка. На узком телефоне уходит значок, а не слово. */
+  .section-head :is(.primary, .ghost) {
+    white-space: nowrap;
+  }
+  /* Редкая кнопка раздела (Excel, «Стоп») не занимает свою строку: стоит справа от подсказки. */
+  .section-head:has(.slim):not(:has(.head-actions :is(button, a):not(.slim))) {
+    float: right;
+    margin: -4px 0 10px 12px;
+  }
+  .section-head:has(.slim):not(:has(.head-actions :is(button, a):not(.slim))) .head-actions {
+    width: auto;
+  }
+  .section-head:has(.slim) ~ :not(p, .page-hint) {
+    clear: right;
+  }
+  .page-hint button {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+    margin: -8px 0 0;
+    font-size: var(--t-s);
+    font-weight: 600;
+    color: var(--ink-2);
+    background: none;
+    border: 0;
+  }
+  .page-hint button svg {
+    width: 16px;
+    height: 16px;
+  }
+  .page-hint:not(.open) p {
+    display: none;
+  }
+
+  /* Цель нажатия от 44 px (design.md, «Раскладки»): вид прежний, растёт только область. */
+  .link,
+  .avatar,
+  .icon-button,
+  .switch button,
+  .view-chips button,
+  .price-chip {
+    position: relative;
+  }
+  .price-chip {
+    padding-block: 4px;
+    text-align: left;
+  }
+  .link::after,
+  .avatar::after,
+  .icon-button::after,
+  .switch button::after,
+  .view-chips button::after,
+  .price-chip::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    content: "";
+    transform: translate(-50%, -50%);
+  }
+  .task-open,
+  .checks label:not(.field),
+  .price-groups summary,
+  .card-part summary {
+    min-height: 44px;
+  }
+  .card-part summary {
+    align-content: center;
+  }
+  /* Разделы и права сотрудника: 2 колонки коротких подписей вместо длинного столбца. */
+  .checks.pairs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+  }
+  /* Длинная подпись занимает 3 строки: без отступа она слипается с соседней. */
+  .checks.pairs label:not(.field) {
+    padding: 4px 0;
+  }
+  /* Второстепенная кнопка ряда: на телефоне только значок, подпись — для чтения с экрана.
+     Соседа ищет :has: место .head-slot стоит в шапке всегда, и :only-child не срабатывает. */
+  .section-head
+    .head-actions:has(> :not(.head-slot) ~ :not(.head-slot), > .head-slot > *)
+    > .ghost.tight:not(.icon-only),
+  .section-head .head-actions > .ghost.tight.slim:not(.icon-only),
+  .toolbar .ghost.tight {
+    flex: none;
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+  /* Период, режим документов и Excel — 1 ряд. */
+  .toolbar.report-tools > .ghost {
+    flex: 1 1 130px;
+    justify-content: center;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .toolbar.report-tools:has(> .ghost) > select {
+    flex-basis: 100%;
+  }
+  .toolbar.report-tools > select {
+    flex: 1 1 110px;
+    width: auto;
+    min-width: 0;
+  }
+  /* Кнопка в шапке 1 и стоит своей строкой: места хватает, поэтому она с подписью. */
+  .ghost.tight:not(
+      .head-actions:not(:has(> :not(.head-slot) ~ :not(.head-slot), > .head-slot > *)) > :not(.slim)
+    )
+    span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .phones {
+    gap: 2px;
+  }
+  .phones li {
+    row-gap: 0;
+    align-items: center;
+  }
+  .phones a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* Имя в карточке списка переносится: обрезанное имя не отличить от похожего. */
+  .rows .cell-name b,
+  .rows .cell-name small,
+  .audit-row .audit-action {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+  .week label:not(.field) {
+    min-width: 44px;
+  }
+
   /* Телефон: рабочее место идёт от верхней строки до низа экрана. Список прокручивается
      под стеклом нижнего меню: строки видны сквозь размытие (владелец, 4 декабря 2026). */
   .page.workspace {
     height: calc(100dvh - var(--topbar-h) - var(--band-h));
+  }
+  .page.workspace:has(.chat.opened) {
+    height: calc(100dvh - var(--band-h));
+  }
+  .inbox-head {
+    min-height: 0;
+    padding: 10px 16px;
+  }
+  .inbox-head .switch {
+    display: flex;
+    flex: 1;
+  }
+  .inbox-head .switch button {
+    flex: 1;
+    min-height: 36px;
   }
   .inbox-numbers {
     padding: 0 16px calc(98px + env(safe-area-inset-bottom));
@@ -2045,6 +2565,20 @@ p.qr-done {
     flex-basis: 100%;
     margin-left: 0;
   }
+  /* Число и значок настроек, флажок и число — 1 строка. */
+  .tool-end {
+    display: contents;
+  }
+  .toolbar .count:has(+ .tight) {
+    flex: 1 1 calc(100% - 60px);
+  }
+  .toolbar > .check + .count {
+    flex: 1 1 0;
+    text-align: right;
+  }
+  .toolbar > .check {
+    margin-bottom: 0;
+  }
   .search {
     flex-basis: 100%;
     max-width: none;
@@ -2054,19 +2588,25 @@ p.qr-done {
     flex: 1 1 140px;
     min-width: 0;
   }
+  .toolbar select:not([multiple]):not([size]) {
+    padding-inline: 12px 26px;
+    background-position:
+      right 15px center,
+      right 10px center;
+  }
   .rows-head {
     display: none;
   }
   .rows .row {
     padding: 12px 4px;
   }
-  /* 3 и больше кнопок раздела: сетка 2 колонки, а не столбик во весь экран. */
-  .head-actions:has(> :nth-child(3)) {
+  /* 3 и больше кнопок в окне: сетка 2 колонки, а не столбик во весь экран. */
+  .head-actions:has(> :nth-child(3)):not(.section-head .head-actions) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
-  .head-actions:has(> :nth-child(3)) > :is(.ghost, .primary) {
+  .head-actions:has(> :nth-child(3)):not(.section-head .head-actions) > :is(.ghost, .primary) {
     justify-content: center;
     min-width: 0;
     padding: 0 10px;
@@ -2114,24 +2654,29 @@ p.qr-done {
   .rows.people .cell-date {
     text-align: right;
   }
-  .pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .pair-sides,
   .groups li,
   .card-form .pair,
-  .day-grid,
   .task-add {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .day-grid {
+    columns: auto;
   }
   .board {
     grid-auto-columns: auto;
     grid-auto-flow: row;
     overflow-x: visible;
   }
+  /* Этапы сделки — 1 ряд с прокруткой, как шаги заказа: 7 кнопок сеткой занимали пол-экрана. */
   .stage-steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-flow: row;
+    grid-auto-columns: max-content;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .stage-step {
+    padding: 6px 12px;
+    white-space: nowrap;
   }
   .phone-row {
     grid-template-columns: minmax(0, 1fr) 40px;
@@ -2158,7 +2703,8 @@ p.qr-done {
     padding: 16px 12px 10px 18px;
   }
   .modal-body {
-    padding: 0 18px calc(18px + env(safe-area-inset-bottom));
+    --modal-end: calc(18px + env(safe-area-inset-bottom));
+    --modal-side: 18px;
   }
   .facts {
     grid-template-columns: minmax(0, 1fr);
@@ -2171,20 +2717,36 @@ p.qr-done {
   .preview li {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* Кнопки шага окна стоят у его нижнего края. Под ними — плотная полоса: текст не просвечивает.
-     Кнопки карточек и блоков страницы стоят на месте. */
-  .modal .actions {
-    position: sticky;
-    bottom: calc(-18px - env(safe-area-inset-bottom));
-    padding: 12px 0 calc(18px + env(safe-area-inset-bottom));
-    margin: 0 -18px calc(-18px - env(safe-area-inset-bottom));
-    padding-inline: 18px;
-    background: var(--surface);
-    border-top: 1px solid var(--line);
-  }
   .actions .primary {
     flex: 1;
   }
+  /* Единственная кнопка окна — во всю ширину, главная она или нет. */
+  .modal .actions > :only-child {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* Кнопки шага окна стоят у его нижнего края: на ноутбуке и телефоне главный шаг виден без
+   прокрутки. Под ними — плотная полоса: текст не просвечивает. */
+.modal .actions {
+  position: sticky;
+  bottom: calc(-1 * var(--modal-end));
+  z-index: 1;
+  padding: 12px var(--modal-side) var(--modal-end);
+  margin: 0 calc(-1 * var(--modal-side)) calc(-1 * var(--modal-end));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+/* Кнопка вложенной формы и формы посреди окна стоит под своими полями, а не у края окна.
+   .step — часть с главным шагом окна: её кнопка у края. */
+.modal .card-part:not(.step) .actions,
+.modal .form:has(~ .form) .actions,
+.modal .form ~ .form .actions {
+  position: static;
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
 
 /* Сообщение из системы, которое не ушло: причина и действия. */
@@ -2236,11 +2798,35 @@ p.qr-done {
 .rows.figures .rows-head span:not(:first-child) {
   text-align: right;
 }
+.rows.figures .row > span:first-child {
+  white-space: normal;
+}
+/* Узкая таблица: имя строки стоит над числами, иначе имена колонок рвутся посреди слова (T62).
+   Ширину меряем по таблице: колонка представлений забирает 264 px и на широком окне. */
+.rows.figures {
+  container-type: inline-size;
+}
+@media (min-width: 861px) {
+  @container (max-width: 839px) {
+    .rows.figures .rows-head,
+    .rows.figures .row {
+      grid-template-columns: repeat(var(--figure-columns), minmax(0, 1fr));
+      column-gap: 8px;
+    }
+    .rows.figures .rows-head span:first-child {
+      display: none;
+    }
+    .rows.figures .row > span:first-child {
+      grid-column: 1 / -1;
+      font-weight: 600;
+    }
+  }
+}
 .number-card .actions {
   justify-content: flex-start;
 }
 .agent-cards {
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
 }
 .agent-cards dl {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
@@ -2350,6 +2936,15 @@ p.qr-done {
   .agent-cards {
     grid-template-columns: minmax(0, 1fr);
   }
+  @media (min-width: 600px) {
+    .rows.figures .row {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 32px;
+    }
+    .rows.figures .row span:first-child {
+      grid-column: 1 / -1;
+    }
+  }
   .rows.figures .row span:first-child {
     font-weight: 600;
   }
@@ -2420,7 +3015,7 @@ p.qr-done {
 }
 .study-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 12px;
   padding: 0;
   margin: 0;
@@ -2529,9 +3124,25 @@ p.qr-done {
   gap: 8px;
   align-items: center;
 }
-.profile-edit input {
-  flex: 1 1 200px;
+.profile-edit :is(input, select) {
+  flex: 1 1 160px;
   min-width: 0;
+  min-height: 40px;
+}
+.profile-edit select {
+  flex: 0 1 160px;
+}
+/* «Сохранить» и «Отмена» стоят парой под полем, а не врозь. */
+.profile-edit > .pair-buttons {
+  display: flex;
+  flex-basis: 100%;
+  gap: 8px;
+}
+.profile-fact > .error {
+  grid-column: 1 / -1;
+}
+.profile-edit + .profile-buttons {
+  margin-top: 8px;
 }
 /* Кнопки профиля — часть карточки, а не нижняя панель окна. */
 .profile-buttons {
@@ -2648,8 +3259,9 @@ p.qr-done {
   border-radius: var(--r-pill);
 }
 .composer-go:disabled {
+  color: var(--ink-2);
   cursor: default;
-  opacity: 0.5;
+  background: var(--surface-2);
 }
 .composer-go svg {
   width: 20px;
@@ -3377,9 +3989,6 @@ fieldset.plain {
   margin: 0;
   border: 0;
 }
-.library-upload {
-  justify-content: flex-start;
-}
 .library-notice {
   padding: 10px 12px;
   margin-bottom: 12px;
@@ -3426,11 +4035,10 @@ fieldset.plain {
   flex: 1;
   min-width: 0;
 }
+/* Имя и пояснение файла, шаблона и индустрии переносятся, а не режутся. */
 .file-main b,
 .file-main small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .file-main small,
 .file-side small {
@@ -3515,7 +4123,7 @@ fieldset.plain {
 /* Фото претензии: плитка квадратов, фото открывается в новой вкладке. */
 .claim-photos {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
   gap: 8px;
 }
 .claim-photos img {
@@ -3526,6 +4134,11 @@ fieldset.plain {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
+/* Подсказка не касается ни фото над ней, ни кнопки под ней (T62, круг 28). */
+.claim-photos + .form-hint,
+.modal .card-part:not(.step) > :is(.form-hint, .form-hint + input[hidden]) + .actions {
+  margin-top: 8px;
+}
 /* Товары заявки на образцы (S44): название слева, количество справа. */
 .sample-lines {
   display: grid;
@@ -3534,11 +4147,18 @@ fieldset.plain {
   padding: 0;
   list-style: none;
 }
+.card-part > .sample-lines {
+  margin: 8px 0;
+}
+.sample-lines ~ p + p {
+  margin-top: 6px;
+}
 .sample-lines li {
   display: flex;
   gap: 10px;
   align-items: center;
   min-height: 36px;
+  padding: 4px 0;
   border-bottom: 1px solid var(--line);
 }
 .sample-lines li > span:first-child {
@@ -3568,7 +4188,7 @@ fieldset.plain {
 /* Раздел «Прайс» (S34). Настройки слева, прайс справа. Телефон: 1 колонка. */
 .price-build {
   display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  grid-template-columns: clamp(280px, 36%, 340px) minmax(0, 1fr);
   gap: var(--gap);
   align-items: start;
 }
@@ -3596,8 +4216,13 @@ fieldset.plain {
   margin-bottom: 6px;
   font-weight: 600;
 }
+/* Компьютер — плотный список, палец получает 44 px. */
+@media (min-width: 861px) {
+  .price-part .check {
+    min-height: 36px;
+  }
+}
 .price-part .check {
-  min-height: 36px;
   margin-bottom: 0;
 }
 .price-pills {
@@ -3610,6 +4235,7 @@ fieldset.plain {
   gap: 6px;
   align-items: center;
   min-height: 36px;
+  text-align: left;
   padding: 0 12px;
   font: inherit;
   font-size: var(--t-s);
@@ -3647,7 +4273,7 @@ fieldset.plain {
 .price-industry input[type="search"] {
   width: 100%;
   min-height: 40px;
-  padding: 0 12px;
+  padding-inline-end: 12px;
   margin: 4px 0;
   font: inherit;
   color: var(--ink);
@@ -3906,7 +4532,23 @@ a.ghost.with-icon {
 }
 .rows.orders .rows-head,
 .rows.orders .row {
-  grid-template-columns: 64px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) 108px;
+  grid-template-columns:
+    64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(88px, 1fr) minmax(0, 1.2fr)
+    108px;
+}
+/* Роль без цен: колонки «Сумма» нет, а не пустая. */
+.rows.orders.no-sum > * > :nth-child(4) {
+  display: none;
+}
+@media (min-width: 861px) {
+  .rows.orders.no-sum .rows-head,
+  .rows.orders.no-sum .row {
+    grid-template-columns: 64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(0, 1.4fr) 108px;
+  }
+}
+/* Имена клиента и менеджера переносятся, а не режутся. */
+.rows.orders .row > span:is(:nth-child(2), :nth-child(5)) {
+  white-space: normal;
 }
 .rows.orders .row-number {
   display: none;
@@ -3983,11 +4625,8 @@ a.ghost.with-icon {
 }
 .order-attention {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 10px;
-}
-.orders-board {
-  grid-auto-columns: minmax(240px, 1fr);
 }
 .wide-search {
   max-width: none;
@@ -4000,14 +4639,19 @@ a.ghost.with-icon {
   align-items: center;
   color: var(--ink-2);
 }
+/* Ширина капсулы — по её слову: при равных долях «Документы» с галочкой выходили за край.
+   Не вошли все 7 — лента с прокруткой к текущему шагу. */
 .order-steps {
-  display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
+  display: flex;
   gap: 4px;
   padding: 0;
   margin: 12px 0 6px;
+  overflow-x: auto;
   list-style: none;
+  scrollbar-width: none;
+}
+.order-step {
+  flex: 1 0 auto;
 }
 /* Шаги заказа — капсулы: пройдено, сейчас, впереди. */
 .order-step span {
@@ -4029,6 +4673,12 @@ a.ghost.with-icon {
   flex: none;
   width: 14px;
   height: 14px;
+}
+/* Все 7 пройденных шагов входят в 658 px окна при ширине экрана 1024. */
+@media (min-width: 600px) {
+  .order-step span {
+    padding: 4px 6px;
+  }
 }
 .order-step.done span {
   color: var(--ok);
@@ -4182,6 +4832,16 @@ p.order-cancelled {
 .order-lines.read .order-line {
   grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.9fr);
 }
+/* Склад цен не видит: названию достаётся вся ширина, количество — у правого края. */
+@media (min-width: 861px) {
+  .order-lines.read .order-line:not(:has(.order-line-price)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+/* Чтение: количество и цена стоят на линии названия и суммы. */
+.order-lines.read :is(.order-line-qty, .order-line-price) {
+  min-height: 40px;
+}
 .order-line-name {
   display: grid;
   min-width: 0;
@@ -4311,11 +4971,15 @@ p.save-state {
 }
 p.order-note {
   padding: 8px 12px;
+  margin: 0 0 12px;
   background: var(--field-bg);
   border-left: 3px solid var(--accent);
   border-radius: var(--r-s);
 }
-.order-facts {
+.order-facts:empty {
+  display: none;
+}
+.order-facts:not(:empty) {
   display: grid;
   gap: 4px;
   padding: 0;
@@ -4324,17 +4988,24 @@ p.order-note {
   color: var(--ink-2);
   list-style: none;
 }
+/* Строка действий доходит до края окна: под ней не видно обрывков текста. */
 .order-actions {
   position: sticky;
-  bottom: -16px;
+  bottom: calc(-1 * var(--modal-end));
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 0;
-  margin-top: 12px;
+  padding: 12px var(--modal-side) var(--modal-end);
+  margin: 12px calc(-1 * var(--modal-side)) calc(-1 * var(--modal-end));
   background: var(--surface);
   border-top: 1px solid var(--line);
+}
+/* Компьютер: главное действие справа, как «Сохранить» в остальных окнах. */
+@media (min-width: 861px) {
+  .order-actions {
+    flex-direction: row-reverse;
+  }
 }
 .order-actions:empty {
   display: none;
@@ -4344,7 +5015,7 @@ p.order-note {
    справа полосу 32px. */
 @media (min-width: 861px) {
   .modal.xl {
-    width: min(1180px, calc(100vw - 32px));
+    width: min(1180px, calc(100% - 32px));
   }
 }
 .order-layout {
@@ -4367,11 +5038,28 @@ p.order-note {
   font-weight: 600;
   color: var(--ink-2);
 }
+/* Тон этапа почти равен фону панели: метка белая, край виден. */
+.order-props
+  .badge:is(
+    .stage-reserve,
+    .stage-documents,
+    .stage-payment,
+    .stage-shipment,
+    .campaign-running,
+    .campaign-done
+  ) {
+  background: var(--surface);
+  border-color: var(--line);
+}
 .order-props .card-part {
   margin: 0;
 }
 .order-props .order-facts {
   margin: 0;
+}
+/* «резерв снят» и «оплата до…» в метке идут со строчной буквы, отдельной строкой — с прописной. */
+.order-props .order-facts li::first-letter {
+  text-transform: uppercase;
 }
 dl.props {
   display: grid;
@@ -4392,20 +5080,32 @@ dl.props dd {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* «Написать в WhatsApp» под именем клиента. */
+dl.props dd > .link.with-icon {
+  margin-top: 6px;
+  display: flex;
+  width: fit-content;
+}
 .order-work {
   min-width: 0;
 }
 .order-work .order-steps {
   margin-top: 0;
 }
+.order-work > .card-part:last-child {
+  margin: 0;
+}
 .orders-part .order-terms {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px 16px;
   align-items: flex-start;
   justify-content: space-between;
 }
+/* В узкой карточке рядом с перепиской ссылка уходит под текст, а не сжимает его в столбик. */
 .orders-part .order-terms > span {
   display: grid;
+  flex: 1 1 160px;
   gap: 2px;
   min-width: 0;
 }
@@ -4419,6 +5119,56 @@ p.order-debt {
   gap: 6px 12px;
   align-items: center;
   margin: 8px 0;
+}
+
+/* Свойства рядом с работой: при прокрутке длинного заказа клиент и условия остаются на виду. */
+@media (min-width: 1024px) {
+  .order-props {
+    position: sticky;
+    top: 0;
+  }
+}
+/* Планшет и половина экрана: работа во всю ширину окна, свойства под ней в несколько колонок.
+   Рядом они сжимали строку товара до наложения (T62). */
+@media (min-width: 600px) and (max-width: 1023px) {
+  .order-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .order-props {
+    order: 2;
+  }
+  .order-props dl.props {
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    gap: 12px var(--gap);
+  }
+}
+/* Узкая рабочая область (половина экрана, развёрнутое меню): у списка клиентов 4 главные
+   колонки, как на телефоне. */
+@media (min-width: 861px) {
+  @container (max-width: 799px) {
+    .rows.clients .rows-head,
+    .rows.clients .row {
+      grid-template-columns: minmax(0, 2.4fr) minmax(88px, 1fr) minmax(124px, 1.2fr) minmax(
+          120px,
+          1fr
+        );
+    }
+    .rows.clients .rows-head span:nth-child(n + 5),
+    .rows.clients :is(.cell-date, .cell-manager) {
+      display: none;
+    }
+    .rows.orders .rows-head,
+    .rows.orders .row {
+      /* 172 px — метка «оплата до 08.12.2026» целиком. */
+      grid-template-columns: 40px minmax(172px, 2.2fr) 104px 96px minmax(0, 1.2fr) 88px;
+      column-gap: 12px;
+    }
+    .rows.orders.no-sum .rows-head,
+    .rows.orders.no-sum .row {
+      grid-template-columns: 40px minmax(172px, 2.2fr) 104px minmax(0, 1.4fr) 88px;
+    }
+  }
 }
 
 @media (max-width: 860px) {
@@ -4437,9 +5187,16 @@ p.order-debt {
   .rows.orders .row > span:nth-child(2) {
     grid-column: 1;
   }
+  .rows.orders .row > span:nth-child(2) b {
+    white-space: normal;
+  }
   .rows.orders .row > span:nth-child(3) {
     grid-row: 1;
     grid-column: 2;
+  }
+  /* Этап и шкала под ним стоят у правого края, под ними сумма. */
+  .rows.orders .stage-mark {
+    justify-items: end;
   }
   .rows.orders .row > span:nth-child(4) {
     grid-row: 2;
@@ -4454,10 +5211,6 @@ p.order-debt {
   }
   .rows.orders .row > span:nth-child(6) {
     display: none;
-  }
-  .order-steps {
-    grid-auto-columns: minmax(84px, 1fr);
-    overflow-x: auto;
   }
   .order-fields {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -4483,13 +5236,52 @@ p.order-debt {
   .order-line-amount {
     grid-column: 1 / -1;
   }
-  .order-lines.read .order-line-qty,
-  .order-lines.read .order-line-price {
+  /* Правка заказа: у цены и суммы есть подпись — таблицы с заголовком на телефоне нет. */
+  .order-lines:not(.read) :is(.order-line-price, .order-line-amount)::before {
+    min-width: 48px;
+    font-size: var(--t-s);
+    font-weight: 400;
+    color: var(--ink-2);
+    text-align: left;
+    content: attr(data-title);
+  }
+  .order-lines:not(.read) .order-line-amount {
+    justify-content: space-between;
+    min-height: 0;
+  }
+  .order-line input,
+  .sample-qty,
+  .stepper .icon-button {
+    min-height: 44px;
+  }
+  /* «15 шт × 4 500 ₸» — 1 строка: раньше 2 числа стояли столбиком без связи. */
+  .order-lines.read .order-line {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 6px;
+  }
+  .order-lines.read .order-line-name {
+    grid-column: 1 / 3;
+    padding-top: 0;
+  }
+  /* Высота 40 px нужна таблице на компьютере. На телефоне она отрывала число от названия. */
+  .order-lines.read :is(.order-line-qty, .order-line-price, .order-line-amount) {
+    min-height: 0;
+  }
+  .order-lines.read .order-line-qty {
     grid-column: 1;
+  }
+  .order-lines.read .order-line-price {
+    grid-column: 2 / -1;
+  }
+  .order-lines.read .order-line-price:not(.none)::before {
+    content: "× ";
+  }
+  .order-lines.read .order-line-price.none::before {
+    content: "· ";
   }
   .order-lines.read .order-line-amount {
     grid-row: 1;
-    grid-column: 2;
+    grid-column: 3;
   }
   /* Телефон: 1 колонка. Работа сверху, свойства под ней. */
   .order-layout {
@@ -4499,24 +5291,17 @@ p.order-debt {
   .order-props {
     order: 2;
   }
-  /* 7 капсул шагов не помещаются в узкий экран: лента с прокруткой к текущему шагу. */
-  .order-steps {
-    display: flex;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .order-step {
-    flex: none;
+  /* Телефон: 1 ряд — главное действие и меню «Ещё» (ActionBar). */
+  .order-actions {
+    flex-wrap: nowrap;
   }
   .order-actions > * {
-    flex: 1 1 calc(50% - 4px);
+    flex: 0 1 auto;
     min-height: 44px;
-    padding: 0 10px;
-    font-size: var(--t-s);
   }
-  .order-actions > .primary {
-    flex-basis: 100%;
-    font-size: var(--t-m);
+  .order-actions > :first-child {
+    flex: 1 1 auto;
+    justify-content: center;
   }
   .order-frequent {
     flex-wrap: nowrap;
@@ -4553,13 +5338,18 @@ p.order-debt {
 .settings-funnel {
   margin-bottom: 16px;
 }
+/* После последней воронки отступ даёт сама сетка: 2 отступа подряд читались как пропуск. */
+.settings-funnel:last-child {
+  margin-bottom: 0;
+}
 .settings-funnel h4 {
   margin: 0 0 8px;
   font-size: var(--t-m);
 }
 .settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px 88px;
+  /* 100 px — «без срока» в пустом поле видно целиком. */
+  grid-template-columns: minmax(0, 1fr) 100px 88px;
   gap: 8px;
   align-items: center;
   padding: 6px 0;
@@ -4626,7 +5416,7 @@ p.order-debt {
 }
 .rows.audit .rows-head,
 .rows.audit .row {
-  grid-template-columns: 150px minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr) 18px;
+  grid-template-columns: 132px minmax(0, 1.4fr) minmax(0, 1.5fr) minmax(0, 1fr) 18px;
 }
 .rows.audit .row svg {
   width: 16px;
@@ -4647,7 +5437,10 @@ p.order-debt {
   border-bottom: 1px solid var(--line);
 }
 .audit-details dl.props {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+}
+.audit-details > .link {
+  justify-self: start;
 }
 .audit-details p.muted {
   margin: 0;
@@ -4658,6 +5451,10 @@ p.order-debt {
   align-items: center;
   font-size: var(--t-s);
   color: var(--ink-2);
+}
+.day-range {
+  display: flex;
+  gap: 10px;
 }
 .day-field input {
   min-height: 44px;
@@ -4687,6 +5484,7 @@ p.order-debt {
   .rows.audit .row > .audit-actor {
     grid-row: 1;
     grid-column: 1;
+    white-space: normal;
   }
   .rows.audit .row > .audit-action,
   .rows.audit .row > .audit-object {
@@ -4714,6 +5512,14 @@ p.order-debt {
     width: 100%;
     min-width: 0;
   }
+  /* Дата видна целиком: рядом с длинной строкой поле уходит на свой ряд, а не сжимается. */
+  .pay-bar .day-field {
+    flex-basis: 170px;
+  }
+  .day-range {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
 }
 
 /* Раздел «Склад» (S38): строка «товара нет» в окне заказа. */
@@ -4735,21 +5541,50 @@ p.order-debt {
   margin-top: 4px;
   font-size: var(--t-s);
 }
-p.stock-note {
-  margin-top: var(--gap);
-}
 
 /* Раздел «Отчёты» (S39): плитки чисел, полосы 1 цвета, таблицы. */
-.stat-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
+/* Число плиток в ряду зависит от места, где они стоят, а не от окна: рядом бывают колонка
+   представлений, развёрнутое меню и свойства окна. Числа считает tileColumns (D-202). */
+.tiles-box {
+  container-type: inline-size;
   margin-bottom: var(--gap);
 }
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+/* Нечётная последняя плитка занимает ряд: дыры справа нет. */
+@container (max-width: 639.98px) {
+  .stat-tiles > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 640px) {
+  .stat-tiles {
+    grid-template-columns: repeat(var(--mid), minmax(0, 1fr));
+  }
+}
+@container (min-width: 640px) and (max-width: 819.98px) {
+  .stat-tiles.tail > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 820px) {
+  .stat-tiles {
+    grid-template-columns: repeat(var(--wide), minmax(0, 1fr));
+  }
+}
+@container (min-width: 1120px) {
+  .stat-tiles {
+    grid-template-columns: repeat(var(--full), minmax(0, 1fr));
+  }
+}
+/* Числа 1 ряда стоят на 1 линии, даже когда подпись одной плитки в 2 строки. */
 .stat-tile {
   display: grid;
   gap: 6px;
-  align-content: start;
+  align-content: space-between;
   padding: 14px 16px;
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -4807,8 +5642,17 @@ p.stock-note {
 .report-bars b {
   text-align: right;
 }
+/* Таблица шире области листается вбок. Тень у края показывает, что справа есть колонки: её
+   накрывает фон, который едет вместе с таблицей, поэтому в конце тени нет (T62). */
 .report-table-wrap {
   overflow-x: auto;
+}
+@media (min-width: 861px) {
+  .report-table-wrap {
+    background:
+      linear-gradient(to left, var(--surface) 40%, transparent) right / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--line), transparent) right / 24px 100% no-repeat scroll;
+  }
 }
 .report-table {
   width: 100%;
@@ -4826,27 +5670,97 @@ p.stock-note {
   font-weight: 600;
   color: var(--ink-2);
   vertical-align: bottom;
-}
-/* На компьютере длинная подпись колонки переносится: все колонки видны без прокрутки. */
-@media (min-width: 861px) {
-  .report-table th {
-    white-space: normal;
-  }
+  /* Длинная подпись колонки переносится: все колонки видны без прокрутки, и на телефоне (T62). */
+  white-space: normal;
 }
 .report-table .num {
   text-align: right;
 }
+/* Первая колонка называет строку: срок и день стоят у левого края, как имя. */
+.report-table :is(th, td).num:first-child {
+  text-align: left;
+}
+/* Длинный текст в ячейке переносится: он не выталкивает числа за край. */
+.report-table td:not(.num, .when) {
+  min-width: 96px;
+  white-space: normal;
+}
+/* 12 колонок «Что закупить»: короткое слово не держит лишнюю ширину, дата закупки видна (T62). */
+.report-table:has(th:nth-child(12)) td:not(.num, .when, :first-child) {
+  min-width: 0;
+}
+/* Ноутбук: 10 колонок «Отдела продаж» входят без прокрутки. */
+@media (min-width: 861px) and (max-width: 1379px) {
+  .report-table :is(th, td) {
+    padding-inline: 5px;
+  }
+}
 
 @media (max-width: 860px) {
+  /* Таблица отчёта от 4 колонок: строка — карточка «подпись — значение», вбок не листается (T62). */
+  .report-table.cards,
+  .report-table.cards tbody,
+  .report-table.cards tr {
+    display: block;
+  }
+  /* Область нажатия ссылки шире слова: карточка из-за неё вбок не едет. */
+  .report-table-wrap:has(> .cards) {
+    overflow-x: visible;
+  }
+  .report-table.cards thead {
+    display: none;
+  }
+  .report-table.cards tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .report-table.cards td {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 3px 0;
+    text-align: right;
+    white-space: normal;
+    border: 0;
+  }
+  .report-table.cards td::before {
+    flex: none;
+    max-width: 55%;
+    font-size: var(--t-s);
+    color: var(--ink-2);
+    text-align: left;
+    content: attr(data-title);
+  }
+  .report-table.cards td:first-child {
+    font-weight: 600;
+    text-align: left;
+  }
+  .report-table.cards td:first-child::before {
+    content: none;
+  }
+  /* Планшет: поля карточки в 2 столбца. На всю ширину число стоит в 600 px от своей подписи. */
+  @media (min-width: 600px) {
+    .report-table.cards tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 32px;
+    }
+    .report-table.cards td:first-child {
+      grid-column: 1 / -1;
+    }
+  }
+  /* Полоса ближе к своей подписи, чем к следующей: видно, чьё это число. */
+  .report-bars {
+    gap: 14px;
+  }
   .report-bars li {
     grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
   }
   .report-bar-track {
     grid-row: 2;
     grid-column: 1 / -1;
-  }
-  .stat-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stat-tile b {
     font-size: var(--t-l);
@@ -4891,9 +5805,6 @@ p.stock-note {
   justify-self: start;
 }
 /* Цепочка шагов (S103): шаг — плотный блок данных, ветка «иначе» — с отступом слева. */
-.chain-actions {
-  margin-bottom: 12px;
-}
 .chain-steps {
   display: grid;
   gap: 12px;
@@ -4916,7 +5827,7 @@ p.stock-note {
 }
 .chain-step-grid {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr);
   gap: 10px;
 }
 .chain-else {
@@ -5008,9 +5919,6 @@ p.stock-note {
 .campaign-funnel .campaign-total dd {
   color: var(--accent);
 }
-.campaign-actions {
-  margin-bottom: var(--gap);
-}
 .campaign-results h2 {
   margin-top: 0;
 }
@@ -5019,7 +5927,7 @@ p.stock-note {
   font-size: var(--t-m);
 }
 .consent-part .switch {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 .consent-part p {
   margin: 0;
@@ -5102,34 +6010,54 @@ p.stock-note {
 
 /* Экран дня по роли (S46): плитка открывает раздел, где сотрудник делает работу.
    Просрочка и ожидание дольше нормы — цвет ошибки. */
-.stat-tiles.day-tiles {
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-}
-/* Подпись в 2 строки, под ней число, пометка внизу: числа плиток 1 ряда на 1 линии. */
-.day-tile {
-  grid-template-rows: auto auto 1fr;
-}
-button.day-tile {
+button.stat-tile {
   width: 100%;
   font: inherit;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
 }
-button.day-tile:hover {
+button.stat-tile:hover {
   border-color: var(--accent);
 }
-.day-tile span {
-  min-height: 2.8em;
-  line-height: 1.4;
+/* Плитка без пояснения держит его строку пустой: числа ряда стоят на 1 линии. */
+.day-tile small:empty::before {
+  content: "\00a0";
+}
+/* Подпись, число и пояснение делят строки ряда: число стоит на 1 линии и там, где
+   пояснение соседа заняло 2 строки (T62, круг 21). */
+.day-tiles > .day-tile {
+  grid-row: span 3;
+  grid-template-rows: subgrid;
 }
 .day-tile small {
-  align-self: end;
-  min-height: 1.4em;
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-/* Нагрузка на телефоне: имя переносится, 3 числа видны без прокрутки. */
+/* Нагрузка в узком месте (телефон, половина рабочей области): имя переносится, 3 числа видны
+   без прокрутки. */
+.report-table-wrap:has(> .day-load) {
+  container-type: inline-size;
+}
+@container (max-width: 330px) {
+  .report-table.day-load :is(th, td) {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  .report-table.day-load th {
+    font-size: 11px;
+  }
+  .report-table.day-load td:first-child {
+    font-size: var(--t-s);
+  }
+}
+/* Телефон 320 px: 3 числа видны целиком только при самом малом отступе. */
+@container (max-width: 280px) {
+  .report-table.day-load :is(th, td) {
+    padding-right: 2px;
+    padding-left: 2px;
+  }
+}
 .day-load th,
 .day-load td {
   padding: 8px 6px;
@@ -5205,6 +6133,13 @@ button.day-tile:hover {
   align-items: end;
   margin: 10px 0;
 }
+.bonus-back {
+  margin: 8px 0 12px;
+}
+/* Новая часть окна не касается кнопки, которая стоит над ней. */
+.modal-body > button + .card-part {
+  margin-top: 20px;
+}
 .bonus-grids .bonus-actions,
 .bonus-rule-head {
   margin: 0;
@@ -5217,7 +6152,7 @@ button.day-tile:hover {
 }
 .bonus-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 10px 16px;
   align-items: end;
 }
@@ -5317,7 +6252,7 @@ button.day-tile:hover {
 }
 .check-search input {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   margin: 8px 0;
   padding: 0 10px;
   color: var(--ink);
@@ -5353,6 +6288,10 @@ button.day-tile:hover {
   .check-head,
   .check-pick {
     flex-wrap: wrap;
+  }
+  /* Метка встаёт под названием: строка ниже к ней не прилипает (T62). */
+  .check-head {
+    padding-bottom: 8px;
   }
   .check-pick button {
     margin-left: auto;
@@ -5477,6 +6416,9 @@ p.order-note.outbox-here {
   margin: 0 0 12px;
   border-left-color: var(--warn);
 }
+p.order-note.outbox-here b {
+  flex: none;
+}
 
 /* Список выбора: своя стрелка с отступом от рамки (владелец, 3 декабря 2026). Стрелку рисуют
    2 градиента цвета --ink-2: значок и цвет идут через токен в обеих темах. */
@@ -5577,6 +6519,7 @@ select:not([multiple]):not([size]) {
 }
 /* Экран дня: товар из листа ожидания пришёл. */
 .arrived-card {
+  container: arrived / inline-size;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   gap: 4px 10px;
@@ -5608,18 +6551,23 @@ select:not([multiple]):not([size]) {
   display: flex;
   flex-wrap: wrap;
   grid-column: 2;
-  gap: 4px 12px;
+  gap: 4px 8px;
   align-items: center;
 }
-/* Телефон: 3 действия карточки в 1 строке во всю её ширину. */
-@media (max-width: 860px) {
+/* Узкая карточка: телефон и 2 столбца «Моего дня» на ноутбуке. «Написать» — своя строка, под ней
+   кнопки равной ширины. Мера — ширина карточки, а не экрана (T62, круг 25). */
+@container arrived (max-width: 390px) {
   .arrived-actions {
     grid-column: 1 / -1;
-    flex-wrap: nowrap;
     gap: 8px;
   }
-  .arrived-actions button {
-    flex: 1 1 auto;
+  .arrived-actions .link {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    min-height: 44px;
+  }
+  .arrived-actions .ghost {
+    flex: 1 1 0;
     min-height: 44px;
     padding-inline: 8px;
     white-space: nowrap;
@@ -5806,6 +6754,10 @@ select:not([multiple]):not([size]) {
   gap: 14px var(--gap);
   align-items: start;
 }
+/* Подпись в 2 строки у 1 поля не сдвигает поле рядом. */
+.site-grid:not(:has(.form-hint, .field-problem, textarea)) {
+  align-items: end;
+}
 .site-wide {
   grid-column: 1 / -1;
 }
@@ -5814,6 +6766,9 @@ select:not([multiple]):not([size]) {
   gap: 8px;
   align-items: baseline;
   justify-content: space-between;
+}
+.site-field-head small {
+  flex: none;
 }
 .site-field-head .over {
   font-weight: 700;
@@ -5831,6 +6786,7 @@ select:not([multiple]):not([size]) {
   background: var(--field-bg);
   border: 1px solid var(--field-line);
   border-radius: var(--r-m);
+  field-sizing: content;
 }
 .site-field.has-problem input,
 .site-field.has-problem select,
@@ -6065,6 +7021,11 @@ select:not([multiple]):not([size]) {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+@media (max-width: 860px) {
+  .site-picks label {
+    min-height: 44px;
+  }
+}
 .site-picks input {
   accent-color: var(--accent);
 }
@@ -6126,6 +7087,9 @@ select:not([multiple]):not([size]) {
 .site-asks p {
   margin: 0;
 }
+.site-asks .badge {
+  justify-self: start;
+}
 .site-ask-head {
   display: flex;
   flex-wrap: wrap;
@@ -6149,6 +7113,10 @@ select:not([multiple]):not([size]) {
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
+/* Черта делит версии: под последней ей делить нечего. */
+.site-versions > li:last-child {
+  border-bottom: 0;
+}
 .site-version-note {
   display: block;
   font-size: var(--t-s);
@@ -6156,7 +7124,7 @@ select:not([multiple]):not([size]) {
 }
 @media (width <= 720px) {
   .site-part {
-    padding: 12px;
+    padding: 12px 0;
   }
   .site-row-form {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -6181,6 +7149,10 @@ select:not([multiple]):not([size]) {
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
+}
+/* «С» и «По» разной ширины: поля дат одно под другим начинаются на 1 линии. */
+.act-form .day-field > span {
+  min-width: 18px;
 }
 .act-part p.muted {
   margin: 8px 0 0;
@@ -6277,7 +7249,9 @@ select:not([multiple]):not([size]) {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
+/* Полоса на 2 px толще рамки: отступ меньше на те же 2 px. Текст и кнопки стоят как у соседей (T62). */
 .pay-row.state-new {
+  padding-left: 10px;
   border-left: 3px solid var(--warn);
 }
 .pay-head,
@@ -6288,14 +7262,15 @@ select:not([multiple]):not([size]) {
   gap: 4px 12px;
   align-items: baseline;
 }
-.pay-head {
-  justify-content: space-between;
-}
+/* Сумма всегда справа: длинное имя переносится по словам, а не уводит её на свою строку. Когда рядом
+   не встаёт даже 1 слово имени (320 px и миллионы), сумма идёт под именем: слово не рвётся. */
 .pay-head b {
-  overflow-wrap: anywhere;
+  flex: 1 1 0;
+  overflow-wrap: break-word;
 }
 /* Сумма отгрузки — главное число строки: крупнее и жирнее имени клиента (владелец 07.12). */
 .pay-head .num {
+  margin-left: auto;
   font-size: var(--t-xl);
   font-weight: 700;
   color: var(--ink);
@@ -6359,56 +7334,99 @@ select:not([multiple]):not([size]) {
   font-weight: 600;
   color: var(--ink-2);
 }
-/* Напоминание раз в час (T32): плавающая плотная плашка в углу, на телефоне — над меню. */
-.pay-remind {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 40;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-  max-width: min(440px, calc(100vw - 32px));
-  padding: 12px 14px;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--warn);
-  border-radius: var(--r-l);
-  box-shadow: var(--raise-shadow);
-  animation: pop-in var(--enter) var(--ease-out) both;
-}
-.pay-remind svg {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  color: var(--warn);
-}
-.pay-remind p {
-  flex: 1 1 200px;
-  min-width: 0;
-  margin: 0;
-}
-.pay-remind-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
 @media (max-width: 860px) {
-  /* Телефон: 3 отметки в 1 ряд равной ширины, длинное имя переносится внутри кнопки. */
-  .pay-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  /* Телефон: 3 отметки делят ряд по длине слова, слово внутри кнопки не рвётся. */
   .pay-actions button {
-    padding: 0 6px;
-    white-space: normal;
+    flex: 1 1 auto;
+    padding: 0 7px;
   }
-  .pay-remind {
-    right: 10px;
-    bottom: calc(88px + env(safe-area-inset-bottom));
-    left: 10px;
-    max-width: none;
+}
+
+/* Телефон (T62, круг 22): поле в окне той же высоты, что и кнопка, — палец не промахивается. */
+@media (max-width: 860px) {
+  .order-line input,
+  .sample-qty,
+  .plan-add,
+  .settings-row :is(input, select),
+  .profile-edit :is(input, select),
+  .price-groups input[type="search"],
+  .price-industry input[type="search"],
+  .price-card-lines input,
+  .price-groups summary,
+  .skill-version summary,
+  .chip {
+    min-height: 44px;
+  }
+  .price-groups summary,
+  .skill-version summary {
+    align-content: center;
+  }
+  .chips button {
+    position: relative;
+  }
+  .chips button::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    content: "";
+    transform: translate(-50%, -50%);
+  }
+  .settings-grid {
+    gap: 4px;
+  }
+  /* «Обещали оплатить» и «Заметка»: дата видна целиком, поля стоят друг под другом. */
+  .pay-choice .day-field {
+    flex: 1 1 170px;
+  }
+  .pay-choice > .primary {
+    flex: 1 1 100%;
+  }
+  /* Кнопки карточки (номер, запуск агента, разбор) делят ряд целиком, правый край ровный. */
+  .number-card .actions > *,
+  .line-demand-actions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding-inline: 10px;
+  }
+  .line-demand-actions {
+    flex: 1 1 100%;
+  }
+  /* «Номера»: главная кнопка первая и широкая, «···» справа — как в шапке остальных разделов. */
+  .inbox-numbers > .toolbar {
+    flex-wrap: nowrap;
+  }
+  .inbox-numbers > .toolbar > .primary {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .inbox-numbers > .toolbar > .ghost {
+    order: 1;
+  }
+}
+
+/* Телефон уже 375 px: 2 кнопки шапки с подписью идут без значка, таблица нагрузки — плотнее. */
+@media (max-width: 374px) {
+  /* 2 поля в ряд: слово внутри поля видно целиком, стрелка стоит вплотную. */
+  .toolbar select:not([multiple]):not([size]),
+  .field select {
+    padding-inline: 10px 20px;
+    background-position:
+      right 11px center,
+      right 6px center;
+  }
+  .ghost:not(.icon-only),
+  .primary:not(.icon-only) {
+    padding-inline: 10px;
+  }
+  .section-head
+    .head-actions:has(
+      > :is(.primary, .ghost):not(.icon-only, .tight, .slim)
+        ~ :is(.primary, .ghost):not(.icon-only, .tight, .slim)
+    )
+    > :is(.primary, .ghost):not(.icon-only, .tight, .slim)
+    svg {
+    display: none;
   }
 }

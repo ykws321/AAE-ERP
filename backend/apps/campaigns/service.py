@@ -392,6 +392,16 @@ def stop(user, campaign_id: int, *, request=None) -> Campaign:
 # ---------- Отправка ----------
 
 
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: обе были в 1 рассылке. Остаётся строка, по которой сообщение ушло:
+    1 человек не получает рассылку второй раз."""
+    own = {row.campaign_id: row for row in Recipient.objects.filter(client_id=target_id)}
+    for row in Recipient.objects.filter(client_id=source_id, campaign_id__in=own):
+        kept = own[row.campaign_id]
+        extra = kept if row.sent_at and not kept.sent_at else row
+        extra.delete()
+
+
 def _had_ad(client_id: int, now: datetime) -> bool:
     """Клиент получил рекламу за 7 дней: сообщение кампании, цепочки или рекламное
     автосообщение."""

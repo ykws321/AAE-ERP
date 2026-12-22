@@ -30,6 +30,18 @@ export function stageName(funnel: string, stage: string): string {
   return t.dealStages[`${funnel}_${stage}`] ?? stage;
 }
 
+// Открытая воронка пуста, а сделки лежат в других: коды этих воронок и число сделок.
+export function filledFunnels(
+  current: string,
+  totals: Record<string, number>,
+  order: string[],
+): { code: string; total: number }[] {
+  if ((totals[current] ?? 0) > 0) return [];
+  return order
+    .filter((code) => code !== current && (totals[code] ?? 0) > 0)
+    .map((code) => ({ code, total: totals[code] }));
+}
+
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
 export function taskText(task: TaskItem): string {
   return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;

@@ -1,13 +1,18 @@
 // Вид чисел, дат и телефонов на экране. Функции не меняют данные.
 
+// Разделитель полей строки. Пробел перед точкой неразрывный: точка не начинает новую строку.
+export const DOT = "\u00a0· ";
+
 // «+77011234567» → «+7 701 123 45 67». Другой номер остаётся как есть.
 export function formatPhone(phone: string): string {
   const match = /^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(phone);
   return match ? `+7 ${match[1]} ${match[2]} ${match[3]} ${match[4]}` : phone;
 }
 
-// «2024-06-10» → «10.06.2024». Плохая дата даёт пустую строку.
+// «2024-06-10» → «10.06.2024». Момент ISO — день по часам устройства, не по UTC.
+// Плохая дата даёт пустую строку.
 export function formatDate(day: string | null): string {
+  if (day?.includes("T")) return formatStamp(day).split("\u00a0")[0];
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
@@ -16,15 +21,22 @@ export function formatDate(day: string | null): string {
 export function formatStamp(moment: string | null): string {
   const date = new Date(moment ?? "");
   if (!moment || Number.isNaN(date.getTime())) return "";
-  return `${formatMoment(moment).replace(" ", `.${date.getFullYear()} `)}`;
+  return formatMoment(moment).replace("\u00a0", `.${date.getFullYear()}\u00a0`);
 }
 
 // Момент ISO → «30.11 18:45» по часам устройства. Плохой момент даёт пустую строку.
+// Между датой и временем неразрывный пробел: в узкой карточке время не уходит на строку ниже.
 export function formatMoment(moment: string | null): string {
   const date = new Date(moment ?? "");
   if (!moment || Number.isNaN(date.getTime())) return "";
   const two = (value: number) => String(value).padStart(2, "0");
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  return `${two(date.getDate())}.${two(date.getMonth() + 1)}\u00a0${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+// «Принята: 22.12 16:36»: дата стоит на 1 строке со своей подписью. Нет момента — пустая строка.
+export function momentFact(label: string, moment: string | null): string {
+  const text = formatMoment(moment);
+  return text && `${label}:\u00a0${text}`;
 }
 
 // Момент для поля «дата и время»: «2026-12-01T10:00» по часам устройства.
@@ -38,6 +50,13 @@ export function formatMoney(value: string): string {
   const [whole, cents = ""] = value.split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   return /^0*$/.test(cents) ? grouped : `${grouped},${cents.padEnd(2, "0").slice(0, 2)}`;
+}
+
+// Введённая сумма с группами разрядов: «5000000» → «5 000 000». Недописанный или чужой текст
+// остаётся как есть.
+export function groupSum(text: string): string {
+  const match = /^(\d+)([.,]\d*)?$/.exec(text.replace(/\s/g, ""));
+  return match ? formatMoney(match[1]) + (match[2] ?? "").replace(".", ",") : text;
 }
 
 // Целое число с группами разрядов: 12500 → «12 500».

@@ -16,7 +16,7 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 
-from . import importer
+from . import importer, service
 from .models import Client, ClientAlias, ClientPair, Contact, MergeRecord
 
 # Название-род: «Пекарня», «ЧЛ». 2 таких клиента в 1 городе чаще разные.
@@ -33,7 +33,7 @@ FILL = (
     "site", "manager_name", "next_step", "task_status", "channel_number", "onec_ref",
 )  # fmt: skip
 LABELS = {"activity": "деятельность", "status_text": "статус", "contact_person": "контакт",
-          "address": "адрес", "email": "почта", "site": "сайт", "manager_name": "исполнитель",
+          "address": "адрес", "email": "почта", "site": "сайт", "manager_name": "менеджер",
           "next_step": "задача", "bin": "БИН", "city": "город"}  # fmt: skip
 
 
@@ -153,13 +153,13 @@ def scan(*, actor=None, request=None) -> dict:
                 break
             low, high = strong[0]
             reasons = candidates(_facts())[(low, high)][1]
+            kept, absorbed = Client.objects.get(id=low), Client.objects.get(id=high)
+            if _two_managers(kept, absorbed):
+                # Общую почту вписывает и менеджер: чужого клиента система сама не сливает.
+                blocked.add((low, high))
+                continue
             try:
-                merge(
-                    Client.objects.get(id=low),
-                    Client.objects.get(id=high),
-                    reasons=reasons,
-                    auto=True,
-                )
+                merge(kept, absorbed, reasons=reasons, auto=True)
             except ApiProblem:
                 # Слияние невозможно без человека: пара остаётся вопросом.
                 blocked.add((low, high))
@@ -257,6 +257,7 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         ClientAlias.objects.bulk_create(
             [ClientAlias(client=kept, source_key=key) for key in keys - known]
         )
+        _settle(absorbed, kept)
         moved = _move_related(absorbed, kept)
         MergeRecord.objects.create(
             kept=kept,
@@ -268,15 +269,50 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
             kept_before={**before, "added_lines": added, "moved": moved},
         )
         absorbed_id = absorbed.pk
+        mark = {service.REPLACED: True} if service.replaced_managers([absorbed_id]) else {}
         absorbed.delete()  # пары и строки загрузок с этим клиентом база снимает сама
-    record(
-        "clients.merged",
-        actor=actor,
-        request=request,
-        obj=kept,
-        data={"absorbed": absorbed_id, "auto": auto, "reasons": list(reasons)},
-    )
+        _refresh(kept)
+        record(
+            "clients.merged",
+            actor=actor,
+            request=request,
+            obj=kept,
+            data={"absorbed": absorbed_id, "auto": auto, "reasons": list(reasons), **mark},
+        )
     return kept
+
+
+def _settle(source: Client, target: Client) -> None:
+    """Строки, которых у клиента только 1 (ритм, условия, профиль, 1 рассылка, 1 ожидание).
+
+    Есть у обеих карточек — модуль-хозяин решает, что остаётся (T62)."""
+    # Эти модули зовут клиентов: импорт при вызове.
+    from apps.agent import profiles
+    from apps.campaigns import service as campaigns
+    from apps.deals import service as deals
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+
+    for module in (orders, deals, campaigns, demand, profiles):
+        module.join_clients(source.pk, target.pk)
+
+
+def _refresh(*cards: Client) -> None:
+    """Ритм заказов считается заново: у карточки другая история отгрузок."""
+    from apps.deals import service as deals
+
+    for card in cards:
+        deals.refresh_rhythm(card.pk)
+
+
+def _relations():
+    """Таблицы других модулей со ссылкой на клиента. Скрытые связи (related_name="+") тоже:
+    без них слияние теряло рассылки, ожидания, оплаты и профиль клиента (T62)."""
+    for relation in Client._meta.get_fields(include_hidden=True):
+        if not relation.auto_created or relation.concrete:
+            continue
+        if relation.related_model._meta.app_label != "clients":  # свои таблицы ведёт само слияние
+            yield relation.related_model, relation.field.name
 
 
 def _move_related(source: Client, target: Client, only: dict | None = None) -> dict:
@@ -286,10 +322,7 @@ def _move_related(source: Client, target: Client, only: dict | None = None) -> d
     Отдаёт такой же словарь о том, что перенесено.
     """
     moved = {}
-    for relation in Client._meta.related_objects:
-        model, name = relation.related_model, relation.field.name
-        if model._meta.app_label == "clients":
-            continue  # свои таблицы слияние ведёт само
+    for model, name in _relations():
         key = f"{model._meta.label_lower}.{name}"
         rows = model.objects.filter(**{name: source})
         if only is not None:
@@ -379,6 +412,7 @@ def undo(record_id: int, *, actor=None, request=None) -> Client:
 
         if before and before.get("moved"):
             _move_related(kept, restored, only=before["moved"])
+        _refresh(kept, restored)
 
         low, high = sorted([kept.pk, restored.pk])
         ClientPair.objects.update_or_create(
@@ -411,11 +445,19 @@ def list_pairs(*, limit: int = 20, offset: int = 0) -> tuple[list[ClientPair], i
     return list(page[offset : offset + limit]), rows.count()
 
 
-def needs_head(pair: ClientPair) -> bool:
-    """У карточек 2 разных исполнителя: вопрос решает руководитель."""
-    low = importer.clean(pair.low.manager_name)
-    high = importer.clean(pair.high.manager_name)
-    return bool(low and high and low != high)
+def needs_head(pair: ClientPair, managers: dict[int, set] | None = None) -> bool:
+    """У карточек 2 разных менеджера: вопрос решает руководитель.
+
+    managers — менеджеры карточек для всей страницы (service.card_managers)."""
+    return _two_managers(pair.low, pair.high, managers)
+
+
+def _two_managers(low: Client, high: Client, managers: dict[int, set] | None = None) -> bool:
+    """Запрет не снимается действием менеджера (T62, D-204): поле карточки и новый заказ он
+    пишет сам. Поэтому в счёт идут все менеджеры обеих карточек."""
+    if managers is None:
+        managers = service.card_managers([low, high])
+    return len(managers[low.pk] | managers[high.pk]) > 1
 
 
 def decide(
@@ -424,7 +466,7 @@ def decide(
     """Ответ человека: «same» сливает клиентов, «different» закрывает вопрос навсегда.
 
     head — у человека есть право руководителя. Без него пара с 2 разными
-    исполнителями закрыта: менеджер не решает судьбу клиента другого менеджера.
+    менеджерами закрыта: менеджер не решает судьбу клиента другого менеджера.
     """
     with transaction.atomic():
         pair = ClientPair.objects.select_for_update().filter(pk=pair_id).first()
@@ -432,6 +474,8 @@ def decide(
             raise ApiProblem(404, "not_found")
         if pair.status != ClientPair.Status.OPEN:
             raise ApiProblem(409, "pair_closed")
+        # Карточки закрыты до проверки: правка менеджера в ту же секунду ждёт ответа на пару.
+        list(Client.objects.select_for_update().filter(pk__in=[pair.low_id, pair.high_id]))
         if not head and needs_head(pair):
             raise ApiProblem(403, "needs_head")
         if verdict == "different":

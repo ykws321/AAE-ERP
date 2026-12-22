@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import {
   firstDay,
@@ -10,7 +11,7 @@ import {
   shownRule,
   withKind,
 } from "../bonus";
-import { formatMoney } from "../format";
+import { DOT, formatMoney } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
@@ -348,7 +349,7 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
         </label>
       </div>
       <div className="bonus-actions">
-        <button className="primary compact" type="button" disabled={busy} onClick={run}>
+        <button className="ghost compact" type="button" disabled={busy} onClick={run}>
           {busy ? b.running : b.run}
         </button>
       </div>
@@ -515,17 +516,22 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   return (
     <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
       <p className="muted">{b.hint}</p>
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && !data.can_edit && <p className="muted">{b.readOnly}</p>}
       {data && !open && (
         <>
-          {data.grids.length === 0 && <p className="muted">{b.none}</p>}
+          {data.grids.length === 0 && (
+            <p className="muted">{data.can_edit ? b.none : b.noneRead}</p>
+          )}
           <ul className="bonus-grids">
             {data.grids.map((item) => (
               <li key={item.id} className="card-part">
                 <div>
                   <b>{item.name}</b>
                   <p className="muted">
-                    {gridPeriod(item)} · {b.rulesCount(item.rules.length)}
+                    {gridPeriod(item)}
+                    {DOT}
+                    {b.rulesCount(item.rules.length)}
                   </p>
                 </div>
                 <div className="bonus-actions">
@@ -574,9 +580,11 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       )}
       {data && open && (
         <>
-          <button type="button" className="link" onClick={() => setOpen(null)}>
-            {b.back}
-          </button>
+          <p className="bonus-back">
+            <button type="button" className="link" onClick={() => setOpen(null)}>
+              {b.back}
+            </button>
+          </p>
           {grid && <p className="muted">{gridPeriod(grid)}</p>}
           <label className="field">
             <span>{b.name}</span>
@@ -600,19 +608,16 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
               onRemove={() => setRules(rules.filter((_, place) => place !== index))}
             />
           ))}
+          {/* Новое правило встаёт под прежними: кнопка стоит там же, а не в полосе «Сохранить». */}
           {edit && (
-            <div className="actions">
-              <button
-                type="button"
-                className="ghost compact"
-                onClick={() => setRules([...rules, newRule("percent")])}
-              >
-                {b.addRule}
-              </button>
-              <button className="primary compact" type="button" disabled={busy} onClick={save}>
-                {b.save}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="ghost compact with-icon"
+              onClick={() => setRules([...rules, newRule("percent")])}
+            >
+              <Plus aria-hidden="true" />
+              {b.addRule}
+            </button>
           )}
           {grid?.status === "draft" && data.can_activate && (
             <div className="bonus-actions">
@@ -658,6 +663,13 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
         <p className="muted" role="status">
           {note}
         </p>
+      )}
+      {data && open && edit && (
+        <div className="actions">
+          <button className="primary compact" type="button" disabled={busy} onClick={save}>
+            {b.save}
+          </button>
+        </div>
       )}
     </Modal>
   );

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { formatDate, formatMoment } from "../format";
+import { DOT, formatDate, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrdersSetup } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, MoneyInput } from "../ui";
 import { StageMark } from "./Orders";
 
 const API = "/api/v1/orders";
@@ -72,7 +72,7 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
             <b>{o.terms}</b>
             <small>
               {terms
-                ? `${o.termsLine(terms.price_type, terms.deferral_days, money(terms.credit_limit))} · ${o.termsDocs}: ${t.termsDocs[terms.docs]}`
+                ? `${o.termsLine(terms.price_type, terms.deferral_days, money(terms.credit_limit))}\u00a0· ${o.termsDocs}: ${t.termsDocs[terms.docs]}`
                 : o.noTerms}
             </small>
             {terms?.updated_by && (
@@ -125,7 +125,7 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
                 <small>
                   {[money(row.total), row.owner, formatMoment(row.created_at)]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(DOT)}
                 </small>
               </span>
               <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
@@ -225,12 +225,7 @@ function TermsForm(props: {
       </label>
       <label className="field">
         <span>{o.creditLimit}</span>
-        <input
-          className="num"
-          inputMode="decimal"
-          value={limit}
-          onChange={(event) => setLimit(event.target.value)}
-        />
+        <MoneyInput value={limit} onChange={setLimit} />
         <small>{o.creditLimitHint}</small>
       </label>
       <label className="field">
@@ -245,11 +240,11 @@ function TermsForm(props: {
       </label>
       {error && <ErrorLine text={error} />}
       <div className="actions">
-        <button className="primary compact" type="button" disabled={busy} onClick={save}>
-          {t.save}
-        </button>
         <button className="ghost" type="button" disabled={busy} onClick={() => props.onDone(null)}>
           {t.back}
+        </button>
+        <button className="primary compact" type="button" disabled={busy} onClick={save}>
+          {t.save}
         </button>
       </div>
     </div>

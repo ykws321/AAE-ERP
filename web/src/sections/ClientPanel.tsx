@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
+import { dialogName } from "../dialogName";
 import { formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
@@ -38,6 +39,7 @@ export default function ClientPanel(props: { me: Me; dialog: ChatDialog; onClose
         frame="panel"
         me={me}
         client={client}
+        called={dialogName(dialog)}
         canEdit={me.actions.includes("clients.edit")}
         canUndo={me.actions.includes("clients.merge")}
         onChange={setClient}
@@ -61,7 +63,7 @@ export default function ClientPanel(props: { me: Me; dialog: ChatDialog; onClose
       </header>
       <div className="panel-body">
         {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-        {!error && dialog.client_id && <p className="muted">{t.loading}</p>}
+        {!error && dialog.client_id && <p className="muted loading">{t.loading}</p>}
         {!dialog.client_id && (
           <>
             <p className="muted">{t.chat.profileNoCard}</p>

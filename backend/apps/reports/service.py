@@ -260,10 +260,12 @@ def _debts(docs) -> dict:
     by_client = defaultdict(list)
     for row in debts:
         by_client[row["client_id"]].append(row)
+    # client_id в строке любой таблицы: имя клиента на экране открывает его карточку (T62).
     clients = []
-    for part in by_client.values():
+    for client_id, part in by_client.items():
         ages = m.debt_ages(part, today)
-        clients.append({"client": part[0]["client"], "owner": part[0]["owner"] or "",
+        clients.append({"client": part[0]["client"], "client_id": client_id,
+                        "owner": part[0]["owner"] or "",
                         "debt_orders": len(part), "debt": m.shipped_sum(part),
                         "overdue": m.overdue(part, today),
                         **{f"age_{age}": value for age, value in ages.items()}})  # fmt: skip
@@ -342,6 +344,7 @@ def _clients(start, end, docs) -> dict:
                 "rows": [
                     {
                         "client": row["client"],
+                        "client_id": row["client_id"],
                         "grade": row["grade"],
                         "xyz": classes.get(row["client_id"], ""),
                         "shipped_sum": row["sum"],
@@ -520,7 +523,7 @@ def _market(start, end, docs) -> dict:
         groups += [{"segment": segment, "group": row["group"], "shipped_sum": row["shipped_sum"],
                     "share": row["share"]} for row in m.by_group(part)[:MARKET_GROUPS]]  # fmt: skip
     gaps = [{"client": cards[row["client_id"]]["name"], "city": cards[row["client_id"]]["city"],
-             **{key: row[key] for key in ("segment", "month_now", "month_q3", "gap")}}
+             **{key: row[key] for key in ("client_id", "segment", "month_now", "month_q3", "gap")}}
             for row in found["gaps"][:MARKET_GAPS]]  # fmt: skip
     segments = found["segments"]
     return {
@@ -627,6 +630,7 @@ def _company(start, end, docs) -> dict:
                 "rows": [
                     {
                         "client": row["client"],
+                        "client_id": row["client_id"],
                         "grade": row["grade"],
                         "shipped_sum": row["sum"],
                         "share": row["share"],
@@ -1366,14 +1370,14 @@ def _purchase() -> dict:
                 "key": "purchase",
                 "columns": _columns(
                     "product",
-                    "group",
+                    "order_qty",
+                    "signal",
+                    "trend",
                     "week_qty",
                     "qty_4w",
                     "qty_8w",
                     "qty_12w",
-                    "order_qty",
-                    "trend",
-                    "signal",
+                    "group",
                     "last_price",
                     "supplier",
                     "last_day",

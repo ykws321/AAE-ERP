@@ -1,24 +1,38 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { getJson } from "../api";
-import { AUDIT_GROUPS, objectText } from "../audit";
-import { formatStamp } from "../format";
+import type { Me } from "../api";
+import { AUDIT_GROUPS, auditViews, detailText, objectTarget, objectText } from "../audit";
+import { DOT, formatStamp } from "../format";
 import { problemText, useDebounced } from "../hooks";
-import { useViews } from "../nav";
+import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { AuditRow } from "../types";
-import { Empty, ErrorLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, SectionHead } from "../ui";
+import { ofView } from "../viewPage";
 
 const API = "/api/v1/audit";
 const PAGE = 50;
 const a = t.audit;
 
-// Значение подробностей: строка как есть, остальное — JSON.
-function value(item: unknown): string {
-  return typeof item === "string" ? item : JSON.stringify(item);
+// Запись о заказе, клиенте или диалоге ведёт к нему. Раздела у сотрудника нет — ссылки нет.
+function ObjectLink({ row, chat }: { row: AuditRow; chat: boolean }) {
+  const openOrder = useContext(OpenOrder);
+  const openClient = useContext(OpenClient);
+  const openDialog = useContext(OpenDialog);
+  const target = objectTarget(row);
+  if (!target) return null;
+  const [kind, id] = target;
+  const open = { order: openOrder, client: openClient, dialog: chat ? openDialog : null }[kind];
+  if (!open) return null;
+  return (
+    <button className="link" type="button" onClick={() => open(id)}>
+      {a.open(objectText(row))}
+    </button>
+  );
 }
 
-function Row({ row }: { row: AuditRow }) {
+function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
   const [open, setOpen] = useState(false);
   const details = Object.entries(row.data ?? {});
   const Icon = open ? ChevronDown : ChevronRight;
@@ -28,7 +42,6 @@ function Row({ row }: { row: AuditRow }) {
         <span className="num audit-time">{formatStamp(row.created_at)}</span>
         <span className="audit-actor">
           <b>{row.actor_name || a.system}</b>
-          {row.actor_name && row.actor_name !== row.actor_email && <small>{row.actor_email}</small>}
         </span>
         <span className="audit-action">{t.auditActions[row.action] ?? row.action}</span>
         <span className="audit-object">{objectText(row)}</span>
@@ -42,15 +55,21 @@ function Row({ row }: { row: AuditRow }) {
             <dl className="props">
               {details.map(([key, item]) => (
                 <div key={key}>
-                  <dt>{key}</dt>
-                  <dd>{value(item)}</dd>
+                  <dt>{t.auditFields[key] ?? key}</dt>
+                  <dd>{detailText(row.action, key, item)}</dd>
                 </div>
               ))}
             </dl>
           )}
+          <ObjectLink row={row} chat={chat} />
           <p className="muted">
-            {row.action}
-            {row.ip ? ` · ${a.ip}: ${row.ip}` : ""}
+            {[
+              row.actor_email && `${t.access.email}: ${row.actor_email}`,
+              row.ip && `${a.ip}: ${row.ip}`,
+              `${a.code}: ${row.action}`,
+            ]
+              .filter(Boolean)
+              .join(DOT)}
           </p>
         </div>
       )}
@@ -59,22 +78,24 @@ function Row({ row }: { row: AuditRow }) {
 }
 
 // Раздел «Журнал действий»: группы — представления, фильтры: текст, сотрудник, период.
-export default function Audit() {
-  const [group, setGroup] = useState("all");
+export default function Audit({ me }: { me: Me }) {
+  const [group, setGroup] = useStartView("all");
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
   const [actor, setActor] = useState("");
   const [dayFrom, setDayFrom] = useState("");
   const [dayTo, setDayTo] = useState("");
   const [actors, setActors] = useState<string[]>([]);
-  const [rows, setRows] = useState<AuditRow[] | null>(null);
+  const [list, setList] = useState<{ view: string; rows: AuditRow[] } | null>(null);
+  const rows = ofView(list, group)?.rows ?? null;
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const turn = useRef(0);
+  const filtered = Boolean(query || actor || dayFrom || dayTo);
 
   useViews(
-    Object.keys(AUDIT_GROUPS).map((key) => ({ key, label: a.views[key as keyof typeof a.views] })),
+    auditViews(me.menu).map((key) => ({ key, label: a.views[key as keyof typeof a.views] })),
     group,
     setGroup,
   );
@@ -109,12 +130,12 @@ export default function Audit() {
     load(null)
       .then((page) => {
         if (mine !== turn.current) return;
-        setRows(page);
+        setList({ view: group, rows: page });
         setMore(page.length === PAGE);
         setError("");
       })
       .catch((problem) => mine === turn.current && setError(problemText(problem)));
-  }, [load]);
+  }, [load, group]);
 
   async function next() {
     if (!rows?.length) return;
@@ -123,7 +144,7 @@ export default function Audit() {
     try {
       const page = await load(rows[rows.length - 1].id);
       if (mine !== turn.current) return;
-      setRows([...rows, ...page]);
+      setList({ view: group, rows: [...rows, ...page] });
       setMore(page.length === PAGE);
     } catch (problem) {
       if (mine === turn.current) setError(problemText(problem));
@@ -134,10 +155,7 @@ export default function Audit() {
 
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-      </div>
-      <p className="muted">{a.hint}</p>
+      <SectionHead hint={a.hint} />
       <div className="toolbar audit-tools">
         <label className="search">
           <Search aria-hidden="true" />
@@ -149,30 +167,42 @@ export default function Audit() {
             onChange={(event) => setText(event.target.value)}
           />
         </label>
-        <select
-          aria-label={a.actor}
-          value={actor}
-          onChange={(event) => setActor(event.target.value)}
-        >
-          <option value="">{a.allActors}</option>
-          {actors.map((email) => (
-            <option key={email} value={email}>
-              {email}
-            </option>
-          ))}
-        </select>
-        <label className="day-field">
-          <span>{a.dayFrom}</span>
-          <input type="date" value={dayFrom} onChange={(event) => setDayFrom(event.target.value)} />
-        </label>
-        <label className="day-field">
-          <span>{a.dayTo}</span>
-          <input type="date" value={dayTo} onChange={(event) => setDayTo(event.target.value)} />
-        </label>
+        {/* Сотрудник видит только свои действия: выбирать сотрудника не из кого. */}
+        {actors.length > 1 && (
+          <select
+            aria-label={a.actor}
+            value={actor}
+            onChange={(event) => setActor(event.target.value)}
+          >
+            <option value="">{a.allActors}</option>
+            {actors.map((email) => (
+              <option key={email} value={email}>
+                {email}
+              </option>
+            ))}
+          </select>
+        )}
+        {/* Период — 1 выбор: обе даты переносятся на новую строку вместе. */}
+        <div className="day-range">
+          <label className="day-field">
+            <span>{a.dayFrom}</span>
+            <input
+              type="date"
+              value={dayFrom}
+              onChange={(event) => setDayFrom(event.target.value)}
+            />
+          </label>
+          <label className="day-field">
+            <span>{a.dayTo}</span>
+            <input type="date" value={dayTo} onChange={(event) => setDayTo(event.target.value)} />
+          </label>
+        </div>
       </div>
       {error && <ErrorLine text={error} />}
-      {rows === null && !error && <p className="muted">{t.loading}</p>}
-      {rows && rows.length === 0 && <Empty title={a.empty} hint={a.emptyHint} />}
+      {rows === null && !error && <p className="muted loading">{t.loading}</p>}
+      {rows && rows.length === 0 && (
+        <Empty title={a.empty} hint={filtered ? a.emptyHint : undefined} />
+      )}
       {rows && rows.length > 0 && (
         <div className="rows audit">
           <div className="rows-head" aria-hidden="true">
@@ -184,12 +214,12 @@ export default function Audit() {
           </div>
           <ul className="audit-list">
             {rows.map((row) => (
-              <Row key={row.id} row={row} />
+              <Row key={row.id} row={row} chat={me.menu.includes("chat")} />
             ))}
           </ul>
         </div>
       )}
-      {more && (
+      {rows && more && (
         <button className="ghost more" type="button" disabled={busy} onClick={() => void next()}>
           {busy ? t.loading : t.more}
         </button>

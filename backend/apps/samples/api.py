@@ -74,9 +74,10 @@ def page_out(data: dict) -> dict:
 @router.get("", response=SamplePage)
 @require_section("samples")
 def listing(request, view: str = "requested", deal_id: int | None = None,
-            offset: int = Query(0, ge=0)):  # fmt: skip
+            client_id: int | None = None, offset: int = Query(0, ge=0)):  # fmt: skip
     """Виды: requested — ждут выдачи, issued — ждут отзыва, done — с отзывом, cancelled."""
-    return page_out(service.listing(request.user, view=view, deal_id=deal_id, offset=offset))
+    return page_out(service.listing(request.user, view=view, deal_id=deal_id,
+                                    client_id=client_id, offset=offset))  # fmt: skip
 
 
 @router.post("", response=SampleOut)

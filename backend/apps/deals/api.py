@@ -155,6 +155,7 @@ class ColumnOut(Schema):
 
 class BoardOut(Schema):
     stages: list[ColumnOut]
+    funnels: dict[str, int]
     won: int
     lost: int
 

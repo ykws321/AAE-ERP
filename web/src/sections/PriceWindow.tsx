@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import { priceLine } from "../compose";
-import { formatMoney, formatPack } from "../format";
+import { DOT, formatPack } from "../format";
 import { problemText, useDebounced } from "../hooks";
+import { moneyIn } from "../prices";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
-import { Modal } from "../ui";
+import { ErrorLine, Modal } from "../ui";
 
 // «+» → Каталог и прайс (S29): несколько товаров с ценой выбранного типа идут строками в поле.
 // Цены приходят из 1С. Человек правит текст и отправляет сам (limits.md, п. 6).
@@ -79,12 +80,8 @@ export default function PriceWindow(props: {
             </select>
           )}
         </div>
-        {!page && !error && <p className="muted">{t.loading}</p>}
-        {error && (
-          <p className="form-hint msg-problem" role="alert">
-            {error}
-          </p>
-        )}
+        {!page && !error && <p className="muted loading">{t.loading}</p>}
+        {error && <ErrorLine text={error} />}
         {page && rows.length === 0 && <p className="muted">{t.chat.priceEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.priceTitle}>
           {rows.map((product) => {
@@ -101,11 +98,11 @@ export default function PriceWindow(props: {
                   <small>
                     {[product.code, formatPack(product.pack_size, product.pack_unit)]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                 </span>
                 <span className="num price-value">
-                  {price ? `${formatMoney(price.value)} ${price.currency}` : t.chat.priceNone}
+                  {price ? moneyIn(price.value, price.currency) : t.chat.priceNone}
                 </span>
               </label>
             );

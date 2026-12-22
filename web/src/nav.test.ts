@@ -59,3 +59,15 @@ test("стрелка выбора вида не даёт цикла, выбор 
   expect((shell as unknown as SectionViews).current).toBe("b");
   act(() => root.unmount());
 });
+
+// Диалог читают из начального состояния: без нового ключа «Написать» из самих «Сообщений»
+// (карточка справа, сделка, заказ) ничего не открывало (T62, круг 23).
+test("«Сообщения» открывают названный диалог заново при каждой просьбе", () => {
+  const app = import.meta.glob<string>("./App.tsx", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  })["./App.tsx"];
+  expect(app).toMatch(/setChatStart\(\{ id: dialogId[^}]*\}\);\s*setChatTurn\(/);
+  expect(app).toMatch(/<Chat\s+key=\{chatTurn\}/);
+});

@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { formatMoment, formatPhone } from "../format";
+import { DOT, formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
@@ -13,7 +13,8 @@ import type {
   ProspectRules,
   ProspectSetup,
 } from "../types";
-import { Empty, ErrorLine, Modal } from "../ui";
+import { ActionMenu, Empty, ErrorLine, HeadAction, Modal } from "../ui";
+import ClientName from "./ClientName";
 
 const API = "/api/v1/prospects";
 const p = t.prospects;
@@ -73,7 +74,8 @@ export default function Prospects() {
     `${criteria}|${state}|${fit}|${query}|${turn}`,
   );
 
-  if (!setup) return error ? <ErrorLine text={error} /> : <p className="muted">{t.loading}</p>;
+  if (!setup)
+    return error ? <ErrorLine text={error} /> : <p className="muted loading">{t.loading}</p>;
   const current = setup.criteria.find((row) => row.id === criteria) ?? null;
   const refresh = () => {
     setPicked([]);
@@ -84,7 +86,7 @@ export default function Prospects() {
 
   return (
     <>
-      <div className="toolbar">
+      <div className="toolbar fields">
         {setup.criteria.length > 0 && (
           <label className="field compact-field">
             {p.criteria}
@@ -104,32 +106,16 @@ export default function Prospects() {
           </label>
         )}
         {setup.can_manage && (
-          <>
-            <button className="ghost with-icon" type="button" onClick={() => setShown("new")}>
+          <HeadAction>
+            <button
+              className={current ? "ghost with-icon" : "primary with-icon"}
+              type="button"
+              onClick={() => setShown("new")}
+            >
               <Plus aria-hidden="true" />
               {p.newCriteria}
             </button>
-            {current && (
-              <>
-                <button
-                  className="ghost with-icon"
-                  type="button"
-                  onClick={() => setShown("criteria")}
-                >
-                  <Pencil aria-hidden="true" />
-                  {p.editCriteria}
-                </button>
-                <button
-                  className="ghost with-icon"
-                  type="button"
-                  onClick={() => setShown("upload")}
-                >
-                  <Upload aria-hidden="true" />
-                  {p.upload}
-                </button>
-              </>
-            )}
-          </>
+          </HeadAction>
         )}
         {setup.can_touch && current && (
           <button
@@ -142,9 +128,17 @@ export default function Prospects() {
             {p.touch(picked.length)}
           </button>
         )}
+        {setup.can_manage && current && (
+          <ActionMenu
+            items={[
+              { label: p.editCriteria, icon: Pencil, onPick: () => setShown("criteria") },
+              { label: p.upload, icon: Upload, onPick: () => setShown("upload") },
+            ]}
+          />
+        )}
       </div>
       {!current && (
-        <Empty title={p.noCriteria} hint={setup.can_manage ? p.noCriteriaHint : undefined} />
+        <Empty title={p.noCriteria} hint={setup.can_manage ? p.noCriteriaHint : p.noCriteriaRead} />
       )}
       {current && (
         <>
@@ -261,36 +255,44 @@ function ProspectCard(props: {
   return (
     <li className={`number-card prospect-card${props.picked ? " picked" : ""}`}>
       <header>
-        {props.canPick && ready && (
-          <input
-            type="checkbox"
-            aria-label={p.pick}
-            checked={props.picked}
-            onChange={props.onPick}
-          />
+        {props.canPick && ready ? (
+          <label className="prospect-pick" title={p.pick}>
+            <input
+              type="checkbox"
+              aria-label={`${p.pick}: ${row.name}`}
+              checked={props.picked}
+              onChange={props.onPick}
+            />
+            <b>{row.name}</b>
+          </label>
+        ) : (
+          <b>{row.name}</b>
         )}
-        <b>{row.name}</b>
-        <span className={`badge${row.fit ? " state-working" : ""}`}>{p.score(row.score)}</span>
       </header>
-      <p className="muted">{[row.city, row.rubric].filter(Boolean).join(" · ")}</p>
-      {facts.length > 0 && <p className="num">{facts.join(" · ")}</p>}
+      <p className="muted">{[row.city, row.rubric].filter(Boolean).join(DOT)}</p>
+      {facts.length > 0 && <p className="num">{facts.join(DOT)}</p>}
       <p className="num">
         {[
           row.whatsapp || row.phone ? formatPhone(row.whatsapp || row.phone) : "",
           row.instagram && `@${row.instagram}`,
         ]
           .filter(Boolean)
-          .join(" · ")}
+          .join(DOT)}
       </p>
       {!row.fit && row.reasons.length > 0 && (
         <p className="muted">
           {p.notFit(row.reasons.map((code) => p.reasons[code] ?? code).join(", "))}
         </p>
       )}
-      <p>
+      <p className="badges">
+        <span className={`badge${row.fit ? " state-working" : ""}`}>{p.score(row.score)}</span>
         <span className="badge">{p.states[row.state] ?? row.state}</span>
       </p>
-      {row.state === "in_base" && row.client && <p className="muted">{p.inBase(row.client)}</p>}
+      {row.state === "in_base" && row.client && (
+        <p className="muted">
+          {p.inBase} <ClientName id={row.client_id} name={row.client} />
+        </p>
+      )}
       {row.state === "sent" && row.touched_at && (
         <p className="muted">{p.touched(row.touched_by, formatMoment(row.touched_at))}</p>
       )}
@@ -480,7 +482,7 @@ function CriteriaWindow(props: {
                         ];
                         return `${title} ${values[index]}`;
                       })
-                      .join(" · ")}
+                      .join(DOT)}
                   </p>
                 </li>
               ))}

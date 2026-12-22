@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { monthName } from "./format";
-import { cellText, fileLabels, formatMetric, itemLabel, periodOf } from "./reports";
+import {
+  asCards,
+  cellText,
+  clientOf,
+  fileLabels,
+  formatMetric,
+  formatTile,
+  itemLabel,
+  orderIds,
+  periodOf,
+} from "./reports";
 import type { ReportPanel } from "./types";
 
 const NBSP = " ";
@@ -15,23 +25,48 @@ describe("период отчёта", () => {
   });
 });
 
+describe("таблица на телефоне", () => {
+  const of = (...kinds: string[]) => asCards(kinds.map((kind) => ({ kind })));
+
+  it("от 4 колонок или от 2 колонок со словами — карточки", () => {
+    expect(of("text", "count", "count", "percent")).toBe(true);
+    expect(of("text", "text", "date")).toBe(true);
+    expect(of("text", "reason")).toBe(true);
+  });
+
+  it("слово и 2 числа входят таблицей", () => {
+    expect(of("text", "count", "percent")).toBe(false);
+  });
+});
+
 describe("число метрики", () => {
   it("пишет деньги, счёт, долю, дни и минуты", () => {
     expect(formatMetric("money", "1700.00")).toBe(`1${NBSP}700${NBSP}₸`);
     expect(formatMetric("count", 12500)).toBe(`12${NBSP}500`);
     expect(formatMetric("percent", "66.7")).toBe(`66,7${NBSP}%`);
     expect(formatMetric("percent", "100.0")).toBe(`100${NBSP}%`);
-    expect(formatMetric("days", "3.0")).toBe("3 дн.");
-    expect(formatMetric("minutes", "12.5")).toBe("12,5 мин");
+    expect(formatMetric("percent", "116.22")).toBe(`116,2${NBSP}%`);
+    expect(formatMetric("percent", "-37.5")).toBe(`-37,5${NBSP}%`);
+    expect(formatMetric("days", "3.0")).toBe("3\u00a0дн.");
+    expect(formatMetric("minutes", "12.5")).toBe("12,5\u00a0мин");
   });
 
   it("пишет часы, дату и состояние обмена", () => {
-    expect(formatMetric("hours", "1.5")).toBe("1,5 ч");
+    expect(formatMetric("hours", "1.5")).toBe("1,5\u00a0ч");
     expect(formatMetric("date", "2026-05-14")).toBe("14.05.2026");
-    expect(formatMetric("state", "late")).toBe("Стоит");
+    expect(formatMetric("state", "late")).toBe("Остановлен");
     expect(formatMetric("state", "unknown")).toBe("unknown");
     // Часы устройства: день и час зависят от пояса, минуты — нет.
-    expect(formatMetric("datetime", "2026-11-10T12:05:00Z")).toMatch(/^\d\d\.11\.2026 \d\d:05$/);
+    expect(formatMetric("datetime", "2026-11-10T12:05:00Z")).toMatch(
+      /^\d\d\.11\.2026\u00a0\d\d:05$/,
+    );
+  });
+
+  it("плитка показывает деньги без тиынов, таблица — точно", () => {
+    expect(formatTile("money", "275416.67")).toBe(`275${NBSP}417${NBSP}₸`);
+    expect(formatMetric("money", "275416.67")).toBe(`275${NBSP}416,67${NBSP}₸`);
+    expect(formatTile("percent", "6.9")).toBe(`6,9${NBSP}%`);
+    expect(formatTile("money", null)).toBe("—");
   });
 
   it("пустое значение даёт прочерк", () => {
@@ -82,7 +117,7 @@ describe("подписи панели", () => {
     expect(formatMetric("plan", "approval")).toBe("Ждёт директора");
     expect(cellText("skill", "text", "price")).toBe("Цена и наличие");
     expect(monthName("2026-11-01")).toMatch(/^ноябрь 2026/);
-    expect(itemLabel("debt_ages", "0_30")).toBe("0–30 дней");
+    expect(itemLabel("debt_ages", "0_30")).toBe("0–30\u00a0дней");
   });
 
   it("файл получает подписи экрана, только если текст отличается от значения", () => {
@@ -150,5 +185,24 @@ describe("forecast cells", () => {
   it("names the demand signal", () => {
     expect(cellText("signal", "text", "stopped")).toBe("Стоп");
     expect(cellText("signal", "text", "up")).toBe("Растёт");
+  });
+
+  it("каждый номер заказа в ячейке — ссылка на свой заказ", () => {
+    expect(orderIds("orders", "325, 326")).toEqual([325, 326]);
+    expect(orderIds("order", 15)).toEqual([15]);
+    // Заказ не найден или в ячейке слова — текст остаётся текстом.
+    expect(orderIds("orders", "")).toBeNull();
+    expect(orderIds("orders", null)).toBeNull();
+    expect(orderIds("orders", "325, счёт")).toBeNull();
+    expect(orderIds("shipped_orders", 6)).toBeNull();
+  });
+
+  it("имя клиента с номером карточки — ссылка, контрагент 1С без карточки — текст", () => {
+    const row = { client: "Проба кафе", client_id: 7, owner: "Алия" };
+    expect(clientOf("client", row)).toEqual({ id: 7, name: "Проба кафе" });
+    expect(clientOf("client_name", { client_name: "Проба", client_id: 8 })?.id).toBe(8);
+    expect(clientOf("client", { client: "ТОО Проба", client_id: null })).toBeNull();
+    expect(clientOf("owner", row)).toBeNull();
+    expect(clientOf("client", { client: "", client_id: 7 })).toBeNull();
   });
 });

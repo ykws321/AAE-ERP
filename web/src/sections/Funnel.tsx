@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { stageName, useDealsMeta } from "../deals";
-import { formatMoment } from "../format";
+import { filledFunnels, stageName, useDealsMeta } from "../deals";
+import { nameText } from "../dialogName";
+import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { Board, Deal } from "../types";
-import { ErrorLine } from "../ui";
+import { ErrorLine, StageBoard } from "../ui";
 import DealWindow from "./DealWindow";
 import FunnelSettings from "./FunnelSettings";
 
@@ -23,9 +24,9 @@ export function DealCard({
 }) {
   return (
     <button className="deal-card" type="button" onClick={onOpen}>
-      <b>{deal.client}</b>
+      <b>{nameText(deal.client)}</b>
       <small>
-        {[deal.city, deal.title, showOwner ? deal.owner : ""].filter(Boolean).join(" · ")}
+        {[deal.city, deal.title, showOwner ? deal.owner : ""].filter(Boolean).join(DOT)}
       </small>
       <span className="deal-marks">
         {deal.due_at && (
@@ -71,7 +72,8 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   const canAll = me.actions.includes("deals.all");
   const [funnel, setFunnel] = useState("new_client");
   const [scope, setScope] = useState(canAll ? "all" : "mine");
-  const [board, setBoard] = useState<Board | null>(null);
+  // Доска помнит свою воронку: пока грузится другая, этапы не теряют названий.
+  const [board, setBoard] = useState<(Board & { funnel: string }) | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
@@ -82,7 +84,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
     getJson<Board>("/api/v1/deals/board", { funnel, scope })
       .then((data) => {
         if (active) {
-          setBoard(data);
+          setBoard({ ...data, funnel });
           setError("");
         }
       })
@@ -94,6 +96,14 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
     };
   }, [funnel, scope, round, turn]);
 
+  const funnels = (meta?.funnels ?? [{ code: "new_client" }]).map((item) => item.code);
+  const title = (code: string) => {
+    const name = t.dealFunnels[code] ?? code;
+    // Число открытых сделок: видно, в какой воронке они лежат.
+    return board ? t.deals.funnelOption(name, board.funnels[code] ?? 0) : name;
+  };
+  const elsewhere =
+    board && board.funnel === funnel ? filledFunnels(funnel, board.funnels, funnels) : [];
   return (
     <>
       <div className="toolbar">
@@ -102,18 +112,26 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
           aria-label={t.deals.funnel}
           onChange={(event) => setFunnel(event.target.value)}
         >
-          {(meta?.funnels ?? [{ code: "new_client" }]).map((item) => (
-            <option key={item.code} value={item.code}>
-              {t.dealFunnels[item.code] ?? item.code}
+          {funnels.map((code) => (
+            <option key={code} value={code}>
+              {title(code)}
             </option>
           ))}
         </select>
         {canAll && <ScopeSwitch value={scope} onChange={setScope} />}
-        {board && <span className="count num">{t.deals.closed30(board.won, board.lost)}</span>}
-        <button className="ghost with-icon" type="button" onClick={() => setSettings(true)}>
-          <SlidersHorizontal aria-hidden="true" />
-          {t.funnelSettings.open}
-        </button>
+        {/* Итог и настройки переходят на новую строку вместе. */}
+        <div className="tool-end">
+          {board && <span className="count num">{t.deals.closed30(board.won, board.lost)}</span>}
+          <button
+            className="ghost with-icon tight"
+            type="button"
+            title={t.funnelSettings.open}
+            onClick={() => setSettings(true)}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+            <span>{t.funnelSettings.open}</span>
+          </button>
+        </div>
       </div>
       {settings && (
         <FunnelSettings
@@ -124,27 +142,39 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
         />
       )}
       {error && <ErrorLine text={error} />}
-      {!board && !error && <p className="muted">{t.loading}</p>}
-      {board && (
-        <div className="board">
-          {board.stages.map((column) => (
-            <section className="board-column" key={column.code}>
-              <h3>
-                {stageName(funnel, column.code)}
-                <span className="num">{column.total}</span>
-              </h3>
-              {column.deals.length === 0 && <p className="muted">{t.deals.empty}</p>}
-              {column.deals.map((deal) => (
-                <DealCard
-                  key={deal.id}
-                  deal={deal}
-                  showOwner={scope === "all"}
-                  onOpen={() => setOpen(deal.id)}
-                />
-              ))}
-            </section>
+      {!board && !error && <p className="muted loading">{t.loading}</p>}
+      {elsewhere.length > 0 && (
+        <p className="muted funnel-elsewhere">
+          {t.deals.funnelElsewhere}
+          {elsewhere.map(({ code }) => (
+            <button key={code} className="link num" type="button" onClick={() => setFunnel(code)}>
+              {title(code)}
+            </button>
           ))}
-        </div>
+        </p>
+      )}
+      {board && (
+        <StageBoard
+          label={t.deals.stage}
+          columns={board.stages.map((column) => ({
+            key: column.code,
+            title: stageName(board.funnel, column.code),
+            total: column.total,
+            body:
+              column.deals.length === 0 ? (
+                <p className="muted">{t.deals.empty}</p>
+              ) : (
+                column.deals.map((deal) => (
+                  <DealCard
+                    key={deal.id}
+                    deal={deal}
+                    showOwner={scope === "all"}
+                    onOpen={() => setOpen(deal.id)}
+                  />
+                ))
+              ),
+          }))}
+        />
       )}
       {open !== null && (
         <DealWindow

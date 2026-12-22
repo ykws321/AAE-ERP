@@ -577,6 +577,17 @@ def view_as(actor: User, user_id: int, code: str, login, *, request) -> None:
     viewing.start(actor, user, login, request=request)
 
 
+def person_name(user: User | None) -> str:
+    """Имя человека на экране. Имени нет — почта. Человека нет — пусто."""
+    return (user.get_full_name() or user.email) if user else ""
+
+
+def person_names(user_ids=None) -> dict[int, str]:
+    """Имена людей по id: 1 запрос на список. Без списка — все, и те, кто уже не работает."""
+    rows = User.objects.all() if user_ids is None else User.objects.filter(pk__in=list(user_ids))
+    return {user.pk: person_name(user) for user in rows}
+
+
 # Продавцы для плана месяца (S53): менеджеры и руководители групп, кто сейчас работает.
 SELLER_ROLES = (Role.MANAGER, Role.TEAM_LEAD)
 

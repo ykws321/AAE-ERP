@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
-import { formatPhone } from "../format";
+import { DOT, formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import { recipientLine } from "../summary";
@@ -104,6 +104,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
       <h2>{s.block}</h2>
       <p className="muted">{s.blockHint}</p>
       {error && <ErrorLine text={error} />}
+      {!state && !error && <p className="muted loading">{t.loading}</p>}
       {state && (
         <>
           <h3>{s.whatsapp}</h3>
@@ -130,7 +131,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                       <option value="">{s.pickChannel}</option>
                       {state.channels.map((channel) => (
                         <option key={channel.id} value={channel.id}>
-                          {channel.working ? channel.title : `${channel.title} · ${s.offline}`}
+                          {channel.working ? channel.title : `${channel.title}\u00a0· ${s.offline}`}
                         </option>
                       ))}
                     </select>
@@ -157,7 +158,9 @@ export function SummaryBlock({ turn }: { turn: number }) {
                 <div>
                   <b>{row.name}</b>
                   <small>
-                    {formatPhone(row.phone)} · {recipientLine(row)}
+                    {formatPhone(row.phone)}
+                    {DOT}
+                    {recipientLine(row)}
                   </small>
                 </div>
                 <button

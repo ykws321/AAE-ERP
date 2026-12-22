@@ -18,6 +18,13 @@ export function exitMs(raw: string): number {
   return value.endsWith("ms") ? number : number * 1000;
 }
 
+// Окно, которое ждало ответ и ещё не показалось: уходить с экрана нечему.
+export function unseen(node: HTMLElement, age: number): boolean {
+  if (!node.querySelector(":scope > .modal-body > .loading")) return false;
+  const token = getComputedStyle(document.documentElement).getPropertyValue("--wait");
+  return age < (token.trim() ? exitMs(token) : 300);
+}
+
 // Копия узла уходит с экрана анимацией и удаляется. Окно (dialog) уходит из верхнего слоя
 // вместе со своим затемнением; другой узел встаёт на прежнее место экрана (rect).
 export function playLeave(node: HTMLElement, rect: DOMRect | null): void {
@@ -79,7 +86,8 @@ export function useLeave<T extends HTMLElement>(ref: RefObject<T | null>, open =
     const born = performance.now();
     rect.current = node.getBoundingClientRect();
     return () => {
-      if (performance.now() - born < MIN_LIFE_MS) return;
+      const age = performance.now() - born;
+      if (age < MIN_LIFE_MS || unseen(node, age)) return;
       // Узел ещё на странице (снятие компонента) — берём место сейчас: меню могло встать
       // на место после появления. Узел уже снят (open стал false) — место из момента появления.
       playLeave(node, node.isConnected ? node.getBoundingClientRect() : rect.current);

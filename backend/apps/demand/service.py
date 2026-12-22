@@ -91,6 +91,22 @@ def add_waiting(user, data: dict, *, request=None) -> Waiting:
     return row
 
 
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: обе ждут 1 товар. Остаётся 1 открытая запись с большим количеством,
+    вторая снята и видна в истории."""
+    open_rows = Waiting.objects.filter(state__in=OPEN)
+    own = {(row.product_id, row.docs): row for row in open_rows.filter(client_id=target_id)}
+    for row in open_rows.filter(client_id=source_id):
+        kept = own.get((row.product_id, row.docs))
+        if kept is None:
+            continue
+        if row.quantity > kept.quantity:
+            Waiting.objects.filter(pk=kept.pk).update(quantity=row.quantity)
+        Waiting.objects.filter(pk=row.pk).update(
+            state=Waiting.State.CANCELLED, closed_at=timezone.now()
+        )
+
+
 def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting:
     """Клиенту сообщили о приходе (done) или запись снята. Закрывает свой сотрудник или РОП."""
     _need(user)

@@ -13,9 +13,9 @@ import {
   Upload,
 } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { formatMoment, formatPhone } from "../format";
+import { DOT, formatMoment, formatPhone } from "../format";
 import { problemText } from "../hooks";
-import { useViews } from "../nav";
+import { useViews, useStartView } from "../nav";
 import {
   changeLabel,
   changeValue,
@@ -24,11 +24,14 @@ import {
   newProduct,
   newTask,
   numberField,
+  oneLine,
   pathLabel,
   photoSrc,
+  pickLabels,
   priceText,
   problemMap,
   textGroups,
+  textRows,
 } from "../site";
 import type {
   SiteAsk,
@@ -44,8 +47,9 @@ import type {
   SiteTask,
 } from "../site";
 import { errorText, t } from "../strings";
-import { Empty, ErrorLine, Modal, NoteLine, PageTitle } from "../ui";
+import { Empty, ErrorLine, Modal, NoteLine, SectionHead } from "../ui";
 import type { Note } from "../ui";
+import ClientName from "./ClientName";
 
 const API = "/api/v1/site";
 const s = t.site;
@@ -54,6 +58,33 @@ type Problems = Map<string, string>;
 type Change = (next: SiteContent) => void;
 
 // Поле формы: подпись, счётчик знаков, текст ошибки под полем.
+// Цвет товара и подборки: образец открывает палитру, рядом — код цвета (T62).
+function ColorLine(props: { value: string; problem?: string; onChange: (value: string) => void }) {
+  return (
+    <label
+      className={["field", "site-field", props.problem && "has-problem"].filter(Boolean).join(" ")}
+    >
+      <span className="site-field-head">
+        <span>{s.fields.hex}</span>
+      </span>
+      <span className="site-color">
+        <input
+          type="color"
+          aria-label={s.fields.hex}
+          value={/^#[0-9a-f]{6}$/i.test(props.value) ? props.value : "#000000"}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+        <input
+          value={props.value}
+          aria-invalid={Boolean(props.problem)}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      </span>
+      {props.problem && <small className="field-problem">{fieldProblemText(props.problem)}</small>}
+    </label>
+  );
+}
+
 function Line(props: {
   label: string;
   value: string;
@@ -279,12 +310,14 @@ function TextsPart({
                   label={t.siteTexts[field.key] ?? field.key}
                   value={draft.texts[field.key] ?? ""}
                   max={field.max}
-                  rows={field.format === "br" || field.format === "lines" ? 3 : undefined}
+                  rows={textRows(field)}
                   hint={field.format === "say" ? s.sayHint : undefined}
                   problem={problems.get(`texts.${field.key}`)}
-                  onChange={(value) =>
-                    change({ ...draft, texts: { ...draft.texts, [field.key]: value } })
-                  }
+                  onChange={(value) => {
+                    const flat = field.format === "plain" || field.format === "say";
+                    const next = flat ? oneLine(value) : value;
+                    change({ ...draft, texts: { ...draft.texts, [field.key]: next } });
+                  }}
                 />
               </div>
             ))}
@@ -320,8 +353,8 @@ function CrmLink({
         <p className="site-crm-linked">
           {s.crmLinked}{" "}
           {picked?.id === product.crm
-            ? `${picked.name} · ${priceText(picked.price)}`
-            : `№ ${product.crm}`}{" "}
+            ? `${picked.name}\u00a0· ${priceText(picked.price)}`
+            : `№\u00a0${product.crm}`}{" "}
           <button className="ghost compact with-icon" type="button" onClick={() => onPick(null)}>
             <Unlink aria-hidden="true" />
             {s.crmUnlink}
@@ -472,7 +505,7 @@ function ProductForm(props: {
           label={s.fields.cat}
           value={product.cat}
           problem={at("cat")}
-          options={props.draft.cats.map((cat) => ({ value: cat.id, label: cat.name || cat.id }))}
+          options={props.draft.cats.map((cat) => ({ value: cat.id, label: cat.name || s.noName }))}
           onChange={(value) => set("cat", value)}
         />
         <Choice
@@ -485,27 +518,11 @@ function ProductForm(props: {
           }))}
           onChange={(value) => set("mat", value)}
         />
-        <label
-          className={["field", "site-field", at("hex") && "has-problem"].filter(Boolean).join(" ")}
-        >
-          <span className="site-field-head">
-            <span>{s.fields.hex}</span>
-          </span>
-          <span className="site-color">
-            <input
-              type="color"
-              aria-label={s.fields.hex}
-              value={/^#[0-9a-f]{6}$/i.test(product.hex) ? product.hex : "#000000"}
-              onChange={(event) => set("hex", event.target.value)}
-            />
-            <input
-              value={product.hex}
-              aria-invalid={Boolean(at("hex"))}
-              onChange={(event) => set("hex", event.target.value)}
-            />
-          </span>
-          {at("hex") && <small className="field-problem">{fieldProblemText(at("hex"))}</small>}
-        </label>
+        <ColorLine
+          value={product.hex}
+          problem={at("hex")}
+          onChange={(value) => set("hex", value)}
+        />
         <div className="site-wide">{text("note", 2)}</div>
         <label className="site-check">
           <input
@@ -571,7 +588,10 @@ function CatsPart({
               label={s.fields.band}
               value={cat.band}
               problem={problems.get(`cats.${index}.band`)}
-              options={draft.products.map((row) => ({ value: row.id, label: row.name || row.id }))}
+              options={draft.products.map((row) => ({
+                value: row.id,
+                label: row.name || s.noName,
+              }))}
               onChange={(value) => setCat(index, { ...cat, band: value })}
             />
             <Choice
@@ -644,7 +664,7 @@ function ProductsPart(props: {
                 >
                   <Swatch product={product} />
                   <span className="site-product-name">
-                    <b>{product.name || product.id}</b>
+                    <b>{product.name || s.noName}</b>
                     <small>{catName.get(product.cat) || product.cat}</small>
                   </span>
                   <span className="num">{priceText(product.price)}</span>
@@ -678,6 +698,9 @@ function ProductsPart(props: {
   );
 }
 
+// Представления, где правят черновик сайта.
+const EDITED = ["main", "texts", "products", "tasks"];
+
 // Выбор товаров галочками: группа подборки, хиты.
 function ProductPicks({
   draft,
@@ -691,9 +714,9 @@ function ProductPicks({
   label: string;
 }) {
   const chosen = new Set(picked);
+  const labels = pickLabels(draft.products);
   return (
-    <fieldset className="site-picks">
-      <legend>{label}</legend>
+    <fieldset className="site-picks" aria-label={label}>
       {draft.products.map((product) => (
         <label key={product.id} className={chosen.has(product.id) ? "on" : undefined}>
           <input
@@ -707,7 +730,7 @@ function ProductPicks({
               )
             }
           />
-          {product.short || product.name || product.id}
+          {labels.get(product.id)}
         </label>
       ))}
     </fieldset>
@@ -757,8 +780,7 @@ function TaskForm(props: {
           }))}
           onChange={(value) => props.onChange({ ...task, scene: value })}
         />
-        <Line
-          label={s.fields.hex}
+        <ColorLine
           value={task.hex}
           problem={at("hex")}
           onChange={(value) => props.onChange({ ...task, hex: value })}
@@ -879,12 +901,12 @@ function TasksPart({
               >
                 <span className="site-swatch" style={{ background: task.hex }} aria-hidden="true" />
                 <span className="site-product-name">
-                  <b>{task.title || task.id}</b>
+                  <b>{task.title || s.noName}</b>
                   <small>
                     {task.groups
                       .map((group) => group.name)
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                 </span>
               </button>
@@ -998,7 +1020,7 @@ function AgentPart({
               </ul>
             )}
             <small className="muted">
-              {[formatMoment(row.at), row.by].filter(Boolean).join(" · ")}
+              {[formatMoment(row.at), row.by].filter(Boolean).join(DOT)}
             </small>
           </li>
         ))}
@@ -1017,7 +1039,7 @@ function VersionsPart({ state, onRestore }: { state: SiteState; onRestore: (id: 
             <span>
               <b>{s.version(row.number)}</b>{" "}
               <small className="muted">
-                {[formatMoment(row.at), row.by].filter(Boolean).join(" · ")}
+                {[formatMoment(row.at), row.by].filter(Boolean).join(DOT)}
               </small>
               {row.note && <span className="site-version-note">{row.note}</span>}
             </span>
@@ -1035,6 +1057,8 @@ function VersionsPart({ state, onRestore }: { state: SiteState; onRestore: (id: 
     </Part>
   );
 }
+
+const leadName = (row: SiteLead) => [row.company, row.name].filter(Boolean).join(DOT);
 
 function LeadsPart({ state }: { state: SiteState }) {
   const [leads, setLeads] = useState<SiteLead[] | null>(null);
@@ -1072,7 +1096,12 @@ function LeadsPart({ state }: { state: SiteState }) {
       {state.leads_at && (
         <p className="muted">
           {s.leadsAt} {formatMoment(state.leads_at)}
-          {state.leads_error && <> · {errorText(state.leads_error)}</>}
+          {state.leads_error && (
+            <>
+              {DOT}
+              {errorText(state.leads_error)}
+            </>
+          )}
         </p>
       )}
       {error && <ErrorLine text={error} />}
@@ -1081,18 +1110,22 @@ function LeadsPart({ state }: { state: SiteState }) {
         {(leads ?? []).map((row) => (
           <li key={row.id}>
             <div className="site-ask-head">
-              <b>{[row.company, row.name].filter(Boolean).join(" · ") || formatPhone(row.phone)}</b>
+              <b>{leadName(row) || formatPhone(row.phone)}</b>
               <small className="muted">{formatMoment(row.at)}</small>
             </div>
-            <p className="num">{formatPhone(row.phone)}</p>
+            {leadName(row) && <p className="num">{formatPhone(row.phone)}</p>}
             {row.items.length > 0 && (
-              <p>{row.items.map((item) => `${item.name} × ${item.qty}`).join("; ")}</p>
+              <p>{row.items.map((item) => `${item.name}\u00a0×\u00a0${item.qty}`).join("; ")}</p>
             )}
             {row.comment && <p className="muted">{row.comment}</p>}
             {row.problem ? (
               <span className="badge site-bad">{s.leadNoCard}</span>
             ) : (
-              row.client && <small>{row.client}</small>
+              row.client && (
+                <small>
+                  <ClientName id={row.client_id} name={row.client} />
+                </small>
+              )
             )}
           </li>
         ))}
@@ -1184,7 +1217,7 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
           <ul>
             {state.problems.slice(0, 12).map((row) => (
               <li key={`${row.path}:${row.code}`}>
-                {pathLabel(row.path, draft)} — {fieldProblemText(row.code)}
+                {pathLabel(row.path, draft)}: {fieldProblemText(row.code)}
               </li>
             ))}
           </ul>
@@ -1195,7 +1228,7 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
 }
 
 export default function Site() {
-  const [view, setView] = useState("main");
+  const [view, setView] = useStartView("main");
   const [state, setState] = useState<SiteState | null>(null);
   const [draft, setDraft] = useState<SiteContent | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -1261,20 +1294,44 @@ export default function Site() {
   if (error) {
     return (
       <>
-        <PageTitle />
+        <SectionHead />
         <ErrorLine text={error} onRetry={load} />
       </>
     );
   }
-  if (!state || !draft) return <PageTitle />;
+  if (!state || !draft) {
+    return (
+      <>
+        <SectionHead />
+        <p className="muted loading">{t.loading}</p>
+      </>
+    );
+  }
   const formProps = { draft, schema: state.schema, change, problems };
+  // «Сохранить» стоит там, где правят черновик. В «Заявках», «Версиях» и «Агенте» сохранять нечего.
+  const canSave = dirty || EDITED.includes(view);
   return (
     <>
-      <div className="section-head">
-        <PageTitle />
-        <div className="head-actions">
+      <SectionHead>
+        <button
+          className="ghost compact with-icon tight"
+          type="button"
+          title={s.preview}
+          disabled={Boolean(busy)}
+          onClick={() =>
+            run("preview", async () => {
+              if (dirty) await save();
+              setLinks(await postJson<SitePreview>(`${API}/preview`));
+            })
+          }
+        >
+          <Eye aria-hidden="true" />
+          <span>{s.preview}</span>
+        </button>
+        {/* Публикует директор — у остальных главное действие «Сохранить». */}
+        {canSave && (
           <button
-            className="ghost compact with-icon"
+            className={state.can_publish ? "ghost compact" : "primary compact"}
             type="button"
             disabled={Boolean(busy) || !dirty}
             onClick={() =>
@@ -1286,35 +1343,21 @@ export default function Site() {
           >
             {s.save}
           </button>
+        )}
+        {state.can_publish && (
           <button
-            className="ghost compact with-icon"
+            className="primary compact with-icon"
             type="button"
             disabled={Boolean(busy)}
-            onClick={() =>
-              run("preview", async () => {
-                if (dirty) await save();
-                setLinks(await postJson<SitePreview>(`${API}/preview`));
-              })
-            }
+            onClick={() => setPublishing(true)}
           >
-            <Eye aria-hidden="true" />
-            {s.preview}
+            <Upload aria-hidden="true" />
+            {s.publish}
           </button>
-          {state.can_publish && (
-            <button
-              className="primary compact with-icon"
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => setPublishing(true)}
-            >
-              <Upload aria-hidden="true" />
-              {s.publish}
-            </button>
-          )}
-        </div>
-      </div>
+        )}
+      </SectionHead>
       <Status state={state} dirty={dirty} draft={draft} />
-      {!state.can_publish && <p className="muted hint">{s.publishBy}</p>}
+      {!state.can_publish && canSave && <p className="muted hint">{s.publishBy}</p>}
       <NoteLine note={note} />
       {links && (
         <div className="site-links">
@@ -1355,7 +1398,7 @@ export default function Site() {
                     text: answer.problems
                       .map(
                         (row) =>
-                          `${pathLabel(row.path, answer.state.draft)} — ${fieldProblemText(row.code)}`,
+                          `${pathLabel(row.path, answer.state.draft)}\u00a0— ${fieldProblemText(row.code)}`,
                       )
                       .join("; "),
                   }

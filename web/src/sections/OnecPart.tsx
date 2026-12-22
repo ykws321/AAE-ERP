@@ -7,7 +7,7 @@ import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../for
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { OnecBase, OnecLoad, OnecOverview, OnecRun, OnecWarehouse } from "../types";
-import { ErrorLine, Modal } from "../ui";
+import { ErrorLine, Modal, Tiles } from "../ui";
 
 const API = "/api/v1/console/onec";
 // Консоль читает состояние обмена раз в 30 секунд: прогон идёт раз в 15 минут.
@@ -25,7 +25,7 @@ function Load(props: { title: string; load: OnecLoad }) {
   return (
     <div className="onec-load">
       <h3>{props.title}</h3>
-      <div className="stat-tiles">
+      <Tiles>
         <div className="stat-tile">
           <span>{o.runs}</span>
           <b className="num">{formatCount(load.runs)}</b>
@@ -42,7 +42,7 @@ function Load(props: { title: string; load: OnecLoad }) {
           <span>{o.slowest}</span>
           <b className="num">{seconds(load.slowest)}</b>
         </div>
-      </div>
+      </Tiles>
     </div>
   );
 }
@@ -50,18 +50,31 @@ function Load(props: { title: string; load: OnecLoad }) {
 function RunRow({ row }: { row: OnecRun }) {
   const tone =
     row.state === "broken" ? "state-failed" : row.state === "running" ? "state-working" : "";
+  const head = o.columns;
   return (
     <tr>
       <td className="when">{formatMoment(row.started_at)}</td>
-      <td className="num">{seconds(secondsBetween(row.started_at, row.finished_at))}</td>
-      <td>{o.modes[row.mode] ?? row.mode}</td>
-      <td className="num">{row.requests === null ? "—" : formatCount(row.requests)}</td>
-      <td className="num">{seconds(row.slowest)}</td>
-      <td className="num">{row.records === null ? "—" : formatCount(row.records)}</td>
-      <td className="num">{formatCount(row.changes)}</td>
-      <td>
-        <span className={`badge ${tone}`}>{o.states[row.state] ?? row.state}</span>
-        {row.built && <small className="muted onec-built">{o.built}</small>}
+      <td className="num" data-title={head.duration}>
+        {seconds(secondsBetween(row.started_at, row.finished_at))}
+      </td>
+      <td data-title={head.mode}>{o.modes[row.mode] ?? row.mode}</td>
+      <td className="num" data-title={head.requests}>
+        {row.requests === null ? "—" : formatCount(row.requests)}
+      </td>
+      <td className="num" data-title={head.slowest}>
+        {seconds(row.slowest)}
+      </td>
+      <td className="num" data-title={head.records}>
+        {row.records === null ? "—" : formatCount(row.records)}
+      </td>
+      <td className="num" data-title={head.changes}>
+        {formatCount(row.changes)}
+      </td>
+      <td data-title={head.state}>
+        <span>
+          <span className={`badge ${tone}`}>{o.states[row.state] ?? row.state}</span>
+          {row.built && <small className="muted onec-built">{o.built}</small>}
+        </span>
       </td>
     </tr>
   );
@@ -99,7 +112,6 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
               value={name}
               maxLength={80}
               required
-              autoFocus
               onChange={(event) => setName(event.target.value)}
             />
             <small className="form-hint">{o.nameHint}</small>
@@ -116,27 +128,31 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
             <small className="form-hint">{o.baseHint}</small>
           </label>
           {error && <ErrorLine text={error} />}
-          <button className="primary" type="submit" disabled={busy || !name.trim()}>
-            {o.issue}
-          </button>
+          <div className="actions">
+            <button className="primary" type="submit" disabled={busy || !name.trim()}>
+              {o.issue}
+            </button>
+          </div>
         </form>
       ) : (
         <div className="form">
           <p className="form-hint">{o.issuedHint}</p>
           <code className="onec-key num">{key}</code>
-          <button
-            className="primary with-icon"
-            type="button"
-            onClick={() => void copyText(key).then(() => setCopied(true))}
-          >
-            <Copy aria-hidden="true" />
-            {o.copy}
-          </button>
           {copied && (
             <p className="ok-line" role="status">
               {o.copied}
             </p>
           )}
+          <div className="actions">
+            <button
+              className="primary with-icon"
+              type="button"
+              onClick={() => void copyText(key).then(() => setCopied(true))}
+            >
+              <Copy aria-hidden="true" />
+              {o.copy}
+            </button>
+          </div>
         </div>
       )}
     </Modal>
@@ -199,7 +215,7 @@ export default function OnecPart() {
   return (
     <>
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
-      {!data && !error && <p className="muted">{t.loading}</p>}
+      {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && (
         <>
           <section className="console-block">
@@ -310,7 +326,7 @@ export default function OnecPart() {
               <p className="muted">{o.noRun}</p>
             ) : (
               <div className="report-table-wrap">
-                <table className="report-table">
+                <table className="report-table cards">
                   <thead>
                     <tr>
                       <th>{o.columns.started}</th>

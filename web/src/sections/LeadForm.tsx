@@ -6,6 +6,7 @@ import { useDealsMeta } from "../deals";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { Client, DealFull } from "../types";
+import { nameText } from "../dialogName";
 import { ErrorLine, Modal, TextField } from "../ui";
 
 // Новый лид или новая сделка клиента. С клиентом форма не спрашивает название и телефон.
@@ -47,7 +48,7 @@ export default function LeadForm(props: {
 
   return (
     <Modal
-      title={client ? t.deals.dealTitle(client.name) : t.deals.leadTitle}
+      title={client ? t.deals.dealTitle(nameText(client.name)) : t.deals.leadTitle}
       sticky
       onClose={() => props.onClose(null)}
     >

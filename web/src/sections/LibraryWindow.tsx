@@ -1,3 +1,4 @@
+import { DOT } from "../format";
 import { useEffect, useState } from "react";
 import { FileText, Search } from "lucide-react";
 import { getJson } from "../api";
@@ -6,7 +7,7 @@ import { problemText, useDebounced } from "../hooks";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage } from "../types";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
-import { Modal } from "../ui";
+import { ErrorLine, Modal } from "../ui";
 
 const API = "/api/v1/chat/library";
 
@@ -76,12 +77,8 @@ export default function LibraryWindow(props: {
             ))}
           </select>
         </div>
-        {!page && !error && <p className="muted">{t.loading}</p>}
-        {error && (
-          <p className="form-hint msg-problem" role="alert">
-            {error}
-          </p>
-        )}
+        {!page && !error && <p className="muted loading">{t.loading}</p>}
+        {error && <ErrorLine text={error} />}
         {page && rows.length === 0 && <p className="muted">{t.chat.libraryEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.libraryTitle}>
           {rows.map((file) => {
@@ -101,7 +98,7 @@ export default function LibraryWindow(props: {
                   <small>
                     {[t.libraryKinds[file.kind], validLine(file), t.chat.size(file.size)]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(DOT)}
                   </small>
                 </span>
               </label>

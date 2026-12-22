@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskText } from "./deals";
+import { filledFunnels, taskText } from "./deals";
 import type { TaskItem } from "./types";
 
 const base: TaskItem = {
@@ -14,6 +14,22 @@ const base: TaskItem = {
   overdue: false,
   assignee: "",
 };
+
+describe("воронка без сделок", () => {
+  const order = ["new_client", "return", "repeat"];
+
+  it("подсказывает воронки, где сделки есть, в порядке списка", () => {
+    expect(filledFunnels("new_client", { repeat: 1, return: 3 }, order)).toEqual([
+      { code: "return", total: 3 },
+      { code: "repeat", total: 1 },
+    ]);
+  });
+
+  it("молчит, когда в открытой воронке сделки есть или их нет нигде", () => {
+    expect(filledFunnels("return", { new_client: 2, return: 3 }, order)).toEqual([]);
+    expect(filledFunnels("new_client", {}, order)).toEqual([]);
+  });
+});
 
 describe("текст задачи сделки", () => {
   it("берёт подпись задачи этапа из воронки сделки", () => {

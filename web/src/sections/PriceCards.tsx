@@ -1,3 +1,4 @@
+import { DOT } from "../format";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
@@ -7,7 +8,7 @@ import { addLine, cardBody, cardDraft, cardFigures, emptyDraft } from "../pricec
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../types";
-import { Empty, ErrorLine, Modal, TextField } from "../ui";
+import { Empty, ErrorLine, HeadAction, Modal, MoneyInput, PageHint, TextField, Tiles } from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices/cards";
@@ -102,12 +103,14 @@ function CardEditor(props: {
               ))}
             </select>
           </label>
-          <NumberField
-            label={c.salePrice}
-            value={draft.sale_price}
-            onChange={(sale_price) => change({ sale_price })}
-            required
-          />
+          <label className="field">
+            {c.salePrice}
+            <MoneyInput
+              required
+              value={draft.sale_price}
+              onChange={(sale_price) => change({ sale_price })}
+            />
+          </label>
           <NumberField
             label={c.perDay}
             value={draft.units_per_day}
@@ -211,7 +214,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
       <div className="price-card-head">
         <div>
           <h2>{card.name}</h2>
-          <small className="muted">{meta.join(" · ")}</small>
+          <small className="muted">{meta.join(DOT)}</small>
         </div>
         {props.canEdit && (
           <button className="ghost" type="button" onClick={props.onEdit}>
@@ -220,14 +223,14 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
         )}
       </div>
       {card.missing > 0 && <p className="price-card-warn">{c.missing(card.missing)}</p>}
-      <div className="stat-tiles">
+      <Tiles>
         {cardFigures(card).map((figure) => (
           <div className="stat-tile" key={figure.key}>
             <span>{c.figures[figure.key]}</span>
             <b className="num">{formatMetric(figure.kind, figure.value)}</b>
           </div>
         ))}
-      </div>
+      </Tiles>
       <div className="report-table-wrap">
         <table className="report-table card-lines">
           <thead>
@@ -243,7 +246,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
           <tbody>
             {card.lines.map((line) => (
               <tr key={line.product_id}>
-                <td>{line.name || `№ ${line.product_id}`}</td>
+                <td>{line.name || `№\u00a0${line.product_id}`}</td>
                 <td className="num" data-label={cols.qty}>
                   {`${formatMetric("qty", line.qty)} ${line.unit}`.trim()}
                 </td>
@@ -292,18 +295,20 @@ export default function PriceCards(props: { setup: PriceSetup }) {
   const segment = view?.items.some((card) => card.industry_id !== null);
   return (
     <>
-      <p className="form-hint">{view && !view.can_edit ? `${c.hint} ${c.readOnly}` : c.hint}</p>
+      <PageHint text={view && !view.can_edit ? [c.hint, c.readOnly] : c.hint} />
       {view?.can_edit && (
-        <div className="toolbar">
+        <HeadAction>
           <button className="primary with-icon" type="button" onClick={() => setOpen("new")}>
             <Plus aria-hidden="true" />
             {c.add}
           </button>
-        </div>
+        </HeadAction>
       )}
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
-      {!view && !error && <p className="muted">{t.loading}</p>}
-      {view && view.items.length === 0 && <Empty title={c.empty} hint={c.emptyHint} />}
+      {!view && !error && <p className="muted loading">{t.loading}</p>}
+      {view && view.items.length === 0 && (
+        <Empty title={c.empty} hint={view.can_edit ? c.emptyHint : undefined} />
+      )}
       {view && view.items.length > 0 && (
         <ul className="price-cards">
           {view.items.map((card) => (

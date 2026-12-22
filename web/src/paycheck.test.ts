@@ -3,7 +3,6 @@ import { money } from "./orders";
 import {
   REMIND_KEY,
   REMIND_MS,
-  docText,
   localToday,
   onecPayText,
   onecText,
@@ -21,6 +20,7 @@ function row(extra: Partial<PayCheck> = {}): PayCheck {
     id: 1,
     day: "2026-12-07",
     order_id: 12,
+    order_open: true,
     number: "",
     client_id: 3,
     client: "ТОО Кафе",
@@ -43,7 +43,7 @@ function row(extra: Partial<PayCheck> = {}): PayCheck {
 describe("проверка оплат", () => {
   it("называет отметку со способом и сроком", () => {
     expect(stateText(row())).toBe("Не проверено");
-    expect(stateText(row({ state: "paid", method: "kaspi_qr" }))).toBe("Оплачено · Kaspi QR");
+    expect(stateText(row({ state: "paid", method: "kaspi_qr" }))).toBe("Оплачено\u00a0· Kaspi QR");
     expect(stateText(row({ state: "paid" }))).toBe("Оплачено");
     expect(stateText(row({ state: "waiting", wait_until: "2026-12-08" }))).toBe(
       "Ждём до 08.12.2026",
@@ -60,12 +60,7 @@ describe("проверка оплат", () => {
     );
   });
 
-  it("показывает заказ, накладную и частичную оплату 1С", () => {
-    expect(docText(row())).toBe("Заказ № 12");
-    expect(docText(row({ order_id: null, number: "00000000004" }))).toBe(
-      "Накладная 1С № 00000000004",
-    );
-    expect(docText(row({ number: "7" }))).toBe("Заказ № 12 · Накладная 1С № 7");
+  it("показывает частичную оплату 1С", () => {
     expect(onecText(row())).toBe("");
     expect(onecText(row({ onec_paid: "1000.00" }))).toBe("В 1С оплачено 1 000 ₸");
     expect(onecText(row({ onec_paid: "62000.00", state: "paid" }))).toBe("");
@@ -86,7 +81,7 @@ describe("проверка оплат", () => {
     saveHiddenAt(store, at);
     expect(readHiddenAt(store)).toBe(at);
     box.set(REMIND_KEY, "вчера");
-    expect(readHiddenAt(store)).toBe(0); // испорченное значение — плашка не держится
+    expect(readHiddenAt(store)).toBe(0); // испорченное значение — полоса не держится
     expect(readHiddenAt(null)).toBe(0);
   });
 
@@ -94,9 +89,9 @@ describe("проверка оплат", () => {
     const pay = { kind: "bank", number: "00000000001", day: "2026-12-07", total: "62000.00" };
     // Сумма — общим форматом денег (неразрывный пробел между разрядами).
     expect(onecPayText({ ...pay, currency: "398" })).toBe(
-      `Оплата 1С № 00000000001 от 07.12.2026 · ${money("62000.00")} · Банк`,
+      `Оплата 1С №\u00a000000000001 от 07.12.2026\u00a0· ${money("62000.00")}\u00a0· Банк`,
     );
-    expect(onecPayText({ ...pay, kind: "cash", currency: "398" })).toMatch(/ · Касса$/);
+    expect(onecPayText({ ...pay, kind: "cash", currency: "398" })).toMatch(/\u00a0· Касса$/);
   });
 
   it("сдвигает день через конец месяца и года", () => {

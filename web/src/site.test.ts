@@ -4,11 +4,14 @@ import {
   changeValue,
   newProduct,
   numberField,
+  oneLine,
   pathLabel,
   photoSrc,
+  pickLabels,
   priceText,
   problemMap,
   textGroups,
+  textRows,
   uniqueId,
 } from "./site";
 import type { SiteContent } from "./site";
@@ -45,7 +48,9 @@ describe("раздел «Сайт»", () => {
   it("называет поле ошибки словами", () => {
     expect(pathLabel("contacts.email", draft)).toBe(`Контакты: ${t.siteContacts.email}`);
     expect(pathLabel("texts.meta.title", draft)).toBe(`Тексты: ${t.siteTexts["meta.title"]}`);
-    expect(pathLabel("products.0.price", draft)).toBe("Товары: Повидло малиновое: Цена, ₸ за кг");
+    expect(pathLabel("products.0.price", draft)).toBe(
+      "Товары: Повидло малиновое: Цена,\u00a0₸ за кг",
+    );
     expect(pathLabel("hits", draft)).toBe("Хиты");
   });
 
@@ -63,6 +68,15 @@ describe("раздел «Сайт»", () => {
       { key: "b", max: 10, format: "plain", layouts: ["task"] },
     ]);
     expect(groups.map((group) => group.key)).toEqual(["both", "task"]);
+  });
+
+  it("длинному тексту даёт поле в несколько строк, а перенос строки убирает", () => {
+    const field = { key: "a", format: "plain", layouts: ["task"] };
+    expect(textRows({ ...field, max: 40 })).toBeUndefined();
+    expect(textRows({ ...field, max: 70 })).toBe(2);
+    expect(textRows({ ...field, max: 40, format: "br" })).toBe(3);
+    // Сайт ставит такой текст в 1 строку, сервер перенос не принимает.
+    expect(oneLine("Цены за 1 кг.\r\nНаличие\nуточните")).toBe("Цены за 1 кг. Наличие уточните");
   });
 
   it("даёт новому товару свободный код и прячет его до заполнения", () => {
@@ -87,6 +101,16 @@ describe("раздел «Сайт»", () => {
     expect(numberField("")).toBeNull();
     expect(numberField("1 250,5")).toBe(1250.5);
     expect(numberField("дорого")).toBe("дорого");
+  });
+
+  it("подпись товара: короткое имя, а у 2 товаров с 1 именем — полные", () => {
+    const labels = pickLabels([
+      { id: "a", name: "Повидло «Яблоко»", short: "Яблоко" },
+      { id: "b", name: "Начинка «Яблоко»", short: "Яблоко" },
+      { id: "c", name: "Мак голубой", short: "Мак" },
+      { id: "d", name: "", short: "" },
+    ]);
+    expect([...labels.values()]).toEqual(["Повидло «Яблоко»", "Начинка «Яблоко»", "Мак", "d"]);
   });
 
   it("называет правку агента словами", () => {

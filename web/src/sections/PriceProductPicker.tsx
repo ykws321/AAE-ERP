@@ -1,3 +1,4 @@
+import { DOT } from "../format";
 import { useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson } from "../api";
@@ -55,7 +56,7 @@ export default function PriceProductPicker(props: {
                 <span>
                   <b>{product.name}</b>
                   <small className="num">
-                    {[product.code, product.group].filter(Boolean).join(" · ")}
+                    {[product.code, product.group].filter(Boolean).join(DOT)}
                   </small>
                 </span>
               </button>
