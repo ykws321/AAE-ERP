@@ -422,3 +422,24 @@ def test_hidden_section_is_not_reached_through_another_account(client, staff):
     do_login(client, "boss@example.kz")
     answer = post_json(client, f"{url}/password", {"password": "Dlinnyi-parol-2026"})
     assert answer.status_code == 200, answer.json()
+
+
+def test_section_removed_from_the_role_is_not_reached_through_another_account(client, staff):
+    """То же для раздела, снятого у всей роли директора (T37)."""
+    RoleGrant.objects.create(role=Role.DIRECTOR, kind="section", code="orders", allowed=False)
+    do_login(client, "boss@example.kz")
+    url = f"/api/v1/users/{staff['manager'].pk}"
+    answer = post_json(client, f"{url}/password", {"password": "Dlinnyi-parol-2026"})
+    assert (answer.status_code, answer.json()) == (403, {"error": "section_not_yours"})
+
+
+def test_switched_off_account_with_a_hidden_section_is_not_switched_on(client, staff):
+    SectionOff.objects.create(user=staff["director"], code="orders")
+    do_login(client, "boss@example.kz")
+    url = f"/api/v1/users/{staff['manager'].pk}"
+    assert post_json(client, url, {"is_active": False}).status_code == 200  # отключить можно
+    answer = post_json(client, url, {"is_active": True})
+    assert (answer.status_code, answer.json()) == (403, {"error": "section_not_yours"})
+    assert not User.objects.get(pk=staff["manager"].pk).is_active
+    # Имя меняется: доступа оно не даёт.
+    assert post_json(client, url, {"first_name": "Тимур"}).status_code == 200

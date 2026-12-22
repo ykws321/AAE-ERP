@@ -29,8 +29,18 @@ MUTATIONS = [
     ),
     (
         "apps/accounts/service.py",
-        "    if sections_off(actor) & sections_of(user):",
+        "    if removed & sections_of(user):",
         "    if False:",
+    ),
+    (
+        "apps/accounts/service.py",
+        "removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))",
+        "removed = sections_off(actor)",
+    ),
+    (
+        "apps/accounts/service.py",
+        'if "role" in done or (active and not user.is_active):',
+        'if "role" in done:',
     ),
     ("apps/reports/service.py", '    if "reports" not in sections_of(user):', "    if False:"),
     (

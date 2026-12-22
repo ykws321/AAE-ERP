@@ -156,9 +156,11 @@ def _target(actor: User, user_id: int) -> User:
 
 
 def _not_beyond(actor: User, user: User) -> None:
-    """Раздел, убранный у руководителя (S97), он не получает через чужую учётную запись: не
-    создаёт такого сотрудника, не меняет ему роль, не ставит пароль и не сбрасывает код."""
-    if sections_off(actor) & sections_of(user):
+    """Раздел, убранный у руководителя лично (S97) или у его роли (T37), он не получает через
+    чужую учётную запись: не создаёт такого сотрудника, не меняет ему роль, не включает его, не
+    ставит пароль и не сбрасывает код."""
+    removed = sections_off(actor) | (SECTIONS.get(actor.role, set()) - sections_of(actor))
+    if removed & sections_of(user):
         raise ApiProblem(403, "section_not_yours")
 
 
@@ -208,6 +210,8 @@ def update_user(actor: User, user_id: int, *, changes: dict, request=None) -> Us
         if role is not None and role != user.role:
             done["role"] = [user.role, role]
             _apply_role(user, role)
+        # После смены роли: разделы считаются по новой. Отключить сотрудника можно всегда.
+        if "role" in done or (active and not user.is_active):
             _not_beyond(actor, user)
         if active is not None and active != user.is_active:
             done["is_active"] = active
