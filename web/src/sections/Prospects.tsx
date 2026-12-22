@@ -5,6 +5,7 @@ import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoment, formatPhone } from "../format";
 import { problemText, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
+import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
 import type {
   Prospect,
@@ -174,7 +175,9 @@ export default function Prospects() {
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
           {list.data && <p className="muted num">{p.count(list.data.total)}</p>}
-          {list.data && list.data.total === 0 && <Empty title={p.nothing} />}
+          {list.data && list.data.total === 0 && (
+            <Empty title={emptyProspects(Boolean(state || fit || query), setup.can_manage)} />
+          )}
           <ul className="numbers prospect-cards" aria-busy={list.busy}>
             {list.items.map((row) => (
               <ProspectCard

@@ -111,7 +111,7 @@ p.muted {
 }
 /* «Загрузка…» — только когда ответ и правда идёт: быстрый ответ встаёт сразу (T62, круг 22). */
 p.loading {
-  animation: fade-in var(--enter) var(--ease-out) var(--wait) both;
+  animation: fade-in var(--enter) var(--ease-out) var(--wait) backwards;
 }
 /* Окно ждёт вместе со своим текстом и открывается сразу полным: пустая рамка не мигает. */
 .modal[open]:has(> .modal-body > .loading),
@@ -219,6 +219,34 @@ p.muted.hint {
   padding-bottom: 8px;
   overflow-x: auto;
 }
+/* Компьютер: доска занимает остаток экрана и листается сама. Полоса вбок на виду, имена этапов
+   стоят на месте. Раньше полоса была под последней карточкой: мышью дальние этапы не достать (T62). */
+@media (min-width: 861px) {
+  .page:has(.board),
+  .page > .tab-body:has(> .board) {
+    display: flex;
+    flex-direction: column;
+  }
+  .page:has(.board) {
+    max-height: max(520px, calc(100dvh - var(--band-h) - 32px - var(--chips-h, 0px)));
+  }
+  .page > .tab-body:has(> .board),
+  .board {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .board {
+    /* Счётчик последнего этапа не касается полосы прокрутки. */
+    padding-right: 8px;
+    overflow: auto;
+  }
+  .board-column > h3 {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+}
 /* Монитор 1920 px: 7 этапов видны сразу, без прокрутки вбок. */
 @media (min-width: 1700px) {
   .board {
@@ -245,7 +273,7 @@ p.muted.hint {
   margin: 0;
 }
 .board-column h3,
-.day-block h2 {
+.day-block > h2 {
   display: flex;
   gap: 8px;
   align-items: baseline;
@@ -256,7 +284,7 @@ p.muted.hint {
   border-bottom: 1px solid var(--line);
 }
 .board-column h3 .num,
-.day-block h2 .num {
+.day-block > h2 .num {
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -711,13 +739,17 @@ p.muted.pair-note {
   margin-bottom: 24px;
 }
 /* Последняя форма окна: снизу хватает отступа самого окна. */
-.modal-body > .form:last-child,
-.modal .card-part.step > .form:last-child {
+.modal-body > .form:last-child {
   margin-bottom: 0;
 }
-/* Полоса с главным шагом лежит у края окна: под ней нет отступа части. */
-.modal-body > .card-part.step:last-child {
-  margin-bottom: 0;
+/* Часть и её форма не держат свою рамку: липкая полоса с главным шагом привязана к окну.
+   Иначе на низком экране форма начинается под краем, и кнопка срезана (T62, круг 32). */
+.modal .card-part.step,
+.modal .card-part.step > .form:last-child {
+  display: contents;
+}
+.modal .card-part.step > .form:last-child > :not(.actions) {
+  margin-bottom: 12px;
 }
 .form h3 {
   margin: 4px 0 0;
@@ -787,6 +819,7 @@ p.ok-line {
 }
 .search {
   position: relative;
+  display: block;
   flex: 1 1 260px;
   max-width: 420px;
 }
@@ -1095,17 +1128,18 @@ p.ok-line {
 .modal .search {
   max-width: none;
 }
-/* Движение окна (D-150): появляется с лёгким подъёмом, фон темнеет плавно; уходит быстрее. */
+/* Движение окна (D-150): появляется с лёгким подъёмом, фон темнеет плавно; уходит быстрее.
+   Появление — backwards, не both: оставшийся transform сдвигал меню «Ещё» за край окна (T62). */
 .modal[open] {
   display: flex;
   flex-direction: column;
-  animation: modal-in var(--enter) var(--ease-out) both;
+  animation: modal-in var(--enter) var(--ease-out) backwards;
 }
 .modal::backdrop {
   background: var(--veil);
 }
 .modal[open]::backdrop {
-  animation: veil-in var(--enter) var(--ease-out) both;
+  animation: veil-in var(--enter) var(--ease-out) backwards;
 }
 /* Уходящая копия окна — слой popover (motion.ts): та же раскладка, что у открытого окна. */
 .modal.leaving {
@@ -1204,7 +1238,7 @@ p.ok-line {
 }
 /* Строка итога действия появляется мягко. */
 p[role="status"] {
-  animation: fade-in var(--enter) var(--ease-out) both;
+  animation: fade-in var(--enter) var(--ease-out) backwards;
 }
 
 /* Карточка клиента */
@@ -1220,6 +1254,10 @@ p.card-line {
 }
 .card-part {
   margin: 0 0 var(--gap);
+}
+/* Клиент и метки в начале окна претензии и заявки: под ними сразу факты (T62). */
+.card-part > p.card-line {
+  margin-bottom: 8px;
 }
 .card-part h3,
 .done-title {
@@ -1646,7 +1684,7 @@ p.note {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  animation: push-in var(--enter) var(--ease-out) both;
+  animation: push-in var(--enter) var(--ease-out) backwards;
   background: var(--surface);
   border-left: 1px solid var(--line);
 }
@@ -2542,10 +2580,10 @@ p.qr-done {
   }
   /* Открытый диалог въезжает справа, список возвращается плавно (D-150). */
   .chat.opened .chat-feed {
-    animation: push-in var(--enter) var(--ease-out) both;
+    animation: push-in var(--enter) var(--ease-out) backwards;
   }
   .chat:not(.opened) .chat-list {
-    animation: fade-in var(--enter) var(--ease-out) both;
+    animation: fade-in var(--enter) var(--ease-out) backwards;
   }
   /* Карточка клиента на телефоне — лист поверх рабочего места, между верхней строкой
      и нижним меню. */
@@ -2694,7 +2732,7 @@ p.qr-done {
     border-radius: var(--r-l) var(--r-l) 0 0;
   }
   .modal[open] {
-    animation: sheet-in var(--slow) var(--ease-out) both;
+    animation: sheet-in var(--slow) var(--ease-out) backwards;
   }
   .modal.leaving {
     animation: sheet-out var(--exit) var(--ease-in) both;
@@ -3156,9 +3194,12 @@ p.qr-done {
   }
   .profile-field,
   .profile-value,
-  .profile-fact > small,
-  .profile-edit {
+  .profile-fact > small {
     grid-column: 1;
+  }
+  /* При правке кнопок справа нет: поле доходит до края строки. */
+  .profile-edit {
+    grid-column: 1 / -1;
   }
   .profile-actions {
     grid-row: 1 / span 3;
@@ -3274,7 +3315,7 @@ p.qr-done {
   left: 12px;
   z-index: 5;
   transform-origin: bottom left;
-  animation: pop-in var(--enter) var(--ease-out) both;
+  animation: pop-in var(--enter) var(--ease-out) backwards;
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3495,7 +3536,7 @@ p.qr-done {
   left: 0;
   z-index: 6;
   transform-origin: top left;
-  animation: pop-in var(--enter) var(--ease-out) both;
+  animation: pop-in var(--enter) var(--ease-out) backwards;
   display: grid;
   min-width: 248px;
   padding: 6px;
@@ -4072,6 +4113,10 @@ fieldset.plain {
   background: var(--accent-soft);
   border-radius: var(--r-pill);
 }
+/* Метка без кнопки «убрать»: поля слева и справа равны. */
+.chips li:not(:has(button)) {
+  padding-right: 12px;
+}
 .chips button {
   display: grid;
   place-items: center;
@@ -4098,25 +4143,25 @@ fieldset.plain {
   justify-self: start;
 }
 /* Данные претензии (S45): название слева, значение справа; на телефоне — друг под другом. */
-.claim-facts {
+.fact-rows {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 8px 16px;
   margin: 0;
 }
-.claim-facts dt {
+.fact-rows dt {
   color: var(--ink-2);
 }
-.claim-facts dd {
+.fact-rows dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
 @media (max-width: 860px) {
-  .claim-facts {
+  .fact-rows {
     grid-template-columns: 1fr;
     gap: 2px;
   }
-  .claim-facts dd {
+  .fact-rows dd {
     margin-bottom: 8px;
   }
 }
@@ -4269,17 +4314,8 @@ fieldset.plain {
   padding: 8px 0;
   cursor: pointer;
 }
-.price-groups input[type="search"],
-.price-industry input[type="search"] {
-  width: 100%;
-  min-height: 40px;
-  padding-inline-end: 12px;
+.price-groups .search {
   margin: 4px 0;
-  font: inherit;
-  color: var(--ink);
-  background: var(--field-bg);
-  border: 1px solid var(--field-line);
-  border-radius: var(--r-s);
 }
 .price-groups ul,
 .price-group-list {
@@ -5045,6 +5081,7 @@ p.order-note {
     .stage-documents,
     .stage-payment,
     .stage-shipment,
+    .stage-closed,
     .campaign-running,
     .campaign-done
   ) {
@@ -5521,6 +5558,27 @@ p.order-debt {
     min-width: 0;
   }
 }
+/* 2 поля дат рядом на узком телефоне: «дд.мм.гггг» и значок календаря вместе шире поля.
+   Значок прозрачный и лежит на всём поле: нажатие в любом месте открывает календарь. */
+@media (max-width: 380px) {
+  .day-field input[type="date"] {
+    position: relative;
+  }
+  .day-field input[type="date"]::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    margin: 0;
+    opacity: 0;
+  }
+}
+@media (max-width: 340px) {
+  .day-field input[type="date"] {
+    padding: 0 4px;
+  }
+}
 
 /* Раздел «Склад» (S38): строка «товара нет» в окне заказа. */
 .order-line.missing .order-line-name b {
@@ -5647,8 +5705,23 @@ p.order-debt {
 .report-table-wrap {
   overflow-x: auto;
 }
+@property --pin-line {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+@keyframes pin {
+  to {
+    --pin-line: var(--field-line);
+  }
+}
+/* Компьютер: таблица не выше экрана, поэтому полоса вбок всегда на виду — мышью без неё правые
+   колонки не достать. Заголовки колонок стоят на месте, пока едут строки. */
 @media (min-width: 861px) {
   .report-table-wrap {
+    max-height: max(320px, calc(100dvh - var(--band-h) - 48px));
+    overflow-y: auto;
+    scrollbar-color: var(--field-line) var(--surface);
     background:
       linear-gradient(to left, var(--surface) 40%, transparent) right / 40px 100% no-repeat local,
       linear-gradient(to left, var(--line), transparent) right / 24px 100% no-repeat scroll;
@@ -5656,7 +5729,9 @@ p.order-debt {
 }
 .report-table {
   width: 100%;
-  border-collapse: collapse;
+  /* Рамка принадлежит ячейке: она едет вместе с закреплённым заголовком и первой колонкой. */
+  border-spacing: 0;
+  border-collapse: separate;
 }
 .report-table th,
 .report-table td {
@@ -5672,6 +5747,30 @@ p.order-debt {
   vertical-align: bottom;
   /* Длинная подпись колонки переносится: все колонки видны без прокрутки, и на телефоне (T62). */
   white-space: normal;
+}
+@media (min-width: 861px) {
+  .report-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+  /* Имя строки остаётся на виду, пока таблица едет вбок. Черта справа от имени появляется,
+     только когда колонки уже ушли под него. */
+  .report-table:not(.day-load, .bonus-test) {
+    animation: pin linear both;
+    animation-timeline: scroll(nearest inline);
+    animation-range: 0 12px;
+  }
+  .report-table:not(.day-load, .bonus-test) :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+    box-shadow: 1px 0 var(--pin-line);
+  }
+  .report-table:not(.day-load, .bonus-test) thead th:first-child {
+    z-index: 2;
+  }
 }
 .report-table .num {
   text-align: right;
@@ -5689,10 +5788,16 @@ p.order-debt {
 .report-table:has(th:nth-child(12)) td:not(.num, .when, :first-child) {
   min-width: 0;
 }
-/* Ноутбук: 10 колонок «Отдела продаж» входят без прокрутки. */
+/* Ноутбук: 10 колонок «Отдела продаж» и 12 колонок «Что закупить» входят без прокрутки, и с
+   полосой прокрутки у таблицы. */
 @media (min-width: 861px) and (max-width: 1379px) {
   .report-table :is(th, td) {
     padding-inline: 5px;
+  }
+}
+@media (min-width: 861px) and (max-width: 1479px) {
+  .report-table:has(th:nth-child(12)) :is(th, td) {
+    padding-inline: 4px;
   }
 }
 
@@ -6250,15 +6355,9 @@ button.stat-tile:hover {
   padding: 6px 0;
   border-top: 1px solid var(--line);
 }
-.check-search input {
-  width: 100%;
-  min-height: 44px;
+.check-search .search {
+  max-width: none;
   margin: 8px 0;
-  padding: 0 10px;
-  color: var(--ink);
-  background: var(--field-bg);
-  border: 1px solid var(--field-line);
-  border-radius: var(--r-s);
 }
 .check-filter {
   min-width: 200px;
@@ -7349,8 +7448,6 @@ select:not([multiple]):not([size]) {
   .plan-add,
   .settings-row :is(input, select),
   .profile-edit :is(input, select),
-  .price-groups input[type="search"],
-  .price-industry input[type="search"],
   .price-card-lines input,
   .price-groups summary,
   .skill-version summary,

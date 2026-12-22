@@ -115,3 +115,10 @@ export function saveFile(blob: Blob, name: string): void {
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
+
+// Подсказка раздела по правам: «Отправьте» видит тот, у кого есть кнопка «Отправить клиенту».
+// Права ещё не пришли — подсказки нет, чтобы текст не менялся на глазах.
+export function pricesHint(setup: Pick<PriceSetup, "can_send"> | null): string | undefined {
+  if (!setup) return undefined;
+  return `${t.prices.hint} ${setup.can_send ? t.prices.hintSend : t.prices.hintRead}`;
+}

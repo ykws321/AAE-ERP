@@ -40,6 +40,12 @@ export function campaignMetric(kind: string, value: unknown): string {
   return t.campaigns.points(`${sign}${plain}`);
 }
 
+// Двоеточие ведёт к образцу сообщения ниже. Текста ещё нет — образца нет, фраза кончается точкой.
+export function stopNote(...texts: string[]): string {
+  const c = t.campaigns;
+  return texts.some((text) => text.trim()) ? c.stopNoteSample : c.stopNote;
+}
+
 // Сегмент для списка: «Регион: Шымкент», «Должники», «Покупатели товара за 90 дней: Глазурь».
 export type SegmentPart = {
   segment: string;

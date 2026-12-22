@@ -4,10 +4,13 @@ import { freeText, stockColumns, stockNote } from "./products";
 describe("остаток в разделе «Товары» (S04)", () => {
   it("колонки: 2 базы — «На складе», 1 база — «Без документов»; среза нет — колонок нет", () => {
     const ready = { stock_state: "ready" as const, stock_at: null };
-    expect(stockColumns({ ...ready, two_bases: true })).toEqual(["На складе", "С документами"]);
+    expect(stockColumns({ ...ready, two_bases: true })).toEqual([
+      "На складе",
+      "С\u00a0документами",
+    ]);
     expect(stockColumns({ ...ready, two_bases: false })).toEqual([
       "Без документов",
-      "С документами",
+      "С\u00a0документами",
     ]);
     expect(stockColumns({ stock_state: "none", two_bases: true, stock_at: null })).toEqual([]);
     expect(stockColumns({ stock_state: "no_modes", two_bases: false, stock_at: null })).toEqual([]);

@@ -5,6 +5,7 @@
 - `Dockerfile.web` — образ веб-приложения с Caddy.
 - `check_order.py` — проверка порядка в репозитории. Тесты: `ops/tests/`.
 - `mutation_check.py` — проверка, что тесты ловят порчу защитных условий.
+- `client_leak.py` — сверка номеров клиентов.
 - `make_icons.py` — значки приложения.
 - `backups.sh` — резервные копии и восстановление: службы `backup` и `restore` в `compose.yml`. Порядок работы: `docs/runbook.md`, часть 16.
 

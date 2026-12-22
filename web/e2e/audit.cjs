@@ -4,7 +4,7 @@
 // Отчёт: <папка>/<роль>-<ширина>-<тема>.json и строка на каждую находку.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("@playwright/test");
+const { openBrowser } = require("./browser.cjs");
 const { measure } = require("./measure.cjs");
 
 const [base, email, passwordFile, out, size, scheme = "light", only = ""] = process.argv.slice(2);
@@ -31,7 +31,7 @@ async function bottom(page) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await openBrowser(phone);
   const context = await browser.newContext({
     viewport: { width, height },
     colorScheme: scheme,

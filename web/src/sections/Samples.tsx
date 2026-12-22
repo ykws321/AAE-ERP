@@ -119,10 +119,10 @@ export function SampleWindow(props: {
       {item && (
         <>
           <section className="card-part">
-            <p>
+            <p className="card-line">
               <b>
                 <ClientName id={item.client.id} name={item.client.name} />
-              </b>{" "}
+              </b>
               <span className="badge">{s.status[item.status]}</span>
             </p>
             <ul className="sample-lines">

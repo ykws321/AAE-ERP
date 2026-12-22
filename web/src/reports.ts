@@ -179,6 +179,8 @@ export function fileLabels(
       }
     }
   }
+  // Неразрывный пробел нужен экрану. В Excel он мешает: поиск «С документами» такую ячейку не найдёт.
+  for (const key in labels) labels[key] = labels[key].replace(/\u00a0/g, " ");
   return labels;
 }
 

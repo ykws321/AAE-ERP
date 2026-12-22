@@ -95,7 +95,8 @@ function measure(isPhone) {
         // У type=search clientWidth уже без отступов: считаем от рамки.
         const room = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce(
           (left, side) => left - parseFloat(style[side]),
-          el.offsetWidth,
+          // Chrome держит в поле поиска место под крестик, даже когда поле пустое.
+          el.offsetWidth - (el.type === "search" ? parseFloat(style.fontSize) : 0),
         );
         if (pen.measureText(el.placeholder).width > room + 1 && el.tagName === "INPUT")
           say("подсказка обрезана", el, el.placeholder);
@@ -123,6 +124,37 @@ function measure(isPhone) {
     }
     if (words && parseFloat(style.fontSize) < 11)
       say("мелкий текст", el, `${style.fontSize} ${text(el)}`);
+    // Число или «1С» стоит одно на последней строке, а его слово — строкой выше (T62, круг 33).
+    if (words && !tiny && style.display !== "inline") {
+      const nodes = [];
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) nodes.push(walk.currentNode);
+      const whole = nodes.map((node) => node.textContent).join("");
+      const tail =
+        /([^ \n]+)[ \n]+((?:№[ \u00a0])?\d[\d\u00a0\u202f., ]*(?:[ \u00a0](?:шт|кг|г|л|₸|%|дн|ч|мин|с|КБ|МБ))?|1С)\.?$/u;
+      const last = tail.exec(whole);
+      const inlineOnly = [...el.children].every(
+        (kid) => getComputedStyle(kid).display === "inline",
+      );
+      if (last && inlineOnly) {
+        const topAt = (index) => {
+          let left = index;
+          for (const node of nodes) {
+            if (left < node.length) {
+              const spot = document.createRange();
+              spot.setStart(node, left);
+              spot.setEnd(node, left + 1);
+              return Math.round(spot.getBoundingClientRect().top);
+            }
+            left -= node.length;
+          }
+          return 0;
+        };
+        const start = last.index + last[0].indexOf(last[2], last[1].length);
+        if (topAt(start) - topAt(last.index + last[1].length - 1) > 6)
+          say("число одно в строке", el, whole.slice(-50));
+      }
+    }
   }
   // Кнопка, поле, переключатель или фото вплотную к тексту: меньше 6 px (T62, круг 28).
   const CONTROL = "button.ghost, button.primary, .switch, input, select, textarea, img";
@@ -154,6 +186,103 @@ function measure(isPhone) {
       .map((box) => box.top + box.height / 2);
     if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 24)
       say("колонки столбиком", head, text(head));
+  }
+  // Липкая полоса с главным шагом окна срезана нижним краем: форма начинается слишком низко,
+  // и полоса не может подняться выше её начала (T62, круг 32).
+  for (const bar of all.filter((el) => el.matches(".modal .actions, .modal .order-actions"))) {
+    if (getComputedStyle(bar).position !== "sticky") continue;
+    const low =
+      bar.getBoundingClientRect().bottom - bar.closest(".modal").getBoundingClientRect().bottom;
+    if (low > 1) say("кнопка срезана", bar, `${Math.round(low)} px ${text(bar)}`);
+  }
+  // Меню открыто, но его не видно: оно за краем экрана, под окном или срезано им (T62, круг 36).
+  // Меню раздела стоит в конце страницы, вне корня: ищем по всему документу.
+  for (const menu of document.querySelectorAll(".flyout, .msg-menu, [role=menu]")) {
+    if (!menu.checkVisibility({ visibilityProperty: true })) continue;
+    const box = menu.getBoundingClientRect();
+    const spots = [
+      [box.left + 12, box.top + 12],
+      [box.right - 12, box.top + 12],
+      [box.left + 12, box.bottom - 12],
+      [box.right - 12, box.bottom - 12],
+    ];
+    const lost = spots.filter(([x, y]) => !menu.contains(document.elementFromPoint(x, y)));
+    if (lost.length) say("меню не видно", menu, `${lost.length} из 4 углов ${text(menu)}`);
+  }
+  // Заголовок части стоит, а под ним пусто: человек ждёт содержимое (T62, круг 36).
+  for (const head of all.filter((el) => el.matches("section > :is(h2, h3, h4)"))) {
+    const rest = [...head.parentElement.children].filter(
+      (kid) => kid !== head && kid.getBoundingClientRect().height > 0,
+    );
+    if (!rest.length) say("заголовок без содержимого", head, text(head));
+  }
+  // Чужой стиль внутри окна и карточки (T62, круг 33).
+  for (const el of all) {
+    const style = getComputedStyle(el);
+    // Заголовок окна получил черту или размер заголовка колонки, в которой стоит кнопка окна.
+    if (el.matches(".modal-head h2") && parseFloat(style.borderBottomWidth) > 0)
+      say("черта под заголовком окна", el, text(el));
+    // Ошибка взяла жирный вес у значения карточки.
+    if (el.matches("p.error") && Number(style.fontWeight) > 500) say("жирная ошибка", el, text(el));
+    // Поле поиска без лупы и без своей подписи.
+    if (el.matches("input[type=search]") && !el.closest("label")?.querySelector("svg, span"))
+      if (!el.closest("label")?.innerText.trim()) say("поиск без значка", el, el.placeholder);
+    // Поле даты у́же своего содержимого: «дд.мм.гггг» обрезано. Ширина зависит от языка браузера.
+    if (
+      el.matches(
+        "input[type=date], input[type=month], input[type=datetime-local], input[type=file]",
+      )
+    ) {
+      const was = el.style.cssText;
+      const wide = el.offsetWidth;
+      el.style.cssText = `${was};width:max-content;min-width:0;max-width:none;flex:none`;
+      const need = el.offsetWidth;
+      el.style.cssText = was;
+      if (need > wide + 1) say("поле даты узкое", el, `${wide} из ${need} px`);
+    }
+    // Компьютер: область листается вбок, но выше экрана: её полоса и её верх вместе не видны.
+    if (!isPhone && el.scrollWidth > el.clientWidth + 1) {
+      const style = getComputedStyle(el);
+      const tall = el.getBoundingClientRect().height > innerHeight - 40;
+      if (tall && /auto|scroll/.test(style.overflowX) && !el.closest("dialog"))
+        say("полоса вбок за экраном", el, `${el.scrollWidth} из ${el.clientWidth} px`);
+    }
+    // Фраза с двоеточием ведёт к образцу или списку. Ниже пусто — фраза оборвана.
+    if (el.matches("p") && /:$/.test(el.innerText.trim())) {
+      const next = el.nextElementSibling;
+      if (!next || !next.getClientRects().length || next.matches(".actions, .error"))
+        say("двоеточие без продолжения", el, text(el));
+    }
+    // Метка из одного текста: поля слева и справа равны.
+    if (el.matches(".chips > li, .badge") && !el.children.length) {
+      const skew = Math.abs(parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+      if (skew > 3) say("поля метки не равны", el, `${skew} px ${text(el)}`);
+    }
+    // Метка того же тона, что панель под ней, и без края: видна как сдвинутый текст.
+    if (el.matches(".badge")) {
+      const tone = (color) => (color.match(/[\d.]+/g) || []).map(Number);
+      const solid = (color) => tone(color).length === 3 || tone(color)[3] > 0.9;
+      let under = el.parentElement;
+      while (under && !solid(getComputedStyle(under).backgroundColor)) under = under.parentElement;
+      const own = style.backgroundColor;
+      if (under && solid(own) && (!solid(style.borderTopColor) || style.borderTopColor === own)) {
+        const back = tone(getComputedStyle(under).backgroundColor);
+        const far = Math.max(
+          ...tone(own)
+            .slice(0, 3)
+            .map((v, i) => Math.abs(v - back[i])),
+        );
+        if (far < 7) say("метка слилась с фоном", el, `${far} ${text(el)}`);
+      }
+    }
+  }
+  // Форма, где закрыты все поля: роли без правки нужны слова, а не серые поля.
+  for (const form of document.querySelectorAll("dialog[open]")) {
+    const fields = [...form.querySelectorAll("input, select, textarea")].filter((el) =>
+      all.includes(el),
+    );
+    if (fields.length > 1 && fields.every((el) => el.matches(":disabled")))
+      say("форма из серых полей", form, `${fields.length} ${text(form)}`.slice(0, 50));
   }
   // Повтор: соседние строки одного блока говорят одно и то же.
   const same = (value) => value.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();

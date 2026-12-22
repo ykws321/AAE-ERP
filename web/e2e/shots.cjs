@@ -5,7 +5,7 @@
 // Отчёт: JSON с текстом заголовков таблицы и строк .muted каждого снимка.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("@playwright/test");
+const { openBrowser } = require("./browser.cjs");
 
 const [base, email, passwordFile, out, label, prefix, query = "", view = ""] =
   process.argv.slice(2);
@@ -41,9 +41,9 @@ async function openView(page) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
   const report = [];
   for (const [name, viewport, phone] of SIZES) {
+    const browser = await openBrowser(phone);
     for (const scheme of ["light", "dark"]) {
       const context = await browser.newContext({
         viewport,
@@ -71,8 +71,8 @@ async function openView(page) {
       report.push({ name, scheme, file, head, notes });
       await context.close();
     }
+    await browser.close();
   }
-  await browser.close();
   console.log(JSON.stringify(report, null, 1));
 })().catch((error) => {
   console.error(error);

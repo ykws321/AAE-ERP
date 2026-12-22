@@ -5,6 +5,7 @@ import {
   discountValue,
   emptySpec,
   priceText,
+  pricesHint,
   reasonText,
   removeProduct,
   sections,
@@ -96,6 +97,13 @@ describe("строки прайса", () => {
       ["Без рубрики", 1],
     ]);
     expect(sections(rows, "name")).toEqual([{ name: "", rows }]);
+  });
+
+  it("«Отправьте» видит только тот, у кого есть кнопка отправки", () => {
+    expect(pricesHint({ can_send: true })).toContain("Отправьте его клиенту");
+    expect(pricesHint({ can_send: false })).not.toContain("Отправьте");
+    expect(pricesHint({ can_send: false })).toContain("прайс отправляют менеджер");
+    expect(pricesHint(null)).toBeUndefined();
   });
 
   it("красит состояние отправки", () => {

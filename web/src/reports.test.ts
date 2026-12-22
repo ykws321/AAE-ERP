@@ -83,9 +83,9 @@ describe("подписи панели", () => {
     expect(cellText("owner", "text", "")).toBe("Без менеджера");
     // A-033: сверка с 1С — код расхождения, режим документов, суммы 1С нет.
     expect(cellText("issue", "text", "not_posted")).toBe(
-      "Накладная не проведена в 1С больше суток",
+      "Накладная не проведена в\u00a01С больше суток",
     );
-    expect(cellText("docs_mode", "text", "with")).toBe("С документами");
+    expect(cellText("docs_mode", "text", "with")).toBe("С\u00a0документами");
     expect(cellText("onec_sum", "money", null)).toBe("—");
     // T10: оплаты 1С — вид оплаты, как найден заказ, отметка в CRM, пустые ячейки.
     expect(cellText("pay_kind", "text", "cash")).toBe("Касса");
@@ -98,7 +98,7 @@ describe("подписи панели", () => {
     expect(cellText("pay_number", "text", "")).toBe("—");
     expect(cellText("pay_day", "date", null)).toBe("—");
     // S58: строка продажи 1С без товара в справочнике и закупка без поставщика.
-    expect(cellText("product", "text", "")).toBe("Нет в справочнике товаров");
+    expect(cellText("product", "text", "")).toBe("Нет в\u00a0справочнике товаров");
     expect(cellText("product", "text", "Мак")).toBe("Мак");
     expect(cellText("supplier", "text", "")).toBe("—");
     // S60: клиент без индустрии.

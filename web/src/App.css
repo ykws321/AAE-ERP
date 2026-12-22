@@ -8,8 +8,10 @@
   color: var(--ink-2);
 }
 
+/* Ошибка стоит и внутри жирных значений карточки: вес свой, не унаследованный. */
 .error {
   margin: 0;
+  font-weight: 400;
   color: var(--danger);
 }
 
@@ -28,7 +30,7 @@
   width: 100%;
   max-width: 380px;
   padding: 32px 28px 28px;
-  animation: settle var(--slow) var(--ease) both;
+  animation: settle var(--slow) var(--ease) backwards;
 }
 
 @keyframes settle {
@@ -496,7 +498,7 @@
   position: fixed;
   z-index: 50;
   transform-origin: top left;
-  animation: pop-in var(--enter) var(--ease-out) both;
+  animation: pop-in var(--enter) var(--ease-out) backwards;
   display: grid;
   gap: 2px;
   min-width: 220px;
@@ -809,6 +811,9 @@
    ширины, и столбцы обрывались. Капсулы отдают её рабочей области (T62). */
 @media (min-width: 861px) and (max-width: 1099px) {
   .shell.has-views {
+    /* Имя раздела и ряд капсул над содержимым: доска этапов считает свою высоту без них. */
+    --chips-h: 85px;
+
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-columns: var(--rail-w) minmax(0, 1fr);
   }
@@ -851,7 +856,9 @@
   min-width: 0;
   padding: 24px 28px 28px;
   margin: 16px;
-  animation: page-in var(--enter) var(--ease-out) both;
+  /* Свой слой: меню и закреплённые строки страницы не поднимаются над полосами экрана. */
+  isolation: isolate;
+  animation: page-in var(--enter) var(--ease-out) backwards;
 }
 
 @keyframes page-in {

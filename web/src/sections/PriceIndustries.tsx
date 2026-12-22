@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
@@ -118,13 +118,16 @@ function IndustryEditor(props: {
         <p className="form-hint">{p.keywordsHint}</p>
         <fieldset className="price-part">
           <legend>{p.groups}</legend>
-          <input
-            type="search"
-            value={filter}
-            placeholder={p.groupSearch}
-            aria-label={p.groupSearch}
-            onChange={(event) => setFilter(event.target.value)}
-          />
+          <label className="search">
+            <Search aria-hidden="true" />
+            <input
+              type="search"
+              value={filter}
+              placeholder={p.groupSearch}
+              aria-label={p.groupSearch}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </label>
           <ul className="price-group-list">
             {props.setup.groups
               .filter((group) => group.name.toLowerCase().includes(needle))

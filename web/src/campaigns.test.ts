@@ -5,11 +5,20 @@ import {
   nextStep,
   sampleValues,
   segmentText,
+  stopNote,
   withCondition,
 } from "./campaigns";
 
 const NBSP = "\u00a0";
 const POINTS = `${NBSP}п.${NBSP}п.`;
+
+describe("stopNote", () => {
+  it("ends with a colon only when a message sample follows", () => {
+    expect(stopNote("", "  ")).toBe("Система добавит строку отказа в конец каждого сообщения.");
+    expect(stopNote("Здравствуйте", "")).toMatch(/сообщения:$/);
+    expect(stopNote("", "Вариант Б")).toMatch(/сообщения:$/);
+  });
+});
 
 describe("campaignMetric", () => {
   it("shows the net effect with a sign in percentage points", () => {

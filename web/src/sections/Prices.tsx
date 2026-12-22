@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { FileDown, FileSpreadsheet, Save, Send, X } from "lucide-react";
+import { FileDown, FileSpreadsheet, Save, Search, Send, X } from "lucide-react";
 import { GoView, useViews, useStartView } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
@@ -11,6 +11,7 @@ import {
   discountValue,
   emptySpec,
   priceText,
+  pricesHint,
   reasonText,
   removeProduct,
   saveFile,
@@ -46,13 +47,16 @@ function GroupPicker(props: {
   return (
     <details className="price-groups">
       <summary>{props.chosen.length ? p.groupsChosen(props.chosen.length) : p.allGroups}</summary>
-      <input
-        type="search"
-        value={text}
-        placeholder={p.groupSearch}
-        aria-label={p.groupSearch}
-        onChange={(event) => setText(event.target.value)}
-      />
+      <label className="search">
+        <Search aria-hidden="true" />
+        <input
+          type="search"
+          value={text}
+          placeholder={p.groupSearch}
+          aria-label={p.groupSearch}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
       {props.chosen.length > 0 && (
         <button className="link" type="button" onClick={() => props.onChange([])}>
           {p.allGroups}
@@ -565,7 +569,7 @@ export default function Prices({ me }: { me: Me }) {
   return (
     <>
       {/* «Индустрии» и «Экономика клиента» объясняют себя сами: вторая подсказка там лишняя. */}
-      <SectionHead hint={tab === "cards" || tab === "industries" ? undefined : p.hint} />
+      <SectionHead hint={tab === "cards" || tab === "industries" ? undefined : pricesHint(setup)} />
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
       {!setup && !error && <p className="muted loading">{t.loading}</p>}
       {setup && setup.price_types.length === 0 && <Empty title={p.noTypes} hint={p.noTypesHint} />}

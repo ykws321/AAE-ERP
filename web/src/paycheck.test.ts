@@ -53,7 +53,7 @@ describe("проверка оплат", () => {
 
   it("называет, кто отметил", () => {
     expect(whoText(row())).toBe("");
-    expect(whoText(row({ state: "paid", source: "onec" }))).toBe("CRM по оплате 1С");
+    expect(whoText(row({ state: "paid", source: "onec" }))).toBe("CRM по оплате\u00a01С");
     expect(whoText(row({ state: "waiting", source: "terms" }))).toBe("CRM по отсрочке клиента");
     expect(whoText(row({ state: "unpaid", source: "person", checked_by: "Айгуль" }))).toMatch(
       /^Отметил: Айгуль, /,

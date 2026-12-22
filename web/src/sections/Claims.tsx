@@ -226,11 +226,11 @@ export function ClaimWindow(props: {
       {item && (
         <>
           <section className="card-part">
-            <p>
+            <p className="card-line">
               <b>
                 <ClientName id={item.client.id} name={item.client.name} />
-              </b>{" "}
-              <span className="badge">{c.status[item.status]}</span>{" "}
+              </b>
+              <span className="badge">{c.status[item.status]}</span>
               {item.late && <span className="badge late">{c.late}</span>}
             </p>
             <p className="muted num">
@@ -254,7 +254,7 @@ export function ClaimWindow(props: {
             </section>
           ) : (
             <section className="card-part">
-              <dl className="claim-facts">
+              <dl className="fact-rows">
                 <dt>{c.order}</dt>
                 <dd className="num">
                   {item.order_id && item.order_open ? (
