@@ -66,6 +66,7 @@ CATALOG = {
     "not_posted": "count",
     "sum_differs": "count",
     "over_stock": "count",
+    "sales_apart": "count",
     "issue": "text",
     "order": "text",
     "client_name": "text",

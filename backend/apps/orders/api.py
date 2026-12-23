@@ -128,6 +128,13 @@ class RhythmOut(Schema):
     signals: list[dict]
 
 
+class ClientValueOut(Schema):
+    # Класс ABC и сумма отгрузок за год; за год не покупал — класса нет.
+    grade: str | None
+    sum: Decimal
+    since: date
+
+
 class ClientOrdersOut(Schema):
     client_id: int
     client_name: str
@@ -141,6 +148,7 @@ class ClientOrdersOut(Schema):
     orders_total: int
     frequent: list[FrequentOut]
     rhythm: RhythmOut | None
+    value: ClientValueOut | None
     can_terms: bool
     can_order: bool
 

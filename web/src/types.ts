@@ -1525,6 +1525,8 @@ export interface ClientOrders {
     quantity: string;
   }[];
   rhythm: Omit<RhythmRow, "client_id" | "client" | "city" | "owner"> | null;
+  // Класс ABC, сумма отгрузок за год и первая покупка; не покупал — null.
+  value: { grade: string | null; sum: string; since: string } | null;
   can_terms: boolean;
   can_order: boolean;
 }

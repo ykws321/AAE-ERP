@@ -5,27 +5,27 @@
 2. Проверка: система проверяет цену, условия, отсрочку, лимит и просрочку.
    Нарушение правила отправляет заказ на согласование РОП (limits.md, пункт 6).
 3. Резерв: система держит товар 3 дня без оплаты или отгрузки.
-4. Документы: бухгалтерия создаёт документ в 1С и кладёт файл в заказ (до среза S10).
+4. Документы: CRM готовит накладную в 1С, бухгалтерия проводит её и кладёт файл в заказ (S10).
 5–6. Оплата и отгрузка: порядок зависит от условий. Предоплата: оплата, потом отгрузка.
    Отсрочка: отгрузка, потом оплата в срок.
 7. Закрыт: заказ отгружен и оплачен.
 
 Все заказы видны бухгалтерии и директору в обоих режимах документов (limits.md, пункт 1).
-Остаток склада и долг из 1С заказ пока не проверяет: проверка говорит об этом прямо (S35).
+Остаток склада заказ сверяет с 1С (S35). Долг из 1С не читает: видит только заказы CRM (T71).
 Другие модули зовут только этот файл.
 """
 
 import hashlib
 from collections import Counter
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 
 from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action, sections_of
@@ -347,7 +347,7 @@ def _unpaid(client_id: int, *, exclude: int | None = None):
 
 
 def debt(client_id: int, *, exclude: int | None = None) -> dict:
-    """Долг и просрочка клиента по заказам системы. Долг из 1С система пока не читает."""
+    """Долг и просрочка клиента по заказам CRM. Долг из 1С CRM не читает (T71)."""
     rows = _unpaid(client_id, exclude=exclude)
     late = rows.filter(due_on__lt=timezone.localdate())
     total = rows.aggregate(sum=Sum("total"))["sum"] or Decimal(0)
@@ -628,7 +628,39 @@ def onec_reconcile() -> dict:
                  "onec_stock": have.get(pid, Decimal(0))}
                 for pid, qty in sorted(held.items()) if qty > have.get(pid, Decimal(0))
             ]  # fmt: skip
-    return {"docs": docs, "stock": stock}
+    return {"docs": docs, "stock": stock, "apart": _sales_apart(timezone.localdate(now))}
+
+
+def _sales_apart(today: date) -> list[dict]:
+    """Продажи 1С мимо CRM за 90 дней: клиент уже покупает через CRM или у покупателя нет карточки,
+    а заказа к реализации нет. В отчёты такая продажа не входит (_before_crm).
+
+    Заказ находим по накладной из CRM, иначе по клиенту и сумме: накладную бухгалтерия провела сама.
+    У покупателя без карточки — только по сумме."""
+    since = today - timedelta(days=RECONCILE_DAYS)
+    rows = ledger.sales_between(since, today)
+    before = {row["sale_id"] for row in _before_crm(rows)}
+    rows = [row for row in rows if row["sale_id"] not in before]
+    linked = onec.sale_orders(row["ref"] for row in rows)
+    free = Counter(
+        Order.objects.filter(created_at__date__gte=since - timedelta(days=30))
+        .exclude(stage__in=[Stage.DRAFT, Stage.CHECK, Stage.CANCELLED])
+        .exclude(pk__in=set(linked.values())).values_list("client_id", "total")
+    )  # fmt: skip
+    found = []
+    for row in rows:
+        if row["ref"] in linked:
+            continue
+        keys = (key for key, count in free.items() if count and key[1] == row["total"]
+                and row["client_id"] in (None, key[0]))  # fmt: skip
+        order = next(keys, None)
+        if order is not None:
+            free[order] -= 1
+            continue
+        found.append({"client_name": row["client"], "client_id": row["client_id"],
+                      "day": row["day"], "number": row["number"],
+                      "onec_sum": row["total"]})  # fmt: skip
+    return found[::-1]  # свежие сверху: их ещё помнят
 
 
 # ---------- Оплаты (T10, T32): чтение заказов и отметка оплаты для модуля payments ----------
@@ -1532,6 +1564,12 @@ def sees_prices(user) -> bool:
     return has_action(user, "orders.work") or has_action(user, "orders.all")
 
 
+def _need_prices(user) -> None:
+    """Сводка и продажи клиента — одни суммы: кому цены не нужны, тому они закрыты целиком."""
+    if not sees_prices(user):
+        raise ApiProblem(403, "forbidden")
+
+
 def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
            mine: bool = False, limit: int = LIST_LIMIT, offset: int = 0) -> dict:  # fmt: skip
     """Заказы по этапу, клиенту и номеру. Счётчики и суммы по этапам для воронки."""
@@ -1641,6 +1679,7 @@ def attention(user) -> list[dict]:
 
 def client_summary(user, client_id: int) -> dict:
     """Заказы в карточке клиента: условия, долг, последние заказы, частые товары."""
+    _need_prices(user)
     client = clients.get_client(client_id)
     terms = terms_of(client.pk)
     owed = debt(client.pk)
@@ -1660,9 +1699,21 @@ def client_summary(user, client_id: int) -> dict:
         "orders_total": own.count(),
         "frequent": frequent(client.pk),
         "rhythm": deals.rhythm_view(client.pk),
+        "value": _value(client.pk),
         "can_terms": has_action(user, "orders.terms"),
         "can_order": has_action(user, "orders.work"),
     }
+
+
+def _value(client_id: int) -> dict | None:
+    """Ценность клиента: сумма отгрузок за год, класс ABC и день первой покупки. Не покупал — None.
+    Класс считают «Отчёты»: у карточки и у отчёта он один."""
+    from apps.reports import service as reports  # отчёты зовут заказы: импорт при вызове
+
+    since = first_shipments().get(client_id)
+    if since is None:
+        return None
+    return {**reports.client_class(client_id), "since": since}
 
 
 def terms_view(terms: Terms | None) -> dict | None:
@@ -1680,32 +1731,31 @@ def terms_view(terms: Terms | None) -> dict | None:
 
 
 def frequent(client_id: int) -> list[dict]:
-    """Частые товары клиента по заказам системы: чаще берёт — выше. История 1С придёт в S06."""
-    rows = (
+    """Частые товары клиента: чаще берёт — выше. Заказы CRM, а до CRM — реализации 1С за год
+    (D-248): в первый месяц менеджер видит то, что клиент и так берёт."""
+    today = timezone.localdate()
+    times, last = Counter(), {}
+    rows = _onec_lines(today - timedelta(days=364), today, "", client_ids=[client_id])
+    for (product_id, _), row in {(row["product_id"], row["sale_id"]): row for row in rows}.items():
+        times[product_id] += 1
+        last[product_id] = (0, row["sale_id"], None, row["quantity"])
+    lines = (
         Line.objects.filter(order__client_id=client_id)
         .exclude(order__stage__in=(Stage.CANCELLED, Stage.DRAFT))
-        .values("product_id")
-        .annotate(orders=Count("order", distinct=True), last=Max("order_id"))
-        .order_by("-orders", "-last", "product_id")[:FREQUENT]
+        .order_by("order_id", "-position")
+        .values_list("product_id", "order_id", "packs", "quantity")
     )
-    stats = list(rows)
-    products = catalog.order_products([row["product_id"] for row in stats])
-    result = []
-    for row in stats:
-        product = products.get(row["product_id"])
-        if product is None:
-            continue
-        line = Line.objects.filter(order_id=row["last"], product_id=product.pk).first()
-        result.append(
-            {
-                "product_id": product.pk,
-                "name": product.name,
-                "orders": row["orders"],
-                "packs": line.packs if line else None,
-                "quantity": line.quantity if line else None,
-            }
-        )
-    return result
+    for (product_id, order_id), line in {(row[0], row[1]): row for row in lines}.items():
+        times[product_id] += 1
+        last[product_id] = (1, order_id, line[2], line[3])
+    products = catalog.order_products(times)
+    # Равное число покупок: выше товар, который брали позже.
+    order = sorted(products, key=lambda pk: (-times[pk], -last[pk][0], -last[pk][1], pk))
+    return [
+        {"product_id": pk, "name": products[pk].name, "orders": times[pk],
+         "packs": last[pk][2], "quantity": last[pk][3]}
+        for pk in order[:FREQUENT]
+    ]  # fmt: skip
 
 
 def purchases(client_id: int) -> list[dict]:
@@ -1723,10 +1773,12 @@ def purchases(client_id: int) -> list[dict]:
     )
     sales = ledger.client_sales(client_id)
     last_1c = sales[-1]["day"] if sales else None
+    # Вторая база ведёт и продажи «без документов» (D-119): такой заказ в ней уже есть.
+    apart = ledger.book() == Base.MAIN
     shipped = [
         (timezone.localtime(order.shipped_at).date(), order)
         for order in rows
-        if order.docs == Order.Docs.WITHOUT or last_1c is None
+        if (apart and order.docs == Order.Docs.WITHOUT) or last_1c is None
         or timezone.localtime(order.shipped_at).date() > last_1c
     ]  # fmt: skip
     ids = {line.product_id for _, order in shipped for line in order.lines.all()}
@@ -2074,6 +2126,7 @@ def _report_row(order: Order) -> dict:
         "docs": order.docs,
         "shipped_on": timezone.localtime(order.shipped_at).date() if order.shipped_at else None,
         "due_on": order.due_on,
+        "from_onec": False,
     }
 
 
@@ -2082,10 +2135,46 @@ def _report_orders(docs: str):
     return rows.filter(docs=docs) if docs else rows
 
 
+# ---------- Отгрузки за всё время: до CRM — реализации 1С, дальше — заказы CRM (D-248) ----------
+
+
+def _crm_start() -> tuple[dict[int, date], date | None]:
+    """С какого дня клиент покупает через CRM: день создания его первого отгруженного заказа.
+    Второе число — самый ранний такой день: граница для покупателя 1С без карточки."""
+    rows = (
+        Order.objects.exclude(stage=Stage.CANCELLED).filter(shipped_at__isnull=False)
+        .values_list("client_id").annotate(first=Min(Least("created_at", "shipped_at"))).order_by()
+    )  # fmt: skip
+    found = {client: timezone.localtime(first).date() for client, first in rows}
+    return found, min(found.values(), default=None)
+
+
+def _before_crm(rows: list[dict]) -> list[dict]:
+    """Строки продаж 1С до CRM. Реализация со дня первого заказа клиента в CRM — это уже заказ
+    CRM: двойного счёта нет."""
+    since, start = _crm_start()
+    return [
+        row for row in rows
+        if row["day"] < ((since.get(row["client_id"]) if row["client_id"] else start) or date.max)
+    ]  # fmt: skip
+
+
+def _buyer(row: dict) -> int:
+    """Номер покупателя 1С в отчёте: клиент CRM, без карточки — номер контрагента с минусом."""
+    return row["client_id"] or -(row["party_id"] or 0)
+
+
 def shipped_between(start, end, *, docs: str = "") -> list[dict]:
-    """Отгрузки за период: день отгрузки по местному времени, обе даты входят."""
+    """Отгрузки за период: день отгрузки по местному времени, обе даты входят. Сначала продажи 1С
+    до CRM (from_onec): без менеджера, кто продал, 1С не знает. Потом заказы CRM."""
     rows = _report_orders(docs).filter(shipped_at__date__gte=start, shipped_at__date__lte=end)
-    return [_report_row(order) for order in rows.order_by("shipped_at", "id")]
+    before = [
+        {"id": row["sale_id"], "owner_id": None, "owner": "", "client_id": _buyer(row),
+         "client": row["client"], "total": row["total"], "docs": docs, "shipped_on": row["day"],
+         "due_on": None, "from_onec": True}
+        for row in _before_crm(ledger.sales_between(start, end, docs=docs))
+    ]  # fmt: skip
+    return before + [_report_row(order) for order in rows.order_by("shipped_at", "id")]
 
 
 def open_debts(*, docs: str = "") -> list[dict]:
@@ -2094,19 +2183,38 @@ def open_debts(*, docs: str = "") -> list[dict]:
     return [_report_row(order) for order in rows.order_by("shipped_at", "id")]
 
 
-def first_shipments(*, docs: str = "") -> dict[int, object]:
-    """День первой отгрузки каждого клиента: новый клиент периода."""
+def turnover(start, end) -> list[dict]:
+    """Сумма покупок каждого клиента за период: те же отгрузки, что shipped_between, 1 строкой."""
+    sums: dict[int, Decimal] = Counter()
+    rows = _report_orders("").filter(shipped_at__date__gte=start, shipped_at__date__lte=end)
+    for client, total in rows.order_by().values_list("client_id").annotate(sum=Sum("total")):
+        sums[client] += total or Decimal(0)
+    for row in _before_crm(ledger.sales_between(start, end)):
+        sums[_buyer(row)] += row["total"]
+    return [{"client_id": client, "client": "", "total": total} for client, total in sums.items()]
+
+
+def first_shipments(*, docs: str = "") -> dict[int, date]:
+    """День первой покупки каждого клиента: новый клиент периода. Кто покупал в 1С до CRM, тот не
+    новый с первым заказом в CRM. С отбором по документам — только покупатели этого отбора."""
     rows = (
         _report_orders(docs).filter(shipped_at__isnull=False).values("client_id")
         .annotate(first=Min("shipped_at")).order_by()
     )  # fmt: skip
-    return {row["client_id"]: timezone.localtime(row["first"]).date() for row in rows}
+    found = {row["client_id"]: timezone.localtime(row["first"]).date() for row in rows}
+    own = set(found)
+    if docs:
+        own |= {_buyer(row) for row in _before_crm(ledger.first_sales(docs))}
+    for row in _before_crm(ledger.first_sales()):
+        client = _buyer(row)
+        if not docs or client in own:
+            found[client] = min(found.get(client, row["day"]), row["day"])
+    return found
 
 
 def _line_row(line: Line) -> dict:
     order = line.order
     return {
-        "order_id": order.pk,
         "owner_id": order.owner_id,
         "owner": person(order.owner),
         "client_id": order.client_id,
@@ -2136,7 +2244,21 @@ def shipped_lines(start, end, *, docs: str = "") -> list[dict]:
         .exclude(order__stage=Stage.CANCELLED)
         .filter(order__shipped_at__date__gte=start, order__shipped_at__date__lte=end)
     )
-    return [_line_row(line) for line in rows.order_by("order__shipped_at", "order_id", "position")]
+    before = [
+        {"owner_id": None, "owner": "", "client_id": _buyer(row), "shipped_on": row["day"],
+         "product_id": row["product_id"], "product": row["product"], "group": row["group"],
+         "quantity": row["quantity"], "list_price": None, "price": None,
+         "amount": row["revenue"] + row["vat"]}
+        for row in _onec_lines(start, end, docs)
+    ]  # fmt: skip
+    rows = rows.order_by("order__shipped_at", "order_id", "position")
+    return before + [_line_row(line) for line in rows]
+
+
+def _onec_lines(start, end, docs: str, *, client_ids=None) -> list[dict]:
+    """Строки реализаций 1С до CRM: только товары каталога, без возвратов."""
+    rows = ledger.sales_lines(start, end, docs=docs, client_ids=client_ids)
+    return _before_crm([row for row in rows if row["kind"] == "sale" and row["product_id"]])
 
 
 def missing_between(start, end, *, docs: str = "") -> list[dict]:
@@ -2158,7 +2280,7 @@ def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
         .values("product_id", "product__name", "product__group_name")
         .annotate(last=Max("order__shipped_at")).order_by()
     )  # fmt: skip
-    return {
+    found = {
         row["product_id"]: {
             "product": row["product__name"],
             "group": row["product__group_name"],
@@ -2166,6 +2288,12 @@ def last_shipments(start, end, *, docs: str = "") -> dict[int, dict]:
         }
         for row in rows
     }
+    for row in _onec_lines(start, end, docs):  # по дням: последняя строка товара — самая поздняя
+        known = found.get(row["product_id"])
+        if known is None or known["last"] < row["day"]:
+            found[row["product_id"]] = {"product": row["product"], "group": row["group"],
+                                        "last": row["day"]}  # fmt: skip
+    return found
 
 
 def order_days(start, end) -> dict[int, list]:
@@ -2345,12 +2473,21 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
     else:
         raise ValueError(fact)
     found = []
-    for row in rows.order_by("id"):
+    rows = list(rows.order_by("id"))
+    # Старый покупатель 1С — не новый: первый заказ в CRM для него не первая покупка (D-248).
+    earlier = Counter()
+    if fact in AFTER_SHIPMENT and rows:
+        ids = {row.client_id for row in rows}
+        earlier.update(
+            row["client_id"] for row in _before_crm(ledger.sales_between(client_ids=ids))
+        )
+    for row in rows:
         if fact in AFTER_SHIPMENT:
             before = Order.objects.exclude(stage=Stage.CANCELLED).filter(
                 client_id=row.client_id, shipped_at__lt=row.shipped_at
             )
-            if before.count() != (0 if fact == "first_shipped" else 2):
+            count = before.count() + earlier[row.client_id]
+            if count != (0 if fact == "first_shipped" else 2):
                 continue
         found.append({"id": row.pk, "client_id": row.client_id, "total": row.total,
                       "due_on": row.due_on})  # fmt: skip
@@ -2421,5 +2558,6 @@ def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decima
 
 def client_history(user, client_id: int, offset: int = 0) -> dict:
     """Продажи 1С клиента за всё время в карточке (S06). Нет клиента — 404."""
+    _need_prices(user)
     clients.get_client(client_id)
     return ledger.client_history(client_id, offset=max(offset, 0))
