@@ -302,6 +302,7 @@ def test_photo_from_a_phone_is_made_smaller_by_the_system(client, make_user, sit
 @pytest.mark.parametrize(
     ("kind", "extra", "size", "code"),
     [("JPEG", {}, (8000, 7000), None), ("JPEG", {}, (8000, 7600), "photo_too_large"),
+     ("JPEG", {}, (50000, 1000), "photo_too_large"),
      ("JPEG", {"progressive": True}, (8000, 5100), "photo_too_large"),
      ("JPEG", {"progressive": True}, (4000, 3000), None),
      ("PNG", {}, (8000, 5100), "photo_too_large"), ("WEBP", {}, (8000, 5100), "photo_too_large")],
@@ -324,6 +325,44 @@ def test_the_limit_looks_at_the_source_size(
         return
     assert answer.status_code == 200 and len(read) == 1
     assert read[0][0] < size[0]  # точки прочитаны уже уменьшенными
+
+
+def jpeg(size=(64, 48), mode="RGB", **extra) -> bytes:
+    out = io.BytesIO()
+    Image.new(mode, size).save(out, "JPEG", **extra)
+    return out.getvalue()
+
+
+def by_colors(data: bytes) -> bytes:
+    """Обычный JPG, где цвета идут отдельными проходами: метки progressive у него нет."""
+    whole = bytes.fromhex("ffda000c03010002110311003f00")
+    assert data.count(whole) == 1
+    return data.replace(whole, bytes.fromhex("ffda0008010100003f00"))
+
+
+def test_colors_in_separate_passes_have_the_common_limit(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    data = by_colors(jpeg((8000, 5100)))
+    assert not Image.open(io.BytesIO(data)).info.get("progressive")
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(data)})
+    assert (answer.status_code, answer.json()) == (422, {"error": "photo_too_large"})
+
+
+def test_one_pass_is_read_from_the_file_itself():
+    assert service._one_pass(jpeg()) and service._one_pass(jpeg(mode="L"))
+    assert service._one_pass(jpeg(exif=b"Exif\x00\x00" + b"\xff\xda" * 40, comment=b"\xff\xc2"))
+    for bad in (
+        jpeg(progressive=True),
+        by_colors(jpeg()),
+        jpeg()[:200],  # до точек не дошли
+        # Метка без длины: за ней progressive, а чтение «с длиной» перепрыгнуло бы его.
+        b"\xff\xd8\xff\xd0" + jpeg(progressive=True)[2:].ljust(0xFFDF, b"\0") + jpeg()[2:],
+        b"\xff\xd8\xff\xd0\x00\x04\x00\x00" + jpeg()[2:],
+        jpeg()[:2] + b"\x00" + jpeg()[2:],  # мусор между метками
+        jpeg()[:2] + b"\xff\xfe\x00\x00" + jpeg()[2:],  # длина 0
+        b"",
+    ):
+        assert not service._one_pass(bad)
 
 
 def test_too_large_photo_says_so(client, make_user, site, monkeypatch):

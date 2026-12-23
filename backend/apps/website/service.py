@@ -274,6 +274,29 @@ def _webp(image: Image.Image, size: tuple[int, int], quality: int) -> bytes:
     return out.getvalue()
 
 
+# Метки JPG с длиной, которые стоят до точек: таблицы, интервал, данные программ, заметка.
+JPEG_TABLES = {0xC4, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)}
+
+
+def _one_pass(data: bytes) -> bool:
+    """JPG пишет все цвета за 1 проход: декодер читает его по строкам и сразу уменьшает.
+
+    Остальные виды он держит в памяти целиком. Смотрим строение файла, как сам декодер; что
+    непонятно — не 1 проход.
+    """
+    at, colors = 2, 0
+    while data[at : at + 1] == b"\xff" and at + 10 <= len(data):
+        kind, size = data[at + 1], int.from_bytes(data[at + 2 : at + 4])
+        if kind == 0xDA:  # начало точек: сколько цветов в первом проходе
+            return colors > 0 and data[at + 4] == colors
+        if kind in (0xC0, 0xC1):
+            colors = data[at + 9]
+        elif kind not in JPEG_TABLES:
+            return False
+        at += 2 + size
+    return False
+
+
 def upload_photo(user, data: bytes, *, request=None) -> dict:
     """Фото товара на сайт: обрезка под карточку 4:5, 2 размера webp. Ответ — путь фото."""
     if not data:
@@ -285,11 +308,14 @@ def upload_photo(user, data: bytes, *, request=None) -> dict:
         if image.format not in PHOTO_FORMATS:
             raise ApiProblem(422, "photo_bad")
         # Предел сверяется с исходным размером, до чтения точек: после draft размер уже меньше.
-        phone = image.format == "JPEG" and not image.info.get("progressive")
+        phone = image.format == "JPEG" and _one_pass(data)
         if image.width * image.height > (MAX_PHONE_PIXELS if phone else MAX_PIXELS):
             raise ApiProblem(422, "photo_too_large")
         # Сторона с запасом: фото с телефона бывает повёрнуто.
         image.draft("RGB", (max(PHOTO_SIZES["l"]),) * 2)
+        # Узкую длинную картинку draft не уменьшает: она останется большой.
+        if image.width * image.height > MAX_PIXELS:
+            raise ApiProblem(422, "photo_too_large")
         image = ImageOps.exif_transpose(image).convert("RGB")
     except Image.DecompressionBombError:
         raise ApiProblem(422, "photo_too_large") from None
