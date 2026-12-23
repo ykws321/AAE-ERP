@@ -1641,9 +1641,13 @@ p.note {
   list-style: none;
   border-top: 1px solid var(--line);
 }
-.chat-more {
+/* Конец списка диалогов. Отступ даёт строка, а не кнопка. */
+.chat-rest {
   display: grid;
   padding: 12px 16px;
+}
+.chat-rest .more {
+  margin-top: 0;
 }
 .chat-row {
   position: relative;

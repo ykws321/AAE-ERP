@@ -73,7 +73,7 @@ const open = (start?: ChatStart) =>
   act(async () => root.render(createElement(Chat, { me: me as never, start })));
 const rows = () => document.querySelectorAll(".chat-row").length;
 const last = () => net.asked.at(-1) as Query;
-const more = () => document.querySelector<HTMLButtonElement>(".chat-more button");
+const more = () => document.querySelector<HTMLButtonElement>(".chat-rest button");
 const pick = (label: string, value: string) =>
   act(async () => {
     const field = document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
@@ -107,7 +107,7 @@ test("после 500 строк список зовёт в поиск, а не �
   await open();
   for (let step = 0; step < 9; step += 1) await act(async () => more()!.click());
   expect([rows(), last().limit, more()]).toEqual([500, 500, null]);
-  expect(document.querySelector(".chat-more")!.textContent).toBe(t.chat.listEnd(500));
+  expect(document.querySelector(".chat-rest")!.textContent).toBe(t.listEnd(500, 700));
 });
 
 test("другой вид списка начинает с 50 строк", async () => {

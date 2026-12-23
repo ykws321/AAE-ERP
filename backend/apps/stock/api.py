@@ -1,6 +1,6 @@
 """Раздел «Склад» (вкладка «Роли и экраны»: «Сборка и отгрузка»)."""
 
-from ninja import Router, Schema
+from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 from apps.orders.api import RowOut
@@ -19,17 +19,22 @@ class QueueOut(Schema):
 @router.get("/orders", response=QueueOut)
 @require_section("stock")
 @require_action("orders.ship")
-def orders(request, view: str = "pick", q: str = ""):
+def orders(request, view: str = "pick", q: str = "", limit: int = Query(50, ge=1, le=500)):
     """Очередь склада: pick — собрать, packed — собрано, ship — отгрузить, done — отгружено."""
-    return service.queue(request.user, view=view, q=q)
+    return service.queue(request.user, view=view, q=q, limit=limit)
 
 
 @router.get("/samples", response=SamplePage)
 @require_section("stock")
 @require_action("samples.issue")
-def samples(request, view: str = "requested", offset: int = 0):
+def samples(
+    request,
+    view: str = "requested",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+):
     """Образцы для склада: requested — выдать, issued — выдано. Цен в заявке нет."""
-    return page_out(service.samples(request.user, view=view, offset=offset))
+    return page_out(service.samples(request.user, view=view, offset=offset, limit=limit))
 
 
 @router.post("/samples/{request_id}/issue", response=SampleOut)

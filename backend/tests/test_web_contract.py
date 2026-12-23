@@ -17,6 +17,7 @@ from apps.deals import funnels
 from apps.jobs import service as jobs
 from apps.pricelists import service as prices
 from apps.vault import service as vault
+from apps.website import service as website
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS = (ROOT / "web" / "src" / "strings.ts").read_text(encoding="utf-8")
@@ -322,3 +323,16 @@ def test_every_auto_message_kind_has_a_label_and_a_rule():
     # Новый вид автосообщения без подписи на экране показал бы код (S102).
     assert nested("autoKinds") == set(campaigns.AUTO_KINDS)
     assert nested("autoWhen") == set(campaigns.AUTO_KINDS)
+
+
+def test_site_lists_name_their_limit():
+    """«Сайт» показывает последние строки и говорит, сколько их: предел в словах — предел сервера
+    (T62, круг 51)."""
+    said = {
+        "leadsHint": website.LEADS_SHOWN,
+        "versionsHint": website.VERSIONS_SHOWN,
+        "agentLast": website.ASKS_SHOWN,
+    }
+    for name, limit in said.items():
+        text = re.search(rf"^    {name}:.*?(?=^    \w+:)", STRINGS, re.S | re.M).group(0)
+        assert re.search(rf"последние {limit}\b", text.replace("\\u00a0", " ")), name

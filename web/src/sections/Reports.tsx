@@ -2,7 +2,7 @@ import { FileDown, Percent, Target } from "lucide-react";
 import { Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getJson, postFile } from "../api";
 import type { Me } from "../api";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, usePhone, useSize } from "../hooks";
 import { tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { saveFile } from "../prices";
@@ -24,7 +24,7 @@ import {
 import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, Reading, SectionHead, Tiles } from "../ui";
+import { Empty, ErrorLine, ListMore, Reading, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
@@ -87,11 +87,18 @@ function Cell({ column, row }: { column: ReportTable["columns"][number]; row: Re
   ));
 }
 
-function Table({ table }: { table: ReportTable }) {
+function Table({ table, exported }: { table: ReportTable; exported: boolean }) {
+  // Телефон: строка — карточка. 300 карточек подряд прятали следующую таблицу (T62).
+  const phone = usePhone();
+  const [size, more] = useSize(table.key);
   if (table.rows.length === 0) return null;
+  const rows = phone ? table.rows.slice(0, size) : table.rows;
   return (
     <section className="report-part">
       <h2>{r.tables[table.key] ?? table.key}</h2>
+      {table.total > table.rows.length && (
+        <p className="muted num">{r.cut(table.rows.length, table.total, exported)}</p>
+      )}
       <div className="report-table-wrap">
         <table className={asCards(table.columns) ? "report-table cards" : "report-table"}>
           <thead>
@@ -104,7 +111,7 @@ function Table({ table }: { table: ReportTable }) {
             </tr>
           </thead>
           <tbody>
-            {table.rows.map((row, index) => (
+            {rows.map((row, index) => (
               <tr key={index}>
                 {table.columns.map((column) => (
                   <td
@@ -120,6 +127,7 @@ function Table({ table }: { table: ReportTable }) {
           </tbody>
         </table>
       </div>
+      <ListMore shown={rows.length} total={table.rows.length} size={size} onMore={more} />
     </section>
   );
 }
@@ -351,7 +359,7 @@ export default function Reports({ me }: { me: Me }) {
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
           {shown.tables.map((table) => (
-            <Table key={table.key} table={table} />
+            <Table key={table.key} table={table} exported={setup?.export ?? false} />
           ))}
         </>
       )}

@@ -4,7 +4,14 @@ import { t } from "./strings";
 import type { Day, RoleDay } from "./types";
 
 const empty = { overdue: [], today: [], risk: [], due: [], leads: [], idle: [], open: 0, later: 0 };
-const day = (part: object) => ({ ...empty, ...part }) as unknown as Day;
+// Число вида — из «totals»: строк приходит не больше 50 (T62, круг 51).
+const day = (part: Record<string, unknown[]>, totals: object = {}) => {
+  const lists = { ...empty, ...part };
+  const { overdue, today, risk, due, leads, idle } = lists;
+  const sizes = Object.entries({ overdue, today, risk, due, leads, idle });
+  const own = Object.fromEntries(sizes.map(([name, rows]) => [name, rows.length]));
+  return { ...lists, totals: { ...own, ...totals } } as unknown as Day;
+};
 
 test("дел нет или день ещё грузится: 1 представление", () => {
   expect(dayViews(null, 0).map((item) => item.key)).toEqual(["all"]);
@@ -20,6 +27,11 @@ test("число складывает оба блока вида, пустой �
     ["clients", 1],
     ["deals", 2],
   ]);
+});
+
+test("список урезан — число вида полное", () => {
+  const views = dayViews(day({ overdue: [1], leads: [2] }, { overdue: 70, leads: 86 }), 0);
+  expect(views.map((item) => item.count)).toEqual([undefined, 70, 86]);
 });
 
 test("задачи тревожны, когда есть просрочка", () => {

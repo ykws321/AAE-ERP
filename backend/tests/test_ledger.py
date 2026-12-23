@@ -249,8 +249,8 @@ def test_margin_by_group_client_and_product():
     products = m.margin_by(rows, "product")
     assert [(row["product"], row["sold_qty"], row["margin_share"]) for row in products] == [
         ("А", Decimal(1), Decimal("40.0")), ("Б", Decimal(1), Decimal("-10.0"))]  # fmt: skip
-    assert [row["product"] for row in m.low_margin(products, 10)] == ["Б", "А"]
-    assert m.low_margin([{**products[0], "revenue_1c": Decimal(0)}], 10) == []
+    assert [row["product"] for row in m.low_margin(products)] == ["Б", "А"]
+    assert m.low_margin([{**products[0], "revenue_1c": Decimal(0)}]) == []
     assert m.margin([])["margin_share"] is None
     # Только возврат за период: −7 952 ÷ −63 400 не доля маржи.
     assert m.margin([rows[2]]) == {"revenue_1c": Decimal(-500), "cost_1c": Decimal(-300),

@@ -6,7 +6,7 @@ from typing import Literal
 
 from django.http import FileResponse, HttpResponse
 from django.utils.http import content_disposition_header
-from ninja import File, Form, Query, Router, Schema
+from ninja import Field, File, Form, Query, Router, Schema
 from ninja.files import UploadedFile
 from pydantic import StrictBool
 
@@ -87,7 +87,8 @@ class ListFilter(Schema):
     q: str = ""
     client_id: int | None = None
     mine: bool = False
-    offset: int = 0
+    offset: int = Field(0, ge=0)
+    limit: int = Field(service.LIST_LIMIT, ge=1, le=500)
 
 
 class TermsOut(Schema):
@@ -404,7 +405,7 @@ def onec_post(request, body: OnecPostIn):
 def list_orders(request, filters: Query[ListFilter]):
     return service.search(request.user, stage=filters.stage, q=filters.q,
                           client_id=filters.client_id, mine=filters.mine,
-                          offset=max(filters.offset, 0))  # fmt: skip
+                          offset=filters.offset, limit=filters.limit)  # fmt: skip
 
 
 @router.get("/attention", response=list[RowOut])

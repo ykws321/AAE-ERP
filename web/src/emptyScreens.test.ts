@@ -236,3 +236,16 @@ test.each([true, false])("агент сайта называет того, кт�
   expect(text().includes(`«${t.site.publish}»`)).toBe(can);
   expect(text().includes("выпускает директор")).toBe(!can);
 });
+
+// Экран держит последние команды и говорит об этом. Пока команд нет, говорить не о чем (круг 51).
+test.each([0, 1])("агент сайта называет предел списка только над командами: %s", async (count) => {
+  const site = { version: null, unpublished: [], problems: [], schema: {}, draft: {} };
+  const ask = { id: 1, text: "Проба", say: "", changes: [], state: "", at: "", by: "" };
+  answers = {
+    [`${API}/site`]: { ...site, can_publish: true, can_settings: false },
+    [`${API}/site/asks`]: [ask].slice(0, count),
+  };
+  await open(() => import("./sections/Site"), "agent");
+  expect(document.querySelectorAll(".site-asks > li")).toHaveLength(count);
+  expect(text().includes(t.site.agentLast)).toBe(count > 0);
+});

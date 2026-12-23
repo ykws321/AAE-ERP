@@ -5,10 +5,10 @@ import type { Me } from "../api";
 import { filledFunnels, stageName, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, useSize } from "../hooks";
 import { t } from "../strings";
 import type { Board, Deal } from "../types";
-import { Reading, StageBoard } from "../ui";
+import { ListMore, Reading, StageBoard } from "../ui";
 import DealWindow from "./DealWindow";
 import FunnelSettings from "./FunnelSettings";
 
@@ -79,10 +79,11 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   const [settings, setSettings] = useState(false);
+  const [size, more] = useSize(`${funnel}|${scope}`);
 
   useEffect(() => {
     let active = true;
-    getJson<Board>("/api/v1/deals/board", { funnel, scope })
+    getJson<Board>("/api/v1/deals/board", { funnel, scope, limit: size })
       .then((data) => {
         if (active) {
           setBoard({ ...data, funnel });
@@ -95,7 +96,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
     return () => {
       active = false;
     };
-  }, [funnel, scope, round, turn, again]);
+  }, [funnel, scope, size, round, turn, again]);
 
   const funnels = (meta?.funnels ?? [{ code: "new_client" }]).map((item) => item.code);
   const title = (code: string) => {
@@ -164,14 +165,22 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
               column.deals.length === 0 ? (
                 <p className="muted">{t.deals.empty}</p>
               ) : (
-                column.deals.map((deal) => (
-                  <DealCard
-                    key={deal.id}
-                    deal={deal}
-                    showOwner={scope === "all"}
-                    onOpen={() => setOpen(deal.id)}
+                <>
+                  {column.deals.map((deal) => (
+                    <DealCard
+                      key={deal.id}
+                      deal={deal}
+                      showOwner={scope === "all"}
+                      onOpen={() => setOpen(deal.id)}
+                    />
+                  ))}
+                  <ListMore
+                    shown={column.deals.length}
+                    total={column.total}
+                    size={size}
+                    onMore={more}
                   />
-                ))
+                </>
               ),
           }))}
         />

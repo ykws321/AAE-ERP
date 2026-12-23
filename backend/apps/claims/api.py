@@ -92,9 +92,11 @@ def many(request, items) -> list[dict]:
 @router.get("", response=ClaimPage)
 @require_section("claims")
 def listing(request, view: str = "accepted", client_id: int | None = None,
-            offset: int = Query(0, ge=0)):  # fmt: skip
+            offset: int = Query(0, ge=0),
+            limit: int = Query(service.PAGE, ge=1, le=500)):  # fmt: skip
     """Виды: accepted, check, decision, execution — этапы; closed — закрытые; all — все."""
-    data = service.listing(request.user, view=view, client_id=client_id, offset=offset)
+    data = service.listing(request.user, view=view, client_id=client_id, offset=offset,
+                           limit=limit)  # fmt: skip
     return {**data, "items": many(request, data["items"])}
 
 

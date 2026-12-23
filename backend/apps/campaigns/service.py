@@ -49,6 +49,7 @@ WEEK = timedelta(days=7)
 RESULT_DAYS = 14
 # Реклама не идёт раньше 9:00 и позже 20:00 по времени клиента.
 EARLIEST, LATEST = time(9, 0), time(20, 0)
+PAGE = 50  # кампаний в списке этапа сразу; больше — по «Показать ещё»
 MAX_NAME, MAX_TEXT = 120, 1000
 MAX_SUBJECT = 160  # тема письма кампании с почтового ящика (S75)
 STOP_LINE = "\n\nНе хотите получать рассылку — ответьте «стоп»."
@@ -658,7 +659,7 @@ def waiting_approval() -> int:
     return Campaign.objects.filter(status=Campaign.Status.APPROVAL).count()
 
 
-def listing(user, status: str = "") -> dict:
+def listing(user, status: str = "", limit: int = PAGE) -> dict:
     rows = _rows()
     counts = {name: 0 for name in Campaign.Status.values}
     for row in Campaign.objects.values("status").annotate(total=Count("id")).order_by():
@@ -667,7 +668,7 @@ def listing(user, status: str = "") -> dict:
         if status not in Campaign.Status.values:
             raise ApiProblem(422, "bad_status")
         rows = rows.filter(status=status)
-    return {"items": [out(row, user) for row in rows[:100]], "counts": counts}
+    return {"items": [out(row, user) for row in rows[:limit]], "counts": counts}
 
 
 def products(query: str) -> list[dict]:

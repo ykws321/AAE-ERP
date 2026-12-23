@@ -4,7 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatMoment, formatPack, momentFact } from "../format";
-import { problemText, useAgain, useSearch } from "../hooks";
+import { problemText, useAgain, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
@@ -12,6 +12,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  ListMore,
   Modal,
   NoteLine,
   Reading,
@@ -397,7 +398,8 @@ export default function Samples({ me }: { me: Me }) {
     (key) => setView(key as View),
   );
 
-  const load = useCallback(() => getJson<SamplePage>(API, { view }), [view]);
+  const [size, more] = useSize(view);
+  const load = useCallback(() => getJson<SamplePage>(API, { view, limit: size }), [view, size]);
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
   useEffect(() => {
@@ -423,6 +425,9 @@ export default function Samples({ me }: { me: Me }) {
             <SampleCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
+      )}
+      {shown && (
+        <ListMore shown={shown.items.length} total={shown.total} size={size} onMore={more} />
       )}
       {open !== null && (
         <SampleWindow

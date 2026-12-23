@@ -3,7 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from ninja import Router, Schema
+from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 
@@ -174,8 +174,8 @@ def setup(request):
 
 @router.get("", response=ListOut)
 @require_section("campaigns")
-def listing(request, status: str = ""):
-    return service.listing(request.user, status)
+def listing(request, status: str = "", limit: int = Query(service.PAGE, ge=1, le=500)):
+    return service.listing(request.user, status, limit)
 
 
 @router.post("/preview", response=PreviewOut)

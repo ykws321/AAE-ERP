@@ -82,6 +82,17 @@ export function useSearch<Row>(
 }
 const NO_ANSWER = { mark: "", rows: [], error: "" };
 
+// Сколько строк просит список (T62). «Показать ещё» просит больше, новый поиск или вид начинает
+// заново. Список читается целиком: после действия в окне он обновляется весь, а не 1-я страница.
+// LIST_MAX — предел сервера.
+const LIST_STEP = 50;
+export const LIST_MAX = 500;
+export function useSize(key: string): [size: number, more: () => void] {
+  const [asked, setAsked] = useState({ key, size: LIST_STEP });
+  const size = asked.key === key ? asked.size : LIST_STEP;
+  return [size, () => setAsked({ key, size: size + LIST_STEP })];
+}
+
 type Page<Item> = { total: number; items: Item[] };
 type Loaded<Item, Data> = { mark: string; data: Data | null; items: Item[]; error: string };
 

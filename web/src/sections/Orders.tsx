@@ -3,7 +3,7 @@ import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
-import { problemText, useAgain, useDebounced, useList, useSearch } from "../hooks";
+import { problemText, useAgain, useDebounced, useList, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
@@ -19,7 +19,16 @@ import {
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, Modal, Reading, SearchNote, SectionHead, StageBoard } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  ListMore,
+  Modal,
+  Reading,
+  SearchNote,
+  SectionHead,
+  StageBoard,
+} from "../ui";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -247,10 +256,13 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
   const [columns, setColumns] = useState<Record<string, OrderList> | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
+  const [size, more] = useSize("");
 
   useEffect(() => {
     let active = true;
-    Promise.all(OPEN_STAGES.map((stage) => getJson<OrderList>(`${API}/list`, { stage })))
+    Promise.all(
+      OPEN_STAGES.map((stage) => getJson<OrderList>(`${API}/list`, { stage, limit: size })),
+    )
       .then((pages) => {
         if (!active) return;
         setColumns(Object.fromEntries(OPEN_STAGES.map((stage, at) => [stage, pages[at]])));
@@ -260,7 +272,7 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
     return () => {
       active = false;
     };
-  }, [props.turn, again]);
+  }, [props.turn, size, again]);
 
   if (!columns || error) return <Reading error={error} onRetry={retry} />;
   return (
@@ -278,9 +290,12 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
             page.items.length === 0 ? (
               <p className="muted">{o.stageEmpty}</p>
             ) : (
-              page.items.map((row) => (
-                <OrderCard key={row.id} row={row} staged onOpen={() => props.onOpen(row.id)} />
-              ))
+              <>
+                {page.items.map((row) => (
+                  <OrderCard key={row.id} row={row} staged onOpen={() => props.onOpen(row.id)} />
+                ))}
+                <ListMore shown={page.items.length} total={page.total} size={size} onMore={more} />
+              </>
             ),
         };
       })}

@@ -177,7 +177,7 @@ def cancel(user, request_id: int, *, request=None) -> SampleRequest:
 
 
 def listing(user, *, view: str = "requested", deal_id: int | None = None,
-            client_id: int | None = None, offset: int = 0):  # fmt: skip
+            client_id: int | None = None, offset: int = 0, limit: int = PAGE):  # fmt: skip
     """Заявки по виду и счётчики видов. С deal_id или client_id — все заявки сделки, клиента."""
     rows = visible(user)
     if deal_id is not None or client_id is not None:
@@ -193,7 +193,7 @@ def listing(user, *, view: str = "requested", deal_id: int | None = None,
         raise ApiProblem(422, "sample_view")
     counts = {key: rows.filter(status__in=statuses).count() for key, statuses in VIEWS.items()}
     page = rows.filter(status__in=VIEWS[view]).prefetch_related("lines__product")
-    return {"items": list(page[offset : offset + PAGE]), "counts": counts, "total": counts[view]}
+    return {"items": list(page[offset : offset + limit]), "counts": counts, "total": counts[view]}
 
 
 def out(item: SampleRequest) -> dict:

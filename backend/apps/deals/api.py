@@ -113,6 +113,7 @@ class DayOut(Schema):
     open: int
     due: list[RhythmOut]
     risk: list[RhythmOut]
+    totals: dict[str, int]
 
 
 class StageSettingOut(Schema):
@@ -282,12 +283,18 @@ def meta(request):
 @router.get("/my-day", response=DayOut)
 @require_section("clients")
 @require_action("deals.work")
-def my_day(request, scope: str = Query("mine", pattern="^(mine|all)$")):
+def my_day(
+    request,
+    scope: str = Query("mine", pattern="^(mine|all)$"),
+    limit: int = Query(service.LIST_LIMIT, ge=1, le=500),
+):
     """Списки дня. Раздел «Мой день» видят роли, у которых есть и раздел «Клиенты»."""
-    day = service.my_day(request.user, scope)
+    day = service.my_day(request.user, scope, limit)
+    rhythm = service.rhythm_lists(request.user, scope, limit)
     return {
         **day,
-        **service.rhythm_lists(request.user, scope),
+        **rhythm,
+        "totals": {**day["totals"], **rhythm["totals"]},
         "overdue": [_task(task) for task in day["overdue"]],
         "today": [_task(task) for task in day["today"]],
         "leads": [_deal(deal) for deal in day["leads"]],
@@ -298,9 +305,14 @@ def my_day(request, scope: str = Query("mine", pattern="^(mine|all)$")):
 @router.get("/board", response=BoardOut)
 @require_section("clients")
 @require_action("deals.work")
-def board(request, funnel: str = "new_client", scope: str = Query("mine", pattern="^(mine|all)$")):
+def board(
+    request,
+    funnel: str = "new_client",
+    scope: str = Query("mine", pattern="^(mine|all)$"),
+    limit: int = Query(service.LIST_LIMIT, ge=1, le=500),
+):
     """Воронка: открытые сделки по этапам."""
-    data = service.board(request.user, funnel, scope)
+    data = service.board(request.user, funnel, scope, limit)
     return {
         **data,
         "stages": [

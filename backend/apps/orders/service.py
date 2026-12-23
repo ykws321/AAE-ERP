@@ -70,6 +70,7 @@ MAX_LIMIT = Decimal("1000000000000")
 CENT = Decimal("0.01")
 GRAM = Decimal("0.001")
 LIST_LIMIT = 50
+ATTENTION_LIMIT = 500  # «Ждут вас»: число раздела — длина списка, поэтому предел далеко (T62)
 FREQUENT = 12
 # Упаковка в другой единице: 500 г при базовой единице кг дают 0,5 кг.
 UNIT_FACTORS = {("г", "кг"): Decimal("0.001"), ("мл", "л"): Decimal("0.001")}
@@ -1462,7 +1463,7 @@ def _has_missing():
     return Exists(Line.objects.filter(order=OuterRef("pk"), missing=True))
 
 
-def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
+def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMIT) -> dict:
     """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада.
 
     Заказ стоит в 1 очереди. Документы и оплата готовы — он в «Отгрузить», даже если не собран.
@@ -1489,7 +1490,7 @@ def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
     }
     counts = {name: query.count() for name, query in sets.items()}
     order = ("-shipped_at", "-id") if view == "done" else ("stage_at", "id")
-    page = _counted(sets[view].select_related("client", "owner")).order_by(*order)[:LIST_LIMIT]
+    page = _counted(sets[view].select_related("client", "owner")).order_by(*order)[:limit]
     prices = sees_prices(user)
 
     def todo(row: Order) -> list[str]:
@@ -1580,7 +1581,7 @@ def attention(user) -> list[dict]:
     found: dict[int, tuple[Order, list[str]]] = {}
 
     def add(reason: str, query):
-        for order in query[:LIST_LIMIT]:
+        for order in query[:ATTENTION_LIMIT]:
             found.setdefault(order.pk, (order, []))[1].append(reason)
 
     if has_action(user, "orders.work"):
