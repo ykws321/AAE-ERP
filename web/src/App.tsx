@@ -59,7 +59,7 @@ import {
   rowMark,
 } from "./nav";
 import type { SectionViews } from "./nav";
-import { usePickedInView } from "./hooks";
+import { useCurrentInView, usePickedInView, useReveal } from "./hooks";
 import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
 import type { Place } from "./place";
 import Access from "./sections/Access";
@@ -583,9 +583,11 @@ function RailGroup(props: {
   const current = props.codes.includes(props.section);
   const Icon = GROUP_ICONS[props.group] ?? ListChecks;
   const name = t.shell.groups[props.group] ?? props.group;
+  // Группа раскрылась у нижнего края колонки: её разделы видны сразу.
+  const box = useReveal<HTMLDivElement>(props.wide && props.open);
   if (props.wide) {
     return (
-      <div className={props.open ? "rail-group open" : "rail-group"}>
+      <div className={props.open ? "rail-group open" : "rail-group"} ref={box}>
         <button
           type="button"
           className="rail-group-head"
@@ -829,6 +831,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     if (shell.current) shell.current.scrollTop = 0;
     if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }, [section, current]);
+  const rail = useCurrentInView<HTMLElement>(`${section} ${wide}`);
   const shellClass = ["shell", column && "has-views", wide && "rail-wide"]
     .filter(Boolean)
     .join(" ");
@@ -860,7 +863,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             <Mark />
             <Brand />
           </div>
-          <nav className="nav" aria-label={t.navLabel}>
+          <nav className="nav" aria-label={t.navLabel} ref={rail}>
             <RailItems
               entries={entries}
               role={me.role}

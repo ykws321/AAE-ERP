@@ -163,6 +163,66 @@ export function usePickedInView<T extends HTMLElement>(mark: unknown) {
   return row;
 }
 
+// Невысокое окно: колонка разделов прокручивается, и открытый раздел стоял за её краем (T62, круг
+// 49). Запас у края — тень и часть соседнего пункта: видно, что список идёт дальше. Полоса сверху
+// меняет высоту колонки, поэтому место проверяем и при смене размера.
+const LIST_EDGE = 24;
+export function useCurrentInView<T extends HTMLElement>(mark: unknown) {
+  const list = useRef<T>(null);
+  useEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    const show = () => {
+      const item = box.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!item) return;
+      const [a, b] = [box.getBoundingClientRect(), item.getBoundingClientRect()];
+      if (b.top < a.top + LIST_EDGE) box.scrollTop -= a.top + LIST_EDGE - b.top;
+      else if (b.bottom > a.bottom - LIST_EDGE) box.scrollTop += b.bottom - a.bottom + LIST_EDGE;
+    };
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const size = new ResizeObserver(show);
+    size.observe(box);
+    return () => size.disconnect();
+  }, [mark]);
+  return list;
+}
+
+// Лента диалога остаётся у последнего сообщения (T62, круг 49). Черновик агента, полоса «Проверка
+// оплат» и длинный ответ сжимали её снизу, фото росло после загрузки — и вопрос клиента уходил за
+// край. Человек читает выше — лента стоит на месте.
+const END_GAP = 40;
+export function useStaysAtEnd<T extends HTMLElement>(mark: unknown) {
+  const list = useRef<T>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    // Прокрутка вместе со сменой размера — не человек: место решит смена размера ниже.
+    let seen = "";
+    const size = () => `${box.clientHeight}:${box.scrollHeight}`;
+    const note = () => {
+      if (size() !== seen) return;
+      atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < END_GAP;
+    };
+    box.addEventListener("scroll", note, { passive: true });
+    const watch =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            seen = size();
+            if (atEnd.current) box.scrollTop = box.scrollHeight;
+          });
+    watch?.observe(box);
+    for (const row of box.children) watch?.observe(row);
+    return () => {
+      box.removeEventListener("scroll", note);
+      watch?.disconnect();
+    };
+  }, [mark]);
+  return list;
+}
+
 // Строка раскрылась под кнопкой: у нижнего края экрана новое уходило под меню, и казалось, что
 // нажатие не сработало (T62). Место под верхнюю строку и меню держит scroll-padding каркаса.
 export function useReveal<T extends HTMLElement>(open: unknown) {

@@ -181,6 +181,14 @@ describe("вид окна не зависит от места, откуда ег
     );
   });
 
+  // Ноутбук с крупным масштабом: окно 1093×520. От ленты над черновиком оставалось 90 px.
+  it("в невысоком окне черновик агента не забирает место у ленты", () => {
+    const low = styles.split("@media (min-width: 861px) and (max-height: 679px) {")[1] ?? "";
+    expect(low).toMatch(/^\s*\.draft \{\s*gap: 6px;\s*padding-block: 8px;/);
+    expect(low).toMatch(/^ {2}\.draft \.actions button \{\s*min-height: 36px;/m);
+    expect(/^\.draft \.actions \{[^}]*\}/m.exec(styles)?.[0]).toContain("padding-top: 0;");
+  });
+
   it("строка о шлюзе не прижата к карточке номера", () => {
     expect(styles).toMatch(/^\.numbers \+ \.muted \{\s*margin-top: var\(--gap\);/m);
   });

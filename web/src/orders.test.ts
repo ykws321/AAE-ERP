@@ -309,7 +309,9 @@ test("главное действие заказа — шаг этапа, а н�
   expect(mainAction("reserve", all)).toBe("upload");
   expect(mainAction("documents", all)).toBe("handed");
   expect(mainAction("payment", all)).toBe("pay");
-  expect(mainAction("shipment", all)).toBe("ship");
+  // Метка «Соберите заказ» и главная кнопка зовут к 1 делу. Собран — остаётся «Отгружено».
+  expect(mainAction("shipment", all)).toBe("pack");
+  expect(mainAction("shipment", ["ship", "unpack", "pay", "picking"])).toBe("ship");
 });
 
 test("нет права на шаг этапа: склад видит «Собран», чтение — без главного действия", () => {
