@@ -92,10 +92,11 @@ export function watchBack(go: (place: Place | null) => boolean): () => void {
 }
 
 // Окно, меню или диалог поверх места: «Назад» закрывает его, пока on.
-export function useLayer(on: boolean, close: Close): void {
+// stayed растёт, когда окно отказалось закрыться: следующий «Назад» снова придёт к нему.
+export function useLayer(on: boolean, close: Close, stayed = 0): void {
   const latest = useRef(close);
   useLayoutEffect(() => {
     latest.current = close;
   });
-  useEffect(() => (on ? openLayer(() => latest.current()) : undefined), [on]);
+  useEffect(() => (on ? openLayer(() => latest.current()) : undefined), [on, stayed]);
 }

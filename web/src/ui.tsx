@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -21,6 +22,7 @@ import { PageHeading } from "./nav";
 import { useLayer } from "./place";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
+import { forgetWindow, hasTyped, noteField } from "./typed";
 import { showInWindow, startFocus } from "./windowFocus";
 
 // Заголовок страницы: каркас знает представление и раздел, раздел только ставит место.
@@ -388,17 +390,49 @@ export function Modal(props: {
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  const [stayed, setStayed] = useState(0);
   useLeave(box);
   // «Назад» закрывает окно так же, как крестик (D-201).
-  useLayer(true, () => {
-    if (!box.current?.open) return false;
-    leave();
-  });
+  useLayer(
+    true,
+    () => {
+      if (!box.current?.open) return false;
+      void leave();
+    },
+    stayed,
+  );
+  useEffect(() => {
+    const dialog = box.current;
+    return () => forgetWindow(dialog);
+  }, []);
 
-  function leave() {
-    if (!props.beforeClose) box.current?.close();
-    else void props.beforeClose().then((ready) => ready && box.current?.close());
+  // Окно с автосохранением ждёт запись, окно с набранным текстом спрашивает (D-210).
+  async function leave() {
+    const ready = props.beforeClose
+      ? await props.beforeClose()
+      : !hasTyped(box.current) || window.confirm(t.leaveTyped);
+    if (ready) box.current?.close();
+    else setStayed((value) => value + 1);
   }
+
+  // Esc берём сами: Chrome со 2-го Esc подряд закрывает окно, не слушая отказа. Меню в окне
+  // слышит клавишу раньше и гасит её. Поиск с текстом сначала очищает браузер.
+  const escape = useRef(leave);
+  useLayoutEffect(() => {
+    escape.current = leave;
+  });
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const at = document.activeElement;
+      if (!box.current || at?.closest("dialog") !== box.current) return;
+      if (at instanceof HTMLInputElement && at.type === "search" && at.value) return;
+      event.preventDefault();
+      void escape.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
 
   useEffect(() => {
     const dialog = box.current;
@@ -418,13 +452,14 @@ export function Modal(props: {
       aria-labelledby={heading}
       onClose={props.onClose}
       onCancel={(event) => {
-        // Клавиша Esc: у окна с автосохранением она ждёт ответ, как крестик.
-        if (!props.beforeClose || event.target !== box.current) return;
+        // Закрытие браузером, например жестом телефона: так же, как крестик.
+        if (event.target !== box.current) return;
         event.preventDefault();
-        leave();
+        void leave();
       }}
+      onFocus={(event) => noteField(box.current, event.target)}
       onClick={(event) => {
-        if (!props.sticky && event.target === box.current) leave();
+        if (!props.sticky && event.target === box.current) void leave();
       }}
     >
       <header className="modal-head">
@@ -434,7 +469,7 @@ export function Modal(props: {
           type="button"
           aria-label={t.close}
           title={t.close}
-          onClick={leave}
+          onClick={() => void leave()}
         >
           <X aria-hidden="true" />
         </button>

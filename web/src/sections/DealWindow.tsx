@@ -10,6 +10,7 @@ import { problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { DealFull, RhythmSignal } from "../types";
 import { FaultLine, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
@@ -42,9 +43,15 @@ export default function DealWindow(props: {
   // Этапы воронки приходят отдельным ответом: ряд ставим к этапу, когда пришли оба.
   const strip = usePickedInView<HTMLOListElement>(meta && deal?.stage);
 
-  function show(next: DealFull) {
+  // Квалификацию пишет своя кнопка. Другой шаг сделки её правку не стирает (D-210).
+  function show(next: DealFull, before?: DealFull) {
     setDeal(next);
-    setFacts(next.facts);
+    setFacts((typed) => {
+      const kept = Object.entries(typed).filter(
+        ([name, value]) => before && value !== (before.facts[name] ?? ""),
+      );
+      return { ...next.facts, ...Object.fromEntries(kept) };
+    });
   }
 
   useEffect(() => {
@@ -61,12 +68,14 @@ export default function DealWindow(props: {
     };
   }, [props.dealId, again]);
 
-  async function send(path: string, body: object = {}) {
+  async function send(path: string, body: object = {}, part?: Element | null) {
     setBusy(true);
     setFault(null);
     try {
-      show(await postJson<DealFull>(`${DEALS}/${props.dealId}${path}`, body));
+      const next = await postJson<DealFull>(`${DEALS}/${props.dealId}${path}`, body);
+      show(next, path === "/facts" ? undefined : (deal ?? undefined));
       setChanged(true);
+      if (path === "/facts") windowSaved(part);
       return true;
     } catch (problem) {
       setFault({ at: path, text: problemText(problem) });
@@ -81,7 +90,7 @@ export default function DealWindow(props: {
     setFault(null);
     try {
       await postJson(`${DEALS}/tasks/${taskId}/done`);
-      show(await getJson<DealFull>(`${DEALS}/${props.dealId}`));
+      show(await getJson<DealFull>(`${DEALS}/${props.dealId}`), deal ?? undefined);
       setChanged(true);
     } catch (problem) {
       setFault({ at: "/done", text: problemText(problem) });
@@ -353,7 +362,9 @@ export default function DealWindow(props: {
                   className="ghost"
                   type="button"
                   disabled={busy}
-                  onClick={() => void send("/facts", facts)}
+                  onClick={(event) =>
+                    void send("/facts", facts, event.currentTarget.closest("section"))
+                  }
                 >
                   {t.deals.saveFacts}
                 </button>

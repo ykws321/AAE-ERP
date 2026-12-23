@@ -34,7 +34,7 @@ export default function Stock({ me }: { me: Me }) {
   const [view, setView] = useStartView<string>("pick");
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
-  const [data, setData] = useState<OfView<StockQueue> | null>(null);
+  const [data, setData] = useState<(OfView<StockQueue> & { query: string }) | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
@@ -82,11 +82,11 @@ export default function Stock({ me }: { me: Me }) {
     load()
       .then((page) => {
         if (mine !== ask.current) return;
-        setData({ ...page, view });
+        setData({ ...page, view, query });
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [load, turn, view]);
+  }, [load, turn, view, query]);
 
   // Заявки на образцы: счётчики видны во всех видах склада.
   useEffect(() => {
@@ -144,7 +144,6 @@ export default function Stock({ me }: { me: Me }) {
         <StockOrders
           text={text}
           setText={setText}
-          query={query}
           view={view}
           data={shownOrders}
           error={error}
@@ -181,16 +180,16 @@ export default function Stock({ me }: { me: Me }) {
 function StockOrders(props: {
   text: string;
   setText: (value: string) => void;
-  query: string;
   view: string;
-  data: StockQueue | null;
+  // query — поиск, на который пришёл этот ответ: новый поиск ещё в пути.
+  data: (StockQueue & { query: string }) | null;
   error: string;
   retry: () => void;
   onOpen: (id: number) => void;
   // Конец списка: «Показать ещё».
   children: ReactNode;
 }) {
-  const { data, error, query, view } = props;
+  const { data, error, view } = props;
   return (
     <>
       <div className="toolbar">
@@ -208,7 +207,9 @@ function StockOrders(props: {
       {error && <ErrorLine text={error} onRetry={props.retry} />}
       {!data && !error && <p className="muted loading">{t.loading}</p>}
       {data && data.items.length === 0 && (
-        <Empty title={s.empty[view as (typeof VIEWS)[number]]} hint={query ? s.emptySearch : ""} />
+        <Empty
+          title={data.query ? t.orders.nothingFound : s.empty[view as (typeof VIEWS)[number]]}
+        />
       )}
       {data && data.items.length > 0 && (
         <div className="order-attention">

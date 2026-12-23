@@ -3,10 +3,11 @@ import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatMoment, formatPack, momentFact } from "../format";
+import { DOT, formatPack, momentFact } from "../format";
 import { problemText, useAgain, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { Product, ProductPage, SamplePage, SampleRequest } from "../types";
 import {
   Empty,
@@ -54,7 +55,9 @@ export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDe
           .join("; ")}
       </small>
       <small>
-        {[row.owner, formatMoment(row.issued_at ?? row.created_at)].filter(Boolean).join(DOT)}
+        {[row.owner, momentFact(s.issuedAt, row.issued_at) || momentFact(s.created, row.created_at)]
+          .filter(Boolean)
+          .join(DOT)}
       </small>
     </button>
   );
@@ -99,14 +102,16 @@ export function SampleWindow(props: {
     };
   }, [props.sampleId, props.sample, again]);
 
-  async function run(at: string, path: string, body: object, done: string) {
+  async function run(at: string, path: string, body: object, done: string, form?: Element) {
     setBusy(true);
     setFault(null);
     setNote(null);
     try {
       const next = await postJson<SampleRequest>(path, body);
       setItem(next);
-      setTech(next.tech_note);
+      // Итог и выдача не стирают набранную заметку технолога (D-210).
+      if (at === "tech") setTech(next.tech_note);
+      if (form) windowSaved(form);
       setChanged(true);
       setNote({ ok: true, text: done });
     } catch (problem) {
@@ -194,7 +199,8 @@ export function SampleWindow(props: {
                   className="form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void run("tech", `${API}/${item.id}/tech-note`, { note: tech }, t.saved);
+                    const path = `${API}/${item.id}/tech-note`;
+                    void run("tech", path, { note: tech }, t.saved, event.currentTarget);
                   }}
                 >
                   <label className="field">

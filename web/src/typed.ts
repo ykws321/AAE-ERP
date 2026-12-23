@@ -1,0 +1,79 @@
+// Набранное, но не записанное (D-210). Крестик, Esc, «Назад» и клик мимо окна не стирают форму
+// молча: окно спрашивает. «Отмена» не спрашивает: человек уже сказал, что запись не нужна.
+// Недописанный ответ клиенту ждёт в своём диалоге, пока открыта вкладка.
+
+// Поля, где человек печатает. Поиск, списки и флажки не в счёт: их выбор повторяют за секунду.
+// Пароль не в счёт: браузер подставляет его сам.
+const TYPED = ["text", "tel", "email", "number", "date", "url"];
+type Field = HTMLInputElement | HTMLTextAreaElement;
+
+function fieldOf(target: EventTarget | null): Field | null {
+  if (target instanceof HTMLTextAreaElement) return target;
+  return target instanceof HTMLInputElement && TYPED.includes(target.type) ? target : null;
+}
+
+// Что стояло в поле, когда человек в него вошёл.
+const windows = new Map<Element, Map<Field, string>>();
+
+// Курсор вошёл в поле окна: запоминаем значение до правки.
+export function noteField(box: Element | null, target: EventTarget | null): void {
+  const field = fieldOf(target);
+  if (!box || !field || field.closest("dialog") !== box) return;
+  const seen = windows.get(box) ?? new Map<Field, string>();
+  if (!seen.has(field)) seen.set(field, field.value);
+  windows.set(box, seen);
+}
+
+// Поле, которого на экране больше нет, не держит окно: его шаг уже сделан.
+export function hasTyped(box: Element | null): boolean {
+  const seen = box ? windows.get(box) : undefined;
+  return [...(seen ?? [])].some(([field, was]) => field.isConnected && field.value !== was);
+}
+
+export function forgetWindow(box: Element | null): void {
+  if (box) windows.delete(box);
+}
+
+// Окно записало форму и осталось открытым: теперь она без правок. Зовёт само окно.
+// part — форма, которую записала кнопка: набранное в соседней форме окна ещё держит окно.
+export function windowSaved(part?: Element | null): void {
+  for (const seen of windows.values())
+    for (const field of [...seen.keys()]) if (!part || part.contains(field)) seen.delete(field);
+  // Курсор остался в поле: следующая правка считается от записанного значения.
+  window.setTimeout(() => {
+    const field = document.activeElement;
+    noteField(field?.closest("dialog") ?? null, field);
+  });
+}
+
+// Форма без правок: то же, что записано. Кнопка следующего шага записывает правки до шага.
+export const same = (now: unknown, saved: unknown): boolean =>
+  JSON.stringify(now) === JSON.stringify(saved);
+
+type Draft = { text: string; files: File[] };
+const drafts = new Map<number, Draft>();
+
+export const draftText = (dialog: number): string => drafts.get(dialog)?.text ?? "";
+export const draftFiles = (dialog: number): File[] => drafts.get(dialog)?.files ?? [];
+
+export function keepDraft(dialog: number, part: Partial<Draft>): void {
+  const next = { text: draftText(dialog), files: draftFiles(dialog), ...part };
+  if (next.text.trim() || next.files.length > 0) drafts.set(dialog, next);
+  else drafts.delete(dialog);
+}
+
+// Выход и чужой экран («Смотреть как»): следующий человек не видит чужой ответ,
+// и браузер не держит страницу вопросом.
+export function forgetTyped(): void {
+  drafts.clear();
+  windows.clear();
+}
+
+// Вкладку закрывают или обновляют: браузер спросит сам, если есть что терять.
+export function watchLeaving(): () => void {
+  const ask = (event: BeforeUnloadEvent) => {
+    if (drafts.size > 0 || [...windows.keys()].some(hasTyped)) event.preventDefault();
+  };
+  window.addEventListener("beforeunload", ask);
+  return () => window.removeEventListener("beforeunload", ask);
+}

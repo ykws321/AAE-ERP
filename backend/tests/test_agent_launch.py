@@ -757,6 +757,9 @@ def test_journal_review_readiness_and_costs(client, world, model, clock):
     assert AuditLog.objects.get(action="agent.runs_opened").actor == world["head"]
     assert client.get(f"{AGENT}/runs", {"q": "Айгуль"}).json()["total"] == 3  # журнал — все
     assert client.get(f"{AGENT}/runs", {"q": "Никто"}).json()["total"] == 0
+    number = Dialog.objects.get(chat_id=JID).phone[-10:]
+    for query in (f"8{number}", f"+7 ({number[:3]}) {number[3:6]}-{number[6:]}", number[:6]):
+        assert client.get(f"{AGENT}/runs", {"q": query}).json()["total"] == 3, query
     by_status = client.get(f"{AGENT}/runs", {"status": "sent"}).json()
     assert by_status["total"] == 1 and by_status["items"][0]["delivery"] == "sent"
     assert {row["delivery"] for row in page["items"] if row["status"] == "shadow"} == {""}

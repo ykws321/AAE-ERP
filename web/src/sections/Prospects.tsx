@@ -7,6 +7,7 @@ import { problemText, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
+import { windowSaved } from "../typed";
 import type {
   Prospect,
   ProspectCriteria,
@@ -583,6 +584,7 @@ function TouchWindow(props: {
     setError("");
     try {
       setResult(await postJson(`${API}/touch`, { ids: props.ids, channel_id: channel, text }));
+      windowSaved();
     } catch (problem) {
       setError(problemText(problem));
     } finally {

@@ -56,6 +56,7 @@ import type {
   ChatQuote,
   ChatStart,
 } from "../types";
+import { draftText, keepDraft } from "../typed";
 import { ErrorLine, ListMore, PageTitle, Reading } from "../ui";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
@@ -481,14 +482,12 @@ function Feed(props: {
   reason: (dialog: ChatDialog) => string;
   onBack: () => void;
   onChange: () => void;
-  // Черновик в поле ввода: «Написать» с экрана дня (S35).
-  startText?: string;
 }) {
   const { dialogId, onChange } = props;
   const [feed, setFeed] = useState<ChatFeed | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [more, setMore] = useState(true);
-  const [text, setText] = useState(props.startText ?? "");
+  const [text, setText] = useState(() => draftText(dialogId));
   const [error, setError] = useState("");
   // Лента читается раз в 5 секунд: своя ошибка уходит с первым ответом, а «не отправлено» стоит,
   // пока человек не нажмёт кнопку снова. «Повторить» — только для чтения.
@@ -500,7 +499,6 @@ function Feed(props: {
   const [menu, setMenu] = useState<{ id: number; up: boolean } | null>(null);
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
-  const draft = useRef("");
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [forwarding, setForwarding] = useState<number[] | null>(null);
@@ -613,9 +611,15 @@ function Feed(props: {
     setMenu({ id: message.id, up: opensUp(bottom, window.innerHeight) });
   }
 
+  // Недописанный ответ ждёт в своём диалоге (D-210). Правка отправленного — не ответ.
+  function write(value: string) {
+    setText(value);
+    if (!editing) keepDraft(dialogId, { text: value });
+  }
+
   function stopEditing() {
     setEditing(null);
-    setText(draft.current);
+    setText(draftText(dialogId));
   }
 
   async function copy(value: string) {
@@ -643,7 +647,6 @@ function Feed(props: {
       void act(() => postJson(`${url}/star`, { on: !message.starred }));
     } else if (action === "edit") {
       setReply(null);
-      if (!editing) draft.current = text;
       setEditing(message);
       setText(message.text);
     } else if (action === "note") {
@@ -977,7 +980,7 @@ function Feed(props: {
               dialogId={dialogId}
               waitingId={feed.items.at(-1)?.direction === "in" ? (feed.items.at(-1)?.id ?? 0) : 0}
               canSend={feed.can_send}
-              onUse={setText}
+              onUse={write}
               onAttach={(files) =>
                 void act(async () => {
                   for (const file of files) {
@@ -995,7 +998,7 @@ function Feed(props: {
           <Composer
             dialogId={dialogId}
             text={text}
-            setText={setText}
+            setText={write}
             blocked={Boolean(feed.compose.blocked)}
             busy={busy}
             act={act}
@@ -1043,7 +1046,11 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
   const query = useDebounced(text);
   const [size, more] = useSize(`${channel}|${query}|${kind}`);
   const [total, setTotal] = useState(0);
-  const [open, setOpen] = useState<number | null>(start.id);
+  const [open, setOpen] = useState<number | null>(() => {
+    // «Написать» с экрана дня (S35) кладёт текст в поле ответа 1 раз: после отправки он не вернётся.
+    if (start.id !== null && start.text) keepDraft(start.id, { text: start.text });
+    return start.id;
+  });
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
@@ -1223,7 +1230,9 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                       <span>
                         {dialog.is_personal
                           ? t.chat.personal
-                          : lastLine(dialog.last_text, dialog.last_kind)}
+                          : open !== dialog.id && draftText(dialog.id)
+                            ? t.chat.unfinished(draftText(dialog.id))
+                            : lastLine(dialog.last_text, dialog.last_kind)}
                       </span>
                       {dialog.unread > 0 && (
                         <i className="num" aria-label={t.chat.unread(dialog.unread)}>
@@ -1274,7 +1283,6 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}
-              startText={open === start.id ? start.text : undefined}
             />
           )}
         </div>

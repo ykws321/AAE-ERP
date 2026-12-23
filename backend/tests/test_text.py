@@ -2,7 +2,7 @@
 
 import pytest
 
-from config.text import ascii_digits, number_text
+from config.text import ascii_digits, number_text, phone_like
 
 
 def test_ascii_digits_keeps_only_decimal_digits():
@@ -28,3 +28,8 @@ def test_ascii_digits_keeps_only_decimal_digits():
 )
 def test_number_text(text, longest, wanted):
     assert number_text(text, longest) == wanted
+
+
+def test_phone_like_needs_enough_digits():
+    assert phone_like("phone", "кафе") is None and phone_like("phone", "12") is None
+    assert phone_like("phone", "123") is None and phone_like("phone", "123", 3) is not None

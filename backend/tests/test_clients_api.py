@@ -373,6 +373,7 @@ def test_search_filters_and_paging(client, head):
     assert names(q="ромашка") == ['ТОО "Ромашка"']
     assert names(q="ТОО Ромашка") == ['ТОО "Ромашка"']
     assert names(q="8 777 000-00-02") == ['ТОО "Ромашка"']
+    assert names(q="8 777 000") == names(q="+7 777 000") != []  # номер ещё не набран до конца
     assert names(q="айгуль") == ['ТОО "Ромашка"']
     assert names(q="нет такого") == []
     assert names(city="Астана") == ["Лютик"]

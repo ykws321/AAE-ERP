@@ -5,6 +5,7 @@ import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { ClientAct } from "../types";
 import { ErrorLine, Reading } from "../ui";
 
@@ -51,11 +52,13 @@ export default function ActPart(props: { clientId: number }) {
 
   async function ask(event: FormEvent) {
     event.preventDefault();
+    const form = event.currentTarget;
     setBusy(true);
     setError("");
     try {
       const act = await postJson<ClientAct>(url, period);
       setActs((rows) => [act, ...(rows ?? []).filter((row) => row.id !== act.id)]);
+      windowSaved(form);
     } catch (problem) {
       setError(problemText(problem));
     } finally {

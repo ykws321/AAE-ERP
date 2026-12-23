@@ -36,7 +36,7 @@ export default function PriceHistory({ me }: { me: Me }) {
         {list.data && <span className="count num">{p.historyCount(total)}</span>}
       </div>
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && <Empty title={p.historyEmpty} />}
+      {list.data && total === 0 && <Empty title={mine ? p.historyMineEmpty : p.historyEmpty} />}
       {list.items.length > 0 && (
         <ul className="file-list" aria-busy={list.busy}>
           {list.items.map((row) => {

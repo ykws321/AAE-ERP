@@ -16,6 +16,7 @@ from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
+from config.text import phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Launch, LearnCall, Policy, Run
@@ -551,10 +552,9 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
         rows = rows.filter(review=review)
     text = " ".join(str(query or "").split())
     if text:
-        rows = rows.filter(
-            Q(dialog__title__icontains=text) | Q(dialog__phone__icontains=text)
-            | Q(dialog__client__name__icontains=text)
-        )  # fmt: skip
+        found = Q(dialog__title__icontains=text) | Q(dialog__client__name__icontains=text)
+        phone = phone_like("dialog__phone", text)
+        rows = rows.filter(found if phone is None else found | phone)
     total = rows.count()
     page = list(rows[offset : offset + min(limit, 100)])
     if page:

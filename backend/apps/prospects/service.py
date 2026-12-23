@@ -21,6 +21,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.orders import service as orders
 from config.errors import ApiProblem
+from config.text import phone_like
 
 from . import source
 from .models import Criteria, CriteriaVersion, Prospect
@@ -230,7 +231,9 @@ def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
     elif fit == "no":
         rows = rows.filter(fit=False)
     if q:
-        rows = rows.filter(Q(name__icontains=q) | Q(rubric__icontains=q) | Q(phone__contains=q))
+        found = Q(name__icontains=q) | Q(rubric__icontains=q)
+        phone = phone_like("phone", q)
+        rows = rows.filter(found if phone is None else found | phone)
     total = rows.count()
     return list(rows.order_by("-fit", "-score", "id")[offset : offset + PAGE]), total
 

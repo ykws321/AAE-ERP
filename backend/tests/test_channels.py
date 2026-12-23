@@ -1862,6 +1862,10 @@ def test_feed_pages_search_and_read_mark(client, staff, gw):
 
     assert found("сери") == ["Серик"] and found("555 66") == ["Серик"] and found("нет") == []
     assert found("５５５ ６６") == ["Серик"]  # цифры полной ширины ищут как 0–9
+    # Номер в базе — «+7701…», а человек пишет «8 701…», со скобками и по частям (T62, круг 52).
+    for query in ("8 701 555 66 77", "+7 (701) 555-66-77", "87015556677", "8701555", "701 5556677"):
+        assert found(query) == ["Серик"], query
+    assert found("8 555 66") == [] and found("301 555 66 77") == []
     assert found("") == ["Серик", "Айгуль"]  # новые диалоги сверху
     assert post_json(client, f"{CHAT}/dialogs/{dialog.pk}/read").json()["unread"] == 0
     assert Dialog.objects.get(pk=dialog.pk).unread == 0

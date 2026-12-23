@@ -14,6 +14,7 @@ import {
 import { DOT, formatMoney } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
 import { ErrorLine, Modal, Reading } from "../ui";
 
@@ -494,6 +495,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       if (grid) show(grid);
       else setOpen(null);
       setNote(done);
+      windowSaved();
       if (grid?.status !== "draft") setChanged(true);
     } catch (problem) {
       setError(problemText(problem));

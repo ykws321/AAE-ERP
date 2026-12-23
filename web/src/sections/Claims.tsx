@@ -10,6 +10,7 @@ import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
 import { nameText } from "../dialogName";
+import { same, windowSaved } from "../typed";
 import {
   Empty,
   ErrorLine,
@@ -97,12 +98,19 @@ function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product |
   );
 }
 
+const submitterOf = (event: FormEvent) =>
+  (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+
+// Кнопка «Передать на проверку» стоит под фото, вне формы: форму называет по имени.
+const FACTS = "claim-facts";
+
 // Данные претензии: заказ клиента, товар, партия, что не так. Новая претензия и правка.
 function ClaimFacts(props: {
   clientId: number;
   claim: Claim | null;
   busy: boolean;
-  onSave: (body: Record<string, unknown>) => void;
+  // hand — нажали «Передать на проверку»: правки формы пишутся до шага. null — правок нет.
+  onSave: (body: Record<string, unknown> | null, hand: boolean) => void;
   // Сервер отказал: строка стоит над кнопкой формы.
   refused: ReactNode;
 }) {
@@ -127,16 +135,25 @@ function ClaimFacts(props: {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    props.onSave({
+    const body = {
       order_id: order ? Number(order) : null,
       product_id: product?.id ?? null,
       batch,
       problem,
-    });
+    };
+    const { claim } = props;
+    const kept = claim && {
+      order_id: claim.order_id,
+      product_id: claim.product?.id ?? null,
+      batch: claim.batch,
+      problem: claim.problem,
+    };
+    const hand = submitterOf(event)?.value === "hand";
+    props.onSave(hand && same(body, kept) ? null : body, hand);
   }
 
   return (
-    <form className="form" onSubmit={save}>
+    <form id={FACTS} className="form" onSubmit={save}>
       <div className="pair">
         <label className="field">
           {c.order}
@@ -211,7 +228,9 @@ export function ClaimWindow(props: {
     try {
       setItem(await work());
       setChanged(true);
-      setText("");
+      if (at === "") windowSaved();
+      // Фото не стирает набранный итог проверки: его пишет своя кнопка (D-210).
+      if (at !== "/photos") setText("");
       setNote({ ok: true, text: done });
     } catch (problem) {
       setFault({ at, text: problemText(problem) });
@@ -228,6 +247,19 @@ export function ClaimWindow(props: {
     can("claims.create");
   const step = (end: string, body: object, done: string) =>
     void run(end, () => postJson<Claim>(path(end), body), done);
+  const toCheck = (facts: object | null) =>
+    void run(
+      "/to-check",
+      async () => {
+        if (facts) {
+          setItem(await postJson<Claim>(path(), facts));
+          setChanged(true);
+          windowSaved();
+        }
+        return postJson<Claim>(path("/to-check"), {});
+      },
+      c.status.check,
+    );
 
   return (
     <Modal title={c.title(props.claimId)} onClose={() => props.onClose(changed)} wide>
@@ -258,7 +290,7 @@ export function ClaimWindow(props: {
                 clientId={item.client.id}
                 claim={item}
                 busy={busy}
-                onSave={(body) => step("", body, t.saved)}
+                onSave={(body, hand) => (hand ? toCheck(body) : step("", body ?? {}, t.saved))}
                 refused={<FaultLine fault={fault} at="" />}
               />
             </section>
@@ -336,12 +368,7 @@ export function ClaimWindow(props: {
             <>
               <FaultLine fault={fault} at="/to-check" />
               <div className="actions">
-                <button
-                  className="primary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => step("/to-check", {}, c.status.check)}
-                >
+                <button className="primary" type="submit" form={FACTS} value="hand" disabled={busy}>
                   {c.toCheck}
                 </button>
               </div>

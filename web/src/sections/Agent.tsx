@@ -692,6 +692,7 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
   );
   const [changed, setChanged] = useState<Record<number, AgentRun>>({});
   const total = list.data?.total ?? 0;
+  const filtered = Boolean(status || skill || review || late);
 
   return (
     <>
@@ -750,7 +751,9 @@ function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
         </div>
       )}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && <Empty title={todo ? p.noTodo : p.noRuns} />}
+      {list.data && total === 0 && (
+        <Empty title={todo ? p.noTodo : filtered ? p.nothingFound : p.noRuns} />
+      )}
       <ul className="agent-runs">
         {list.items.map((item) => {
           const run = changed[item.id] ?? item;
@@ -999,7 +1002,7 @@ function Learning() {
           {list.data && <span className="count num">{l.found(formatCount(total))}</span>}
         </div>
         {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-        {list.data && total === 0 && <Empty title={l.noLessons} />}
+        {list.data && total === 0 && <Empty title={state ? l.nothingFound : l.noLessons} />}
         <ul className="agent-runs">
           {list.items.map((item) => {
             const lesson = changed[item.id] ?? item;
