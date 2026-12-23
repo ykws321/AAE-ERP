@@ -50,6 +50,7 @@ def watching(client, boss, dana):
 def test_viewer_sees_the_screen_of_the_employee(watching, dana):
     me = watching.get(ME).json()
     assert (me["email"], me["role"], me["viewed"]) == (dana.email, Role.MANAGER, True)
+    assert me["id"] == dana.pk  # вкладка видит, что экран чужой
     # Право берётся у сотрудника: «Доступы» директора менеджеру закрыты.
     assert watching.get("/api/v1/users").status_code == 403
     assert watching.get("/api/v1/orders/list").status_code == 200
@@ -90,7 +91,7 @@ def test_profile_of_the_employee_is_closed(watching):
 def test_end_returns_the_viewer(watching, boss, dana):
     assert post_json(watching, END).status_code == 200
     me = watching.get(ME).json()
-    assert (me["email"], me["viewed"]) == (boss.email, False)
+    assert (me["id"], me["email"], me["viewed"]) == (boss.pk, boss.email, False)
     assert post_json(watching, END).status_code == 200  # второй раз — без записи
     rows = AuditLog.objects.filter(action__startswith="access.view_").order_by("id")
     assert [(row.action, row.actor, row.object_id) for row in rows] == [

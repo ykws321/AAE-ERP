@@ -72,10 +72,13 @@ export function forgetTyped(): void {
   windows.clear();
 }
 
+// Набранное в окне или недописанный ответ в диалоге: обновление страницы их сотрёт.
+export const typedAnywhere = (): boolean => drafts.size > 0 || typedNow();
+
 // Вкладку закрывают или обновляют: браузер спросит сам, если есть что терять.
 export function watchLeaving(): () => void {
   const ask = (event: BeforeUnloadEvent) => {
-    if (drafts.size > 0 || [...windows.keys()].some(hasTyped)) event.preventDefault();
+    if (typedAnywhere()) event.preventDefault();
   };
   window.addEventListener("beforeunload", ask);
   return () => window.removeEventListener("beforeunload", ask);

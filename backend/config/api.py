@@ -43,6 +43,7 @@ class HealthOut(Schema):
 
 
 class MeOut(Schema):
+    id: int
     email: str
     first_name: str
     last_name: str
@@ -74,6 +75,8 @@ def me(request):
 
 def me_payload(user) -> dict:
     return {
+        # По нему вкладка узнаёт, что в браузере вошёл другой человек (T62).
+        "id": user.pk,
         "email": user.email,
         "first_name": user.first_name,
         "last_name": user.last_name,

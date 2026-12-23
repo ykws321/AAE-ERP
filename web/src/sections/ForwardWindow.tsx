@@ -107,6 +107,8 @@ export default function ForwardWindow(props: {
             />
           </label>
           {!dialogs && <Reading error={error} onRetry={retry} />}
+          {/* Выбранные стоят в списке всегда: ответ поиска говорит о себе и при них. */}
+          {dialogs?.length === 0 && <p className="muted">{t.chat.nothingFound}</p>}
           <fieldset className="checks forward-list" aria-label={t.chat.dialogs}>
             {rows.map((dialog) => (
               <label key={dialog.id}>

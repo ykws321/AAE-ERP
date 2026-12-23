@@ -10,6 +10,9 @@ export const OpenDialog = createContext<(dialogId: number, text?: string, kind?:
 // Просьба открыть раздел меню и, если нужно, его представление. Её ставит экран дня (S46).
 export const OpenSection = createContext<(section: string, view?: string) => void>(() => {});
 
+// Разделы меню сотрудника: ссылка в чужой раздел привела бы к отказу (T62).
+export const MenuCodes = createContext<string[]>([]);
+
 // Перейти в другое представление своего раздела по кнопке сотрудника: «Открыть» у шаблона прайса.
 // «Назад» вернёт прошлое. Свой setView раздела историю не пишет: так он ставит первое сам (D-201).
 export const GoView = createContext<(view: string) => void>(() => {});

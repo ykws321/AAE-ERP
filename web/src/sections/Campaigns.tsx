@@ -54,6 +54,7 @@ import {
   SectionHead,
   TextField,
   Tiles,
+  SectionLink,
 } from "../ui";
 import type { Action } from "../ui";
 import { ofView } from "../viewPage";
@@ -1304,10 +1305,15 @@ export default function Campaigns() {
         )}
       </SectionHead>
       {/* 1 сообщение на пустой экран: без номера «Черновиков нет» ничего не добавляет (T62). */}
-      {blocked && idle && <Empty title={c.noChannels} hint={c.noChannelsHint} />}
+      {blocked && idle && (
+        <Empty title={c.noChannels} hint={c.noChannelsHint}>
+          <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+        </Empty>
+      )}
       {blocked && !idle && (
         <p className="notice-warn">
-          {c.noChannels} {c.noChannelsHint}
+          {c.noChannels} {c.noChannelsHint}{" "}
+          <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
         </p>
       )}
       {setup && !setup.can_work && <p className="muted">{c.readOnly}</p>}

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   TrendingUp,
   FlaskConical,
   MessageSquareWarning,
@@ -40,8 +41,10 @@ import {
   login,
   loginCode,
   logout,
+  reopen,
   SESSION_END,
   unlock,
+  watchSession,
   watchView,
 } from "./api";
 import type { LockState, SessionEnd } from "./api";
@@ -50,6 +53,7 @@ import { watchWheel } from "./wheel";
 import type { Me } from "./api";
 import type { ChatStart } from "./types";
 import {
+  MenuCodes,
   OpenClient,
   OpenDialog,
   OpenOrder,
@@ -63,6 +67,7 @@ import {
   rowMark,
 } from "./nav";
 import type { SectionViews } from "./nav";
+import { reload, useFresh } from "./fresh";
 import { fitNames, useCurrentInView, usePickedInView, useReveal, useUnread } from "./hooks";
 import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
 import type { Place } from "./place";
@@ -182,9 +187,34 @@ export default function App() {
     return () => window.removeEventListener(SESSION_END, end);
   }, []);
 
+  // Чей экран стоит во вкладке. Блокировка его не меняет, выход забывает.
+  const owner = useRef<number | null>(null);
+  useEffect(() => {
+    if (state.kind === "user") owner.current = state.me.id;
+    if (state.kind === "anonymous") owner.current = null;
+  }, [state]);
+  // Кто вошёл на самом деле. Другой человек — чужие данные уходят с экрана, вкладка грузит своё.
+  const settle = useCallback((me: Me) => {
+    if (owner.current !== null && owner.current !== me.id) reopen();
+    else setState((now) => (now.kind === "user" ? now : { kind: "user", me }));
+  }, []);
+
   // Действия человека продлевают сессию. Простой проверяет сервер: он и решает, закрыть ли экран.
   const working = state.kind === "user";
-  useEffect(() => (working ? watchActivity() : undefined), [working]);
+  useEffect(() => (working ? watchActivity(settle) : undefined), [working, settle]);
+  // В другой вкладке вошли, вышли или открыли экран: эта вкладка сразу показывает то же.
+  useEffect(
+    () =>
+      watchSession(() => {
+        fetchMe()
+          .then((me) => {
+            if (typeof me !== "string") settle(me);
+            else window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: me }));
+          })
+          .catch(() => undefined); // нет связи: вкладку сверит проверка раз в минуту
+      }),
+    [settle],
+  );
   useEffect(watchWheel, []);
   useEffect(() => watchView(), []);
   useEffect(() => watchLeaving(), []);
@@ -192,6 +222,13 @@ export default function App() {
   useEffect(() => {
     if (out) forgetTyped();
   }, [out]);
+  // Вход, выход и блокировка меняют экран целиком: новая версия CRM встаёт в этот миг (D-218).
+  const { newer, renew } = useFresh();
+  const latestRenew = useRef(renew);
+  useEffect(() => {
+    latestRenew.current = renew;
+  });
+  useEffect(() => latestRenew.current(), [state.kind]);
 
   return (
     <>
@@ -226,7 +263,12 @@ export default function App() {
       {state.kind === "user" && !state.me.second_factor_setup && (
         <>
           {state.me.viewed && <ViewBand me={state.me} />}
-          <Shell me={state.me} onLogout={() => setState({ kind: "anonymous" })} />
+          <Shell
+            me={state.me}
+            newer={newer}
+            onRenew={renew}
+            onLogout={() => setState({ kind: "anonymous" })}
+          />
         </>
       )}
     </>
@@ -721,7 +763,8 @@ function RailItems(props: {
   );
 }
 
-function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
+function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: () => void }) {
+  const { me: first, newer, onRenew, onLogout } = props;
   const [me, setMe] = useState(first);
   const [profile, setProfile] = useState(false);
   const [more, setMore] = useState(false);
@@ -771,6 +814,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     },
     [section, views],
   );
+
+  // Раздел выбран в меню: прошлый экран всё равно уходит, и новая версия CRM встаёт вместе с ним.
+  // Переход из карточки ведёт к своему объекту, его обновление потеряло бы.
+  const pickMenu = (code: string) => {
+    pick(code);
+    if (code !== section) onRenew();
+  };
 
   // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
   const byHand = useRef(false);
@@ -830,6 +880,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const role = t.roles[me.role] ?? me.role;
   const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
+  const canCheck = me.actions.includes("payments.check") && me.menu.includes("payments");
   const canChat = me.menu.includes("chat") && me.actions.includes("chat.work");
   const [unread, tellUnread] = useUnread(section !== "chat", canChat);
   const tab = t.shell.tabName(sectionName(section, me.role), title, unread);
@@ -865,8 +916,10 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   return (
     <Unread.Provider value={unread}>
       {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
-          там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя. */}
-      {!me.viewed && me.actions.includes("payments.check") && me.menu.includes("payments") && (
+          там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя.
+          Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
+      {!me.viewed && newer && <NewVersion build={newer} />}
+      {!me.viewed && !newer && canCheck && (
         <PayReminder away={section === "payments"} onOpen={() => pick("payments")} />
       )}
       <div className={shellClass} ref={shell}>
@@ -895,7 +948,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               role={me.role}
               section={section}
               wide={wide}
-              onPick={pick}
+              onPick={pickMenu}
             />
           </nav>
           <button
@@ -933,82 +986,84 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             <ViewList views={{ ...views, pick: pickView }} kind="chips" />
           </div>
         )}
-        <PageHeading.Provider value={title}>
-          <OpenDialog.Provider value={openDialog}>
-            <OpenSection.Provider value={pick}>
-              <OpenClient.Provider value={me.menu.includes("clients") ? setClientOpen : null}>
-                <OpenOrder.Provider value={me.menu.includes("orders") ? setOrderOpen : null}>
-                  <GoView.Provider value={goView}>
-                    <ViewsSlot.Provider value={setViews}>
-                      <StartView.Provider value={startView}>
-                        <main className={pageClass(section)} key={section}>
-                          {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
-                          {me.actions.includes("orders.ship") && <StockOutbox />}
-                          {error && (
-                            <p className="error" role="alert">
-                              {error}
-                            </p>
-                          )}
-                          {section === "clients" && <Clients me={me} />}
-                          {section === "products" && <Products me={me} />}
-                          {section === "access" && <Access />}
-                          {section === "catalog_queue" && <CatalogQueue />}
-                          {section === "my_day" && <MyDay me={me} />}
-                          {section === "chat" && (
-                            <TellUnread.Provider value={tellUnread}>
-                              <Chat
-                                key={chatTurn}
-                                me={me}
-                                start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
-                              />
-                            </TellUnread.Provider>
-                          )}
-                          {section === "console" && <Console />}
-                          {section === "agent" && <Agent me={me} />}
-                          {section === "documents" && <Documents me={me} />}
-                          {section === "prices" && <Prices me={me} />}
-                          {section === "orders" && <Orders me={me} />}
-                          {section === "payments" && <Payments me={me} />}
-                          {section === "audit" && <Audit me={me} />}
-                          {section === "stock" && <Stock me={me} />}
-                          {section === "reports" && <Reports me={me} />}
-                          {section === "campaigns" && <Campaigns />}
-                          {section === "site" && <Site />}
-                          {section === "samples" && <Samples me={me} />}
-                          {section === "claims" && <Claims me={me} />}
-                          {section && !BUILT.includes(section) && (
-                            <>
-                              <PageTitle />
-                              <p>{t.sectionInWork}</p>
-                            </>
-                          )}
-                          {!section && <p>{t.noSections}</p>}
-                        </main>
-                      </StartView.Provider>
-                    </ViewsSlot.Provider>
-                  </GoView.Provider>
-                </OpenOrder.Provider>
-                {orderOpen !== null && (
-                  <OrderWindow
-                    key={orderOpen}
-                    me={me}
-                    orderId={orderOpen}
-                    onOpen={setOrderOpen}
-                    onClose={() => setOrderOpen(null)}
-                  />
-                )}
-                {clientOpen !== null && (
-                  <ClientWindow
-                    key={`client-${clientOpen}`}
-                    me={me}
-                    clientId={clientOpen}
-                    onClose={() => setClientOpen(null)}
-                  />
-                )}
-              </OpenClient.Provider>
-            </OpenSection.Provider>
-          </OpenDialog.Provider>
-        </PageHeading.Provider>
+        <MenuCodes.Provider value={me.menu}>
+          <PageHeading.Provider value={title}>
+            <OpenDialog.Provider value={openDialog}>
+              <OpenSection.Provider value={pick}>
+                <OpenClient.Provider value={me.menu.includes("clients") ? setClientOpen : null}>
+                  <OpenOrder.Provider value={me.menu.includes("orders") ? setOrderOpen : null}>
+                    <GoView.Provider value={goView}>
+                      <ViewsSlot.Provider value={setViews}>
+                        <StartView.Provider value={startView}>
+                          <main className={pageClass(section)} key={section}>
+                            {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
+                            {me.actions.includes("orders.ship") && <StockOutbox />}
+                            {error && (
+                              <p className="error" role="alert">
+                                {error}
+                              </p>
+                            )}
+                            {section === "clients" && <Clients me={me} />}
+                            {section === "products" && <Products me={me} />}
+                            {section === "access" && <Access />}
+                            {section === "catalog_queue" && <CatalogQueue />}
+                            {section === "my_day" && <MyDay me={me} />}
+                            {section === "chat" && (
+                              <TellUnread.Provider value={tellUnread}>
+                                <Chat
+                                  key={chatTurn}
+                                  me={me}
+                                  start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
+                                />
+                              </TellUnread.Provider>
+                            )}
+                            {section === "console" && <Console />}
+                            {section === "agent" && <Agent me={me} />}
+                            {section === "documents" && <Documents me={me} />}
+                            {section === "prices" && <Prices me={me} />}
+                            {section === "orders" && <Orders me={me} />}
+                            {section === "payments" && <Payments me={me} />}
+                            {section === "audit" && <Audit me={me} />}
+                            {section === "stock" && <Stock me={me} />}
+                            {section === "reports" && <Reports me={me} />}
+                            {section === "campaigns" && <Campaigns />}
+                            {section === "site" && <Site />}
+                            {section === "samples" && <Samples me={me} />}
+                            {section === "claims" && <Claims me={me} />}
+                            {section && !BUILT.includes(section) && (
+                              <>
+                                <PageTitle />
+                                <p>{t.sectionInWork}</p>
+                              </>
+                            )}
+                            {!section && <p>{t.noSections}</p>}
+                          </main>
+                        </StartView.Provider>
+                      </ViewsSlot.Provider>
+                    </GoView.Provider>
+                  </OpenOrder.Provider>
+                  {orderOpen !== null && (
+                    <OrderWindow
+                      key={orderOpen}
+                      me={me}
+                      orderId={orderOpen}
+                      onOpen={setOrderOpen}
+                      onClose={() => setOrderOpen(null)}
+                    />
+                  )}
+                  {clientOpen !== null && (
+                    <ClientWindow
+                      key={`client-${clientOpen}`}
+                      me={me}
+                      clientId={clientOpen}
+                      onClose={() => setClientOpen(null)}
+                    />
+                  )}
+                </OpenClient.Provider>
+              </OpenSection.Provider>
+            </OpenDialog.Provider>
+          </PageHeading.Provider>
+        </MenuCodes.Provider>
         <nav className="tabbar glass" aria-label={t.navLabel}>
           {tabs.map((code) => (
             <SectionButton
@@ -1016,7 +1071,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
               code={code}
               role={me.role}
               current={code === section}
-              onPick={pick}
+              onPick={pickMenu}
             />
           ))}
           {rest.length > 0 && (
@@ -1045,7 +1100,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                         code={code}
                         role={me.role}
                         current={code === section}
-                        onPick={pick}
+                        onPick={pickMenu}
                       />
                     ))}
                   </div>
@@ -1064,6 +1119,23 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
         )}
       </div>
     </Unread.Provider>
+  );
+}
+
+// CRM обновилась, а вкладка открыта со старой версией. Набранное кнопка не сотрёт молча: браузер
+// спросит сам.
+function NewVersion({ build }: { build: string }) {
+  return (
+    <div className="top-band" role="status">
+      <RefreshCw aria-hidden="true" />
+      <p>
+        <b>{t.shell.newVersion}</b>
+        <small>{t.shell.newVersionHint}</small>
+      </p>
+      <button type="button" className="ghost compact" onClick={() => reload(build)}>
+        {t.shell.newVersionTake}
+      </button>
+    </div>
   );
 }
 
