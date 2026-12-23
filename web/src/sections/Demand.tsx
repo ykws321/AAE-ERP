@@ -455,8 +455,7 @@ function AskWindow(props: {
 export function PairsView() {
   const [data, setData] = useState<{ total: number; items: ProductPair[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [fault, setFault] = useState<Fault>(null);
   const [lost, setLost] = useState("");
   const [round, setRound] = useState(0);
 
@@ -476,11 +475,11 @@ export function PairsView() {
 
   async function answer(row: ProductPair, accept: boolean) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       setData(await postJson(`${API}/pairs/${row.id}`, { accept }));
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(row.id), text: problemText(problem) });
     }
     setBusy(false);
   }
@@ -488,7 +487,6 @@ export function PairsView() {
   return (
     <>
       <PageHint text={d.pairsHint} />
-      {error && <ErrorLine text={error} />}
       {!data && <Reading error={lost} onRetry={() => setRound((value) => value + 1)} />}
       {data && data.total === 0 && <Empty title={d.pairsNone} hint={d.pairsNoneHint} />}
       {data && data.total > 0 && (
@@ -527,6 +525,7 @@ export function PairsView() {
                     {d.pairReject}
                   </button>
                 </span>
+                <FaultLine fault={fault} at={String(row.id)} />
               </li>
             ))}
           </ul>

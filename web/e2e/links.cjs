@@ -2,7 +2,7 @@
 // представления, смотрит, что экран изменился, и возвращается «Назад» (D-201). Внутри окна —
 // то же для его ссылок. Кнопки, которые пишут данные, не нажимает: список слов — SAFE.
 // node e2e/links.cjs <адрес> <почта> <файл пароля> [ШxВ]
-const { openBrowser } = require("./browser.cjs");
+const { openBrowser, watchAnswers } = require("./browser.cjs");
 const fs = require("fs");
 const [base, email, secret, size = "1440x900"] = process.argv.slice(2);
 const [width, height] = size.split("x").map(Number);
@@ -17,6 +17,7 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
   const page = await (
     await browser.newContext({ viewport: { width, height }, locale: "ru-RU" })
   ).newPage();
+  const calm = watchAnswers(page);
   page.setDefaultTimeout(8000);
   const crashes = [];
   page.on("pageerror", (error) => crashes.push(error.message));
@@ -42,10 +43,7 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
         unfolded: document.querySelectorAll("main.page [aria-expanded=true]").length,
       });
     });
-  const settle = async () => {
-    await page.waitForLoadState("networkidle").catch(() => {});
-    await page.waitForTimeout(350);
-  };
+  const settle = () => calm(350);
   const open = async (hash) => {
     await page.goto(`${base}?r=${Math.random()}${hash}`);
     await page.locator("main.page h1").first().waitFor({ state: "attached" });

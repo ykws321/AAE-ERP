@@ -3,7 +3,8 @@ import { getJson, postJson } from "../api";
 import { DOT, formatMoment } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import { ErrorLine, Reading } from "../ui";
+import { FaultLine, Reading } from "../ui";
+import type { Fault } from "../ui";
 
 const s = t.sessions;
 // Столько входов видно сразу: код и новый пароль сотрудника стоят ниже списка (T62).
@@ -23,8 +24,7 @@ type LoginSession = {
 export function Sessions({ userId }: { userId?: number }) {
   const path = userId ? `/api/v1/users/${userId}/logins` : "/api/v1/account/logins";
   const [rows, setRows] = useState<LoginSession[] | null>(null);
-  const [error, setError] = useState("");
-  // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
+  const [fault, setFault] = useState<Fault>(null);
   const [lost, setLost] = useState("");
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
@@ -42,11 +42,11 @@ export function Sessions({ userId }: { userId?: number }) {
   // Без id закрываются все входы, кроме текущего.
   async function close(id?: number) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       setRows(await postJson<LoginSession[]>(`${path}/close`, id ? { id } : {}));
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: id ? String(id) : "all", text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -85,6 +85,7 @@ export function Sessions({ userId }: { userId?: number }) {
                   {s.close}
                 </button>
               )}
+              <FaultLine fault={fault} at={String(row.id)} />
             </li>
           ))}
         </ul>
@@ -104,7 +105,7 @@ export function Sessions({ userId }: { userId?: number }) {
           {userId ? s.closeAll : s.closeOthers}
         </button>
       )}
-      {error && <ErrorLine text={error} />}
+      <FaultLine fault={fault} at="all" />
     </section>
   );
 }

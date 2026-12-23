@@ -5,7 +5,8 @@ import { DOT, formatPhone, fromMapping, toMapping } from "../format";
 import { t } from "../strings";
 import type { ImportData } from "../types";
 import { problemText } from "../hooks";
-import { ErrorLine, Modal } from "../ui";
+import { FaultLine, Modal } from "../ui";
+import type { Fault } from "../ui";
 
 const IMPORTS = "/api/v1/clients/imports";
 const STAT_KEYS = ["rows", "new", "merge_existing", "merge_file", "phones", "skip"] as const;
@@ -19,7 +20,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
   const [fromSheet, setFromSheet] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const input = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLOListElement>(null);
   const done = data?.status === "committed";
@@ -29,9 +30,10 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
     top.current?.scrollIntoView({ block: "start" });
   }, [step, done]);
 
-  async function run(work: () => Promise<ImportData>, next: number) {
+  // at — у какой кнопки встанет отказ: у кнопок шага или у галочки «Только с проблемами».
+  async function run(work: () => Promise<ImportData>, next: number, at = "step") {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       const fresh = await work();
       setData(fresh);
@@ -39,7 +41,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
       setFromSheet(Boolean(fresh.options.city_from_sheet));
       setStep(next);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -58,7 +60,11 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
   const showRows = (only: boolean) => {
     if (!data) return;
     setOnlyProblems(only);
-    void run(() => getJson<ImportData>(`${IMPORTS}/${data.id}`, { only_problems: only }), 2);
+    void run(
+      () => getJson<ImportData>(`${IMPORTS}/${data.id}`, { only_problems: only }),
+      2,
+      "rows",
+    );
   };
 
   return (
@@ -75,8 +81,6 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
           </li>
         ))}
       </ol>
-      {error && <ErrorLine text={error} />}
-
       {step === 0 && (
         <div className="drop">
           <FileSpreadsheet aria-hidden="true" />
@@ -101,6 +105,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
           >
             {t.imports.choose}
           </button>
+          <FaultLine fault={fault} at="step" />
         </div>
       )}
 
@@ -143,6 +148,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             />
             {t.imports.cityFromSheet}
           </label>
+          <FaultLine fault={fault} at="step" />
           <div className="actions">
             <button
               className="primary compact"
@@ -199,6 +205,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             />
             {t.imports.onlyProblems}
           </label>
+          <FaultLine fault={fault} at="rows" />
           <ul className="preview" aria-busy={busy}>
             {data.rows.map((row) => (
               <li key={row.position}>
@@ -234,6 +241,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             ))}
           </ul>
           <p className="muted num">{t.imports.sample(data.rows.length, data.stats.rows)}</p>
+          <FaultLine fault={fault} at="step" />
           <div className="actions">
             <button className="ghost" type="button" disabled={busy} onClick={() => setStep(1)}>
               {t.back}

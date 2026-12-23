@@ -47,8 +47,8 @@ import type {
   SiteTask,
 } from "../site";
 import { errorText, t } from "../strings";
-import { Empty, ErrorLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
-import type { Note } from "../ui";
+import { Empty, ErrorLine, FaultLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
+import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
 
 const API = "/api/v1/site";
@@ -974,6 +974,14 @@ function AgentPart({
       .then((answer) => {
         setText("");
         onAnswer(answer);
+        // Отказ стоит под своим полем, а не в шапке раздела (T62, круг 45).
+        if (answer.ask.state === "refused") {
+          const lines = answer.problems.map(
+            (row) =>
+              `${pathLabel(row.path, answer.state.draft)}\u00a0— ${fieldProblemText(row.code)}`,
+          );
+          setError(lines.join("; "));
+        }
         load();
       })
       .catch((problem) => setError(problemText(problem)))
@@ -1043,7 +1051,17 @@ function AgentPart({
   );
 }
 
-function VersionsPart({ state, onRestore }: { state: SiteState; onRestore: (id: number) => void }) {
+function VersionsPart(props: {
+  state: SiteState;
+  busy: boolean;
+  onRestore: (id: number, refused: (text: string) => void) => void;
+}) {
+  const { state, busy } = props;
+  const [fault, setFault] = useState<Fault>(null);
+  const restore = (id: number) => {
+    setFault(null);
+    props.onRestore(id, (text) => setFault({ at: String(id), text }));
+  };
   if (state.versions.length === 0) return <Empty title={s.versionsEmpty} />;
   return (
     <Part title={s.versionsHead}>
@@ -1060,11 +1078,13 @@ function VersionsPart({ state, onRestore }: { state: SiteState; onRestore: (id: 
             <button
               className="ghost compact with-icon"
               type="button"
-              onClick={() => onRestore(row.id)}
+              disabled={busy}
+              onClick={() => restore(row.id)}
             >
               <RotateCcw aria-hidden="true" />
               {s.restore}
             </button>
+            <FaultLine fault={fault} at={String(row.id)} />
           </li>
         ))}
       </ul>
@@ -1300,11 +1320,16 @@ export default function Site() {
     apply(next);
     return next;
   };
-  const run = (name: string, work: () => Promise<void>) => {
+  // refused — отказ у своей строки. Без него отказ стоит в шапке, у кнопок шапки.
+  const run = (
+    name: string,
+    work: () => Promise<void>,
+    refused = (text: string) => setNote({ ok: false, text }),
+  ) => {
     setBusy(name);
     setNote(null);
     work()
-      .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
+      .catch((problem) => refused(problemText(problem)))
       .finally(() => setBusy(""));
   };
 
@@ -1409,30 +1434,23 @@ export default function Site() {
           canPublish={state.can_publish}
           onAnswer={(answer) => {
             apply(answer.state);
-            setNote(
-              answer.ask.state === "refused"
-                ? {
-                    ok: false,
-                    text: answer.problems
-                      .map(
-                        (row) =>
-                          `${pathLabel(row.path, answer.state.draft)}\u00a0— ${fieldProblemText(row.code)}`,
-                      )
-                      .join("; "),
-                  }
-                : null,
-            );
+            setNote(null);
           }}
         />
       )}
       {view === "versions" && (
         <VersionsPart
           state={state}
-          onRestore={(id) =>
-            run("restore", async () => {
-              apply(await postJson<SiteState>(`${API}/versions/${id}/restore`));
-              setNote({ ok: true, text: s.restored });
-            })
+          busy={Boolean(busy)}
+          onRestore={(id, refused) =>
+            run(
+              "restore",
+              async () => {
+                apply(await postJson<SiteState>(`${API}/versions/${id}/restore`));
+                setNote({ ok: true, text: s.restored });
+              },
+              refused,
+            )
           }
         />
       )}

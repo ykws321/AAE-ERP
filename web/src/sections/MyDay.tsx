@@ -10,7 +10,8 @@ import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, SectionHead } from "../ui";
+import type { Fault } from "../ui";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
 import { DealCard, ScopeSwitch } from "./Funnel";
@@ -35,10 +36,10 @@ export default function MyDay({ me }: { me: Me }) {
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
-  // Задача не закрылась: «Повторить» читает день, а не закрывает её, поэтому строка своя.
-  const [undone, setUndone] = useState("");
+  // Задача не закрылась: отказ стоит в её строке. «Повторить» читает день, а не закрывает задачу.
+  const [undone, setUndone] = useState<Fault>(null);
   const reload = () => {
-    setUndone("");
+    setUndone(null);
     setTurn((value) => value + 1);
   };
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
@@ -124,12 +125,12 @@ export default function MyDay({ me }: { me: Me }) {
 
   async function finish(task: TaskItem) {
     setBusy(true);
-    setUndone("");
+    setUndone(null);
     try {
       await postJson(`/api/v1/deals/tasks/${task.id}/done`);
       reload();
     } catch (problem) {
-      setUndone(problemText(problem));
+      setUndone({ at: String(task.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -199,6 +200,7 @@ export default function MyDay({ me }: { me: Me }) {
               >
                 {t.deals.done}
               </button>
+              <FaultLine fault={undone} at={String(task.id)} />
             </li>
           ))}
         </ul>
@@ -235,8 +237,7 @@ export default function MyDay({ me }: { me: Me }) {
         )}
       </SectionHead>
       {/* «Повторить» читает весь день заново, поэтому строка 1. */}
-      {undone && <ErrorLine text={undone} />}
-      {!undone && failed && <ErrorLine text={failed} onRetry={reload} />}
+      {failed && <ErrorLine text={failed} onRetry={reload} />}
       {alerts.map((alert) => (
         <p key={alert.channel_id} className="alert-line num" role="status">
           {t.day.numberPaused(

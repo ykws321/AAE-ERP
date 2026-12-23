@@ -24,7 +24,8 @@ import {
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine, HeadAction, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, HeadAction, SectionHead } from "../ui";
+import type { Fault } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
 import PriceCards from "./PriceCards";
@@ -491,19 +492,19 @@ function Templates(props: {
   onOpen: (id: number) => void;
   onArchived: () => void;
 }) {
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   async function archive(id: number) {
+    setFault(null);
     try {
       await postJson(`${API}/lists/${id}/archive`);
       props.onArchived();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(id), text: problemText(problem) });
     }
   }
   if (props.templates.length === 0) return <Empty title={p.listsEmpty} hint={p.listsHint} />;
   return (
     <>
-      {error && <ErrorLine text={error} />}
       <ul className="file-list">
         {props.templates.map((row) => (
           <li key={row.id} className="file-row price-list-row">
@@ -524,6 +525,7 @@ function Templates(props: {
                 </button>
               )}
             </span>
+            <FaultLine fault={fault} at={String(row.id)} />
           </li>
         ))}
       </ul>

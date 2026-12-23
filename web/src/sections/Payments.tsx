@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { getJson, postJson } from "../api";
 import { useViews, useStartView } from "../nav";
 import { formatDate } from "../format";
@@ -8,7 +9,8 @@ import { METHODS, localToday, onecText, shiftDay, stateText, whoText } from "../
 import { t } from "../strings";
 import type { Me } from "../api";
 import type { PayCheck, PayChecks } from "../types";
-import { Empty, ErrorLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, SectionHead } from "../ui";
+import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
 
@@ -28,9 +30,10 @@ export default function Payments(props: { me: Me }) {
   const [scope, setScope] = useStartView("day");
   const [day, setDay] = useState(localToday);
   const [data, setData] = useState<PayChecks | null>(null);
-  // Отметка не записана: строка стоит, пока человек не отметит снова или не уйдёт с этого дня.
+  // Отметка не записана: отказ стоит в строке оплаты, пока человек не отметит снова или не уйдёт
+  // с этого дня. Вверху списка его принимали за отказ всей страницы (T62, круг 45).
   // «Повторить» — только для чтения: после него отметки всё равно не было бы.
-  const [failed, setFailed] = useState({ at: "", text: "" });
+  const [failed, setFailed] = useState<Fault>(null);
   const [error, setError] = useState("");
   const canMark = props.me.actions.includes("payments.check");
 
@@ -71,7 +74,7 @@ export default function Payments(props: { me: Me }) {
   );
   useViews(views, scope, setScope);
 
-  const place = `${scope}|${day}`;
+  const place = (row: PayCheck) => `${scope}|${day}|${row.id}`;
   async function save(row: PayCheck, mark: Mark): Promise<boolean> {
     try {
       const fresh = await postJson<PayCheck>(`${URL}/${row.id}`, mark);
@@ -85,17 +88,16 @@ export default function Payments(props: { me: Me }) {
             }
           : old,
       );
-      setFailed({ at: "", text: "" });
+      setFailed(null);
       void load();
       return true;
     } catch (problem) {
-      setFailed({ at: place, text: problemText(problem) });
+      setFailed({ at: place(row), text: problemText(problem) });
       return false;
     }
   }
 
   const shown = data && data.scope === scope ? data.rows : null;
-  const unmarked = failed.at === place ? failed.text : "";
   return (
     <>
       <SectionHead hint={p.hint} />
@@ -113,14 +115,19 @@ export default function Payments(props: { me: Me }) {
           {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
         </div>
       )}
-      {unmarked && <ErrorLine text={unmarked} />}
-      {!unmarked && error && <ErrorLine text={error} onRetry={() => void load()} />}
+      {error && <ErrorLine text={error} onRetry={() => void load()} />}
       {!shown && !error && <p className="muted loading">{t.loading}</p>}
       {shown && shown.length === 0 && <Empty title={p.empty[scope]} />}
       {shown && shown.length > 0 && (
         <ul className="pay-list">
           {shown.map((row) => (
-            <PayRow key={row.id} row={row} canMark={canMark} onSave={save} />
+            <PayRow
+              key={row.id}
+              row={row}
+              canMark={canMark}
+              refused={<FaultLine fault={failed} at={place(row)} />}
+              onSave={save}
+            />
           ))}
         </ul>
       )}
@@ -131,6 +138,7 @@ export default function Payments(props: { me: Me }) {
 function PayRow(props: {
   row: PayCheck;
   canMark: boolean;
+  refused: ReactNode;
   onSave: (row: PayCheck, mark: Mark) => Promise<boolean>;
 }) {
   const { row } = props;
@@ -251,6 +259,7 @@ function PayRow(props: {
           </button>
         </form>
       )}
+      {props.refused}
     </li>
   );
 }

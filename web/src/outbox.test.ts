@@ -170,8 +170,12 @@ describe("заказ с отметками из очереди (T62)", () => {
     actions: ["missing", "pack", "ship"],
     lines_items: [
       { id: 1, missing: false, missing_note: "" },
-      { id: 2, missing: true, missing_note: "порвана" },
+      { id: 2, missing: false, missing_note: "" },
     ],
+  };
+  const torn = {
+    actions: ["missing"],
+    lines_items: [order.lines_items[0], { id: 2, missing: true, missing_note: "порвана" }],
   };
   const mark = (path: Mark["path"], body: Mark["body"]): Mark => ({
     id: "m",
@@ -192,16 +196,20 @@ describe("заказ с отметками из очереди (T62)", () => {
     ]);
     expect(none.lines_items[0]).toEqual({ id: 1, missing: true, missing_note: "нет 2 кг" });
     expect(none.lines_items[1]).toBe(order.lines_items[1]);
-    const back = withMarks(order, [mark("/missing", { line_id: 2, missing: false })]);
+    const back = withMarks(torn, [mark("/missing", { line_id: 2, missing: false })]);
     expect(back.lines_items[1]).toEqual({ id: 2, missing: false, missing_note: "" });
-    expect(back.actions).toEqual(order.actions);
+    expect(back.actions).toEqual(torn.actions);
   });
 
   it("«Собран» ждёт связи: дальше предлагается «Не собран», «Товара нет» снимает сборку", () => {
     const packed = mark("/packed", { packed: true });
     expect(withMarks(order, [packed]).actions).toEqual(["missing", "unpack", "ship"]);
     const lost = mark("/missing", { line_id: 1, missing: true });
-    expect(withMarks(order, [packed, lost]).actions).toEqual(["missing", "pack", "ship"]);
+    // Дальше ни «Собран», ни «Отгружено»: сервер их не примет, пока товара нет (круг 45).
+    expect(withMarks(order, [packed, lost]).actions).toEqual(["missing"]);
+    expect(withMarks(order, [lost]).actions).toEqual(["missing"]);
+    const found = mark("/missing", { line_id: 1, missing: false });
+    expect(withMarks(order, [found]).actions).toEqual(order.actions);
     const undone = mark("/packed", { packed: false });
     expect(withMarks({ ...order, actions: ["unpack"] }, [undone]).actions).toEqual(["pack"]);
   });

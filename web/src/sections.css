@@ -595,8 +595,36 @@ p.muted.hint {
   margin: 0 0 var(--gap);
   list-style: none;
 }
-.pairs li > p.error {
+/* Отказ сервера стоит в той строке списка, где нажали кнопку (design.md, п. 16; T62, круг 45).
+   Сетка и ряд отдают ему свою строку во всю ширину. */
+:is(.pairs, .groups, .pair-list, .task-list, .login-list, .keys, .agent-cards, .site-versions)
+  > li
+  > p.error,
+:is(.pay-row, .check-row, .price-list-row, .line-demand) > p.error {
+  grid-column: 1 / -1;
   margin: 0;
+}
+:is(.task-list > li, .login-list > li, .price-list-row):has(> p.error) {
+  flex-wrap: wrap;
+}
+/* Предел ширины абзаца короче широкого ряда: без max-width отказ вставал сбоку от кнопки. */
+:is(.task-list, .login-list, .keys, .site-versions) > li > p.error,
+:is(.price-list-row, .line-demand) > p.error {
+  flex: 1 1 100%;
+  max-width: none;
+}
+.check-row > p.error {
+  margin-top: 8px;
+}
+/* Право роли и отказ под ним — 1 ячейка: в ряду из 3 прав видно, какое не изменилось. */
+.right-cell > p.error {
+  margin: 0 0 6px;
+}
+/* «Лишние коды»: кнопка стоит в правой колонке, отказ — под ней. */
+@media (min-width: 861px) {
+  .groups > li > p.error {
+    grid-column: 2;
+  }
 }
 .pairs li {
   display: grid;
@@ -2325,10 +2353,6 @@ p.qr-done {
 /* Получатель сводки: «Убрать» справа от имени и на телефоне, числа — рядом ниже. */
 .keys li.summary-row > div:first-child {
   flex-basis: 160px;
-}
-.keys li > .error {
-  flex: 1 1 100%;
-  margin: 0;
 }
 /* Разбор ИИ по прогнозу (S57): текст модели с абзацами, плотная поверхность. */
 .analysis {
@@ -5882,20 +5906,29 @@ p.order-debt {
   min-width: 96px;
   white-space: normal;
 }
-/* 12 колонок «Что закупить»: короткое слово не держит лишнюю ширину, дата закупки видна (T62). */
-.report-table:has(th:nth-child(12)) td:not(.num, .when, :first-child) {
+/* 8 колонок и больше: короткое слово не держит лишнюю ширину, последняя колонка видна (T62). */
+.report-table:has(th:nth-child(8)) td:not(.num, .when, :first-child) {
   min-width: 0;
 }
-/* Ноутбук: 10 колонок «Отдела продаж» и 12 колонок «Что закупить» входят без прокрутки, и с
-   полосой прокрутки у таблицы. */
+/* Ноутбук: 10 колонок «Отдела продаж» входят без прокрутки, и с полосой прокрутки у таблицы.
+   13 колонок «Что закупить» входят с 1440 px; уже — таблица листается вбок. */
 @media (min-width: 861px) and (max-width: 1379px) {
   .report-table :is(th, td) {
     padding-inline: 5px;
   }
 }
-@media (min-width: 861px) and (max-width: 1479px) {
+@media (min-width: 861px) and (max-width: 1179px) {
+  .report-table:has(th:nth-child(8)) :is(th, td) {
+    padding-inline: 3px;
+  }
+}
+@media (min-width: 861px) and (max-width: 1599px) {
   .report-table:has(th:nth-child(12)) :is(th, td) {
     padding-inline: 4px;
+  }
+  /* Число стоит справа, текст за ним — слева: без зазора они читаются как 1 слово. */
+  .report-table:has(th:nth-child(8)) .num + :not(.num) {
+    padding-left: 8px;
   }
 }
 
@@ -6714,10 +6747,6 @@ select:not([multiple]):not([size]) {
   min-width: 0;
 }
 /* Название замены и «свободно» видны целиком: чип переносит текст, а не режет его. */
-.line-demand > p.error {
-  flex: 1 1 100%;
-  margin: 0;
-}
 .line-demand .chip {
   text-align: left;
   white-space: normal;
@@ -6806,6 +6835,7 @@ select:not([multiple]):not([size]) {
 }
 .login-list li > div {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   gap: 2px 8px;
   align-items: center;

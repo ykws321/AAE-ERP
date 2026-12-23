@@ -280,6 +280,11 @@ function measure(isPhone) {
       if (tall && /auto|scroll/.test(style.overflowX) && !el.closest("dialog"))
         say("полоса вбок за экраном", el, `${el.scrollWidth} из ${el.clientWidth} px`);
     }
+    // Компьютер: таблица шире места на пару пикселей. Полоса вбок почти во всю ширину, её не
+    // замечают, а край последней колонки срезан (T62, круг 45).
+    const spare = el.scrollWidth - el.clientWidth;
+    if (!isPhone && spare > 1 && spare < 40 && el.querySelector("table"))
+      if (/auto|scroll/.test(style.overflowX)) say("край таблицы срезан", el, `${spare} px`);
     // Фраза с двоеточием ведёт к образцу или списку. Ниже пусто — фраза оборвана.
     if (el.matches("p") && /:$/.test(el.innerText.trim())) {
       const next = el.nextElementSibling;

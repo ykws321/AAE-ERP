@@ -109,9 +109,10 @@ interface Marked {
 // Заказ с отметками, которые ждут связи (T62): окно показывает последнее решение кладовщика.
 // Раньше строка выглядела неотмеченной, и отменить ошибку без связи было нечем.
 export function withMarks<T extends Marked>(order: T, marks: Mark[]): T {
+  if (marks.length === 0) return order;
   const swap = (from: string, to: string, actions: string[]) =>
     actions.map((action) => (action === from ? to : action));
-  return marks.reduce((seen, { path, body }) => {
+  const marked = marks.reduce((seen, { path, body }) => {
     if (path === "/packed") {
       const done = body.packed !== false;
       const actions = swap(done ? "pack" : "unpack", done ? "unpack" : "pack", seen.actions);
@@ -129,6 +130,12 @@ export function withMarks<T extends Marked>(order: T, marks: Mark[]): T {
       ),
     };
   }, order);
+  // Со строкой «товара нет» сервер не примет ни сборку, ни отгрузку: отметка ушла бы в отказ.
+  if (!marked.lines_items.some((line) => line.missing)) return marked;
+  return {
+    ...marked,
+    actions: marked.actions.filter((action) => action !== "pack" && action !== "ship"),
+  };
 }
 
 // Нет связи с CRM: fetch не дошёл до сервера (0) или прокси не достал сервер CRM (502–504).

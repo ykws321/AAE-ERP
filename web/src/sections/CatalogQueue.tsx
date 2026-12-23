@@ -5,7 +5,8 @@ import { problemText, useList } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { Group, GroupPage } from "../types";
-import { Empty, ErrorLine, PageHint, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, PageHint, SectionHead } from "../ui";
+import type { Fault } from "../ui";
 import PriceCheck from "./PriceCheck";
 
 const GROUPS = "/api/v1/products/groups";
@@ -34,17 +35,17 @@ function Codes() {
     "all",
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const total = list.data?.total ?? 0;
 
-  async function makeMain(productId: number) {
+  async function makeMain(group: Group, productId: number) {
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       await postJson(`${GROUPS}/main`, { product_id: productId });
       list.reload();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(group.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -56,8 +57,7 @@ function Codes() {
       {list.data && total > 0 && (
         <p className="muted num">{t.queue.count(total, list.data.copies)}</p>
       )}
-      {error && <ErrorLine text={error} />}
-      {!error && list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && <Empty title={t.queue.empty} />}
       {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {list.items.length > 0 && (
@@ -82,7 +82,7 @@ function Codes() {
                         className="link"
                         type="button"
                         disabled={busy}
-                        onClick={() => void makeMain(item.id)}
+                        onClick={() => void makeMain(group, item.id)}
                       >
                         {t.queue.makeMain}
                       </button>
@@ -90,6 +90,7 @@ function Codes() {
                   </span>
                 ))}
               </div>
+              <FaultLine fault={fault} at={String(group.id)} />
             </li>
           ))}
         </ul>

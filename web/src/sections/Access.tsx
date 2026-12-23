@@ -8,8 +8,17 @@ import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
-import { ErrorLine, Modal, NoteLine, PasswordField, Reading, SectionHead, TextField } from "../ui";
-import type { Note } from "../ui";
+import {
+  ErrorLine,
+  FaultLine,
+  Modal,
+  NoteLine,
+  PasswordField,
+  Reading,
+  SectionHead,
+  TextField,
+} from "../ui";
+import type { Fault, Note } from "../ui";
 import { Sessions } from "./Sessions";
 import { ViewStart } from "./Views";
 
@@ -443,7 +452,7 @@ function PersonSections({ id, role }: { id: number; role: string }) {
 function Rights() {
   const [roles, setRoles] = useState<RoleRights[] | null>(null);
   const [role, setRole] = useState("");
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   // «Повторить» — только для чтения: ошибка кнопки живёт отдельно и таймером не стирается.
   const [lost, setLost] = useState("");
   const [busy, setBusy] = useState("");
@@ -462,37 +471,42 @@ function Rights() {
 
   async function change(item: Right, allowed: boolean) {
     if (!current) return;
-    setBusy(`${item.kind}:${item.code}`);
-    setError("");
+    const at = `${item.kind}:${item.code}`;
+    setBusy(at);
+    setFault(null);
     try {
       const body = { role: current.role, kind: item.kind, code: item.code, allowed };
       setRoles((await postJson<{ roles: RoleRights[] }>("/api/v1/rights", body)).roles);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at, text: problemText(problem) });
     } finally {
       setBusy("");
     }
   }
 
   function line(item: Right, label: string) {
+    const at = `${item.kind}:${item.code}`;
     return (
-      <label key={`${item.kind}:${item.code}`}>
-        <input
-          type="checkbox"
-          checked={item.allowed}
-          disabled={!item.editable || busy !== ""}
-          onChange={(event) => void change(item, event.target.checked)}
-        />
-        <span>
-          {label}
-          {rightNotes(item).map((note) => (
-            <small key={note}>
-              {DOT}
-              {note}
-            </small>
-          ))}
-        </span>
-      </label>
+      <div className="right-cell" key={at}>
+        <label>
+          <input
+            type="checkbox"
+            checked={item.allowed}
+            disabled={!item.editable || busy !== ""}
+            onChange={(event) => void change(item, event.target.checked)}
+          />
+          <span>
+            {label}
+            {rightNotes(item).map((note) => (
+              <small key={note}>
+                {DOT}
+                {note}
+              </small>
+            ))}
+          </span>
+        </label>
+        <FaultLine fault={fault} at={at} />
+      </div>
     );
   }
 
@@ -501,7 +515,6 @@ function Rights() {
   return (
     <>
       <SectionHead />
-      {error && <ErrorLine text={error} />}
       {!roles && <Reading error={lost} onRetry={() => setRound((value) => value + 1)} />}
       {roles && !current && <p className="muted">{t.access.rightsNone}</p>}
       {current && (

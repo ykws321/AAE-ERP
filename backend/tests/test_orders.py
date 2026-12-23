@@ -711,6 +711,12 @@ def test_sales_marks_shipment_while_the_warehouse_works_outside_the_crm(client, 
     rows = client.get(f"{API}/attention").json()
     assert (number, "ship") in [(row["id"], row["reason"]) for row in rows]
     assert "ship" in client.get(f"{API}/{number}").json()["actions"]
+    # Товара нет: отгрузку сервер не примет, поэтому не предлагает и не зовёт отгружать (T62).
+    short = post_json(client, f"{API}/{number}/missing", {"line_id": line}).json()
+    assert "ship" not in short["actions"] and "missing" in short["actions"]
+    rows = client.get(f"{API}/attention").json()
+    assert [row["reason"] for row in rows if row["id"] == number] == ["missing"]
+    post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False})
     # Склад и сейчас может отметить: роль и права склада не убраны.
     chat.login(client, people["storekeeper"])
     assert client.get(f"{API}/{number}").json()["actions"] == ["pack", "missing", "ship", "picking"]
