@@ -692,8 +692,9 @@ def decide_buyer(buyer_id: int, *, client_id: int | None, actor) -> Counterparty
         buyer = Counterparty.objects.select_for_update().filter(pk=buyer_id).first()
         if buyer is None:
             raise ApiProblem(404, "not_found")
-        # Новая карточка с этим БИН уже связана (follow_bin): ответ с ней же — не спор.
-        taken = buyer.client_id is not None and buyer.client_id != client_id
+        # Новая карточка с этим БИН уже связана (follow_bin), человек ещё не отвечал: ответ с ней
+        # же — не спор. Повтор ответа закрыт: он забрал бы «Вернуть» у того, кто ответил первым.
+        taken = buyer.client_id is not None and (buyer.decision or buyer.client_id != client_id)
         if taken or buyer.decision == Counterparty.Decision.SKIP:
             raise ApiProblem(409, "buyer_closed")
         filled = client_id is not None and clients.fill_bin(client_id, buyer.bin)

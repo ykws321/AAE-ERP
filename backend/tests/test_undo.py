@@ -238,8 +238,14 @@ def test_removed_fact_waits_for_an_answer_again(client, people, cafe):  # noqa: 
     post_json(client, url, {"state": "removed"})
     assert post_json(client, url, {"state": "new"}).json()["state"] == "new"
     post_json(client, url, {"state": "removed"})
-    Fact.objects.update(by=people["head"])
+    # Повтор и правка из старого окна «Вернуть» не забирают и факт мимо него не возвращают.
+    login(client, people["head"])
+    for body in ({"state": "removed"}, {"state": "confirmed"}, {"value": "сахар", "state": "new"}):
+        answer = post_json(client, url, body)
+        assert (answer.status_code, answer.json()) == (409, {"error": "fact_closed"})
     assert post_json(client, url, {"state": "new"}).json() == LATE
+    fact.refresh_from_db()
+    assert (fact.state, fact.value, fact.by) == ("removed", "мука", people["manager"])
 
 
 def test_undo_needs_the_right_of_the_step(client, make_user, task):

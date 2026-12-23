@@ -180,6 +180,23 @@ def test_undo_returns_the_question_and_the_empty_bin(client, staff, gw, today): 
     assert cafe.bin == OTHER_BIN
 
 
+def test_second_answer_does_not_take_the_undo_away(client, staff, gw, today):  # noqa: F811
+    cafe = card("Кафе")
+    row = buyer("ТОО Кафе", today, 900, BIN)
+    chat.login(client, staff["head"])
+    answer(client, row, {"client_id": cafe.pk})
+    chat.login(client, staff["boss"])
+    again = answer(client, row, {"client_id": cafe.pk})
+    assert (again.status_code, again.json()) == (409, {"error": "buyer_closed"})
+    row.refresh_from_db()
+    assert (row.decided_by, row.filled_bin) == (staff["head"], True)
+    assert AuditLog.objects.filter(action="clients.buyer_linked").count() == 1
+    chat.login(client, staff["head"])
+    assert answer(client, row, step="/reopen").status_code == 200
+    cafe.refresh_from_db()
+    assert cafe.bin == ""
+
+
 def test_buyer_who_needs_no_card_leaves_the_list(client, staff, gw, today):  # noqa: F811
     row = buyer("Розничный покупатель", today, 900)
     chat.login(client, staff["head"])
