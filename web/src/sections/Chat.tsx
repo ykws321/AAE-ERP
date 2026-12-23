@@ -46,7 +46,8 @@ import {
   toggleId,
   whyEmpty,
 } from "../messages";
-import { TellUnread } from "../nav";
+import { GoView, TellUnread, useViews } from "../nav";
+import type { ViewItem } from "../nav";
 import { callText, errorText, lastLine, t } from "../strings";
 import type {
   AgentPolicy,
@@ -1037,11 +1038,16 @@ function Feed(props: {
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
 const FROM_MENU: ChatStart = { id: null, text: "", kind: "" };
+const NO_VIEWS: ViewItem[] = [];
 export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatStart }) {
   // Диалоги и номера — переключатель в шапке списка, а не колонка представлений:
   // ширина экрана уходит ленте и карточке клиента (S62).
   // «Номера» открывает и ссылка из другого раздела: консоль, экран дня, кампании (T62).
   const [view, setView] = useState(start.kind === "numbers" ? "numbers" : "dialogs");
+  // Место стоит в адресе: обновление страницы и «Назад» возвращают «Номера», а не «Диалоги» (D-201).
+  // Список пуст: переключатель раздел рисует сам.
+  useViews(NO_VIEWS, view, setView);
+  const goView = useContext(GoView);
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
@@ -1135,7 +1141,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
     <header className="inbox-head">
       <PageTitle />
       <span className="switch small" role="group" aria-label={t.shell.views}>
-        <button type="button" aria-pressed={view === "dialogs"} onClick={() => setView("dialogs")}>
+        <button type="button" aria-pressed={view === "dialogs"} onClick={() => goView("dialogs")}>
           {t.chat.dialogs}
           {Boolean(waiting) && (
             <i className="num switch-count" aria-label={t.chat.unreadDialogs(waiting ?? 0)}>
@@ -1143,7 +1149,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
             </i>
           )}
         </button>
-        <button type="button" aria-pressed={view === "numbers"} onClick={() => setView("numbers")}>
+        <button type="button" aria-pressed={view === "numbers"} onClick={() => goView("numbers")}>
           {t.chat.numbers}
         </button>
       </span>
@@ -1218,7 +1224,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
             )}
             {dialogs && noNumbers && canConnect && (
               <p>
-                <button className="ghost" type="button" onClick={() => setView("numbers")}>
+                <button className="ghost" type="button" onClick={() => goView("numbers")}>
                   {t.chat.toNumbers}
                 </button>
               </p>

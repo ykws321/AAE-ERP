@@ -109,6 +109,7 @@ def named(text: str, path: str = "") -> Q:
     """Условие «клиента зовут так» для всех поисков (D-215). path — путь к клиенту, «client__».
 
     Кавычки, знаки, «ё», «ТОО» и порядок слов не важны: «багет пекарня» находит «Пекарня «Багет»».
+    Казахские буквы можно набрать русскими: «нан уйи» находит «Нан үйі» (config.text.Folded).
     """
     exact = Q(**{f"{path}name__icontains": text})
     key = importer.name_key(text)
@@ -144,7 +145,7 @@ def search_clients(
     text = one_line(query)
     if text:
         digits = ascii_digits(text)
-        condition = named(text) | all_words("contact_person", text) | Q(city__icontains=text)
+        condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
         phone = phone_like("contacts__phone", text)
         if phone is not None:
             condition |= phone | Q(bin__startswith=digits)

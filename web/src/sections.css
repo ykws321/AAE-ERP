@@ -3347,6 +3347,22 @@ p.qr-done {
   padding: 10px 12px;
   border-top: 1px solid var(--line);
 }
+/* Файл над диалогом (T62): место, куда он встанет. Лежит поверх строки и ничего не двигает. */
+.chat-drop {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  color: var(--ink);
+  pointer-events: none;
+  background: var(--accent-soft);
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-m);
+}
 /* Счётчик знаков у поля ответа: виден с 80 % предела, за пределом — красный. */
 .composer-limit {
   display: flex;

@@ -106,6 +106,11 @@ export const PICKS = {
   audio: ".mp3,.ogg,.m4a",
 } as const;
 
+// Файл из буфера или с рабочего стола (T62) минует выбор в «+»: вид проверяем сами.
+const KINDS = Object.values(PICKS).join(",").split(",");
+export const canAttach = (name: string) =>
+  KINDS.some((ending) => name.toLowerCase().endsWith(ending));
+
 // Строка прайса для сообщения: товар, цена выбранного типа и единица.
 // Нет цены этого типа — только название: цену вне прайса подтверждает человек (limits.md, п. 6).
 export function priceLine(

@@ -36,10 +36,56 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
-async function ensureCsrf(): Promise<void> {
-  if (!csrfToken()) {
-    await fetch("/api/auth/csrf", { credentials: "same-origin" });
+// Телефон вышел из сети офиса (T62): адрес CRM не отказывает, а молчит, и браузер ждал бы его
+// минутами: на экране вечная «Загрузка…», кнопка выключена. Ответа долго нет — спрашиваем у того же
+// адреса лёгкий файл. Молчит и он — связи нет. Отвечает — CRM занята, ждём её дальше: черновик
+// агента и прайс в PDF готовятся долго.
+const HUSH_MS = 6000;
+const PROBE_MS = 4000;
+// Файл занимает весь канал: лёгкий запрос идёт рядом с ним медленно.
+const PROBE_FILE_MS = 30_000;
+
+async function linkAlive(limit: number): Promise<boolean> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), limit);
+  try {
+    await fetch("/manifest.webmanifest", { cache: "no-store", signal: stop.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function ask(path: string, init: RequestInit = {}): Promise<Response> {
+  const stop = new AbortController();
+  const limit = init.body instanceof FormData ? PROBE_FILE_MS : PROBE_MS;
+  let over = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const watch = () => {
+    timer = setTimeout(async () => {
+      const alive = await linkAlive(limit);
+      if (over) return;
+      if (alive) watch();
+      else stop.abort();
+    }, HUSH_MS);
+  };
+  watch();
+  try {
+    return await fetch(path, { credentials: "same-origin", ...init, signal: stop.signal });
+  } catch {
+    if (!stop.signal.aborted) throw new ApiError(0, "server_error");
+    // Запись могла дойти, пока ответ терялся: повторять её вслепую нельзя.
+    throw new ApiError(0, init.method === "POST" ? "no_answer_write" : "no_answer");
+  } finally {
+    over = true;
+    clearTimeout(timer!);
+  }
+}
+
+async function ensureCsrf(): Promise<void> {
+  if (!csrfToken()) await ask("/api/auth/csrf");
 }
 
 async function errorCode(response: Response): Promise<string> {
@@ -55,16 +101,11 @@ async function errorCode(response: Response): Promise<string> {
 }
 
 async function send(path: string, init: RequestInit): Promise<Response> {
-  let response: Response;
-  try {
-    if (init.method === "POST") {
-      await ensureCsrf();
-      init.headers = { ...init.headers, "X-CSRFToken": csrfToken() };
-    }
-    response = await fetch(path, { credentials: "same-origin", ...init });
-  } catch {
-    throw new ApiError(0, "server_error");
+  if (init.method === "POST") {
+    await ensureCsrf();
+    init.headers = { ...init.headers, "X-CSRFToken": csrfToken() };
   }
+  const response = await ask(path, init);
   if (!response.ok) {
     const code = await errorCode(response);
     // Сервер закрыл экран (S95): блокировка после простоя или вход закрыт с другого устройства.
@@ -212,9 +253,7 @@ export function fileName(header: string): string {
 
 export async function fetchMe(): Promise<Me | SessionEnd> {
   return patient(async () => {
-    const response = await fetch("/api/v1/me", { credentials: "same-origin" }).catch(() => {
-      throw new ApiError(0, "server_error");
-    });
+    const response = await ask("/api/v1/me");
     if (response.status === 401) return "anonymous";
     if (response.status === 423) return "locked";
     if (!response.ok) {
