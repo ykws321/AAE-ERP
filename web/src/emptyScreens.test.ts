@@ -120,8 +120,8 @@ test("кнопка «Ещё» названа своей подписью, кно
   expect(document.querySelector("button")!.getAttribute("aria-label")).toBe(t.shell.actions);
 });
 
+const setup = { docs_panels: [], undated_panels: ["debts"], today: "2026-12-23" };
 test("«Отчёты» без данных: 1 строка, полос с нулями и их заголовков нет", async () => {
-  const setup = { docs_panels: [], undated_panels: ["debts"], today: "2026-12-23" };
   const zero = { key: "debt_age", kind: "money", items: [{ key: "a", value: "0", count: 0 }] };
   const panel = { tiles: [{ key: "debt", kind: "money", value: "0" }], bars: [zero], tables: [] };
   answers = {
@@ -131,6 +131,29 @@ test("«Отчёты» без данных: 1 строка, полос с нул
   await open(() => import("./sections/Reports"), null);
   expect(text()).toContain(t.reports.noDataYet);
   expect(document.querySelectorAll(".bars, .report-bars, h2")).toHaveLength(0);
+});
+
+// Сотрудник без имени назван почтой: длинное слово держало ширину колонки, и последняя колонка
+// отчёта уходила за край на экране 1100 px (круг 47).
+test("отчёт: почта сотрудника переносится перед «@», имя — как есть", async () => {
+  const columns = [
+    { key: "owner", kind: "text" },
+    { key: "tasks_done", kind: "count" },
+  ];
+  const rows = ["person.name@example.test", "Имя Фамилия"].map((owner) => ({
+    owner,
+    tasks_done: 5,
+  }));
+  answers = {
+    [`${API}/reports/setup`]: { ...setup, panels: ["work"] },
+    [`${API}/reports/work`]: {
+      ...{ panel: "work", docs: "", tiles: [], bars: [] },
+      tables: [{ key: "owners", columns, rows }],
+    },
+  };
+  await open(() => import("./sections/Reports"), null);
+  const names = [...document.querySelectorAll("td:first-child")].map((cell) => cell.innerHTML);
+  expect(names).toEqual(["person.name<wbr>@example.test", "Имя Фамилия"]);
 });
 
 // День бухгалтера: списков сделок нет, дела — заказы и оплаты.
@@ -163,6 +186,24 @@ test("«Мой день»: заказы не прочитаны — строка
   expect(document.querySelectorAll(".error")).toHaveLength(1);
   expect(document.querySelector(".error button")!.textContent).toBe(t.retry);
   expect(empties()).toEqual([]);
+});
+
+// Один заказ ждёт документы и резерв: раньше он стоял 2 карточками, а «Резерв снят» — дважды.
+test("«Мой день»: у заказа 1 карточка со всеми поводами, без повторов", async () => {
+  const order = {
+    ...{ id: 325, client_id: 1, client_name: "ТОО", owner: "", stage: "documents", docs: "with" },
+    ...{ stage_at: "2026-12-04T16:45:00Z", created_at: "2026-12-04T16:45:00Z", total: "62000.00" },
+    ...{ deferral_days: 0, lines: 1, missing: 1, packed: false, shipped: false, due_on: null },
+    ...{ reserved_until: null, reserve_released: true, returned: false },
+    reasons: ["send_documents", "reserve_released", "missing"],
+  };
+  answers = { [`${API}/today`]: today, [`${API}/orders/attention`]: [order] };
+  await myDay("accountant", ["my_day", "orders"]);
+  expect(document.querySelectorAll(".order-card")).toHaveLength(1);
+  const marks = [...document.querySelectorAll(".deal-marks .badge")].map(
+    (mark) => mark.textContent,
+  );
+  expect(marks).toEqual(order.reasons.map((reason) => t.orderAttention[reason]));
 });
 
 test("«Закуп» ведёт в отчёт «Что закупить», даже когда задач нет", async () => {

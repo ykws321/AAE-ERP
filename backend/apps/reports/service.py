@@ -141,6 +141,8 @@ def _tile(key, value) -> dict:
     return {"key": key, "kind": m.CATALOG[key], "value": value}
 
 
+# Первая колонка называет строку: на телефоне она — заголовок карточки, на компьютере закреплена.
+# В таблице с клиентом это клиент: «54» и 100 раз «Отгружен без накладной» никого не называли.
 def _columns(*keys) -> list[dict]:
     # Сумма долга по сроку (age_0_30 и др.) — деньги, как сам долг.
     return [
@@ -1153,7 +1155,7 @@ def _reconcile() -> dict:
             {
                 "key": "reconcile_docs",
                 "columns": _columns(
-                    "issue", "order", "client_name", "number", "crm_sum", "onec_sum"
+                    "client_name", "order", "issue", "number", "crm_sum", "onec_sum"
                 ),
                 "rows": docs,
             },
@@ -1186,10 +1188,10 @@ def _payments(user, start, end) -> dict:
             {
                 "key": "payments_list",
                 "columns": _columns(
+                    "client_name",
                     "day",
                     "pay_kind",
                     "pay_doc",
-                    "client_name",
                     "pay_sum",
                     "match",
                     "orders",
@@ -1201,7 +1203,7 @@ def _payments(user, start, end) -> dict:
             {
                 "key": "payments_wait",
                 "columns": _columns(
-                    "order", "client_name", "crm_sum", "due_on", "pay_number", "pay_day"
+                    "client_name", "order", "crm_sum", "due_on", "pay_number", "pay_day"
                 ),
                 "rows": waiting,
             },

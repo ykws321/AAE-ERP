@@ -1019,7 +1019,8 @@ export interface OrderRow {
   reserved_until: string | null;
   reserve_released: boolean;
   returned: boolean;
-  reason: string;
+  // Поводы из «Ждут вас». В остальных списках пусто.
+  reasons: string[];
 }
 
 export interface OrderList {

@@ -34,7 +34,7 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     assert page["items"][0]["total"] is None  # склад не видит цены
     assert page["counts"] == {"pick": 1, "packed": 0, "ship": 0, "done": 0}
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "pack")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["pack"])]
     seen = client.get(f"{API}/{number}").json()
     assert seen["actions"] == ["pack", "missing", "picking"]
 
@@ -50,7 +50,9 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     assert other.json() == {"error": "not_found"}
     chat.login(client, people["manager"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"], row["missing"]) for row in rows] == [(number, "missing", 1)]
+    assert [(row["id"], row["reasons"], row["missing"]) for row in rows] == [
+        (number, ["missing"], 1)
+    ]
 
     chat.login(client, people["storekeeper"])
     found = post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False}).json()
@@ -79,7 +81,7 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     assert ids(client, "ship") == [number]
     ready = client.get(f"{API}/{number}").json()["actions"]
     assert ready == ["pack", "missing", "ship", "picking"]
-    assert [row["reason"] for row in client.get(f"{API}/attention").json()] == ["ship"]
+    assert [row["reasons"] for row in client.get(f"{API}/attention").json()] == [["ship"]]
     body = {"line_id": line, "missing": True}
     short = post_json(client, f"{API}/{number}/missing", body).json()
     assert short["actions"] == ["missing", "picking"]  # кнопки, которая даст отказ, нет

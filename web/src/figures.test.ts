@@ -129,3 +129,87 @@ test("узкое место: плитка — строка, подпись сл�
   const day = `${narrow}.day-tiles > .day-tile { grid-row: auto; grid-template-rows: auto; }`;
   expect(at(day)).toBeGreaterThan(at(".day-tiles > .day-tile { grid-row: span 3;"));
 });
+
+// Настоящие данные длиннее пробных (T62, круг 47). Пробная сумма «117 000 ₸» входила, а «987 654 321 ₸»
+// кончалась многоточием. Ширина текста 14 px шрифтом CRM, в px; на экране это меряет обход
+// с AUDIT_LONG=1 (e2e/long.cjs).
+const SUM = 101; // «987 654 321 ₸»
+const NAME = 106; // «Петропавловск» и «Абдрахманова»
+const plain = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+const columnsOf = (list: string) =>
+  [
+    ...plain.matchAll(
+      new RegExp(
+        `\\.rows\\.${list} \\.rows-head, \\.rows\\.${list} \\.row \\{ grid-template-columns: ([^;]+);`,
+        "g",
+      ),
+    ),
+  ].map((rule) =>
+    [...rule[1].matchAll(/minmax\( ?(\d+)(?:px)?, [^)]+\)|(\d+)px/g)].map((column) =>
+      Number(column[1] ?? column[2]),
+    ),
+  );
+
+test("«Клиенты»: город и фамилия менеджера входят целиком", () => {
+  const [wide, narrow] = columnsOf("clients");
+  expect([wide.length, narrow.length]).toEqual([6, 4]);
+  expect(Math.min(wide[1], wide[5], narrow[1])).toBeGreaterThanOrEqual(NAME);
+  expect(plain).toContain(".rows.clients :is(.cell-city, .cell-manager) { white-space: normal; }");
+  // Телефон: метка статуса — у правого края и при длинном городе под ней.
+  expect(plain).toContain(
+    ".rows.clients .cell-status { grid-row: 1; grid-column: 2; justify-self: end; }",
+  );
+});
+
+test("«Заказы»: сумма до 999 млн входит целиком, менеджеру хватает места", () => {
+  const [wide, middle, narrow] = columnsOf("orders");
+  expect([wide.length, middle.length, narrow.length]).toEqual([6, 6, 4]);
+  expect(Math.min(wide[3], middle[3], narrow[2])).toBeGreaterThanOrEqual(SUM);
+  expect(narrow[3]).toBeGreaterThanOrEqual(NAME);
+  // Узкая рабочая область: колонок «№» и «Дата» нет, номер и дата стоят под именем клиента.
+  const at = plain.indexOf(
+    "@container (max-width: 719px) { .rows.orders .rows-head, .rows.orders .row {",
+  );
+  expect(at).toBeGreaterThan(plain.indexOf("@container (max-width: 799px) { .rows.clients"));
+  const rules = plain.slice(at, at + 700);
+  expect(rules).toContain(
+    ".rows.orders > * > :is(:nth-child(1), :nth-child(6)) { display: none; }",
+  );
+  expect(rules).toContain(".rows.orders .row-number { display: block; }");
+});
+
+test("плитка: сумма до 999 млн входит при любом числе колонок", () => {
+  const rule = (name: string) => plain.split(` ${name} { `)[1]?.split("}")[0] ?? "";
+  const font =
+    /font-size: clamp\( ?var\(--t-l\), calc\(\(100cqi \/ var\(--columns, 4\) - (\d+)px\) \/ ([\d.]+)\), var\(--t-xl\) ?\)/.exec(
+      rule(".stat-tile b"),
+    );
+  // Поля, рамка и зазор плитки. «987 654 321 ₸» кеглем 20 px — 144 px: 7,2 кегля.
+  const side = Number(/padding: \d+px (\d+)px/.exec(rule(".stat-tile"))?.[1]);
+  const gap = Number(/gap: (\d+)px/.exec(rule(".stat-tiles"))?.[1]);
+  expect(Number(font?.[1])).toBeGreaterThanOrEqual(side * 2 + 2 + gap);
+  expect(Number(font?.[2])).toBeGreaterThanOrEqual(144 / 20);
+  // Кегль считает колонки по той же переменной, что и сетка: сетку меняет только она.
+  expect(rule(".stat-tiles")).toContain(
+    "grid-template-columns: repeat(var(--columns), minmax(0, 1fr));",
+  );
+  for (const [from, name] of [
+    ["640", "mid"],
+    ["820", "wide"],
+    ["1120", "full"],
+  ]) {
+    expect(plain).toContain(
+      `@container (min-width: ${from}px) { .stat-tiles { --columns: var(--${name}); } }`,
+    );
+  }
+});
+
+test("длинное имя не раздвигает карточку и не роняет кнопку на новую строку", () => {
+  const rule = (name: string) => plain.split(`} ${name} { `)[1]?.split("}")[0] ?? "";
+  expect(rule(".agent-run")).toContain("grid-template-columns: minmax(0, 1fr);");
+  expect(rule(".agent-run header .badge")).toContain("white-space: normal;");
+  expect(rule(".merges li")).toContain("display: flex;");
+  expect(rule(".merges li")).not.toContain("wrap");
+  expect(rule(".merges li > span")).toContain("min-width: 0; overflow-wrap: anywhere;");
+  expect(rule(".order-props .merges li")).toContain("flex-wrap: wrap;");
+});
