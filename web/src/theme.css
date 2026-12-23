@@ -125,57 +125,67 @@
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
 
-  /* Тёмная тема — вариант A «Графит + шалфей» (владелец, 4 декабря 2026, D-176): нейтральный
+    /* Тёмная тема — вариант A «Графит + шалфей» (владелец, 4 декабря 2026, D-176): нейтральный
      тёмно-серый, слои светлеют снизу вверх (фон → рабочая область → окно), зелёный — светлый
      тон в акцентах и тёмный тон в колонке разделов. */
-  --bg: #161718;
-  --surface: #1d1e20;
-  --surface-2: #242528;
-  --ink: #e9eaeb;
-  --ink-2: #a5a7ab;
-  --line: #2f3134;
-  --field-line: #686b71;
-  --accent: #9cbf98;
-  --accent-ink: #101310;
-  --accent-soft: #243022;
-  --action: #9cbf98;
-  --action-ink: #101310;
-  --danger: #ff8a8a;
-  --danger-soft: #3a1717;
-  --ok: #5ed48b;
-  --ok-soft: #12301f;
-  --warn: #f2a65a;
-  --warn-soft: #3a2610;
-  --cat-1: #86a447;
-  --cat-2: #5a8cc6;
-  --cat-3: #c4943a;
-  --cat-4: #ad4a30;
-  --veil: rgb(0 0 0 / 62%);
-  --bg-veiled: #080909;
-  --field-bg: #18191b;
-  --surface-shadow: none;
-  --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
-  --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
-  /* Колонка разделов — тёмный тон «Шалфея»: зелёная, но не светится. */
-  --rail: #2b3d2a;
-  --rail-ink: #c3d1c1;
-  --rail-mark: #b5d3b1;
-  --rail-on: rgb(255 255 255 / 12%);
-  --rail-hover: rgb(255 255 255 / 7%);
-  --rail-line: rgb(255 255 255 / 9%);
-  --rail-shade: rgb(0 0 0 / 50%);
-  --glass-bg: rgb(29 30 32 / 72%);
-  --glass-bg-strong: rgb(29 30 32 / 94%);
-  --glass-rim: linear-gradient(
-    140deg,
-    rgb(255 255 255 / 22%),
-    rgb(255 255 255 / 5%) 42%,
-    rgb(255 255 255 / 12%)
-  );
-  --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 12px 32px -18px rgb(0 0 0 / 50%);
+    --bg: #161718;
+    --surface: #1d1e20;
+    --surface-2: #242528;
+    --ink: #e9eaeb;
+    --ink-2: #a5a7ab;
+    --line: #2f3134;
+    --field-line: #686b71;
+    --accent: #9cbf98;
+    --accent-ink: #101310;
+    --accent-soft: #243022;
+    --action: #9cbf98;
+    --action-ink: #101310;
+    --danger: #ff8a8a;
+    --danger-soft: #3a1717;
+    --ok: #5ed48b;
+    --ok-soft: #12301f;
+    --warn: #f2a65a;
+    --warn-soft: #3a2610;
+    --cat-1: #86a447;
+    --cat-2: #5a8cc6;
+    --cat-3: #c4943a;
+    --cat-4: #ad4a30;
+    --veil: rgb(0 0 0 / 62%);
+    --bg-veiled: #080909;
+    --field-bg: #18191b;
+    --surface-shadow: none;
+    --raise-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px rgb(0 0 0 / 80%);
+    --pill-shadow: 0 1px 2px rgb(0 0 0 / 50%);
+    /* Колонка разделов — тёмный тон «Шалфея»: зелёная, но не светится. */
+    --rail: #2b3d2a;
+    --rail-ink: #c3d1c1;
+    --rail-mark: #b5d3b1;
+    --rail-on: rgb(255 255 255 / 12%);
+    --rail-hover: rgb(255 255 255 / 7%);
+    --rail-line: rgb(255 255 255 / 9%);
+    --rail-shade: rgb(0 0 0 / 50%);
+    --glass-bg: rgb(29 30 32 / 72%);
+    --glass-bg-strong: rgb(29 30 32 / 94%);
+    --glass-rim: linear-gradient(
+      140deg,
+      rgb(255 255 255 / 22%),
+      rgb(255 255 255 / 5%) 42%,
+      rgb(255 255 255 / 12%)
+    );
+    --glass-shadow: 0 1px 0 rgb(255 255 255 / 8%) inset, 0 12px 32px -18px rgb(0 0 0 / 50%);
+  }
+}
+
+/* Бумага белая: при тёмной теме печать идёт в светлых тонах (D-214). */
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
 }
 
 /* Человек просит меньше прозрачности, или браузер не умеет размытие: панель плотная.

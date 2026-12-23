@@ -40,7 +40,7 @@ from apps.onec import service as onec
 from config import files
 from config.bases import Base
 from config.errors import ApiProblem
-from config.text import note_text, number_text
+from config.text import note_text, number_text, one_line
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -1466,9 +1466,9 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     if view not in STOCK_VIEWS:
         raise ApiProblem(422, "bad_view")
     rows = visible(user)
-    text = " ".join(str(q or "").split())
+    text = one_line(q)
     if text:
-        condition = Q(client__name__icontains=text)
+        condition = clients.named(text, "client__")
         number = number_text(text.lstrip("№ "))
         if number:
             condition |= Q(pk=int(number))
@@ -1505,9 +1505,9 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
         rows = rows.filter(owner=user)
     if client_id is not None:
         rows = rows.filter(client_id=client_id)
-    text = " ".join(str(q or "").split())
+    text = one_line(q)
     if text:
-        condition = Q(client__name__icontains=text)
+        condition = clients.named(text, "client__")
         number = number_text(text.lstrip("№ "))
         if number:
             condition |= Q(pk=int(number))

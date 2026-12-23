@@ -4,19 +4,19 @@ import re
 from datetime import time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.channels import service as channels
+from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
-from config.text import note_text, phone_like
+from config.text import all_words, note_text, one_line, phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Launch, LearnCall, Policy, Run
@@ -550,9 +550,9 @@ def runs(user, *, status: str = "", skill: str = "", review: str = "", query: st
         rows = rows.exclude(review_note="")
     elif review:
         rows = rows.filter(review=review)
-    text = " ".join(str(query or "").split())
+    text = one_line(query)
     if text:
-        found = Q(dialog__title__icontains=text) | Q(dialog__client__name__icontains=text)
+        found = all_words("dialog__title", text) | clients.named(text, "dialog__client__")
         phone = phone_like("dialog__phone", text)
         rows = rows.filter(found if phone is None else found | phone)
     total = rows.count()

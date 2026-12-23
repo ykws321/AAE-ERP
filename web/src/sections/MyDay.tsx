@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
-import { problemText, usePhone, usePulse, useSize } from "../hooks";
+import { problemText, refusal, usePhone, usePulse, useSize } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
@@ -133,7 +133,7 @@ export default function MyDay({ me }: { me: Me }) {
       await postJson(`/api/v1/deals/tasks/${task.id}/done`);
       reload();
     } catch (problem) {
-      setUndone({ at: String(task.id), text: problemText(problem) });
+      setUndone(refusal(String(task.id), problem));
     } finally {
       setBusy(false);
     }
@@ -210,7 +210,7 @@ export default function MyDay({ me }: { me: Me }) {
               >
                 {t.deals.done}
               </button>
-              <FaultLine fault={undone} at={String(task.id)} />
+              <FaultLine fault={undone} at={String(task.id)} onFresh={reload} />
             </li>
           ))}
         </ul>

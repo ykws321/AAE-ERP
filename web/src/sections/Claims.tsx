@@ -4,7 +4,7 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
+import { afterMove, problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
@@ -234,7 +234,12 @@ export function ClaimWindow(props: {
       if (at !== "/photos") setText("");
       setNote({ ok: true, text: done });
     } catch (problem) {
-      setFault({ at, text: problemText(problem) });
+      const fresh = await afterMove(problem, () => getJson<Claim>(path()));
+      if (fresh) {
+        setItem(fresh);
+        setChanged(true);
+        setNote({ ok: false, text: t.stepGone });
+      } else setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }

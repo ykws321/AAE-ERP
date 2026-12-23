@@ -12,7 +12,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import marked, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
-from config.text import ascii_digits, number_text, phone_like
+from config.text import all_words, ascii_digits, number_text, one_line, phone_like
 
 from . import dedup, importer
 from .models import (
@@ -105,6 +105,16 @@ def replaced_managers(ids) -> set[int]:
     return marked(("clients.updated", "clients.merged"), Client, ids, REPLACED)
 
 
+def named(text: str, path: str = "") -> Q:
+    """Условие «клиента зовут так» для всех поисков (D-215). path — путь к клиенту, «client__».
+
+    Кавычки, знаки, «ё», «ТОО» и порядок слов не важны: «багет пекарня» находит «Пекарня «Багет»».
+    """
+    exact = Q(**{f"{path}name__icontains": text})
+    key = importer.name_key(text)
+    return exact | all_words(f"{path}name_key", key) if key else exact
+
+
 def search_clients(
     query: str = "",
     *,
@@ -131,15 +141,10 @@ def search_clients(
         rows = rows.filter(city=city)
     if status is not None:
         rows = rows.filter(status=status)
-    text = " ".join(query.split())
+    text = one_line(query)
     if text:
         digits = ascii_digits(text)
-        condition = (
-            Q(name__icontains=text)
-            | Q(name_key__contains=importer.name_key(text) or "\x00")
-            | Q(contact_person__icontains=text)
-            | Q(city__icontains=text)
-        )
+        condition = named(text) | all_words("contact_person", text) | Q(city__icontains=text)
         phone = phone_like("contacts__phone", text)
         if phone is not None:
             condition |= phone | Q(bin__startswith=digits)
@@ -263,10 +268,13 @@ def _clean_card(data: dict) -> dict:
                 raise ApiProblem(422, "bad_date") from None
             continue
         text = str(value or "")
-        text = text.strip() if name == "note" else " ".join(text.split())
+        text = text.strip() if name == "note" else one_line(text)
+        if name == "bin":
+            text = text.replace(" ", "")  # «990 440 000 028» из Excel и договора
         limit = Client._meta.get_field(name).max_length
         if limit and len(text) > limit:
-            raise ApiProblem(422, "too_long")
+            # Лишняя цифра в БИН — это неверный БИН, а не «слишком длинный текст».
+            raise ApiProblem(422, "bad_bin" if name == "bin" else "too_long")
         clean[name] = text
     if "name" in clean and not importer.name_key(clean["name"]):
         raise ApiProblem(422, "name_required")

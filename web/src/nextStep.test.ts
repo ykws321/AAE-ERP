@@ -7,6 +7,8 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api";
+import { afterMove, problemText } from "./hooks";
 import { StartView, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
 import ActPart from "./sections/ActPart";
@@ -110,7 +112,10 @@ afterEach(async () => {
 
 const me = {
   menu: ["samples"],
-  actions: ["claims.create", "claims.check", "samples.tech", "samples.result", "library.edit"],
+  actions: [
+    ...["claims.create", "claims.check", "samples.request", "samples.tech", "samples.result"],
+    "library.edit",
+  ],
 };
 let views: SectionViews | null = null;
 const keepViews = (next: SectionViews | null) => void (views = next);
@@ -368,4 +373,67 @@ test("срок этапа «1,5 дня» — 1,5 дня, а не 15", async () =
     },
   ]);
   net.answer = (path) => path;
+});
+
+// Шаг уже сделан под открытым окном (T62, круг 55): второй человек видел отказ «закройте окно и
+// откройте снова», а кнопка стояла на месте.
+const button = (text: string) =>
+  [...document.querySelectorAll("button")].some((row) => row.textContent!.trim() === text);
+const gone = (code: string) => () => new ApiError(409, code);
+
+test("претензию уже передали: окно показывает новый этап само", async () => {
+  const closed = vi.fn();
+  net.answer = gone("claim_stage");
+  await show(ClaimWindow, { claimId: 4, onClose: closed });
+  net.reads["/claims/4"] = { ...claim, status: "execution", check_note: "Партия влажная" };
+  await press(t.claims.toCheck);
+  expect(document.body.textContent).toContain(t.stepGone);
+  expect(document.body.textContent).toContain("Партия влажная");
+  expect(button(t.claims.toCheck)).toBe(false);
+  await cross();
+  expect(closed).toHaveBeenCalledWith(true); // список под окном тоже перечитается
+});
+
+test("в окне есть набранное: оно остаётся, отказ стоит у кнопки", async () => {
+  net.answer = gone("claim_stage");
+  await show(ClaimWindow, { claimId: 4, onClose: () => undefined });
+  net.reads["/claims/4"] = { ...claim, status: "check" };
+  await typed("недовес", "недовес 2 кг");
+  await press(t.claims.toCheck);
+  expect(document.body.textContent).toContain(t.errors.claim_stage);
+  expect(Boolean(holding("недовес 2 кг"))).toBe(true);
+});
+
+test("заявку на образцы уже отменили: окно показывает это само", async () => {
+  net.reads["/samples/6"] = { ...sample, status: "requested" };
+  net.answer = gone("sample_status");
+  await show(SampleWindow, { sampleId: 6, onClose: () => undefined });
+  net.reads["/samples/6"] = { ...sample, status: "cancelled" };
+  await press(t.samples.cancel);
+  expect(document.body.textContent).toContain(t.stepGone);
+  expect(document.body.textContent).toContain(t.samples.status.cancelled);
+  expect(button(t.samples.cancel)).toBe(false);
+});
+
+test("сделку уже закрыли: окно показывает итог, слова стоят у этапов", async () => {
+  net.answer = gone("deal_closed");
+  await show(DealWindow, { dealId: 5, onClose: () => undefined });
+  net.reads["/deals/5"] = { ...deal, result: "won", tasks: [] };
+  await press(t.deals.done);
+  expect(document.body.textContent).toContain(t.stepGone);
+  expect(document.body.textContent).toContain(t.deals.resultWon);
+});
+
+test("afterMove: перечитывает только после отказа «шаг уже сделан»", async () => {
+  const read = vi.fn(() => Promise.resolve("свежее"));
+  expect(await afterMove(new ApiError(409, "bad_stage"), read)).toBe("свежее");
+  expect(await afterMove(new ApiError(422, "bad_stage"), read)).toBeNull();
+  expect(await afterMove(new ApiError(409, "phone_taken"), read)).toBeNull();
+  expect(await afterMove(new Error("нет"), read)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  // Прочитать не вышло: прежний отказ остаётся.
+  const fails = () => Promise.reject(new ApiError(403, "forbidden"));
+  expect(await afterMove(new ApiError(409, "bad_stage"), fails)).toBeNull();
+  expect(problemText(new ApiError(409, "bad_stage"))).toBe(t.errors.order_stage);
+  expect(problemText(new ApiError(422, "bad_stage"))).toBe(t.errors.bad_stage);
 });

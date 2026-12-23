@@ -8,7 +8,7 @@ import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
-import { problemText, useAgain } from "../hooks";
+import { afterMove, problemText, useAgain } from "../hooks";
 import { cardName, freshFacts, nameText } from "../dialogName";
 import { ErrorLine, Modal, Reading } from "../ui";
 import { cardDeals } from "../care";
@@ -132,6 +132,9 @@ export default function ClientCard(props: {
       await postJson(`/api/v1/clients/merges/${merge.id}/undo`);
       props.onChange(await getJson<Client>(`/api/v1/clients/${client.id}`));
     } catch (problem) {
+      // Слияние уже отменил другой человек: карточка показывает его сразу.
+      const fresh = await afterMove(problem, () => getJson<Client>(`/api/v1/clients/${client.id}`));
+      if (fresh) props.onChange(fresh);
       setError(problemText(problem));
     } finally {
       setBusy(false);

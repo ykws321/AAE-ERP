@@ -82,11 +82,13 @@ describe("итог действия в окне", () => {
     expect(shown.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
-  it("строка на странице экран не двигает", () => {
+  it("строка на странице двигает экран, только если отвечает на нажатие", () => {
     document.body.innerHTML = '<main><p id="line">Ошибка</p></main>';
     const shown = line(document.body);
     showInWindow(shown);
     expect(shown.scrollIntoView).not.toHaveBeenCalled();
-    showInWindow(null);
+    showInWindow(shown, true);
+    expect(shown.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    showInWindow(null, true);
   });
 });

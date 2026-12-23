@@ -493,7 +493,9 @@ function Templates(props: {
   onArchived: () => void;
 }) {
   const [fault, setFault] = useState<Fault>(null);
+  const [busy, setBusy] = useState(false);
   async function archive(id: number) {
+    setBusy(true);
     setFault(null);
     try {
       await postJson(`${API}/lists/${id}/archive`);
@@ -501,6 +503,7 @@ function Templates(props: {
     } catch (problem) {
       setFault({ at: String(id), text: problemText(problem) });
     }
+    setBusy(false);
   }
   if (props.templates.length === 0) return <Empty title={p.listsEmpty} hint={p.listsHint} />;
   return (
@@ -520,7 +523,12 @@ function Templates(props: {
                 {p.open}
               </button>
               {(row.mine || props.setup.can_edit) && (
-                <button className="ghost" type="button" onClick={() => void archive(row.id)}>
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void archive(row.id)}
+                >
                   {p.archive}
                 </button>
               )}

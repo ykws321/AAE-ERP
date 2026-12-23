@@ -21,6 +21,7 @@ from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
+from config.text import one_line
 
 from . import text as texts
 from .models import LibraryFile
@@ -229,7 +230,7 @@ def search(query: str = "", kind: str = "", *, archived: bool = False, offset: i
     rows = LibraryFile.objects.filter(archived_at__isnull=not archived)
     if kind:
         rows = rows.filter(kind=kind)
-    text = " ".join(str(query or "").split())
+    text = one_line(query)
     if text:
         found = Q()
         for word in text.split()[:6]:
