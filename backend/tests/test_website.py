@@ -299,6 +299,33 @@ def test_photo_from_a_phone_is_made_smaller_by_the_system(client, make_user, sit
     assert all(len(call["data"]) < content.LIMITS["photo_bytes"] for call in puts)
 
 
+@pytest.mark.parametrize(
+    ("kind", "extra", "size", "code"),
+    [("JPEG", {}, (8000, 7000), None), ("JPEG", {}, (8000, 7600), "photo_too_large"),
+     ("JPEG", {"progressive": True}, (8000, 5100), "photo_too_large"),
+     ("JPEG", {"progressive": True}, (4000, 3000), None),
+     ("PNG", {}, (8000, 5100), "photo_too_large"), ("WEBP", {}, (8000, 5100), "photo_too_large")],
+)  # fmt: skip
+def test_the_limit_looks_at_the_source_size(
+    client, make_user, site, monkeypatch, kind, extra, size, code
+):
+    """JPG в несколько проходов декодер держит в памяти целиком: draft его не спасает."""
+    login(client, make_user, Role.MARKETER)
+    out = io.BytesIO()
+    Image.new("RGB", size, (200, 120, 40)).save(out, kind, **extra)
+    read = []
+    real = service.ImageOps.exif_transpose
+    monkeypatch.setattr(
+        service.ImageOps, "exif_transpose", lambda image: read.append(image.size) or real(image)
+    )
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(out.getvalue())})
+    if code:
+        assert (answer.status_code, answer.json(), read) == (422, {"error": code}, [])
+        return
+    assert answer.status_code == 200 and len(read) == 1
+    assert read[0][0] < size[0]  # точки прочитаны уже уменьшенными
+
+
 def test_too_large_photo_says_so(client, make_user, site, monkeypatch):
     login(client, make_user, Role.MARKETER)
     send = lambda: client.post(f"{URL}/photos", {"file": io.BytesIO(png())}).json()  # noqa: E731

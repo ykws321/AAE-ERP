@@ -44,6 +44,9 @@ PHOTO_SIZES = {"l": (960, 1200), "s": (480, 600)}
 THUMB_SIZE = (160, 200)
 PHOTO_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_PIXELS = 40_000_000
+# Обычный JPG с телефона (48–50 мегапикселей) читается сразу уменьшенным. JPG в несколько проходов
+# декодер держит в памяти целиком, поэтому для него предел общий, MAX_PIXELS.
+MAX_PHONE_PIXELS = 60_000_000
 # Файл с телефона весит 4–12 МБ. Система сама уменьшает его: предел сайта (photo_bytes) — для
 # готовых копий, а не для того, что выбрал сотрудник (T62).
 MAX_PHOTO = 16 * 1024 * 1024
@@ -281,11 +284,12 @@ def upload_photo(user, data: bytes, *, request=None) -> dict:
         image = Image.open(io.BytesIO(data))
         if image.format not in PHOTO_FORMATS:
             raise ApiProblem(422, "photo_bad")
-        # JPG читается сразу уменьшенным: фото 50 мегапикселей не занимает память сервера.
+        # Предел сверяется с исходным размером, до чтения точек: после draft размер уже меньше.
+        phone = image.format == "JPEG" and not image.info.get("progressive")
+        if image.width * image.height > (MAX_PHONE_PIXELS if phone else MAX_PIXELS):
+            raise ApiProblem(422, "photo_too_large")
         # Сторона с запасом: фото с телефона бывает повёрнуто.
         image.draft("RGB", (max(PHOTO_SIZES["l"]),) * 2)
-        if image.width * image.height > MAX_PIXELS:
-            raise ApiProblem(422, "photo_too_large")
         image = ImageOps.exif_transpose(image).convert("RGB")
     except Image.DecompressionBombError:
         raise ApiProblem(422, "photo_too_large") from None
