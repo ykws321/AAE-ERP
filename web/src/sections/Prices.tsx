@@ -5,7 +5,7 @@ import { GoView, useViews, useStartView } from "../nav";
 import { getJson, isChanged, postFile, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, fold, formatCount, formatDate } from "../format";
-import { problemText, useAgain, useDebounced } from "../hooks";
+import { problemText, SLOW_PULSE_MS, useAgain, useDebounced, usePulse } from "../hooks";
 import {
   addProduct,
   discountValue,
@@ -111,6 +111,8 @@ function Builder(props: {
   // Просмотр и кнопки ошибаются отдельно: «Повторить» собирает просмотр, а не сохраняет прайс.
   const [lost, setLost] = useState("");
   const [again, retry] = useAgain(setLost);
+  // Клиенту уйдут цены на миг отправки: на экране стоят они же, а не утренние.
+  usePulse(retry, SLOW_PULSE_MS);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);

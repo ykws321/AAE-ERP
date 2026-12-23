@@ -26,6 +26,17 @@ class Healthchecks(unittest.TestCase):
         self.assertGreaterEqual(health(text, "backend")["timeout"], 10)
         self.assertGreaterEqual(health(text, "backend")["start_period"], 120)
 
+    def test_waiting_requests_do_not_stop_the_crm(self):
+        # Черновик агента ждёт модель до 60 с, файл — шлюз и телефон. С 3 местами 3 таких запроса
+        # останавливали CRM у всех (T62, замер 23.12: чужой запрос не ответил за 12 с).
+        start = (COMPOSE.parent / "backend" / "Dockerfile").read_text(encoding="utf-8")
+        flags = dict(re.findall(r"--(workers|threads|keep-alive) (\d+)", start))
+        places = int(flags["workers"]) * int(flags["threads"])
+        self.assertGreaterEqual(places, 20)
+        # У каждого места своё соединение с базой: Postgres даёт 100 на всех.
+        self.assertLessEqual(places, 60)
+        self.assertEqual(flags["keep-alive"], "0")
+
     def test_check_reads_only_its_service(self):
         text = "  a:\n    x: 1\n  b:\n    healthcheck:\n      timeout: 5s\nvolumes:\n"
         self.assertEqual(health(text, "a"), {})

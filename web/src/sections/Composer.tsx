@@ -80,6 +80,8 @@ export default function Composer(props: {
   const filesOk = !props.textOnly;
   const maxText = props.textOnly ? INSTAGRAM_MAX_TEXT : MAX_TEXT;
   const [files, setFiles] = useState(() => draftFiles(dialogId));
+  // Файлы в пути. Их не убрать: крестик снимал файл с экрана, а клиент его всё равно получал.
+  const [going, setGoing] = useState<File[]>([]);
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
   const [win, setWin] = useState<"" | "contact" | "price" | "library" | "pricelist">("");
@@ -185,6 +187,7 @@ export default function Composer(props: {
       try {
         // Файлы уходят по очереди. Подпись и цитата идут с первым файлом, как в WhatsApp.
         for (const [index, file] of queue.entries()) {
+          setGoing(queue.slice(index));
           await upload(`${API}/dialogs/${dialogId}/send-file`, file, {
             caption: index === 0 ? caption : "",
             ...(index === 0 ? quote : {}),
@@ -208,6 +211,8 @@ export default function Composer(props: {
           files: [...left.files, ...added],
         });
         throw problem;
+      } finally {
+        setGoing([]);
       }
       const added = draftFiles(dialogId).filter((row) => !queue.includes(row));
       keepDraft(dialogId, { files: added });
@@ -383,16 +388,20 @@ export default function Composer(props: {
           <ul className="composer-files">
             {files.map((file) => {
               const Icon = FILE_ICONS[fileGroup(file)];
+              const sent = going.includes(file);
               return (
                 <li key={`${file.name}|${file.size}|${file.lastModified}`}>
                   <Icon aria-hidden="true" />
                   <span>{file.name}</span>
-                  <small className="num">{t.chat.size(file.size)}</small>
+                  <small className="num" role={file === going[0] ? "status" : undefined}>
+                    {file === going[0] ? t.sendingFile(1, 1) : t.chat.size(file.size)}
+                  </small>
                   <button
                     className="icon-button"
                     type="button"
+                    disabled={sent}
                     aria-label={t.chat.removeFile}
-                    title={t.chat.removeFile}
+                    title={sent ? undefined : t.chat.removeFile}
                     onClick={() => putFiles(files.filter((row) => row !== file))}
                   >
                     <X aria-hidden="true" />

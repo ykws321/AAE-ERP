@@ -56,6 +56,31 @@ class CaddyHeaders(unittest.TestCase):
         self.assertIn("dns cloudflare {env.CF_DNS_TOKEN}", name)
         self.assertNotIn("{$CF_DNS_TOKEN}", name)
 
+    def test_slow_phone_waits_for_caddy_and_not_for_the_server(self):
+        """Файл в обе стороны Caddy берёт целиком: 3 медленных телефона не держат 3 процесса (T62).
+
+        Замер 23.12.2026: 3 медленные отправки фото — чужой запрос не ответил за 12 с, с буфером
+        0,06 с. Буфер больше самого большого файла, который принимает сервер."""
+        proxy = re.search(
+            r"reverse_proxy backend:8000 \{(.+?)\}", CADDY.read_text(encoding="utf-8"), re.S
+        )
+        self.assertIsNotNone(proxy)
+        buffers = dict(re.findall(r"(request|response)_buffers (\d+)MB", proxy.group(1)))
+        # MAX_PART — часть архива .docx в памяти сервера, по сети такой файл не идёт.
+        apps = OPS.parent / "backend" / "apps"
+        limits = [
+            int(size) * 1024 * 1024
+            for file in apps.rglob("*.py")
+            for name, size in re.findall(
+                r"(\w+)(?:: int)? = (\d+) \* 1024 \* 1024", file.read_text(encoding="utf-8")
+            )
+            if name != "MAX_PART"
+        ]
+        self.assertGreaterEqual(len(limits), 10)
+        self.assertEqual(set(buffers), {"request", "response"})
+        for name, size in buffers.items():
+            self.assertGreater(int(size) * 1_000_000, max(limits), name)
+
     def test_check_sees_a_missing_header(self):
         self.assertEqual(header("No-Such-Header"), "")
 

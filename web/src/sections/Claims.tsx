@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Plus, Search } from "lucide-react";
-import { getJson, postJson, upload } from "../api";
+import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
 import {
@@ -221,6 +221,7 @@ export function ClaimWindow(props: {
   const [text, setText] = useState("");
   const [decision, setDecision] = useState("");
   const [source, setSource] = useState("");
+  const [sending, setSending] = useState("");
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -257,6 +258,38 @@ export function ClaimWindow(props: {
   }
 
   const path = (end = "") => `${API}/${props.claimId}${end}`;
+
+  // Мешок, этикетку и партию снимают несколькими кадрами: фото выбирают разом, уходят они по
+  // очереди (T62, круг 67). Одно не принято — остальные дошли, а причина названа с именем файла.
+  async function addPhotos(picked: File[]) {
+    const failed = new Map<string, string[]>();
+    await run(
+      "/photos",
+      async () => {
+        let fresh = item!;
+        for (const [at, photo] of picked.entries()) {
+          setSending(t.sendingFile(at + 1, picked.length));
+          try {
+            fresh = await upload<Claim>(path("/photos"), photo);
+            setItem(fresh);
+            setChanged(true);
+          } catch (problem) {
+            // Претензия ушла дальше: остальные фото тоже не примут.
+            if (problem instanceof ApiError && problem.status === 409) throw problem;
+            const reason = problemText(problem);
+            failed.set(reason, [...(failed.get(reason) ?? []), photo.name]);
+          }
+        }
+        return fresh;
+      },
+      t.saved,
+    );
+    setSending("");
+    if (failed.size === 0) return;
+    setNote(null);
+    const lines = [...failed].map(([reason, names]) => t.filesFailed(names, reason));
+    setFault({ at: "/photos", text: lines.join(" ") });
+  }
   // Фото добавляет отдел продаж, пока претензия принята или на проверке.
   const canAddPhoto =
     item !== null &&
@@ -357,12 +390,12 @@ export function ClaimWindow(props: {
                     ref={file}
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
+                    multiple
                     hidden
                     onChange={(event) => {
-                      const picked = event.target.files?.[0];
+                      const picked = [...(event.target.files ?? [])];
                       event.target.value = "";
-                      if (!picked) return;
-                      void run("/photos", () => upload<Claim>(path("/photos"), picked), t.saved);
+                      if (picked.length > 0) void addPhotos(picked);
                     }}
                   />
                   <FaultLine fault={fault} at="/photos" />
@@ -374,7 +407,7 @@ export function ClaimWindow(props: {
                       onClick={() => file.current?.click()}
                     >
                       <Plus aria-hidden="true" />
-                      {c.addPhoto}
+                      {sending || c.addPhoto}
                     </button>
                   </div>
                 </>

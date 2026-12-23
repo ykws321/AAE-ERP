@@ -14,7 +14,7 @@ import {
   personText,
 } from "../audit";
 import { DOT, formatStamp } from "../format";
-import { problemText, useAgain, useDebounced, useReveal } from "../hooks";
+import { problemText, useAgain, useDayTurn, useDebounced, useReveal } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { AuditPerson, AuditRow } from "../types";
@@ -103,6 +103,7 @@ export default function Audit({ me }: { me: Me }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
+  useDayTurn(retry);
   const turn = useRef(0);
   const filtered = Boolean(query || actor || dayFrom || dayTo);
 

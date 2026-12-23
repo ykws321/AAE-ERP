@@ -13,6 +13,9 @@ export default defineConfig({
     // Тест карты цвета читает theme.css, App.css и sections.css как текст (theme.test.ts).
     // Без этого vitest отдаёт пустой CSS, и проверка правил CSS проходит впустую.
     css: { include: [/theme\.css/, /App\.css/, /sections\.css/] },
+    // Часы проб стоят на полудне 22.12.2026 в Алматы. Без этого проба, которая мотает время на
+    // 10 минут, перед полуночью переходила в новый день и падала (T62, круг 67).
+    fakeTimers: { now: Date.UTC(2026, 11, 22, 7) },
   },
   server: {
     proxy: {

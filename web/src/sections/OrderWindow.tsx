@@ -51,6 +51,7 @@ import {
   lineAmount,
   loadOrdersSetup,
   mainAction,
+  MANY_LINES,
   money,
   orderSum,
   plainNumber,
@@ -58,6 +59,7 @@ import {
   sameDraft,
   stepState,
   stepsOf,
+  wrongLine,
   stockText,
   stepAmount,
 } from "../orders";
@@ -68,7 +70,6 @@ import type {
   ClientOrders,
   OnecSale,
   Order,
-  OrderCheck,
   OrderLine,
   OrderProduct,
   OrdersSetup,
@@ -140,7 +141,17 @@ function Steps({ order }: { order: Order }) {
   );
 }
 
-function Checks({ checks, draft }: { checks: OrderCheck[]; draft: boolean }) {
+// Строка заказа встаёт посередине окна и подсвечена, пока человек не нажмёт дальше. Курсор в поле
+// не ставим: на телефоне клавиатура закрыла бы строку.
+function showLine(id: number) {
+  const line = document.querySelector<HTMLElement>(`dialog[open] [data-line="${id}"]`);
+  line?.scrollIntoView({ block: "center" });
+  line?.focus({ preventScroll: true });
+}
+
+function Checks({ order }: { order: Order }) {
+  const { checks } = order;
+  const draft = order.stage === "draft";
   const level = checkLevel(checks);
   // Черновик: что будет после отправки. Отправленный заказ: итог проверки при отправке.
   const summary = draft
@@ -158,12 +169,27 @@ function Checks({ checks, draft }: { checks: OrderCheck[]; draft: boolean }) {
       <p>{summary}</p>
       {checks.length > 0 && (
         <ul>
-          {checks.map((item) => (
-            <li key={item.code} className={item.level}>
-              <span className="badge">{t.orderLevels[item.level]}</span>
-              {checkText(item)}
-            </li>
-          ))}
+          {checks.map((item) => {
+            const row = wrongLine(item.code, order.lines_items);
+            return (
+              <li key={item.code} className={item.level}>
+                <span className="badge">{t.orderLevels[item.level]}</span>
+                <span>
+                  {checkText(item)}{" "}
+                  {row && (
+                    <button
+                      type="button"
+                      className="link"
+                      title={o.showLineHint(row.name)}
+                      onClick={() => showLine(row.product_id)}
+                    >
+                      {o.showLine}
+                    </button>
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -556,7 +582,7 @@ function DraftEditor(props: {
         </div>
       )}
 
-      {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
+      <LinesNote count={lines.length} stockAt={order.stock_at} />
       {lines.length === 0 ? (
         <>
           {back}
@@ -575,7 +601,7 @@ function DraftEditor(props: {
             return (
               <Fragment key={row.product_id}>
                 {removed?.index === index && back && <li className="order-line-back">{back}</li>}
-                <li className="order-line">
+                <li className="order-line" data-line={row.product_id} tabIndex={-1}>
                   <span className="order-line-name">
                     <b>{row.name}</b>
                     <small className="num">
@@ -723,6 +749,15 @@ function DraftEditor(props: {
   );
 }
 
+// Над строками: сколько товаров в длинном заказе и на какой час остаток.
+function LinesNote({ count, stockAt }: { count: number; stockAt: string | null }) {
+  const text = [
+    count > MANY_LINES ? o.linesCount(count) : "",
+    stockAt ? o.stockAt(formatMoment(stockAt)) : "",
+  ].filter(Boolean);
+  return text.length > 0 ? <p className="muted num">{text.join(DOT)}</p> : null;
+}
+
 function Lines(props: {
   order: Order;
   // Строки, отметка которых ждёт связи (T62).
@@ -736,14 +771,19 @@ function Lines(props: {
   return (
     <section className="card-part">
       <h3>{o.lines}</h3>
-      {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
+      <LinesNote count={order.lines_items.length} stockAt={order.stock_at} />
       {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
       {props.onMissing && order.lines_items.some((row) => row.missing) && (
         <p className="muted">{t.errors.missing_lines}</p>
       )}
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
-          <li key={row.id} className={row.missing ? "order-line missing" : "order-line"}>
+          <li
+            key={row.id}
+            className={row.missing ? "order-line missing" : "order-line"}
+            data-line={row.product_id}
+            tabIndex={-1}
+          >
             <span className="order-line-name">
               <b>{row.name}</b>
               <small className="num">{row.code}</small>
@@ -1133,6 +1173,13 @@ export default function OrderWindow(props: {
                     <dd>{order.owner}</dd>
                   </div>
                 )}
+                {/* «Итого» длинного заказа внизу: на компьютере сумма стоит и в панели. */}
+                {order.total !== null && order.lines_items.length > MANY_LINES && (
+                  <div className="wide-only">
+                    <dt>{o.columns.total}</dt>
+                    <dd className="num">{money(order.total)}</dd>
+                  </div>
+                )}
                 {order.repeat_of && (
                   <div>
                     <dt>{o.props.repeat}</dt>
@@ -1192,9 +1239,7 @@ export default function OrderWindow(props: {
                   }
                 />
               )}
-              {order.stage !== "cancelled" && order.total !== null && (
-                <Checks checks={order.checks} draft={order.stage === "draft"} />
-              )}
+              {order.stage !== "cancelled" && order.total !== null && <Checks order={order} />}
               <details className="card-part">
                 <summary>{o.history}</summary>
                 <ul className="events">
@@ -1476,7 +1521,7 @@ function ActionWindow(props: {
                 onClick={() => file && void props.onUpload(file, fileKind)}
               >
                 <FileUp aria-hidden="true" />
-                {o.actions.upload}
+                {props.busy ? t.sendingFile(1, 1) : o.actions.upload}
               </button>
             </div>
           </>

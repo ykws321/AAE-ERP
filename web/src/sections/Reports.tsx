@@ -2,7 +2,15 @@ import { FileDown, Percent, Target } from "lucide-react";
 import { Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getJson, postFile } from "../api";
 import type { Me } from "../api";
-import { problemText, useAgain, usePhone, useSize } from "../hooks";
+import {
+  problemText,
+  SLOW_PULSE_MS,
+  useAgain,
+  usePhone,
+  usePulse,
+  useSize,
+  useToday,
+} from "../hooks";
 import { tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { saveFile } from "../prices";
@@ -165,6 +173,10 @@ export default function Reports({ me }: { me: Me }) {
   const [dialog, setDialog] = useState<"" | "plan" | "rules">("");
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
+  // Период, который выбран сейчас: новый день сдвигает «Этот месяц», а свой период стоит.
+  const chosen = useRef<Preset>("month");
+  const now = useToday();
+  usePulse(() => setTurn((value) => value + 1), SLOW_PULSE_MS);
 
   useEffect(() => {
     let active = true;
@@ -173,8 +185,9 @@ export default function Reports({ me }: { me: Me }) {
         if (!active) return;
         setSetup(answer);
         const first = answer.panels.find((name) => name === wanted.current) ?? answer.panels[0];
-        setPanel(first ?? "");
-        const period = periodOf("month", answer.today);
+        setPanel((open) => (open && answer.panels.includes(open) ? open : (first ?? "")));
+        if (chosen.current === "custom") return;
+        const period = periodOf(chosen.current, answer.today);
         setFrom(period.from);
         setTo(period.to);
       })
@@ -182,7 +195,7 @@ export default function Reports({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [again]);
+  }, [again, now]);
 
   useViews(
     setup ? setup.panels.map((key) => ({ key, label: t.reportPanels[key] ?? key })) : null,
@@ -211,6 +224,7 @@ export default function Reports({ me }: { me: Me }) {
 
   function choose(next: Preset) {
     setPreset(next);
+    chosen.current = next;
     if (next !== "custom" && setup) {
       const period = periodOf(next, setup.today);
       setFrom(period.from);

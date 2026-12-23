@@ -86,48 +86,32 @@ def _lines(doc: dict) -> list[str]:
 
 def pdf(doc: dict) -> bytes:
     from reportlab.lib.units import mm
-    from reportlab.platypus import LongTable, Paragraph, Spacer, TableStyle
+    from reportlab.platypus import Paragraph, Spacer
 
     look = printing.styles()
-    ink, line, band = look["ink"], look["line"], look["band"]
-    text, head, title, small = look["text"], look["head"], look["title"], look["small"]
-
+    title, small = look["title"], look["small"]
     heads = _heads(doc)
-    name_at = heads.index(HEADS["name"])
-    width = printing.width()
-    fixed = {HEADS["code"]: 18, HEADS["article"]: 22, HEADS["pack"]: 20, HEADS["unit"]: 12,
-             HEADS["period"]: 20}  # fmt: skip
-    widths = [fixed.get(cell, 26) * mm for cell in heads]
-    widths[name_at] = 0
-    widths[name_at] = max(width - sum(widths), 50 * mm)
     first_price = len(heads) - len(doc["price_types"]) - (1 if "period" in doc["columns"] else 0)
-
-    rows = [[Paragraph(esc(cell), head) for cell in heads]]
-    style = [
-        ("LINEBELOW", (0, 0), (-1, 0), 0.8, ink),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("ALIGN", (first_price, 0), (first_price + len(doc["price_types"]) - 1, -1), "RIGHT"),
-    ]
+    rows = [heads]
+    bands = []
     for section, items in _sections(doc):
         if section:
-            at = len(rows)
-            rows.append([Paragraph(esc(section), head)] + [""] * (len(heads) - 1))
-            style += [("SPAN", (0, at), (-1, at)), ("BACKGROUND", (0, at), (-1, at), band)]
-        for item in items:
-            cells = _cells(doc, item, numbers=False)
-            rows.append([Paragraph(esc(cell), text) for cell in cells])
-            style.append(("LINEBELOW", (0, len(rows) - 1), (-1, len(rows) - 1), 0.3, line))
-    table = LongTable(rows, colWidths=widths, repeatRows=1)
-    table.setStyle(TableStyle(style))
+            bands.append(len(rows))
+            rows.append([section])
+        rows += [_cells(doc, item, numbers=False) for item in items]
+    table, wide = printing.table(
+        rows,
+        grow=heads.index(HEADS["name"]),
+        right=tuple(range(first_price, first_price + len(doc["price_types"]))),
+        bands=tuple(bands),
+    )
 
     story = [Paragraph(printing.COMPANY, small), Paragraph(esc(doc["title"]), title)]
     story += [Paragraph(esc(row), small) for row in _lines(doc)]
     if doc["manager"]:
         story.append(Paragraph(esc(f"Менеджер: {doc['manager']}"), small))
     story += [Spacer(1, 4 * mm), table]
-    return printing.document(doc["title"], story, footer=NOTICE)
+    return printing.document(doc["title"], story, footer=NOTICE, wide=wide)
 
 
 def xlsx(doc: dict) -> bytes:

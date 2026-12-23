@@ -235,6 +235,38 @@ test("2 файла: 1-й ушёл, 2-й нет — подпись не уйдё�
   ]);
 });
 
+// Крестик снимал файл с экрана, а клиент его всё равно получал (круг 67).
+test("файл в пути не убрать: крестик закрыт, видно, какой файл уходит", async () => {
+  await open();
+  await to(0);
+  const picker = document.querySelector<HTMLInputElement>("form input[type=file]")!;
+  const files = ["а.pdf", "б.pdf"].map((name) => new File(["1"], name));
+  Object.defineProperty(picker, "files", { value: files, configurable: true });
+  await act(async () => void picker.dispatchEvent(new Event("change", { bubbles: true })));
+  const chips = () =>
+    [...document.querySelectorAll(".composer-files li")].map((row) => [
+      row.querySelector("span")!.textContent,
+      row.querySelector("small")!.textContent === t.sendingFile(1, 1),
+      row.querySelector("button")!.disabled,
+    ]);
+  expect(chips()).toEqual([
+    ["а.pdf", false, false],
+    ["б.pdf", false, false],
+  ]);
+  const steps: { done: (value: unknown) => void; fail: (problem: unknown) => void }[] = [];
+  net.answer = () => new Promise((done, fail) => steps.push({ done, fail }));
+  await send();
+  expect(chips()).toEqual([
+    ["а.pdf", true, true],
+    ["б.pdf", false, true],
+  ]);
+  await act(async () => steps[0].done({}));
+  expect(chips()).toEqual([["б.pdf", true, true]]);
+  // Не ушёл — его снова можно убрать.
+  await act(async () => steps[1].fail(new Error("нет связи")));
+  expect(chips()).toEqual([["б.pdf", false, false]]);
+});
+
 test("выбранный файл ждёт вместе с ответом, убранный — нет", async () => {
   await open();
   await to(0);
