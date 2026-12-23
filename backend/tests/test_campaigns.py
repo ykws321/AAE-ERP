@@ -329,6 +329,32 @@ def test_paused_number_does_not_send(client, people, line, noon, run):
     assert Recipient.objects.get().state == "pending"
 
 
+@pytest.mark.parametrize("off", ["mirror", "pause", "stopped"])
+def test_number_that_cannot_send_holds_only_its_own_campaign(client, people, line, noon, run, off):
+    """С номера сняли отправку при идущей рассылке: обход падал, кампании после неё молчали."""
+    spare = Channel.objects.create(code="wa2", title="Второй", state="working", mode="send",
+                                   hours_from=time(9, 0), hours_to=time(20, 0),
+                                   send_days="1234567")  # fmt: skip
+    person(line, "Проба кафе")
+    person(spare, "Проба пекарня", channel=spare)
+    login(client, people["marketer"])
+    ids = [post_json(client, URL, body(channel)).json()["id"] for channel in (line, spare)]
+    for number in ids:
+        post_json(client, f"{URL}/{number}/launch")
+    off = {"mirror": {"mode": "mirror"}, "pause": {"paused_at": noon},
+           "stopped": {"state": "stopped"}}[off]  # fmt: skip
+    Channel.objects.filter(pk=line.pk).update(**off)
+    assert run(noon) == ["channel_off", "sent"]
+    # Экран говорит, почему сообщения не уходят, и только у этой кампании.
+    draft = Campaign.objects.create(name="Черновик", segment="all", channel=line, text="Привет")
+    held = {row["id"]: row["held"] for row in client.get(URL).json()["items"]}
+    assert [held[number] for number in (*ids, draft.pk)] == [True, False, False]
+    draft.delete()
+    Channel.objects.filter(pk=line.pk).update(mode="send", state="working", paused_at=None)
+    assert client.get(f"{URL}/{ids[0]}").json()["held"] is False
+    assert run(noon + timedelta(minutes=1))[0] == "sent"
+
+
 def test_word_stop_drops_the_consent(line):
     from apps.channels import service as channels
 

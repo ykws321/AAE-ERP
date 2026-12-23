@@ -416,6 +416,8 @@ class WorkOut(Schema):
     tasks: int
     rhythm: int
     orders: int
+    waiting: int
+    samples: int
 
 
 class TransferIn(Schema):
@@ -427,6 +429,8 @@ class MovedOut(Schema):
     tasks: int
     rhythm: int
     orders: int
+    waiting: int
+    samples: int
 
 
 @router.get("/work/{owner_id}", response=WorkOut)

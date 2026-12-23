@@ -38,6 +38,18 @@ def visible(user):
     return rows if has_action(user, "samples.all") else rows.filter(owner=user)
 
 
+def open_of(owner_id: int):
+    """Открытые заявки сотрудника: образцы ждут выдачи или отзыва клиента."""
+    return SampleRequest.objects.filter(
+        owner_id=owner_id, status__in=(Status.REQUESTED, Status.ISSUED)
+    )
+
+
+def transfer_open(owner_id: int, to_id: int) -> int:
+    """Передача работы: выдачу и отзыв ведёт новый сотрудник. Число заявок."""
+    return open_of(owner_id).update(owner_id=to_id)
+
+
 def get_request(user, request_id: int, *, lock=False) -> SampleRequest:
     rows = visible(user)
     if lock:

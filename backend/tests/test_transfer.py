@@ -8,10 +8,13 @@ from django.utils import timezone
 
 from apps.accounts.models import Role, User
 from apps.audit.models import AuditLog
+from apps.catalog.models import Product
 from apps.clients.models import Client
 from apps.deals.models import Deal, Rhythm, Task
+from apps.demand.models import Waiting
 from apps.orders import service as orders
 from apps.orders.models import Order
+from apps.samples.models import SampleRequest
 
 from .conftest import do_login, post_json
 
@@ -64,6 +67,20 @@ def work(staff):
     made["open_order"], _ = orders.create(m1, first.client_id)
     made["closed_order"] = Order.objects.create(client=first.client, owner=m1, stage="closed",
                                                 stage_at=timezone.now())  # fmt: skip
+    client_row, product = (
+        first.client,
+        Product.objects.create(name="Соль", code="P-1", synced_at=timezone.now()),
+    )
+    made["waiting"] = [
+        Waiting.objects.create(client=client_row, product=product, quantity=1, owner=m1,
+                               state=state, docs=docs)
+        for state, docs in (("arrived", "with"), ("waiting", "without"), ("done", "with"),
+                            ("cancelled", "with"))
+    ]  # fmt: skip
+    made["samples"] = [
+        SampleRequest.objects.create(client=client_row, owner=m1, status=status)
+        for status in ("requested", "issued", "done", "cancelled")
+    ]
     return made
 
 
@@ -72,7 +89,7 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     preview = client.get(f"{DEALS}/work/{staff['m1'].pk}")
     assert preview.status_code == 200, preview.content
     # Сделки: 2 открытые. Задачи: своя и помощника на сделке, своя на чужой сделке.
-    expected = {"deals": 2, "tasks": 3, "rhythm": 1, "orders": 1}
+    expected = {"deals": 2, "tasks": 3, "rhythm": 1, "orders": 1, "waiting": 2, "samples": 2}
     assert preview.json() == {"user_id": staff["m1"].pk, "name": "Тимур", **expected}
     url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
     body = {"to_id": staff["m2"].pk}
@@ -89,6 +106,9 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     # Сделанная задача и задача закрытой сделки остаются: это история.
     assert [owner(work[name]) for name in ("done", "on_lost")] == [m1, m1]
     assert [owner(work[name]) for name in ("rhythm", "open_order", "closed_order")] == [m2, m2, m1]
+    # Лист ожидания и образцы видит только свой сотрудник: открытые уходят новому (круг 60).
+    assert [owner(item) for item in work["waiting"]] == [m2, m2, m1, m1]
+    assert [owner(item) for item in work["samples"]] == [m2, m2, m1, m1]
     entry = AuditLog.objects.get(action="deals.transferred")
     assert (entry.actor, entry.data) == (staff["lead"], {"from": m1, "to": m2, **expected})
     # История каждой переданной сделки показывает передачу.
@@ -98,7 +118,7 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     ]
     # Повтор ничего не переносит: работы у сотрудника нет.
     again = post_json(client, url, body).json()
-    assert again == {"deals": 0, "tasks": 0, "rhythm": 0, "orders": 0}
+    assert set(again) == set(expected) and not any(again.values())
 
 
 def test_transfer_checks_people_and_rights(client, staff, work):

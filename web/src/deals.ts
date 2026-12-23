@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { getJson } from "./api";
 import { t } from "./strings";
-import type { DealsMeta, TaskItem } from "./types";
+import type { DealsMeta, TaskItem, WorkOf } from "./types";
 
 let cache: Promise<DealsMeta> | null = null;
 // Справочник не пришёл: следующая попытка через 3 с.
@@ -52,4 +52,9 @@ export function filledFunnels(
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
 export function taskText(task: TaskItem): string {
   return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;
+}
+
+// Сколько всего открытой работы у сотрудника: 0 — передавать нечего (S48).
+export function workSum(work: WorkOf): number {
+  return work.deals + work.tasks + work.rhythm + work.orders + work.waiting + work.samples;
 }

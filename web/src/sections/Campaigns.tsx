@@ -71,6 +71,11 @@ function StatusMark({ status }: { status: string }) {
   return <span className={`badge campaign-${status}`}>{c.status[status] ?? status}</span>;
 }
 
+// Кампания «Идёт», а сообщения не уходят: экран молчал о причине (T62, круг 60).
+function HeldNote({ held }: { held?: boolean }) {
+  return held ? <small className="campaign-held">{c.held}</small> : null;
+}
+
 function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
   // Прогресс — у кампании, которая отправляет или отправляла. Ждёт РОП — только число получателей.
   const started = !["draft", "approval"].includes(row.status);
@@ -90,6 +95,7 @@ function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
         </>
       )}
       {row.status === "approval" && <small className="num">{c.recipientsCount(row.size)}</small>}
+      <HeldNote held={row.held} />
     </button>
   );
 }
@@ -660,6 +666,7 @@ function CampaignWindow(props: {
           </aside>
           <div className="order-work">
             {row.status === "approval" && <p className="muted">{c.hints.approval}</p>}
+            {row.held && <p className="notice-warn">{c.heldHint(row.channel)}</p>}
             <MessagePreview
               text={row.text}
               stopLine={props.setup.stop_line}
@@ -858,6 +865,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
                   .filter(Boolean)
                   .join(DOT)}
               </small>
+              <HeldNote held={row.held} />
             </button>
           ))}
         </div>
@@ -1184,6 +1192,7 @@ function Chains({ setup }: { setup: CampaignSetup }) {
                 {[c.chainSteps(row.steps.length), row.channel].filter(Boolean).join(DOT)}
               </small>
               <small className="num">{c.chainRuns(row.runs)}</small>
+              <HeldNote held={row.held} />
             </button>
           ))}
         </div>

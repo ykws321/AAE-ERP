@@ -3,6 +3,7 @@ import { fileName } from "./api";
 import {
   addProduct,
   discountValue,
+  droppedText,
   emptySpec,
   priceText,
   pricesHint,
@@ -14,6 +15,7 @@ import {
   toggleColumn,
   toggleType,
 } from "./prices";
+import { t } from "./strings";
 import type { PriceRow, PriceSetup } from "./types";
 
 const NBSP = " ";
@@ -22,6 +24,8 @@ const setup = {
     { id: 7, name: "Розница", currency: "KZT" },
     { id: 8, name: "Опт", currency: "KZT" },
   ],
+  industries: [{ id: 3, name: "Кондитерское производство", count: 1 }],
+  groups: [{ name: "Глазури", count: 1 }],
 } as PriceSetup;
 
 function row(extra: Partial<PriceRow>): PriceRow {
@@ -122,5 +126,40 @@ describe("имя файла из ответа сервера", () => {
     expect(fileName('attachment; filename="price.xlsx"')).toBe("price.xlsx");
     expect(fileName("attachment; filename*=utf-8''%E0%A4%A")).toBe("file");
     expect(fileName("")).toBe("file");
+  });
+});
+
+describe("шаблон помнит то, чего больше нет", () => {
+  const known = {
+    industries: [{ id: 3 }, { id: 4 }],
+    price_types: [{ id: 1 }, { id: 2 }],
+    groups: [{ name: "Глазури" }, { name: "Начинки" }],
+  } as unknown as PriceSetup;
+
+  it("убирает части без кнопки на экране: с ними сервер не открывал шаблон", () => {
+    const spec = specFrom(
+      { industries: [9, 3], price_types: [8, 2], groups: ["Старая", "Начинки"] },
+      known,
+    );
+    expect(spec.industries).toEqual([3]);
+    expect(spec.price_types).toEqual([2]);
+    expect(spec.groups).toEqual(["Начинки"]);
+  });
+
+  it("все типы цены ушли: берёт первый тип, без типа прайс не собрать", () => {
+    expect(specFrom({ price_types: [8, 9] }, known).price_types).toEqual([1]);
+  });
+
+  it("называет, сколько частей убрано, и молчит, когда всё на месте", () => {
+    const text = droppedText(
+      { industries: [9, 3], price_types: [8, 7, 2], groups: ["Старая"] },
+      known,
+    );
+    expect(text).toBe(t.priceDropped(1, 2, 1));
+    expect(droppedText({ industries: [3], price_types: [2], groups: ["Начинки"] }, known)).toBe("");
+    expect(droppedText({ industries: [9] }, known)).toBe(t.priceDropped(1, 0, 0));
+    expect(droppedText({ price_types: [9] }, known)).toBe(t.priceDropped(0, 1, 0));
+    expect(droppedText({ groups: ["Старая"] }, known)).toBe(t.priceDropped(0, 0, 1));
+    expect(droppedText({}, known)).toBe("");
   });
 });

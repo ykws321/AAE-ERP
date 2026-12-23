@@ -269,11 +269,23 @@ def preview(user, data: dict) -> dict:
     }
 
 
+def _rules(channel_id) -> dict | None:
+    """Правила номера рассылки. Отправку с номера сняли — None."""
+    return next((row for row in channels.mailing_channels() if row["id"] == channel_id), None)
+
+
 def _channel(channel_id) -> dict:
-    found = next((row for row in channels.mailing_channels() if row["id"] == channel_id), None)
+    found = _rules(channel_id)
     if found is None:
         raise ApiProblem(422, "bad_channel")
     return found
+
+
+def _able() -> set[int]:
+    """Номера, с которых рассылка уходит сейчас: отправка включена, номер подключён, паузы нет."""
+    return {
+        row["id"] for row in channels.mailing_channels() if row["working"] and not row["paused"]
+    }
 
 
 def _fields(data: dict) -> dict:
@@ -446,8 +458,10 @@ def sent_today(channel_id: int, now: datetime) -> int:
 
 def send_next(campaign: Campaign, now: datetime) -> str:
     """1 сообщение кампании, если правила номера позволяют. Ответ — что произошло."""
-    rules = _channel(campaign.channel_id)
-    if rules["paused"] or not rules["working"]:
+    # Отправку сняли при идущей рассылке: ждёт только эта кампания. Отказ здесь останавливал
+    # весь обход, и кампании после неё молчали (T62, круг 60).
+    rules = _rules(campaign.channel_id)
+    if rules is None or rules["paused"] or not rules["working"]:
         return "channel_off"
     if not _in_hours(rules, now):
         return "hours"
@@ -598,7 +612,8 @@ def results(campaign: Campaign) -> dict:
     }
 
 
-def out(campaign: Campaign, user, *, full=False) -> dict:
+def out(campaign: Campaign, user, *, full=False, able: set | None = None) -> dict:
+    running = campaign.status == Campaign.Status.RUNNING
     data = {
         "id": campaign.pk,
         "name": campaign.name,
@@ -615,6 +630,8 @@ def out(campaign: Campaign, user, *, full=False) -> dict:
         "subject": campaign.subject,
         "channel_kind": campaign.channel.kind,
         "status": campaign.status,
+        # Кампания идёт, а номер не отправляет: экран называет причину.
+        "held": running and campaign.channel_id not in (_able() if able is None else able),
         "origin": campaign.origin,
         "size": campaign.size,
         "control_size": campaign.control_size,
@@ -668,7 +685,8 @@ def listing(user, status: str = "", limit: int = PAGE) -> dict:
         if status not in Campaign.Status.values:
             raise ApiProblem(422, "bad_status")
         rows = rows.filter(status=status)
-    return {"items": [out(row, user) for row in rows[:limit]], "counts": counts}
+    able = _able()
+    return {"items": [out(row, user, able=able) for row in rows[:limit]], "counts": counts}
 
 
 def products(query: str) -> list[dict]:
@@ -794,6 +812,7 @@ def auto_list(user) -> dict:
         .values("origin").annotate(total=Count("id")).values_list("origin", "total").order_by()
     )  # fmt: skip
     items = []
+    able = _able()
     for kind, spec in AUTO_KINDS.items():
         row = rows[kind]
         items.append({
@@ -802,6 +821,7 @@ def auto_list(user) -> dict:
             "text": row.text,
             "channel_id": row.channel_id,
             "channel": row.channel.title if row.channel else "",
+            "held": row.enabled and row.channel_id is not None and row.channel_id not in able,
             "ads": spec["ads"],
             "fields": _fields_of(kind),
             "sent": stats.get((kind, AutoSent.State.SENT), 0),
@@ -1090,13 +1110,14 @@ def _chain_fields(data: dict) -> dict:
     return {"name": name, "trigger": data["trigger"], "steps": steps, "channel_id": channel_id}
 
 
-def _chain_out(chain: Chain, counts: dict) -> dict:
+def _chain_out(chain: Chain, counts: dict, able: set) -> dict:
     return {
         "id": chain.pk,
         "name": chain.name,
         "trigger": chain.trigger,
         "channel_id": chain.channel_id,
         "channel": chain.channel.title if chain.channel else "",
+        "held": chain.enabled and chain.channel_id is not None and chain.channel_id not in able,
         "steps": chain.steps,
         "enabled": chain.enabled,
         "runs": {state: counts.get((chain.pk, state), 0) for state in ChainRun.State.values},
@@ -1109,7 +1130,8 @@ def chain_list(user) -> dict:
     rows = ChainRun.objects.values("chain_id", "state").annotate(total=Count("id")).order_by()
     counts = {(row["chain_id"], row["state"]): row["total"] for row in rows}
     chains = Chain.objects.select_related("channel", "updated_by")
-    return {"items": [_chain_out(chain, counts) for chain in chains],
+    able = _able()
+    return {"items": [_chain_out(chain, counts, able) for chain in chains],
             "sample": CHAIN_SAMPLE, "can_work": has_action(user, "campaigns.work")}  # fmt: skip
 
 

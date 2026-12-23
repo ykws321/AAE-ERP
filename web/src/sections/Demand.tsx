@@ -41,6 +41,8 @@ export function LineDemand(props: {
   refused: ReactNode;
 }) {
   const { item } = props;
+  // Товара больше нет в каталоге: ждать его и записать отказ сервер не даёт. Остаются замены.
+  if (item.gone && item.substitutes.length === 0) return null;
   return (
     <div className="line-demand">
       {item.substitutes.length > 0 && (
@@ -61,28 +63,30 @@ export function LineDemand(props: {
           ))}
         </span>
       )}
-      <span className="line-demand-actions">
-        {props.waiting ? (
-          <span className="badge status-active">{d.waiting}</span>
-        ) : (
+      {!item.gone && (
+        <span className="line-demand-actions">
+          {props.waiting ? (
+            <span className="badge status-active">{d.waiting}</span>
+          ) : (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={props.busy}
+              onClick={props.onWait}
+            >
+              {d.wait}
+            </button>
+          )}
           <button
             className="ghost compact"
             type="button"
             disabled={props.busy}
-            onClick={props.onWait}
+            onClick={props.onLost}
           >
-            {d.wait}
+            {d.lost}
           </button>
-        )}
-        <button
-          className="ghost compact"
-          type="button"
-          disabled={props.busy}
-          onClick={props.onLost}
-        >
-          {d.lost}
-        </button>
-      </span>
+        </span>
+      )}
       {props.refused}
     </div>
   );

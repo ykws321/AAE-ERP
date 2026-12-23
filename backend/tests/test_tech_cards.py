@@ -200,7 +200,8 @@ def test_a_product_off_sale_keeps_its_name_in_the_card(shop, kinds):  # noqa: F8
     make_card(shop)
     Product.objects.filter(pk=shop["filling"].pk).update(is_active=False)
     [card] = service.cards()
-    assert [(line["name"], line["price"] is None) for line in card["lines"]] == [
-        (shop["glaze"].name, False),
-        (shop["filling"].name, True),
+    # Строка помечена: карту с таким товаром сервер не сохраняет (круг 60).
+    assert [(line["name"], line["price"] is None, line["gone"]) for line in card["lines"]] == [
+        (shop["glaze"].name, False, False),
+        (shop["filling"].name, True, True),
     ]

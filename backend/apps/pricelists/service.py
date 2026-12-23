@@ -975,6 +975,8 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
             {
                 "product_id": line["product_id"],
                 "name": product.name if product is not None else "",
+                # Товара больше нет в каталоге: карту с такой строкой не сохранить (clean_card).
+                "gone": product is None,
                 "unit": unit,
                 "qty": qty,
                 "price": None if price is None else price.quantize(CENT, ROUND_HALF_UP),

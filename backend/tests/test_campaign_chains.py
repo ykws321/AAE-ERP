@@ -67,6 +67,14 @@ def test_marketer_builds_a_chain_from_the_sample_and_bad_steps_are_refused(clien
     assert row["runs"] == {"running": 0, "goal": 0, "done": 0, "stopped": 0}
     assert Chain.objects.get().enabled_at is not None
     assert AuditLog.objects.filter(action="campaigns.chain_saved").count() == 1
+    # Номер цепочки не отправляет: список называет причину, у выключенной цепочки её нет (круг 60).
+    line.state = "stopped"
+    line.save()
+    for channel, enabled, held in ((None, True, False), (line, True, True), (line, False, False)):
+        Chain.objects.update(channel=channel, enabled=enabled)
+        assert client.get(URL).json()["items"][0]["held"] is held
+    line.state = "working"
+    line.save()
     message = {"day": 0, "if": "always", "do": "message", "text": "Привет"}
     bad = [
         ({**sample, "name": " "}, "chain_name_required"),

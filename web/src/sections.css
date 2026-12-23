@@ -6778,6 +6778,24 @@ button.stat-tile:hover {
   gap: 8px;
   align-items: center;
 }
+.price-card-name {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+/* Включено, а номер не отправляет. */
+.campaign-card .campaign-held {
+  color: var(--warn);
+}
+/* Товара строки больше нет в каталоге: пометка и что делать. */
+.gone-product {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin-top: 2px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
 .price-card-lines small {
   margin: 0;
   line-height: 1.2;

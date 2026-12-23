@@ -516,8 +516,12 @@ def _work(owner_id: int):
 
 
 def work_of(user, owner_id: int) -> dict:
-    """Что уйдёт при передаче работы сотрудника: сделки, задачи, ритм клиентов, заказы."""
-    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+    """Что уйдёт при передаче работы сотрудника: сделки, задачи, ритм клиентов, заказы, лист
+    ожидания и образцы."""
+    # Эти модули зовут сделки: импорт при вызове.
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.samples import service as samples
 
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
@@ -527,13 +531,19 @@ def work_of(user, owner_id: int) -> dict:
     deals, tasks, rhythms = _work(owner_id)
     return {"user_id": source.pk, "name": source.get_full_name() or source.email,
             "deals": deals.count(), "tasks": tasks.count(), "rhythm": rhythms.count(),
-            "orders": orders.open_of(owner_id).count()}  # fmt: skip
+            "orders": orders.open_of(owner_id).count(),
+            "waiting": demand.open_of(owner_id).count(),
+            "samples": samples.open_of(owner_id).count()}  # fmt: skip
 
 
 def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
     """Передача работы сотрудника другому: открытые сделки с задачами, клиенты по ритму
-    (сделка «Возврат клиента» пойдёт новому сотруднику) и открытые заказы (S48)."""
-    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+    (сделка «Возврат клиента» пойдёт новому сотруднику), открытые заказы (S48), лист ожидания
+    и образцы: их видит только свой сотрудник, и после ухода их не видел никто (T62, круг 60)."""
+    # Эти модули зовут сделки: импорт при вызове.
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.samples import service as samples
 
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
@@ -550,6 +560,8 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
             "deals": Deal.objects.filter(pk__in=locked).update(owner=target),
             "rhythm": rhythms.update(owner=target),
             "orders": orders.transfer_open(owner_id, target.pk),
+            "waiting": demand.transfer_open(owner_id, target.pk),
+            "samples": samples.transfer_open(owner_id, target.pk),
         }
     # История каждой сделки показывает передачу, как при передаче 1 сделки.
     for deal in Deal.objects.filter(pk__in=locked):

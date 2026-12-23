@@ -6,6 +6,14 @@ import { DOT, formatCount, formatMoney } from "./format";
 const wholeMoney = (value?: string) =>
   `${formatMoney(String(Math.round(Number(value ?? 0))))}\u00a0₸`;
 
+// Передача работы: сколько чего уйдёт новому сотруднику.
+type WorkParts = Record<"deals" | "tasks" | "rhythm" | "orders" | "waiting" | "samples", number>;
+const workParts = (parts: [string, number][]) =>
+  parts
+    .filter(([, count]) => count > 0)
+    .map(([name, count]) => `${name}:\u00a0${count}.`)
+    .join(" ");
+
 export const t = {
   company: "AlmatyAgroExport",
   product: "CRM",
@@ -96,6 +104,18 @@ export const t = {
   },
   stepGone:
     "Пока окно было открыто, этот шаг уже сделали. Окно обновлено: проверьте, что делать дальше.",
+  // Состав шаблона прайса: части, которых больше нет, экран убирает и называет.
+  priceDropped: (industries: number, types: number, groups: number) =>
+    `В шаблоне было то, чего больше нет: ${[
+      industries && `индустрий\u00a0— ${industries}`,
+      types && `типов цены\u00a0— ${types}`,
+      groups && `групп\u00a0— ${groups}`,
+    ]
+      .filter(Boolean)
+      .join(", ")}. Проверьте состав прайса до отправки и сохраните шаблон.`,
+  // Товар в сохранённой строке, которого в каталоге больше нет.
+  goneProduct: "нет в\u00a0каталоге",
+  goneProductHint: "Уберите строку или добавьте другой товар: сохранить её нельзя.",
   // Сохранённый выбор, которого в списке больше нет.
   keptOption: (name: string) => `${name} (выбрать нельзя)`,
   keptUnknown: "Прежний выбор недоступен",
@@ -295,12 +315,12 @@ export const t = {
     // Раздел «Прайс» (S34).
     bad_spec: "Состав прайса задан с ошибкой. Откройте раздел заново и соберите прайс снова.",
     too_many_industries: "В прайсе можно выбрать до 20 индустрий.",
-    industry_not_found: "Индустрия не найдена или убрана в архив. Откройте раздел заново.",
-    product_not_found: "Товар не найден в каталоге. Откройте раздел заново.",
+    industry_not_found: "Индустрия не найдена или убрана в архив. Выберите другую.",
+    product_not_found: "Товара нет в каталоге или он снят с продажи. Уберите его.",
     too_many_price_products: "Слишком много товаров в списке. Уберите часть товаров.",
     too_many_price_types: "В прайсе можно показать до 3 типов цен.",
     price_type_required: "Выберите тип цены.",
-    price_type_not_found: "Тип цены не найден в 1С. Откройте раздел заново.",
+    price_type_not_found: "Тип цены не найден в 1С. Выберите другой тип цены.",
     bad_discount: "Скидка\u00a0— число от 0 до 50.",
     discount_forbidden: "Скидку в прайсе задаёт РОП или директор.",
     price_list_empty: "В прайсе нет товаров. Выберите другие индустрии или рубрики.",
@@ -546,7 +566,7 @@ export const t = {
     bad_max_messages: "Предел сообщений агента в 1 диалоге: от 1 до 50.",
     bad_volume: "Объём запуска: от 1 до 10 000 диалогов.",
     bad_daily_dialogs: "Новых диалогов в день: от 1 до 1000.",
-    bad_channel: "Такого номера нет. Откройте раздел заново.",
+    bad_channel: "С этого номера отправить нельзя. Выберите другой номер.",
     launch_conflict:
       "Этот скилл уже пишет клиентам этого круга: черновиками или сам. В 1 круге работает 1 такой запуск.",
     bad_state: "Такого состояния запуска нет.",
@@ -1215,16 +1235,31 @@ export const t = {
     // Передача работы сотрудника (S48): сделки, задачи, клиенты по ритму, открытые заказы.
     transfer: "Передать",
     transferTitle: (name: string) => `Передать работу: ${name}`,
-    transferWhat: (deals: number, tasks: number, rhythm: number, orders: number) =>
-      `Открытых сделок:\u00a0${deals}. Задач:\u00a0${tasks}. Клиентов по ритму:\u00a0${rhythm}. Открытых заказов:\u00a0${orders}.`,
+    // Части работы: ноль не пишем.
+    transferWhat: (work: WorkParts) =>
+      workParts([
+        ["Открытых сделок", work.deals],
+        ["Задач", work.tasks],
+        ["Клиентов по ритму", work.rhythm],
+        ["Открытых заказов", work.orders],
+        ["Клиентов ждут товар", work.waiting],
+        ["Заявок на образцы", work.samples],
+      ]),
     transferHint:
-      "Сделки, задачи и открытые заказы переходят новому сотруднику. Сделка «Возврат клиента» по ритму тоже пойдёт ему. Закрытые сделки и заказы остаются в истории.",
+      "Сделки, задачи, открытые заказы, лист ожидания и образцы переходят новому сотруднику. Сделка «Возврат клиента» по ритму тоже пойдёт ему. Закрытые сделки и заказы остаются в истории.",
     transferTo: "Кому передать",
     transferPick: "Выберите сотрудника",
     transferNothing: "У сотрудника нет открытой работы.",
     transferDo: "Передать работу",
-    transferDone: (deals: number, tasks: number, orders: number) =>
-      `Передано: сделок ${deals}, задач ${tasks}, заказов ${orders}.`,
+    transferDone: (work: WorkParts) =>
+      `Передано. ${workParts([
+        ["Сделок", work.deals],
+        ["Задач", work.tasks],
+        ["Клиентов по ритму", work.rhythm],
+        ["Заказов", work.orders],
+        ["Клиентов ждут товар", work.waiting],
+        ["Заявок на образцы", work.samples],
+      ])}`,
     campaigns: "Кампании ждут утверждения",
     claims: "Претензии ждут решения",
     claimsLate: (count: number) => `за сроком:\u00a0${count}`,
@@ -2425,6 +2460,8 @@ export const t = {
   } as Record<string, string>,
   orderChecks: {
     empty: () => "В заказе нет товаров.",
+    product_gone: (item: { lines?: number }) =>
+      `Товара больше нет в каталоге, строк:\u00a0${item.lines ?? 0}. Уберите их или добавьте другой товар.`,
     no_price: (item: { lines?: number }) =>
       `Строк без цены:\u00a0${item.lines ?? 0}. Введите цену: такая цена ждёт решения РОП.`,
     no_terms: () => "РОП ещё не утвердил условия клиента.",
@@ -3314,6 +3351,10 @@ export const t = {
   } as Record<string, string>,
   campaigns: {
     card: "Кампания",
+    // Включено, а номер не отправляет.
+    held: "Не отправляет: номер выключен или на паузе",
+    heldHint: (channel: string) =>
+      `Сообщения не уходят: номер «${channel}» не отправляет. Он отключён, на паузе или отправка с него выключена. Проверьте его в «Сообщения» → «Номера». Когда номер заработает, кампания продолжится сама.`,
     views: {
       draft: "Черновики",
       approval: "Ждут РОП",

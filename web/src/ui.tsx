@@ -498,6 +498,16 @@ export function KeptOption(props: {
   );
 }
 
+// Строка с товаром, которого в каталоге больше нет: его сняли в 1С или он стал копией. Отказ
+// сервера говорил «Уберите строку», а какую — экран не показывал (T62, круг 60).
+export function GoneProduct() {
+  return (
+    <small className="gone-product">
+      <span className="badge status-refused">{t.goneProduct}</span> {t.goneProductHint}
+    </small>
+  );
+}
+
 // Плитки чисел: сколько их в ряду, решает tileColumns по их числу и по ширине места.
 export function Tiles(props: { kind?: string; children: ReactNode }) {
   const { mid, wide, full, tail } = tileColumns(Children.toArray(props.children).length);
