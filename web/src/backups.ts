@@ -1,7 +1,7 @@
 // Строки карточки «Резервные копии» в консоли платформы (T03, D-068).
-import { DOT, formatMoment } from "./format";
+import { DOT, formatDate, formatMoment } from "./format";
 import { t } from "./strings";
-import type { BackupState } from "./types";
+import type { BackupState, RoleDay } from "./types";
 
 // Цвет значка: зелёный — копия цела, красный — копия не сделана или служба стоит.
 export function backupBadge(state: BackupState): string {
@@ -31,4 +31,12 @@ export function backupProblem(state: BackupState): string {
   }
   if (state.state === "stale") return t.console.backupStale;
   return "";
+}
+
+// Строка «Моего дня» владельца (D-246): консоль открывают редко, а диск кончается без звука.
+export function troubleText(trouble: NonNullable<RoleDay["troubles"]>[number]): string {
+  if (trouble.kind === "disk") return t.roleDay.diskLow(t.chat.size(trouble.free ?? 0));
+  if (trouble.kind === "jobs") return t.roleDay.jobsSilent(formatMoment(trouble.at));
+  if (trouble.kind === "certificate") return t.roleDay.certificateEnds(formatDate(trouble.at));
+  return trouble.at ? t.roleDay.backupOld(formatMoment(trouble.at)) : t.roleDay.backupNever;
 }

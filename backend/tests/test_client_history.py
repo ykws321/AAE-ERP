@@ -34,8 +34,9 @@ def test_manager_sees_1c_sales_of_the_client_since_2021_by_year(client, people, 
     answer = client.get(URL.format(cafe.pk))
     assert answer.status_code == 200, answer.content
     data = answer.json()
-    assert data["years"] == [{"year": 2026, "sales": 1, "sum": "500.00"},
-                             {"year": 2021, "sales": 1, "sum": "1000.00"}]  # fmt: skip
+    assert data["years"] == [{"year": 2026, "sales": 1, "returns": 1, "sum": "500.00"},
+                             {"year": 2021, "sales": 1, "returns": 0,
+                              "sum": "1000.00"}]  # fmt: skip
     assert [(row["number"], row["total"]) for row in data["rows"]] == [
         ("00003", "-200.00"), ("00002", "700.00"), ("00001", "1000.00")]  # fmt: skip
     assert data["rows"][2]["lines"] == [{"product": shop["glaze"].name, "quantity": "2.000",

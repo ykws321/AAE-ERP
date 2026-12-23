@@ -3,6 +3,7 @@
   powershell -ExecutionPolicy Bypass -File ops\windows\update.ps1
   powershell -ExecutionPolicy Bypass -File ops\windows\update.ps1 -Bundle data\main.bundle
 
+0. Проверяет место на диске: меньше 5 ГБ — обновление не начинается (D-246).
 1. Делает резервную копию: служба backup, команда once.
 2. Берёт новый код: git pull из GitHub или из файла пакета git (ключ -Bundle).
 3. Дописывает в .env строки, которых нет у прежней установки (Get-EnvUpgrade), и переводит
@@ -19,6 +20,11 @@ Import-Module (Join-Path $PSScriptRoot 'AaeCrm.psm1') -Force
 
 Push-Location $Root
 try {
+    # Диск CRM и диск Docker Desktop: сборка на полном диске останавливает и работающую базу.
+    $free = Get-FreeGb -Paths $Root, $env:LOCALAPPDATA
+    if (-not (Test-UpdateRoom -FreeGb $free)) {
+        throw ("На диске свободно {0:N1} ГБ, обновлению нужно 5 ГБ. CRM работает в прежней версии. Освободите место и запустите снова." -f $free)
+    }
     if (-not $NoBackup) {
         Write-Host '== Резервная копия'
         Invoke-Native docker @('compose', 'run', '--rm', '-T', 'backup', 'once')

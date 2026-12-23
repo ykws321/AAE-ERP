@@ -197,6 +197,25 @@ function Get-WslMemoryGb {
     return 8
 }
 
+function Get-FreeGb {
+    # Свободные ГБ на дисках, где лежат пути: наименьшее число. Диска нет — его не считаем.
+    param([string[]]$Paths)
+    $free = @(foreach ($path in $Paths) {
+        if (-not $path) { continue }
+        $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($path))
+        if ($drive.IsReady) { $drive.AvailableFreeSpace / 1GB }
+    })
+    if ($free.Count -eq 0) { return $null }
+    return ($free | Measure-Object -Minimum).Minimum
+}
+
+function Test-UpdateRoom {
+    # Хватает ли места на обновление: копия базы и новая сборка берут до 3 ГБ (D-246). Диск не
+    # ответил — обновление идёт: это проверка заранее, а не запрет.
+    param($FreeGb)
+    return ($null -eq $FreeGb) -or ($FreeGb -ge 5)
+}
+
 function Merge-WslConfig {
     # Текст файла %UserProfile%\.wslconfig: предел памяти и возврат свободной памяти Windows.
     # Другие строки файла остаются. Ключ из раздела ставится на место прежнего значения.
@@ -478,5 +497,5 @@ Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Rea
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
     Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Test-StaleFile, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
-    Get-WslMemoryGb, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
+    Get-WslMemoryGb, Get-FreeGb, Test-UpdateRoom, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
     Update-ConnectorFiles, Test-Admin, Get-StaffUrl, Test-CrmName, Test-DnsToken, Select-DnsZone, Test-OfficeAddress, Get-DnsChange

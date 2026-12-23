@@ -438,9 +438,23 @@ function BackupBlock() {
             </div>
             <span className={`badge ${backupBadge(state)}`}>{t.backupStates[state.state]}</span>
           </li>
+          {state.disk && (
+            <li>
+              <div>
+                <b>{t.console.disk}</b>
+                <small>
+                  {t.console.diskRoom(t.chat.size(state.disk.free), t.chat.size(state.disk.total))}
+                </small>
+              </div>
+              <span className={`badge ${state.disk.low ? "state-failed" : "state-working"}`}>
+                {state.disk.low ? t.console.diskLow : t.console.diskEnough}
+              </span>
+            </li>
+          )}
         </ul>
       )}
       {problem && <ErrorLine text={problem} />}
+      {state?.disk?.low && <ErrorLine text={t.roleDay.diskLow(t.chat.size(state.disk.free))} />}
     </section>
   );
 }

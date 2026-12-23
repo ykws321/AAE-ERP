@@ -66,6 +66,12 @@ class Exchange(Schema):
     base: str | None = None
 
 
+class Trouble(Schema):
+    kind: str
+    free: int | None = None
+    at: datetime | None = None
+
+
 class StageRow(Schema):
     code: str
     total: int
@@ -84,6 +90,8 @@ class DayOut(Schema):
     # Плитки в виде панели «Отчёты»: key, kind, value (деньги приходят строкой).
     money: list[dict[str, Any]] | None = None
     exchange: Exchange | None = None
+    # Беды сервера (D-246): место на диске, копия базы, служба заданий, сертификат. Владелец.
+    troubles: list[Trouble] | None = None
     risk: int | None = None
     dialogs: Dialogs | None = None
     drafts: int | None = None

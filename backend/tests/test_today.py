@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.agent.models import Draft, Run
+from apps.backups import service as backups
 from apps.campaigns.models import Campaign
 from apps.catalog.models import Product
 from apps.channels.models import Dialog, Message
@@ -15,9 +16,11 @@ from apps.claims import service as claims
 from apps.claims.models import Claim
 from apps.clients.models import Client
 from apps.deals.models import Deal, Rhythm, Task
+from apps.jobs import service as jobs
 from apps.onec.models import SyncRun
 from apps.orders import service as orders
 from apps.orders.models import Line, Order
+from config import certificate
 
 from .conftest import do_login
 from .test_channels import make_channel
@@ -256,6 +259,22 @@ def test_day_needs_section_my_day(client, staff):
     assert client.get(TODAY).status_code == 200
     client.logout()
     assert client.get(TODAY).status_code == 401
+
+
+def test_owner_learns_about_server_troubles_without_the_console(client, staff, monkeypatch):
+    """D-246: беды сервера видит тот, у кого есть консоль; в здоровый день список пуст."""
+    login(client, staff["boss"])
+    # Служба заданий в пробах не запущена: это и есть настоящая беда.
+    assert client.get(TODAY).json()["troubles"] == [{"kind": "jobs", "free": None, "at": None}]
+    jobs.beat()
+    assert client.get(TODAY).json()["troubles"] == []
+    places = {"disk": backups, "jobs": jobs, "certificate": certificate}
+    for kind, module in places.items():
+        rows = [{"kind": kind, "free": None, "at": None}]
+        monkeypatch.setattr(module, "troubles", lambda rows=rows: rows)
+    assert [row["kind"] for row in client.get(TODAY).json()["troubles"]] == list(places)
+    login(client, staff["head"])
+    assert client.get(TODAY).json()["troubles"] is None
 
 
 @pytest.fixture

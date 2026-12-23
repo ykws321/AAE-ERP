@@ -51,6 +51,10 @@ ENTITIES = {
     "Document_ПриходныйКассовыйОрдер",
     "Document_ОплатаОтПокупателяПлатежнойКартой",
 }
+# Сущности, которые у работающей компании не пустеют разом (D-245). 1С отвечает «0 записей» без
+# ошибки, когда у её пользователя забрали право чтения или адрес ведёт в пустую базу.
+NEVER_EMPTY = ("Catalog_Номенклатура", "AccountingRegister_Типовой_Остатки")
+EMPTY_FROM = 20  # меньше записей было — ноль может быть правдой
 # Поле даты сущности, которую коннектор читает за окно: запись за окном не пропала.
 WINDOW_FIELDS = {
     "Document_РеализацияТоваровУслуг": "Date",
@@ -154,6 +158,21 @@ def _window_day(value: str) -> str:
         raise ApiProblem(422, "bad_window") from None
 
 
+def _refuse_empty(token: ConnectorToken, run: str, complete: list[str]) -> None:
+    """Прогон не принёс ни 1 товара или ни 1 строки остатка, хотя их было много: CRM оставляет
+    прежние, иначе весь каталог исчезает, а каждый товар становится «нет в наличии» (D-245)."""
+    for entity in NEVER_EMPTY:
+        if entity not in complete:
+            continue
+        rows = RawRecord.objects.filter(base=token.base, entity=entity, gone=False)
+        if rows.filter(seen_run=run).exists() or rows.count() < EMPTY_FROM:
+            continue
+        sync, _ = SyncRun.objects.get_or_create(run=run, defaults={"token": token})
+        sync.stats = {"refused": entity}
+        sync.save(update_fields=["stats"])
+        raise ApiProblem(409, "onec_empty")
+
+
 def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windows=None,
            read=None, request=None) -> dict:  # fmt: skip
     """Закрывает прогон: помечает пропавшие записи и строит таблицы системы.
@@ -170,6 +189,7 @@ def finish(*, token: ConnectorToken, run: str, complete: list[str], apply, windo
     if any(entity not in WINDOW_FIELDS for entity in windows):
         raise ApiProblem(422, "unknown_entity")
     days = {entity: _window_day(value) for entity, value in windows.items()}
+    _refuse_empty(token, run, complete)
     with transaction.atomic():
         _lock_build()
         sync, _ = SyncRun.objects.select_for_update().get_or_create(
@@ -288,6 +308,8 @@ def _run_row(run: SyncRun, now) -> dict:
     read = _read(run)
     if run.finished_at is not None:
         state = "done"
+    elif run.stats.get("refused"):
+        state = "refused"
     elif run.started_at < now - timedelta(hours=EXCHANGE_BROKEN_HOURS):
         state = "broken"
     else:

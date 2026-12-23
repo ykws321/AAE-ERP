@@ -170,6 +170,7 @@ CATALOG = {
     "revenue_1c": "money",
     "cost_1c": "money",
     "margin_1c": "money",
+    "no_cost_1c": "money",
     "margin_share": "percent",
     "bought_1c": "money",
     "sold_qty": "qty",
@@ -413,15 +414,35 @@ def still(last: dict, end: date, days: int) -> list[dict]:
     return sorted(found, key=lambda row: (row["last_shipped"], row["product"]))
 
 
+def has_cost(line: dict) -> bool:
+    """1С посчитала себестоимость строки. Товар продан раньше прихода — в 1С стоит 0, пока
+    бухгалтер не проведёт приход: вся выручка выглядела маржой (D-244)."""
+    return bool(line["cost"]) or not line["revenue"]
+
+
+def line_margin(line: dict) -> Decimal:
+    return line["revenue"] - line["cost"] if has_cost(line) else Decimal("0.00")
+
+
+def without_cost(lines) -> Decimal:
+    """Выручка строк, у которых в 1С ещё нет себестоимости."""
+    return sum((row["revenue"] for row in lines if not has_cost(row)), Decimal("0.00"))
+
+
 def margin(lines) -> dict:
     """Маржа 1С (S58, D-103): выручка без НДС − себестоимость 1С; доля — маржа ÷ выручка.
+    Строка без себестоимости в маржу не входит; нет ни одной с себестоимостью — маржи нет.
 
     Возврат идёт со знаком минус: он уменьшает и выручку, и себестоимость. Выручка 0 или меньше
     (за период только возвраты) — доли нет: деление на минус дало бы ложную долю."""
     revenue = sum((row["revenue"] for row in lines), Decimal("0.00"))
-    cost = sum((row["cost"] for row in lines), Decimal("0.00"))
-    return {"revenue_1c": revenue, "cost_1c": cost, "margin_1c": revenue - cost,
-            "margin_share": percent(revenue - cost, revenue) if revenue > 0 else None}  # fmt: skip
+    known = [row for row in lines if has_cost(row)]
+    if lines and not known:
+        return {"revenue_1c": revenue, "cost_1c": None, "margin_1c": None, "margin_share": None}
+    cost = sum((row["cost"] for row in known), Decimal("0.00"))
+    base = sum((row["revenue"] for row in known), Decimal("0.00"))
+    return {"revenue_1c": revenue, "cost_1c": cost, "margin_1c": base - cost,
+            "margin_share": percent(base - cost, base) if base > 0 else None}  # fmt: skip
 
 
 def _margin_key(row: dict, field: str):
@@ -436,7 +457,8 @@ def _margin_key(row: dict, field: str):
 
 
 def margin_by(lines, field: str) -> list[dict]:
-    """Маржа 1С по группе, клиенту или товару. Больше маржа — выше. У товара — и количество."""
+    """Маржа 1С по группе, клиенту или товару. Больше маржа — выше, без маржи — в конце.
+    У товара — и количество."""
     parts: dict = defaultdict(list)
     labels = {}
     for row in lines:
@@ -446,13 +468,14 @@ def margin_by(lines, field: str) -> list[dict]:
     for key, part in parts.items():
         sold = {"sold_qty": sum((row["quantity"] for row in part), Decimal(0))}
         found.append({**labels[key], **(sold if field == "product" else {}), **margin(part)})
-    found.sort(key=lambda row: (-row["margin_1c"], row[field]))
+    found.sort(key=lambda row: (row["margin_1c"] is None, -(row["margin_1c"] or 0), row[field]))
     return found
 
 
 def low_margin(rows: list[dict]) -> list[dict]:
-    """Товары с самой низкой долей маржи: сначала убыток. Товар без выручки — вне списка."""
-    found = [row for row in rows if row["revenue_1c"] > 0]
+    """Товары с самой низкой долей маржи: сначала убыток. Товар без выручки или себестоимости —
+    вне списка."""
+    found = [row for row in rows if row["revenue_1c"] > 0 and row["margin_share"] is not None]
     return sorted(found, key=lambda row: (row["margin_share"], row["product"]))
 
 

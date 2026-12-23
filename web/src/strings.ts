@@ -568,6 +568,7 @@ export const t = {
     waited_too_long: "Задание ждало слишком долго.",
     task_closed: "Эта задача уже закрыта.",
     unknown_entity: "Коннектор передал данные, которые система не принимает.",
+    onec_empty: "1С\u00a0прислала пусто: прежние товары и остатки остались.",
     too_many_records: "Коннектор передал больше 500 записей в 1 запросе.",
     bad_skill: "Выберите скилл.",
     // Поиск компаний (S78).
@@ -1331,6 +1332,14 @@ export const t = {
     exchangeAt: (moment: string) => `последний: ${moment}`,
     exchangeSecondAt: (moment: string) => `вторая база 1С, последний: ${moment}`,
     exchangeNone: "коннектор 1С не запускали",
+    diskLow: (free: string) =>
+      `На диске компьютера с CRM свободно ${free}. Когда место кончится, CRM остановится. Удалите лишние файлы или перенесите их на другой диск.`,
+    backupOld: (moment: string) => `Новой копии базы нет с\u00a0${moment}.`,
+    backupNever: "Целой копии базы ещё нет.",
+    jobsSilent: (moment: string) =>
+      `Служба заданий не отвечает${moment ? ` с\u00a0${moment}` : ""}: сообщения из очереди не уходят, голосовые не расшифровываются.`,
+    certificateEnds: (day: string) =>
+      `Сертификат адреса CRM не продлился и действует до\u00a0${day}. Потом CRM по имени не откроется ни у кого. Что делать: инструкция по обслуживанию, часть\u00a018.`,
   },
   draftReasons: {
     asks_bot: "Клиент спросил, человек ли с ним говорит.",
@@ -2041,7 +2050,14 @@ export const t = {
         string,
         string
       >,
-      states: { done: "Закончен", running: "Идёт", broken: "Прервался" } as Record<string, string>,
+      states: {
+        done: "Закончен",
+        running: "Идёт",
+        broken: "Прервался",
+        refused: "1С\u00a0прислала пусто",
+      } as Record<string, string>,
+      refusedHint:
+        "1С вернула 0 товаров или 0 строк остатка. CRM оставила прежние. Проверьте права пользователя 1С на чтение и адрес базы.",
       built: "таблицы собраны",
     },
     keys: "Ключи и токены",
@@ -2086,6 +2102,10 @@ export const t = {
       "Служба копий каждую ночь сохраняет базу CRM, файлы сообщений и вход номеров WhatsApp. Восстановление: инструкция по обслуживанию, часть\u00a016.",
     backupLast: "Последняя целая копия",
     backupNone: "Целой копии ещё нет.",
+    disk: "Место на диске",
+    diskRoom: (free: string, total: string) => `свободно ${free} из ${total}`,
+    diskEnough: "места хватает",
+    diskLow: "мало места",
     backupCopies: (count: number, keep: number) =>
       `копий хранится:\u00a0${formatCount(count)} из ${keep}`,
     backupFailed: (when: string, reason: string) =>
@@ -2368,8 +2388,8 @@ export const t = {
     sales1c: {
       title: "Продажи в\u00a01С",
       empty: "В 1С продаж этому клиенту нет или клиент ещё не связан с контрагентом 1С по БИН.",
-      year: (year: number, sales: string, sum: string) =>
-        `${year}: реализаций ${sales}, сумма ${sum}\u00a0₸`,
+      year: (year: number, sales: string, returns: string, sum: string) =>
+        `${year}: реализаций ${sales}, ${returns && `возвратов ${returns}, `}сумма ${sum}\u00a0₸`,
       sale: "Реализация",
       returned: "Возврат",
       doc: (label: string, number: string, day: string) => `${label} ${number}\u00a0· ${day}`,
@@ -2596,7 +2616,7 @@ export const t = {
   reports: {
     hint: "Числа считает система по заказам, сделкам и сообщениям. Маржу и закупки\u00a0— по документам\u00a01С.",
     marginHint:
-      "Маржа 1С = выручка без НДС − себестоимость 1С по проведённым реализациям. Возврат идёт со знаком минус. Продаж «без документов» в 1С нет: при этом фильтре маржи нет.",
+      "Маржа 1С = выручка без НДС − себестоимость 1С по проведённым реализациям. Возврат идёт со знаком минус. Нет себестоимости в\u00a01С\u00a0— продажа в маржу не входит, её сумма стоит отдельно. Продаж «без документов» в 1С нет: при этом фильтре маржи нет.",
     noProduct: "Нет в\u00a0справочнике товаров",
     noSegment: "Без сегмента",
     marketHint:
@@ -3135,6 +3155,7 @@ export const t = {
     cost_1c: "Себестоимость\u00a01С",
     margin_1c: "Маржа\u00a01С",
     margin_share: "Доля маржи",
+    no_cost_1c: "Выручка без себестоимости",
     bought_1c: "Закупки 1С без НДС",
     sold_qty: "Количество",
     last_price: "Цена закупки без НДС",
@@ -5052,11 +5073,13 @@ export const t = {
       failed: "Микрофон не отвечает. Закройте другие программы с микрофоном и повторите.",
     } as Record<string, string>,
     size: (bytes: number) =>
-      bytes >= 1073741824
-        ? `${(bytes / 1073741824).toFixed(1).replace(".", ",")}\u00a0ГБ`
-        : bytes >= 1048576
-          ? `${(bytes / 1048576).toFixed(1).replace(".", ",")}\u00a0МБ`
-          : `${Math.ceil(bytes / 1024)}\u00a0КБ`,
+      bytes >= 1099511627776
+        ? `${(bytes / 1099511627776).toFixed(1).replace(".", ",")}\u00a0ТБ`
+        : bytes >= 1073741824
+          ? `${(bytes / 1073741824).toFixed(1).replace(".", ",")}\u00a0ГБ`
+          : bytes >= 1048576
+            ? `${(bytes / 1048576).toFixed(1).replace(".", ",")}\u00a0МБ`
+            : `${Math.ceil(bytes / 1024)}\u00a0КБ`,
     unread: (count: number) => `Новых сообщений:\u00a0${formatCount(count)}`,
     addNumber: "Добавить номер",
     editNumber: "Изменить номер",

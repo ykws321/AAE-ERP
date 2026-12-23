@@ -1,6 +1,8 @@
 """Состояние резервных копий в консоли платформы (T03, D-068)."""
 
 import json
+import shutil
+from collections import namedtuple
 from datetime import timedelta
 
 import pytest
@@ -18,6 +20,15 @@ URL = "/api/v1/console/backup"
 def root(tmp_path, settings):
     settings.BACKUP_DIR = str(tmp_path)
     return tmp_path
+
+
+GB = 1024**3
+
+
+def room(monkeypatch, free):
+    """Диск с таким свободным местом. Число — литералом: настоящий диск меняется сам."""
+    usage = namedtuple("usage", "total used free")(100 * GB, 100 * GB - free, free)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage)
 
 
 def copy(root, name, *, done=True):
@@ -48,7 +59,8 @@ def test_none_before_the_first_copy(root):
     assert (view["state"], view["copies"], view["last_ok_at"]) == ("none", 0, None)
 
 
-def test_ok_counts_only_complete_copies(root):
+def test_ok_counts_only_complete_copies(root, monkeypatch):
+    room(monkeypatch, 50 * GB)
     now = timezone.now().replace(microsecond=0)
     for name in ("2026-11-29_0230", "2026-11-30_0230"):
         copy(root, name)
@@ -76,7 +88,32 @@ def test_ok_counts_only_complete_copies(root):
         "size": 2048,
         "copies": 2,
         "keep": 14,
+        "disk": {"free": 50 * GB, "total": 100 * GB, "low": False},
     }
+
+
+def test_troubles_name_a_full_disk_and_a_missing_copy(root, settings, monkeypatch):
+    """D-246: диск кончается без звука, а консоль открывают редко."""
+    now = timezone.now().replace(microsecond=0)
+    status(root, ok=True, finished_at=stamp(now), last_ok_at=stamp(now), last_ok_name="")
+    room(monkeypatch, 20 * GB)
+    assert service.troubles(now) == []
+    room(monkeypatch, 20 * GB - 1)
+    assert service.troubles(now) == [{"kind": "disk", "free": 20 * GB - 1, "at": None}]
+    later = now + timedelta(hours=27)
+    assert [row["kind"] for row in service.troubles(later)] == ["disk", "backup"]
+    room(monkeypatch, 50 * GB)
+    assert service.troubles(later) == [{"kind": "backup", "free": None, "at": now}]
+    status(root, ok=False, finished_at=stamp(now), error="crm_dump", last_ok_at=stamp(now))
+    assert [row["kind"] for row in service.troubles(now)] == ["backup"]
+
+    def silent(path):
+        raise OSError("диск не отвечает")
+
+    monkeypatch.setattr(shutil, "disk_usage", silent)
+    assert service.overview(now)["disk"] is None
+    settings.BACKUP_DIR = ""  # копии не настроены: в «Моём дне» пусто, говорит консоль
+    assert service.troubles(now) == []
 
 
 def test_stale_after_26_hours(root):
@@ -150,3 +187,4 @@ def test_route_only_for_the_console(client, make_user, root):
     assert answer.status_code == 200
     assert answer.json()["state"] == "ok"
     assert answer.json()["last_ok_name"] == "2026-12-01_0230"
+    assert set(answer.json()["disk"]) == {"free", "total", "low"}

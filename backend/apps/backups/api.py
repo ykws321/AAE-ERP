@@ -11,6 +11,12 @@ from . import service
 router = Router(tags=["console"])
 
 
+class DiskOut(Schema):
+    free: int
+    total: int
+    low: bool
+
+
 class BackupOut(Schema):
     state: str
     finished_at: datetime | None
@@ -20,6 +26,7 @@ class BackupOut(Schema):
     size: int
     copies: int
     keep: int
+    disk: DiskOut | None
 
 
 @router.get("/backup", response=BackupOut)

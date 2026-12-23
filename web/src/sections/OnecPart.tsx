@@ -49,8 +49,9 @@ function Load(props: { title: string; load: OnecLoad }) {
 }
 
 function RunRow({ row }: { row: OnecRun }) {
-  const tone =
-    row.state === "broken" ? "state-failed" : row.state === "running" ? "state-working" : "";
+  const refused = row.state === "refused";
+  const failed = refused || row.state === "broken";
+  const tone = failed ? "state-failed" : row.state === "running" ? "state-working" : "";
   const head = o.columns;
   return (
     <tr>
@@ -75,6 +76,7 @@ function RunRow({ row }: { row: OnecRun }) {
         <span>
           <span className={`badge ${tone}`}>{o.states[row.state] ?? row.state}</span>
           {row.built && <small className="muted onec-built">{o.built}</small>}
+          {refused && <small className="muted onec-built">{o.refusedHint}</small>}
         </span>
       </td>
     </tr>

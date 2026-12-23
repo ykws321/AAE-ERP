@@ -431,9 +431,11 @@ def client_history(client_id: int, *, offset: int = 0) -> dict:
     rows = Sale.objects.filter(base=book(), counterparty__client_id=client_id)
     years: dict[int, dict] = {}
     for kind, day, total in rows.values_list("kind", "day", "total"):
-        year = years.setdefault(day.year, {"year": day.year, "sales": 0, "sum": Decimal(0)})
+        year = years.setdefault(
+            day.year, {"year": day.year, "sales": 0, "returns": 0, "sum": Decimal(0)}
+        )
         sign = -1 if kind == Sale.Kind.RETURN else 1
-        year["sales"] += 1 if kind == Sale.Kind.SALE else 0
+        year["returns" if kind == Sale.Kind.RETURN else "sales"] += 1
         year["sum"] += sign * total
     page = (
         rows.select_related("counterparty")

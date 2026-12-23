@@ -248,6 +248,14 @@ def alive(now: datetime | None = None) -> bool:
     return row is not None and (now or timezone.now()) - row.seen_at <= BEAT_LIMIT
 
 
+def troubles(now: datetime | None = None) -> list[dict]:
+    """Беда для «Моего дня» владельца: служба заданий молчит (D-246). Консоль открывают редко."""
+    if alive(now):
+        return []
+    row = Beat.objects.filter(pk=1).first()
+    return [{"kind": "jobs", "free": None, "at": row.seen_at if row else None}]
+
+
 def tick(now: datetime | None = None) -> None:
     """Шаг службы: отметка, возврат зависших заданий, задания с периодом."""
     beat(now)

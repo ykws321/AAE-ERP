@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { backupBadge, backupLine, backupProblem } from "./backups";
+import { backupBadge, backupLine, backupProblem, troubleText } from "./backups";
 import { formatMoment } from "./format";
+import { t } from "./strings";
 import type { BackupState } from "./types";
 
 const AT = "2026-12-01T02:30:00+05:00";
@@ -16,6 +17,7 @@ function state(extra: Partial<BackupState>): BackupState {
     size: 5767168,
     copies: 3,
     keep: 14,
+    disk: null,
     ...extra,
   };
 }
@@ -55,5 +57,33 @@ describe("карточка резервных копий", () => {
       "Папка копий не подключена",
     );
     expect(backupBadge(state({ state: "off" }))).toBe("");
+  });
+});
+
+// Место на диске и копии в «Моём дне» владельца (D-246).
+describe("беды сервера", () => {
+  it("называет свободное место и что делать", () => {
+    const text = troubleText({ kind: "disk", free: 13207024435, at: null });
+    expect(text).toContain("свободно 12,3\u00a0ГБ.");
+    expect(text).toContain("Удалите лишние файлы");
+  });
+
+  it("называет день последней копии или что её не было", () => {
+    expect(troubleText({ kind: "backup", free: null, at: AT })).toBe(
+      `Новой копии базы нет с\u00a0${formatMoment(AT)}.`,
+    );
+    expect(troubleText({ kind: "backup", free: null, at: null })).toBe("Целой копии базы ещё нет.");
+  });
+
+  it("называет молчащую службу заданий и сертификат, который не продлился", () => {
+    const text = (kind: string, at: string | null) => troubleText({ kind, free: null, at });
+    expect(text("jobs", AT)).toContain(`не отвечает с\u00a0${formatMoment(AT)}: сообщения`);
+    expect(text("jobs", null)).toContain("Служба заданий не отвечает: сообщения");
+    expect(text("certificate", "2027-03-22T04:59:12Z")).toContain("действует до\u00a022.03.2027.");
+  });
+
+  it("пишет терабайты, а не тысячи гигабайт", () => {
+    expect(t.chat.size(1999 * 10 ** 9)).toBe("1,8\u00a0ТБ");
+    expect(t.chat.size(1024 ** 4 - 1)).toContain("ГБ");
   });
 });

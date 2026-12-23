@@ -372,6 +372,13 @@ def read_entity(get_json, path, key_fields, fields, *, where="", sleep=None, log
         sleep(PAUSE_SECONDS)
 
 
+# Отказы CRM, которые человек исправляет сам: текст вместо кода в журнале коннектора.
+REFUSALS = {
+    "onec_empty": "1С вернула 0 товаров или 0 строк остатка, CRM оставила прежние. Проверьте права "
+    "пользователя 1С на чтение и адрес базы в ONEC_ODATA_URL.",
+}
+
+
 class Crm:
     def __init__(self, url: str, token: str, ca_file: str = ""):
         self.http = Http(
@@ -389,6 +396,9 @@ class Crm:
 
     def post(self, path: str, body: dict) -> dict:
         status, _, raw = self.http.request("POST", "/api/v1/onec/" + path, body)
+        for code, text in REFUSALS.items():
+            if status == 409 and f'"{code}"'.encode() in raw:
+                raise Stop(text)
         if status != 200:
             raise Stop(
                 f"CRM ответила кодом {status} на {path}: {raw[:120].decode(errors='replace')}"
