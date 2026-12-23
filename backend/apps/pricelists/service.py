@@ -311,7 +311,7 @@ def setup(user) -> dict:
         counts[product["group"]] = counts.get(product["group"], 0) + 1
     rows = Industry.objects.filter(archived_at=None).prefetch_related("related")
     titles = {product["id"]: product["name"] for product in products}
-    named: dict[int, str] = {}
+    named: set[int] = set()
     industries = []
     for industry in rows:
         rule = _industry_rule(industry)
@@ -327,11 +327,13 @@ def setup(user) -> dict:
                     near.pk for near in industry.related.all() if near.archived_at is None
                 ),  # fmt: skip
                 "count": sum(1 for product in products if fit(rule, product)),
+                # Рубрику переименовали в 1С, товар сняли с продажи: индустрия молча теряла
+                # товары (T62, D-234).
+                "gone_groups": [name for name in industry.groups if name not in counts],
+                "gone_products": [pk for pk in industry.products if pk not in titles],
             }
         )
-        for pk in [*industry.products, *industry.excluded]:
-            if pk in titles:
-                named[pk] = titles[pk]
+        named.update([*industry.products, *industry.excluded])
     return {
         "industries": industries,
         "groups": [{"name": name, "count": count} for name, count in sorted(counts.items())],
@@ -339,7 +341,7 @@ def setup(user) -> dict:
             {"id": kind.pk, "name": kind.name, "currency": kind.currency}
             for kind in catalog.price_types()
         ],
-        "names": named,
+        "names": catalog.product_names(named),
         "synced_at": catalog.synced_at(),
         "can_edit": has_action(user, "prices.edit"),
         "can_send": has_action(user, "prices.send"),
@@ -438,6 +440,13 @@ def download(user, *, raw_spec, title, fmt, list_id: int | None = None, request=
 
 def lists(user) -> list[PriceList]:
     return list(PriceList.objects.filter(archived_at=None).select_related("created_by"))
+
+
+def gone_products(row: PriceList) -> list[int]:
+    """Товары, добавленные в шаблон вручную, которые в прайс больше не попадают."""
+    added = row.spec.get("added") or []
+    live = catalog.price_ids(added) if added else set()
+    return [pk for pk in added if pk not in live]
 
 
 def get_list(list_id: int) -> PriceList:

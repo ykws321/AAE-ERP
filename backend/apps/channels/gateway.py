@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 
+from config import net
 from config.text import ascii_digits
 
 # MESSAGES_SET: история чатов, которую WhatsApp отдаёт номеру при входе по QR-коду (D-061).
@@ -116,13 +117,6 @@ class GatewayError(Exception):
         self.reachout = reachout
 
 
-def _error_text(problem: urllib.error.HTTPError) -> bytes:
-    try:
-        return problem.read(4096) or b""
-    except AttributeError, OSError, ValueError:
-        return b""  # ответ без тела
-
-
 def _call(
     method: str,
     path: str,
@@ -143,7 +137,7 @@ def _call(
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as problem:
         # Текст ошибки система не хранит и не пишет в журнал: в нём бывает номер клиента.
-        reachout = bool(REACHOUT.search(_error_text(problem)))
+        reachout = bool(REACHOUT.search(net.refusal(problem)))
         unsure = problem.code not in REFUSED and not reachout
         raise GatewayError(
             f"gateway answered {problem.code}", problem.code, unsure=unsure, reachout=reachout
@@ -152,14 +146,15 @@ def _call(
         # Шлюз не принял соединение или его имя не найдено: запрос до него не дошёл.
         closed = isinstance(problem.reason, ConnectionRefusedError | socket.gaierror)
         raise GatewayError("gateway is not reachable", unsure=not closed) from None
-    except TimeoutError, OSError:
+    except net.LOST:
         raise GatewayError("gateway is not reachable", unsure=True) from None
+    # Запрос принят (200), но ответ не прочитать: сообщение могло уйти.
     if len(raw) > limit:
-        raise GatewayError("gateway answer is too big")
+        raise GatewayError("gateway answer is too big", unsure=True)
     try:
-        data = json.loads(raw or b"{}")
+        data = net.parse(raw or b"{}")
     except ValueError:
-        raise GatewayError("gateway answered with bad JSON") from None
+        raise GatewayError("gateway answered with bad JSON", unsure=True) from None
     return data if isinstance(data, dict) else {"items": data}
 
 

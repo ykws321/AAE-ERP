@@ -14,11 +14,17 @@ import PriceProductPicker from "./PriceProductPicker";
 const API = "/api/v1/prices";
 const p = t.prices;
 
+// Рубрика или товар, которых в прайсе больше нет.
+function GoneMark() {
+  return <span className="badge status-refused">{p.goneMark}</span>;
+}
+
 // Список товаров по номерам: «товары вручную» и «товары убраны». Поиск добавляет товар.
 function ProductList(props: {
   label: string;
   ids: number[];
   names: Record<number, string>;
+  gone?: number[];
   onChange: (ids: number[]) => void;
   onName: (product: PriceProduct) => void;
 }) {
@@ -30,6 +36,7 @@ function ProductList(props: {
           {props.ids.map((id) => (
             <li key={id}>
               {props.names[id] ?? `№\u00a0${id}`}
+              {props.gone?.includes(id) && <GoneMark />}
               <button
                 type="button"
                 aria-label={p.remove}
@@ -53,6 +60,11 @@ function ProductList(props: {
   );
 }
 
+function goneText(row: PriceIndustry): string {
+  const [groups, products] = [row.gone_groups.length, row.gone_products.length];
+  return groups + products > 0 ? p.industryGone(groups, products) : "";
+}
+
 function IndustryEditor(props: {
   setup: PriceSetup;
   industry: PriceIndustry | null;
@@ -70,6 +82,9 @@ function IndustryEditor(props: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const needle = fold(filter.trim());
+  // Рубрики больше нет в 1С: строка остаётся, пока человек её не снимет и не сохранит.
+  const gone = (start?.gone_groups ?? []).map((group) => ({ name: group, count: 0 }));
+  const lost = start ? goneText(start) : "";
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -117,6 +132,11 @@ function IndustryEditor(props: {
           />
         </label>
         <p className="form-hint">{p.keywordsHint}</p>
+        {lost && (
+          <p className="notice-warn">
+            {lost}. {p.industryGoneHint}
+          </p>
+        )}
         <fieldset className="price-part">
           <legend>{p.groups}</legend>
           <label className="search">
@@ -130,7 +150,7 @@ function IndustryEditor(props: {
             />
           </label>
           <ul className="price-group-list">
-            {props.setup.groups
+            {[...gone, ...props.setup.groups]
               .filter((group) => fold(group.name).includes(needle))
               .map((group) => (
                 <li key={group.name}>
@@ -147,7 +167,7 @@ function IndustryEditor(props: {
                       }
                     />
                     <span>{group.name || p.noGroup}</span>
-                    <small className="num">{group.count}</small>
+                    {group.count > 0 ? <small className="num">{group.count}</small> : <GoneMark />}
                   </label>
                 </li>
               ))}
@@ -175,6 +195,7 @@ function IndustryEditor(props: {
           label={p.industryProducts}
           ids={products}
           names={names}
+          gone={start?.gone_products}
           onName={named}
           onChange={setProducts}
         />
@@ -377,6 +398,7 @@ export default function PriceIndustries(props: {
                     .filter(Boolean)
                     .join(DOT)}
                 </small>
+                {goneText(row) && <small className="industry-gone">{goneText(row)}</small>}
               </span>
               <span className="file-side num">
                 <small>{p.industryCount(row.count)}</small>

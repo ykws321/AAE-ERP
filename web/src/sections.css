@@ -4312,6 +4312,11 @@ fieldset.plain {
   width: 14px;
   height: 14px;
 }
+/* Пометка в строке списка и в метке показывает слово целиком: переносится имя. */
+.chips .badge,
+.price-group-list .badge {
+  flex: none;
+}
 .product-picks {
   display: flex;
   flex-wrap: wrap;
@@ -4506,7 +4511,7 @@ fieldset.plain {
   list-style: none;
 }
 .price-groups .check span,
-.price-group-list .check span {
+.price-group-list .check span:not(.badge) {
   flex: 1;
   min-width: 0;
 }
@@ -6788,7 +6793,8 @@ button.stat-tile:hover {
   min-width: 0;
 }
 /* Включено, а номер не отправляет. */
-.campaign-card .campaign-held {
+.campaign-card .campaign-held,
+.file-main .industry-gone {
   color: var(--warn);
 }
 /* Товара строки больше нет в каталоге: пометка и что делать. */

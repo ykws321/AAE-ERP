@@ -827,6 +827,9 @@ export interface PriceIndustry {
   excluded: number[];
   related: number[];
   count: number;
+  // Рубрики и товары индустрии, которых в прайсе больше нет (D-234).
+  gone_groups: string[];
+  gone_products: number[];
 }
 
 export interface PriceKind {
@@ -946,6 +949,8 @@ export interface PriceTemplate {
   id: number;
   title: string;
   spec: PriceSpec;
+  // Товары, добавленные вручную, которых в прайсе больше нет (D-234).
+  gone_products: number[];
   created_by: string;
   mine: boolean;
   updated_at: string;

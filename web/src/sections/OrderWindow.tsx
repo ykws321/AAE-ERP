@@ -874,7 +874,7 @@ export default function OrderWindow(props: {
     const store = storage();
     if (!store) return;
     const update = () => {
-      const marks = pendingFor(readBox(store), props.orderId);
+      const marks = pendingFor(readBox(store), props.orderId, props.me.id);
       // Очередь заказа ушла на сервер: окно читает заказ заново.
       if (waited.current > 0 && marks.length === 0) {
         setNotice("");
@@ -890,7 +890,7 @@ export default function OrderWindow(props: {
       window.removeEventListener(OUTBOX_EVENT, update);
       window.removeEventListener("storage", update);
     };
-  }, [props.orderId]);
+  }, [props.orderId, props.me.id]);
 
   useEffect(() => {
     let active = true;
@@ -928,6 +928,7 @@ export default function OrderWindow(props: {
           order: props.orderId,
           ...mark,
           label: markLabel(order, mark.path, mark.body),
+          who: props.me.id,
         });
         setDialog(null);
         setNotice(box.queued);

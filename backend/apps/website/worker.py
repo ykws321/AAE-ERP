@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from apps.vault import service as vault
+from config import net
 
 TIMEOUT = 20
 MAX_ANSWER = 2_000_000
@@ -45,10 +46,10 @@ def call(base: str, method: str, path: str, *, body=None, data: bytes | None = N
             raw = answer.read(MAX_ANSWER)
     except urllib.error.HTTPError as problem:
         raise SiteError(_code(problem.code)) from None
-    except urllib.error.URLError, TimeoutError, OSError:
+    except net.LOST:
         raise SiteError("site_unreachable") from None
     try:
-        found = json.loads(raw or b"{}")
+        found = net.parse(raw or b"{}")
     except ValueError:
         raise SiteError("site_bad_answer") from None
     if not isinstance(found, dict):

@@ -5,7 +5,7 @@ import json
 from apps.accounts.models import Role
 from apps.clients.models import Client
 
-from .conftest import do_login
+from .conftest import LOGIN_URL, do_login
 
 URL = "/api/v1/clients"
 
@@ -28,3 +28,15 @@ def test_broken_json_is_still_a_bad_request(client, make_user):
     do_login(client, "m@example.kz")
     answer = client.post(URL, b'{"name": ', content_type="application/json")
     assert answer.status_code == 400
+
+
+def test_login_takes_such_signs_as_a_wrong_password(client, make_user):
+    """Вход идёт мимо общего разбора API: там те же знаки давали ошибку 500 (T62, круг 62)."""
+    make_user("m@example.kz", Role.MANAGER)
+    for body in (
+        {"email": "m@example.kz\0", "password": "wrong"},
+        {"email": "m\ud83d@example.kz", "password": "wrong"},
+        {"email": "m@example.kz", "password": "wrong \ud83d"},
+    ):
+        answer = client.post(LOGIN_URL, json.dumps(body), content_type="application/json")
+        assert 400 <= answer.status_code < 500, (body, answer.status_code)

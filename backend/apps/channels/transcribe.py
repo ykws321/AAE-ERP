@@ -5,13 +5,13 @@
 Способ выбирает владелец платформы в консоли. По умолчанию: своя служба.
 """
 
-import json
 import urllib.error
 import urllib.request
 
 from django.conf import settings
 
 from apps.vault import service as vault
+from config import net
 
 from . import elevenlabs
 from .models import VoicePolicy
@@ -65,8 +65,8 @@ def is_on() -> bool:
 def _kind(problem: urllib.error.HTTPError) -> str:
     """Вид отказа службы по статусу и коду в теле ответа."""
     try:
-        body = json.loads(problem.read(1024))
-    except ValueError, OSError:
+        body = net.parse(net.refusal(problem))
+    except ValueError:
         body = None
     code = body.get("error") if isinstance(body, dict) else None
     if problem.code == 503 and code == "busy":
@@ -111,10 +111,10 @@ def _own(data: bytes, *, patient: bool, limit: float) -> tuple[str, float]:
     )
     try:
         with urllib.request.urlopen(request, timeout=limit) as response:  # noqa: S310
-            answer = json.loads(response.read(1024 * 1024))
+            answer = net.parse(response.read(1024 * 1024))
     except urllib.error.HTTPError as problem:
         raise TranscribeError(_kind(problem)) from None
-    except urllib.error.URLError, TimeoutError, OSError, ValueError:
+    except (*net.LOST, ValueError):
         raise TranscribeError("down") from None
     if not isinstance(answer, dict):
         raise TranscribeError("down")

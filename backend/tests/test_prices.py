@@ -401,6 +401,37 @@ def test_industries_are_edited_by_people_who_know_the_goods(client, people, shop
     assert post_json(client, f"{API}/industries/{trade['sweet'].pk}/archive").status_code == 403
 
 
+def test_industry_and_template_name_what_left_the_price(client, people, shop, trade, kinds):
+    """Рубрику переименовали в 1С, товар сняли с продажи: индустрия молча теряла товары."""
+    chat.login(client, people["keeper"])
+    trade["sweet"].products = [shop["salt"].pk, shop["pepper"].pk]
+    trade["sweet"].excluded = [shop["filling"].pk]
+    trade["sweet"].save()
+    body = {"title": "Проба", "spec": spec(added=[shop["salt"].pk, shop["pepper"].pk],
+                                           price_types=[kinds["retail"].pk])}  # fmt: skip
+    assert post_json(client, f"{API}/lists", body).json()["gone_products"] == []
+
+    def sweet():
+        setup = client.get(f"{API}/setup").json()
+        row = next(item for item in setup["industries"] if item["id"] == trade["sweet"].pk)
+        return row["gone_groups"], row["gone_products"], setup["names"]
+
+    assert sweet()[:2] == ([], [])
+    Product.objects.filter(group_name="Проба Глазури").update(group_name="Проба Шоколад")
+    Product.objects.filter(pk__in=[shop["salt"].pk, shop["filling"].pk]).update(is_active=False)
+    groups, products, names = sweet()
+    assert (groups, products) == (["Проба Глазури"], [shop["salt"].pk])
+    # Окно называет и снятый товар: раньше вместо имени стоял номер.
+    assert names[str(shop["salt"].pk)] == "Проба соль пищевая"
+    assert names[str(shop["filling"].pk)] == "Проба бисквит вишня"
+    assert client.get(f"{API}/lists").json()[0]["gone_products"] == [shop["salt"].pk]
+    Product.objects.filter(pk=shop["pepper"].pk).update(is_service=True)
+    assert client.get(f"{API}/lists").json()[0]["gone_products"] == [
+        shop["salt"].pk,
+        shop["pepper"].pk,
+    ]
+
+
 # --- Отправка и история ----------------------------------------------------------------------
 
 

@@ -51,18 +51,25 @@ export function onecPayText(pay: OnecPay): string {
 export const REMIND_KEY = "aae.payments.hidden";
 export const REMIND_MS = 3_600_000;
 
-export function readHiddenAt(store: Pick<Storage, "getItem"> | null): number {
+// «Скрыть» — решение 1 человека: на общем компьютере кассы другой видит своё напоминание (T62).
+const remindKey = (who: number) => `${REMIND_KEY}.${who}`;
+
+export function readHiddenAt(store: Pick<Storage, "getItem"> | null, who: number): number {
   try {
-    const value = Number(store?.getItem(REMIND_KEY));
+    const value = Number(store?.getItem(remindKey(who)));
     return Number.isFinite(value) && value > 0 ? value : 0;
   } catch {
     return 0;
   }
 }
 
-export function saveHiddenAt(store: Pick<Storage, "setItem"> | null, at: number): void {
+export function saveHiddenAt(
+  store: Pick<Storage, "setItem"> | null,
+  at: number,
+  who: number,
+): void {
   try {
-    store?.setItem(REMIND_KEY, String(at));
+    store?.setItem(remindKey(who), String(at));
   } catch {
     // Браузер запретил хранилище: полоса вернётся при следующем открытии CRM.
   }

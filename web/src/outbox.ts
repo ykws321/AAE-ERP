@@ -20,6 +20,8 @@ export interface Mark {
   // Текст отметки для человека: «Собран», «строка 3: «Товара нет»».
   label: string;
   at: string;
+  // Чья отметка (T62): на общем телефоне склада её отправляет только тот, кто её поставил.
+  who?: number;
 }
 
 // Отметка, которую сервер не принял после возврата связи: заказ изменился, пока связи не было.
@@ -27,6 +29,7 @@ export interface Rejected {
   order: number;
   label: string;
   code: string;
+  who?: number;
 }
 
 export interface Box {
@@ -73,16 +76,34 @@ function writeBox(store: Store, box: Box): Box {
   return box;
 }
 
+// Очередь лежит в браузере, а вошли на нём разные люди: чужую отметку сервер записал бы на того,
+// кто вошёл вторым (T62). Отметка без имени — от прежней версии CRM: она своя.
+const isOwn = (item: { who?: number }, who: number) => (item.who ?? who) === who;
+
+export function ownBox(box: Box, who: number): Box {
+  return {
+    marks: box.marks.filter((mark) => isOwn(mark, who)),
+    rejected: box.rejected.filter((item) => isOwn(item, who)),
+  };
+}
+
+export function othersMarks(box: Box, who: number): Mark[] {
+  return box.marks.filter((mark) => !isOwn(mark, who));
+}
+
+export function dropOthers(store: Store, who: number): Box {
+  return writeBox(store, ownBox(readBox(store), who));
+}
+
 // Отметка с тем же предметом заменяет прежнюю: на сервер уходит последнее решение кладовщика.
-function subject(mark: Pick<Mark, "order" | "path" | "body">): string {
-  return mark.path === "/missing"
-    ? `${mark.order}/missing/${mark.body.line_id}`
-    : `${mark.order}/packed`;
+function subject(mark: Pick<Mark, "order" | "path" | "body" | "who">): string {
+  const what = mark.path === "/missing" ? `missing/${mark.body.line_id}` : "packed";
+  return `${mark.who}/${mark.order}/${what}`;
 }
 
 export function queue(
   store: Store,
-  mark: Pick<Mark, "order" | "path" | "body" | "label">,
+  mark: Pick<Mark, "order" | "path" | "body" | "label" | "who">,
   now: Date = new Date(),
 ): Box {
   const box = readBox(store);
@@ -97,8 +118,8 @@ export function queue(
   });
 }
 
-export function pendingFor(box: Box, orderId: number): Mark[] {
-  return box.marks.filter((mark) => mark.order === orderId);
+export function pendingFor(box: Box, orderId: number, who: number): Mark[] {
+  return ownBox(box, who).marks.filter((mark) => mark.order === orderId);
 }
 
 interface Marked {
@@ -163,6 +184,7 @@ let running: Promise<{ sent: number; left: number }> | null = null;
 // перед каждым шагом: другая вкладка могла добавить отметку.
 export function flush(
   store: Store,
+  who: number,
   send: (mark: Mark) => Promise<unknown>,
 ): Promise<{ sent: number; left: number }> {
   if (running) return running;
@@ -170,7 +192,7 @@ export function flush(
     let sent = 0;
     try {
       for (;;) {
-        const next = readBox(store).marks[0];
+        const next = ownBox(readBox(store), who).marks[0];
         if (!next) break;
         let rejected: Rejected | null = null;
         try {
@@ -178,7 +200,7 @@ export function flush(
         } catch (problem) {
           if (!(problem instanceof ApiError) || waits(problem)) break;
           if (!alreadyDone(next, problem)) {
-            rejected = { order: next.order, label: next.label, code: problem.code };
+            rejected = { order: next.order, label: next.label, code: problem.code, who };
           }
         }
         const box = readBox(store);
@@ -191,11 +213,12 @@ export function flush(
     } finally {
       running = null;
     }
-    return { sent, left: readBox(store).marks.length };
+    return { sent, left: ownBox(readBox(store), who).marks.length };
   })();
   return running;
 }
 
-export function dismissRejected(store: Store): Box {
-  return writeBox(store, { ...readBox(store), rejected: [] });
+export function dismissRejected(store: Store, who: number): Box {
+  const box = readBox(store);
+  return writeBox(store, { ...box, rejected: box.rejected.filter((item) => !isOwn(item, who)) });
 }

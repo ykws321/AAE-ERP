@@ -15,6 +15,8 @@ from datetime import datetime
 
 from django.conf import settings
 
+from config import net
+
 TIMEOUT = 30
 # Сколько страниц бесед система смотрит за 1 проход. 1 страница — 25 бесед.
 MAX_PAGES = 4
@@ -51,10 +53,13 @@ def _proof(token: str, secret: str) -> str:
 
 
 def _problem(status: int, body: bytes) -> InstagramError:
+    """Отказ Meta словами системы. Тело пустое или другого вида — решает статус."""
     try:
-        error = json.loads(body or b"{}").get("error") or {}
+        answer = net.parse(body or b"{}")
     except ValueError:
-        error = {}
+        answer = None
+    error = answer.get("error") if isinstance(answer, dict) else None
+    error = error if isinstance(error, dict) else {}
     code, subcode = error.get("code"), error.get("error_subcode")
     if code in TOKEN_CODES or status == 401:
         return InstagramError("ig_token")
@@ -84,13 +89,14 @@ def _call(path: str, *, token: str, secret: str = "", params=None, body=None) ->
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
-            return json.loads(response.read(4 * 1024 * 1024) or b"{}")
+            answer = net.parse(response.read(4 * 1024 * 1024) or b"{}")
     except urllib.error.HTTPError as problem:
-        raise _problem(problem.code, problem.read(64 * 1024)) from None
-    except urllib.error.URLError, TimeoutError, OSError:
+        raise _problem(problem.code, net.refusal(problem, 64 * 1024)) from None
+    except (*net.LOST, ValueError):
         raise InstagramError("ig_down", retry=True) from None
-    except ValueError:
-        raise InstagramError("ig_down", retry=True) from None
+    if not isinstance(answer, dict):
+        raise InstagramError("ig_down", retry=True)
+    return answer
 
 
 def _link(page: dict, token: str) -> dict | None:
@@ -257,7 +263,7 @@ def download(url: str) -> tuple[bytes, str]:
         with _fetch(url) as response:
             data = response.read(MAX_FILE + 1)
             mime = response.headers.get_content_type() or ""
-    except urllib.error.URLError, TimeoutError, OSError:
+    except net.LOST:
         raise InstagramError("ig_file", retry=True) from None
     if len(data) > MAX_FILE:
         raise InstagramError("ig_file")

@@ -27,7 +27,11 @@ export function emptySpec(setup: PriceSetup | null): PriceSpec {
 // Шаблон из базы может не иметь новых полей: поля по умолчанию закрывают пропуски. Индустрия ушла
 // в архив, тип цены или группа — из 1С: на экране у них нет кнопки, и снять их было нечем, а
 // сервер отказывал в просмотре. Такой шаблон не открывался (T62, круг 60).
-export function specFrom(saved: Partial<PriceSpec>, setup: PriceSetup | null): PriceSpec {
+export function specFrom(
+  saved: Partial<PriceSpec>,
+  setup: PriceSetup | null,
+  gone: number[] = [],
+): PriceSpec {
   const empty = emptySpec(setup);
   const spec = { ...empty, ...saved };
   if (!setup) return spec;
@@ -36,18 +40,24 @@ export function specFrom(saved: Partial<PriceSpec>, setup: PriceSetup | null): P
     ...spec,
     industries: spec.industries.filter((id) => setup.industries.some((row) => row.id === id)),
     groups: spec.groups.filter((name) => setup.groups.some((group) => group.name === name)),
+    added: spec.added.filter((id) => !gone.includes(id)),
     price_types: types.length > 0 ? types : empty.price_types,
   };
 }
 
 // Сколько частей шаблона экран убрал: человек проверяет прайс до отправки. Нечего сказать — "".
-export function droppedText(saved: Partial<PriceSpec>, setup: PriceSetup): string {
+export function droppedText(
+  saved: Partial<PriceSpec>,
+  setup: PriceSetup,
+  gone: number[] = [],
+): string {
   const lost = <Item>(items: Item[] | undefined, known: Item[]) =>
     (items ?? []).filter((item) => !known.includes(item)).length;
   const industries = lost(saved.industries, setup.industries.map((row) => row.id)); // prettier-ignore
   const types = lost(saved.price_types, setup.price_types.map((kind) => kind.id)); // prettier-ignore
   const groups = lost(saved.groups, setup.groups.map((group) => group.name)); // prettier-ignore
-  return industries + types + groups > 0 ? t.priceDropped(industries, types, groups) : "";
+  const total = industries + types + groups + gone.length;
+  return total > 0 ? t.priceDropped(industries, types, groups, gone.length) : "";
 }
 
 // Сумма со знаком валюты: «12 500 ₸». 1С отдаёт код валюты, человек читает знак.

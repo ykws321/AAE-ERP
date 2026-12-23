@@ -23,6 +23,9 @@ class IndustryOut(Schema):
     excluded: list[int]
     related: list[int]
     count: int
+    # Рубрики и товары индустрии, которых в прайсе больше нет (D-234).
+    gone_groups: list[str]
+    gone_products: list[int]
 
 
 class GroupOut(Schema):
@@ -109,6 +112,8 @@ class ListOut(Schema):
     id: int
     title: str
     spec: dict
+    # Товары, добавленные вручную, которых в прайсе больше нет (D-234).
+    gone_products: list[int]
     created_by: str
     mine: bool
     updated_at: datetime
@@ -196,6 +201,7 @@ def _list_out(row, user) -> dict:
         "id": row.pk,
         "title": row.title,
         "spec": row.spec,
+        "gone_products": service.gone_products(row),
         "created_by": (author.get_full_name() or author.email) if author else "",
         "mine": row.created_by_id == user.pk,
         "updated_at": row.updated_at,

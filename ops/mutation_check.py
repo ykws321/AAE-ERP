@@ -891,8 +891,8 @@ MUTATIONS = [
     ),
     (
         "apps/ledger/service.py",
-        '    return bool(item.get("Posted")) and not item.get("DeletionMark")',
-        '    return bool(item.get("Posted"))',
+        '    return bool(item.get("Posted") and item.get("Date")) and not item.get("DeletionMark")',
+        '    return bool(item.get("Posted") and item.get("Date"))',
     ),
     (
         "apps/onec/service.py",
@@ -1188,7 +1188,7 @@ MUTATIONS = [
         "stock[line.product_id][1] < line.quantity]",
         "stock[line.product_id][1] <= line.quantity]",
     ),
-    ("apps/catalog/service.py", "        ).exclude(pk=product.pk)\n", "        )\n"),
+    ("apps/catalog/service.py", "filter(pk__in=ids).exclude(pk=product.pk)", "filter(pk__in=ids)"),
     ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
     (
         "apps/demand/service.py",

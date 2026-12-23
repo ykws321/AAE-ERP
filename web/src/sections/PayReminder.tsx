@@ -14,16 +14,17 @@ type Attention = { new: number; due: number };
 // Напоминание о проверке оплат (T32, D-168): раз в час, пока есть отгрузки без отметки
 // или обещания на сегодня. Полоса над экраном: плавающая плашка закрывала строки списка
 // и кнопку отправки в «Сообщениях» (T62).
-export default function PayReminder(props: { away: boolean; onOpen: () => void }) {
+export default function PayReminder(props: { who: number; away: boolean; onOpen: () => void }) {
+  const { who } = props;
   // Счётчики последней проверки; null — полосы нет: не пора, скрыта или ошибка сети.
   const [found, setFound] = useState<Attention | null>(null);
 
   const tick = useCallback(() => {
-    if (!remindDue(readHiddenAt(browserStore()), Date.now())) return;
+    if (!remindDue(readHiddenAt(browserStore(), who), Date.now())) return;
     getJson<Attention>("/api/v1/payments/attention")
       .then(setFound)
       .catch(() => setFound(null));
-  }, []);
+  }, [who]);
 
   useEffect(() => {
     const timer = window.setInterval(tick, TICK_MS);
@@ -35,7 +36,7 @@ export default function PayReminder(props: { away: boolean; onOpen: () => void }
   }, [props.away, tick]);
 
   function hide() {
-    saveHiddenAt(browserStore(), Date.now());
+    saveHiddenAt(browserStore(), Date.now(), who);
     setFound(null);
   }
 

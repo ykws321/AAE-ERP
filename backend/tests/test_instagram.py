@@ -66,11 +66,12 @@ class FakeMeta:
         self.downloads = 0
         self.error = None  # (часть пути, функция, которая создаёт ошибку)
         self.number = 0
+        self.tail = ""  # настоящий номер Meta длиннее 160 знаков
 
     def message(self, text, *, at, mine=False, files=()):
         self.number += 1
         item = {
-            "id": f"m_{self.number}",
+            "id": f"m_{self.number}{self.tail}",
             "created_time": stamp(at),
             "from": {"id": IG, "username": "almaty_agro_export"} if mine
             else {"id": BUYER, "username": BUYER_NAME},
@@ -465,6 +466,17 @@ def test_long_text_and_files_still_go_to_whatsapp(db):
         dialog = Dialog.objects.create(channel=number, chat_id=f"{kind}-1")
         assert service.reply_rules(dialog) == {"max_text": None, "files": True}
         service._instagram_rules(dialog, "а" * 1500, {"kind": "image", "media_path": "x.jpg"})
+
+
+def test_own_reply_with_a_long_number_is_not_stored_twice(client, staff, meta, talk):
+    """Номер отправленного резался до 160 знаков: при чтении своё сообщение не узнавалось и
+    вставало в диалог второй раз (T62)."""
+    meta.tail = "Z" * 180
+    data = post_json(client, f"{CHAT}/dialogs/{talk.pk}/send", {"text": "Глазурь есть"}).json()
+    assert jobs.work_once(timezone.now() + timedelta(minutes=5)) is True
+    assert Message.objects.get(pk=data["id"]).remote_id == f"m_2{meta.tail}"
+    service._instagram_job({})
+    assert talk.messages.filter(direction="out").count() == 1
 
 
 def test_reply_after_24_hours_fails_and_lost_link_is_unsure(client, staff, meta, talk):

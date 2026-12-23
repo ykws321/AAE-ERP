@@ -5,7 +5,6 @@
 функции → журнал. Модуль зовут только service.py этого модуля и очередь заданий.
 """
 
-import json
 import re
 from datetime import datetime, timedelta
 
@@ -19,7 +18,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.library import service as library
 from apps.vault import service as vault
-from config import clock
+from config import clock, net
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -195,18 +194,9 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
     return answer, allowed, offered
 
 
-def _answer_json(text: str) -> dict | None:
-    found = re.search(r"\{.*\}", text, re.S)
-    try:
-        data = json.loads(found.group()) if found else None
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def chosen_files(text: str, offered: list) -> list[dict]:
     """Файлы, которые приложил агент: номера только из списка базы в запросе, не больше 3."""
-    data = _answer_json(text)
+    data = net.embedded(text)
     picked = data.get("files") if data else None
     if not isinstance(picked, list):
         return []
@@ -240,7 +230,7 @@ def send_files(dialog_id: int, files: list[dict]) -> tuple[list[dict], str]:
 
 def parse_answer(text: str) -> tuple[str, str, str]:
     """Ответ модели: действие, текст клиенту, сводка менеджеру. Не JSON — это текст ответа."""
-    data = _answer_json(text)
+    data = net.embedded(text)
     if data is None:
         return "draft", text.strip(), ""
     action = "handoff" if data.get("action") == "handoff" else "draft"

@@ -942,7 +942,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
           Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
       {!me.viewed && newer && <NewVersion build={newer} />}
       {!me.viewed && !newer && canCheck && (
-        <PayReminder away={section === "payments"} onOpen={() => pick("payments")} />
+        <PayReminder who={me.id} away={section === "payments"} onOpen={() => pick("payments")} />
       )}
       <div className={shellClass} ref={shell}>
         <header className="topbar">
@@ -1019,7 +1019,9 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                         <StartView.Provider value={startView}>
                           <main className={pageClass(section)} key={section}>
                             {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
-                            {me.actions.includes("orders.ship") && <StockOutbox />}
+                            {!me.viewed && me.actions.includes("orders.ship") && (
+                              <StockOutbox who={me.id} />
+                            )}
                             {error && (
                               <p className="error" role="alert">
                                 {error}

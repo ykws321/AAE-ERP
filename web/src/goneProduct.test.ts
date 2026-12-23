@@ -76,6 +76,7 @@ vi.mock("./api", async (load) => {
       if (path.endsWith("/orders/setup")) return Promise.resolve({ price_types: [], reasons: [] });
       if (path.endsWith("/orders/7")) return Promise.resolve(order(gone));
       if (path.includes("/orders/clients/")) return Promise.resolve({ frequent: [], items: [] });
+      if (path.endsWith("/hints")) return Promise.resolve({ items: [], running: false });
       if (path.endsWith("/cards")) return Promise.resolve({ items: [card], can_edit: true });
       return Promise.resolve([]);
     },
@@ -161,4 +162,37 @@ test("техкарта помечает строку с ушедшим това�
   const edit = document.querySelector<HTMLElement>(".price-cards button.ghost");
   await act(async () => edit?.click());
   expect(rows(".price-card-lines").map(Boolean)).toEqual([false, true]);
+});
+
+test("индустрия называет рубрику и товар, которых в прайсе больше нет", async () => {
+  const { default: PriceIndustries } = await import("./sections/PriceIndustries");
+  const row = (id: number, name: string, groups: string[], products: number[]) => ({
+    ...{ id, name, keywords: "", groups: ["Начинки", ...groups], products: [5, ...products] },
+    ...{ excluded: [], related: [], count: 3, gone_groups: groups, gone_products: products },
+  });
+  const setup = {
+    industries: [row(1, "Кофейни", [], []), row(2, "Кондитеры", ["Глазури"], [6])],
+    groups: [{ name: "Начинки", count: 3 }],
+    names: { 5: "Соль", 6: "Какао" },
+    can_edit: true,
+  } as unknown as PriceSetup;
+  const none = () => undefined;
+  await show(createElement(PriceIndustries, { setup, onChanged: none, onReload: none }));
+  const list = [...document.querySelectorAll<HTMLElement>(".file-list .file-row")];
+  const said = list.map((item) => item.querySelector(".industry-gone")?.textContent ?? "");
+  expect(said).toEqual(["", t.prices.industryGone(1, 1)]);
+
+  await act(async () => list[1].click());
+  const marked = (rows: string) =>
+    [...document.querySelectorAll(`${rows} li`)].map((item) =>
+      Boolean(item.querySelector(".badge")),
+    );
+  expect(document.querySelector("dialog .notice-warn")?.textContent).toContain(said[1]);
+  expect(marked("dialog .price-group-list")).toEqual([true, false]); // ушедшая рубрика первой
+  expect(marked("dialog .chips")).toEqual([false, true]);
+  // Ушедшую рубрику можно снять: раньше её строки в окне не было.
+  const box = document.querySelector<HTMLInputElement>("dialog .price-group-list input")!;
+  expect(box.checked).toBe(true);
+  await act(async () => box.click());
+  expect(box.checked).toBe(false);
 });

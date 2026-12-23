@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import {
   dismissRejected,
+  dropOthers,
   flush,
   isNoLink,
+  othersMarks,
   OUTBOX_KEY,
   pendingFor,
   queue,
@@ -24,6 +26,8 @@ function memory(): Storage {
   };
 }
 
+const ANN = 5; // кто вошёл
+const BOB = 6;
 const offline = () => Promise.reject(new ApiError(0, "server_error"));
 
 describe("очередь отметок склада без связи (S64)", () => {
@@ -31,8 +35,8 @@ describe("очередь отметок склада без связи (S64)", (
     const store = memory();
     queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
     const again = readBox(store);
-    expect(pendingFor(again, 7)).toHaveLength(1);
-    expect(pendingFor(again, 8)).toHaveLength(0);
+    expect(pendingFor(again, 7, ANN)).toHaveLength(1);
+    expect(pendingFor(again, 8, ANN)).toHaveLength(0);
   });
 
   it("новое решение по той же строке заменяет прежнее, другие строки остаются", () => {
@@ -73,7 +77,7 @@ describe("очередь отметок склада без связи (S64)", (
   it("нет связи: отправка стоит, отметки ждут", async () => {
     const store = memory();
     queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
-    expect(await flush(store, offline)).toEqual({ sent: 0, left: 1 });
+    expect(await flush(store, ANN, offline)).toEqual({ sent: 0, left: 1 });
     expect(readBox(store).marks).toHaveLength(1);
   });
 
@@ -87,7 +91,7 @@ describe("очередь отметок склада без связи (S64)", (
     });
     queue(store, { order: 7, path: "/packed", body: { packed: false }, label: "Собран" });
     const sent: string[] = [];
-    const result = await flush(store, async (mark: Mark) => {
+    const result = await flush(store, ANN, async (mark: Mark) => {
       sent.push(`${mark.order}${mark.path}`);
     });
     expect(result).toEqual({ sent: 2, left: 0 });
@@ -105,7 +109,7 @@ describe("очередь отметок склада без связи (S64)", (
       body: { line_id: 1, missing: true },
       label: "строка",
     });
-    const result = await flush(store, (mark) =>
+    const result = await flush(store, ANN, (mark) =>
       Promise.reject(new ApiError(409, mark.order === 7 ? "already_packed" : "missing_lines")),
     );
     expect(result).toEqual({ sent: 1, left: 0 });
@@ -114,14 +118,14 @@ describe("очередь отметок склада без связи (S64)", (
       [8, "Собран", "missing_lines"],
       [9, "строка", "missing_lines"],
     ]);
-    expect(dismissRejected(store).rejected).toEqual([]);
+    expect(dismissRejected(store, ANN).rejected).toEqual([]);
   });
 
   it("отметка, добавленная во время отправки, тоже уходит", async () => {
     const store = memory();
     queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
     const sent: number[] = [];
-    await flush(store, async (mark) => {
+    await flush(store, ANN, async (mark) => {
       sent.push(mark.order);
       if (mark.order === 7)
         queue(store, { order: 8, path: "/packed", body: { packed: true }, label: "Собран" });
@@ -139,8 +143,8 @@ describe("очередь отметок склада без связи (S64)", (
       calls += 1;
       await gate;
     };
-    const first = flush(store, send);
-    const second = flush(store, send);
+    const first = flush(store, ANN, send);
+    const second = flush(store, ANN, send);
     release();
     await Promise.all([first, second]);
     expect(calls).toBe(1);
@@ -158,10 +162,55 @@ describe("очередь отметок склада без связи (S64)", (
     for (const status of [401, 429, 500, 503]) {
       const store = memory();
       queue(store, { order: 7, path: "/packed", body: { packed: true }, label: "Собран" });
-      const result = await flush(store, () => Promise.reject(new ApiError(status, "x")));
+      const result = await flush(store, ANN, () => Promise.reject(new ApiError(status, "x")));
       expect(result).toEqual({ sent: 0, left: 1 });
       expect(readBox(store).rejected).toEqual([]);
     }
+  });
+});
+
+// Общий телефон склада: 1 кладовщик отметил без связи, вошёл другой (T62, круг 62).
+describe("очередь 2 сотрудников на 1 устройстве", () => {
+  const packed = (order: number, who?: number) => ({
+    ...{ order, path: "/packed" as const, body: { packed: true }, label: "Собран", who },
+  });
+  const orders = (marks: Mark[]) => marks.map((mark) => mark.order);
+
+  it("на сервер уходят только свои отметки и отметки прежней версии CRM", async () => {
+    const store = memory();
+    queue(store, packed(7, ANN));
+    queue(store, packed(8, BOB));
+    queue(store, packed(9));
+    const sent: number[] = [];
+    const result = await flush(store, BOB, async (mark) => void sent.push(mark.order));
+    expect(sent).toEqual([8, 9]);
+    expect(result).toEqual({ sent: 2, left: 0 });
+    expect(orders(readBox(store).marks)).toEqual([7]);
+    expect(orders(othersMarks(readBox(store), BOB))).toEqual([7]);
+    expect(pendingFor(readBox(store), 7, BOB)).toEqual([]);
+    expect(orders(pendingFor(readBox(store), 7, ANN))).toEqual([7]);
+  });
+
+  it("своё решение не заменяет чужое по тому же заказу", () => {
+    const store = memory();
+    queue(store, packed(7, ANN));
+    queue(store, { ...packed(7, BOB), body: { packed: false } });
+    queue(store, packed(7, BOB));
+    expect(readBox(store).marks.map((mark) => mark.who)).toEqual([ANN, BOB]);
+  });
+
+  it("отказ видит тот, чья отметка; убрать чужие — свои остаются", async () => {
+    const store = memory();
+    queue(store, packed(7, ANN));
+    queue(store, packed(8, BOB));
+    await flush(store, ANN, () => Promise.reject(new ApiError(409, "stage")));
+    expect(readBox(store).rejected).toEqual([
+      { order: 7, label: "Собран", code: "stage", who: ANN },
+    ]);
+    expect(dismissRejected(store, BOB).rejected).toHaveLength(1);
+    expect(dismissRejected(store, ANN).rejected).toEqual([]);
+    queue(store, packed(9, ANN));
+    expect(orders(dropOthers(store, BOB).marks)).toEqual([8]);
   });
 });
 

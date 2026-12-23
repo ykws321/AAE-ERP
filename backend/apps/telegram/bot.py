@@ -10,6 +10,8 @@ import urllib.request
 
 from django.conf import settings
 
+from config import net
+
 TIMEOUT = 20
 
 
@@ -31,11 +33,11 @@ def call(token: str, method: str, params: dict | None = None):
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
-            data = json.loads(response.read(1024 * 1024))
+            data = net.parse(response.read(1024 * 1024))
     except urllib.error.HTTPError as problem:
         kinds = {401: "auth", 404: "auth", 403: "blocked", 400: "blocked"}
         raise BotError(kinds.get(problem.code, "down")) from None
-    except urllib.error.URLError, TimeoutError, OSError, ValueError:
+    except (*net.LOST, ValueError):
         raise BotError("down") from None
     if not isinstance(data, dict) or not data.get("ok"):
         raise BotError("bad")

@@ -97,8 +97,8 @@ def _day(text: str) -> date:
 
 
 def _live(item: dict) -> bool:
-    """Документ считается: проведён и не помечен на удаление."""
-    return bool(item.get("Posted")) and not item.get("DeletionMark")
+    """Документ считается: проведён, не помечен на удаление, дата есть."""
+    return bool(item.get("Posted") and item.get("Date")) and not item.get("DeletionMark")
 
 
 def _net(line: dict, included: bool) -> Decimal:
@@ -148,8 +148,9 @@ def _sales(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
         if record.get("Active", True) and record.get("Recorder") in heads:
             lines[record["Recorder"]].append(record)
     for ref, item in heads.items():
-        rows = [{"line": int(record["LineNumber"]), "product_ref": record["Номенклатура_Key"],
-                 "product_id": products.get(record["Номенклатура_Key"]),
+        rows = [{"line": int(record["LineNumber"]),
+                 "product_ref": record.get("Номенклатура_Key") or EMPTY,
+                 "product_id": products.get(record.get("Номенклатура_Key")),
                  "quantity": _qty(record.get("Количество")),
                  "revenue": _money(record.get("Сумма")) - _money(record.get("НДС")),
                  "vat": _money(record.get("НДС")), "cost": _money(record.get("Стоимость"))}

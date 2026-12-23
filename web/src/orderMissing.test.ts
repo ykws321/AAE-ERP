@@ -4,12 +4,15 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api";
 import type { Me } from "./api";
-import { queue } from "./outbox";
+import { queue, readBox } from "./outbox";
 import { t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+let link = true;
+const posts: string[] = [];
 const line = { id: 1, position: 1, name: "Глазурь", unit: "кг", quantity: "2.000", packs: null };
 const order = {
   ...{ id: 7, client_id: 3, client_name: "Проба", stage: "shipment", docs: "with", note: "" },
@@ -21,6 +24,10 @@ vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
   getJson: (path: string) =>
     Promise.resolve(path.endsWith("/orders/7") ? order : { price_types: [], reasons: [] }),
+  postJson: (path: string) => {
+    posts.push(path);
+    return link ? Promise.resolve(order) : Promise.reject(new ApiError(0, "server_error"));
+  },
 }));
 
 let root: Root;
@@ -34,6 +41,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
   localStorage.clear();
+  link = true;
+  posts.length = 0;
 });
 
 async function open() {
@@ -60,4 +69,40 @@ test("«Товара нет» ждёт связи: вместо кнопок —
   expect(names).toContain(t.orders.actions.found);
   expect(names).not.toContain(t.orders.actions.ship);
   expect(names).not.toContain(t.orders.actions.pack);
+});
+
+// Общий телефон склада (T62, круг 62): отметку 1 сотрудника сервер записывал на другого.
+test("отметка без связи помнит, кто её поставил", async () => {
+  link = false;
+  await open();
+  const packed = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === t.orders.actions.pack,
+  );
+  await act(async () => packed!.click());
+  expect(readBox(localStorage).marks.map((mark) => mark.who)).toEqual([5]);
+});
+
+test("чужая отметка в заказе не видна и не уходит: строка говорит, чья она ждёт", async () => {
+  const mark = {
+    path: "/missing" as const,
+    body: { line_id: 1, missing: true },
+    label: "строка 1",
+  };
+  queue(localStorage, { ...mark, order: 7, who: 6 });
+  expect(await open()).not.toContain(t.errors.missing_lines);
+  const { default: StockOutbox } = await import("./sections/StockOutbox");
+  const others = t.stock.outbox.others(t.stock.outbox.mark(7, "строка 1"));
+  await act(async () => root.render(createElement(StockOutbox, { who: 5 })));
+  expect(document.body.textContent).toContain(others);
+  expect(posts).toEqual([]);
+  queue(localStorage, { ...mark, order: 8, who: 5 });
+  await act(async () => void window.dispatchEvent(new Event("online")));
+  expect(posts).toEqual(["/api/v1/orders/8/missing"]);
+  expect(document.body.textContent).toContain(others);
+  const drop = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === t.stock.outbox.dropOthers,
+  );
+  await act(async () => drop!.click());
+  expect(document.body.textContent).not.toContain(others);
+  expect(readBox(localStorage).marks).toEqual([]);
 });

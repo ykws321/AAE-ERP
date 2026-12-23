@@ -105,11 +105,12 @@ export const t = {
   stepGone:
     "Пока окно было открыто, этот шаг уже сделали. Окно обновлено: проверьте, что делать дальше.",
   // Состав шаблона прайса: части, которых больше нет, экран убирает и называет.
-  priceDropped: (industries: number, types: number, groups: number) =>
+  priceDropped: (industries: number, types: number, groups: number, products: number) =>
     `В шаблоне было то, чего больше нет: ${[
-      industries && `индустрий\u00a0— ${industries}`,
-      types && `типов цены\u00a0— ${types}`,
-      groups && `групп\u00a0— ${groups}`,
+      industries && `индустрий\u00a0—\u00a0${industries}`,
+      types && `типов цены\u00a0—\u00a0${types}`,
+      groups && `рубрик\u00a0—\u00a0${groups}`,
+      products && `товаров\u00a0—\u00a0${products}`,
     ]
       .filter(Boolean)
       .join(", ")}. Проверьте состав прайса до отправки и сохраните шаблон.`,
@@ -1505,7 +1506,7 @@ export const t = {
     progressLabel: "Агент изучает чаты",
     files: "Файлы в\u00a0ответах менеджеров",
     fileLine: (kind: string, name: string, count: string) =>
-      name ? `${kind} «${name}»\u00a0— ${count}` : `${kind}\u00a0— ${count}`,
+      name ? `${kind} «${name}»\u00a0—\u00a0${count}` : `${kind}\u00a0—\u00a0${count}`,
     study: "Изучить чаты",
     restudy: "Изучить заново",
     restudyAsk:
@@ -3643,6 +3644,10 @@ export const t = {
       packed: (packed: boolean) => (packed ? "«Собран»" : "«Не собран»"),
       missing: (position: number | string, missing: boolean) =>
         `строка ${position}: ${missing ? "«Товара нет»" : "«Товар есть»"}`,
+      mark: (order: number, mark: string) => `заказ №\u00a0${order}, ${mark}`,
+      others: (marks: string) =>
+        `Не отправлены отметки другого сотрудника: ${marks}. Они уйдут, когда он войдёт на этом устройстве.`,
+      dropOthers: "Убрать",
       rejected: (order: number, mark: string, reason: string) =>
         `Отметка не принята: заказ №\u00a0${order}, ${mark}. ${reason}`,
       dismiss: "Понятно",
@@ -4416,6 +4421,17 @@ export const t = {
     industryCount: (count: number) => `Товаров:\u00a0${count}`,
     industryRules: (words: number, groups: number) =>
       `Слов:\u00a0${words}\u00a0· рубрик:\u00a0${groups}`,
+    // Рубрику переименовали в 1С или товар сняли с продажи: индустрия потеряла товары.
+    industryGone: (groups: number, products: number) =>
+      `Больше нет в\u00a0прайсе: ${[
+        groups && `рубрик\u00a0—\u00a0${groups}`,
+        products && `товаров\u00a0—\u00a0${products}`,
+      ]
+        .filter(Boolean)
+        .join(", ")}`,
+    industryGoneHint:
+      "Рубрику могли переименовать в 1С: отметьте её под новым именем. Строки «нет в прайсе» снимите.",
+    goneMark: "нет в\u00a0прайсе",
     readOnly: "Индустрии ведут РОП, маркетолог, технолог и ответственный за справочник.",
     draftNote:
       "Стартовый список индустрий\u00a0— черновик. Проверьте слова и рубрики под товары компании.",
