@@ -3,7 +3,6 @@
 Django читает форму ещё до проверки входа: ищет в ней ключ CSRF. Без этого правила человек
 без пароля слал бы 24 больших файла по капле и занял бы все места сервера."""
 
-from django.contrib.auth import SESSION_KEY
 from django.http import JsonResponse
 
 # request_buffers в ops/Caddyfile: тело меньше Caddy берёт целиком сам и места не занимает.
@@ -13,7 +12,8 @@ CONNECTOR = "/api/v1/onec/"
 
 
 class BigBodyGuard:
-    """После SessionMiddleware и до CsrfViewMiddleware."""
+    """После SessionGuard: он уже закрыл входы уволенных. Форму CsrfViewMiddleware читает позже —
+    перед самим маршрутом (process_view)."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -24,7 +24,7 @@ class BigBodyGuard:
             size.isdigit()
             and int(size) > BIG
             and not request.path.startswith(CONNECTOR)
-            and SESSION_KEY not in request.session
+            and not request.user.is_authenticated
         ):
             return JsonResponse({"error": "unauthorized"}, status=401)
         return self.get_response(request)

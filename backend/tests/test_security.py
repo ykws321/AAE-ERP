@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 from ninja.constants import NOT_SET
 from ninja.security import HttpBearer, django_auth
 
-from apps.accounts.models import Role, RoleGrant
+from apps.accounts.models import LoginSession, Role, RoleGrant
 from apps.agent import prompt, rules
 from apps.channels import api as chat_api
 from apps.channels import service as channels
@@ -67,6 +68,19 @@ def test_big_body_without_login_is_not_read(db, path):
     assert (answer.status_code, answer.json(), reads) == (401, {"error": "unauthorized"}, 0)
     # Проба видит чтение: тело меньше предела Caddy отдаёт целиком, и сервер его читает.
     assert big_body(Client(enforce_csrf_checks=True), path, BIG)[1] > 0
+
+
+@pytest.mark.parametrize("gone", ["dismissed", "closed"])
+def test_big_body_of_a_closed_login_is_not_read(client, make_user, gone):
+    """Уволенный и закрытый вход хранят cookie сессии: номер человека в ней — ещё не вход."""
+    worker = make_user(role=Role.SALES_HEAD)
+    do_login(client)
+    if gone == "dismissed":
+        type(worker).objects.filter(pk=worker.pk).update(is_active=False)
+    else:
+        LoginSession.objects.filter(user=worker).update(ended_at=timezone.now())
+    answer, reads = big_body(client, "/api/v1/claims/1/photos", BIG + 1)
+    assert (answer.status_code, reads) == (401, 0)
 
 
 def test_big_file_of_a_worker_and_of_the_connector_goes_on(client, make_user):
