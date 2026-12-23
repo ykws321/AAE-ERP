@@ -59,3 +59,73 @@ test("таблица от 8 колонок: короткое слово не д�
   // Подпись без места для переноса держала ширину, и 13 колонок не входили в экран 1440 px.
   expect(t.reportMetrics.stock_qty).toBe("Остаток в\u00a01С");
 });
+
+// Сумма рядом с именем-ссылкой (T62, круг 46): у строчной кнопки базовая линия — последняя строка,
+// и при имени в 2 строки сумма опускалась ко 2-й. На экране это меряет e2e/measure.cjs.
+test("«Проверка оплат»: сумма стоит у первой строки имени клиента", () => {
+  const rule = (name: string) => css.split(`\n${name} {`)[1]?.split("}")[0] ?? "";
+  expect(css).toMatch(/\.pay-head,[^{]*\{[^}]*align-items: baseline;/);
+  expect(rule(".pay-head .client-name")).toContain("display: block;");
+});
+
+// Зазор колонок отчёта (T62, круг 46): на экране 1024 px место было, а подписи стояли через 6 px, и
+// «Ушли за период» с «Лиды» читались одной фразой. Мера — место таблицы, а не ширина окна.
+test("тесный отступ колонок — только где таблица иначе не входит", () => {
+  const flat = css.replace(/\s+/g, " ");
+  const tight = [
+    ...flat.matchAll(
+      /@container \(max-width: (\d+)px\) \{ \.report-table(:not\(dialog \*\))?:has\(th:nth-child\((\d+)\)\) :is\(th, td\) \{ padding-inline: 3px; \} \}/g,
+    ),
+  ];
+  expect(tight.map((rule) => [rule[3], rule[1], !!rule[2]])).toEqual([
+    ["8", "719", true],
+    ["9", "799", false],
+  ]);
+  // Других правил с отступом 3 px у таблицы отчёта нет, и место меряет сама обёртка.
+  expect(flat.match(/\.report-table[^{}]*:is\(th, td\) \{ padding-inline: 3px;/g)).toHaveLength(2);
+  expect(flat).toMatch(/\.report-table-wrap \{ container-type: inline-size; max-height:/);
+});
+
+// Имя индустрии в 2 строки касалось рамки: высоту держало только min-height.
+test("кнопка индустрии: у длинного имени есть поле сверху и снизу", () => {
+  const rule = css.split("\n.price-chip {")[1]?.split("}")[0] ?? "";
+  expect(Number(/padding: (\d+)px \d+px;/.exec(rule)?.[1])).toBeGreaterThanOrEqual(4);
+});
+
+// Число у правого края и текст у левого стояли через 16 px на мониторе 2560 px: «0 ₸ Проба РОП»
+// читалось слитно. На экране это меряет e2e/measure.cjs.
+test("широкая таблица: текст за числом отходит от него", () => {
+  const flat = css.replace(/\s+/g, " ");
+  const wide = [
+    ...flat.matchAll(
+      /@container \(min-width: (\d+)px\) \{ \.report-table(?::not\(:has\(th:nth-child\((\d+)\)\)\))? \.num \+ :not\(\.num\) \{ padding-left: (\d+)px; \} \}/g,
+    ),
+  ].map((rule) => [rule[1], rule[2], Number(rule[3]) >= 24]);
+  expect(wide).toEqual([
+    ["960", "9", true],
+    ["1100", "12", true],
+    ["1400", undefined, true],
+  ]);
+  // Список заказов: «Менеджер» — 5-я колонка, сразу за суммой.
+  expect(flat).toMatch(
+    /\.rows\.orders:not\(\.no-sum\) > \* > :nth-child\(5\) \{ padding-left: 16px;/,
+  );
+  const columns = Object.keys(t.orders.columns);
+  expect(columns.indexOf("manager")).toBe(columns.indexOf("total") + 1);
+});
+
+// Телефон 320 px: «Себестоимость 1С» вылезала из плитки, а сумма касалась её края.
+test("узкое место: плитка — строка, подпись слева, число справа", () => {
+  const flat = css.replace(/\s+/g, " ");
+  const at = (rule: string) => flat.indexOf(rule);
+  const narrow = "@container (max-width: 289.98px) { ";
+  const row = `${narrow}.stat-tiles { grid-template-columns: minmax(0, 1fr); gap: 6px; } .stat-tile { grid-template-columns: minmax(0, 1fr) auto;`;
+  // Правило стоит после общего: у них 1 вес, и побеждает последнее.
+  expect(at(row)).toBeGreaterThan(at(" .stat-tile { display: grid;"));
+  expect(at(" .stat-tile { display: grid;")).toBeGreaterThan(0);
+  // Плитка бывает кнопкой: высота нажатия на телефоне — от 44 px.
+  expect(flat.slice(at(row), at(row) + 400)).toContain("min-height: 44px;");
+  // Плитка «Моего дня» делит строки ряда с соседями: в 1 колонку соседей нет.
+  const day = `${narrow}.day-tiles > .day-tile { grid-row: auto; grid-template-rows: auto; }`;
+  expect(at(day)).toBeGreaterThan(at(".day-tiles > .day-tile { grid-row: span 3;"));
+});

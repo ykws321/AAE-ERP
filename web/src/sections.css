@@ -2513,10 +2513,6 @@ p.qr-done {
   .price-chip {
     position: relative;
   }
-  .price-chip {
-    padding-block: 4px;
-    text-align: left;
-  }
   .link::after,
   .avatar::after,
   .icon-button::after,
@@ -4364,8 +4360,9 @@ fieldset.plain {
   gap: 6px;
   align-items: center;
   min-height: 36px;
+  /* Поле сверху и снизу держит длинное имя в 2 строки: без него текст касался рамки (T62). */
+  padding: 4px 12px;
   text-align: left;
-  padding: 0 12px;
   font: inherit;
   font-size: var(--t-s);
   color: var(--ink);
@@ -4667,6 +4664,12 @@ a.ghost.with-icon {
   .rows.orders.no-sum .rows-head,
   .rows.orders.no-sum .row {
     grid-template-columns: 64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(0, 1.4fr) 108px;
+  }
+}
+/* Сумма стоит справа, имя менеджера за ней — слева: без зазора «0 ₸ Имя» читается слитно. */
+@media (min-width: 1440px) {
+  .rows.orders:not(.no-sum) > * > :nth-child(5) {
+    padding-left: 16px;
   }
 }
 /* Имена клиента и менеджера переносятся, а не режутся. */
@@ -5779,6 +5782,25 @@ p.order-debt {
   font-weight: 700;
   line-height: 1.2;
 }
+/* Телефон 320 px: в 2 колонки «Себестоимость 1С» вылезает за рамку, а сумма касается её. Плитка —
+   строка: подпись слева, число справа (T62, круг 46). */
+@container (max-width: 289.98px) {
+  .stat-tiles {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .stat-tile {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    align-content: center;
+    align-items: baseline;
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  .stat-tile > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
 .report-part {
   margin: 0 0 calc(var(--gap) * 1.5);
 }
@@ -5841,6 +5863,7 @@ p.order-debt {
    колонки не достать. Заголовки колонок стоят на месте, пока едут строки. */
 @media (min-width: 861px) {
   .report-table-wrap {
+    container-type: inline-size;
     max-height: max(320px, calc(100dvh - var(--band-h) - 48px));
     overflow-y: auto;
     scrollbar-color: var(--field-line) var(--surface);
@@ -5917,9 +5940,20 @@ p.order-debt {
     padding-inline: 5px;
   }
 }
-@media (min-width: 861px) and (max-width: 1179px) {
-  .report-table:has(th:nth-child(8)) :is(th, td) {
-    padding-inline: 3px;
+/* Зазор считаем по месту таблицы, а не по окну: на 1024 px она шире, чем на 1179 px, где слева
+   стоит колонка представлений. 6 px между подписями — только там, где иначе таблица не входит:
+   «Ушли за период» и «Лиды» читались одной фразой (T62, круг 46). Таблице в окне кампании
+   обычного отступа хватает. */
+@media (min-width: 861px) {
+  @container (max-width: 719px) {
+    .report-table:not(dialog *):has(th:nth-child(8)) :is(th, td) {
+      padding-inline: 3px;
+    }
+  }
+  @container (max-width: 799px) {
+    .report-table:has(th:nth-child(9)) :is(th, td) {
+      padding-inline: 3px;
+    }
   }
 }
 @media (min-width: 861px) and (max-width: 1599px) {
@@ -5929,6 +5963,25 @@ p.order-debt {
   /* Число стоит справа, текст за ним — слева: без зазора они читаются как 1 слово. */
   .report-table:has(th:nth-child(8)) .num + :not(.num) {
     padding-left: 8px;
+  }
+}
+/* Места много: текст отходит от числа дальше, чем обычный отступ колонок. Чем больше колонок, тем
+   шире нужна таблица: иначе имя клиента уходит на 3-ю строку (T62, круг 46). */
+@media (min-width: 861px) {
+  @container (min-width: 960px) {
+    .report-table:not(:has(th:nth-child(9))) .num + :not(.num) {
+      padding-left: 28px;
+    }
+  }
+  @container (min-width: 1100px) {
+    .report-table:not(:has(th:nth-child(12))) .num + :not(.num) {
+      padding-left: 28px;
+    }
+  }
+  @container (min-width: 1400px) {
+    .report-table .num + :not(.num) {
+      padding-left: 28px;
+    }
   }
 }
 
@@ -6267,6 +6320,15 @@ button.stat-tile:hover {
 .day-tiles > .day-tile {
   grid-row: span 3;
   grid-template-rows: subgrid;
+}
+@container (max-width: 289.98px) {
+  .day-tiles > .day-tile {
+    grid-row: auto;
+    grid-template-rows: auto;
+  }
+  .day-tile small:empty {
+    display: none;
+  }
 }
 .day-tile small {
   font-size: var(--t-s);
@@ -7516,6 +7578,11 @@ select:not([multiple]):not([size]) {
 .pay-head b {
   flex: 1 1 0;
   overflow-wrap: break-word;
+}
+/* Имя-кнопка в 2 строки: у строчной кнопки базовая линия — последняя строка, и сумма опускалась
+   ко 2-й. У блока базовая линия — первая строка (T62, круг 46). */
+.pay-head .client-name {
+  display: block;
 }
 /* Сумма отгрузки — главное число строки: крупнее и жирнее имени клиента (владелец 07.12). */
 .pay-head .num {

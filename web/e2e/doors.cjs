@@ -12,8 +12,8 @@ const [base, email, passwordFile, out, size, scheme = "light", only = ""] = proc
 const [width, height] = size.split("x").map(Number);
 const phone = width <= 860;
 const role = email.split("@")[0].replace(/^audit-/, "");
-// Просмотр прайса — чтение: у него длинный запрос, поэтому POST.
-const READS = /\/(prices\/preview|login|csrf)/;
+// Просмотр прайса и подсчёт получателей — чтение: у них длинный запрос, поэтому POST.
+const READS = /\/((prices|campaigns)\/preview|login|csrf)/;
 // Отметки склада без связи ждут в очереди и повторяются сами: окно пишет «Ждёт связи».
 // «Прочитано» CRM шлёт сама: не ушло — диалог остаётся непрочитанным, и список это показывает.
 const QUEUED = /\/(orders\/\d+\/(packed|missing)|dialogs\/\d+\/read)$/;

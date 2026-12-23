@@ -147,6 +147,29 @@ function measure(isPhone) {
         if (lines.size > 1) say("слово разорвано", el, word[0]);
       }
     }
+    // Ряд по базовой линии: имя в 2 строки, а число рядом стоит у 2-й. Так у имени-кнопки: её
+    // базовая линия — последняя строка, а не первая (T62, круг 46).
+    if (
+      style.display.endsWith("flex") &&
+      style.flexDirection.startsWith("row") &&
+      /baseline/.test(style.alignItems)
+    ) {
+      const kids = [...el.children].filter((kid) => all.includes(kid));
+      kids.slice(1).forEach((kid, at) => {
+        const [left, right] = [kids[at], kid].map((one) => {
+          const walk = document.createTreeWalker(one, NodeFilter.SHOW_TEXT);
+          while (walk.nextNode() && !walk.currentNode.textContent.trim());
+          const line = document.createRange();
+          if (walk.currentNode.nodeType === 3) line.selectNodeContents(walk.currentNode);
+          const [first] = line.getClientRects();
+          return { box: one.getBoundingClientRect(), low: first?.bottom };
+        });
+        const near =
+          Math.min(left.box.bottom, right.box.bottom) - Math.max(left.box.top, right.box.top);
+        if (near > 4 && left.low && right.low && Math.abs(left.low - right.low) > 8)
+          say("не на 1 линии", kid, `${Math.round(right.low - left.low)} px ${text(el)}`);
+      });
+    }
     if (words && parseFloat(style.fontSize) < 11)
       say("мелкий текст", el, `${style.fontSize} ${text(el)}`);
     // Число или «1С» стоит одно на последней строке, а его слово — строкой выше (T62, круг 33).
@@ -211,6 +234,28 @@ function measure(isPhone) {
       .map((box) => box.top + box.height / 2);
     if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 24)
       say("колонки столбиком", head, text(head));
+  }
+  // Число стоит справа, а текст за ним — слева: на широкой таблице между ними 16 px, хотя места
+  // много, и «0 ₸ Проба РОП» читается как 1 слово (T62, круг 46).
+  const pairs = new Set();
+  for (const row of all.filter((el) => el.matches("tr, .rows-head, .rows > .row"))) {
+    const roomy = row.children.length > 11 ? 1400 : row.children.length > 8 ? 1100 : 960;
+    if (isPhone || row.getBoundingClientRect().width < roomy) continue;
+    const cells = [...row.children].filter((kid) => all.includes(kid) && text(kid));
+    cells.slice(1).forEach((cell, at) => {
+      const side = (one) => getComputedStyle(one).textAlign;
+      if (!/right|end/.test(side(cells[at])) || /right|end|center/.test(side(cell))) return;
+      const [left, right] = [cells[at], cell].map((one) => {
+        const range = document.createRange();
+        range.selectNodeContents(one);
+        return range.getBoundingClientRect();
+      });
+      const gap = Math.round(right.left - left.right);
+      const key = `${at} ${name(row)}`;
+      if (gap >= 20 || pairs.has(key)) return;
+      pairs.add(key);
+      say("число у текста", cell, `${gap} px ${text(cells[at])} | ${text(cell)}`);
+    });
   }
   // Липкая полоса с главным шагом окна срезана нижним краем: форма начинается слишком низко,
   // и полоса не может подняться выше её начала (T62, круг 32).
