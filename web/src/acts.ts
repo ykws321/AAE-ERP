@@ -20,7 +20,10 @@ export function actWaiting(acts: ClientAct[]): boolean {
   return acts.some((act) => act.status === "queued" || act.status === "taken");
 }
 
-// По умолчанию: с начала года по сегодня. today — день в виде YYYY-MM-DD.
+// По умолчанию: с начала года по сегодня. today — день в виде YYYY-MM-DD. В январе сверяют прошлый
+// год: акт за 4 дня января пустой (T62, круг 66).
 export function defaultPeriod(today: string): { start: string; end: string } {
-  return { start: `${today.slice(0, 4)}-01-01`, end: today };
+  const [year, month] = today.split("-").map(Number);
+  if (month === 1) return { start: `${year - 1}-01-01`, end: `${year - 1}-12-31` };
+  return { start: `${year}-01-01`, end: today };
 }

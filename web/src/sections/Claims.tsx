@@ -12,6 +12,7 @@ import {
   usePulse,
   useSearch,
   useSize,
+  PICK,
 } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
@@ -30,6 +31,7 @@ import {
   SearchNote,
   SectionHead,
   TextField,
+  SearchCut,
 } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
@@ -67,7 +69,7 @@ function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
 function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product | null) => void }) {
   const [text, setText] = useState("");
   const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
   );
 
   return (
@@ -103,6 +105,7 @@ function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product |
           ))}
         </div>
       )}
+      <SearchCut search={search} limit={PICK.few} />
     </div>
   );
 }

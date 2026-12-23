@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText, useAgain, useSearch } from "../hooks";
+import { problemText, useAgain, useSearch, PICK } from "../hooks";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
@@ -17,6 +17,7 @@ import {
   Reading,
   SearchNote,
   Tiles,
+  SearchCut,
 } from "../ui";
 import type { Fault } from "../ui";
 
@@ -55,7 +56,7 @@ function ProductLine({ product }: { product: CheckProduct }) {
 function Search(props: { onPick: (id: number) => void; busy: boolean }) {
   const [text, setText] = useState("");
   const search = useSearch(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
   );
   return (
     <div className="check-search">
@@ -85,6 +86,7 @@ function Search(props: { onPick: (id: number) => void; busy: boolean }) {
           </button>
         </div>
       ))}
+      <SearchCut search={search} limit={PICK.few} />
     </div>
   );
 }

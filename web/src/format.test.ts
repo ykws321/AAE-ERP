@@ -112,7 +112,7 @@ describe("mapping", () => {
 describe("momentFact", () => {
   it("держит дату на строке со своей подписью", () => {
     const moment = "2026-12-22T11:36:00Z";
-    expect(momentFact("Принята", moment)).toBe("Принята:\u00a022.12\u00a016:36");
+    expect(momentFact("Принята", moment, new Date(moment))).toBe("Принята:\u00a022.12\u00a016:36");
   });
 
   it("без момента не пишет и подпись", () => {
@@ -124,7 +124,19 @@ describe("formatMoment", () => {
   it("shows day, month and time by the clock of the company", () => {
     const moment = new Date("2026-11-30T18:05+05:00");
     // Неразрывный пробел: в узкой карточке время не отрывается от даты.
-    expect(formatMoment(moment.toISOString())).toBe("30.11\u00a018:05");
+    expect(formatMoment(moment.toISOString(), moment)).toBe("30.11\u00a018:05");
+  });
+  // CRM хранит заказы годами: заказ за январь 2024 года выглядел как январский этого года (круг 66).
+  it("shows the year when the moment is not of this year", () => {
+    const now = new Date("2026-12-23T12:00:00Z");
+    expect(formatMoment("2024-01-07T07:21:22Z", now)).toBe("07.01.2024\u00a012:21");
+    expect(formatMoment("2027-01-05T05:00:00Z", now)).toBe("05.01.2027\u00a010:00");
+    // Год — год компании: в Алматы 2027 год наступает на 5 часов раньше, чем по UTC.
+    const night = new Date("2026-12-31T19:10:00Z");
+    expect(formatMoment("2026-12-31T19:10:00Z", night)).toBe("01.01\u00a000:10");
+    expect(formatMoment("2026-12-31T18:40:00Z", night)).toBe("31.12.2026\u00a023:40");
+    // Без now — часы сейчас.
+    expect(formatMoment("2001-02-03T04:05:00Z")).toBe("03.02.2001\u00a009:05");
   });
   it("gives an empty text for a bad moment", () => {
     expect(formatMoment(null)).toBe("");
@@ -297,7 +309,7 @@ describe("часы компании", () => {
     (zone) => {
       vi.stubEnv("TZ", zone);
       const late = new Date("2026-12-31T18:40:00Z"); // 23:40 в Алматы
-      expect(formatMoment(late.toISOString())).toBe("31.12\u00a023:40");
+      expect(formatMoment(late.toISOString(), late)).toBe("31.12\u00a023:40");
       expect(formatStamp("2026-12-31T19:10:00Z")).toBe("01.01.2027\u00a000:10");
       expect(formatDate("2026-12-31T19:10:00Z")).toBe("01.01.2027");
       expect(today(late)).toBe("2026-12-31");

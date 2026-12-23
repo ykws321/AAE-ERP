@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
-import { problemText, refusal, useAgain, useSearch } from "../hooks";
+import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
@@ -20,7 +20,16 @@ import type {
 } from "../types";
 import { nameText } from "../dialogName";
 import { offerUndo } from "../undo";
-import { Empty, ErrorLine, FaultLine, Modal, PageHint, Reading, SearchNote } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  Modal,
+  PageHint,
+  Reading,
+  SearchNote,
+  SearchCut,
+} from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -581,7 +590,7 @@ export function SubstitutesWindow(props: {
   const [rows, setRows] = useState<ProductRef[]>(props.product.substitutes);
   const [text, setText] = useState("");
   const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -670,6 +679,7 @@ export function SubstitutesWindow(props: {
             ))}
           </ul>
         )}
+        <SearchCut search={search} limit={PICK.few} />
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button

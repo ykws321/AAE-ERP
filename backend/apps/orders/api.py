@@ -138,6 +138,7 @@ class ClientOrdersOut(Schema):
     # Лимит минус долг; условий клиента нет — None (A-035).
     free_limit: Decimal | None
     orders: list[RowOut]
+    orders_total: int
     frequent: list[FrequentOut]
     rhythm: RhythmOut | None
     can_terms: bool

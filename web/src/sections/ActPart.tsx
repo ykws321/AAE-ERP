@@ -13,6 +13,8 @@ import { ErrorLine, Reading } from "../ui";
 const a = t.clients.acts;
 // Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
 const EVERY_MS = 20000;
+// Предел сервера: onec.acts_of.
+const ACTS_SHOWN = 5;
 
 // Акт сверки в карточке клиента (A-031): период, запрос в 1С, готовые файлы.
 export default function ActPart(props: { clientId: number }) {
@@ -113,6 +115,7 @@ export default function ActPart(props: { clientId: number }) {
           ))}
         </ul>
       )}
+      {acts && acts.length >= ACTS_SHOWN && <p className="muted">{a.last}</p>}
     </section>
   );
 }

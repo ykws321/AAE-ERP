@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { tilePlace } from "../dayViews";
 import { stageName } from "../deals";
-import { formatMoment } from "../format";
+import { formatCount, formatMoment } from "../format";
 import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
@@ -26,7 +26,7 @@ function Tile({ label, value, note, late = false, place }: TileProps) {
   const body = (
     <>
       <span>{label}</span>
-      <b className="num">{value}</b>
+      <b className="num">{typeof value === "number" ? formatCount(value) : value}</b>
       <small className={late ? "late num" : "num"}>{note}</small>
     </>
   );
@@ -134,7 +134,7 @@ function Dialogs({
     <section className="day-block">
       <h2>
         {r.dialogs}
-        <span className="num">{dialogs.count}</span>
+        <span className="num">{formatCount(dialogs.count)}</span>
       </h2>
       {dialogs.count === 0 && <p className="muted">{r.dialogsNone}</p>}
       {dialogs.late > 0 && (
@@ -265,7 +265,7 @@ function FunnelBlock({ funnel }: { funnel: NonNullable<RoleDay["funnel"]> }) {
     <section className="day-block">
       <h2>
         {r.funnel(t.dealFunnels[funnel.funnel] ?? funnel.funnel)}
-        <span className="num">{total}</span>
+        <span className="num">{formatCount(total)}</span>
       </h2>
       <ul className="task-list">
         {funnel.stages.map((row) => (
@@ -274,7 +274,7 @@ function FunnelBlock({ funnel }: { funnel: NonNullable<RoleDay["funnel"]> }) {
               <b>{stageName(funnel.funnel, row.code)}</b>
               {row.late > 0 && <small className="late num">{r.stageLate(row.late)}</small>}
             </span>
-            <b className="num">{row.total}</b>
+            <b className="num">{formatCount(row.total)}</b>
           </li>
         ))}
       </ul>

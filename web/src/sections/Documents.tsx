@@ -5,7 +5,7 @@ import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "
 import { getJson, postJson, upload } from "../api";
 import { useViews, useStartView } from "../nav";
 import type { Me } from "../api";
-import { problemText, useDebounced, useList, useSearch } from "../hooks";
+import { problemText, useDebounced, useList, useSearch, PICK } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
@@ -20,6 +20,7 @@ import {
   SearchNote,
   SectionHead,
   TextField,
+  SearchCut,
 } from "../ui";
 
 const API = "/api/v1/library";
@@ -101,7 +102,7 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
   const [products, setProducts] = useState(file.products);
   const [query, setQuery] = useState("");
   const search = useSearch<Product>(query, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -220,6 +221,7 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
                 ))}
               </div>
             )}
+            <SearchCut search={search} limit={PICK.few} />
           </div>
         </fieldset>
         {/* На телефоне 3 кнопки в ряд шире экрана: на виду «Сохранить», остальное в «Ещё» (T62). */}

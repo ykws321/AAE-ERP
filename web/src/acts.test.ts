@@ -34,6 +34,10 @@ describe("акт сверки", () => {
 
   it("берёт период с начала года и пишет его датами", () => {
     expect(defaultPeriod("2026-12-04")).toEqual({ start: "2026-01-01", end: "2026-12-04" });
+    expect(defaultPeriod("2027-02-01")).toEqual({ start: "2027-01-01", end: "2027-02-01" });
+    // Январь: сверяют прошлый год, а не 4 дня нового.
+    expect(defaultPeriod("2027-01-04")).toEqual({ start: "2026-01-01", end: "2026-12-31" });
+    expect(defaultPeriod("2027-01-31")).toEqual({ start: "2026-01-01", end: "2026-12-31" });
     expect(actPeriod(act("done"))).toBe("01.01.2026 – 04.12.2026");
   });
 });

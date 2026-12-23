@@ -355,7 +355,16 @@ export default function Reports({ me }: { me: Me }) {
               );
             })}
           </Tiles>
-          {empty && <p className="muted">{dated ? r.noData : r.noDataYet}</p>}
+          {empty && (
+            <p className="muted">
+              {dated ? r.noData : r.noDataYet}{" "}
+              {dated && preset === "month" && (
+                <button type="button" className="link" onClick={() => choose("last_month")}>
+                  {r.showLastMonth}
+                </button>
+              )}
+            </p>
+          )}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
           {shown.tables.map((table) => (

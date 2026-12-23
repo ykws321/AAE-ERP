@@ -1656,6 +1656,13 @@ MUTATIONS = [
         'if (sale["base"] != Base.MAIN or order["docs"] == "with")',
         'if order["docs"] == "with"',
     ),
+    # Заказы в карточке клиента (T62, круг 66): число — только тех, что видит сотрудник.
+    ("apps/orders/service.py", '"orders_total": own.count(),', '"orders_total": len(last),'),
+    (
+        "apps/orders/service.py",
+        "    own = visible(user).filter(client=client)\n",
+        "    own = Order.objects.filter(client=client)\n",
+    ),
 ]
 
 

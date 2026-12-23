@@ -311,6 +311,10 @@ def same_base_copies(product: Product) -> list[Product]:
     return [copy for copy in product.copies.all() if copy.base == product.base]
 
 
+# Подбор товара в заказе, прайсе и кампании: первые строки. То же число — PICK в web/src/hooks.ts.
+PICK_ROWS = 20
+
+
 def search_products(
     query: str = "", *, limit: int = 50, offset: int = 0
 ) -> tuple[list[Product], int]:

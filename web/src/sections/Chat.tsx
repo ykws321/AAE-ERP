@@ -25,7 +25,7 @@ import {
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
-import { DOT, formatMoment } from "../format";
+import { DOT, formatMoment, formatShort } from "../format";
 import {
   problemText,
   useCurrentInView,
@@ -75,6 +75,8 @@ const API = "/api/v1/chat";
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
 const LIST_EVERY = 10000;
 const FEED_EVERY = 5000;
+// Предел сервера: channels.MAX_STARRED.
+const STARRED_SHOWN = 50;
 
 function Attachment({ message, mail = false }: { message: ChatMessage; mail?: boolean }) {
   const media = message.media;
@@ -866,6 +868,7 @@ function Feed(props: {
                 <span>{quoteLine(row)}</span>
               </button>
             ))}
+            {feed.starred.length >= STARRED_SHOWN && <p className="muted">{t.chat.starredCut}</p>}
           </section>
         )}
         {error && <ErrorLine text={error} />}
@@ -1241,7 +1244,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                       onClick={() => setOpen(dialog.id)}
                     >
                       <b>{dialogName(dialog)}</b>
-                      <small className="num">{formatMoment(dialog.last_at)}</small>
+                      <small className="num">{formatShort(dialog.last_at)}</small>
                       <span>
                         {dialog.is_personal
                           ? t.chat.personal

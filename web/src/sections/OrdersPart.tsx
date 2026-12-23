@@ -2,15 +2,86 @@ import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, useList } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
-import type { ClientOrders, Order, OrdersSetup } from "../types";
+import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
 import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
 import { StageMark } from "./Orders";
 
 const API = "/api/v1/orders";
 const o = t.orders;
+
+function OrderLines({ rows, onOpen }: { rows: OrderRow[]; onOpen: (id: number) => void }) {
+  if (rows.length === 0) return null;
+  return (
+    <ul className="merges">
+      {rows.map((row) => (
+        <li key={row.id}>
+          <span>
+            <b>{o.title(row.id)}</b>
+            <StageMark stage={row.stage} deferral={row.deferral_days} />
+            <small>
+              {[money(row.total), row.owner, formatMoment(row.created_at)]
+                .filter(Boolean)
+                .join(DOT)}
+            </small>
+          </span>
+          <button className="link" type="button" onClick={() => onOpen(row.id)}>
+            {t.open}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Все заказы клиента, страницами: раскрывает «Показать ещё» под последними.
+function AllOrders(props: { clientId: number; last: OrderRow[]; onOpen: (id: number) => void }) {
+  const list = useList<OrderRow, OrderList>(
+    (offset) => getJson<OrderList>(`${API}/list`, { client_id: props.clientId, offset }),
+    String(props.clientId),
+  );
+  return (
+    <>
+      <OrderLines rows={list.data ? list.items : props.last} onOpen={props.onOpen} />
+      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+      {!list.error && (!list.data || list.items.length < list.data.total) && (
+        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+          {list.busy ? t.loading : t.more}
+        </button>
+      )}
+    </>
+  );
+}
+
+// Последние заказы клиента. Карточка показывала 5 и молчала об остальных: у постоянного клиента
+// их сотни, и за прошлым заказом шли в «Заказы» искать его имя (T62, круг 66).
+function ClientOrderList(props: {
+  clientId: number;
+  last: OrderRow[];
+  total: number;
+  onOpen: (id: number) => void;
+}) {
+  const { last, total, onOpen } = props;
+  const [all, setAll] = useState(false);
+  if (total <= last.length) return <OrderLines rows={last} onOpen={onOpen} />;
+  return (
+    <>
+      <p className="muted num">{o.count(total)}</p>
+      {all ? (
+        <AllOrders clientId={props.clientId} last={last} onOpen={onOpen} />
+      ) : (
+        <>
+          <OrderLines rows={last} onOpen={onOpen} />
+          <button className="ghost more" type="button" onClick={() => setAll(true)}>
+            {t.more}
+          </button>
+        </>
+      )}
+    </>
+  );
+}
 
 // Заказы в карточке клиента: условия, долг, последние заказы, новый заказ и повтор.
 export default function OrdersPart(props: { clientId: number; onOpen: (orderId: number) => void }) {
@@ -133,26 +204,7 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           {data.free_limit === null ? o.debtHint : `${o.debtHint} ${o.freeLimitHint}`}
         </p>
       )}
-      {data.orders.length > 0 && (
-        <ul className="merges">
-          {data.orders.map((row) => (
-            <li key={row.id}>
-              <span>
-                <b>{o.title(row.id)}</b>
-                <StageMark stage={row.stage} deferral={row.deferral_days} />
-                <small>
-                  {[money(row.total), row.owner, formatMoment(row.created_at)]
-                    .filter(Boolean)
-                    .join(DOT)}
-                </small>
-              </span>
-              <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
-                {t.open}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* Кнопки стоят над списком: раскрытый список на сотни заказов не уводит их вниз. */}
       {data.can_order && (
         <div className="deal-ends">
           <button
@@ -177,6 +229,12 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           )}
         </div>
       )}
+      <ClientOrderList
+        clientId={props.clientId}
+        last={data.orders}
+        total={data.orders_total}
+        onOpen={props.onOpen}
+      />
       {error && <ErrorLine text={error} />}
     </section>
   );

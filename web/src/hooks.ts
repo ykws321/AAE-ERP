@@ -80,6 +80,10 @@ export function useAgain(setError: (text: string) => void): [number, () => void]
   return [again, retry];
 }
 
+// Сколько строк отдаёт подбор: заказ, прайс и кампания. Числа держит сервер (PICK_ROWS в модулях
+// товаров и клиентов), равенство проверяет test_web_contract. few — подбор внутри формы.
+export const PICK = { products: 20, clients: 8, few: 8 };
+
 // Поиск в форме начинается со 2-го знака: 1 буква подходит почти всему каталогу.
 const SEARCH_FROM = 2;
 export type Searched<Row> = {

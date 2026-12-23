@@ -39,6 +39,8 @@ async function bottom(page) {
     hasTouch: phone,
     locale: "ru-RU",
   });
+  // AUDIT_NOW=2027-01-04T10:00:00+05:00 — браузер живёт в этом дне; сервер копии сдвигают так же.
+  if (process.env.AUDIT_NOW) await context.clock.install({ time: new Date(process.env.AUDIT_NOW) });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const failures = [];

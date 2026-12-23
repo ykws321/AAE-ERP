@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate, formatMoment, today } from "../format";
+import { DOT, formatCount, formatDate, formatMoment, today } from "../format";
 import {
   problemText,
   useAgain,
@@ -11,6 +11,7 @@ import {
   usePulse,
   useSearch,
   useSize,
+  PICK,
 } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
@@ -36,6 +37,7 @@ import {
   SearchNote,
   SectionHead,
   StageBoard,
+  SearchCut,
 } from "../ui";
 import OrderWindow from "./OrderWindow";
 
@@ -159,6 +161,7 @@ export function ClientPick(props: {
           ))}
         </ul>
       )}
+      <SearchCut search={search} limit={PICK.clients} />
     </Modal>
   );
 }
@@ -238,7 +241,7 @@ function ListTab(props: {
           {Object.entries(t.orderStages).map(([code, label]) => (
             <option key={code} value={code}>
               {label}
-              {counts[code] ? `\u00a0· ${counts[code].count}` : ""}
+              {counts[code] ? `\u00a0· ${formatCount(counts[code].count)}` : ""}
             </option>
           ))}
         </select>

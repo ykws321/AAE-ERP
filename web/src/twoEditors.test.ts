@@ -265,7 +265,15 @@ test("черновик сайта изменил другой: публикац�
 test("условия клиента уходят с версией, «Отмена» после отказа перечитывает их", async () => {
   const { default: OrdersPart } = await import("./sections/OrdersPart");
   const terms = (version: string, days: number) => ({
-    ...{ rhythm: null, orders: [], debt: "0", overdue: "0", overdue_orders: 0, free_limit: null },
+    ...{
+      rhythm: null,
+      orders: [],
+      orders_total: 0,
+      debt: "0",
+      overdue: "0",
+      overdue_orders: 0,
+      free_limit: null,
+    },
     ...{ can_terms: true, can_order: false, frequent: [] },
     terms: {
       ...{ price_type_id: null, price_type: "", deferral_days: days, credit_limit: "0.00" },

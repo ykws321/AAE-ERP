@@ -132,6 +132,10 @@ def with_phone(text: str):
     return None if match is None else Contact.objects.filter(match).values("client")
 
 
+# Подбор клиента в заказе и прайсе: первые строки. То же число — PICK в web/src/hooks.ts.
+PICK_ROWS = 8
+
+
 def search_clients(
     query: str = "",
     *,

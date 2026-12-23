@@ -599,7 +599,10 @@ def request_act(client_id: int, client_ref: str, start: date, end: date, *, user
     return act
 
 
-def acts_of(client_id: int, limit: int = 5) -> list[ActTask]:
+ACTS_SHOWN = 5
+
+
+def acts_of(client_id: int, limit: int = ACTS_SHOWN) -> list[ActTask]:
     """Последние акты сверки клиента: новые первыми."""
     return list(ActTask.objects.filter(client_id=client_id).order_by("-id")[:limit])
 

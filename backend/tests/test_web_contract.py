@@ -10,11 +10,15 @@ from apps.agent import catalog as agent_catalog
 from apps.agent import rules as agent_rules
 from apps.agent.models import Fact, Launch, Lesson, Profile, Run, Study
 from apps.backups import service as backups
+from apps.catalog import service as catalog
+from apps.channels import service as channels
 from apps.channels.models import Channel, Message
 from apps.clients import importer
+from apps.clients import service as clients
 from apps.clients.models import Client
 from apps.deals import funnels
 from apps.jobs import service as jobs
+from apps.onec import service as onec
 from apps.pricelists import service as prices
 from apps.vault import service as vault
 from apps.website import service as website
@@ -336,3 +340,20 @@ def test_site_lists_name_their_limit():
     for name, limit in said.items():
         text = re.search(rf"^    {name}:.*?(?=^    \w+:)", STRINGS, re.S | re.M).group(0)
         assert re.search(rf"последние {limit}\b", text.replace("\\u00a0", " ")), name
+
+
+def test_short_lists_say_the_same_limit_on_both_sides():
+    """Подбор и короткий список показывают первые строки, и экран говорит об этом. Предел знают обе
+    стороны: с другим числом примечание не появится (T62, круг 66)."""
+    web = ROOT / "web" / "src"
+    pick = re.search(
+        r"PICK = \{ products: (\d+), clients: (\d+)", (web / "hooks.ts").read_text("utf-8")
+    )
+    assert [int(part) for part in pick.groups()] == [catalog.PICK_ROWS, clients.PICK_ROWS]
+    screens = {
+        "ActPart": ("ACTS_SHOWN", onec.ACTS_SHOWN),
+        "Chat": ("STARRED_SHOWN", channels.MAX_STARRED),
+    }
+    for name, (label, limit) in screens.items():
+        text = (web / "sections" / f"{name}.tsx").read_text("utf-8")
+        assert re.search(rf"const {label} = (\d+);", text).group(1) == str(limit)

@@ -14,7 +14,7 @@ import {
   VARIANT_METRICS,
   withCondition,
 } from "../campaigns";
-import { DOT, formatStamp } from "../format";
+import { DOT, formatCount, formatStamp } from "../format";
 import {
   afterMove,
   freshText,
@@ -24,6 +24,7 @@ import {
   usePulse,
   useSearch,
   useSize,
+  PICK,
 } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
@@ -57,6 +58,7 @@ import {
   TextField,
   Tiles,
   SectionLink,
+  SearchCut,
 } from "../ui";
 import type { Action } from "../ui";
 import { ofView } from "../viewPage";
@@ -173,6 +175,7 @@ function ProductPick(props: {
           ))}
         </ul>
       )}
+      <SearchCut search={search} limit={PICK.products} />
     </div>
   );
 }
@@ -353,23 +356,23 @@ function CampaignEditor(props: {
               <dl className="campaign-funnel">
                 <div>
                   <dt>{c.inSegment}</dt>
-                  <dd className="num">{shown.segment}</dd>
+                  <dd className="num">{formatCount(shown.segment)}</dd>
                 </div>
                 <div>
                   <dt>{c.noConsent}</dt>
-                  <dd className="num">{shown.no_consent}</dd>
+                  <dd className="num">{formatCount(shown.no_consent)}</dd>
                 </div>
                 <div>
                   <dt>{c.noDialog}</dt>
-                  <dd className="num">{shown.no_dialog}</dd>
+                  <dd className="num">{formatCount(shown.no_dialog)}</dd>
                 </div>
                 <div>
                   <dt>{c.control}</dt>
-                  <dd className="num">{shown.control}</dd>
+                  <dd className="num">{formatCount(shown.control)}</dd>
                 </div>
                 <div className="campaign-total">
                   <dt>{c.recipients}</dt>
-                  <dd className="num">{shown.recipients}</dd>
+                  <dd className="num">{formatCount(shown.recipients)}</dd>
                 </div>
               </dl>
               {shown.control > 0 && <p className="muted">{c.controlHint}</p>}
@@ -640,7 +643,7 @@ function CampaignWindow(props: {
               {row.control_size > 0 && (
                 <div>
                   <dt>{labels.control}</dt>
-                  <dd className="num">{row.control_size}</dd>
+                  <dd className="num">{formatCount(row.control_size)}</dd>
                 </div>
               )}
               <div>

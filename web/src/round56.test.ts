@@ -56,7 +56,14 @@ describe("заказы в карточке клиента", () => {
   const rhythm = { status: "active", days: 40, threshold_days: 30, interval_days: 20 };
   const base = {
     ...{ client_id: 3, client_name: "Кафе", terms: null, debt: "0.00", overdue: "0.00" },
-    ...{ overdue_orders: 0, free_limit: null, orders: [], frequent: [], rhythm: null },
+    ...{
+      overdue_orders: 0,
+      free_limit: null,
+      orders: [],
+      orders_total: 0,
+      frequent: [],
+      rhythm: null,
+    },
     ...{ can_terms: false, can_order: false },
   };
   const card = async (change: object) => {
