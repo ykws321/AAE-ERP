@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { ClipboardEvent, FormEvent, KeyboardEvent } from "react";
 import {
   BookOpen,
   Check,
@@ -25,6 +25,7 @@ import {
 import { postJson, upload } from "../api";
 import {
   addFiles,
+  canAttach,
   EMOJI,
   fileGroup,
   insertAt,
@@ -34,8 +35,10 @@ import {
   textLimit,
   PICKS,
 } from "../compose";
+import { useDropPlace } from "../drop";
+import { useMedia } from "../hooks";
 import { useLeave } from "../motion";
-import { t } from "../strings";
+import { errorText, t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
 import { draftFiles, draftText, keepDraft } from "../typed";
@@ -218,11 +221,27 @@ export default function Composer(props: {
     setText(now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
   }
 
-  function picked(list: FileList | null) {
-    const result = addFiles(files, Array.from(list ?? []));
+  function attach(list: File[]) {
+    const good = list.filter((file) => canAttach(file.name));
+    const result = addFiles(files, good);
     putFiles(result.files);
-    props.onError(result.dropped ? t.chat.filesDropped(result.dropped) : "");
+    if (good.length < list.length) props.onError(errorText("attachment_type"));
+    else props.onError(result.dropped ? t.chat.filesDropped(result.dropped) : "");
   }
+
+  // Снимок экрана или файл из буфера встаёт к ответу, как в WhatsApp. Ячейки Excel кладут в буфер и
+  // текст, и картинку: берём текст.
+  function onPaste(event: ClipboardEvent) {
+    const list = Array.from(event.clipboardData.files);
+    if (!list.length || !filesOk || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    attach(list);
+  }
+
+  // Файл бросают в открытый диалог. Во время записи и правки места для файла нет.
+  const form = useRef<HTMLFormElement>(null);
+  const takesFiles = filesOk && !editing && !recording && !voice && !props.blocked;
+  const over = useDropPlace(form, ".chat-feed", takesFiles, attach);
 
   function addEmoji(piece: string) {
     const box = field.current;
@@ -274,8 +293,10 @@ export default function Composer(props: {
     });
   }
 
+  // На телефоне Enter — новая строка, как в WhatsApp: Shift там нет, и полслова уходило клиенту.
+  const touch = useMedia("(hover: none) and (pointer: coarse)");
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !touch) {
       event.preventDefault();
       send();
     } else if (event.key === "Escape" && (reply || editing)) {
@@ -320,7 +341,13 @@ export default function Composer(props: {
   return (
     <>
       {windows}
-      <form className="composer" onSubmit={send}>
+      <form ref={form} className="composer" onSubmit={send}>
+        {over && (
+          <div className="chat-drop" role="status">
+            <Paperclip aria-hidden="true" />
+            {t.chat.dropHere}
+          </div>
+        )}
         {limit.show && (
           <div
             id="composer-limit"
@@ -385,7 +412,7 @@ export default function Composer(props: {
             multiple
             accept={PICKS[pick]}
             onChange={(event) => {
-              picked(event.target.files);
+              attach(Array.from(event.target.files ?? []));
               event.target.value = "";
             }}
           />
@@ -609,6 +636,7 @@ export default function Composer(props: {
                 placeholder={files.length > 0 ? t.chat.caption : t.chat.message}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={onKey}
+                onPaste={onPaste}
               />
               {files.length === 0 && filesOk && (
                 <button

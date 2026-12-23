@@ -94,6 +94,7 @@ import Documents from "./sections/Documents";
 import Orders from "./sections/Orders";
 import Payments from "./sections/Payments";
 import PayReminder from "./sections/PayReminder";
+import { guardDrop } from "./drop";
 import Prices from "./sections/Prices";
 import Profile from "./sections/Profile";
 import SecondFactorGate, { CodeField } from "./sections/SecondFactor";
@@ -112,7 +113,7 @@ import {
   saveRailOpen,
 } from "./shell";
 import type { RailEntry } from "./shell";
-import { Flyout, Modal, PageTitle, PasswordField } from "./ui";
+import { ErrorLine, Flyout, Modal, PageTitle, PasswordField } from "./ui";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -151,8 +152,24 @@ type State =
   | { kind: "setup"; code: boolean }
   | { kind: "user"; me: Me };
 
+const START_MS = 15_000;
+
 export default function App() {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // CRM не ответила при открытии: вкладка пробует сама. В приложении на телефоне нет кнопки
+  // «Обновить», и человек остался бы на этом экране (T62).
+  const [turn, setTurn] = useState(0);
+  const failed = state.kind === "failed";
+  useEffect(() => {
+    if (!failed) return;
+    const again = () => setTurn((value) => value + 1);
+    const timer = window.setInterval(again, START_MS);
+    window.addEventListener("online", again);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", again);
+    };
+  }, [failed]);
 
   useEffect(() => {
     let active = true;
@@ -175,7 +192,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [turn]);
 
   // Сервер закрыл сессию (S95): экран с данными уходит сразу, на любом разделе.
   useEffect(() => {
@@ -217,6 +234,7 @@ export default function App() {
   );
   useEffect(watchWheel, []);
   useEffect(() => watchView(), []);
+  useEffect(() => guardDrop(), []);
   useEffect(() => watchLeaving(), []);
   const out = state.kind === "anonymous";
   useEffect(() => {
@@ -233,7 +251,11 @@ export default function App() {
   return (
     <>
       {state.kind === "loading" && <p className="center loading">{t.loading}</p>}
-      {state.kind === "failed" && <p className="center error">{t.loadError}</p>}
+      {state.kind === "failed" && (
+        <div className="center">
+          <ErrorLine text={t.loadError} onRetry={() => setTurn((value) => value + 1)} />
+        </div>
+      )}
       {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
       {state.kind === "locked" && (
         <LockScreen

@@ -102,3 +102,26 @@ def test_pasted_fields_are_cleaned(client, base):
         answer = post_json(client, f"{V1}/clients", {"name": "Другая", "bin": wrong})
         assert (answer.status_code, answer.json()) == (422, {"error": "bad_bin"}), wrong
     assert not Client.objects.filter(name="Другая").exists()
+
+
+# Казахские буквы (круг 58): на русской раскладке их нет, и «нан уйи» не находил «Нан үйі».
+KAZAKH = "Пекарня «Нан үйі Ақ-Өзен»"
+
+
+@pytest.mark.parametrize("path", LISTS)
+@pytest.mark.parametrize("text", ["нан үйі", "НАН ҮЙІ", "нан уйи", "үйi ақ", "ак озен", "НАН УЙИ"])
+def test_kazakh_name_is_found_by_russian_letters(client, base, path, text):
+    base.name, base.name_key = KAZAKH, clients.name_key(KAZAKH)
+    base.save()
+    body = client.get(f"{V1}{path}", {"q": text}).json()
+    assert (body["total"] if "total" in body else body["counts"]["pick"]) == 1
+
+
+def test_russian_name_is_found_by_kazakh_letters_and_city_and_contact_too(client, base):
+    base.city, base.contact_person = "Қарағанды", "Әсел 100%_точно"
+    base.save()
+    total = lambda q: client.get(f"{V1}/clients", {"q": q}).json()["total"]  # noqa: E731
+    for text in ("пекарңя", "караганды", "асел", "ӘСЕЛ", "100%_"):
+        assert total(text) == 1, text
+    for text in ("асел_", "100_%", "караг%ы", "караганда"):  # знаки шаблона — просто знаки
+        assert total(text) == 0, text

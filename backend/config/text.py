@@ -9,7 +9,8 @@ str.isdigit() и re «\\d» берут не только 0–9: «１２» (по
 import re
 import unicodedata
 
-from django.db.models import Q
+from django.db.models import CharField, Q, TextField
+from django.db.models.lookups import Contains
 
 from config.errors import ApiProblem
 
@@ -29,6 +30,30 @@ def one_line(value) -> str:
     return " ".join(str(value or "").translate(HIDDEN).split())
 
 
+# Казахские буквы набирают русскими: на русской раскладке «ұ» и «қ» нет (T62). Поиск видит
+# «Нан үйі» и «нан уйи» одинаково. «i» латиницей ставят вместо «і». Хранится имя как есть.
+KAZAKH = ("әғқңөұүһіёi", "агкноуухиеи")
+_FOLD = str.maketrans(*KAZAKH)
+
+
+@CharField.register_lookup
+@TextField.register_lookup
+class Folded(Contains):
+    """«Содержит» без разницы регистра и казахских букв: client__name_key__folded="уйи"."""
+
+    lookup_name = "folded"
+
+    def get_prep_lookup(self):
+        return str(self.rhs).lower().translate(_FOLD)
+
+    def process_lhs(self, compiler, connection, lhs=None):
+        sql, params = super().process_lhs(compiler, connection, lhs)
+        return f"TRANSLATE(LOWER({sql}), %s, %s)", [*params, *KAZAKH]
+
+    def get_rhs_op(self, connection, rhs):
+        return f"LIKE {rhs}"
+
+
 def all_words(field: str, text: str) -> Q:
     """Условие поиска: в поле есть каждое слово текста, порядок слов любой. Нет слов — ничего."""
     words = text.split()
@@ -36,7 +61,7 @@ def all_words(field: str, text: str) -> Q:
         return Q(pk__in=[])
     found = Q()
     for word in words:
-        found &= Q(**{f"{field}__icontains": word})
+        found &= Q(**{f"{field}__folded": word})
     return found
 
 
