@@ -3,13 +3,11 @@ import { money } from "./orders";
 import {
   REMIND_KEY,
   REMIND_MS,
-  localToday,
   onecPayText,
   onecText,
   readHiddenAt,
   remindDue,
   saveHiddenAt,
-  shiftDay,
   stateText,
   whoText,
 } from "./paycheck";
@@ -92,11 +90,5 @@ describe("проверка оплат", () => {
       `Оплата 1С №\u00a000000000001 от 07.12.2026\u00a0· ${money("62000.00")}\u00a0· Банк`,
     );
     expect(onecPayText({ ...pay, kind: "cash", currency: "398" })).toMatch(/\u00a0· Касса$/);
-  });
-
-  it("сдвигает день через конец месяца и года", () => {
-    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
-    expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
-    expect(localToday(new Date(2026, 11, 7, 23, 30))).toBe("2026-12-07");
   });
 });

@@ -1203,7 +1203,7 @@ def test_send_job_outcomes(client, staff, gw, settings):
     Message.objects.filter(pk=pk).delete()
     assert jobs.work_once() is True and len(gw.sent) == sent
     # Отмена пришла в ту секунду, когда задание читало файл: шлюз ничего не получил.
-    upload = SimpleUploadedFile("Фото.jpg", b"jpeg", content_type="image/jpeg")
+    upload = SimpleUploadedFile("Фото.jpg", b"\xff\xd8\xffjpeg", content_type="image/jpeg")
     later()
     Channel.objects.update(next_send_at=None)
     pk = client.post(f"{CHAT}/dialogs/{dialog.pk}/send-file", {"file": upload}).json()["id"]
@@ -1350,7 +1350,7 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
 
     # Вид файла система берёт по расширению. Тип из браузера она не слушает.
     gw.next_id = "OUT-2"
-    photo = post("Фото.JPG", b"jpeg-bytes", kind="text/html").json()
+    photo = post("Фото.JPG", b"\xff\xd8\xffjpeg-bytes", kind="text/html").json()
     assert photo["kind"] == "image" and photo["media"]["mime"] == "image/jpeg"
     jobs.work_once(later())
     assert gw.sent[-1][2:4] == ("image", "image/jpeg")
@@ -1364,6 +1364,7 @@ def test_employee_sends_a_file_from_the_system(client, staff, gw, settings, monk
     refused(post("run.exe", b"MZ"), "attachment_type")
     refused(post("без расширения", b"x"), "attachment_type")
     refused(post("Пусто.pdf", b""), "file_required")
+    refused(post("Не фото.jpg", b"text"), "photo_bad")
     refused(post("Прайс.pdf", caption="х" * 4001), "too_long")
     limit = service.MAX_UPLOAD
     monkeypatch.setattr(service, "MAX_UPLOAD", 10)

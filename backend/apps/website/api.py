@@ -6,7 +6,7 @@ from ninja.files import UploadedFile
 
 from apps.accounts.permissions import require_action, require_section
 
-from . import content, service
+from . import service
 
 router = Router(tags=["site"])
 
@@ -79,7 +79,7 @@ def catalog(request, q: str = ""):
 @router.post("/photos", response=dict)
 @require_section("site")
 def upload_photo(request, file: File[UploadedFile]):
-    data = file.read(content.LIMITS["photo_bytes"] + 1)
+    data = file.read(service.MAX_PHOTO + 1)
     return service.upload_photo(request.user, data, request=request)
 
 

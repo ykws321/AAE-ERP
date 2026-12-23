@@ -1,5 +1,5 @@
 // Раздел «Кампании» (S40): этапы кампании, сегмент и вид метрик.
-import { formatDate, toLocalInput } from "./format";
+import { formatDate, shiftDay, today } from "./format";
 import { money } from "./orders";
 import { formatMetric } from "./reports";
 import { t } from "./strings";
@@ -90,12 +90,11 @@ export function fillText(text: string, values: Record<string, string>): string {
 // Примеры полей товара: товар листа ожидания, новинки дня и личный прайс (S43, S102).
 export type SampleGoods = { product: string; products: string; prices: string };
 
-export function sampleValues(today: Date, goods: SampleGoods): Record<string, string> {
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+export function sampleValues(now: Date, goods: SampleGoods): Record<string, string> {
   return {
     номер: "128",
     сумма: money("120000.00"),
-    срок: formatDate(toLocalInput(tomorrow).slice(0, 10)),
+    срок: formatDate(shiftDay(today(now), 1)),
     товар: goods.product,
     товары: goods.products,
     прайс: goods.prices,

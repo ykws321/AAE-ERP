@@ -1226,6 +1226,9 @@ p.error-line {
   padding: 0 var(--modal-side) var(--modal-end);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Прокрутка к полю не ставит его под полосу кнопок: клавиша Tab и клавиатура телефона
+     приводили в поле «Чей номер», а видно было «Создать клиента» (T62, круг 56). */
+  scroll-padding: 8px 0 88px;
 }
 @keyframes modal-in {
   from {
@@ -2846,6 +2849,9 @@ p.qr-done {
   .modal-body {
     --modal-end: calc(18px + env(safe-area-inset-bottom));
     --modal-side: 18px;
+
+    /* Кнопки телефона встают и в 2 ряда. */
+    scroll-padding-bottom: 132px;
   }
   .facts {
     grid-template-columns: minmax(0, 1fr);
@@ -4154,15 +4160,6 @@ fieldset.plain {
   padding: 0;
   margin: 0;
   border: 0;
-}
-.library-notice {
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  background: var(--accent-soft);
-  border-radius: var(--r-s);
-}
-.library-notice p {
-  margin: 0;
 }
 .file-list {
   display: grid;

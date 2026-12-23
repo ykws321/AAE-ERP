@@ -5,7 +5,15 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
-import { DOT, formatMoment, nextDue, toLocalInput } from "../format";
+import {
+  DOT,
+  formatMoment,
+  fromLocalInput,
+  nextDue,
+  shiftDay,
+  toLocalInput,
+  today,
+} from "../format";
 import { afterMove, problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
@@ -111,7 +119,7 @@ export default function DealWindow(props: {
 
   async function addTask(event: FormEvent) {
     event.preventDefault();
-    if (await send("/tasks", { title, due_at: new Date(due).toISOString() })) setTitle("");
+    if (await send("/tasks", { title, due_at: fromLocalInput(due) })) setTitle("");
   }
 
   const close = () => props.onClose(changed);
@@ -425,10 +433,8 @@ function ReturnPart(props: {
 }) {
   const { deal } = props;
   const facts = deal.facts as unknown as { signals?: RhythmSignal[] };
-  // Завтра по часам устройства: самая ранняя дата результата.
-  const [tomorrow] = useState(() =>
-    toLocalInput(new Date(Date.now() + 24 * 3600 * 1000)).slice(0, 10),
-  );
+  // Завтра: самая ранняя дата результата.
+  const [tomorrow] = useState(() => shiftDay(today(), 1));
   const [outcome, setOutcome] = useState("will_order");
   const [day, setDay] = useState(tomorrow);
   const [reason, setReason] = useState("");

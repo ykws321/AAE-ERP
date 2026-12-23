@@ -17,7 +17,7 @@ from apps.catalog.models import Price, PriceType, Product
 from apps.clients.models import Client
 from apps.deals.models import Deal
 from apps.vault import service as vault
-from apps.website import content, worker
+from apps.website import content, service, worker
 from apps.website.models import Ask, Lead, Photo, Site, Version
 
 from .conftest import do_login, post_json
@@ -277,6 +277,37 @@ def test_not_a_picture_is_refused(client, make_user, site):
     login(client, make_user, Role.MARKETER)
     answer = client.post(f"{URL}/photos", {"file": io.BytesIO(b"%PDF-1.4 not a picture")})
     assert (answer.status_code, answer.json()) == (422, {"error": "photo_bad"})
+    # Пустой файл: раньше ответ говорил «Файл сообщения не найден на сервере» (T62).
+    empty = client.post(f"{URL}/photos", {"file": io.BytesIO(b"")})
+    assert (empty.status_code, empty.json()) == (422, {"error": "file_required"})
+    assert site.calls == []
+
+
+def test_photo_from_a_phone_is_made_smaller_by_the_system(client, make_user, site):
+    """48 мегапикселей и больше 3 МБ: сотрудник не уменьшает фото сам (T62)."""
+    login(client, make_user, Role.MARKETER)
+    out = io.BytesIO()
+    phone = Image.new("RGB", (8000, 6000), (200, 120, 40))
+    exif = phone.getexif()
+    exif[0x0112] = 6  # снято вертикально: поворот записан отдельно
+    phone.save(out, "JPEG", exif=exif)
+    data = out.getvalue() + b"\0" * 4_000_000
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(data)})
+    assert answer.status_code == 200, answer.content
+    puts = [call for call in site.calls if call["method"] == "PUT"]
+    assert [Image.open(io.BytesIO(call["data"])).size for call in puts] == [(960, 1200), (480, 600)]
+    assert all(len(call["data"]) < content.LIMITS["photo_bytes"] for call in puts)
+
+
+def test_too_large_photo_says_so(client, make_user, site, monkeypatch):
+    login(client, make_user, Role.MARKETER)
+    send = lambda: client.post(f"{URL}/photos", {"file": io.BytesIO(png())}).json()  # noqa: E731
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "MAX_PIXELS", 1200 * 900 - 1)
+        assert send() == {"error": "photo_too_large"}
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "MAX_PHOTO", len(png()) - 1)
+        assert send() == {"error": "photo_too_large"}
     assert site.calls == []
 
 

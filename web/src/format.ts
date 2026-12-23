@@ -16,7 +16,25 @@ export function cleanNumber(text: string | undefined): string {
   return (text ?? "").replace(/\s/g, "").replace(",", ".");
 }
 
-// «2024-06-10» → «10.06.2024». Момент ISO — день по часам устройства, не по UTC.
+// Часы CRM — часы компании: Казахстан, UTC+5 без перевода. Часы устройства не годятся: старый
+// Windows считает Алматы за UTC+6, и всё время на экране уходило на час вперёд (T62, D-216).
+// Часы и день компании лежат в полях UTC этой даты.
+const COMPANY_MS = 5 * 3_600_000;
+const companyClock = (moment: Date) => new Date(moment.getTime() + COMPANY_MS);
+
+// Сегодня в компании: YYYY-MM-DD.
+export function today(now: Date = new Date()): string {
+  return companyClock(now).toISOString().slice(0, 10);
+}
+
+// День YYYY-MM-DD через days дней от day.
+export function shiftDay(day: string, days: number): string {
+  const [year, month, date] = day.split("-").map(Number);
+  const moved = new Date(Date.UTC(year, month - 1, date + days));
+  return moved.toISOString().slice(0, 10);
+}
+
+// «2024-06-10» → «10.06.2024». Момент ISO — день компании, не по UTC.
 // Плохая дата даёт пустую строку.
 export function formatDate(day: string | null): string {
   if (day?.includes("T")) return formatStamp(day).split("\u00a0")[0];
@@ -24,20 +42,20 @@ export function formatDate(day: string | null): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
 
-// Момент ISO → «30.11.2026 18:45» по часам устройства: журнал хранит записи годами.
+// Момент ISO → «30.11.2026 18:45»: журнал хранит записи годами.
 export function formatStamp(moment: string | null): string {
   const date = new Date(moment ?? "");
   if (!moment || Number.isNaN(date.getTime())) return "";
-  return formatMoment(moment).replace("\u00a0", `.${date.getFullYear()}\u00a0`);
+  return formatMoment(moment).replace("\u00a0", `.${companyClock(date).getUTCFullYear()}\u00a0`);
 }
 
-// Момент ISO → «30.11 18:45» по часам устройства. Плохой момент даёт пустую строку.
+// Момент ISO → «30.11 18:45». Плохой момент даёт пустую строку.
 // Между датой и временем неразрывный пробел: в узкой карточке время не уходит на строку ниже.
 export function formatMoment(moment: string | null): string {
   const date = new Date(moment ?? "");
   if (!moment || Number.isNaN(date.getTime())) return "";
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)}\u00a0${two(date.getHours())}:${two(date.getMinutes())}`;
+  const [day, time] = toLocalInput(date).split("T");
+  return `${day.slice(8)}.${day.slice(5, 7)}\u00a0${time}`;
 }
 
 // «Принята: 22.12 16:36»: дата стоит на 1 строке со своей подписью. Нет момента — пустая строка.
@@ -46,17 +64,23 @@ export function momentFact(label: string, moment: string | null): string {
   return text && `${label}:\u00a0${text}`;
 }
 
-// Момент для поля «дата и время»: «2026-12-01T10:00» по часам устройства.
+// Момент для поля «дата и время»: «2026-12-01T10:00» по часам компании.
 export function toLocalInput(date: Date): string {
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+  return companyClock(date).toISOString().slice(0, 16);
+}
+
+// Обратно: что набрано в поле «дата и время» → момент ISO для сервера.
+export function fromLocalInput(text: string): string {
+  return new Date(Date.parse(`${text}Z`) - COMPANY_MS).toISOString();
 }
 
 // Срок новой задачи: завтра в это же время. Вечером и ночью — завтра в 10:00: в 3 часа ночи задачу не делают.
 export function nextDue(now: Date): Date {
-  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0);
-  if (now.getHours() >= 9 && now.getHours() < 18) due.setHours(now.getHours(), now.getMinutes());
-  return due;
+  const clock = companyClock(now);
+  const late = clock.getUTCHours() < 9 || clock.getUTCHours() >= 18;
+  if (late) clock.setUTCHours(10, 0);
+  clock.setUTCDate(clock.getUTCDate() + 1);
+  return new Date(clock.getTime() - COMPANY_MS);
 }
 
 // «3100.00» → «3 100», «3500.50» → «3 500,50». Разделитель групп — неразрывный пробел.

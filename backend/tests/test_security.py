@@ -132,6 +132,23 @@ def test_upload_refuses_files_a_browser_or_windows_can_run(name):
     assert problem.value.code == "attachment_type"
 
 
+@pytest.mark.parametrize(
+    ("data", "photo"),
+    [(b"\xff\xd8\xff\xe0", True), (b"\x89PNG\r\n\x1a\n", True),
+     (b"RIFF\x00\x00\x00\x00WEBPVP8", True), (b"RIFF\x00\x00\x00\x00WAVEfmt", False),
+     (b"<svg onload=alert(1)>", False), (b"\x89PNG", False)],
+)  # fmt: skip
+def test_photo_is_known_by_its_first_bytes(data, photo):
+    """Имя .jpg не делает файл фото. PNG с именем .jpg — фото."""
+    if photo:
+        assert channels.check_upload("x.jpg", data) == ("x.jpg", "image/jpeg")
+        return
+    with pytest.raises(ApiProblem) as problem:
+        channels.check_upload("x.jpg", data)
+    assert problem.value.code == "photo_bad"
+    assert channels.check_upload("x.txt", data)[1] == "text/plain"
+
+
 def test_browser_opens_only_pictures_sound_and_video():
     """Остальные файлы браузер скачивает: HTML клиента не откроется на странице CRM."""
     assert {kind.split("/")[0] for kind in chat_api.INLINE} == {"image", "audio", "video"}

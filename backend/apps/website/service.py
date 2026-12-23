@@ -44,6 +44,9 @@ PHOTO_SIZES = {"l": (960, 1200), "s": (480, 600)}
 THUMB_SIZE = (160, 200)
 PHOTO_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_PIXELS = 40_000_000
+# Файл с телефона весит 4–12 МБ. Система сама уменьшает его: предел сайта (photo_bytes) — для
+# готовых копий, а не для того, что выбрал сотрудник (T62).
+MAX_PHOTO = 16 * 1024 * 1024
 # Адрес сайта: https. http — только для проверки на своём компьютере.
 SITE_URL = re.compile(
     r"^(https://[a-z0-9.-]+\.[a-z]{2,}|http://(localhost|127\.0\.0\.1)(:\d{2,5})?)/?$", re.I
@@ -271,15 +274,22 @@ def _webp(image: Image.Image, size: tuple[int, int], quality: int) -> bytes:
 def upload_photo(user, data: bytes, *, request=None) -> dict:
     """Фото товара на сайт: обрезка под карточку 4:5, 2 размера webp. Ответ — путь фото."""
     if not data:
-        raise ApiProblem(422, "no_file")
-    if len(data) > content.LIMITS["photo_bytes"]:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_PHOTO:
         raise ApiProblem(422, "photo_too_large")
     try:
         image = Image.open(io.BytesIO(data))
-        if image.format not in PHOTO_FORMATS or image.width * image.height > MAX_PIXELS:
+        if image.format not in PHOTO_FORMATS:
             raise ApiProblem(422, "photo_bad")
+        # JPG читается сразу уменьшенным: фото 50 мегапикселей не занимает память сервера.
+        # Сторона с запасом: фото с телефона бывает повёрнуто.
+        image.draft("RGB", (max(PHOTO_SIZES["l"]),) * 2)
+        if image.width * image.height > MAX_PIXELS:
+            raise ApiProblem(422, "photo_too_large")
         image = ImageOps.exif_transpose(image).convert("RGB")
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except Image.DecompressionBombError:
+        raise ApiProblem(422, "photo_too_large") from None
+    except UnidentifiedImageError, OSError, ValueError:
         raise ApiProblem(422, "photo_bad") from None
     sha = hashlib.sha256(data).hexdigest()[:32]
     site = get_site()
