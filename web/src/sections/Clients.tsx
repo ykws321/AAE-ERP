@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
-import { useViews, useStartView } from "../nav";
-import { CopyCheck, Plus, Search, Upload } from "lucide-react";
+import { useContext, useEffect, useState } from "react";
+import { StartView, useViews, useStartView } from "../nav";
+import { CopyCheck, Link2, Plus, Search, Upload } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { formatDate, formatPhone } from "../format";
 import { t } from "../strings";
-import type { Client, ClientPage, PairPage } from "../types";
+import type { BuyerPage, Client, ClientPage, PairPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { nameText } from "../dialogName";
 import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
 import type { Action } from "../ui";
+import Buyers from "./Buyers";
 import ClientForm from "./ClientForm";
 import DealWindow from "./DealWindow";
 import Funnel from "./Funnel";
@@ -64,9 +65,27 @@ export default function Clients({ me }: { me: Me }) {
   const [creating, setCreating] = useState(false);
   const canAnswer = me.actions.includes("clients.pairs");
   const canMerge = me.actions.includes("clients.merge");
-  const [pairs, setPairs] = useState(false);
+  // Плитки «Качества данных» открывают окно сразу: раздел ведёт к записям, а не к началу списка.
+  const start = useContext(StartView);
+  const [pairs, setPairs] = useState(canAnswer && start === "pairs");
   const [questions, setQuestions] = useState(0);
   const [round, setRound] = useState(0);
+
+  const [buyers, setBuyers] = useState(canMerge && start === "buyers");
+  const [loose, setLoose] = useState(0);
+  // Покупатели 1С без карточки (T72): число для кнопки. Ошибка здесь не мешает списку.
+  useEffect(() => {
+    if (!canMerge) return;
+    let active = true;
+    getJson<BuyerPage>("/api/v1/clients/buyers", { limit: 1 })
+      .then((page) => {
+        if (active) setLoose(page.total);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [canMerge, round]);
 
   // Число вопросов о похожих клиентах для кнопки. Ошибка здесь не мешает списку.
   useEffect(() => {
@@ -107,6 +126,13 @@ export default function Clients({ me }: { me: Me }) {
       label: t.pairs.button(questions),
       icon: CopyCheck,
       onPick: () => setPairs(true),
+    },
+    {
+      key: "buyers",
+      on: canMerge && loose > 0,
+      label: t.buyers.button(loose),
+      icon: Link2,
+      onPick: () => setBuyers(true),
     },
     {
       key: "import",
@@ -318,6 +344,17 @@ export default function Clients({ me }: { me: Me }) {
             setCreating(false);
             if (saved) {
               setOpen(saved);
+              list.reload();
+              setRound((value) => value + 1);
+            }
+          }}
+        />
+      )}
+      {buyers && (
+        <Buyers
+          onClose={(changed) => {
+            setBuyers(false);
+            if (changed) {
               list.reload();
               setRound((value) => value + 1);
             }

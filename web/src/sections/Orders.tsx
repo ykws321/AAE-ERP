@@ -126,7 +126,7 @@ export function OrderCard(props: { row: OrderRow; onOpen: () => void; staged?: b
 // Выбор клиента для нового заказа или новой претензии (S45).
 export function ClientPick(props: {
   title?: string;
-  onPick: (clientId: number) => void;
+  onPick: (clientId: number, name: string) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
@@ -150,7 +150,7 @@ export function ClientPick(props: {
         <ul className="order-found">
           {search.rows.map((row) => (
             <li key={row.id}>
-              <button type="button" onClick={() => props.onPick(row.id)}>
+              <button type="button" onClick={() => props.onPick(row.id, row.name)}>
                 <Plus aria-hidden="true" />
                 <span>
                   <b>{nameText(row.name)}</b>

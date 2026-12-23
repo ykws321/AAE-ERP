@@ -8,6 +8,7 @@
 
 import itertools
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 
 from django.db import IntegrityError, connection, transaction
 from django.forms.models import model_to_dict
@@ -510,3 +511,29 @@ def reopen(pair_id: int, *, head=True, actor, request=None) -> None:
         pair.save()
     record("clients.pair_reopened", actor=actor, request=request, obj=pair,
            data={"low": pair.low_id, "high": pair.high_id})  # fmt: skip
+
+
+def cards_like(names: Iterable[str], *, limit: int = 3) -> dict[str, list[tuple[Client, str]]]:
+    """Карточки, похожие на название из 1С (T72): то же имя, потом общие слова. Города в 1С нет.
+    Название-род («Пекарня») ничего не говорит: подсказки нет."""
+    cards = [
+        (pk, fold(key), _words(fold(key)))
+        for pk, key in Client.objects.values_list("id", "name_key")
+    ]
+    counts = Counter(key for _, key, _ in cards)
+    picked = {}
+    for name in names:
+        key = fold(importer.name_key(name))
+        words, found = _words(key), []
+        if not key or is_generic(key, counts):
+            continue
+        for pk, other, own in cards:
+            share = len(words & own) / len(words | own) if words and own else 0
+            if key == other:
+                found.append((1.0, pk, "same_name"))
+            elif share >= SIMILAR and not is_generic(other, counts):
+                found.append((share, pk, "similar_name"))
+        picked[name] = sorted(found, key=lambda item: (-item[0], item[1]))[:limit]
+    ids = {pk for rows in picked.values() for _, pk, _ in rows}
+    by_id = Client.objects.prefetch_related("contacts").in_bulk(ids)
+    return {name: [(by_id[pk], why) for _, pk, why in rows] for name, rows in picked.items()}

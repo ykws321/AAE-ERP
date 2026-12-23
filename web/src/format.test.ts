@@ -17,6 +17,7 @@ import {
   groupSum,
   secondsBetween,
   nextDue,
+  quoted,
   shiftDay,
   toLocalInput,
   today,
@@ -385,5 +386,25 @@ describe("fold", () => {
     );
     expect(Object.keys(files).length).toBeGreaterThan(40);
     expect(own.map(([path]) => path)).toEqual([]);
+  });
+});
+
+describe("название в кавычках", () => {
+  it("своих кавычек не удваивает", () => {
+    expect(quoted("Мак")).toBe("«Мак»");
+    for (const name of ["ТОО «Кафе Арай»", 'ТОО "Кафе Арай"', "Мак „Чехия“"])
+      expect(quoted(name)).toBe(name);
+  });
+
+  it("в текстах экрана название в кавычки ставит только quoted", () => {
+    const files = import.meta.glob<string>(["./strings.ts", "./*.tsx", "./sections/*.tsx"], {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const bare = (text: string) => text.match(/«\$\{[^}]*\}»/g) ?? [];
+    expect(bare("`Убрать «${name}»`")).toHaveLength(1);
+    expect(Object.keys(files).length).toBeGreaterThan(40);
+    expect(Object.values(files).flatMap(bare)).toEqual([]);
   });
 });

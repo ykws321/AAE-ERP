@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Bot, Mic, Square } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { problemText } from "../hooks";
+import { quoted } from "../format";
 import { t } from "../strings";
 import type { AgentDraft, FileRef } from "../types";
 import { MAX_SECONDS, canRecord, clockText, useRecorder, voiceFileName } from "../voice";
@@ -149,7 +150,7 @@ export default function DraftPanel(props: {
           {live.note && <p className="draft-note">{live.note}</p>}
           {live.files.length > 0 && (
             <p className="draft-note">
-              {t.agent.files(live.files.map((file) => `«${file.title}»`).join(", "))}
+              {t.agent.files(live.files.map((file) => quoted(file.title)).join(", "))}
             </p>
           )}
           <div className="actions">

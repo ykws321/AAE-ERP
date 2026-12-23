@@ -169,6 +169,14 @@ async function readUpTo<Item, Data extends Page<Item>>(
   return { data, items };
 }
 
+// Сколько вопросов осталось: ответы и возвраты после чтения списка меняют число сразу. Список
+// прочитан заново — сервер уже посчитал их сам.
+export function useLeft(data: { total: number } | null): [number, (by: number) => void] {
+  const [shift, setShift] = useState({ data, by: 0 });
+  const moved = shift.data === data ? shift.by : 0;
+  return [Math.max((data?.total ?? 0) + moved, 0), (by) => setShift({ data, by: moved + by })];
+}
+
 // Список со страницами. Смена ключа начинает список заново. turn и reload читают его ещё раз
 // на том же месте: прежние строки стоят, пока идёт ответ, раскрытые страницы не сворачиваются.
 // Ответ старого запроса не учитывается: человек уже изменил поиск.

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate, formatPhone } from "../format";
-import { refusal, useList } from "../hooks";
+import { refusal, useLeft, useList } from "../hooks";
 import { t } from "../strings";
 import type { Client, Pair, PairPage } from "../types";
 import { nameText } from "../dialogName";
@@ -55,8 +55,7 @@ export default function Pairs({
     (offset) => getJson<PairPage>(PAIRS, { offset, limit: 20 }),
     "open",
   );
-  // На сколько ответы и возвраты изменили число вопросов после чтения списка.
-  const [shift, setShift] = useState<{ data: PairPage | null; by: number }>({ data: null, by: 0 });
+  const [left, count] = useLeft(list.data);
   const [merged, setMerged] = useState(false);
   const [busy, setBusy] = useState(false);
   // Пара, на которую не записался ответ: окно не прыгает от неё к началу списка.
@@ -64,9 +63,6 @@ export default function Pairs({
   const [note, setNote] = useState("");
   // «Разные клиенты»: вопрос закрыт, но строка стоит на месте с «Вернуть» (D-237).
   const shown = list.items;
-  const moved = shift.data === list.data ? shift.by : 0;
-  const left = Math.max((list.data?.total ?? 0) + moved, 0);
-  const count = (by: number) => setShift({ data: list.data, by: moved + by });
 
   async function run(at: string, work: () => Promise<void>) {
     setBusy(true);

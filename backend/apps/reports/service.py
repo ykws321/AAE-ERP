@@ -1242,6 +1242,7 @@ def _quality() -> dict:
             _tile("clients_total", cards["total"]),
             _tile("cards_full", m.percent(cards["full"], cards["total"])),
             _tile("pairs_open", cards["pairs_open"]),
+            _tile("buyers_loose", ledger.loose_count()),
             _tile("products_total", goods["products"]),
             _tile("extra_codes", goods["extra_codes"]),
             _tile("no_pack", goods["no_pack"]),

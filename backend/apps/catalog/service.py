@@ -315,14 +315,31 @@ def same_base_copies(product: Product) -> list[Product]:
 PICK_ROWS = 20
 
 
+# Чего не хватает товару: число в «Качестве данных» и отбор в «Товарах» — один и тот же список.
+LACKS = ("no_pack", "no_group", "no_price")
+
+
+def _lacking(rows, lack: str):
+    if lack == "no_pack":
+        return rows.filter(pack_size=None)
+    if lack == "no_group":
+        return rows.filter(group_name="")
+    # Цена неактивного типа в прайс не идёт (price_products, price_of): товар без цены.
+    priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
+    return rows.exclude(Exists(priced))
+
+
 def search_products(
-    query: str = "", *, limit: int = 50, offset: int = 0
+    query: str = "", *, limit: int = 50, offset: int = 0, lack: str = ""
 ) -> tuple[list[Product], int]:
     """Активные товары по названию, коду или артикулу. Копии в список не входят.
 
-    Поиск по коду копии находит главную запись её группы.
+    Поиск по коду копии находит главную запись её группы. lack — только товары, где чего-то
+    не хватает (LACKS).
     """
     rows = _on_sale()
+    if lack:
+        rows = _lacking(rows, lack)
     text = " ".join(query.split())
     if text:
         condition = (
@@ -699,15 +716,11 @@ def quality() -> dict:
     фасовки, без группы и без цены. Копию считает только «лишний код»: товаров здесь столько же,
     сколько в разделе «Товары» (T62)."""
     rows = Product.objects.filter(is_active=True, is_service=False)
-    mains = rows.filter(duplicate_of=None)
-    # Цена неактивного типа в прайс не идёт (price_products, price_of): товар без цены.
-    priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
+    mains = _on_sale()
     return {
         "products": mains.count(),
         "extra_codes": extra_codes(rows).count(),
-        "no_pack": mains.filter(pack_size=None).count(),
-        "no_group": mains.filter(group_name="").count(),
-        "no_price": mains.exclude(Exists(priced)).count(),
+        **{lack: _lacking(mains, lack).count() for lack in LACKS},
     }
 
 

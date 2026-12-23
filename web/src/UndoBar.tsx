@@ -53,14 +53,16 @@ function Bar({ offer }: { offer: UndoOffer }) {
   );
 }
 
-// То же в окне: строка остаётся на своём месте с ответом и кнопкой.
-export function UndoRow(props: { text: string; busy: boolean; onBack: () => void }) {
+// То же в окне: строка остаётся на своём месте с ответом и кнопкой. Шаг назад не вернуть — без кнопки.
+export function UndoRow(props: { text: string; busy: boolean; onBack?: () => void }) {
   return (
     <p className="undo-row" role="status">
       <span>{props.text}</span>
-      <button className="link" type="button" disabled={props.busy} onClick={props.onBack}>
-        {t.undo.back}
-      </button>
+      {props.onBack && (
+        <button className="link" type="button" disabled={props.busy} onClick={props.onBack}>
+          {t.undo.back}
+        </button>
+      )}
     </p>
   );
 }

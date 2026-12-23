@@ -1,13 +1,20 @@
 """Продажи, возвраты и закупки из 1С (S58, D-103). Только для чтения: таблицы строятся из сырого
 слоя заново при каждом обмене. 1С остаётся главной книгой учёта."""
 
+from django.conf import settings
 from django.db import models
 
 from config.bases import Base
 
 
 class Counterparty(models.Model):
-    """Контрагент 1С: покупатель или поставщик. Клиент CRM — по БИН или ИИН."""
+    """Контрагент 1С: покупатель или поставщик. Клиент CRM — по БИН или ИИН, иначе — по ответу
+    человека в окне «Покупатели 1С без карточки» (T72)."""
+
+    class Decision(models.TextChoices):
+        NONE = "", "не решено"
+        LINK = "link", "связан с карточкой"
+        SKIP = "skip", "карточка не нужна"
 
     # База 1С документа (D-169, T38): ссылки 2 баз не связаны, ключ — база и ссылка.
     base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
@@ -18,6 +25,14 @@ class Counterparty(models.Model):
         "clients.Client", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     is_active = models.BooleanField(default=True)
+    # Ответ человека сильнее БИН: обмен с 1С связь не снимает.
+    decision = models.CharField(max_length=4, choices=Decision.choices, blank=True, default="")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    # БИН карточки взят у этого покупателя: «Вернуть» снимает и его.
+    filled_bin = models.BooleanField(default=False)
 
     class Meta:
         constraints = [

@@ -657,7 +657,7 @@ p.muted.pair-note {
   justify-content: space-between;
   min-width: 0;
   padding: 12px;
-  background: var(--field-bg);
+  background: var(--surface-2);
   border-radius: var(--r-s);
 }
 .side-text {
@@ -680,6 +680,32 @@ p.muted.pair-note {
   -webkit-line-clamp: 3;
   line-clamp: 3;
   -webkit-box-orient: vertical;
+}
+
+/* Покупатель 1С без карточки (T72): название и сумма в 1 строке, похожие карточки ниже. */
+.buyer-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.buyer-head small {
+  grid-column: 1 / -1;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.side.buyer-card {
+  flex-direction: row;
+  align-items: center;
+}
+.buyer-card > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.buyer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
 }
 
 /* Очередь справочника */
@@ -5934,6 +5960,13 @@ p.order-debt {
 .stat-tile span {
   font-size: var(--t-s);
   color: var(--ink-2);
+}
+/* Плитка ведёт к своему списку: «›» после подписи. Без знака нажимаемую плитку не отличить от
+   простого числа, на телефоне курсора нет (T62, круг 70). */
+button.stat-tile > span:first-child::after {
+  content: "\00a0›" / "";
+  font-weight: 700;
+  color: var(--accent);
 }
 /* Сумма до 999 млн входит в плитку всегда: в узкой плитке все числа мельче, до 16 px. 44 px — поля,
    рамка и зазор плитки, 7.2 — ширина «987 654 321 ₸» в долях кегля (T62, круг 47). */

@@ -126,6 +126,17 @@ export type Pair = {
   high: Client;
   needs_head: boolean;
 };
+// Покупатель 1С без карточки CRM (T72): продажи за год и похожие карточки.
+export type Buyer = {
+  id: number;
+  name: string;
+  bin: string;
+  sum: string;
+  sales: number;
+  last_on: string;
+  cards: { reason: string; client: Client }[];
+};
+export type BuyerPage = { total: number; items: Buyer[] };
 export type PairPage = { total: number; items: Pair[] };
 
 export type GroupItem = { id: number; code: string; is_main: boolean; prices: number };

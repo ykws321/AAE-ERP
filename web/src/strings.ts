@@ -1,6 +1,6 @@
 // Все тексты экрана лежат в этом файле. Компонент не содержит текст на русском языке.
 
-import { DOT, formatCount, formatMoney } from "./format";
+import { DOT, formatCount, formatMoney, quoted } from "./format";
 
 // Средняя сумма в подсказке — без тиынов.
 const wholeMoney = (value?: string) =>
@@ -43,7 +43,7 @@ export const t = {
     railClose: "Свернуть меню",
     account: "Учётная запись",
     myProfile: "Мой профиль",
-    openPlace: (name: string) => `Открыть «${name}»`,
+    openPlace: (name: string) => `Открыть ${quoted(name)}`,
     // Вкладка открыта со старой версией (D-218).
     newVersion: "CRM обновилась",
     newVersionHint: "Откроется этот же раздел",
@@ -198,7 +198,7 @@ export const t = {
     title: "Второй фактор",
     gateTitle: "Настройте вход с\u00a0кодом",
     gateHint: (role: string) =>
-      `Для роли «${role}» вход требует пароль и код из приложения на телефоне. Без кода разделы не откроются.`,
+      `Для роли ${quoted(role)} вход требует пароль и код из приложения на телефоне. Без кода разделы не откроются.`,
     steps: [
       "Установите приложение кодов: Google Authenticator, Microsoft Authenticator или 2FAS.",
       "В приложении нажмите «+» и отсканируйте QR-код.",
@@ -386,6 +386,7 @@ export const t = {
     bad_mapping: "Укажите колонку названия или колонку телефона. 1 колонка служит 1 полю.",
     import_closed: "Эта загрузка уже выполнена.",
     pair_closed: "На этот вопрос уже ответили.",
+    buyer_closed: "Покупатель уже связан с карточкой или отмечен. Обновите список.",
     needs_head: "У пары больше 1 менеджера. Этот вопрос решает РОП.",
     name_required: "Введите название клиента.",
     bad_bin: "Проверьте БИН или ИИН: 12\u00a0цифр, контрольная цифра должна сойтись.",
@@ -1248,7 +1249,7 @@ export const t = {
     idleHint:
       "Каждая открытая сделка имеет следующую задачу. Поставьте задачу или закройте сделку.",
     numberPaused: (title: string, reason: string, moment: string) =>
-      `Номер «${title}» на паузе с ${moment}: он не пишет первым. ${reason}. Проверьте номер: «Сообщения» → «Номера».`,
+      `Номер ${quoted(title)} на паузе с ${moment}: он не пишет первым. ${reason}. Проверьте номер: «Сообщения» → «Номера».`,
   },
   // Экран дня по роли (S46): блоки менеджера, руководителя группы и РОП.
   roleDay: {
@@ -1309,7 +1310,7 @@ export const t = {
       `клиентов:\u00a0${formatCount(clients)}\u00a0· строк:\u00a0${formatCount(lines)}`,
     missingNone: "Склад не отмечал «Товара нет».",
     waitingList: (count: number) => `Лист ожидания, клиентов:\u00a0${formatCount(count)}.`,
-    funnel: (name: string) => `Воронка «${name}»`,
+    funnel: (name: string) => `Воронка ${quoted(name)}`,
     stageLate: (count: number) => `просрочено:\u00a0${formatCount(count)}`,
     openFunnel: "Открыть воронку",
     // Деньги компании (S47): подпись и пометка плитки по ключу метрики отчётов.
@@ -1544,7 +1545,7 @@ export const t = {
     progressLabel: "Агент изучает диалоги",
     files: "Файлы в\u00a0ответах менеджеров",
     fileLine: (kind: string, name: string, count: string) =>
-      name ? `${kind} «${name}»\u00a0—\u00a0${count}` : `${kind}\u00a0—\u00a0${count}`,
+      name ? `${kind} ${quoted(name)}\u00a0—\u00a0${count}` : `${kind}\u00a0—\u00a0${count}`,
     study: "Изучить диалоги",
     restudy: "Изучить заново",
     restudyAsk:
@@ -2308,7 +2309,7 @@ export const t = {
       `На складе ${amount(shelf, unit)}\u00a0· с\u00a0документами\u00a0${amount(docs, unit)}`,
     stockAt: (moment: string) => `Остатки 1С на ${moment}`,
     showLine: "Показать",
-    showLineHint: (name: string) => `Показать строку «${name}»`,
+    showLineHint: (name: string) => `Показать строку ${quoted(name)}`,
     equals: (quantity: string, unit: string) => `= ${amount(quantity, unit)}`,
     packsLine: (packs: string, label: string, quantity: string, unit: string) =>
       `${packs} × ${label} = ${amount(quantity, unit)}`,
@@ -2393,7 +2394,8 @@ export const t = {
     // Продажи 1С клиента за всё время (S06): документы 1С, а не заказы CRM.
     sales1c: {
       title: "Продажи в\u00a01С",
-      empty: "В 1С продаж этому клиенту нет или клиент ещё не связан с контрагентом 1С по БИН.",
+      empty:
+        "В\u00a01С продаж этому клиенту нет, или карточка не связана с покупателем\u00a01С. Связь даёт БИН в карточке. Нет БИН\u00a0— руководитель связывает их в «Клиентах»: «Покупатели\u00a01С без карточки».",
       year: (year: number, sales: string, returns: string, sum: string) =>
         `${year}: реализаций ${sales}, ${returns && `возвратов ${returns}, `}сумма ${sum}\u00a0₸`,
       sale: "Реализация",
@@ -2907,7 +2909,8 @@ export const t = {
     activated: (month: string) => `Сетка в работе с ${month}.`,
     copied: "Копия сохранена как черновик.",
     removed: "Черновик удалён.",
-    removeAsk: (name: string) => `Черновик сетки «${name}» удалится. Вернуть его нельзя. Удалить?`,
+    removeAsk: (name: string) =>
+      `Черновик сетки ${quoted(name)} удалится. Вернуть его нельзя. Удалить?`,
     test: "Проверка на истории",
     testHint:
       "CRM считает бонус по этим правилам за прошлые месяцы и сравнивает с сеткой, что действовала тогда. Правила не сохраняются и в работу не идут. Маржа 1С идёт менеджеру клиента: владельцу последнего заказа или сделки клиента в CRM.",
@@ -3051,6 +3054,7 @@ export const t = {
     clients_total: "Клиентов в\u00a0базе",
     cards_full: "Полные карточки",
     pairs_open: "Вопросы «похожие клиенты»",
+    buyers_loose: "Покупатели\u00a01С без карточки",
     filled: "Заполнено",
     products_total: "Товаров в\u00a0справочнике",
     extra_codes: "Лишние коды\u00a01С",
@@ -3451,7 +3455,7 @@ export const t = {
     // Включено, а номер не отправляет.
     held: "Не отправляет: номер выключен или на паузе",
     heldHint: (channel: string) =>
-      `Сообщения не уходят: номер «${channel}» не отправляет. Он отключён, на паузе или отправка с него выключена. Проверьте его в «Сообщения» → «Номера». Когда номер заработает, кампания продолжится сама.`,
+      `Сообщения не уходят: номер ${quoted(channel)} не отправляет. Он отключён, на паузе или отправка с него выключена. Проверьте его в «Сообщения» → «Номера». Когда номер заработает, кампания продолжится сама.`,
     views: {
       draft: "Черновики",
       approval: "Ждут РОП",
@@ -3525,7 +3529,7 @@ export const t = {
     groupWithout: "Не берёт группу",
     segmentProduct: (segment: string, product: string) => `${segment}: ${product}`,
     segmentWhite: (have: string, without: string) =>
-      `Белое пятно: берёт «${have}», не берёт «${without}»`,
+      `Белое пятно: берёт ${quoted(have)}, не берёт ${quoted(without)}`,
     newButton: "Новая кампания",
     newTitle: "Новая кампания",
     editTitle: "Правка кампании",
@@ -3883,7 +3887,7 @@ export const t = {
     cancel: "Отменить заявку",
     cancelAsk: "Отменить заявку на образцы?",
     issueAsk: (client: string) =>
-      `Образцы для «${client}» отданы? Отменить выдачу нельзя, менеджер получит задачу узнать отзыв.`,
+      `Образцы для ${quoted(client)} отданы? Отменить выдачу нельзя, менеджер получит задачу узнать отзыв.`,
     issue: "Образцы выданы",
     openDeal: "Открыть сделку",
     lines: (count: number) => `Товаров:\u00a0${formatCount(count)}`,
@@ -4013,6 +4017,7 @@ export const t = {
     "campaigns.campaign": "Кампания",
     "campaigns.chain": "Цепочка",
     "clients.importbatch": "Загрузка клиентов",
+    "ledger.counterparty": "Покупатель\u00a01С",
     "clients.clientpair": "Пара похожих клиентов",
     "prospects.criteria": "Критерии поиска компаний",
     "prospects.prospect": "Компания из поиска",
@@ -4128,6 +4133,7 @@ export const t = {
     decision: "Решение",
     source: "Источник",
     absorbed: "Присоединён",
+    buyer: "Покупатель\u00a01С",
     auto: "Сама CRM",
     reasons: "Причины",
     restored: "Восстановлено",
@@ -4384,6 +4390,9 @@ export const t = {
     "clients.pair_different": "Клиенты отмечены как разные",
     "clients.pair_reopened": "Вопрос о похожих клиентах возвращён",
     "clients.updated": "Клиент изменён",
+    "clients.buyer_linked": "Карточка связана с\u00a0покупателем\u00a01С",
+    "clients.buyer_skipped": "Покупателю\u00a01С карточка не\u00a0нужна",
+    "clients.buyer_reopened": "Покупатель\u00a01С снова без карточки",
     "console.secret_cleared": "Ключ удалён",
     "console.secret_set": "Ключ задан",
     "deals.created": "Сделка создана",
@@ -4583,7 +4592,7 @@ export const t = {
     format: "Формат файла",
     caption: "Текст сообщения",
     defaultCaption: (title: string, day: string) =>
-      `Здравствуйте! Отправляю прайс «${title}». Цены на ${day}.`,
+      `Здравствуйте! Отправляю прайс ${quoted(title)}. Цены на ${day}.`,
     sendNow: "Отправить",
     sent: (name: string) =>
       `Прайс ушёл в диалог: ${name}. Статус\u00a0— в\u00a0представлении «История».`,
@@ -4609,9 +4618,9 @@ export const t = {
     industryNew: "Новая индустрия",
     industryEdit: "Индустрия",
     industryArchiveAsk: (name: string) =>
-      `Индустрия «${name}» уйдёт из прайса и из подбора товаров. Вернуть её на экране нельзя. Убрать в архив?`,
+      `Индустрия ${quoted(name)} уйдёт из прайса и из подбора товаров. Вернуть её на экране нельзя. Убрать в архив?`,
     listArchiveAsk: (title: string) =>
-      `Шаблон «${title}» уйдёт из списка у всех. Вернуть его на экране нельзя. Убрать в архив?`,
+      `Шаблон ${quoted(title)} уйдёт из списка у всех. Вернуть его на экране нельзя. Убрать в архив?`,
     industryName: "Название",
     keywords: "Слова для подбора товаров и клиентов",
     keywordsHint:
@@ -4670,10 +4679,11 @@ export const t = {
     firstType: "Первый активный тип",
     products: "Наши товары в\u00a0изделии",
     addProduct: "Добавить товар в\u00a0техкарту",
-    qty: (name: string, unit: string) => `Расход «${name}» на 1 изделие${unit ? `, ${unit}` : ""}`,
+    qty: (name: string, unit: string) =>
+      `Расход ${quoted(name)} на 1 изделие${unit ? `, ${unit}` : ""}`,
     noLines: "Добавьте хотя бы 1 товар из каталога.",
     archiveAsk: (name: string) =>
-      `Техкарта «${name}» уйдёт из списка у всех. Вернуть её на экране нельзя. Убрать в архив?`,
+      `Техкарта ${quoted(name)} уйдёт из списка у всех. Вернуть её на экране нельзя. Убрать в архив?`,
     columns: {
       product: "Товар",
       qty: "На 1 изделие",
@@ -4692,7 +4702,7 @@ export const t = {
       segment_month: "Ёмкость сегмента в\u00a0месяц",
     } as Record<string, string>,
     perDayText: (value: string) => `${value}\u00a0шт. в день`,
-    priceTypeText: (name: string) => `цены «${name}»`,
+    priceTypeText: (name: string) => `цены ${quoted(name)}`,
     clients: (count: number) => `клиентов в сегменте:\u00a0${formatCount(count)}`,
     segmentNote: "Ёмкость сегмента\u00a0— клиенты индустрии × закуп у нас одного клиента в месяц.",
     missing: (count: number) =>
@@ -5182,10 +5192,29 @@ export const t = {
     scan: "Искать заново",
     scanning: "Поиск…",
     merged: (kept: string, gone: string) =>
-      `«${gone}» слит в карточку «${kept}». Отменить слияние можно в карточке «${kept}».`,
+      `${quoted(gone)} слит в карточку ${quoted(kept)}. Отменить слияние можно в карточке ${quoted(kept)}.`,
     scanned: (merged: number, fresh: number) =>
       `CRM слила:\u00a0${formatCount(merged)}. Новых вопросов:\u00a0${formatCount(fresh)}.`,
     likeness: (percent: number) => `Сходство ${percent}%`,
+  },
+  // Покупатели 1С без карточки CRM (T72).
+  buyers: {
+    button: (count: number) => `Покупатели\u00a01С без карточки:\u00a0${formatCount(count)}`,
+    title: "Покупатели\u00a01С без карточки",
+    hint: "Они покупали за последний год, но CRM не знает, чья это карточка. Пока связи нет, старый покупатель считается новым, а его карточка не видит прошлых продаж. Крупные покупатели сверху.",
+    left: (count: number) => `Без карточки:\u00a0${formatCount(count)}`,
+    empty: "Все покупатели\u00a01С за год связаны с карточками.",
+    bin: (code: string) => `БИН ${code}`,
+    sales: (count: number) => `продаж за год:\u00a0${formatCount(count)}`,
+    last: (day: string) => `последняя ${day}`,
+    same: "Это он",
+    pick: "Выбрать карточку",
+    create: "Создать карточку",
+    skip: "Карточка не нужна",
+    pickTitle: (name: string) => `Карточка для ${quoted(name)}`,
+    linked: (buyer: string, card: string) =>
+      `${quoted(buyer)} из\u00a01С связан с карточкой ${quoted(card)}`,
+    skipped: (buyer: string) => `${quoted(buyer)}: карточка не нужна`,
   },
   pairReasons: {
     same_phone: "общий телефон",
@@ -5258,6 +5287,12 @@ export const t = {
     empty: "Товаров пока нет.",
     emptyHint: "Товары и цены приходят из 1С. Обмен с 1С включает владелец платформы.",
     nothingFound: "По этому запросу товаров нет.",
+    lack: "Чего не хватает",
+    lackAll: "Все товары",
+    lacks: { no_pack: "Без фасовки", no_group: "Без группы", no_price: "Без цены" } as Record<
+      string,
+      string
+    >,
     columns: {
       name: "Товар",
       code: "Код\u00a01С",
@@ -5281,7 +5316,7 @@ export const t = {
     substitutes: "Замены:",
     substitute: (name: string, free: string, unit: string) =>
       `${name}\u00a0· свободно ${amount(free, unit)}`,
-    replace: (name: string) => `Заменить на «${name}»`,
+    replace: (name: string) => `Заменить на ${quoted(name)}`,
     wait: "Сообщить о\u00a0поступлении",
     waiting: "В\u00a0листе ожидания",
     lost: "Отказ клиента",
@@ -5304,16 +5339,16 @@ export const t = {
     arrivedAt: (moment: string) => `пришёл ${moment}`,
     // Черновик сообщения клиенту о приходе: менеджер правит его перед отправкой.
     draft: (product: string, quantity: string, unit: string) =>
-      `Здравствуйте! Пришёл товар «${product}». Отложить для вас ${`${quantity} ${unit}`.trim()}?`,
+      `Здравствуйте! Пришёл товар ${quoted(product)}. Отложить для вас ${`${quantity} ${unit}`.trim()}?`,
     done: "Сообщили",
     cancel: "Снять",
     edit: "Замены",
     title: (name: string) => `Замены: ${name}`,
     hint: "Форма заказа предлагает замены со свободным остатком, когда товара не хватает. Не больше 10.",
     none: "Замен нет.",
-    remove: (name: string) => `Убрать «${name}»`,
+    remove: (name: string) => `Убрать ${quoted(name)}`,
     searchHint: "Найти товар для замены",
-    add: (name: string) => `Добавить «${name}»`,
+    add: (name: string) => `Добавить ${quoted(name)}`,
     saveList: "Сохранить замены",
     // Экран закупа (S65, D-147): РОП и менеджеры по закупу.
     purchases: "Закуп: товара нет",
