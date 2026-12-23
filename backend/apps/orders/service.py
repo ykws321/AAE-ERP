@@ -39,6 +39,7 @@ from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
 from config.bases import Base
+from config.edits import need_seen
 from config.errors import ApiProblem
 from config.text import note_text, number_text, one_line
 
@@ -291,7 +292,8 @@ def set_terms(user, client_id: int, data: dict, *, request=None) -> Terms:
     if docs not in Terms.Docs.values:
         raise ApiProblem(422, "bad_docs")
     with transaction.atomic():
-        terms, _ = Terms.objects.select_for_update().get_or_create(client=client)
+        terms, made = Terms.objects.select_for_update().get_or_create(client=client)
+        need_seen(request, None if made else terms.updated_at)
         before = _terms_out(terms) if terms.updated_by_id else None
         terms.price_type, terms.deferral_days = kind, deferral
         terms.credit_limit, terms.docs, terms.updated_by = limit, docs, user
@@ -793,6 +795,7 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
         _stage(order, Stage.DRAFT)
+        need_seen(request, order.updated_at)
         reprice = False
         if "docs" in data:
             if data["docs"] not in Order.Docs.values:
@@ -830,6 +833,7 @@ def submit(user, order_id: int, *, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
         _stage(order, Stage.DRAFT)
+        need_seen(request, order.updated_at)
         # Замок товаров заказа до конца транзакции: 2 заказа не берут 1 остаток дважды (S35).
         catalog.lock_products(order.lines.values_list("product_id", flat=True))
         found = run_checks(order)
@@ -1906,6 +1910,7 @@ def view(user, order: Order) -> dict:
     both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
     return {
         **row_out(order, prices=prices),
+        "updated_at": order.updated_at,
         "client_city": order.client.city,
         "owner_id": order.owner_id,
         "price_type_id": order.price_type_id,

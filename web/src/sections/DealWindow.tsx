@@ -14,7 +14,7 @@ import {
   toLocalInput,
   today,
 } from "../format";
-import { afterMove, problemText, useAgain, usePickedInView } from "../hooks";
+import { afterMove, freshText, problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
@@ -83,7 +83,9 @@ export default function DealWindow(props: {
       show(fresh, deal ?? undefined);
       setChanged(true);
     }
-    setFault(fresh ? { at: "/stage", text: t.stepGone } : { at, text: problemText(problem) });
+    setFault(
+      fresh ? { at: "/stage", text: freshText(problem) } : { at, text: problemText(problem) },
+    );
   }
 
   async function send(path: string, body: object = {}, part?: Element | null) {

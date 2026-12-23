@@ -92,7 +92,7 @@ function IndustryEditor(props: {
     try {
       const path = start ? `${API}/industries/${start.id}` : `${API}/industries`;
       const body = { name, keywords, groups, related, products, excluded };
-      props.onClose(await postJson<PriceSetup>(path, body));
+      props.onClose(await postJson<PriceSetup>(path, body, start?.updated_at));
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -415,6 +415,7 @@ export default function PriceIndustries(props: {
           onClose={(setup) => {
             setOpen(null);
             if (setup) props.onChanged(setup);
+            else props.onReload();
           }}
         />
       )}

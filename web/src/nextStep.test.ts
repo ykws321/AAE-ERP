@@ -147,9 +147,7 @@ test("претензия: «Передать на проверку» снача�
   await put(holding("недовес"), "недовес 2 кг");
   await press(t.claims.toCheck);
   expect(places()).toEqual(["/claims/4", "/claims/4/to-check"]);
-  expect(net.posts[0][1]).toEqual({
-    ...{ order_id: 7, product_id: 9, batch: "11/03", problem: "недовес 2 кг" },
-  });
+  expect(net.posts[0][1]).toEqual({ problem: "недовес 2 кг" }); // только правка (D-236)
 });
 
 test("претензия без правок уходит 1 запросом, «Сохранить» только пишет", async () => {
@@ -159,9 +157,7 @@ test("претензия без правок уходит 1 запросом, «
   expect(places()).toEqual(["/claims/4/to-check"]);
   net.posts = [];
   await press(t.claims.save);
-  expect(net.posts).toEqual([
-    ["/claims/4", { order_id: 7, product_id: 9, batch: "11/03", problem: "недовес" }],
-  ]);
+  expect(net.posts).toEqual([["/claims/4", {}]]);
 });
 
 // Правка руками: курсор вошёл в поле, затем текст. Крестик спрашивает о незаписанном.
@@ -369,7 +365,7 @@ test("срок этапа «1,5 дня» — 1,5 дня, а не 15", async () =
     "/deals/settings",
     {
       stages: [{ funnel: "new_client", stage: "lead", minutes: 2189 }],
-      rhythm: { factor: "1.5", days: 1000 },
+      rhythm: { days: 1000 }, // соседнее поле не тронуто и не уходит (D-236)
     },
   ]);
   net.answer = (path) => path;

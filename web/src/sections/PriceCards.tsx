@@ -60,10 +60,10 @@ function CardEditor(props: {
   const industries = props.setup.industries;
   const lost = new Set(start?.lines.filter((line) => line.gone).map((line) => line.product_id));
 
-  async function send(path: string, body: object) {
+  async function send(path: string, body: object, seen?: string) {
     setBusy(true);
     try {
-      props.onClose(await postJson<Cards>(path, body));
+      props.onClose(await postJson<Cards>(path, body, seen));
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -72,7 +72,7 @@ function CardEditor(props: {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    void send(start ? `${API}/${start.id}` : API, cardBody(draft));
+    void send(start ? `${API}/${start.id}` : API, cardBody(draft), start?.updated_at);
   }
 
   return (
@@ -352,6 +352,7 @@ export default function PriceCards(props: { setup: PriceSetup }) {
           onClose={(data) => {
             setOpen(null);
             if (data) setView(data);
+            else setRound((value) => value + 1);
           }}
         />
       )}

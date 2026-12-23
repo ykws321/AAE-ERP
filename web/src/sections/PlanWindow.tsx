@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { cleanNumber, formatStamp, monthName } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { afterMove, freshText, problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { same, windowSaved } from "../typed";
 import type { PlanLine, PlanView } from "../types";
@@ -45,18 +45,21 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     };
   }, [props.month, again]);
 
-  async function run(path: string, body: object, done: string, before?: () => Promise<unknown>) {
+  const url = `${API}/${props.month}`;
+  async function run(work: () => Promise<PlanView>, done: string) {
     setBusy(true);
     setError("");
     setNote("");
     try {
-      await before?.();
-      show(await postJson<PlanView>(path, body));
+      show(await work());
       windowSaved();
       setNote(done);
       setChanged(true);
     } catch (problem) {
-      setError(problemText(problem));
+      // План изменил другой человек, а здесь ничего не набрано: окно показывает свежий план.
+      const fresh = await afterMove(problem, () => getJson<PlanView>(url));
+      if (fresh) show(fresh);
+      setError(fresh ? freshText(problem) : problemText(problem));
     } finally {
       setBusy(false);
     }
@@ -91,8 +94,10 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     return lines;
   }
 
-  const url = `${API}/${props.month}`;
-  const save = () => void run(url, { lines: typedLines() }, p.saved);
+  // Время правки плана, который человек видит. Плана ещё нет — null (D-236).
+  const seen = data?.updated_at ?? null;
+  const write = (lines: PlanLine[]) => postJson<PlanView>(url, { lines }, seen);
+  const save = () => void run(() => write(typedLines()), p.saved);
   // Утверждают то, что стоит на экране: набранные и не записанные цели сначала пишутся (D-210).
   function approve() {
     const lines = typedLines();
@@ -100,9 +105,10 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     const key = (line: PlanLine) =>
       `${line.metric}|${line.owner_id ?? ""}|${line.group}|${Number(line.target)}`;
     const changed = edit && !same(lines.map(key).sort(), written.map(key).sort());
-    void run(`${url}/approve`, {}, p.approvedDone, () =>
-      changed ? postJson(url, { lines }) : Promise.resolve(),
-    );
+    void run(async () => {
+      const at = changed ? (await write(lines)).updated_at : seen;
+      return postJson<PlanView>(`${url}/approve`, {}, at);
+    }, p.approvedDone);
   }
 
   const edit = data?.can_edit ?? false;

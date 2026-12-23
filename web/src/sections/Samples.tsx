@@ -4,7 +4,15 @@ import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, cleanNumber, formatPack, momentFact } from "../format";
-import { afterMove, problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
+import {
+  afterMove,
+  freshText,
+  problemText,
+  useAgain,
+  usePulse,
+  useSearch,
+  useSize,
+} from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
@@ -122,7 +130,7 @@ export function SampleWindow(props: {
         setItem(fresh);
         setTech(fresh.tech_note);
         setChanged(true);
-        setNote({ ok: false, text: t.stepGone });
+        setNote({ ok: false, text: freshText(problem) });
       } else setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);

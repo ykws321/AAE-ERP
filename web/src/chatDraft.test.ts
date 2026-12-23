@@ -272,3 +272,28 @@ test("«Сайт»: ушли из раздела с правкой — черн�
   expect(net.posts.map((post) => post.path)).toEqual(["/api/v1/site/draft"]);
   expect(net.posts[0].body.draft).toEqual({ ...site.draft, layout: "task" });
 });
+
+// Safari до 26.2 не знает field-sizing: на таком iPhone из ответа в 5 строк видна была 1 (круг 63).
+test("поле ответа растёт с текстом и в старом Safari", async () => {
+  const lines = vi
+    .spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
+    .mockImplementation(function (this: HTMLTextAreaElement) {
+      // Браузер не отдаёт высоту меньше той, что уже стоит у поля.
+      const own = Number.parseInt(this.style.height) || 0;
+      return Math.max(own, 20 + 20 * this.value.split("\n").length);
+    });
+  vi.stubGlobal("CSS", { supports: () => false });
+  await open();
+  await to(0);
+  await put(field(), "Цена\nна глазурь\nи какао");
+  expect(field().style.height).toBe("80px");
+  await put(field(), "Цена");
+  expect(field().style.height).toBe("40px");
+  await act(async () => root.render(null));
+  vi.stubGlobal("CSS", { supports: () => true });
+  await open();
+  await to(0);
+  expect(field().style.height).toBe(""); // новый браузер растит поле сам
+  vi.unstubAllGlobals();
+  lines.mockRestore();
+});

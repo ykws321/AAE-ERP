@@ -1,7 +1,7 @@
 import type { Room } from "./actions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, getJson } from "./api";
-import { errorText } from "./strings";
+import { ApiError, getJson, isChanged } from "./api";
+import { errorText, t } from "./strings";
 import { typedNow } from "./typed";
 import type { Fault } from "./ui";
 
@@ -28,6 +28,7 @@ const STEP_GONE = [
   "already_packed",
   "bad_stage",
   "campaign_stage",
+  "changed_elsewhere",
   "claim_stage",
   "deal_closed",
   "merge_undone",
@@ -48,6 +49,10 @@ export async function afterMove<T>(problem: unknown, read: () => Promise<T>): Pr
     return null;
   }
 }
+
+// Почему окно показало свежую запись: шаг уже сделан или запись изменили под открытым окном (D-236).
+export const freshText = (problem: unknown): string =>
+  isChanged(problem) ? t.changedShown : t.stepGone;
 
 // То же в списке: строку уже закрыл другой человек. Отказ стоит у строки, рядом — «Обновить
 // список»: у приложения на телефоне нет кнопки обновления страницы.
@@ -389,6 +394,17 @@ export function useReveal<T extends HTMLElement>(open: unknown) {
     if (open || open === 0) box.current?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
   return box;
+}
+
+// Поле ответа растёт вместе с текстом. Safari до версии 26.2 не знает field-sizing: на таком
+// iPhone видна была 1 строка ответа из 5. Там высоту по тексту ставит код, предел — в стилях.
+export function useGrowing(fieldRef: { current: HTMLTextAreaElement | null }) {
+  useLayoutEffect(() => {
+    const box = fieldRef.current;
+    if (!box || globalThis.CSS?.supports("field-sizing", "content")) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight}px`;
+  });
 }
 
 export function useMedia(rule: string): boolean {

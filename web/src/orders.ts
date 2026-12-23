@@ -122,6 +122,49 @@ export function lineBody(line: DraftLine) {
   return body;
 }
 
+// Черновик целиком: так его пишет окно заказа и так же читает ответ сервера.
+export type DraftFields = {
+  docs: string;
+  price_type_id: number | null;
+  deferral: string;
+  note: string;
+};
+
+export function fieldsFrom(order: Order): DraftFields {
+  return {
+    docs: order.docs,
+    price_type_id: order.price_type_id,
+    deferral: String(order.deferral_days),
+    note: order.note,
+  };
+}
+
+export function draftBody(lines: DraftLine[], fields: DraftFields) {
+  return {
+    docs: fields.docs,
+    price_type_id: fields.price_type_id,
+    deferral_days: Number.parseInt(fields.deferral || "0", 10),
+    note: fields.note,
+    lines: lines.map(lineBody),
+  };
+}
+export type DraftBody = ReturnType<typeof draftBody>;
+
+// На сервере стоит то, что окно уже отправляло: «2,50» и «2.500» — 1 число, пробелы по краям
+// заметки сервер убирает.
+export function sameDraft(left: DraftBody, right: DraftBody): boolean {
+  const text = (body: DraftBody) =>
+    JSON.stringify({
+      ...body,
+      note: body.note.trim(),
+      lines: body.lines.map((line) => [
+        line.product_id,
+        ...[line.packs, line.quantity, line.price].map((value) => value && Number(value)),
+      ]),
+    });
+  return text(left) === text(right);
+}
+
 // Число без лишних нулей: «52.000» → «52», «1250.500» → «1 250,5».
 // group: false — для поля ввода, без пробелов между разрядами.
 export function plainNumber(value: string, group = true): string {

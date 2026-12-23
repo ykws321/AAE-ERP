@@ -25,6 +25,7 @@ from apps.clients import service as clients
 from apps.jobs import service as jobs
 from apps.printing import service as printing
 from config import files
+from config.edits import need_seen
 from config.errors import ApiProblem
 from config.text import number_text
 
@@ -331,6 +332,7 @@ def setup(user) -> dict:
                 # товары (T62, D-234).
                 "gone_groups": [name for name in industry.groups if name not in counts],
                 "gone_products": [pk for pk in industry.products if pk not in titles],
+                "updated_at": industry.updated_at,
             }
         )
         named.update([*industry.products, *industry.excluded])
@@ -474,6 +476,7 @@ def save_list(user, *, title, raw_spec, list_id: int | None = None, request=None
         if row is None:
             raise ApiProblem(404, "not_found")
         _may_change(user, row)
+        need_seen(request, row.updated_at)
         spec = clean_spec(raw_spec, user=user, base=row.spec)
         row.title, row.spec, row.updated_by = title, spec, user
         row.save(update_fields=["title", "spec", "updated_by", "updated_at"])
@@ -540,6 +543,7 @@ def save_industry(user, data: dict, *, industry_id: int | None = None, request=N
             row = Industry.objects.select_for_update().filter(pk=industry_id).first()
             if row is None or row.archived_at is not None:
                 raise ApiProblem(404, "not_found")
+            need_seen(request, row.updated_at)
         clean = _clean_industry(data, industry_id)
         related = clean.pop("related")
         for name, value in clean.items():
@@ -1068,6 +1072,7 @@ def save_card(user, data: dict, *, card_id: int | None = None, request=None) -> 
             row = TechCard.objects.select_for_update().filter(pk=card_id, archived_at=None).first()
             if row is None:
                 raise ApiProblem(404, "not_found")
+            need_seen(request, row.updated_at)
         clean = clean_card(data)
         for name, value in clean.items():
             setattr(row, name, value)

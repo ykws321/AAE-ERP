@@ -12,7 +12,7 @@ import {
   Unlink,
   Upload,
 } from "lucide-react";
-import { getJson, postJson, upload } from "../api";
+import { getJson, isChanged, postJson, upload } from "../api";
 import { DOT, formatMoment } from "../format";
 import { problemText, useAgain, useReveal } from "../hooks";
 import { useViews, useStartView } from "../nav";
@@ -1289,8 +1289,11 @@ export default function Site() {
   const [publishing, setPublishing] = useState(false);
   const [publishNote, setPublishNote] = useState("");
 
+  // Версия черновика, с которой человек начал правку (D-236). Ответ настроек её не меняет.
+  const [seen, setSeen] = useState<string | null>(null);
   const apply = useCallback((next: SiteState) => {
     setState(next);
+    setSeen(next.draft_at);
     setDraft(next.draft);
     setDirty(false);
   }, []);
@@ -1329,19 +1332,20 @@ export default function Site() {
   };
 
   const save = async (): Promise<SiteState> => {
-    const next = await postJson<SiteState>(`${API}/draft`, { draft });
+    const next = await postJson<SiteState>(`${API}/draft`, { draft }, seen);
     apply(next);
     return next;
   };
   // Ушли в другой раздел с правками: черновик записан, на сайт он сам не попадёт (D-210).
-  const unsaved = useRef<SiteContent | null>(null);
+  const unsaved = useRef<{ draft: SiteContent; seen: string | null } | null>(null);
   useEffect(() => {
-    unsaved.current = dirty ? draft : null;
+    unsaved.current = dirty && draft ? { draft, seen } : null;
   });
   useEffect(
     () => () => {
-      if (unsaved.current)
-        void postJson(`${API}/draft`, { draft: unsaved.current }).catch(() => undefined);
+      const left = unsaved.current;
+      if (left)
+        void postJson(`${API}/draft`, { draft: left.draft }, left.seen).catch(() => undefined);
     },
     [],
   );
@@ -1354,7 +1358,13 @@ export default function Site() {
     setBusy(name);
     setNote(null);
     work()
-      .catch((problem) => refused(problemText(problem)))
+      .catch(async (problem) => {
+        // Черновик изменил кто-то другой, а здесь правок нет: раздел показывает свежий.
+        const read = () => getJson<SiteState>(API).catch(() => null);
+        const fresh = isChanged(problem) && !dirty ? await read() : null;
+        if (fresh) apply(fresh);
+        refused(fresh ? t.changedShown : problemText(problem));
+      })
       .finally(() => setBusy(""));
   };
 
@@ -1492,8 +1502,9 @@ export default function Site() {
             onSubmit={(event) => {
               event.preventDefault();
               run("publish", async () => {
-                if (dirty) await save();
-                apply(await postJson<SiteState>(`${API}/publish`, { note: publishNote }));
+                // На сайт уходит черновик, который человек видит (D-236).
+                const at = dirty ? (await save()).draft_at : seen;
+                apply(await postJson<SiteState>(`${API}/publish`, { note: publishNote }, at));
                 setPublishNote("");
                 setPublishing(false);
                 setNote({ ok: true, text: s.published });

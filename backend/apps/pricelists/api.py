@@ -26,6 +26,7 @@ class IndustryOut(Schema):
     # Рубрики и товары индустрии, которых в прайсе больше нет (D-234).
     gone_groups: list[str]
     gone_products: list[int]
+    updated_at: datetime
 
 
 class GroupOut(Schema):

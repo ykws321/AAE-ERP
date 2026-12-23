@@ -4,13 +4,21 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { afterMove, problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
+import {
+  afterMove,
+  freshText,
+  problemText,
+  useAgain,
+  usePulse,
+  useSearch,
+  useSize,
+} from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
 import { nameText } from "../dialogName";
-import { same, windowSaved } from "../typed";
+import { onlyChanged, same, windowSaved } from "../typed";
 import {
   Empty,
   ErrorLine,
@@ -150,7 +158,7 @@ function ClaimFacts(props: {
       problem: claim.problem,
     };
     const hand = submitterOf(event)?.value === "hand";
-    props.onSave(hand && same(body, kept) ? null : body, hand);
+    props.onSave(hand && same(body, kept) ? null : kept ? onlyChanged(body, kept) : body, hand);
   }
 
   return (
@@ -238,7 +246,7 @@ export function ClaimWindow(props: {
       if (fresh) {
         setItem(fresh);
         setChanged(true);
-        setNote({ ok: false, text: t.stepGone });
+        setNote({ ok: false, text: freshText(problem) });
       } else setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);

@@ -820,6 +820,7 @@ export interface VoiceState {
 // Раздел «Прайс» (S34).
 export interface PriceIndustry {
   id: number;
+  updated_at: string;
   name: string;
   keywords: string;
   groups: string[];
@@ -1179,6 +1180,8 @@ export interface OrderTerms {
 }
 
 export interface Order extends OrderRow {
+  // Время правки: с ним уходят запись и отправка черновика (D-236).
+  updated_at: string;
   client_city: string;
   owner_id: number | null;
   price_type_id: number | null;
@@ -1604,6 +1607,7 @@ export type Campaign = {
   sent: number;
   created_by: string;
   created_at: string;
+  updated_at: string;
   approved_by: string;
   started_at: string | null;
   finished_at: string | null;
@@ -1629,7 +1633,8 @@ export type AutoMessage = {
   // Черновики кампаний по событию за 30 дней (S102); у автосообщений — null.
   drafts: number | null;
   updated_by: string;
-  updated_at: string;
+  // Пусто — текст по умолчанию, его ещё никто не правил.
+  updated_at: string | null;
 };
 
 export type AutoMessageList = { items: AutoMessage[]; days: number; can_work: boolean };

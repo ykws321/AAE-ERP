@@ -17,6 +17,7 @@ import {
 import { DOT, formatStamp } from "../format";
 import {
   afterMove,
+  freshText,
   problemText,
   useAgain,
   useDebounced,
@@ -282,7 +283,8 @@ function CampaignEditor(props: {
       subject: mailbox ? subject : "",
     };
     try {
-      const made = await postJson<Campaign>(saved ? `${API}/${saved.id}` : API, body);
+      const path = saved ? `${API}/${saved.id}` : API;
+      const made = await postJson<Campaign>(path, body, saved?.updated_at);
       props.onClose(made);
     } catch (problem) {
       setError(problemText(problem));
@@ -537,13 +539,15 @@ function CampaignWindow(props: {
     setBusy(true);
     setError("");
     try {
-      setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`));
+      // Запускают тот текст, который видят: его мог изменить другой человек (D-236).
+      const seen = action === "launch" ? campaign?.updated_at : undefined;
+      setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`, {}, seen));
       setAsking(null);
     } catch (problem) {
       const read = () => getJson<Campaign>(`${API}/${props.campaignId}`);
       const fresh = await afterMove(problem, read);
       if (fresh) setCampaign(fresh);
-      setError(fresh ? t.stepGone : problemText(problem));
+      setError(fresh ? freshText(problem) : problemText(problem));
       setAsking(null);
     } finally {
       setBusy(false);
@@ -732,7 +736,8 @@ function AutoEditor(props: {
     setError("");
     try {
       const body = { enabled, text, channel_id: channel };
-      props.onClose(await postJson<AutoMessageList>(`${API}/auto/${row.kind}`, body));
+      const path = `${API}/auto/${row.kind}`;
+      props.onClose(await postJson<AutoMessageList>(path, body, row.updated_at));
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -879,6 +884,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
           onClose={(list) => {
             setOpen(null);
             if (list) setData(list);
+            else setTurn((value) => value + 1);
           }}
         />
       )}
@@ -969,7 +975,7 @@ function ChainEditor(props: {
     try {
       const body = { name, trigger, channel_id: channel, steps, enabled };
       const url = saved ? `${API}/chains/${saved.id}` : `${API}/chains`;
-      props.onClose(await postJson<ChainList>(url, body));
+      props.onClose(await postJson<ChainList>(url, body, saved?.updated_at));
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -1206,6 +1212,7 @@ function Chains({ setup }: { setup: CampaignSetup }) {
           onClose={(list) => {
             setOpen(null);
             if (list) setData(list);
+            else setTurn((value) => value + 1);
           }}
         />
       )}
