@@ -7,7 +7,7 @@ import { moneyIn } from "../prices";
 import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
-import { useDebounced, useList } from "../hooks";
+import { useDebounced, useList, usePulse } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { Empty, ErrorLine, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
@@ -43,6 +43,8 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
     (offset) => getJson<ProductPage>("/api/v1/products", { q: query, offset, limit: 50 }),
     query,
   );
+  // Остаток и цена меняются за день: вкладка, которую оставили утром, врёт вечером.
+  usePulse(list.reload);
   const total = list.data?.total ?? 0;
   const types = list.data?.price_types ?? [];
   const columns = t.products.columns;

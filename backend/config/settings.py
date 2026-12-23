@@ -98,6 +98,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     # Закрытый и заблокированный вход данных не получает (S95).
     "apps.accounts.sessions.SessionGuard",
+    # Большое тело без входа не читается: иначе оно держит место сервера (T62, D-241).
+    "config.bodies.BigBodyGuard",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

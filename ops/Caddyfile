@@ -5,6 +5,14 @@
 {
 	{$CADDY_CERTS}
 	{$CADDY_DEFAULT_SNI}
+	# Запрос, который замолчал посередине, не держит место и память. 16 МБ за 10 минут — это
+	# 220 кбит/с: медленный телефон успевает.
+	servers {
+		timeouts {
+			read_header 30s
+			read_body 10m
+		}
+	}
 }
 
 # Сама CRM: одна и та же по адресу ПК и по имени.
@@ -20,8 +28,18 @@
 
 	# Сервер: API, консоль платформы и её статические файлы.
 	@backend path /api/* /admin /admin/* /static/*
+	# Медленный телефон ждёт Caddy, а не сервер: запрос до 2 МБ и ответ до 8 МБ Caddy сначала
+	# берёт целиком. Файл больше идёт потоком и занимает 1 из 24 мест сервера (T62, D-241);
+	# от человека без входа сервер такое тело не читает (backend/config/bodies.py).
+	# Больше буфер не ставить: он лежит в памяти службы web, её предел — mem_limit в compose.yml.
 	handle @backend {
-		reverse_proxy backend:8000
+		request_body {
+			max_size 64MB
+		}
+		reverse_proxy backend:8000 {
+			request_buffers 2MB
+			response_buffers 8MB
+		}
 	}
 
 	# Веб-приложение.

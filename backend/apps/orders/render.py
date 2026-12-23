@@ -31,34 +31,6 @@ def _terms(paper: dict) -> str:
     return "Оплата: предоплата" if days == 0 else f"Оплата: отсрочка {days} дн. от отгрузки"
 
 
-def _table(rows: list[list], widths: list[float], *, right: tuple[int, ...] = ()):
-    from reportlab.platypus import LongTable, Paragraph, TableStyle
-
-    look = printing.styles()
-    cells = []
-    for number, row in enumerate(rows):
-        style = look["head"] if number == 0 else look["text"]
-        cells.append(
-            [
-                Paragraph(printing.esc(value), look["right"] if at in right and number else style)
-                for at, value in enumerate(row)
-            ]
-        )
-    table = LongTable(cells, colWidths=widths, repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("LINEBELOW", (0, 0), (-1, 0), 0.8, look["ink"]),
-                ("LINEBELOW", (0, 1), (-1, -1), 0.3, look["line"]),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("TOPPADDING", (0, 0), (-1, -1), 3),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-            ]
-        )
-    )
-    return table
-
-
 def order_pdf(paper: dict) -> bytes:
     """Копия заказа для клиента: товары, количество, цена, сумма, условия оплаты."""
     from reportlab.lib.units import mm
@@ -76,13 +48,12 @@ def order_pdf(paper: dict) -> bytes:
                 line["name"],
                 _quantity(line),
                 price,
-                printing.money(line["amount"], currency),
+                # Цены нет — нет и суммы: «0» читался как «бесплатно» (T62, круг 67).
+                printing.money(line["amount"], currency) if line["price"] is not None else "—",
             ]
         )
     rows.append(["", "Итого", "", "", printing.money(paper["total"], currency)])
-    width = printing.width()
-    widths = [8 * mm, 0, 46 * mm, 26 * mm, 28 * mm]
-    widths[1] = width - sum(widths)
+    table, wide = printing.table(rows, grow=1, right=(3, 4), total=True)
     story = [
         Paragraph(printing.COMPANY, look["small"]),
         Paragraph(printing.esc(title), look["title"]),
@@ -92,8 +63,8 @@ def order_pdf(paper: dict) -> bytes:
     ]
     if paper["manager"]:
         story.append(Paragraph(printing.esc(f"Менеджер: {paper['manager']}"), look["small"]))
-    story += [Spacer(1, 4 * mm), _table(rows, widths, right=(3, 4))]
-    return printing.document(title, story, footer=NOTICE)
+    story += [Spacer(1, 4 * mm), table]
+    return printing.document(title, story, footer=NOTICE, wide=wide)
 
 
 def picking_pdf(paper: dict) -> bytes:
@@ -106,9 +77,7 @@ def picking_pdf(paper: dict) -> bytes:
     rows = [["№", "Код", "Товар", "Количество", "Собрано"]]
     for line in paper["lines"]:
         rows.append([str(line["position"]), line["code"], line["name"], _quantity(line), ""])
-    width = printing.width()
-    widths = [8 * mm, 18 * mm, 0, 50 * mm, 18 * mm]
-    widths[2] = width - sum(widths)
+    table, wide = printing.table(rows, grow=2, box=4)
     story = [
         Paragraph(printing.COMPANY, look["small"]),
         Paragraph(printing.esc(title), look["title"]),
@@ -118,5 +87,5 @@ def picking_pdf(paper: dict) -> bytes:
     ]
     if paper["note"]:
         story.append(Paragraph(printing.esc(f"Заметка: {paper['note']}"), look["text"]))
-    story += [Spacer(1, 4 * mm), _table(rows, widths)]
-    return printing.document(title, story, footer=PICK_NOTICE)
+    story += [Spacer(1, 4 * mm), table]
+    return printing.document(title, story, footer=PICK_NOTICE, wide=wide)

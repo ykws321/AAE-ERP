@@ -23,6 +23,7 @@ const row = (id: number) => ({
   ...{ total: null, lines: [], segment: "all", channel: "Проба", reasons: [], contacts: [] },
   ...{ stage: "closed", status: "requested" },
 });
+const bare = { prices: [], other_codes: [], substitutes: [], pack_size: null };
 const rows = () => Array.from({ length: net.total }, (_, id) => row(id));
 const named = () => rows().map((one) => ({ ...one, client: one.name }));
 const whole = () => rows().map((one) => ({ ...one, client: { id: one.id, name: one.name } }));
@@ -54,6 +55,10 @@ const routes: Record<string, (query: Query) => unknown> = {
     counts: { draft: net.total },
   }),
   "/clients": () => ({ items: rows(), total: net.total, cities: [], statuses: [] }),
+  "/products": () => ({
+    items: rows().map((one) => ({ ...one, code: "1", unit: "кг", ...bare })),
+    ...{ total: net.total, price_types: [], synced_at: null, stock_at: null },
+  }),
 };
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
@@ -134,6 +139,7 @@ const SCREENS: [string, Load, string, string, string][] = [
   ["Претензии", () => import("./sections/Claims"), "check", "/claims", ".deal-card"],
   ["Кампании", () => import("./sections/Campaigns"), "draft", "/campaigns", ".deal-card"],
   ["Клиенты", () => import("./sections/Clients"), "list", "/clients", ".row"],
+  ["Товары", () => import("./sections/Products"), "list", "/products", ".row"],
   ["Воронка", () => import("./sections/Funnel"), "board", "/deals/board", ".deal-card"],
 ];
 

@@ -226,12 +226,17 @@ export function isChanged(problem: unknown): boolean {
   return problem instanceof ApiError && problem.code === "changed_elsewhere";
 }
 
+// Больше этого сервер не примет ни в одном разделе. Отказ приходил после всей отправки: на
+// медленной связи человек ждал минуты и узнавал предел в конце (T62, круг 67).
+export const UPLOAD_MAX = 16 * 1024 * 1024;
+
 // Отправка файла. Браузер сам ставит заголовок Content-Type с границей частей.
 export async function upload<T>(
   path: string,
   file: File,
   fields: Record<string, string> = {},
 ): Promise<T> {
+  if (file.size > UPLOAD_MAX) throw new ApiError(413, "file_too_big");
   const form = new FormData();
   form.append("file", file);
   for (const [name, value] of Object.entries(fields)) form.append(name, value);

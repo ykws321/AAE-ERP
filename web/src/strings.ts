@@ -95,6 +95,10 @@ export const t = {
     purchaser: "Закуп",
   } as Record<string, string>,
   loading: "Загрузка…",
+  // Файлы уходят по очереди (T62): на медленной связи видно, что отправка идёт и сколько осталось.
+  sendingFile: (at: number, total: number) =>
+    total > 1 ? `Отправляем ${formatCount(at)} из\u00a0${formatCount(total)}…` : "Отправляем…",
+  filesFailed: (names: string[], reason: string) => `${names.join(", ")}: ${reason}`,
   // Подбор товара или клиента в форме.
   lookup: {
     busy: "Ищу…",
@@ -2243,7 +2247,7 @@ export const t = {
       manager: "Менеджер",
       date: "Дата",
     },
-    linesCount: (count: number) => `строк:\u00a0${formatCount(count)}`,
+    linesCount: (count: number) => `Товаров:\u00a0${formatCount(count)}`,
     reserveTill: (moment: string) => `резерв до ${moment}`,
     reserveReleased: "резерв снят",
     dueOn: (day: string) => `оплата до ${day}`,
@@ -2285,6 +2289,8 @@ export const t = {
     stockBoth: (shelf: string, docs: string, unit: string) =>
       `На складе ${amount(shelf, unit)}\u00a0· с\u00a0документами\u00a0${amount(docs, unit)}`,
     stockAt: (moment: string) => `Остатки 1С на ${moment}`,
+    showLine: "Показать",
+    showLineHint: (name: string) => `Показать строку «${name}»`,
     equals: (quantity: string, unit: string) => `= ${amount(quantity, unit)}`,
     packsLine: (packs: string, label: string, quantity: string, unit: string) =>
       `${packs} × ${label} = ${amount(quantity, unit)}`,
@@ -3771,7 +3777,8 @@ export const t = {
     create: "Принять претензию",
     photos: "Фото",
     addPhoto: "Добавить фото",
-    photoHint: "Фото товара, упаковки и этикетки с партией. До 10\u00a0фото.",
+    photoHint:
+      "Фото товара, упаковки и этикетки с партией. До\u00a010\u00a0фото, каждое до 16\u00a0МБ.",
     toCheck: "Передать на проверку",
     check: "Итог проверки",
     checkHint: "Что нашли в\u00a0партии: технолог и\u00a0склад",

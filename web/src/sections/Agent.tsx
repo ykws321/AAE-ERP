@@ -5,7 +5,7 @@ import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatCount, formatDate, formatMoment } from "../format";
-import { problemText, useAgain, useDebounced, useList } from "../hooks";
+import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
 import { onlyChanged } from "../typed";
@@ -53,6 +53,7 @@ export default function Agent({ me }: { me: Me }) {
   const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(() => setTurn((value) => value + 1), []);
+  useDayTurn(refresh);
 
   useEffect(() => {
     let active = true;

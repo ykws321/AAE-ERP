@@ -255,6 +255,20 @@ export function isShort(line: Pick<OrderLine, "free" | "quantity"> | undefined):
   return free !== null && need !== null && free < need;
 }
 
+// Длинный заказ (T62, круг 67): 120 товаров — 25 экранов. Число товаров и сумма стоят на виду,
+// а к строке, на которую ругается проверка, ведёт кнопка.
+export const MANY_LINES = 5;
+const WRONG: Record<string, (row: OrderLine) => boolean> = {
+  product_gone: (row) => row.gone === true,
+  no_price: (row) => row.price === null,
+  manual_price: (row) => row.manual && row.price !== null,
+  stock_short: isShort,
+};
+// Первая строка, о которой говорит проверка. Заказ короткий — строка и так на экране.
+export function wrongLine(code: string, rows: OrderLine[]): OrderLine | undefined {
+  return rows.length > MANY_LINES && WRONG[code] ? rows.find(WRONG[code]) : undefined;
+}
+
 // Замена (S35): товар строки меняется на замену, количество в базовой единице то же.
 // Замена уже есть в заказе: строка уходит, её количество прибавляется к строке замены.
 export function replaceLine(

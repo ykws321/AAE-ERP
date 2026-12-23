@@ -5,7 +5,7 @@ import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "
 import { getJson, postJson, upload } from "../api";
 import { useViews, useStartView } from "../nav";
 import type { Me } from "../api";
-import { problemText, useDebounced, useList, useSearch, PICK } from "../hooks";
+import { problemText, useDayTurn, useDebounced, useList, useSearch, PICK } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
@@ -265,20 +265,21 @@ export default function Documents({ me }: { me: Me }) {
   const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
   const [added, setAdded] = useState<{ done: number; failed: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const list = useList<LibraryFile, LibraryPage>(
     (offset) => getJson<LibraryPage>(API, { q: query, kind, archived: String(archived), offset }),
     `${query}|${kind}|${archived}`,
   );
+  useDayTurn(list.reload); // «срок истёк» считается от сегодня
   const total = list.data?.total ?? 0;
 
   async function add(files: File[]) {
-    setBusy(true);
     setAdded(null);
     const failed: string[] = [];
     let done = 0;
-    for (const file of files) {
+    for (const [at, file] of files.entries()) {
+      setBusy(t.sendingFile(at + 1, files.length));
       try {
         await upload(API, file, { kind: newKind });
         done += 1;
@@ -287,7 +288,7 @@ export default function Documents({ me }: { me: Me }) {
       }
     }
     setAdded({ done, failed });
-    setBusy(false);
+    setBusy("");
     list.reload();
   }
 
@@ -299,13 +300,13 @@ export default function Documents({ me }: { me: Me }) {
             <button
               className="primary with-icon"
               type="button"
-              disabled={busy}
+              disabled={busy !== ""}
               aria-haspopup="true"
               aria-expanded={kindMenu !== null}
               onClick={(event) => setKindMenu(kindMenu ? null : event.currentTarget)}
             >
               <Upload aria-hidden="true" />
-              {busy ? t.loading : l.upload}
+              {busy || l.upload}
             </button>
             {kindMenu && (
               <Flyout anchor={kindMenu} label={l.uploadKind} onClose={closeKinds}>

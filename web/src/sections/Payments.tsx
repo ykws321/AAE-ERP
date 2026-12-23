@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { getJson, postJson } from "../api";
 import { useViews, useStartView } from "../nav";
 import { formatDate, shiftDay, today } from "../format";
-import { problemText, usePulse, useReveal } from "../hooks";
+import { problemText, usePulse, useReveal, useToday } from "../hooks";
 import { money } from "../orders";
 import { METHODS, onecText, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
@@ -26,7 +26,10 @@ type Mark = { state: string; method?: string; wait_until?: string; note?: string
 // Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки за день и перенесённых.
 export default function Payments(props: { me: Me }) {
   const [scope, setScope] = useStartView("day");
-  const [day, setDay] = useState(() => today());
+  // Сегодня идёт за часами, а день, который выбрал человек, стоит.
+  const now = useToday();
+  const [picked, setPicked] = useState("");
+  const day = picked || now;
   const [data, setData] = useState<PayChecks | null>(null);
   // Отметка не записана: отказ стоит в строке оплаты, пока человек не отметит снова или не уйдёт
   // с этого дня. Вверху списка его принимали за отказ всей страницы (T62, круг 45).
@@ -103,8 +106,11 @@ export default function Payments(props: { me: Me }) {
             <input
               type="date"
               value={day}
-              max={shiftDay(today(), 1)}
-              onChange={(event) => event.target.value && setDay(event.target.value)}
+              max={shiftDay(now, 1)}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next) setPicked(next === now ? "" : next);
+              }}
             />
           </label>
           {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
@@ -117,7 +123,7 @@ export default function Payments(props: { me: Me }) {
         <ul className="pay-list">
           {shown.map((row) => (
             <PayRow
-              key={row.id}
+              key={`${now}:${row.id}`}
               row={row}
               canMark={canMark}
               refused={<FaultLine fault={failed} at={place(row)} />}

@@ -1,6 +1,7 @@
 import type { Room } from "./actions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, getJson, isChanged } from "./api";
+import { today } from "./format";
 import { errorText, t } from "./strings";
 import { typedNow } from "./typed";
 import type { Fault } from "./ui";
@@ -245,7 +246,9 @@ export function useList<Item, Data extends Page<Item>>(
 // Экран очереди узнаёт о новом сам (D-211): раз в минуту, при возврате во вкладку и когда
 // появилась сеть. Открыто окно или человек печатает — экран под рукой не меняется.
 export const PULSE_MS = 60_000;
-export function usePulse(refresh: () => void) {
+// Отчёт считается дольше очереди и нужен реже: раз в 10 минут.
+export const SLOW_PULSE_MS = 600_000;
+export function usePulse(refresh: () => void, every = PULSE_MS) {
   const latest = useRef(refresh);
   useEffect(() => {
     latest.current = refresh;
@@ -258,9 +261,9 @@ export function usePulse(refresh: () => void) {
       latest.current();
     };
     const shown = () => {
-      if (Date.now() - last >= PULSE_MS) beat();
+      if (Date.now() - last >= every) beat();
     };
-    const timer = window.setInterval(beat, PULSE_MS);
+    const timer = window.setInterval(beat, every);
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("online", beat);
     return () => {
@@ -268,7 +271,26 @@ export function usePulse(refresh: () => void) {
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("online", beat);
     };
-  }, []);
+  }, [every]);
+}
+
+// Сегодня по часам компании. Вкладку не закрывают на ночь: утром «За день» стоял на вчерашнем
+// числе, а новых отгрузок в нём не было (T62, круг 67). День меняется, когда руки свободны.
+export function useToday(): string {
+  const [day, setDay] = useState(() => today());
+  usePulse(() => setDay(today()));
+  return day;
+}
+
+// Наступил новый день — список читается заново.
+export function useDayTurn(refresh: () => void) {
+  const day = useToday();
+  const seen = useRef(day);
+  useEffect(() => {
+    if (seen.current === day) return;
+    seen.current = day;
+    refresh();
+  }, [day, refresh]);
 }
 
 // Число непрочитанных диалогов для меню (T66). Меню не двигает строки под рукой, поэтому число
@@ -301,10 +323,12 @@ export function useUnread(on: boolean, has: boolean): [number, (count: number) =
   return [count, setCount];
 }
 
-// Поле поиска не в счёт: запрос тот же, строки обновятся под ним.
+// Поле поиска и дата отбора не в счёт: запрос тот же, строки обновятся под ним. Курсор остаётся в
+// дате отбора часами, и список под ней стоял старым.
 function handsBusy(): boolean {
   if (document.querySelector("dialog[open]")) return true;
   const at = document.activeElement;
+  if (at?.matches('[type="date"]') && at.closest(".pay-bar, .toolbar")) return false;
   return Boolean(at?.matches('textarea, input:not([type="search"], [type="checkbox"])'));
 }
 
