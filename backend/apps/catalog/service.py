@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
-from apps.audit.service import named, record
+from apps.audit.service import EVERYONE, named, record
 from config.bases import Base
 from config.errors import ApiProblem
 
@@ -28,10 +28,10 @@ from .models import (
 )
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Product, "name")
-named(PriceType, "name")
-named(PriceSheet, "file_name")
-named(PriceRow, "name")
+named(Product, "name", seen=EVERYONE)
+named(PriceType, "name", seen=EVERYONE)
+named(PriceSheet, "file_name", seen="catalog_queue")
+named(PriceRow, "name", seen="catalog_queue")
 
 EMPTY_REF = "00000000-0000-0000-0000-000000000000"
 UNITS = "Catalog_КлассификаторЕдиницИзмерения"

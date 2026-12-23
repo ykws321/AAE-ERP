@@ -17,7 +17,7 @@ from config.errors import ApiProblem
 from .models import Grid, Line, Plan
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Grid, "name")
+named(Grid, "name", seen="reports")
 
 MAX_TARGET = Decimal("999999999999.99")
 MAX_AMOUNT = Decimal("999999999.99")

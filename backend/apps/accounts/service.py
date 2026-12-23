@@ -17,7 +17,7 @@ from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.audit.service import events, named, record
+from apps.audit.service import EVERYONE, events, named, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
@@ -42,7 +42,7 @@ from .roles import (
 )
 
 # Чем журнал действий называет записи модуля (D-238).
-named(User, "first_name", "last_name", instead=("email",), sep=" ")
+named(User, "first_name", "last_name", instead=("email",), sep=" ", seen=EVERYONE)
 
 SETUP_LOCK = 7301  # номер замка базы на время первого запуска
 OWNER = Role.PLATFORM_OWNER

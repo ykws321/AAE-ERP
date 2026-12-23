@@ -27,7 +27,7 @@ from . import text as texts
 from .models import LibraryFile
 
 # Чем журнал действий называет записи модуля (D-238).
-named(LibraryFile, "title")
+named(LibraryFile, "title", seen="documents")
 
 PAGE = 50
 MAX_TITLE = 160

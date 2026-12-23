@@ -26,8 +26,8 @@ from . import source
 from .models import Criteria, CriteriaVersion, Prospect
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Criteria, "name")
-named(Prospect, "name")
+named(Criteria, "name", seen="clients")
+named(Prospect, "name", seen="clients")
 
 PAGE = 50
 MAX_TOUCH = 50  # компаний в 1 нажатии «Написать первым»

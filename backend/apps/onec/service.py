@@ -26,7 +26,7 @@ from config.errors import ApiProblem
 from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
 
 # Чем журнал действий называет записи модуля (D-238).
-named(ConnectorToken, "name")
+named(ConnectorToken, "name", seen="console")
 
 MAX_RECORDS = 500  # столько записей принимает 1 запрос
 BUILD_LOCK = 7303  # номер замка базы на время сборки таблиц из сырого слоя

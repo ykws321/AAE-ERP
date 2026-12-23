@@ -6,31 +6,47 @@ from django.conf import settings
 from django.db.models import CharField, Q
 from django.db.models.functions import Cast
 
+from apps.accounts.permissions import sections_of
+
 from .models import AuditLog
 
 # Имя — подпись в строке журнала: урок агента и задача бывают длиной в абзац.
 NAME_LENGTH = 120
-# Чем назвать запись модуля: «clients.client» → модель, поля имени, запасное поле, разделитель.
+# Чем назвать запись модуля: «clients.client» → модель, поля имени, запасное поле, разделитель,
+# кому видно имя.
 KINDS: dict[str, tuple] = {}
 USER = settings.AUTH_USER_MODEL.lower()
+# Имя без тайны: сотрудник и товар.
+EVERYONE = None
 
 
-def named(model, *fields: str, instead: tuple = (), sep: str = " · ") -> None:
+def named(model, *fields: str, seen, instead: tuple = (), sep: str = " · ") -> None:
     """Модуль говорит журналу, как назвать свою запись словами (D-238).
 
     «Клиент № 114» человеку ничего не говорит: номеров клиентов на экранах нет.
     instead — чем назвать запись без имени, по порядку: имя собеседника, потом его телефон.
-    Выражение вместо поля даёт код, который знает экран: поиск его не смотрит."""
-    KINDS[model._meta.label_lower] = (model, fields, instead, sep)
+    Выражение вместо поля даёт код, который знает экран: поиск его не смотрит.
+    seen — кому видна сама запись: EVERYONE, код раздела или функция (человек) → его записи.
+    Журнал не показывает имя того, что человеку закрыто: там остаётся номер."""
+    KINDS[model._meta.label_lower] = (model, fields, instead, sep, seen)
 
 
-def names(kind: str, ids) -> dict[int, str]:
+def _seen(kind: str, user):
+    """Записи вида, которые видит user. Раздела нет — пусто."""
+    model, *_, seen = KINDS[kind]
+    if callable(seen):
+        return seen(user)
+    rows = model._base_manager.all()
+    return rows if seen is EVERYONE or seen in sections_of(user) else rows.none()
+
+
+def names(kind: str, ids, user) -> dict[int, str]:
     """Имена записей 1 вида: 1 запрос на список. Вида или имени нет — номера в ответе нет."""
     if kind not in KINDS or not ids:
         return {}
-    model, fields, instead, sep = KINDS[kind]
+    _, fields, instead, sep, _ = KINDS[kind]
     found = {}
-    rows = model._base_manager.filter(pk__in=ids).values_list("pk", *fields, *instead)
+    rows = _seen(kind, user).filter(pk__in=ids).values_list("pk", *fields, *instead)
     for pk, *values in rows:
         own, spare = values[: len(fields)], values[len(fields) :]
         name = sep.join(filter(None, own)) or next(filter(None, spare), "")
@@ -39,10 +55,10 @@ def names(kind: str, ids) -> dict[int, str]:
     return found
 
 
-def matching(text: str) -> Q:
+def matching(text: str, user) -> Q:
     """Записи журнала о том, чьё имя содержит все слова text, и действия такого сотрудника."""
     rows = Q()
-    for kind, (model, fields, instead, _) in KINDS.items():
+    for kind, (_, fields, instead, _, _) in KINDS.items():
         texts = [field for field in (*fields, *instead) if isinstance(field, str)]
         match = Q()
         for word in text.split():
@@ -50,7 +66,7 @@ def matching(text: str) -> Q:
             for field in texts:
                 one |= Q(**{f"{field}__folded": word})
             match &= one
-        found = model._base_manager.filter(match)
+        found = _seen(kind, user).filter(match)
         keys = found.annotate(audit_key=Cast("pk", CharField())).values("audit_key")
         rows |= Q(object_type=kind, object_id__in=keys)
         if kind == USER:

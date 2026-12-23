@@ -14,7 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import named, record
+from apps.audit.service import EVERYONE, named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -27,10 +27,14 @@ from config.undo import need_undo
 from .models import Ask, Docs, Lost, Pair, Waiting
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Waiting, "client__name", "product__name")
-named(Lost, "client__name", "name")
-named(Pair, "product__name", "other__name")
-named(Ask, "name")
+named(Waiting, "client__name", "product__name", seen="clients")
+named(Lost, "client__name", "name", seen="clients")
+named(Pair, "product__name", "other__name", seen=EVERYONE)
+named(
+    Ask,
+    "name",
+    seen=lambda user: Ask.objects.filter(message__dialog__in=channels.visible_dialogs(user)),
+)
 
 ARRIVALS_JOB = "demand.arrivals"
 # Срез остатков 1С приходит раз в 5 минут (D-115): проверка прихода идёт так же часто.

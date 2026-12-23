@@ -717,6 +717,12 @@ def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe
     for text, total in ((f"Заказ № {number}", 1), ("серикк дана", 2), ("дана нурлан", 0),
                         ("8 701 555 00", 2), ("8 701 555 00 33", 0), ("5550", 0)):  # fmt: skip
         assert client.get(f"{API}/list", {"q": text}).json()["total"] == total, text
+    # Склад телефонов не видит: поиск не подтверждает ему, чей это номер. Имя клиента работает.
+    chat.login(client, people["storekeeper"])
+    for text, total in (("8 701 555 00 11", 0), ("кондит", 1)):
+        assert client.get(f"{API}/list", {"q": text}).json()["total"] == total, text
+        assert len(client.get("/api/v1/stock/orders", {"q": text}).json()["items"]) == total, text
+    chat.login(client, people["director"])
     # «²» — не цифра для int(), 20 цифр — больше bigint: поиск отвечает, а не падает.
     assert client.get(f"{API}/list", {"q": "²"}).json()["total"] == 0
     assert client.get(f"{API}/list", {"q": "№ " + "9" * 20}).json()["total"] == 0

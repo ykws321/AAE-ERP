@@ -22,9 +22,14 @@ from . import funnels, rhythm
 from .models import Deal, Rhythm, Setting, Task
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Deal, "client__name")
+named(Deal, "client__name", seen=lambda user: visible(user))
 # Задача этапа без своих слов: код «воронка_этап», слова знает экран.
-named(Task, "title", instead=(Concat("deal__funnel", Value("_"), "kind"),))
+named(
+    Task,
+    "title",
+    instead=(Concat("deal__funnel", Value("_"), "kind"),),
+    seen=lambda user: Task.objects.filter(deal__in=visible(user)),
+)
 
 User = get_user_model()
 # Роли, за которыми закрепляют сделку.

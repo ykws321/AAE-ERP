@@ -34,10 +34,10 @@ from . import render
 from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
 
 # Чем журнал действий называет записи модуля (D-238).
-named(PriceList, "title")
-named(Industry, "name")
-named(Sending, "client__name")
-named(TechCard, "name")
+named(PriceList, "title", seen="prices")
+named(Industry, "name", seen="prices")
+named(Sending, "client__name", seen=lambda user: _sendings(user))
+named(TechCard, "name", seen="prices")
 
 COLUMNS = ("code", "article", "pack", "unit", "period")
 SORTS = ("group", "name")
@@ -630,6 +630,11 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
            data={"rows": row.rows, "format": fmt, "dialog": dialog.pk,
                  "digest": hashlib.sha256(data).hexdigest()[:16]})  # fmt: skip
     return row
+
+
+def _sendings(user):
+    rows = Sending.objects.all()
+    return rows if has_action(user, "prices.history") else rows.none()
 
 
 def history(user, *, client_id: int | None = None, mine: bool = False,

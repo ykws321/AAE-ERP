@@ -26,10 +26,10 @@ from .models import (
 )
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Client, "name")
-named(ClientPair, "low__name", "high__name")
-named(MergeRecord, "kept__name")
-named(ImportBatch, "file_name")
+named(Client, "name", seen="clients")
+named(ClientPair, "low__name", "high__name", seen="clients")
+named(MergeRecord, "kept__name", seen="clients")
+named(ImportBatch, "file_name", seen="clients")
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 # Отметка в журнале: менеджера в карточке заменил или убрал не руководитель (D-204).

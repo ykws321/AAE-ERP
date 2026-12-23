@@ -31,7 +31,7 @@ from config.errors import ApiProblem
 from .models import Check, Setting
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Check, "client__name")
+named(Check, "client__name", seen=lambda user: _visible(user))
 
 # Оплаты 1С за PAY_DAYS дней до сегодня: оплата бывает раньше отгрузки (предоплата).
 PAY_DAYS = 62
@@ -380,11 +380,13 @@ def soon() -> None:
     jobs.enqueue(SYNC_JOB, key=f"{SYNC_JOB}:after_onec")
 
 
+def _visible(user):
+    rows = Check.objects.all()
+    return rows if has_action(user, "payments.all") else rows.filter(owner=user)
+
+
 def _scoped(user):
-    rows = Check.objects.filter(gone=False)
-    if not has_action(user, "payments.all"):
-        rows = rows.filter(owner=user)
-    return rows
+    return _visible(user).filter(gone=False)
 
 
 def _need_check(user) -> None:

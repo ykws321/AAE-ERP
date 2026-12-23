@@ -22,13 +22,17 @@ from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Fact, Launch, LearnCall, Lesson, Policy, Profile, Run, Skill, Study
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Launch, "name")
-named(Skill, "title")
-named(Lesson, "text")
-named(Profile, "client__name")
-named(Fact, "profile__client__name")
-named(Run, "dialog__client__name")
-named(Study, "channel__title")
+named(Launch, "name", seen="agent")
+named(Skill, "title", seen="agent")
+named(Lesson, "text", seen="agent")
+named(Profile, "client__name", seen="clients")
+named(Fact, "profile__client__name", seen="clients")
+named(
+    Run,
+    "dialog__client__name",
+    seen=lambda user: Run.objects.filter(dialog__in=channels.visible_dialogs(user)),
+)
+named(Study, "channel__title", seen="agent")
 
 # Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
 channels.message_received.connect(runner.on_message, dispatch_uid="agent.on_message")

@@ -34,7 +34,7 @@ from . import content, worker
 from .models import Ask, Lead, Photo, Site, Version
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Lead, "name")
+named(Lead, "name", seen="site")
 
 LEADS_JOB = "website.leads"
 LEADS_EVERY = 120

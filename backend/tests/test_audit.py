@@ -5,7 +5,8 @@ from datetime import timedelta
 from django.contrib import admin
 from django.utils import timezone
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import Role, SectionOff, User
+from apps.accounts.roles import ALL_SECTIONS
 from apps.audit import api, service
 from apps.audit.admin import AuditLogAdmin
 from apps.audit.models import AuditLog
@@ -299,14 +300,54 @@ def test_search_does_not_widen_the_scope(client, make_user):
     assert actions(client, q="правка", actions="clients.updated") == []
 
 
-def test_every_kind_of_the_journal_has_a_name(db):
+def test_journal_hides_names_of_closed_records(client, make_user):
+    """Имя видит тот, кому открыта сама запись (D-238). Остальным журнал оставляет номер."""
+    manager = make_user(role=Role.MANAGER)
+    other = make_user(email="m2@example.kz", role=Role.MANAGER)
+    cafe = Client.objects.create(name="Кафе «Арай»")
+    mine = Channel.objects.create(title="Мой номер", code="mine")
+    mine.members.create(user=manager)
+    alien = Channel.objects.create(title="Номер директора", code="alien")
+    near = Dialog.objects.create(channel=mine, chat_id="1", title="Асель")
+    far = Dialog.objects.create(channel=alien, chat_id="2", title="Арай Личная")
+    deal = Deal.objects.create(client=cafe, stage_at=NOW, owner=other)
+    order = Order.objects.create(client=cafe, stage_at=NOW, owner=other)
+    do_login(client, manager.email)
+    AuditLog.objects.all().delete()
+    # Свои прошлые действия: сделку и заказ потом передали, на чужой номер доступ сняли.
+    record("deals.closed", actor=manager, obj=deal)
+    record("orders.created", actor=manager, obj=order)
+    record("chat.linked", actor=manager, obj=far, data={"channel": alien.pk, "dialog": far.pk})
+    record("chat.created", actor=manager, obj=near, data={"channel": mine.pk})
+    record("clients.updated", actor=manager, obj=cafe)
+
+    named = {code: (row["object_name"], row["names"]) for code, row in rows_of(client).items()}
+    assert named == {
+        "deals.closed": ("", {}),
+        "orders.created": ("", {}),
+        "chat.linked": ("", {}),
+        "chat.created": ("Асель", {"channel": "Мой номер"}),
+        "clients.updated": ("Кафе «Арай»", {}),
+    }
+    # Поиском закрытое имя тоже не подобрать.
+    assert actions(client, q="арай") == ["clients.updated"]
+    # Раздел «Клиенты» у человека убран: имени клиента в журнале нет.
+    SectionOff.objects.create(user=manager, code="clients")
+    assert rows_of(client)["clients.updated"]["object_name"] == ""
+    assert actions(client, q="арай") == []
+
+
+def test_every_kind_of_the_journal_has_a_name(make_user):
     """Номер в подробностях и в поиске знает свою модель: опечатка в виде молчала бы."""
     assert set(api.KEYS.values()) - set(service.KINDS) == set()
-    for kind, (model, fields, instead, _) in service.KINDS.items():
+    everyone = [make_user(email=f"{role}@example.kz", role=role) for role in Role.values]
+    for kind, (model, *_, seen) in service.KINDS.items():
         assert model._meta.label_lower == kind
-        # Поле есть, и поиск по нему работает.
-        assert service.names(kind, []) == {}
-        list(model._base_manager.values_list(*fields, *instead)[:1])
+        # Кому видно имя: всем, раздел с настоящим кодом или функция модуля.
+        assert seen is service.EVERYONE or callable(seen) or seen in ALL_SECTIONS, kind
+        # Поля есть, и правило видимости работает для каждой роли.
+        for person in everyone:
+            assert service.names(kind, [10**6], person) == {}
 
 
 def test_routine_exchange_stays_out_of_the_first_page(client, make_user):

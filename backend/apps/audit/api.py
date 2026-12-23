@@ -114,7 +114,7 @@ def _numbers(row: AuditLog):
                 yield path, kind, ids
 
 
-def _names(rows: list[AuditLog]) -> dict[str, dict[int, str]]:
+def _names(rows: list[AuditLog], user) -> dict[str, dict[int, str]]:
     """Имена всех записей страницы: 1 запрос на вид, а не на строку."""
     wanted = defaultdict(set)
     for row in rows:
@@ -122,7 +122,7 @@ def _names(rows: list[AuditLog]) -> dict[str, dict[int, str]]:
             wanted[row.object_type].add(int(row.object_id))
         for _, kind, ids in _numbers(row):
             wanted[kind].update(ids)
-    return {kind: service.names(kind, ids) for kind, ids in wanted.items()}
+    return {kind: service.names(kind, ids, user) for kind, ids in wanted.items()}
 
 
 def _said(row: AuditLog, names: dict) -> dict[str, str]:
@@ -134,20 +134,21 @@ def _said(row: AuditLog, names: dict) -> dict[str, str]:
     return said
 
 
-def _search(text: str, actions: str) -> Q:
+def _search(text: str, actions: str, user) -> Q:
     """Слово человека: подпись действия, сотрудник, имя клиента или товара, номер, подробности."""
     number = record_number(text)
     if number:
         # «327» — это номер, а не кусок размера файла «132700».
         found = Q(object_id=number) | Q(data__iregex=rf"\m{number}\M")
         # Телефон: им назван диалог без имени. Короткое число в именах — вес и размер товара.
-        return found | service.matching(number) if len(number) >= PHONE_DIGITS else found
+        known = len(number) >= PHONE_DIGITS
+        return found | service.matching(number, user) if known else found
     return (
         Q(action__in=[code for code in actions.split(",") if code])
         | Q(action__icontains=text)
         | Q(actor_email__icontains=text)
         | Q(data__icontains=text)
-        | service.matching(text)
+        | service.matching(text, user)
     )
 
 
@@ -188,7 +189,7 @@ def list_audit(request, filters: Query[AuditFilter]):
         rows = rows.filter(actor_email=filters.actor)
     text = " ".join(filters.q.split())
     if text:
-        rows = rows.filter(_search(text, filters.actions))
+        rows = rows.filter(_search(text, filters.actions, request.user))
     elif not modules:
         rows = rows.exclude(action__in=ROUTINE)
     if filters.day_from:
@@ -196,7 +197,7 @@ def list_audit(request, filters: Query[AuditFilter]):
     if filters.day_to:
         rows = rows.filter(created_at__date__lte=filters.day_to)
     page = list(rows[: filters.limit])
-    names = _names(page)
+    names = _names(page, request.user)
     return [_out(row, names) for row in page]
 
 
@@ -214,6 +215,6 @@ def people(request):
     order = F("actor").asc(nulls_first=True)
     pairs = rows.order_by("actor_email", order).values_list("actor_email", "actor").distinct()
     found = dict(pairs)
-    names = service.names(service.USER, {pk for pk in found.values() if pk})
+    names = service.names(service.USER, {pk for pk in found.values() if pk}, request.user)
     listed = [{"email": email, "name": names.get(pk, email)} for email, pk in found.items()]
     return sorted(listed, key=lambda person: (person["name"].lower(), person["email"]))

@@ -40,8 +40,8 @@ from config.errors import ApiProblem
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Campaign, "name")
-named(Chain, "name")
+named(Campaign, "name", seen="campaigns")
+named(Chain, "name", seen="campaigns")
 
 SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city", "class_a", "waitlist",
             "product", "white_spot", "stopped")  # fmt: skip

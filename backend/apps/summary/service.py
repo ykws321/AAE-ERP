@@ -22,7 +22,14 @@ from config.errors import ApiProblem
 from .models import METRICS, Recipient, Switch
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Recipient, "user__first_name", "user__last_name", instead=("user__email",), sep=" ")
+named(
+    Recipient,
+    "user__first_name",
+    "user__last_name",
+    instead=("user__email",),
+    sep=" ",
+    seen="console",
+)
 
 MORNING = time(8, 0)
 MAX_RECIPIENTS = 5

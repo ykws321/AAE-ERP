@@ -28,7 +28,7 @@ from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from apps.accounts.permissions import has_action
+from apps.accounts.permissions import has_action, sections_of
 from apps.accounts.service import staff_named
 from apps.audit.service import history, named, record
 from apps.catalog import service as catalog
@@ -48,9 +48,9 @@ from . import render
 from .models import File, Line, Order, OrderSetting, Terms
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Order, "client__name")
-named(Terms, "client__name")
-named(File, "name")
+named(Order, "client__name", seen=lambda user: visible(user))
+named(Terms, "client__name", seen="clients")
+named(File, "name", seen=lambda user: File.objects.filter(order__in=visible(user)))
 
 Stage = Order.Stage
 # Открытые этапы: заказ ещё в работе.
@@ -1478,13 +1478,14 @@ def _has_missing():
     return Exists(Line.objects.filter(order=OuterRef("pk"), missing=True))
 
 
-def _like(text: str) -> Q:
-    """Заказ по тому, что видно в его строке: клиент, номер, менеджер. И по телефону клиента."""
+def _like(text: str, user) -> Q:
+    """Заказ по тому, что видно в его строке: клиент, номер, менеджер. И по телефону клиента —
+    тому, кому открыты клиенты: склад телефонов не видит и подобрать их поиском не может."""
     found = clients.named(text, "client__") | staff_named(text, "owner__")
     number = record_number(text)
     if number:
         found |= Q(pk=int(number))
-    phone = clients.with_phone(text)
+    phone = clients.with_phone(text) if "clients" in sections_of(user) else None
     return found if phone is None else found | Q(client__in=phone)
 
 
@@ -1500,7 +1501,7 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     rows = visible(user)
     text = one_line(q)
     if text:
-        rows = rows.filter(_like(text))
+        rows = rows.filter(_like(text, user))
     early = rows.filter(stage__in=EARLY, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
     sets = {
@@ -1535,7 +1536,7 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
         rows = rows.filter(client_id=client_id)
     text = one_line(q)
     if text:
-        rows = rows.filter(_like(text))
+        rows = rows.filter(_like(text, user))
     counts = {
         row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}
         for row in rows.values("stage").annotate(count=Count("id"), sum=Sum("total"))
