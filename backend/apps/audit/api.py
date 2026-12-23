@@ -1,13 +1,16 @@
 """Раздел «Журнал действий»: записи с фильтрами и список сотрудников журнала."""
 
+from collections import defaultdict
 from datetime import date, datetime
 
-from django.db.models import Q
+from django.db.models import F, Q
 from ninja import Query, Router, Schema
 
 from apps.accounts.models import Role
 from apps.accounts.permissions import require_section
+from config.text import record_number
 
+from . import service
 from .models import AuditLog
 
 router = Router(tags=["audit"])
@@ -17,6 +20,43 @@ router = Router(tags=["audit"])
 # и владелец платформы — все. Другая роль с журналом по правам — только свои действия.
 SALES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
 ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)
+
+# Обмен с 1С идёт каждые 5 минут: за 3 дня 874 записи против 9 действий людей (T62). «Все
+# действия» их не показывают, у обмена своё представление. Поиск находит и их.
+ROUTINE = ("onec.sync_finished", "onec.tables_rebuilt")
+
+PHONE_DIGITS = 7
+
+# Номер в подробностях записи — чей он. «модуль.поле» важнее общего поля: «to» у сделки —
+# сотрудник, у заказа — этап. Числа без вида (заказ, строка, размер) остаются числами.
+KEYS = {
+    "client": "clients.client",
+    "absorbed": "clients.client",
+    "restored": "clients.client",
+    "low": "clients.client",
+    "high": "clients.client",
+    "owner": "accounts.user",
+    "user": "accounts.user",
+    "members": "accounts.user",
+    "deals.from": "accounts.user",
+    "deals.to": "accounts.user",
+    "deals.task": "deals.task",
+    "deal": "deals.deal",
+    "dialog": "channels.dialog",
+    "channel": "channels.channel",
+    "product": "catalog.product",
+    "other": "catalog.product",
+    "catalog.before": "catalog.product",
+    "catalog.after": "catalog.product",
+    "price_type_id": "catalog.pricetype",
+    "library.file": "library.libraryfile",
+    "orders.file": "orders.file",
+    "prices.list": "pricelists.pricelist",
+    "prices.industries": "pricelists.industry",
+    "agent.launch": "agent.launch",
+    "agent.lesson": "agent.lesson",
+    "summary.recipient": "summary.recipient",
+}
 
 
 def _scope(rows, user):
@@ -35,6 +75,9 @@ class AuditOut(Schema):
     action: str
     object_type: str
     object_id: str
+    # Имя объекта и имена вместо номеров в data. Записи уже нет — пусто, экран покажет номер.
+    object_name: str
+    names: dict[str, str]
     data: dict
     ip: str | None
 
@@ -46,11 +89,69 @@ class AuditFilter(Schema):
     groups: str = ""
     actor: str = ""
     q: str = ""
+    # Коды действий, чьи русские подписи подошли под q: слова действий знает только экран.
+    actions: str = ""
     day_from: date | None = None
     day_to: date | None = None
 
 
-def _out(row: AuditLog) -> dict:
+def _ids(value) -> list[int]:
+    items = value if isinstance(value, list) else [value]
+    return items if all(type(item) is int for item in items) else []
+
+
+def _kind(action: str, key: str) -> str:
+    return KEYS.get(f"{action.split('.')[0]}.{key}") or KEYS.get(key, "")
+
+
+def _numbers(row: AuditLog):
+    """Номера подробностей: путь поля, вид записи, номера. Условия клиента лежат внутри поля."""
+    for key, value in row.data.items():
+        inner = value.items() if isinstance(value, dict) else ()
+        for path, name, item in [(key, key, value), *((f"{key}.{k}", k, v) for k, v in inner)]:
+            kind, ids = _kind(row.action, name), _ids(item)
+            if kind and ids:
+                yield path, kind, ids
+
+
+def _names(rows: list[AuditLog]) -> dict[str, dict[int, str]]:
+    """Имена всех записей страницы: 1 запрос на вид, а не на строку."""
+    wanted = defaultdict(set)
+    for row in rows:
+        if row.object_id.isdecimal():
+            wanted[row.object_type].add(int(row.object_id))
+        for _, kind, ids in _numbers(row):
+            wanted[kind].update(ids)
+    return {kind: service.names(kind, ids) for kind, ids in wanted.items()}
+
+
+def _said(row: AuditLog, names: dict) -> dict[str, str]:
+    said = {}
+    for path, kind, ids in _numbers(row):
+        known = names[kind]
+        if any(pk in known for pk in ids):
+            said[path] = ", ".join(known.get(pk, str(pk)) for pk in ids)
+    return said
+
+
+def _search(text: str, actions: str) -> Q:
+    """Слово человека: подпись действия, сотрудник, имя клиента или товара, номер, подробности."""
+    number = record_number(text)
+    if number:
+        # «327» — это номер, а не кусок размера файла «132700».
+        found = Q(object_id=number) | Q(data__iregex=rf"\m{number}\M")
+        # Телефон: им назван диалог без имени. Короткое число в именах — вес и размер товара.
+        return found | service.matching(number) if len(number) >= PHONE_DIGITS else found
+    return (
+        Q(action__in=[code for code in actions.split(",") if code])
+        | Q(action__icontains=text)
+        | Q(actor_email__icontains=text)
+        | Q(data__icontains=text)
+        | service.matching(text)
+    )
+
+
+def _out(row: AuditLog, names: dict) -> dict:
     person = row.actor
     name = f"{person.first_name} {person.last_name}".strip() if person else ""
     return {
@@ -61,6 +162,10 @@ def _out(row: AuditLog) -> dict:
         "action": row.action,
         "object_type": row.object_type,
         "object_id": row.object_id,
+        "object_name": names.get(row.object_type, {}).get(int(row.object_id), "")
+        if row.object_id.isdecimal()
+        else "",
+        "names": _said(row, names),
         "data": row.data,
         "ip": row.ip,
     }
@@ -83,21 +188,32 @@ def list_audit(request, filters: Query[AuditFilter]):
         rows = rows.filter(actor_email=filters.actor)
     text = " ".join(filters.q.split())
     if text:
-        rows = rows.filter(
-            Q(action__icontains=text) | Q(actor_email__icontains=text) | Q(data__icontains=text)
-        )
+        rows = rows.filter(_search(text, filters.actions))
+    elif not modules:
+        rows = rows.exclude(action__in=ROUTINE)
     if filters.day_from:
         rows = rows.filter(created_at__date__gte=filters.day_from)
     if filters.day_to:
         rows = rows.filter(created_at__date__lte=filters.day_to)
-    return [_out(row) for row in rows[: filters.limit]]
+    page = list(rows[: filters.limit])
+    names = _names(page)
+    return [_out(row, names) for row in page]
 
 
-@router.get("/actors", response=list[str])
+class PersonOut(Schema):
+    email: str
+    name: str
+
+
+@router.get("/people", response=list[PersonOut])
 @require_section("audit")
-def actors(request):
-    """Почты сотрудников, которые есть в журнале: список для фильтра."""
-    rows = _scope(AuditLog.objects.exclude(actor_email=""), request.user).values_list(
-        "actor_email", flat=True
-    )
-    return sorted(set(rows.distinct()))
+def people(request):
+    """Сотрудники, которые есть в журнале: список для фильтра. Имя — как в строке журнала."""
+    rows = _scope(AuditLog.objects.exclude(actor_email=""), request.user)
+    # Почту удалённого сотрудника занял новый: имя берётся у того, кто есть.
+    order = F("actor").asc(nulls_first=True)
+    pairs = rows.order_by("actor_email", order).values_list("actor_email", "actor").distinct()
+    found = dict(pairs)
+    names = service.names(service.USER, {pk for pk in found.values() if pk})
+    listed = [{"email": email, "name": names.get(pk, email)} for email, pk in found.items()]
+    return sorted(listed, key=lambda person: (person["name"].lower(), person["email"]))

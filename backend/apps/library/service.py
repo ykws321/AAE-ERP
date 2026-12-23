@@ -16,7 +16,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Length
 from django.utils import timezone
 
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.jobs import service as jobs
@@ -25,6 +25,9 @@ from config.text import one_line
 
 from . import text as texts
 from .models import LibraryFile
+
+# Чем журнал действий называет записи модуля (D-238).
+named(LibraryFile, "title")
 
 PAGE = 50
 MAX_TITLE = 160

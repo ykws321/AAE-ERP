@@ -93,6 +93,12 @@ FAX_WORDS = {"ф", "факс", "fax"}
 
 CHAR_FIX = str.maketrans({"\xa0": " ", "​": "", "‒": "-", "–": "-", "—": "-", "‑": "-"})
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# wa.me/77010000001, api.whatsapp.com/send?phone=%2B77010000001&text=…
+WHATSAPP_LINK = re.compile(
+    r"(?:https?://)?(?:www\.)?"
+    r"(?:wa\.me/|(?:api|web)\.whatsapp\.com/send/?\?(?:\S*&)?phone=)(?:\+|%2B)?(\d{10,15})\S*",
+    re.IGNORECASE,
+)
 LINK = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+\.(?:kz|com|ru|net|org)\b(?:/\S*)?", re.I)
 # Номер: цифры, скобки, дефисы и 1–2 пробела внутри. 3 пробела и буква делят номера.
 NUMBER = re.compile(r"\+?[\d(](?:[\d()\-]| {1,2}(?=[\d(]))*\d")
@@ -385,10 +391,15 @@ def _label(piece: str) -> str | None:
     return text
 
 
+def open_whatsapp(text: str) -> str:
+    """Ссылка WhatsApp → номер из неё: клиент присылает ссылку, а не цифры (T68)."""
+    return WHATSAPP_LINK.sub(r" +\1, ", text)
+
+
 def extract(text: str, city: str = "") -> Extract:
     """Делит ячейку на телефоны с подписями, почту, ссылки и остаток текста."""
     found = Extract()
-    text = text.translate(CHAR_FIX)
+    text = open_whatsapp(text.translate(CHAR_FIX))
     found.emails = EMAIL.findall(text)
     text = EMAIL.sub(" , ", text)
     found.links = [link.rstrip(".,;") for link in LINK.findall(text)]

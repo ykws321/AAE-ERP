@@ -208,6 +208,8 @@ class HistoryOut(Schema):
     action: str
     actor: str
     at: datetime
+    times: int = 1  # сколько правок подряд сделал сотрудник
+    total: str | None = None  # сумма после правки; роль без цен её не видит
 
 
 class OnecSaleOut(Schema):

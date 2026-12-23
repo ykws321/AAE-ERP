@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts import service as accounts
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.jobs import service as jobs
@@ -20,6 +20,9 @@ from apps.reports import service as reports
 from config.errors import ApiProblem
 
 from .models import METRICS, Recipient, Switch
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Recipient, "user__first_name", "user__last_name", instead=("user__email",), sep=" ")
 
 MORNING = time(8, 0)
 MAX_RECIPIENTS = 5

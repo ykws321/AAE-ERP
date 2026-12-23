@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
+from apps.audit.service import record
 from apps.catalog.models import Price, PriceType, Product
 from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client, Contact
@@ -707,6 +708,15 @@ def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe
     assert client.get(f"{API}/list?stage=nope").json() == {"error": "bad_stage"}
     assert client.get(f"{API}/list?q=№ {number}").json()["total"] == 1
     assert client.get(f"{API}/list?q=кондит&stage=draft").json()["total"] == 1
+    # Строка заказа ищется тем, что в ней видно (T62): номер с экрана, менеджер, телефон клиента.
+    staff = people["manager"]
+    staff.first_name, staff.last_name = "Дана", "Серікқызы"
+    staff.save()
+    Contact.objects.create(client=cafe, phone="+77015550011")
+    Contact.objects.create(client=cafe, phone="+77015550022")  # 2 телефона — не 2 строки
+    for text, total in ((f"Заказ № {number}", 1), ("серикк дана", 2), ("дана нурлан", 0),
+                        ("8 701 555 00", 2), ("8 701 555 00 33", 0), ("5550", 0)):  # fmt: skip
+        assert client.get(f"{API}/list", {"q": text}).json()["total"] == total, text
     # «²» — не цифра для int(), 20 цифр — больше bigint: поиск отвечает, а не падает.
     assert client.get(f"{API}/list", {"q": "²"}).json()["total"] == 0
     assert client.get(f"{API}/list", {"q": "№ " + "9" * 20}).json()["total"] == 0
@@ -1014,3 +1024,46 @@ def test_one_shared_warehouse_serves_both_docs_modes(client, people, kinds, shop
     assert client.get(f"{API}/{new_order(client, cafe)['id']}").json()["stock_at"] is not None
     StockLine.objects.all().delete()
     assert client.get(f"{API}/products", {"id": shop["glaze"].pk}).json()[0]["stock"] is None
+
+
+def test_history_folds_repeated_edits_and_keeps_the_start(client, people, cafe):
+    """Автосохранение пишет запись на каждую правку. Начало заказа видно и после 60 правок (T62)."""
+    chat.login(client, people["manager"])
+    order_id = new_order(client, cafe)["id"]
+    order = Order.objects.get(pk=order_id)
+
+    def edit(actor, total, times=1):
+        for number in range(times):
+            record("orders.changed", actor=actor, obj=order,
+                   data={"lines": 1, "total": str(total + number)})  # fmt: skip
+
+    def story():
+        rows = client.get(f"{API}/{order_id}").json()["history"]
+        return [(row["action"], row["actor"], row["times"], row["total"]) for row in rows]
+
+    manager, head = people["manager"], people["head"]
+    names = {"manager": service.person(manager), "head": service.person(head)}
+    edit(manager, 100, times=60)
+    edit(head, 500)
+    edit(manager, 700, times=2)
+    assert story() == [
+        ("orders.changed", names["manager"], 2, "701"),  # сумма — после последней правки
+        ("orders.changed", names["head"], 1, "500"),
+        ("orders.changed", names["manager"], 60, "159"),
+        ("orders.created", names["manager"], 1, None),
+    ]
+    # Другие действия не складываются: 2 отгрузки подряд — 2 строки.
+    for _ in range(2):
+        record("orders.shipped", actor=manager, obj=order, data={"total": "5"})
+    assert story()[:2] == [("orders.shipped", names["manager"], 1, None)] * 2
+    # Строк больше предела: середина уходит, начало остаётся.
+    for number in range(40):
+        edit(head if number % 2 else manager, number)
+    rows = story()
+    assert len(rows) == service.STORY_SHOWN and rows[-1][0] == "orders.created"
+
+    # Кладовщик цен не видит: суммы в истории нет.
+    Order.objects.filter(pk=order_id).update(stage=Order.Stage.SHIPMENT)
+    chat.login(client, people["storekeeper"])
+    rows = client.get(f"{API}/{order_id}").json()["history"]
+    assert rows and {row["total"] for row in rows} == {None}

@@ -16,6 +16,7 @@ from apps.clients.models import Client
 from apps.deals.models import Deal, Rhythm, Task
 from apps.demand.models import Ask
 from apps.orders.models import Order
+from apps.reports import export as report_file
 from apps.reports import service as reports
 from apps.samples.models import SampleRequest
 
@@ -188,9 +189,7 @@ def test_report_table_says_how_many_rows_are_hidden(monkeypatch, owner):
     assert all(set(table) == {"key", "columns", "rows", "total"} for table in shown)
     # В Excel уходят все строки: файл берут, чтобы видеть список целиком.
     built = {}
-    monkeypatch.setattr(
-        reports.report_file, "build", lambda data, *args, **kw: built.update(data) or b""
-    )
+    monkeypatch.setattr(report_file, "build", lambda data, *args, **kw: built.update(data) or b"")
     reports.export(owner, "products")
     assert [size(table["rows"]) for table in built["tables"]] == [400, 12, 3]
 

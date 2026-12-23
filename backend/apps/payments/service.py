@@ -20,7 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.jobs import service as jobs
 from apps.ledger import service as ledger
 from apps.onec import service as onec
@@ -29,6 +29,9 @@ from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import Check, Setting
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Check, "client__name")
 
 # Оплаты 1С за PAY_DAYS дней до сегодня: оплата бывает раньше отгрузки (предоплата).
 PAY_DAYS = 62

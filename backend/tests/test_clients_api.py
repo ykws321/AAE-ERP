@@ -515,3 +515,13 @@ def test_risk_view_lists_clients_out_of_rhythm_worst_first(client, head, make_us
     assert client.get(URL).status_code == 200
     answer = client.get(URL, {"kind": "risk"})
     assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+
+
+def test_whatsapp_link_is_a_phone(client, head):
+    """Клиент прислал ссылку wa.me: форма и поле «Телефон» берут из неё номер (T68)."""
+    link = "https://wa.me/77010000001?text=10kg"
+    made = post_json(client, URL, {"name": "Кафе", "contacts": [{"phone": link}]})
+    assert made.status_code == 200, made.json()
+    assert list(Contact.objects.values_list("phone", flat=True)) == ["+77010000001"]
+    assert service.mobile_number(link) == "+77010000001"
+    assert service.find_by_phone("wa.me/77010000001") == Client.objects.get()

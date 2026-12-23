@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.agent import service as agent
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -32,6 +32,12 @@ from config.undo import need_undo
 
 from . import render
 from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
+
+# Чем журнал действий называет записи модуля (D-238).
+named(PriceList, "title")
+named(Industry, "name")
+named(Sending, "client__name")
+named(TechCard, "name")
 
 COLUMNS = ("code", "article", "pack", "unit", "period")
 SORTS = ("group", "name")

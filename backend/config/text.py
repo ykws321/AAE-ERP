@@ -115,6 +115,11 @@ def number_text(text: str, longest: int = LONGEST_NUMBER) -> str | None:
     return digits if len(digits) == len(clean) else None
 
 
+def record_number(text: str) -> str | None:
+    """Номер записи, как его набирают и копируют с экрана: «327», «№ 327», «Заказ № 327»."""
+    return number_text(re.sub(r"^\D*№\s*", "", str(text or "")))
+
+
 def phone_like(field: str, text: str, least: int = 4) -> Q | None:
     """Условие поиска по телефону. Номер в базе — «+77010000001», а человек пишет его и «8 701…»,
     и «701 000», и с пробелами. Цифр меньше least — None: это не телефон."""

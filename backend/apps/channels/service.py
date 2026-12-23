@@ -19,7 +19,7 @@ from django.dispatch import Signal
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
@@ -29,6 +29,11 @@ from config.text import all_words, one_line, phone_like, storable
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Channel, "title")
+named(Dialog, "client__name", instead=("title", "phone"))
+named(Message, "dialog__client__name", instead=("dialog__title", "dialog__phone"))
 
 User = get_user_model()
 # Новое сообщение собеседника в системе. Агент общения слушает его через свой service.py.
@@ -930,7 +935,11 @@ def handle(body: dict) -> list[str]:
             # Рабочий номер закрыт не из системы: устройство отключили или WhatsApp закрыл доступ.
             if event["closed"] and channel.state == Channel.State.WORKING:
                 pause(channel, event["closed"])
-            if _set_state(channel, event["state"]):
+            # Раз в 50 минут WhatsApp переподключает номер за 2–3 секунды, и шлюз пишет
+            # «connecting». Номер от этого не отключился: менеджер видел отказ, а журнал получал
+            # 74 записи в день (T62). Связи нет дольше — состояние запишет чтение раз в 5 минут.
+            blink = event["state"] == Channel.State.QR and channel.state == Channel.State.WORKING
+            if not blink and _set_state(channel, event["state"]):
                 record("chat.channel_state", obj=channel, data={"state": event["state"]})
             done.append("state")
         elif event["type"] == "ack":

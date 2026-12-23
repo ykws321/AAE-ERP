@@ -20,7 +20,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from apps.accounts.permissions import has_action
 from apps.agent import service as agent
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -32,6 +32,9 @@ from config.errors import ApiProblem
 
 from . import content, worker
 from .models import Ask, Lead, Photo, Site, Version
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Lead, "name")
 
 LEADS_JOB = "website.leads"
 LEADS_EVERY = 120

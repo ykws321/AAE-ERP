@@ -3,6 +3,7 @@
 Шрифт, деньги, даты и страница PDF — общие для всех файлов: модуль printing.
 """
 
+import textwrap
 from decimal import Decimal
 
 from apps.printing import service as printing
@@ -12,7 +13,7 @@ __all__ = ["NBSP", "day", "money", "pack_text"]
 
 MIME = {
     "pdf": printing.PDF,
-    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "xlsx": printing.XLSX,
 }
 # Подписи колонок файла. Файл получает клиент: подписи на русском.
 HEADS = {
@@ -138,21 +139,29 @@ def xlsx(doc: dict) -> bytes:
     sheet = book.active
     sheet.title = "Прайс"
     heads = _heads(doc)
+    prices = len(doc["price_types"])
+    first_price = len(heads) - prices - (1 if "period" in doc["columns"] else 0)
     bold = Font(bold=True)
     sheet.append([printing.COMPANY])
     sheet.append([doc["title"]])
     sheet["A2"].font = Font(bold=True, size=14)
-    for row in _lines(doc):
-        sheet.append([row])
-    if doc["manager"]:
-        sheet.append([f"Менеджер: {doc['manager']}"])
+    for column, name in enumerate(heads, start=1):
+        size = 48 if name == HEADS["name"] else 14
+        sheet.column_dimensions[get_column_letter(column)].width = size
+    # Длинная заметка идёт строками по ширине таблицы: на печати она уходила за край листа (T62).
+    wide = int(printing.sheet_width(sheet))
+    lines = [*_lines(doc), *([f"Менеджер: {doc['manager']}"] if doc["manager"] else [])]
+    for text in lines:
+        for part in textwrap.wrap(text, wide) or [""]:
+            sheet.append([part])
     sheet.append([])
     sheet.append(heads)
     top = sheet.max_row
-    for cell in sheet[top]:
+    for number, cell in enumerate(sheet[top]):
         cell.font = bold
+        side = "right" if number >= first_price and number < first_price + prices else None
+        cell.alignment = Alignment(horizontal=side, vertical="top", wrap_text=True)
     band = PatternFill("solid", fgColor="EEF1F4")
-    first_price = len(heads) - len(doc["price_types"]) - (1 if "period" in doc["columns"] else 0)
     for section, items in _sections(doc):
         if section:
             sheet.append([section])
@@ -163,20 +172,22 @@ def xlsx(doc: dict) -> bytes:
         for item in items:
             sheet.append(_cells(doc, item, numbers=True))
             row = sheet.max_row
+            for cell in sheet[row]:
+                cell.alignment = Alignment(vertical="top", wrap_text=isinstance(cell.value, str))
             for offset, kind in enumerate(doc["price_types"]):
                 cell = sheet.cell(row, first_price + offset + 1)
                 if isinstance(cell.value, Decimal | int | float):
                     mark = CURRENCY.get(kind["currency"], kind["currency"])
-                    cell.number_format = f'# ##0.00" {mark}"' if mark else "# ##0.00"
-                    cell.alignment = Alignment(horizontal="right")
+                    base = printing.EXCEL_MONEY
+                    cell.number_format = f'{base}" {mark}"' if mark else base
+                    cell.alignment = Alignment(horizontal="right", vertical="top")
             if "period" in doc["columns"]:
                 sheet.cell(row, len(heads)).number_format = "DD.MM.YYYY"
     sheet.append([])
-    sheet.append([NOTICE])
+    for part in textwrap.wrap(NOTICE, wide):
+        sheet.append([part])
     sheet.freeze_panes = sheet.cell(top + 1, 1)
-    for column, name in enumerate(heads, start=1):
-        size = 48 if name == HEADS["name"] else 14
-        sheet.column_dimensions[get_column_letter(column)].width = size
+    sheet.print_title_rows = f"{top}:{top}"
     return printing.workbook_bytes(book)
 
 

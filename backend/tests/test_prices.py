@@ -18,6 +18,7 @@ from apps.clients.models import Client, Contact
 from apps.jobs import service as jobs
 from apps.pricelists import render, service
 from apps.pricelists.models import Industry, PriceList, Sending
+from apps.printing import service as printing
 
 from . import test_channels as chat
 from .conftest import post_json
@@ -265,7 +266,19 @@ def test_pdf_and_excel_files(client, people, kinds, shop, trade):
     assert rows[head + 2] == ["P-1", "Проба глазурь тёмная (5кг)", "5 кг", 1000, 900]
     assert rows[head + 3][0] == "Проба Начинки"
     assert rows[head + 4][-1] == render.NO_PRICE  # нет оптовой цены
-    assert sheet.cell(head + 3, 4).number_format == '# ##0.00" ₸"'
+    assert sheet.cell(head + 3, 4).number_format == '#,##0.00" ₸"'
+
+    # Печать (T62): товар и цена на 1 листе, шапка таблицы — на каждом.
+    assert sheet.sheet_properties.pageSetUpPr.fitToPage is True
+    assert (sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight) == (1, 0)
+    assert sheet.print_title_rows == f"${head + 1}:${head + 1}"
+    assert sheet.cell(head + 1, 4).alignment.horizontal == "right"
+    assert sheet.cell(head + 1, 2).alignment.horizontal is None
+    # Длинная заметка идёт строками по ширине таблицы и не уходит за край листа.
+    noted = {**body, "format": "xlsx", "spec": {**body["spec"], "note": "Доставка по городу " * 20}}
+    pages = load_workbook(io.BytesIO(post_json(client, f"{API}/file", noted).content)).active
+    notes = [str(row[0].value) for row in pages.iter_rows() if "Доставка" in str(row[0].value)]
+    assert len(notes) > 2 and max(len(text) for text in notes) <= printing.sheet_width(pages)
 
     # Формула в тексте (T40): название вида «=HYPERLINK(...)» в Excel остаётся текстом.
     attack = '=HYPERLINK("http://example.kz","x")'

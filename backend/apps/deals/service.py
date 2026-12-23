@@ -5,12 +5,13 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Value
+from django.db.models.functions import Concat
 from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.accounts.permissions import has_action
-from apps.audit.service import history, record
+from apps.audit.service import history, named, record
 from apps.clients import service as clients
 from apps.jobs import service as jobs
 from config import clock
@@ -19,6 +20,11 @@ from config.undo import can_undo, need_undo
 
 from . import funnels, rhythm
 from .models import Deal, Rhythm, Setting, Task
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Deal, "client__name")
+# Задача этапа без своих слов: код «воронка_этап», слова знает экран.
+named(Task, "title", instead=(Concat("deal__funnel", Value("_"), "kind"),))
 
 User = get_user_model()
 # Роли, за которыми закрепляют сделку.

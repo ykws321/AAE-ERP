@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.accounts.service import person_name
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -27,6 +27,9 @@ from config.errors import ApiProblem
 from config.text import note_text
 
 from .models import Claim, ClaimPhoto
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Claim, "deal__client__name")
 
 STAGES = ("accepted", "check", "decision", "execution")
 VIEWS = (*STAGES, "closed")

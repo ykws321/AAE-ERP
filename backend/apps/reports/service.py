@@ -27,7 +27,6 @@ from apps.printing import service as printing
 from config.errors import ApiProblem
 
 from . import bonus as bonus_rules
-from . import export as report_file
 from . import forecast as fc
 from . import metrics as m
 from .models import Analysis
@@ -1274,6 +1273,8 @@ def export(
     clean = _labels(labels or {})
     data = _whole(user, name, start=start, end=end, docs=docs)
     rows = sum(len(table["rows"]) for table in data["tables"])
+    from . import export as report_file  # openpyxl нужен только файлу, не каждому запросу
+
     body = report_file.build(data, clean, dated=name not in UNDATED_PANELS)
     record("reports.exported", actor=user, request=request,
            data={"panel": name, "start": str(data["start"]), "end": str(data["end"]),
