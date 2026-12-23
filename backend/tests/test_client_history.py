@@ -57,3 +57,14 @@ def test_history_comes_in_pages_and_needs_the_orders_section(client, people, caf
     rest = client.get(URL.format(cafe.pk), {"offset": HISTORY_PAGE}).json()
     assert (len(rest["rows"]), rest["more"]) == (3, False)
     assert client.get(URL.format(999999)).status_code == 404
+
+
+def test_storekeeper_does_not_read_sums_of_the_client(client, people, cafe):  # noqa: F811
+    """Раздел «Заказы» у склада есть, карточки клиента нет: суммы закрыты и по прямой ссылке."""
+    summary = f"/api/v1/orders/clients/{cafe.pk}"
+    for role, code in (("storekeeper", 403), ("accountant", 200), ("manager", 200)):
+        chat.login(client, people[role])
+        answers = [client.get(url) for url in (summary, URL.format(cafe.pk))]
+        assert [answer.status_code for answer in answers] == [code, code], role
+    chat.login(client, people["storekeeper"])
+    assert client.get(summary).json() == {"error": "forbidden"}

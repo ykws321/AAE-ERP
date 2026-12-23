@@ -1564,6 +1564,12 @@ def sees_prices(user) -> bool:
     return has_action(user, "orders.work") or has_action(user, "orders.all")
 
 
+def _need_prices(user) -> None:
+    """Сводка и продажи клиента — одни суммы: кому цены не нужны, тому они закрыты целиком."""
+    if not sees_prices(user):
+        raise ApiProblem(403, "forbidden")
+
+
 def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
            mine: bool = False, limit: int = LIST_LIMIT, offset: int = 0) -> dict:  # fmt: skip
     """Заказы по этапу, клиенту и номеру. Счётчики и суммы по этапам для воронки."""
@@ -1673,6 +1679,7 @@ def attention(user) -> list[dict]:
 
 def client_summary(user, client_id: int) -> dict:
     """Заказы в карточке клиента: условия, долг, последние заказы, частые товары."""
+    _need_prices(user)
     client = clients.get_client(client_id)
     terms = terms_of(client.pk)
     owed = debt(client.pk)
@@ -2551,5 +2558,6 @@ def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decima
 
 def client_history(user, client_id: int, offset: int = 0) -> dict:
     """Продажи 1С клиента за всё время в карточке (S06). Нет клиента — 404."""
+    _need_prices(user)
     clients.get_client(client_id)
     return ledger.client_history(client_id, offset=max(offset, 0))
