@@ -392,12 +392,29 @@ def add_task(user, deal_id: int, title: str, due_at, *, request=None) -> Task:
     return task
 
 
+def _leads(person: User) -> bool:
+    """Человек ведёт сделки сейчас: работает, и роль не сменили."""
+    return person.is_active and person.role in OWNER_ROLES
+
+
+def _doer(*people, to_head: bool = False):
+    """Кому задача системы: первый из людей, кто ведёт сделки. Таких нет — РОП (T62).
+
+    Отключённый и тот, кому сменили роль, задачу не увидят: она уходила им, и клиент ждал."""
+    working = next((one for one in people if one is not None and _leads(one)), None)
+    if working is not None and not to_head:
+        return working
+    head = User.objects.filter(is_active=True, role=Role.SALES_HEAD).order_by("id").first()
+    return head or working or next((one for one in people if one is not None), None)
+
+
 def agent_task(
     client_id: int | None, title: str, *, minutes: int = 30, to_head=False, fallback=None
 ) -> Task | None:
     """Задача от агента общения: он передал диалог человеку.
 
-    Задача идёт сотруднику открытой сделки клиента, иначе fallback (сотрудник номера).
+    Задача идёт сотруднику открытой сделки клиента. Его нет или он уже не работает —
+    fallback (сотрудник номера), иначе РОП.
     to_head: задача РОП (жалоба).
     Клиента без карточки или без открытой сделки система не трогает: задачи нет.
     """
@@ -408,10 +425,7 @@ def agent_task(
     )
     if deal is None:
         return None
-    assignee = deal.owner or fallback
-    if to_head:
-        head = User.objects.filter(is_active=True, role=Role.SALES_HEAD).order_by("id").first()
-        assignee = head or assignee
+    assignee = _doer(deal.owner, fallback, to_head=to_head)
     task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
                                due_at=timezone.now() + timedelta(minutes=minutes))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "agent"})
@@ -499,7 +513,7 @@ def load() -> list[dict]:
         out.append({
             "user_id": person.pk,
             "name": person.get_full_name() or person.email,
-            "active": person.is_active and person.role in OWNER_ROLES,
+            "active": _leads(person),
             "open": Deal.objects.filter(owner=person, result=Deal.Result.OPEN).count(),
             "overdue": mine.filter(due_at__lt=now).count(),
             "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
@@ -558,7 +572,7 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
         moved = {
             "tasks": tasks.update(assignee=target),
             "deals": Deal.objects.filter(pk__in=locked).update(owner=target),
-            "rhythm": rhythms.update(owner=target),
+            "rhythm": rhythms.update(owner=target, handed_at=timezone.now()),
             "orders": orders.transfer_open(owner_id, target.pk),
             "waiting": demand.transfer_open(owner_id, target.pk),
             "samples": samples.transfer_open(owner_id, target.pk),
@@ -819,11 +833,21 @@ def refresh_rhythm(client_id: int, *, today: date | None = None) -> Rhythm | Non
     if data is None:
         Rhythm.objects.filter(client_id=client_id).delete()
         return None
-    owner = max(history, key=lambda item: item["day"])["owner_id"]
+    latest = max(history, key=lambda item: item["day"])
+    owner, handed = latest["owner_id"], handed_clients({client_id}).get(client_id)
+    if handed and (latest["ordered_at"] is None or latest["ordered_at"] <= handed[1]):
+        owner = handed[0]  # клиента передали, нового заказа не было: он не уходит к прежнему
     row, _ = Rhythm.objects.update_or_create(client_id=client_id,
                                              defaults={**data, "owner_id": owner})  # fmt: skip
     _signal(row)
     return row
+
+
+def handed_clients(client_ids) -> dict[int, tuple[int, datetime]]:
+    """Переданные клиенты: клиент → (новый менеджер, когда передали)."""
+    rows = Rhythm.objects.filter(client_id__in=list(client_ids), handed_at__isnull=False)
+    rows = rows.exclude(owner=None).values_list("client_id", "owner_id", "handed_at")
+    return {client: (owner, at) for client, owner, at in rows}
 
 
 def _signal(row: Rhythm) -> Deal | None:
@@ -1189,14 +1213,11 @@ def deal_result(deal_id: int) -> str | None:
 def chain_task(deal_id: int, title: str, *, to_head: bool = False) -> int | None:
     """Задача шага цепочки: ответственному сделки или РОП, срок — 1 рабочий день.
 
-    Сделка закрыта — задачи нет. Нет ответственного — задача РОП."""
+    Сделка закрыта — задачи нет. Нет ответственного или он уже не работает — задача РОП."""
     deal = Deal.objects.filter(pk=deal_id, result=Deal.Result.OPEN).first()
     if deal is None:
         return None
-    assignee = deal.owner
-    if to_head or assignee is None:
-        head = User.objects.filter(is_active=True, role=Role.SALES_HEAD).order_by("id").first()
-        assignee = head or assignee
+    assignee = _doer(deal.owner, to_head=to_head)
     task = Task.objects.create(deal=deal, assignee=assignee, title=" ".join(title.split())[:200],
                                due_at=timezone.now() + timedelta(days=1))  # fmt: skip
     record("deals.task_added", obj=deal, data={"task": task.pk, "by": "chain"})

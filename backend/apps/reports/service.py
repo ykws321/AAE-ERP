@@ -787,7 +787,7 @@ def _onec_source(start, end) -> dict:
         doc["revenue"] += line["revenue"]
         doc["margin"] += line["revenue"] - line["cost"]
     ids = {doc["client_id"] for doc in docs.values() if doc["client_id"]}
-    owners = {**deals.client_owners(ids), **orders.client_owners(ids)}
+    owners = {**deals.client_owners(ids), **orders.client_owners(ids, by_order=True)}
     rows = {"revenue_1c": [], "margin_1c": []}
     for doc in docs.values():
         common = {"owner_id": owners.get(doc["client_id"]), "client": doc["client"],

@@ -139,7 +139,7 @@ function Line(props: {
   );
 }
 
-function Choice(props: {
+export function Choice(props: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
@@ -158,6 +158,13 @@ function Choice(props: {
         aria-invalid={Boolean(props.problem)}
         onChange={(event) => props.onChange(event.target.value)}
       >
+        {/* Выбора нет в списке (товар удалили) или он пуст: иначе список показал бы первую строку,
+            а «Опубликовать» отказал бы без видимой причины (T62). */}
+        {!props.options.some((option) => option.value === props.value) && (
+          <option value={props.value} disabled>
+            {props.value ? t.keptUnknown : t.notChosen}
+          </option>
+        )}
         {props.options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -1175,7 +1182,7 @@ function LeadsPart({ state }: { state: SiteState }) {
   );
 }
 
-function SettingsPart({
+export function SettingsPart({
   state,
   onSaved,
 }: {

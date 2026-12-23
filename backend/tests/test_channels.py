@@ -221,6 +221,22 @@ def upsert(
     }
 
 
+def test_message_with_signs_postgres_refuses_is_kept(client, staff, gw):
+    """Обрезанный эмодзи и нулевой байт роняли запись: сообщение клиента пропадало (T62)."""
+    channel = make_channel(staff)
+    text = {"conversation": "Нужен какао \ud83d\0"}
+    assert (
+        hook(client, upsert(channel.code, "A1", name="Айгуль\0", message=text)).status_code == 200
+    )
+    message = Message.objects.get()
+    assert (message.text, message.dialog.title) == ("Нужен какао ?", "Айгуль")
+    # Реакция и звонок идут мимо записи сообщения: чистится всё событие шлюза.
+    smile = {"reactionMessage": {"key": {"id": "A1\0", "remoteJid": JID}, "text": "👍"}}
+    assert hook(client, upsert(channel.code, "A2", message=smile)).status_code == 200
+    message.refresh_from_db()
+    assert "👍" in str(message.reactions)
+
+
 # --- Номера и сотрудники -----------------------------------------------------------
 
 

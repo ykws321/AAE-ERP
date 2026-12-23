@@ -70,6 +70,32 @@ def all_words(field: str, text: str) -> Q:
     return found
 
 
+def storable(value):
+    """То же значение без знаков, которые Postgres не хранит: нулевой байт и половина эмодзи.
+
+    1 такое письмо останавливало чтение ящика: запись падала, место чтения не сдвигалось (T62)."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode()
+    if isinstance(value, dict):
+        return {key: storable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [storable(item) for item in value]
+    return value
+
+
+def file_text(data: bytes) -> str | None:
+    """Текст файла .csv и .txt. Excel пишет его в UTF-8, cp1251 и UTF-16 («Текст Юникод»).
+
+    Кодировка не подошла — None."""
+    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    for encoding in ("utf-16",) if wide else ("utf-8-sig", "cp1251"):
+        try:
+            return storable(data.decode(encoding))
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 def ascii_digits(text: str) -> str:
     """Все цифры текста подряд, как 0–9. «+7 (701) １２３» → «7701123»."""
     out = []

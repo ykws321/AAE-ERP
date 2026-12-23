@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from django.apps import apps
 from django.utils import timezone
 
 from apps.accounts.models import Role, User
@@ -172,3 +173,24 @@ def test_service_checks_the_right_itself(staff, work):
         with pytest.raises(ApiProblem) as problem:
             call()
         assert (problem.value.status, problem.value.code) == (403, "forbidden")
+
+
+# Поле owner каждого модуля: что с ним делает «Передать работу».
+OWNED = {
+    "deals.Deal": "уходит", "deals.Rhythm": "уходит", "orders.Order": "уходит",
+    "demand.Waiting": "уходит", "samples.SampleRequest": "уходит",
+    "payments.Check": "считает CRM: менеджер заказа или клиента",
+    "channels.Channel": "настройка номера: экран номера показывает отключённого",
+    "plans.Line": "история: цель человека остаётся его целью",
+}  # fmt: skip
+
+
+def test_every_owner_field_is_decided_for_the_handover():
+    """Новый модуль завёл owner, а передача о нём не знает: записи остаются за ушедшим (T62)."""
+    found = {
+        model._meta.label
+        for model in apps.get_models()
+        for field in model._meta.get_fields()
+        if field.name == "owner" and field.related_model is User
+    }
+    assert found == set(OWNED)

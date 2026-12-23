@@ -53,10 +53,10 @@ def shop(people, line):  # noqa: F811
 def test_stopped_segment_takes_buyers_of_the_year_without_the_last_90_days(shop):
     found = service.segment_clients(service._target({"segment": "stopped", "group": "Начинки"}))
     assert found == {shop["кафе"].pk}
-    for bad in ({"segment": "stopped"}, {"segment": "stopped", "group": "Нет такой"}):
+    for group, code in ((None, "group_required"), ("Нет такой", "group_gone")):
         with pytest.raises(service.ApiProblem) as caught:
-            service._target(bad)
-        assert caught.value.code == "group_required"
+            service._target({"segment": "stopped", "group": group})
+        assert caught.value.code == code
 
 
 class FakeAsk:

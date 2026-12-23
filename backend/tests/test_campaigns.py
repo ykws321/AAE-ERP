@@ -222,13 +222,19 @@ def test_segments_by_products_class_and_waitlist(client, people, line):
         ({"segment": "product", "product_id": 999999}, "segment_product"),
         ({"segment": "white_spot", "group": "Начинки"}, "group_required"),
         ({"segment": "white_spot", "group": "Начинки", "group_without": "Нет такой"},
-         "group_required"),
+         "group_gone"),
         ({"segment": "white_spot", "group": "Начинки", "group_without": "Начинки"}, "same_group"),
     ):  # fmt: skip
         assert post_json(client, f"{URL}/preview", body(line, **extra)).json() == {"error": code}
     made = post_json(client, URL, body(line, segment="white_spot", group="Начинки",
                                        group_without="Глазурь")).json()  # fmt: skip
     assert (made["group"], made["group_without"], made["product"]) == ("Начинки", "Глазурь", "")
+    # Группу переименовали в 1С после черновика: «не берёт глазурь» взяло бы и тех, кто берёт.
+    glaze.group_name = "Глазурь и покрытия"
+    glaze.save()
+    refused = post_json(client, f"{URL}/{made['id']}/launch")
+    assert (refused.status_code, refused.json()) == (422, {"error": "group_gone"})
+    assert Campaign.objects.get(pk=made["id"]).status == "draft"
     made = post_json(client, URL, body(line, segment="product", product_id=glaze.pk,
                                        group="Начинки")).json()  # fmt: skip
     assert (made["product"], made["group"]) == ("Проба глазурь", "")  # лишнее поле не хранится

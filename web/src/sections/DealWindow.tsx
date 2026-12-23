@@ -355,7 +355,7 @@ export default function DealWindow(props: {
             </select>
           </label>
         ) : (
-          <p>{deal.owner}</p>
+          <p>{deal.owner || t.deals.noOwner}</p>
         )}
         <FaultLine fault={fault} at="/owner" />
       </section>

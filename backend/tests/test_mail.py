@@ -14,6 +14,7 @@ from apps.channels.models import Channel, Dialog, Message, Stop
 from apps.clients.models import Client
 from apps.deals.models import Deal
 from apps.jobs import service as jobs
+from config.text import storable
 
 from .conftest import do_login, post_json
 
@@ -355,3 +356,39 @@ def test_stop_letter_with_a_signature_stops_the_campaign_mail(client, staff, box
     # Сообщение WhatsApp подписи не имеет: там отказ — только всё сообщение целиком.
     assert openers.is_stop("Стоп\nСпасибо", letter=True)
     assert not openers.is_stop("Стоп\nСпасибо")
+
+
+def test_letter_with_a_zero_byte_does_not_stop_the_mailbox(client, staff, box):
+    """Postgres не хранит нулевой байт: запись падала, и ящик больше не читался (T62, круг 61)."""
+    channel_id = new_box(client, staff).json()["id"]
+    post_json(client, f"{CHAT}/channels/{channel_id}/connect")
+    broken = letter(text="Нужен @прайс", files=[("a@b.pdf", "application/pdf", b"%PDF-probe")])
+    broken = broken.replace(b"a@b.pdf", b"a\x00b.pdf").replace("Нужен @".encode(), b"\x00")
+    broken = broken.replace(b"Subject: ", b"Subject: =?utf-8?B?AAE=?= ")
+    box.inbox.append((41, broken))
+    box.inbox.append((42, letter(sender="Болат <bolat@cafe.kz>", message_id="<m2@cafe.kz>")))
+    service._mail_job({})
+    assert Channel.objects.get().mail_uid == 42
+    assert {dialog.chat_id for dialog in Dialog.objects.all()} == {"aigul@cafe.kz", "bolat@cafe.kz"}
+    file = Message.objects.get(kind="file")
+    assert file.media_name == "ab.pdf" and file.media_path
+    assert not any("\0" in row.text + row.subject for row in Message.objects.all())
+
+
+def test_letter_with_a_long_number_and_a_file_is_stored(client, staff, box):
+    """Номер вложения длиннее номера письма: «<…>#1». База отказывала, и ящик останавливался."""
+    channel_id = new_box(client, staff).json()["id"]
+    post_json(client, f"{CHAT}/channels/{channel_id}/connect")
+    number = f"<{'m' * 150}@cafe.kz>"
+    assert len(number) == 160
+    files = [("a.pdf", "application/pdf", b"%PDF-probe")]
+    box.inbox.append((41, letter(message_id=number, files=files)))
+    service._mail_job({})
+    assert Channel.objects.get().mail_uid == 41
+    assert Message.objects.filter(remote_id=f"{number}#1", kind="file").exists()
+
+
+def test_storable_keeps_everything_but_the_signs_postgres_refuses():
+    row = {"text": "Цена\0 5\n🙂", "half": "\ud83d", "list": ["а\0", 1, None], "data": b"\0"}
+    assert storable(row) == {"text": "Цена 5\n🙂", "half": "?", "list": ["а", 1, None],
+                             "data": b"\0"}  # fmt: skip

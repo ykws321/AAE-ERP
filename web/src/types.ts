@@ -1308,7 +1308,7 @@ export interface PlanView {
   month: string;
   status: string;
   lines: PlanLine[];
-  people: { id: number; name: string }[];
+  people: { id: number; name: string; active?: boolean }[];
   groups: string[];
   updated_by: string;
   updated_at: string | null;

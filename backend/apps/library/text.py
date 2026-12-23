@@ -13,7 +13,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree
 
-from config.text import fold
+from config.text import file_text, fold, storable
 
 MAX_TEXT = 200_000  # знаков текста на 1 файл
 MAX_PAGES = 300  # страниц PDF
@@ -86,12 +86,8 @@ def _xlsx(data: bytes) -> str:
 
 
 def _plain(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "cp1251"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
+    text = file_text(data)
+    return data.decode("utf-8", errors="replace") if text is None else text
 
 
 def _csv(data: bytes) -> str:
@@ -108,7 +104,8 @@ def extract(name: str, data: bytes) -> tuple[str, str]:
     if reader is None:
         return State.UNSUPPORTED, ""
     try:
-        text = _tidy(reader(data))
+        # Шрифт PDF без таблицы букв даёт нулевые байты: база их не хранит (T62).
+        text = _tidy(storable(reader(data)))
     except Exception:  # noqa: BLE001 — любой сбой разбора чужого файла значит «файл не прочитан»
         return State.FAILED, ""
     return (State.OK, text) if text else (State.EMPTY, "")

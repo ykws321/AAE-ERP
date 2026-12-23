@@ -90,7 +90,9 @@ def _clean_lines(items, month) -> list[dict]:
     plan = Plan.objects.filter(month=month).first()
     known = {line.owner_id for line in plan.lines.all()} if plan else set()
     people = {row["id"] for row in accounts.sellers(known)}
-    groups = set(catalog.group_names())
+    # Группу переименовали или убрали в 1С: цель прошлого плана остаётся, и план записывается (T62).
+    kept = {line.group for line in plan.lines.all()} if plan else set()
+    groups = set(catalog.group_names()) | kept
     found, seen = [], set()
     for item in items:
         owner, group = item.get("owner_id"), str(item.get("group") or "")

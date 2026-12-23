@@ -595,7 +595,7 @@ SELLER_ROLES = (Role.MANAGER, Role.TEAM_LEAD)
 def sellers(extra_ids=()) -> list[dict]:
     """Активные продавцы и люди из списка extra_ids (уже в плане): номер и имя."""
     rows = User.objects.filter(Q(is_active=True, role__in=SELLER_ROLES) | Q(pk__in=list(extra_ids)))
-    return [{"id": user.pk, "name": user.get_full_name() or user.email}
+    return [{"id": user.pk, "name": user.get_full_name() or user.email, "active": user.is_active}
             for user in rows.distinct().order_by("first_name", "email")]  # fmt: skip
 
 

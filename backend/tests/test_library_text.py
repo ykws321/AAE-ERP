@@ -10,10 +10,12 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from apps.agent import prompt
+from apps.clients import importer
 from apps.jobs import service as jobs
 from apps.library import service
 from apps.library import text as texts
 from apps.library.models import LibraryFile
+from config.text import file_text
 
 from . import test_agent_launch as agent
 
@@ -177,3 +179,26 @@ def test_agent_gets_excerpts_from_the_knowledge_base(world, model, clock):
     # Без выдержек блока нет.
     assert "Выдержки" not in prompt.user(dialog=agent.dialog(), messages=[], deal_facts={},
                                          instruction="", previous="")  # fmt: skip
+
+
+def test_pdf_with_a_zero_byte_does_not_hold_other_files(world, monkeypatch):
+    """Postgres не хранит нулевой байт: запись падала, и файлы после этого ждали вечно (T62)."""
+    boss = world["boss"]
+    first = service.upload(name="Паспорт.pdf", data=pdf("Passport"), kind="quality", actor=boss)
+    second = service.upload(name="Срок.txt", data="12 месяцев".encode(), kind="quality", actor=boss)
+    monkeypatch.setitem(texts.READERS, ".pdf", lambda data: "Глазурь\0 белая \ud83d")
+    service._text_job({})
+    for item in (first, second):
+        item.refresh_from_db()
+    assert (first.text_state, first.text) == ("ok", "Глазурь белая ?")
+    assert (second.text_state, second.text) == ("ok", "12 месяцев")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1251", "utf-16"])
+def test_text_file_is_read_in_every_encoding_excel_writes(encoding):
+    data = "Клиент;Телефон\nКафе «Лён»;+7 727 000 00 01".encode(encoding)
+    assert file_text(data) == "Клиент;Телефон\nКафе «Лён»;+7 727 000 00 01"
+    assert texts.extract("прайс.txt", data)[0] == "ok"
+    rows = importer.read_book(data, "клиенты.csv")[0].rows
+    assert [cells for _, cells in rows][1] == ["Кафе «Лён»", "+7 727 000 00 01"]
+    assert file_text(b"\x98") is None and file_text(b"\xff\xfe\x00") is None

@@ -176,6 +176,33 @@ function ProductPick(props: {
   );
 }
 
+// Группа товара сегмента. Группу черновика переименовали в 1С — список её называет: раньше он
+// показывал первую из каталога, а «Сохранить» отказывал (T62, круг 61).
+function GroupSelect(props: {
+  label: string;
+  value: string;
+  groups: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="field">
+      {props.label}
+      <select value={props.value} onChange={(event) => props.onChange(event.target.value)}>
+        {!props.groups.includes(props.value) && (
+          <option value={props.value} disabled>
+            {props.value ? t.keptOption(props.value) : t.notChosen}
+          </option>
+        )}
+        {props.groups.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 // Новая кампания и правка черновика. Получатели считаются при каждой смене сегмента и номера.
 function CampaignEditor(props: {
   setup: CampaignSetup;
@@ -300,42 +327,17 @@ function CampaignEditor(props: {
         )}
         {segment === "white_spot" && (
           <div className="pair">
-            <label className="field">
-              {c.groupHave}
-              <select value={group} onChange={(event) => setGroup(event.target.value)}>
-                {groups.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              {c.groupWithout}
-              <select
-                value={groupWithout}
-                onChange={(event) => setGroupWithout(event.target.value)}
-              >
-                {groups.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <GroupSelect label={c.groupHave} value={group} groups={groups} onChange={setGroup} />
+            <GroupSelect
+              label={c.groupWithout}
+              value={groupWithout}
+              groups={groups}
+              onChange={setGroupWithout}
+            />
           </div>
         )}
         {segment === "stopped" && (
-          <label className="field">
-            {c.groupStopped}
-            <select value={group} onChange={(event) => setGroup(event.target.value)}>
-              {groups.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <GroupSelect label={c.groupStopped} value={group} groups={groups} onChange={setGroup} />
         )}
         {segment === "white_spot" && group && group === groupWithout && (
           <p className="error">{t.errors.same_group}</p>
