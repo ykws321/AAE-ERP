@@ -234,3 +234,23 @@ describe("ключ, которого нет или который не чита�
     }
   });
 });
+
+// 1 термин на 1 вещь (T62, круг 69, D-247). «Системная тема» и «системный пользователь Meta» —
+// чужие имена. «Чат» остаётся у Telegram: так его зовёт сам Telegram.
+describe("слова экрана", () => {
+  const texts = source.split("\n").filter((line) => !/^\s*\/\//.test(line));
+  const found = (word: RegExp) =>
+    texts.filter((line) => word.test(line)).map((line) => line.trim());
+
+  it("CRM зовёт себя CRM, а не системой", () => {
+    expect(texts.length).toBeGreaterThan(4000);
+    expect(found(/(?<!\p{L})систем(?:а|ы|е|у|ой)(?!\p{L})/iu)).toEqual([]);
+    expect(t.errors.server_error).toBe("CRM не отвечает. Повторите попытку позже.");
+  });
+
+  it("переписка с клиентом — диалог, а не чат", () => {
+    const chats = found(/(?<!\p{L})чат(?:ы|а|ов|ах|е|у)?(?!\p{L})/iu);
+    expect(chats.filter((line) => !/Telegram|Привязанн/.test(line))).toEqual([]);
+    expect(chats).toHaveLength(3);
+  });
+});

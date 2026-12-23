@@ -435,5 +435,7 @@ def test_reconcile_panel_is_for_accounting_and_heads(client, people, ordered):  
     chat.login(client, people["accountant"])
     panel = client.get("/api/v1/reports/reconcile").json()
     assert [tile["key"] for tile in panel["tiles"]] == [
-        "exchange", "no_waybill", "not_posted", "sum_differs", "over_stock"]  # fmt: skip
-    assert [table["key"] for table in panel["tables"]] == ["reconcile_docs", "reconcile_stock"]
+        "exchange", "no_waybill", "not_posted", "sum_differs", "over_stock",
+        "sales_apart"]  # fmt: skip
+    assert [table["key"] for table in panel["tables"]] == [
+        "reconcile_docs", "reconcile_stock", "reconcile_apart"]  # fmt: skip

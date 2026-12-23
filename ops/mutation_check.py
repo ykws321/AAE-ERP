@@ -374,7 +374,7 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        'if before.count() != (0 if fact == "first_shipped" else 2):',
+        'if count != (0 if fact == "first_shipped" else 2):',
         "if False:",
     ),
     (
@@ -443,10 +443,18 @@ MUTATIONS = [
     ),
     (
         "apps/reports/service.py",
-        'for row in m.abc(shipped) if row["grade"] == grade}',
-        "for row in m.abc(shipped)}",
+        'if row["grade"] == grade and _card(row["client_id"])',
+        'if _card(row["client_id"])',
     ),
     ("apps/reports/metrics.py", "if before < limit), ABC_LIMITS[-1][0])", "if before < limit))"),
+    (
+        "apps/orders/service.py",
+        "for row in _before_crm(ledger.first_sales()):",
+        "for row in ledger.first_sales():",
+    ),
+    ("apps/orders/service.py", 'Min(Least("created_at", "shipped_at"))', 'Min("shipped_at")'),
+    ("apps/orders/service.py", 'and row["client_id"] in (None, key[0])', ""),
+    ("apps/orders/service.py", "            free[order] -= 1\n", ""),
     ("apps/campaigns/service.py", "        return have - without", "        return have"),
     (
         "apps/campaigns/service.py",

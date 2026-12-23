@@ -168,6 +168,15 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           )}
         </div>
       )}
+      {data.value && (
+        <p className="order-debt">
+          <span>
+            {o.yearSum}: <b className="num">{money(data.value.sum)}</b>
+          </span>
+          {data.value.grade && <span className="badge">{o.grades[data.value.grade]}</span>}
+          <span>{o.buysSince(formatDate(data.value.since))}</span>
+        </p>
+      )}
       {data.rhythm && (
         <p className="order-debt">
           <span>

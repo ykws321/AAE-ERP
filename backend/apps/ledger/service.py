@@ -19,7 +19,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Min, Sum
 
 from apps.catalog import service as catalog
 from apps.clients import service as clients
@@ -318,35 +318,72 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
 # ---------- Чтение для отчётов ----------
 
 
-def sales_lines(start, end, *, docs: str = "") -> list[dict]:
+def sales_lines(start, end, *, docs: str = "", client_ids=None) -> list[dict]:
     """Строки продаж и возвратов 1С книги (book) за период по дням: товар, группа, клиент,
-    выручка без НДС, себестоимость. Возврат — со знаком минус."""
+    выручка без НДС, НДС, себестоимость. Возврат — со знаком минус. client_ids — только их."""
+    rows = SaleLine.objects.filter(sale__base=book(docs), sale__day__gte=start, sale__day__lte=end)
+    if client_ids is not None:
+        rows = rows.filter(sale__counterparty__client_id__in=list(client_ids))
     rows = (
-        SaleLine.objects.filter(sale__base=book(docs), sale__day__gte=start, sale__day__lte=end)
-        .select_related("sale__counterparty__client", "product")
-        .order_by("sale__day", "sale_id", "line")
+        rows.order_by("sale__day", "sale_id", "line")
+        .values_list(
+            "sale_id", "sale__day", "sale__kind", "sale__counterparty_id",
+            "sale__counterparty__name", "sale__counterparty__client_id",
+            "sale__counterparty__client__name", "product_id", "product__name",
+            "product__group_name", "quantity", "revenue", "vat", "cost",
+        )
+    )  # fmt: skip
+    return [
+        {
+            "sale_id": sale,
+            "day": day,
+            "kind": kind,
+            "client_id": client_id,
+            "client": (client if client_id else party) or "",
+            "party_id": party_id,
+            "product_id": product_id,
+            "product": product or "",
+            "group": group or "",
+            "quantity": quantity,
+            "revenue": revenue,
+            "vat": vat,
+            "cost": cost,
+        }
+        for (sale, day, kind, party_id, party, client_id, client, product_id, product, group,
+             quantity, revenue, vat, cost) in rows
+    ]  # fmt: skip
+
+
+def sales_between(start=None, end=None, *, docs: str = "", client_ids=None) -> list[dict]:
+    """Реализации 1С книги (book) по дням: ссылка (qualified), номер, день, сумма с НДС, клиент
+    CRM и контрагент. Возврат — не покупка. Без границ — вся история; client_ids — только их."""
+    rows = Sale.objects.filter(base=book(docs), kind=Sale.Kind.SALE)
+    if start is not None:
+        rows = rows.filter(day__gte=start)
+    if end is not None:
+        rows = rows.filter(day__lte=end)
+    if client_ids is not None:
+        rows = rows.filter(counterparty__client_id__in=list(client_ids))
+    return [
+        {"sale_id": sale, "ref": qualified(base, ref), "number": number, "day": day,
+         "total": total, "party_id": party_id, "client_id": client_id,
+         "client": (client if client_id else party) or ""}
+        for sale, base, ref, number, day, total, party_id, party, client_id, client in
+        rows.order_by("day", "id").values_list(
+            "pk", "base", "onec_ref", "number", "day", "total", "counterparty_id",
+            "counterparty__name", "counterparty__client_id", "counterparty__client__name")
+    ]  # fmt: skip
+
+
+def first_sales(docs: str = "") -> list[dict]:
+    """Первая реализация 1С каждого контрагента: день, клиент CRM и контрагент."""
+    rows = (
+        Sale.objects.filter(base=book(docs), kind=Sale.Kind.SALE)
+        .values_list("counterparty_id", "counterparty__client_id")
+        .annotate(first=Min("day"))
+        .order_by()
     )
-    found = []
-    for row in rows:
-        party = row.sale.counterparty
-        name = party.name if party else ""
-        if party and party.client:
-            name = party.client.name
-        found.append({
-            "sale_id": row.sale_id,
-            "day": row.sale.day,
-            "kind": row.sale.kind,
-            "client_id": party.client_id if party else None,
-            "client": name,
-            "party_id": party.pk if party else None,
-            "product_id": row.product_id,
-            "product": row.product.name if row.product else "",
-            "group": row.product.group_name if row.product else "",
-            "quantity": row.quantity,
-            "revenue": row.revenue,
-            "cost": row.cost,
-        })  # fmt: skip
-    return found
+    return [{"party_id": party, "client_id": client, "day": day} for party, client, day in rows]
 
 
 def last_purchases() -> dict[int, dict]:

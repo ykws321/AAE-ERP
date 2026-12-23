@@ -137,6 +137,11 @@ def _period(start: date | None, end: date | None) -> tuple[date, date]:
     return start, end
 
 
+def _card(client_id: int) -> int | None:
+    """Карточка клиента для ссылки. У контрагента 1С без карточки номер с минусом: ссылки нет."""
+    return client_id if client_id > 0 else None
+
+
 def _tile(key, value) -> dict:
     return {"key": key, "kind": m.CATALOG[key], "value": value}
 
@@ -346,7 +351,7 @@ def _clients(start, end, docs) -> dict:
                 "rows": [
                     {
                         "client": row["client"],
-                        "client_id": row["client_id"],
+                        "client_id": _card(row["client_id"]),
                         "grade": row["grade"],
                         "xyz": classes.get(row["client_id"], ""),
                         "shipped_sum": row["sum"],
@@ -635,7 +640,7 @@ def _company(start, end, docs) -> dict:
                 "rows": [
                     {
                         "client": row["client"],
-                        "client_id": row["client_id"],
+                        "client_id": _card(row["client_id"]),
                         "grade": row["grade"],
                         "shipped_sum": row["sum"],
                         "share": row["share"],
@@ -758,11 +763,13 @@ def _sequence(docs) -> tuple[dict, dict]:
 
 def _crm_source(start, end) -> dict:
     history = orders.shipped_between(HISTORY_START, end)
-    first, seq = _sequence((("c", row["client_id"]), ("o", row["id"]), row["shipped_on"])
-                           for row in history)  # fmt: skip
+    # Покупки до CRM — из 1С: старый покупатель не даёт бонус «за нового клиента» (D-248).
+    first, seq = _sequence((("c", row["client_id"]), ("s" if row["from_onec"] else "o", row["id"]),
+                            row["shipped_on"]) for row in history)  # fmt: skip
     shipped = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
                 "doc": ("o", row["id"]), "day": row["shipped_on"], "amount": row["total"]}
-               for row in history if row["shipped_on"] >= start]  # fmt: skip
+               for row in history
+               if row["shipped_on"] >= start and not row["from_onec"]]  # fmt: skip
     paid = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
              "doc": ("o", row["id"]), "day": row["paid_on"], "amount": row["total"]}
             for row in orders.paid_between(start, end)]  # fmt: skip
@@ -1156,6 +1163,7 @@ def _reconcile() -> dict:
             _tile("not_posted", sum(row["issue"] == "not_posted" for row in docs)),
             _tile("sum_differs", sum(row["issue"] == "sum_differs" for row in docs)),
             _tile("over_stock", len(stock)),
+            _tile("sales_apart", len(found["apart"])),
         ],
         "tables": [
             {
@@ -1169,6 +1177,11 @@ def _reconcile() -> dict:
                 "key": "reconcile_stock",
                 "columns": _columns("product", "docs_mode", "reserved", "onec_stock"),
                 "rows": stock,
+            },
+            {
+                "key": "reconcile_apart",
+                "columns": _columns("client_name", "day", "number", "onec_sum"),
+                "rows": found["apart"],
             },
         ],  # fmt: skip
         "bars": [],
@@ -1506,11 +1519,24 @@ def morning(day) -> dict:
     }
 
 
+def _year_grades(days: int = YEAR_DAYS) -> list[dict]:
+    """Классы ABC за N дней до сегодня: 1 расчёт для карточки клиента и сегмента кампаний."""
+    end = timezone.localdate()
+    return m.abc(orders.turnover(end - timedelta(days=days - 1), end))
+
+
 def grade_clients(grade: str, days: int) -> set[int]:
     """Клиенты класса ABC по сумме отгрузок за N дней до сегодня: сегмент «Класс A» кампаний."""
-    end = timezone.localdate()
-    shipped = orders.shipped_between(end - timedelta(days=days - 1), end)
-    return {row["client_id"] for row in m.abc(shipped) if row["grade"] == grade}
+    return {row["client_id"] for row in _year_grades(days)
+            if row["grade"] == grade and _card(row["client_id"])}  # fmt: skip
+
+
+def client_class(client_id: int) -> dict:
+    """Класс ABC клиента и сумма отгрузок за год. За год не покупал — класса нет."""
+    for row in _year_grades():
+        if row["client_id"] == client_id:
+            return {"grade": row["grade"], "sum": row["sum"]}
+    return {"grade": None, "sum": Decimal(0)}
 
 
 def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:

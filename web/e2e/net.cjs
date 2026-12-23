@@ -14,7 +14,7 @@ const phone = width <= 860;
 const role = email.split("@")[0].replace(/^audit-/, "");
 const DELAY = 1500;
 const WAITS = /Загрузка|Читаю|Собираю|Ищу/;
-const FAILS = /Система не отвечает|Нет связи/;
+const FAILS = /CRM не отвечает|Нет связи/;
 const ROWS =
   "main.page :is(button.row, .chat-row, .deal-card, .order-card, .rows .row button.cell-name, .prospect-row):enabled";
 
