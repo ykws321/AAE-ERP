@@ -26,7 +26,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText, useDebounced, usePhone } from "../hooks";
+import { problemText, useDebounced, usePhone, useStaysAtEnd } from "../hooks";
 import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
 import {
@@ -541,6 +541,7 @@ function Feed(props: {
     ...older.filter((item) => !feed?.items.some((now) => now.id === item.id)),
     ...(feed?.items ?? []),
   ];
+  const lines = useStaysAtEnd<HTMLOListElement>(`${items.length}:${tail}`);
 
   async function loadOlder() {
     const first = items[0];
@@ -851,7 +852,7 @@ function Feed(props: {
         {error && <ErrorLine text={error} />}
         {(lost || !feed) && <Reading error={lost} onRetry={reload} />}
         {feed && (
-          <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"}>
+          <ol className={selecting ? "chat-msgs selecting" : "chat-msgs"} ref={lines}>
             {more && items.length >= 50 && (
               <li className="chat-more">
                 <button className="ghost compact" type="button" onClick={() => void loadOlder()}>

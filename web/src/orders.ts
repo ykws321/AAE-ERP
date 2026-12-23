@@ -290,7 +290,8 @@ const STAGE_STEPS: Record<string, string[]> = {
   reserve: ["upload", "onec_sale"],
   documents: ["handed"],
   payment: ["pay"],
-  shipment: ["ship"],
+  // Не собран — сначала «Собран»: метка заказа зовёт собрать, и кнопка та же (T62, круг 49).
+  shipment: ["pack", "ship"],
 };
 const ANY_STEPS = ["pack", "ship", "pay"];
 

@@ -215,3 +215,22 @@ describe("число и единица", () => {
     expect(t.orders.stockBoth("20", "0", "")).toBe("На складе 20\u00a0· с\u00a0документами\u00a00");
   });
 });
+
+// Сервер отвечает экрану только «ключ есть» или «ключа нет». «Нет» бывает и тогда, когда ключ
+// записан, но не читается: консоль так и пишет. «Не задан» на другом экране с ней спорит.
+describe("ключ, которого нет или который не читается", () => {
+  it("вне консоли текст не говорит «не задан»", () => {
+    const texts = [
+      t.agent.noKey,
+      t.site.keyMissing,
+      t.telegram.noToken,
+      t.console.voiceElevenNoKey,
+      t.errors.ai_key_missing,
+      t.errors.site_key_missing,
+    ];
+    for (const text of texts) {
+      expect(text).toMatch(/^Рабочего (?:ключа|токена) /);
+      expect(text).not.toMatch(/не задан/i);
+    }
+  });
+});
