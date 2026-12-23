@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
-import { getJson, postJson } from "../api";
+import { getJson, isChanged, postJson } from "../api";
 import {
   firstDay,
   gridPeriod,
@@ -12,9 +12,9 @@ import {
   withKind,
 } from "../bonus";
 import { DOT, formatMoney } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { freshText, problemText, useAgain } from "../hooks";
 import { t } from "../strings";
-import { windowSaved } from "../typed";
+import { same, windowSaved } from "../typed";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
 import { ErrorLine, Modal, Reading } from "../ui";
 
@@ -469,7 +469,9 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
   const [changed, setChanged] = useState(false);
 
   async function load() {
-    setData(await getJson<Grids>(`${API}/grids`));
+    const next = await getJson<Grids>(`${API}/grids`);
+    setData(next);
+    return next;
   }
 
   useEffect(() => {
@@ -503,23 +505,28 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       windowSaved();
       if (grid?.status !== "draft") setChanged(true);
     } catch (problem) {
-      setError(problemText(problem));
+      // Сетку изменил кто-то другой: список уже свежий. Ничего не набрано — свежая и сама сетка.
+      const typed = grid !== null && !same(rules, grid.rules.map(shownRule));
+      const next = isChanged(problem) ? await load().catch(() => null) : null;
+      const fresh = next?.grids.find((item) => item.id === grid?.id);
+      if (fresh && !typed && name === grid?.name) {
+        show(fresh);
+        setError(freshText(problem));
+      } else setError(problemText(problem));
     } finally {
       setBusy(false);
     }
   }
 
-  const save = () =>
-    act(
-      () =>
-        postJson<BonusGrid>(open === "new" || !open ? `${API}/grids` : `${API}/grids/${open.id}`, {
-          name,
-          rules: rules.map(ruleBody),
-        }),
-      b.saved,
-    );
-
   const grid = open === "new" ? null : open;
+  // Версия сетки, которую человек видит (D-236).
+  const write = () =>
+    postJson<BonusGrid>(
+      grid ? `${API}/grids/${grid.id}` : `${API}/grids`,
+      { name, rules: rules.map(ruleBody) },
+      grid?.updated_at,
+    );
+  const save = () => act(write, b.saved);
   const edit = Boolean(data?.can_edit) && (open === "new" || grid?.status === "draft");
   return (
     <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
@@ -646,14 +653,9 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                   act(
                     async () => {
                       // Несохранённая правка черновика входит в работу вместе с ним.
-                      if (edit)
-                        await postJson(`${API}/grids/${grid.id}`, {
-                          name,
-                          rules: rules.map(ruleBody),
-                        });
-                      return postJson<BonusGrid>(`${API}/grids/${grid.id}/activate`, {
-                        since: firstDay(since),
-                      });
+                      const seen = edit ? (await write()).updated_at : grid.updated_at;
+                      const body = { since: firstDay(since) };
+                      return postJson<BonusGrid>(`${API}/grids/${grid.id}/activate`, body, seen);
                     },
                     b.activated(monthText(firstDay(since))),
                   )

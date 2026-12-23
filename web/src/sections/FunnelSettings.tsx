@@ -4,7 +4,7 @@ import { cleanNumber } from "../format";
 import { stageName } from "../deals";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
-import { windowSaved } from "../typed";
+import { onlyChanged, windowSaved } from "../typed";
 import type { FunnelSettings as Settings } from "../types";
 import { ErrorLine, Modal, Reading } from "../ui";
 
@@ -43,6 +43,9 @@ function label(minutes: number | null): string {
 // Дробь пишем с запятой, как во всей CRM: «1,5». Сервер получает точку.
 const shown = (value: number | string) => String(value).replace(".", ",");
 
+const rhythmOf = (data: Settings): Record<string, string> =>
+  Object.fromEntries(Object.entries(data.rhythm).map(([key, value]) => [key, shown(value)]));
+
 type Row = { funnel: string; stage: string; default: number | null; value: string; unit: string };
 
 // Настройки воронок без программиста: сроки этапов и параметры ритма (S24).
@@ -58,7 +61,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   function show(next: Settings) {
     setData(next);
     setRows(next.stages.map((row) => ({ ...row, ...split(row.minutes) })));
-    setRhythm(Object.fromEntries(Object.entries(next.rhythm).map(([key, v]) => [key, shown(v)])));
+    setRhythm(rhythmOf(next));
   }
 
   useEffect(() => {
@@ -77,14 +80,17 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
     setError("");
     setDone(false);
     try {
+      // Уходят только изменённые строки: срок, который в это время сменил другой, цел (D-236).
+      const was = data.stages.map((row) => join(split(row.minutes).value, split(row.minutes).unit));
+      const stages = rows.map((row) => ({
+        funnel: row.funnel,
+        stage: row.stage,
+        minutes: join(row.value, row.unit),
+      }));
       const body = {
-        stages: rows.map((row) => ({
-          funnel: row.funnel,
-          stage: row.stage,
-          minutes: join(row.value, row.unit),
-        })),
+        stages: stages.filter((row, index) => row.minutes !== was[index]),
         rhythm: Object.fromEntries(
-          Object.entries(rhythm).map(([key, value]) => [
+          Object.entries(onlyChanged(rhythm, rhythmOf(data))).map(([key, value]) => [
             key,
             key === "factor" ? cleanNumber(value) : Number.parseInt(cleanNumber(value) || "0", 10),
           ]),

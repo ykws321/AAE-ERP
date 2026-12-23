@@ -166,7 +166,7 @@ export function isNoLink(problem: unknown): boolean {
 
 // Отметка ждёт следующей попытки: нет связи, вход истёк (401), сервер занят (429, 5xx).
 // Отказ по существу (4xx) не повторяется: отметка уходит в список «не принято».
-function waits(problem: ApiError): boolean {
+export function waits(problem: ApiError): boolean {
   return (
     isNoLink(problem) || problem.status === 401 || problem.status === 429 || problem.status >= 500
   );

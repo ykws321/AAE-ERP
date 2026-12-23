@@ -169,12 +169,10 @@ export async function endView(): Promise<void> {
   await post("/api/auth/view/end");
 }
 
-function post(path: string, body: object = {}): Promise<Response> {
-  return send(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+function post(path: string, body: object = {}, seen?: string | null): Promise<Response> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (seen !== undefined) headers["X-Seen"] = seen ?? "none";
+  return send(path, { method: "POST", headers, body: JSON.stringify(body) });
 }
 
 // Связь моргнула или CRM перезапускается (T62): чтение повторяется само, 2 раза.
@@ -212,8 +210,20 @@ export async function getJson<T>(path: string, params: Params = {}): Promise<T> 
   return (await response.json()) as T;
 }
 
-export async function postJson<T>(path: string, body: object = {}): Promise<T> {
-  return (await (await post(path, body)).json()) as T;
+// seen — время правки записи, которую человек видит: updated_at. Запись целиком (строки заказа, цели
+// плана, правила сетки) уходит с ним, и чужую правку сервер стереть не даст (D-236). null — записи
+// ещё не было.
+export async function postJson<T>(
+  path: string,
+  body: object = {},
+  seen?: string | null,
+): Promise<T> {
+  return (await (await post(path, body, seen)).json()) as T;
+}
+
+// Пока человек правил, запись изменил кто-то другой: сервер отказал и ничего не стёр.
+export function isChanged(problem: unknown): boolean {
+  return problem instanceof ApiError && problem.code === "changed_elsewhere";
 }
 
 // Отправка файла. Браузер сам ставит заголовок Content-Type с границей частей.

@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { FileDown, FileSpreadsheet, Save, Search, Send, X } from "lucide-react";
 import { GoView, useViews, useStartView } from "../nav";
-import { getJson, postFile, postJson } from "../api";
+import { getJson, isChanged, postFile, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, fold, formatDate } from "../format";
 import { problemText, useAgain, useDebounced } from "../hooks";
@@ -95,6 +95,8 @@ function Builder(props: {
   listId: number | null;
   onList: (id: number | null) => void;
   onSaved: (row: PriceTemplate) => void;
+  // Шаблон изменил кто-то другой: список шаблонов перечитать.
+  onStale: () => void;
 }) {
   const { setup } = props;
   const template = props.templates.find((row) => row.id === props.listId) ?? null;
@@ -102,6 +104,8 @@ function Builder(props: {
     template ? specFrom(template.spec, setup, template.gone_products) : emptySpec(setup),
   );
   const [title, setTitle] = useState(template?.title ?? p.defaultTitle);
+  // Версия шаблона, с которой человек начал сборку (D-236): свежий список её не подменяет.
+  const [seen, setSeen] = useState(template?.updated_at);
   const [discount, setDiscount] = useState(spec.discount === "0" ? "" : spec.discount);
   const [doc, setDoc] = useState<PricePreview | null>(null);
   // Просмотр и кнопки ошибаются отдельно: «Повторить» собирает просмотр, а не сохраняет прайс.
@@ -159,13 +163,20 @@ function Builder(props: {
   async function save(asNew: boolean) {
     setBusy(true);
     try {
-      const path = template && !asNew ? `${API}/lists/${template.id}` : `${API}/lists`;
-      const row = await postJson<PriceTemplate>(path, { title, spec: body() });
+      const old = template && !asNew;
+      const path = old ? `${API}/lists/${template.id}` : `${API}/lists`;
+      const row = await postJson<PriceTemplate>(
+        path,
+        { title, spec: body() },
+        old ? seen : undefined,
+      );
+      setSeen(row.updated_at);
       props.onSaved(row);
       setNotice(p.saved);
       setError("");
     } catch (problem) {
       setError(problemText(problem));
+      if (isChanged(problem)) props.onStale();
     }
     setBusy(false);
   }
@@ -602,6 +613,7 @@ export default function Prices({ me }: { me: Me }) {
           templates={templates}
           listId={listId}
           onList={openList}
+          onStale={() => setRound((value) => value + 1)}
           onSaved={(row) => {
             setTemplates((rows) =>
               [...rows.filter((item) => item.id !== row.id), row].sort((a, b) =>

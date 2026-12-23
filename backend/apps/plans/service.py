@@ -11,6 +11,7 @@ from apps.accounts import service as accounts
 from apps.accounts.permissions import has_action
 from apps.audit.service import record
 from apps.catalog import service as catalog
+from config.edits import need_seen
 from config.errors import ApiProblem
 
 from .models import Grid, Line, Plan
@@ -123,7 +124,8 @@ def save_plan(user, month, items, *, request=None) -> dict:
     month = month_of(month)
     lines = _clean_lines(items, month)
     with transaction.atomic():
-        plan, _created = Plan.objects.select_for_update().get_or_create(month=month)
+        plan, made = Plan.objects.select_for_update().get_or_create(month=month)
+        need_seen(request, None if made else plan.updated_at)
         plan.lines.all().delete()
         Line.objects.bulk_create(Line(plan=plan, **line) for line in lines)
         plan.status = Plan.Status.APPROVAL
@@ -143,6 +145,8 @@ def approve(user, month, *, request=None) -> dict:
             raise ApiProblem(404, "not_found")
         if plan.status != Plan.Status.APPROVAL:
             raise ApiProblem(409, "bad_status")
+        # Директор утверждает те цели, которые видит: РОП мог изменить план после открытия окна.
+        need_seen(request, plan.updated_at)
         plan.status, plan.approved_by, plan.approved_at = Plan.Status.APPROVED, user, timezone.now()
         plan.save(update_fields=["status", "approved_by", "approved_at", "updated_at"])
     record("plans.approved", actor=user, request=request, obj=plan, data={"month": str(month)})
@@ -334,6 +338,7 @@ def save_grid(user, grid_id: int | None, name, items, *, request=None) -> dict:
             grid = _grid(grid_id, lock=True)
             if grid.status != Grid.Status.DRAFT:
                 raise ApiProblem(409, "grid_not_draft")
+            need_seen(request, grid.updated_at)
             grid.name, grid.rules, grid.updated_by = name, rules, user
             grid.save()
     record("plans.grid_saved", actor=user, request=request, obj=grid,
@@ -373,6 +378,7 @@ def activate(user, grid_id: int, since, *, request=None) -> dict:
         grid = _grid(grid_id, lock=True)
         if grid.status != Grid.Status.DRAFT:
             raise ApiProblem(409, "grid_not_draft")
+        need_seen(request, grid.updated_at)
         Grid.objects.select_for_update().filter(status=Grid.Status.ACTIVE).update(
             status=Grid.Status.ARCHIVE, until=_month_before(since)
         )

@@ -99,6 +99,7 @@ class CampaignOut(Schema):
     sent: int
     created_by: str
     created_at: datetime
+    updated_at: datetime
     approved_by: str
     started_at: datetime | None
     finished_at: datetime | None
@@ -121,7 +122,8 @@ class AutoOut(Schema):
     # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.
     drafts: int | None = None
     updated_by: str
-    updated_at: datetime
+    # Пусто — текст по умолчанию, его ещё никто не правил.
+    updated_at: datetime | None
 
 
 class AutoListOut(Schema):

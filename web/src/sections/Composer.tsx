@@ -36,7 +36,7 @@ import {
   PICKS,
 } from "../compose";
 import { useDropPlace } from "../drop";
-import { useMedia } from "../hooks";
+import { useGrowing, useMedia } from "../hooks";
 import { useLeave } from "../motion";
 import { errorText, t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
@@ -84,6 +84,7 @@ export default function Composer(props: {
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
   const [win, setWin] = useState<"" | "contact" | "price" | "library" | "pricelist">("");
   const field = useRef<HTMLTextAreaElement>(null);
+  useGrowing(field);
   // Меню «+» и смайлы уходят анимацией (D-150).
   const plusBox = useRef<HTMLDivElement>(null);
   const emojiBox = useRef<HTMLDivElement>(null);

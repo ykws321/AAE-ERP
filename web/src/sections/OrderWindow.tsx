@@ -21,36 +21,47 @@ import {
   X,
 } from "lucide-react";
 import { browserStore as storage } from "../browser";
-import { ApiError, getJson, postJson, upload } from "../api";
+import { ApiError, getJson, isChanged, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
 import { afterMove, problemText, useAgain, usePickedInView, useSearch } from "../hooks";
-import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox, withMarks } from "../outbox";
+import {
+  isNoLink,
+  OUTBOX_EVENT,
+  pendingFor,
+  QUEUED,
+  queue,
+  readBox,
+  waits,
+  withMarks,
+} from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
   checkText,
   addLine,
   baseQuantity,
   checkLevel,
+  draftBody,
   draftFrom,
+  fieldsFrom,
   fileTitle,
   isManual,
   isShort,
   onecSaleText,
   lineAmount,
-  lineBody,
   loadOrdersSetup,
   mainAction,
   money,
   orderSum,
   plainNumber,
   replaceLine,
+  sameDraft,
   stepState,
   stepsOf,
   stockText,
   stepAmount,
 } from "../orders";
-import type { DraftLine } from "../orders";
+import type { DraftBody, DraftFields, DraftLine } from "../orders";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type {
@@ -222,29 +233,25 @@ function ProductSearch(props: {
   );
 }
 
-type Fields = {
-  docs: string;
-  price_type_id: number | null;
-  deferral: string;
-  note: string;
-};
+// Черновик: правка сохраняется сама через 0,6 с после последнего ввода. Нет связи — запись
+// повторяется реже: следующая правка человека не ждёт.
+const SAVE_MS = 600;
+const RETRY_MS = 5000;
 
-// Черновик: правка сохраняется сама через 0,6 с после последнего ввода.
 function DraftEditor(props: {
   order: Order;
   setup: OrdersSetup;
+  // Время правки заказа, который видит человек (D-236).
+  seenRef: { current: string };
   onSaved: (order: Order) => void;
+  // Заказ изменили в другом окне: окно берёт свежий состав.
+  onChanged: (order: Order, why: string) => void;
   // failed: чем кончилось последнее сохранение. Текст отказа стоит в полосе действий окна.
   registerFlush: (flush: () => Promise<boolean>, failed: string) => void;
 }) {
   const { order } = props;
   const [lines, setLines] = useState<DraftLine[]>(() => draftFrom(order));
-  const [fields, setFields] = useState<Fields>({
-    docs: order.docs,
-    price_type_id: order.price_type_id,
-    deferral: String(order.deferral_days),
-    note: order.note,
-  });
+  const [fields, setFields] = useState<DraftFields>(() => fieldsFrom(order));
   const [frequent, setFrequent] = useState<ClientOrders["frequent"]>([]);
   // Лист ожидания клиента (S35): товары, о поступлении которых менеджер уже попросил.
   const [waiting, setWaiting] = useState<WaitingItem[]>([]);
@@ -256,8 +263,24 @@ function DraftEditor(props: {
   const [fault, setFault] = useState<Fault>(null);
   const turn = useRef(0);
   const latest = useRef({ lines, fields });
-  const saving = useRef<Promise<boolean> | null>(null);
-  const onSaved = props.onSaved;
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
+  // Записи без ответа: одна из них могла дойти. Тогда заказ изменило это же окно.
+  const unanswered = useRef<DraftBody[]>([]);
+  // Пауза до записи. null — отказ по существу: повтор ничего не изменит, ждём правку человека.
+  const pause = useRef<number | null>(SAVE_MS);
+  const replaced = useRef(false);
+  // Версия, с которой начат этот черновик. Редактор ушёл с экрана — его последняя запись идёт
+  // с ней же, а не с версией свежего заказа, и окну уже ничего не говорит.
+  const base = useRef(order.updated_at);
+  const gone = useRef(false);
+  const { seenRef, onSaved, onChanged } = props;
+  const wrote = useCallback(
+    (version: string) => {
+      base.current = version;
+      if (!gone.current) seenRef.current = version;
+    },
+    [seenRef],
+  );
 
   useEffect(() => {
     let active = true;
@@ -279,20 +302,43 @@ function DraftEditor(props: {
     };
   }, [order.client_id]);
 
+  const write = useCallback(async (): Promise<Order> => {
+    const url = `${API}/${order.id}`;
+    const body = draftBody(latest.current.lines, latest.current.fields);
+    for (;;) {
+      try {
+        return await postJson<Order>(url, body, base.current);
+      } catch (problem) {
+        if (isNoLink(problem) && !unanswered.current.some((row) => sameDraft(row, body)))
+          unanswered.current.push(body);
+        const moved = problem instanceof ApiError && problem.code === "bad_stage";
+        if ((!isChanged(problem) && !moved) || gone.current) throw problem;
+        const fresh = await getJson<Order>(url);
+        const now = draftBody(draftFrom(fresh), fieldsFrom(fresh));
+        if (moved || !unanswered.current.some((row) => sameDraft(row, now))) {
+          replaced.current = true;
+          if (!gone.current) onChanged(fresh, moved ? t.stepGone : o.changedElsewhere);
+          throw problem;
+        }
+        // Прошлая запись этого же окна дошла, а её ответ потерялся: пишем дальше.
+        wrote(fresh.updated_at);
+      }
+    }
+  }, [order.id, wrote, onChanged]);
+
+  // Записи идут по очереди: вторая ждёт ответа первой. Иначе старая правка пришла бы последней.
   const save = useCallback((): Promise<boolean> => {
+    if (replaced.current) return Promise.resolve(false);
     const mine = ++turn.current;
-    const { lines: rows, fields: values } = latest.current;
     setState("saving");
-    const body = {
-      docs: values.docs,
-      price_type_id: values.price_type_id,
-      deferral_days: Number.parseInt(values.deferral || "0", 10),
-      note: values.note,
-      lines: rows.map(lineBody),
-    };
-    const job = postJson<Order>(`${API}/${order.id}`, body)
-      .then((saved) => {
-        if (mine !== turn.current) return true;
+    const job = saving.current.then(async () => {
+      if (mine !== turn.current) return true; // уйдёт более поздняя правка
+      if (replaced.current) return false;
+      try {
+        const saved = await write();
+        wrote(saved.updated_at);
+        unanswered.current = [];
+        if (mine !== turn.current || gone.current) return true;
         // Ввод человека остаётся. С сервера приходят цены прайса нового типа цен.
         const prices = new Map(saved.lines_items.map((row) => [row.product_id, row.list_price]));
         setLines((current) =>
@@ -301,12 +347,13 @@ function DraftEditor(props: {
           ),
         );
         setError("");
-        setState("saved");
+        // Пока ответ шёл, человек правил дальше: эта правка ещё не записана.
+        setState((now) => (now === "saving" ? "saved" : now));
         onSaved(saved);
         return true;
-      })
-      .catch((problem: unknown) => {
-        if (mine === turn.current) {
+      } catch (problem) {
+        if (mine === turn.current && !replaced.current && !gone.current) {
+          pause.current = problem instanceof ApiError && !waits(problem) ? null : RETRY_MS;
           setError(problemText(problem));
           setState("dirty");
           // Товар сняли, пока черновик открыт: свежий заказ помечает строку (GoneProduct).
@@ -314,17 +361,17 @@ function DraftEditor(props: {
             getJson<Order>(`${API}/${order.id}`).then(onSaved, () => undefined);
         }
         return false;
-      });
+      }
+    });
     saving.current = job;
     return job;
-  }, [order.id, onSaved]);
+  }, [order.id, wrote, write, onSaved]);
 
   // Отправка заказа ждёт последнее сохранение.
-  const flush = useCallback(async (): Promise<boolean> => {
-    if (state === "dirty") return save();
-    if (saving.current) return saving.current;
-    return true;
-  }, [state, save]);
+  const flush = useCallback(
+    (): Promise<boolean> => (state === "dirty" ? save() : saving.current),
+    [state, save],
+  );
 
   const register = props.registerFlush;
   useEffect(() => register(flush, error), [register, flush, error]);
@@ -335,21 +382,29 @@ function DraftEditor(props: {
   useEffect(() => {
     unsaved.current = state === "dirty" ? () => void save() : null;
   }, [state, save]);
-  useEffect(() => () => unsaved.current?.(), []);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      unsaved.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     latest.current = { lines, fields };
-    if (state !== "dirty") return;
-    const timer = setTimeout(() => void save(), 600);
+    if (state !== "dirty" || pause.current === null) return;
+    const timer = setTimeout(() => void save(), pause.current);
     return () => clearTimeout(timer);
   }, [lines, fields, state, save]);
 
   function change(next: DraftLine[]) {
+    pause.current = SAVE_MS;
     setLines(next);
     setState("dirty");
   }
 
-  function setField<Key extends keyof Fields>(key: Key, value: Fields[Key]) {
+  function setField<Key extends keyof DraftFields>(key: Key, value: DraftFields[Key]) {
+    pause.current = SAVE_MS;
     setFields((current) => ({ ...current, [key]: value }));
     setState("dirty");
   }
@@ -864,7 +919,27 @@ export default function OrderWindow(props: {
   }, []);
   // Закрытие ждёт последнее сохранение. Ошибку человек уже видел — окно закрывается сразу.
   const beforeClose = async () => unsaved !== "" || flushRef.current();
-  const onSaved = useCallback((saved: Order) => setOrder(saved), []);
+  const onSaved = useCallback((saved: Order) => {
+    setOrder(saved);
+    setError("");
+  }, []);
+  // Время правки заказа, который видит человек: с ним уходят запись и отправка (D-236).
+  const seenRef = useRef("");
+  const [take, setTake] = useState(0);
+  // Свежий заказ с сервера целиком: черновик начинается с него заново.
+  const adopt = useCallback((fresh: Order) => {
+    seenRef.current = fresh.updated_at;
+    setOrder(fresh);
+    setTake((value) => value + 1);
+  }, []);
+  const onChanged = useCallback(
+    (fresh: Order, why: string) => {
+      adopt(fresh);
+      setDialog(null);
+      setError(why);
+    },
+    [adopt],
+  );
   // Отметки склада этого заказа, которые ждут связи (S64).
   const [pending, setPending] = useState<Mark[]>([]);
   const [reload, setReload] = useState(0);
@@ -898,7 +973,7 @@ export default function OrderWindow(props: {
       .then(([options, data]) => {
         if (!active) return;
         setSetup(options);
-        setOrder(data);
+        adopt(data);
         setError("");
         if (data.skipped) setNotice(o.skipped(data.skipped));
       })
@@ -910,14 +985,15 @@ export default function OrderWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.orderId, reload, again]);
+  }, [props.orderId, reload, again, adopt]);
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      setOrder(await postJson<Order>(`${API}/${props.orderId}${path}`, body));
+      const at = path === "/submit" ? seenRef.current : undefined;
+      adopt(await postJson<Order>(`${API}/${props.orderId}${path}`, body, at));
       setDialog(null);
     } catch (problem) {
       const store = storage();
@@ -933,12 +1009,13 @@ export default function OrderWindow(props: {
         setDialog(null);
         setNotice(box.queued);
       } else {
-        const fresh = await afterMove(problem, () => getJson<Order>(`${API}/${props.orderId}`));
-        if (fresh) {
-          setOrder(fresh);
-          setDialog(null);
-        }
-        setError(fresh ? t.stepGone : problemText(problem));
+        const read = () => getJson<Order>(`${API}/${props.orderId}`);
+        // Черновик изменили в другом окне: отправку человек решает по свежему составу.
+        const changed = isChanged(problem) ? await read().catch(() => null) : null;
+        const fresh = changed ?? (await afterMove(problem, read));
+        if (changed) onChanged(changed, o.changedElsewhere);
+        else if (fresh) onChanged(fresh, t.stepGone);
+        else setError(problemText(problem));
       }
     } finally {
       setBusy(false);
@@ -1055,10 +1132,12 @@ export default function OrderWindow(props: {
               )}
               {can("edit") ? (
                 <DraftEditor
-                  key={order.id}
+                  key={`${order.id}|${take}`}
                   order={order}
                   setup={setup}
+                  seenRef={seenRef}
                   onSaved={onSaved}
+                  onChanged={onChanged}
                   registerFlush={registerFlush}
                 />
               ) : (

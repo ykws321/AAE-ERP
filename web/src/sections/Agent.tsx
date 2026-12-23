@@ -8,6 +8,7 @@ import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
+import { onlyChanged } from "../typed";
 import type {
   AgentCost,
   AgentLaunch,
@@ -456,27 +457,30 @@ function LaunchForm(props: {
     setPicked((value) => (value.includes(id) ? value.filter((one) => one !== id) : [...value, id]));
   }
 
+  const body = {
+    name,
+    skill_ids: own,
+    skill,
+    function: kind,
+    circle,
+    channel_ids: picked,
+    hours,
+    max_messages: numberOrNull(maxMessages),
+    volume: numberOrNull(volume),
+    daily_dialogs: Number(daily) || 0,
+    intro,
+    stop_on_complaint: stopOnComplaint,
+    model,
+    effort,
+  };
+  const [opened] = useState(body);
+
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const body = {
-      name,
-      skill_ids: own,
-      skill,
-      function: kind,
-      circle,
-      channel_ids: picked,
-      hours,
-      max_messages: numberOrNull(maxMessages),
-      volume: numberOrNull(volume),
-      daily_dialogs: Number(daily) || 0,
-      intro,
-      stop_on_complaint: stopOnComplaint,
-      model,
-      effort,
-    };
     try {
-      await postJson(launch ? `${API}/launches/${launch.id}` : `${API}/launches`, body);
+      const path = launch ? `${API}/launches/${launch.id}` : `${API}/launches`;
+      await postJson(path, launch ? onlyChanged(body, opened) : body);
       props.onSaved();
     } catch (problem) {
       setError(problemText(problem));

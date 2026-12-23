@@ -8,6 +8,7 @@ import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
+import { onlyChanged } from "../typed";
 import { DEAL_ROLES, workSum } from "../deals";
 import type { WorkOf } from "../types";
 import {
@@ -316,11 +317,11 @@ function EditPerson(props: {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const body: Record<string, string | boolean> = { first_name: firstName, last_name: lastName };
-    if (!props.mine) {
-      body.role = role;
-      body.is_active = active;
-    }
+    // Правка имени не возвращает доступ, который в это время закрыл другой руководитель.
+    const body = onlyChanged(
+      { first_name: firstName, last_name: lastName, role, is_active: active },
+      person,
+    );
     void run(() => postJson(`/api/v1/users/${person.id}`, body), t.saved, true);
   }
 

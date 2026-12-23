@@ -34,6 +34,7 @@ from apps.orders import service as orders
 from apps.printing import service as printing
 from apps.reports import service as reports
 from config import net
+from config.edits import need_seen
 from config.errors import ApiProblem
 
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
@@ -320,6 +321,7 @@ def save(user, data: dict, campaign_id: int | None = None, *, request=None) -> C
             campaign = _get(campaign_id, lock=True)
             if campaign.status != Campaign.Status.DRAFT:
                 raise ApiProblem(409, "campaign_stage")
+            need_seen(request, campaign.updated_at)
             for name, value in fields.items():
                 setattr(campaign, name, value)
             campaign.save()
@@ -336,6 +338,7 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
         campaign = _get(campaign_id, lock=True)
         if campaign.status != Campaign.Status.DRAFT:
             raise ApiProblem(409, "campaign_stage")
+        need_seen(request, campaign.updated_at)
         # Черновик мог лежать долго: его город, товар и группы проверяем заново.
         found = audience(_target(_target_of(campaign)), campaign.channel_id)["dialogs"]
         if not found:
@@ -640,6 +643,7 @@ def out(campaign: Campaign, user, *, full=False, able: set | None = None) -> dic
         "sent": _sent(campaign),
         "created_by": _person(campaign.created_by),
         "created_at": campaign.created_at,
+        "updated_at": campaign.updated_at,
         "approved_by": _person(campaign.approved_by),
         "started_at": campaign.started_at,
         "finished_at": campaign.finished_at,
@@ -792,8 +796,13 @@ def _auto_rows(*, create: bool) -> dict[str, AutoMessage]:
                 kind=kind, defaults={"text": AUTO_TEXT[kind]}
             )
         elif kind not in rows:
-            rows[kind] = AutoMessage(kind=kind, text=AUTO_TEXT[kind], updated_at=timezone.now())
+            rows[kind] = AutoMessage(kind=kind, text=AUTO_TEXT[kind])
     return rows
+
+
+def _auto_edited(row: AutoMessage) -> datetime | None:
+    """Время правки человеком. Строку с текстом по умолчанию ещё никто не правил."""
+    return row.updated_at if row.updated_by_id else None
 
 
 def auto_list(user) -> dict:
@@ -832,7 +841,7 @@ def auto_list(user) -> dict:
             # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.
             "drafts": drafts.get(kind, 0) if spec["source"] == "campaign" else None,
             "updated_by": _person(row.updated_by),
-            "updated_at": row.updated_at,
+            "updated_at": _auto_edited(row),
         })  # fmt: skip
     return {"items": items, "days": AUTO_DAYS, "can_work": has_action(user, "campaigns.work")}
 
@@ -856,6 +865,7 @@ def auto_save(user, kind: str, data: dict, *, request=None) -> None:
     with transaction.atomic():
         _auto_rows(create=True)
         row = AutoMessage.objects.select_for_update().get(kind=kind)
+        need_seen(request, _auto_edited(row))
         if enabled and not row.enabled:
             row.enabled_at = timezone.now()
         row.enabled, row.text, row.channel_id, row.updated_by = enabled, text, channel_id, user
@@ -1149,6 +1159,7 @@ def chain_save(user, data: dict, chain_id: int | None = None, *, request=None) -
             chain = Chain.objects.select_for_update().filter(pk=chain_id).first()
             if chain is None:
                 raise ApiProblem(404, "not_found")
+            need_seen(request, chain.updated_at)
         if enabled and not chain.enabled:
             chain.enabled_at = timezone.now()
         for name, value in fields.items():

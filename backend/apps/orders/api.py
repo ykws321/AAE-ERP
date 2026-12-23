@@ -222,6 +222,7 @@ class OnecSaleOut(Schema):
 
 
 class OrderOut(RowOut):
+    updated_at: datetime
     client_city: str
     owner_id: int | None
     price_type_id: int | None

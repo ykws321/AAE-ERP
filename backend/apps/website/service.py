@@ -27,6 +27,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config import net
+from config.edits import need_seen
 from config.errors import ApiProblem
 
 from . import content, worker
@@ -148,6 +149,7 @@ def save_draft(user, raw, *, request=None) -> dict:
         raise ApiProblem(422, "bad_request")
     with transaction.atomic():
         site = get_site(lock=True)
+        need_seen(request, site.draft_at)
         old, _ = _draft(site)
         draft, problems = content.check(raw)
         _store(site, draft, user, by_agent=False)
@@ -207,6 +209,7 @@ def publish(user, note: str = "", *, request=None) -> dict:
     """Черновик на сайт. Каждая публикация — новая версия: к ней можно вернуться."""
     note = " ".join(str(note or "").split())[:NOTE_MAX]
     site = get_site()
+    need_seen(request, site.draft_at)  # на сайт уходит тот черновик, который человек видит
     draft = _ready(site)
     number = (Version.objects.aggregate(top=Max("number"))["top"] or 0) + 1
     # Сначала сайт, затем версия: сайт не принял — версии нет, итог обмена виден в разделе.
@@ -218,7 +221,7 @@ def publish(user, note: str = "", *, request=None) -> dict:
                                              created_by=user)  # fmt: skip
             Site.objects.filter(pk=site.pk).update(published=version)
     except IntegrityError:
-        raise ApiProblem(409, "stale") from None  # 2 публикации в одну секунду
+        raise ApiProblem(409, "changed_elsewhere") from None  # 2 публикации в одну секунду
     record("site.published", actor=user, request=request, obj=version,
            data={"number": number, "layout": draft["layout"]})  # fmt: skip
     return state(user)

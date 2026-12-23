@@ -18,6 +18,7 @@ import { DOT, clockOptions, formatCount, formatMoment, formatPhone } from "../fo
 import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
 import { t } from "../strings";
+import { onlyChanged } from "../typed";
 import type { ChatChannel, ChatChannels, ChatPerson } from "../types";
 import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, TextField } from "../ui";
 import type { Fault } from "../ui";
@@ -140,9 +141,7 @@ function NumberForm(props: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  function form(): Record<string, unknown> {
     const body: Record<string, unknown> = {
       title,
       owner_id: owner ? Number(owner) : null,
@@ -180,8 +179,23 @@ function NumberForm(props: {
       body.hours_to = hoursTo;
       body.send_days = days;
     }
+    return body;
+  }
+  // Сотрудников и ответственного сверяем с записью номера, а не с формой: отключённых форма уже
+  // убрала, и это тоже правка.
+  const [opened] = useState(() => ({
+    ...form(),
+    owner_id: channel?.owner_id ?? null,
+    member_ids: (channel?.members ?? []).map((person) => person.id),
+  }));
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const body = form();
     try {
-      await postJson(channel ? `${API}/${channel.id}` : API, body);
+      if (channel) await postJson(`${API}/${channel.id}`, onlyChanged(body, opened));
+      else await postJson(API, body);
       props.onClose(true);
     } catch (problem) {
       setError(problemText(problem));

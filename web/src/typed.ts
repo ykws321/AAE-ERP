@@ -53,6 +53,16 @@ export function windowSaved(part?: Element | null): void {
 export const same = (now: unknown, saved: unknown): boolean =>
   JSON.stringify(now) === JSON.stringify(saved);
 
+// Форма отдельных полей шлёт только изменённые (D-236): правка соседнего поля другим человеком цела.
+export function onlyChanged<Body extends object>(
+  now: Body,
+  saved: { [Name in keyof Body]?: unknown },
+): Partial<Body> {
+  const was = saved as Record<string, unknown>;
+  const pairs = Object.entries(now).filter(([name, value]) => !same(value, was[name]));
+  return Object.fromEntries(pairs) as Partial<Body>;
+}
+
 type Draft = { text: string; files: File[] };
 const drafts = new Map<number, Draft>();
 

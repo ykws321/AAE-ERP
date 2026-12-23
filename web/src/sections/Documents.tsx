@@ -8,7 +8,7 @@ import type { Me } from "../api";
 import { problemText, useDebounced, useList, useSearch } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
-import { same } from "../typed";
+import { onlyChanged, same } from "../typed";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
 import {
   ActionBar,
@@ -133,14 +133,14 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
 
   function save(event: FormEvent) {
     event.preventDefault();
-    void run(() => postJson(`${API}/${file.id}`, body));
+    void run(() => postJson(`${API}/${file.id}`, onlyChanged(body, kept)));
   }
 
   function toggleArchive() {
     if (!file.archived && !window.confirm(l.archiveAsk)) return;
     // Правки карточки пишутся вместе с архивом, а не пропадают (D-210).
     void run(async () => {
-      if (!same(body, kept)) await postJson(`${API}/${file.id}`, body);
+      if (!same(body, kept)) await postJson(`${API}/${file.id}`, onlyChanged(body, kept));
       await postJson(`${API}/${file.id}/archive`, { archived: !file.archived });
     });
   }

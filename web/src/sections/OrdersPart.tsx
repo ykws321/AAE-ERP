@@ -71,7 +71,9 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           data={data}
           onDone={(next) => {
             setEditing(false);
+            // «Отмена» перечитывает условия: их мог изменить кто-то другой (D-236).
             if (next) setData(next);
+            else retry();
           }}
         />
       ) : (
@@ -199,12 +201,14 @@ function TermsForm(props: {
     setBusy(true);
     setError("");
     try {
-      const next = await postJson<ClientOrders>(`${API}/clients/${props.clientId}/terms`, {
+      const body = {
         price_type_id: priceType,
         deferral_days: Number.parseInt(days || "0", 10),
         credit_limit: cleanNumber(limit) || "0",
         docs,
-      });
+      };
+      const path = `${API}/clients/${props.clientId}/terms`;
+      const next = await postJson<ClientOrders>(path, body, terms?.updated_at ?? null);
       props.onDone(next);
     } catch (problem) {
       setError(problemText(problem));
