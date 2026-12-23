@@ -8,7 +8,17 @@ import { addLine, cardBody, cardDraft, cardFigures, emptyDraft } from "../pricec
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../types";
-import { Empty, ErrorLine, HeadAction, Modal, MoneyInput, PageHint, TextField, Tiles } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  HeadAction,
+  KeptOption,
+  Modal,
+  MoneyInput,
+  PageHint,
+  TextField,
+  Tiles,
+} from "../ui";
 import PriceProductPicker from "./PriceProductPicker";
 
 const API = "/api/v1/prices/cards";
@@ -82,6 +92,7 @@ function CardEditor(props: {
               }
             >
               <option value="">{c.noIndustry}</option>
+              <KeptOption value={draft.industry_id} among={industries} name={start?.industry} />
               {industries.map((industry) => (
                 <option key={industry.id} value={industry.id}>
                   {industry.name}
@@ -98,6 +109,11 @@ function CardEditor(props: {
               }
             >
               <option value="">{c.firstType}</option>
+              <KeptOption
+                value={draft.price_type_id}
+                among={props.setup.price_types}
+                name={start?.price_type}
+              />
               {props.setup.price_types.map((kind) => (
                 <option key={kind.id} value={kind.id}>
                   {kind.name}

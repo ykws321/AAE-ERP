@@ -162,3 +162,10 @@ export function secondsBetween(start: string, end: string | null): number | null
   const span = (new Date(end).getTime() - new Date(start).getTime()) / 1000;
   return Number.isNaN(span) ? null : Math.max(0, span);
 }
+
+// Сравнение при наборе: без регистра и казахских букв, которых нет на русской раскладке (D-222).
+// То же правило держит сервер: backend/config/text.py, fold.
+const KAZAKH = "әғқңөұүһіёi";
+const RUSSIAN = "агкноуухиеи";
+export const fold = (text: string) =>
+  text.toLowerCase().replace(/[әғқңөұүһіёi]/g, (letter) => RUSSIAN[KAZAKH.indexOf(letter)]);

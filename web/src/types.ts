@@ -306,7 +306,7 @@ export type Board = {
   lost: number;
 };
 
-export type ChatPerson = { id: number; name: string; role: string };
+export type ChatPerson = { id: number; name: string; role: string; works?: boolean };
 
 export type ChatChannel = {
   id: number;
@@ -1376,7 +1376,7 @@ export interface BonusGrid {
 
 export interface BonusGrids {
   grids: BonusGrid[];
-  people: { id: number; name: string }[];
+  people: { id: number; name: string; active?: boolean }[];
   can_edit: boolean;
   can_activate: boolean;
 }

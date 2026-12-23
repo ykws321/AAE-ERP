@@ -450,7 +450,10 @@ export function Modal(props: {
       tabIndex={-1}
       className={["modal", props.wide && "wide", props.xl && "xl"].filter(Boolean).join(" ")}
       aria-labelledby={heading}
-      onClose={props.onClose}
+      onClose={(event) => {
+        // React поднимает «close» к окну снаружи: «Отмена заказа» закрывала и сам заказ (T62).
+        if (event.target === box.current) props.onClose();
+      }}
       onCancel={(event) => {
         // Закрытие браузером, например жестом телефона: так же, как крестик.
         if (event.target !== box.current) return;
@@ -476,6 +479,22 @@ export function Modal(props: {
       </header>
       <div className="modal-body">{props.children}</div>
     </dialog>
+  );
+}
+
+// Сохранённый выбор, которого в списке больше нет: сотрудника отключили, тип цены ушёл из 1С,
+// с номера сняли отправку. Без своей строки список показывал первую — чужую (T62, круг 59).
+export function KeptOption(props: {
+  value: number | null;
+  among: { id: number }[];
+  name?: string | null;
+}) {
+  const { value, among, name } = props;
+  if (!value || among.some((item) => item.id === value)) return null;
+  return (
+    <option value={value} disabled>
+      {name ? t.keptOption(name) : t.keptUnknown}
+    </option>
   );
 }
 

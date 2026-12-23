@@ -599,11 +599,17 @@ def sellers(extra_ids=()) -> list[dict]:
             for user in rows.distinct().order_by("first_name", "email")]  # fmt: skip
 
 
-def staff() -> list[dict]:
-    """Сотрудники, кто сейчас работает: люди, без учётной записи агента. Номер и имя (S56)."""
-    rows = User.objects.filter(is_active=True).exclude(role=Role.AGENT)
-    return [{"id": user.pk, "name": user.get_full_name() or user.email}
-            for user in rows.order_by("first_name", "email")]  # fmt: skip
+def staff(extra_ids=()) -> list[dict]:
+    """Сотрудники, кто сейчас работает: люди, без учётной записи агента. Номер и имя (S56).
+    extra_ids — люди, которые уже стоят в записи: отключённого видно, и его можно убрать."""
+    rows = User.objects.filter(Q(is_active=True) | Q(pk__in=list(extra_ids)))
+    return [{"id": user.pk, "name": user.get_full_name() or user.email, "active": user.is_active}
+            for user in rows.exclude(role=Role.AGENT).order_by("first_name", "email")]  # fmt: skip
+
+
+def staff_ids() -> set[int]:
+    """Номера всех, кто работает или работал, без агента."""
+    return set(User.objects.exclude(role=Role.AGENT).values_list("pk", flat=True))
 
 
 def is_staff_member(user_id) -> bool:

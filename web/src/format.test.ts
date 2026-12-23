@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, test, vi } from "vitest";
 import {
   cleanNumber,
   clockOptions,
+  fold,
   formatCount,
   formatDecimal,
   formatDate,
@@ -329,5 +330,39 @@ describe("shiftDay", () => {
   it("сдвигает день через конец месяца и года", () => {
     expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
     expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
+  });
+});
+
+describe("fold", () => {
+  it("equals Kazakh and Russian letters and ignores the case", () => {
+    expect(fold("Нан ҮЙІ Ақ-Өзен")).toBe("нан уйи ак-озен");
+    expect(fold("Мёд")).toBe(fold("МЕД"));
+    expect(fold("Мука 50 kg")).toBe("мука 50 kg");
+  });
+
+  it("keeps the same letters as the server", () => {
+    const [server] = Object.values(
+      import.meta.glob<string>("../../backend/config/text.py", {
+        query: "?raw",
+        import: "default",
+        eager: true,
+      }),
+    );
+    const [, kazakh, russian] = server.match(/KAZAKH = \("(.+?)", "(.+?)"\)/) ?? [];
+    expect(kazakh).toHaveLength(11);
+    expect(fold(kazakh)).toBe(russian);
+  });
+
+  it("is the only way the lists compare typed text", () => {
+    const files = import.meta.glob<string>("./sections/*.tsx", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const own = Object.entries(files).filter(([, text]) =>
+      /toLowerCase\(\)\s*\.includes\(/.test(text),
+    );
+    expect(Object.keys(files).length).toBeGreaterThan(40);
+    expect(own.map(([path]) => path)).toEqual([]);
   });
 });

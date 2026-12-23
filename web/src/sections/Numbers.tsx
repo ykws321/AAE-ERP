@@ -18,7 +18,7 @@ import { DOT, clockOptions, formatCount, formatMoment, formatPhone } from "../fo
 import { problemText } from "../hooks";
 import { labelClass, labelTitle } from "../labels";
 import { t } from "../strings";
-import type { ChatChannel, ChatChannels } from "../types";
+import type { ChatChannel, ChatChannels, ChatPerson } from "../types";
 import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, TextField } from "../ui";
 import type { Fault } from "../ui";
 import { useStudies } from "../study";
@@ -88,6 +88,10 @@ function QrWindow({ channel, onClose }: { channel: ChatChannel; onClose: () => v
   );
 }
 
+// Сотрудника отключили или сменили ему роль: диалоги номера он больше не ведёт.
+const memberName = (person: ChatPerson) =>
+  person.works === false ? t.chat.memberOff(person.name) : person.name;
+
 function NumberForm(props: {
   channel: ChatChannel | null;
   // Новый канал: номер WhatsApp или почтовый ящик (S25).
@@ -99,9 +103,15 @@ function NumberForm(props: {
 }) {
   const { channel, data } = props;
   const [title, setTitle] = useState(channel?.title ?? "");
-  const [owner, setOwner] = useState(channel?.owner_id ? String(channel.owner_id) : "");
+  // Отключённого в списке сотрудников нет: отметка оставалась невидимой, и сервер отказывал
+  // в любой правке номера (T62, круг 59). Запись убирает его, строка ниже это говорит.
+  const gone = (channel?.members ?? []).filter((person) => person.works === false);
+  const isGone = (id: number) => gone.some((person) => person.id === id);
+  const [owner, setOwner] = useState(
+    channel?.owner_id && !isGone(channel.owner_id) ? String(channel.owner_id) : "",
+  );
   const [members, setMembers] = useState<number[]>(
-    channel?.members.map((person) => person.id) ?? [],
+    (channel?.members ?? []).map((person) => person.id).filter((id) => !isGone(id)),
   );
   const [rule, setRule] = useState(channel?.lead_rule ?? "");
   const [mode, setMode] = useState(channel?.mode ?? "mirror");
@@ -306,6 +316,9 @@ function NumberForm(props: {
               <small>{t.roles[person.role] ?? person.role}</small>
             </label>
           ))}
+          {gone.length > 0 && (
+            <p className="form-hint">{t.chat.goneHint(gone.map((person) => person.name))}</p>
+          )}
         </fieldset>
         <div className="pair">
           <label className="field">
@@ -681,9 +694,9 @@ export default function Numbers(props: {
                       ? t.chat.instagramMembers
                       : t.chat.members}
                 </dt>
-                <dd>{channel.members.map((person) => person.name).join(", ") || t.chat.nobody}</dd>
+                <dd>{channel.members.map(memberName).join(", ") || t.chat.nobody}</dd>
                 <dt>{t.chat.rule}</dt>
-                <dd>{owner && channel.lead_rule === "owner" ? owner.name : rule}</dd>
+                <dd>{owner && channel.lead_rule === "owner" ? memberName(owner) : rule}</dd>
                 <dt>{t.chat.mode}</dt>
                 <dd>{t.chatModes[channel.mode] ?? channel.mode}</dd>
               </dl>

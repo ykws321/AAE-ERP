@@ -13,6 +13,8 @@ from pathlib import Path
 
 from defusedxml import ElementTree
 
+from config.text import fold
+
 MAX_TEXT = 200_000  # знаков текста на 1 файл
 MAX_PAGES = 300  # страниц PDF
 MAX_PART = 30 * 1024 * 1024  # байт 1 части архива .docx после распаковки
@@ -113,8 +115,10 @@ def extract(name: str, data: bytes) -> tuple[str, str]:
 
 
 def words(text: str) -> set[str]:
-    """Слова для сравнения вопроса с текстом: буквы и цифры, от 3 знаков, без регистра."""
-    return {word for word in re.findall(r"[\w-]{3,}", text.casefold()) if not word.isdigit()}
+    """Слова для сравнения вопроса с текстом: буквы и цифры, от 3 знаков, без регистра.
+
+    «Мёд» и «мед» — 1 слово: сравнение идёт по тому же правилу, что и поиск (config.text.fold)."""
+    return {word for word in re.findall(r"[\w-]{3,}", fold(text)) if not word.isdigit()}
 
 
 def excerpt(text: str, asked: set[str], size: int = 600) -> tuple[int, str]:

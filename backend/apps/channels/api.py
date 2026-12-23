@@ -41,6 +41,7 @@ class PersonOut(Schema):
     id: int
     name: str
     role: str
+    works: bool = True  # отключён или сменил роль: диалоги номера он больше не ведёт
 
 
 class ChannelOut(Schema):
@@ -331,7 +332,8 @@ def _name(user) -> str:
 
 
 def _person(user) -> dict:
-    return {"id": user.pk, "name": _name(user), "role": user.role}
+    works = user.is_active and has_action(user, "chat.work")
+    return {"id": user.pk, "name": _name(user), "role": user.role, "works": works}
 
 
 def _channel(channel: Channel, counts: dict | None = None, marks: dict | None = None) -> dict:

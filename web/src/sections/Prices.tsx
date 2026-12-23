@@ -4,7 +4,7 @@ import { FileDown, FileSpreadsheet, Save, Search, Send, X } from "lucide-react";
 import { GoView, useViews, useStartView } from "../nav";
 import { getJson, postFile, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate } from "../format";
+import { DOT, fold, formatDate } from "../format";
 import { problemText, useAgain, useDebounced } from "../hooks";
 import {
   addProduct,
@@ -43,8 +43,7 @@ function GroupPicker(props: {
   onChange: (groups: string[]) => void;
 }) {
   const [text, setText] = useState("");
-  const needle = text.trim().toLowerCase();
-  const shown = props.groups.filter((group) => group.name.toLowerCase().includes(needle));
+  const shown = props.groups.filter((group) => fold(group.name).includes(fold(text.trim())));
   return (
     <details className="price-groups">
       <summary>{props.chosen.length ? p.groupsChosen(props.chosen.length) : p.allGroups}</summary>

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, formatMoment } from "../format";
+import { DOT, fold, formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
@@ -69,7 +69,7 @@ function IndustryEditor(props: {
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const needle = filter.trim().toLowerCase();
+  const needle = fold(filter.trim());
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -131,7 +131,7 @@ function IndustryEditor(props: {
           </label>
           <ul className="price-group-list">
             {props.setup.groups
-              .filter((group) => group.name.toLowerCase().includes(needle))
+              .filter((group) => fold(group.name).includes(needle))
               .map((group) => (
                 <li key={group.name}>
                   <label className="check">

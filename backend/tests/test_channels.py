@@ -372,6 +372,32 @@ def test_head_changes_members_rule_and_owner(client, staff, gw):
     assert post_json(client, f"{CHAT}/channels/999999", {"title": "Нет"}).status_code == 404
 
 
+@pytest.mark.parametrize("how", ["off", "role"])
+def test_number_stays_editable_after_its_employee_is_gone(client, staff, gw, how):
+    """Отключённого в списке сотрудников нет, а номер его помнил: сервер отказывал в любой
+    правке, и убрать человека было нечем (T62, круг 59)."""
+    channel = make_channel(staff, owner="m1", members=["m2"])
+    if how == "off":
+        staff["m1"].is_active = False
+    else:
+        staff["m1"].role = Role.STOREKEEPER
+    staff["m1"].save()
+    login(client, staff["head"])
+    shown = client.get(f"{CHAT}/channels").json()
+    works = {person["id"]: person["works"] for person in shown["items"][0]["members"]}
+    assert works == {staff["m1"].pk: False, staff["m2"].pk: True}
+    assert staff["m1"].pk not in {person["id"] for person in shown["people"]}
+    assert all(person["works"] for person in shown["people"])
+
+    url = f"{CHAT}/channels/{channel.pk}"
+    body = {"title": "Общий", "owner_id": None, "member_ids": [staff["m2"].pk]}
+    # Лиды шли отключённому: система просит назвать другого.
+    assert post_json(client, url, body).json() == {"error": "owner_required"}
+    answer = post_json(client, url, {**body, "lead_rule": "turn"})
+    assert answer.status_code == 200, answer.content
+    assert [person["id"] for person in answer.json()["members"]] == [staff["m2"].pk]
+
+
 def test_only_platform_owner_switches_sending_on(client, staff, gw):
     channel = make_channel(staff)
     url = f"{CHAT}/channels/{channel.pk}"

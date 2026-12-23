@@ -80,7 +80,7 @@ function NumberField(props: {
 function RuleCard(props: {
   rule: BonusRule;
   number: number;
-  people: { id: number; name: string }[];
+  people: Grids["people"];
   edit: boolean;
   onChange: (rule: BonusRule) => void;
   onRemove: () => void;
@@ -88,8 +88,13 @@ function RuleCard(props: {
   const { rule, edit } = props;
   const set = (patch: Partial<BonusRule>) => props.onChange({ ...rule, ...patch });
   const rates = rule.rates ?? {};
-  const free = props.people.filter((person) => !(String(person.id) in rates));
-  const names = Object.fromEntries(props.people.map((person) => [person.id, person.name]));
+  // Отключённый виден там, где он уже стоит: его ставку можно убрать, новую — не поставить (T62).
+  const works = (person: Grids["people"][number]) => person.active !== false;
+  const label = (person: Grids["people"][number]) =>
+    works(person) ? person.name : b.personOff(person.name);
+  const free = props.people.filter((person) => works(person) && !(String(person.id) in rates));
+  const names = Object.fromEntries(props.people.map((person) => [person.id, label(person)]));
+  const listed = props.people.filter((person) => works(person) || rule.people.includes(person.id));
   return (
     <section className="card-part bonus-rule">
       <div className="bonus-rule-head">
@@ -221,7 +226,7 @@ function RuleCard(props: {
       </div>
       {rule.who === "people" && (
         <div className="bonus-people">
-          {props.people.map((person) => (
+          {listed.map((person) => (
             <label className="check" key={person.id}>
               <input
                 type="checkbox"
@@ -235,7 +240,7 @@ function RuleCard(props: {
                   })
                 }
               />
-              {person.name}
+              {label(person)}
             </label>
           ))}
         </div>

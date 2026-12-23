@@ -36,6 +36,11 @@ KAZAKH = ("әғқңөұүһіёi", "агкноуухиеи")
 _FOLD = str.maketrans(*KAZAKH)
 
 
+def fold(text) -> str:
+    """Текст для сравнения: без регистра и разницы казахских букв. На экран не идёт."""
+    return str(text or "").lower().translate(_FOLD)
+
+
 @CharField.register_lookup
 @TextField.register_lookup
 class Folded(Contains):
@@ -44,7 +49,7 @@ class Folded(Contains):
     lookup_name = "folded"
 
     def get_prep_lookup(self):
-        return str(self.rhs).lower().translate(_FOLD)
+        return fold(self.rhs)
 
     def process_lhs(self, compiler, connection, lhs=None):
         sql, params = super().process_lhs(compiler, connection, lhs)

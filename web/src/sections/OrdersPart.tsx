@@ -6,7 +6,7 @@ import { problemText, useAgain } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrdersSetup } from "../types";
-import { ErrorLine, MoneyInput, Reading } from "../ui";
+import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
 import { StageMark } from "./Orders";
 
 const API = "/api/v1/orders";
@@ -228,6 +228,7 @@ function TermsForm(props: {
           onChange={(event) => setPriceType(event.target.value ? Number(event.target.value) : null)}
         >
           <option value="">{o.noPriceType}</option>
+          <KeptOption value={priceType} among={props.setup.price_types} name={terms?.price_type} />
           {props.setup.price_types.map((row) => (
             <option key={row.id} value={row.id}>
               {row.name}

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.audit.service import record
 from config.errors import ApiProblem
+from config.text import fold
 
 from . import importer, service
 from .models import Client, ClientAlias, ClientPair, Contact, MergeRecord
@@ -90,9 +91,10 @@ def _facts() -> list[dict]:
     return [
         {
             "id": row["id"],
-            "name_key": row["name_key"],
-            "city": row["city"],
-            "contact": importer.clean(row["contact_person"]),
+            # «Нан үйі» и «Нан уйи» — 1 имя: казахские буквы набирают русскими (D-222).
+            "name_key": fold(row["name_key"]),
+            "city": fold(row["city"]),
+            "contact": fold(importer.clean(row["contact_person"])),
             "bin": row["bin"],
             "email": row["email"].lower(),
             "phones": phones[row["id"]],

@@ -65,7 +65,16 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
-import { ActionBar, ErrorLine, FaultLine, Modal, MoneyInput, Reading, SearchNote } from "../ui";
+import {
+  ActionBar,
+  ErrorLine,
+  FaultLine,
+  KeptOption,
+  Modal,
+  MoneyInput,
+  Reading,
+  SearchNote,
+} from "../ui";
 import type { Fault } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
@@ -401,6 +410,11 @@ function DraftEditor(props: {
             }
           >
             <option value="">{o.noPriceType}</option>
+            <KeptOption
+              value={fields.price_type_id}
+              among={props.setup.price_types}
+              name={props.order.price_type}
+            />
             {props.setup.price_types.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.name}
