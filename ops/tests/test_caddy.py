@@ -67,7 +67,9 @@ class CaddyHeaders(unittest.TestCase):
         self.assertIsNotNone(proxy)
         buffers = dict(re.findall(r"(request|response)_buffers (\d+)MB", proxy.group(1)))
         self.assertEqual(set(buffers), {"request", "response"})
-        self.assertGreaterEqual(int(buffers["request"]), 1)
+        # До этого размера тело ждёт Caddy, больше — сервер пускает только вошедшего.
+        guard = (OPS.parent / "backend" / "config" / "bodies.py").read_text(encoding="utf-8")
+        self.assertIn(f"\nBIG = {buffers['request']}_000_000\n", guard)
         self.assertGreaterEqual(int(buffers["response"]), 5)
         web = (OPS.parent / "compose.yml").read_text(encoding="utf-8").split("\n  web:\n")[1]
         memory = int(re.search(r"mem_limit: (\d+)m", web).group(1))

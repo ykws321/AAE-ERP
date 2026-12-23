@@ -4,6 +4,7 @@
 """
 
 import inspect
+import io
 from types import SimpleNamespace
 
 import pytest
@@ -15,10 +16,12 @@ from apps.accounts.models import Role, RoleGrant
 from apps.agent import prompt, rules
 from apps.channels import api as chat_api
 from apps.channels import service as channels
+from apps.onec import service as onec
 from config.api import api
+from config.bodies import BIG
 from config.errors import ApiProblem
 
-from .conftest import PASSWORD, post_json
+from .conftest import PASSWORD, do_login, post_json
 
 
 def operations():
@@ -30,6 +33,52 @@ def operations():
 
 
 # --- Вход и сессия ---------------------------------------------------------------------------
+
+
+class SlowBody(io.BytesIO):
+    """Тело, которое идёт по капле: чтение держало бы место сервера до 10 минут."""
+
+    reads = 0
+
+    def read(self, *_):
+        self.reads += 1
+        return b""
+
+    readline = read
+
+
+FORM = "multipart/form-data; boundary=probe"
+WAYS_IN = ["/api/auth/login", "/api/v1/claims/1/photos", "/api/v1/library", "/admin/login/"]
+
+
+def big_body(browser, path, size, **extra):
+    body = SlowBody()
+    browser.cookies["csrftoken"] = "a" * 32
+    # Пустое тело клиент проб отправляет без длины и типа: они заданы здесь.
+    head = {"CONTENT_LENGTH": str(size), "CONTENT_TYPE": FORM, "wsgi.input": body}
+    answer = browser.generic("POST", path, b"", **head, **extra)
+    return answer, body.reads
+
+
+@pytest.mark.parametrize("path", WAYS_IN)
+def test_big_body_without_login_is_not_read(db, path):
+    """Django ищет ключ CSRF в форме до проверки входа: 24 медленных тела заняли бы CRM (T62)."""
+    answer, reads = big_body(Client(enforce_csrf_checks=True), path, BIG + 1)
+    assert (answer.status_code, answer.json(), reads) == (401, {"error": "unauthorized"}, 0)
+    # Проба видит чтение: тело меньше предела Caddy отдаёт целиком, и сервер его читает.
+    assert big_body(Client(enforce_csrf_checks=True), path, BIG)[1] > 0
+
+
+def test_big_file_of_a_worker_and_of_the_connector_goes_on(client, make_user):
+    make_user(role=Role.SALES_HEAD)
+    do_login(client)
+    assert big_body(client, "/api/v1/claims/1/photos", BIG + 1)[1] > 0
+    # Коннектор входит ключом: чужой ключ — отказ до чтения тела, свой — тело читается.
+    ingest = "/api/v1/onec/ingest"
+    answer, reads = big_body(Client(), ingest, BIG + 1, HTTP_AUTHORIZATION="Bearer чужой")
+    assert (answer.status_code, reads) == (401, 0)
+    key = onec.issue_token("office-pc")
+    assert big_body(Client(), ingest, BIG + 1, HTTP_AUTHORIZATION=f"Bearer {key}")[1] > 0
 
 
 def test_console_login_goes_only_through_the_crm_login(client, make_user):
