@@ -5053,6 +5053,11 @@ p.order-cancelled {
 .order-line-name {
   padding-top: 9px;
 }
+/* Место убранной строки: «Вернуть» стоит там, где был крестик (D-237). */
+.order-line-back {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
 .order-line-amount {
   display: flex;
   align-items: center;

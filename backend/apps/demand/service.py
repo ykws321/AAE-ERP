@@ -23,6 +23,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.orders import service as orders
 from config.errors import ApiProblem
+from config.undo import need_undo
 
 from .models import Ask, Docs, Lost, Waiting
 
@@ -131,6 +132,26 @@ def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting
         row.save(update_fields=["state", "closed_at", "closed_by"])
     record("demand.waiting_closed", actor=user, request=request, obj=row,
            data={"state": row.state})  # fmt: skip
+    return row
+
+
+def reopen_waiting(user, waiting_id: int, *, request=None) -> Waiting:
+    """«Вернуть» после «Сообщили» и «Снять»: запись снова ждёт или снова «товар пришёл» (D-237)."""
+    _need(user)
+    with transaction.atomic():
+        row = Waiting.objects.select_for_update().filter(pk=waiting_id).first()
+        if row is None or (row.owner_id != user.pk and not has_action(user, "orders.all")):
+            raise ApiProblem(404, "not_found")
+        if row.state in OPEN:
+            raise ApiProblem(409, "undo_gone")
+        need_undo(user, row.closed_by_id, row.closed_at)
+        same = Waiting.objects.filter(client_id=row.client_id, product_id=row.product_id)
+        if same.filter(docs=row.docs, state__in=OPEN).exists():  # клиента записали заново
+            raise ApiProblem(409, "undo_gone")
+        row.state = Waiting.State.ARRIVED if row.arrived_at else Waiting.State.WAITING
+        row.closed_at, row.closed_by = None, None
+        row.save(update_fields=["state", "closed_at", "closed_by"])
+    record("demand.waiting_reopened", actor=user, request=request, obj=row)
     return row
 
 

@@ -421,8 +421,20 @@ async function eachRow(name: string, row: string, count: number) {
 
 test("«Утренняя сводка»: отказ стоит у своего получателя, чата, выключателя и формы", async () => {
   const { SummaryBlock } = await import("./sections/SummaryBlock");
-  await show(createElement(SummaryBlock, { turn: 0 }));
   const s = t.summary;
+  const asked: string[] = [];
+  let agrees = false;
+  vi.stubGlobal("confirm", (question: string) => {
+    asked.push(question);
+    return agrees;
+  });
+  await show(createElement(SummaryBlock, { turn: 0 }));
+  // «Убрать» спрашивает (D-237): «Нет» не шлёт запрос, и отказа под строкой нет.
+  const remove = [...document.querySelectorAll("button")].find((b) => b.textContent === s.remove)!;
+  await act(async () => remove.click());
+  expect(asked).toHaveLength(1);
+  expect(errors()).toHaveLength(0);
+  agrees = true;
   await eachRow(s.remove, "li", 2);
   // 2 выключателя: WhatsApp и Telegram.
   await eachRow(s.turnOff, "li", 2);

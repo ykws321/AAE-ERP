@@ -12,6 +12,7 @@ const base: TaskItem = {
   due_at: "2026-12-02T10:00:00+05:00",
   state: "open",
   overdue: false,
+  can_reopen: false,
   assignee: "",
 };
 

@@ -105,11 +105,11 @@ export default function DealWindow(props: {
     }
   }
 
-  async function finish(taskId: number) {
+  async function mark(taskId: number, step: "done" | "reopen") {
     setBusy(true);
     setFault(null);
     try {
-      await postJson(`${DEALS}/tasks/${taskId}/done`);
+      await postJson(`${DEALS}/tasks/${taskId}/${step}`);
       show(await getJson<DealFull>(`${DEALS}/${props.dealId}`), deal ?? undefined);
       setChanged(true);
     } catch (problem) {
@@ -225,7 +225,9 @@ export default function DealWindow(props: {
                   className="primary compact"
                   type="button"
                   disabled={busy}
-                  onClick={() => void send("/won")}
+                  onClick={() => {
+                    if (window.confirm(t.deals.wonAsk)) void send("/won");
+                  }}
                 >
                   {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
                 </button>
@@ -308,9 +310,19 @@ export default function DealWindow(props: {
                   className="ghost"
                   type="button"
                   disabled={busy}
-                  onClick={() => void finish(task.id)}
+                  onClick={() => void mark(task.id, "done")}
                 >
                   {t.deals.done}
+                </button>
+              )}
+              {task.can_reopen && (
+                <button
+                  className="link"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void mark(task.id, "reopen")}
+                >
+                  {t.undo.back}
                 </button>
               )}
             </li>

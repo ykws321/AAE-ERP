@@ -309,6 +309,16 @@ def decide_pair(request, pair_id: int, body: VerdictIn):
     return {"ok": True}
 
 
+@router.post("/pairs/{pair_id}/reopen")
+@require_section("clients")
+@require_action("clients.pairs")
+def reopen_pair(request, pair_id: int):
+    """«Вернуть» после «Разные клиенты»: свой шаг, в течение часа."""
+    head = has_action(request.user, "clients.merge")
+    dedup.reopen(pair_id, head=head, actor=request.user, request=request)
+    return {"ok": True}
+
+
 class ContactIn(Schema):
     phone: str
     name: str = ""

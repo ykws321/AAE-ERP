@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -87,6 +87,7 @@ import {
   Reading,
   SearchNote,
 } from "../ui";
+import { UndoRow } from "../UndoBar";
 import type { Fault } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
@@ -252,6 +253,8 @@ function DraftEditor(props: {
   const { order } = props;
   const [lines, setLines] = useState<DraftLine[]>(() => draftFrom(order));
   const [fields, setFields] = useState<DraftFields>(() => fieldsFrom(order));
+  // Убранная строка и её место: крестик стоит рядом с ценой, промах терял количество (D-237).
+  const [removed, setRemoved] = useState<{ row: DraftLine; index: number } | null>(null);
   const [frequent, setFrequent] = useState<ClientOrders["frequent"]>([]);
   // Лист ожидания клиента (S35): товары, о поступлении которых менеджер уже попросил.
   const [waiting, setWaiting] = useState<WaitingItem[]>([]);
@@ -447,6 +450,17 @@ function DraftEditor(props: {
   }
 
   const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
+  // Строка возвращается на своё место. Товар добавили снова — возвращать нечего.
+  const back = removed && !lines.some((row) => row.product_id === removed.row.product_id) && (
+    <UndoRow
+      text={t.undo.line(removed.row.name)}
+      busy={false}
+      onBack={() => {
+        change([...lines.slice(0, removed.index), removed.row, ...lines.slice(removed.index)]);
+        setRemoved(null);
+      }}
+    />
+  );
   return (
     <>
       <div className="order-fields">
@@ -542,7 +556,10 @@ function DraftEditor(props: {
 
       {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
       {lines.length === 0 ? (
-        <p className="muted">{o.noLines}</p>
+        <>
+          {back}
+          <p className="muted">{o.noLines}</p>
+        </>
       ) : (
         <ul className="order-lines" aria-label={o.lines}>
           {lines.map((row, index) => {
@@ -554,114 +571,123 @@ function DraftEditor(props: {
               (entry) => entry.product_id === row.product_id && entry.docs === order.docs,
             );
             return (
-              <li key={row.product_id} className="order-line">
-                <span className="order-line-name">
-                  <b>{row.name}</b>
-                  <small className="num">
-                    {[row.code, row.pack_label && o.packLabel(row.pack_label)]
-                      .filter(Boolean)
-                      .join(DOT)}
-                  </small>
-                  {stock && <small className="order-line-stock num">{stock}</small>}
-                  {item?.gone && <GoneProduct />}
-                </span>
-                <span className="order-line-qty">
-                  {row.pack_base && (
-                    <span className="switch small" role="group">
+              <Fragment key={row.product_id}>
+                {removed?.index === index && back && <li className="order-line-back">{back}</li>}
+                <li className="order-line">
+                  <span className="order-line-name">
+                    <b>{row.name}</b>
+                    <small className="num">
+                      {[row.code, row.pack_label && o.packLabel(row.pack_label)]
+                        .filter(Boolean)
+                        .join(DOT)}
+                    </small>
+                    {stock && <small className="order-line-stock num">{stock}</small>}
+                    {item?.gone && <GoneProduct />}
+                  </span>
+                  <span className="order-line-qty">
+                    {row.pack_base && (
+                      <span className="switch small" role="group">
+                        <button
+                          type="button"
+                          aria-pressed={row.mode === "packs"}
+                          onClick={() => patch(index, { mode: "packs" })}
+                        >
+                          {o.packs}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={row.mode === "quantity"}
+                          onClick={() => patch(index, { mode: "quantity" })}
+                        >
+                          {o.unitLabel(row.unit)}
+                        </button>
+                      </span>
+                    )}
+                    <span className="stepper">
                       <button
                         type="button"
-                        aria-pressed={row.mode === "packs"}
-                        onClick={() => patch(index, { mode: "packs" })}
+                        className="icon-button"
+                        aria-label={o.less}
+                        onClick={() => patch(index, { amount: stepAmount(row.amount, -1) })}
                       >
-                        {o.packs}
+                        <Minus aria-hidden="true" />
                       </button>
+                      <input
+                        className="num"
+                        inputMode="decimal"
+                        aria-label={o.quantityLabel(row.name)}
+                        value={row.amount}
+                        onChange={(event) => patch(index, { amount: event.target.value })}
+                      />
                       <button
                         type="button"
-                        aria-pressed={row.mode === "quantity"}
-                        onClick={() => patch(index, { mode: "quantity" })}
+                        className="icon-button"
+                        aria-label={o.more}
+                        onClick={() => patch(index, { amount: stepAmount(row.amount, 1) })}
                       >
-                        {o.unitLabel(row.unit)}
+                        <Plus aria-hidden="true" />
                       </button>
                     </span>
-                  )}
-                  <span className="stepper">
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={o.less}
-                      onClick={() => patch(index, { amount: stepAmount(row.amount, -1) })}
-                    >
-                      <Minus aria-hidden="true" />
-                    </button>
-                    <input
-                      className="num"
-                      inputMode="decimal"
-                      aria-label={o.quantityLabel(row.name)}
-                      value={row.amount}
-                      onChange={(event) => patch(index, { amount: event.target.value })}
-                    />
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={o.more}
-                      onClick={() => patch(index, { amount: stepAmount(row.amount, 1) })}
-                    >
-                      <Plus aria-hidden="true" />
-                    </button>
+                    <small className="num">
+                      {row.mode === "packs" && base
+                        ? o.equals(plainNumber(base), row.unit)
+                        : row.mode === "quantity"
+                          ? o.unitLabel(row.unit)
+                          : ""}
+                    </small>
                   </span>
-                  <small className="num">
-                    {row.mode === "packs" && base
-                      ? o.equals(plainNumber(base), row.unit)
-                      : row.mode === "quantity"
-                        ? o.unitLabel(row.unit)
-                        : ""}
-                  </small>
-                </span>
-                <span className="order-line-price" data-title={o.price}>
-                  <MoneyInput
-                    aria-label={o.priceLabel(row.name)}
-                    placeholder={row.list_price ? formatMoney(row.list_price) : "—"}
-                    value={row.price}
-                    onChange={(price) => patch(index, { price })}
-                  />
-                  <small>
-                    {isManual(row) ? (
-                      <span className="badge status-refused">{o.manual}</span>
-                    ) : row.list_price ? (
-                      o.listPrice(money(row.list_price))
-                    ) : (
-                      o.noListPrice
-                    )}
-                  </small>
-                </span>
-                <b className="num order-line-amount" data-title={o.columns.total}>
-                  {money(amount)}
-                </b>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={o.remove(row.name)}
-                  title={o.remove(row.name)}
-                  onClick={() => change(lines.filter((_, at) => at !== index))}
-                >
-                  <X aria-hidden="true" />
-                </button>
-                {item && isShort(item) && (
-                  <LineDemand
-                    item={item}
-                    waiting={asked}
-                    busy={demandBusy}
-                    onReplace={(swap) =>
-                      void replace(index, swap, baseQuantity(row) ?? item.quantity)
-                    }
-                    onWait={() => void wait(item)}
-                    onLost={() => setLost(item)}
-                    refused={<FaultLine fault={fault} at={String(item.product_id)} />}
-                  />
-                )}
-              </li>
+                  <span className="order-line-price" data-title={o.price}>
+                    <MoneyInput
+                      aria-label={o.priceLabel(row.name)}
+                      placeholder={row.list_price ? formatMoney(row.list_price) : "—"}
+                      value={row.price}
+                      onChange={(price) => patch(index, { price })}
+                    />
+                    <small>
+                      {isManual(row) ? (
+                        <span className="badge status-refused">{o.manual}</span>
+                      ) : row.list_price ? (
+                        o.listPrice(money(row.list_price))
+                      ) : (
+                        o.noListPrice
+                      )}
+                    </small>
+                  </span>
+                  <b className="num order-line-amount" data-title={o.columns.total}>
+                    {money(amount)}
+                  </b>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={o.remove(row.name)}
+                    title={o.remove(row.name)}
+                    onClick={() => {
+                      change(lines.filter((_, at) => at !== index));
+                      setRemoved({ row, index });
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                  {item && isShort(item) && (
+                    <LineDemand
+                      item={item}
+                      waiting={asked}
+                      busy={demandBusy}
+                      onReplace={(swap) =>
+                        void replace(index, swap, baseQuantity(row) ?? item.quantity)
+                      }
+                      onWait={() => void wait(item)}
+                      onLost={() => setLost(item)}
+                      refused={<FaultLine fault={fault} at={String(item.product_id)} />}
+                    />
+                  )}
+                </li>
+              </Fragment>
             );
           })}
+          {removed && removed.index >= lines.length && back && (
+            <li className="order-line-back">{back}</li>
+          )}
         </ul>
       )}
       {lost && (
@@ -802,6 +828,9 @@ function OrderActions(props: {
   onRepeat: () => Promise<void>;
 }) {
   const { order } = props;
+  const ask = (step: keyof typeof o.asks, path: string) => {
+    if (window.confirm(o.asks[step])) void props.onRun(path);
+  };
   // Действия роли по порядку важности. Главное — шаг этапа, остальные стоят рядом или в меню.
   const every: (Action & { key: string })[] = [
     { key: "submit", label: o.actions.submit, icon: Send, onPick: () => void props.onSubmit() },
@@ -822,14 +851,14 @@ function OrderActions(props: {
       label: o.actions.onec_sale,
       icon: FileOutput,
       hint: o.actionHints.onec_sale,
-      onPick: () => void props.onRun("/onec-sale"),
+      onPick: () => ask("onec_sale", "/onec-sale"),
     },
     {
       key: "handed",
       label: o.actions.handed,
       icon: Check,
       hint: o.actionHints.handed,
-      onPick: () => void props.onRun("/handed"),
+      onPick: () => ask("handed", "/handed"),
     },
     {
       key: "pay",
@@ -876,7 +905,9 @@ function OrderActions(props: {
       key: "draft",
       label: o.actions.draft,
       icon: RotateCcw,
-      onPick: () => void props.onRun("/draft"),
+      // До резерва терять нечего: заказ возвращается без вопроса.
+      onPick: () =>
+        order.stage === "reserve" ? ask("draft", "/draft") : void props.onRun("/draft"),
     },
     { key: "repeat", label: o.actions.repeat, icon: Copy, onPick: () => void props.onRepeat() },
     {

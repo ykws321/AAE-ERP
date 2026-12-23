@@ -164,6 +164,8 @@ export type TaskItem = {
   state: string;
   overdue: boolean;
   assignee: string;
+  // Свою отметку «Готово» человек ещё может снять (D-237).
+  can_reopen: boolean;
 };
 
 export type Deal = {

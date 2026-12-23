@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.audit.service import record
 from config.errors import ApiProblem
 from config.text import fold
+from config.undo import need_undo
 
 from . import importer, service
 from .models import Client, ClientAlias, ClientPair, Contact, MergeRecord
@@ -492,3 +493,20 @@ def decide(
         kept = pair.low if keep == pair.low_id else pair.high
         absorbed = pair.high if keep == pair.low_id else pair.low
         return merge(kept, absorbed, reasons=pair.reasons, actor=actor, request=request)
+
+
+def reopen(pair_id: int, *, head=True, actor, request=None) -> None:
+    """«Вернуть» после «Разные клиенты»: вопрос снова в списке (D-237). Слияние отменяет undo."""
+    with transaction.atomic():
+        pair = ClientPair.objects.select_for_update().filter(pk=pair_id).first()
+        if pair is None:
+            raise ApiProblem(404, "not_found")
+        if pair.status != ClientPair.Status.DIFFERENT:
+            raise ApiProblem(409, "undo_gone")
+        need_undo(actor, pair.decided_by_id, pair.decided_at)
+        if not head and needs_head(pair):
+            raise ApiProblem(403, "needs_head")
+        pair.status, pair.decided_by, pair.decided_at = ClientPair.Status.OPEN, None, None
+        pair.save()
+    record("clients.pair_reopened", actor=actor, request=request, obj=pair,
+           data={"low": pair.low_id, "high": pair.high_id})  # fmt: skip

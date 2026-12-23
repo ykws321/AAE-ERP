@@ -20,6 +20,7 @@ from apps.jobs import service as jobs
 from apps.ledger import service as ledger
 from apps.orders import service as orders
 from config.errors import ApiProblem
+from config.undo import need_undo
 
 from .models import Ask, Lost, Pair
 from .service import log_lost, open_asks
@@ -168,6 +169,27 @@ def decide_pair(user, pair_id: int, *, accept: bool, request=None) -> None:
                  "accept": accept})  # fmt: skip
 
 
+def reopen_pair(user, pair_id: int, *, request=None) -> None:
+    """«Вернуть»: пара снова ждёт ответа. Замена, которую добавил этот ответ, уходит (D-237)."""
+    _need_pairs(user)
+    with transaction.atomic():
+        row = Pair.objects.select_for_update().filter(pk=pair_id).first()
+        if row is None:
+            raise ApiProblem(404, "not_found")
+        if row.state == Pair.State.NEW:
+            raise ApiProblem(409, "undo_gone")
+        need_undo(user, row.decided_by_id, row.decided_at)
+        if row.state == Pair.State.ACCEPTED and row.kind == Pair.Kind.SWAP:
+            catalog.lock_products([row.product_id])
+            known = catalog.substitutes([row.product_id]).get(row.product_id, [])
+            left = [item.pk for item in known if item.pk != row.other_id]
+            catalog.set_substitutes(row.product_id, left, actor=user, request=request)
+        row.state, row.decided_at, row.decided_by = Pair.State.NEW, None, None
+        row.save(update_fields=["state", "decided_at", "decided_by"])
+    record("demand.pair_reopened", actor=user, request=request, obj=row,
+           data={"kind": row.kind, "product": row.product_id, "other": row.other_id})  # fmt: skip
+
+
 def companions(ids) -> list[dict]:
     """Что ещё берут с этими товарами заказа: принятые пары, которых в заказе нет."""
     inside = set(ids)
@@ -309,3 +331,19 @@ def decide_ask(user, ask_id: int, data: dict, *, request=None) -> None:
         row.save(update_fields=["lost", "state", "decided_at", "decided_by"])
     if row.state == Ask.State.DISMISSED:
         record("demand.ask_dismissed", actor=user, request=request, obj=row)
+
+
+def reopen_ask(user, ask_id: int, *, request=None) -> None:
+    """«Вернуть» после «Не спрос»: вопрос снова в списке дня (D-237).
+
+    Чужой диалог — «не найдено»: свои диалоги знает open_asks."""
+    with transaction.atomic():
+        row = Ask.objects.select_for_update().filter(pk=ask_id, state=Ask.State.DISMISSED).first()
+        if row is None:
+            raise ApiProblem(404, "not_found")
+        need_undo(user, row.decided_by_id, row.decided_at)
+        row.state, row.decided_at, row.decided_by = Ask.State.NEW, None, None
+        row.save(update_fields=["state", "decided_at", "decided_by"])
+        if not open_asks(user).filter(pk=ask_id).exists():
+            raise ApiProblem(404, "not_found")
+    record("demand.ask_reopened", actor=user, request=request, obj=row)

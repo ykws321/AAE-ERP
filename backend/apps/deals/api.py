@@ -51,6 +51,8 @@ class TaskOut(Schema):
     state: str
     overdue: bool
     assignee: str
+    # Свою отметку «Готово» человек ещё может снять (D-237).
+    can_reopen: bool
 
 
 class DealOut(Schema):
@@ -205,7 +207,7 @@ def _name(user) -> str:
     return f"{user.first_name} {user.last_name}".strip() or user.email
 
 
-def _task(task: Task) -> dict:
+def _task(task: Task, user) -> dict:
     return {
         "id": task.id,
         "deal_id": task.deal_id,
@@ -217,6 +219,7 @@ def _task(task: Task) -> dict:
         "state": task.state,
         "overdue": task.state == Task.State.OPEN and task.due_at < timezone.now(),
         "assignee": _name(task.assignee),
+        "can_reopen": service.can_reopen(user, task),
     }
 
 
@@ -243,12 +246,12 @@ def _deal(deal) -> dict:
     }
 
 
-def _full(deal) -> dict:
+def _full(deal, user) -> dict:
     return {
         **_deal(deal),
         "facts": deal.facts,
         "lost_note": deal.lost_note,
-        "tasks": [_task(task) for task in service.tasks_of(deal)],
+        "tasks": [_task(task, user) for task in service.tasks_of(deal)],
         "events": [
             {"action": row.action, "at": row.created_at, "by": _name(row.actor), "data": row.data}
             for row in service.timeline(deal)
@@ -295,8 +298,8 @@ def my_day(
         **day,
         **rhythm,
         "totals": {**day["totals"], **rhythm["totals"]},
-        "overdue": [_task(task) for task in day["overdue"]],
-        "today": [_task(task) for task in day["today"]],
+        "overdue": [_task(task, request.user) for task in day["overdue"]],
+        "today": [_task(task, request.user) for task in day["today"]],
         "leads": [_deal(deal) for deal in day["leads"]],
         "idle": [_deal(deal) for deal in day["idle"]],
     }
@@ -351,14 +354,22 @@ def client_deals(request, client_id: int):
 def create_deal(request, body: DealIn):
     """Новый лид или новая сделка клиента."""
     deal = service.create_deal(body.dict(), actor=request.user, request=request)
-    return _full(service.get_deal(request.user, deal.pk))
+    return _full(service.get_deal(request.user, deal.pk), request.user)
 
 
 @router.post("/tasks/{task_id}/done", response=TaskOut)
 @require_section("clients")
 @require_action("deals.work")
 def finish_task(request, task_id: int):
-    return _task(service.finish_task(request.user, task_id, request=request))
+    return _task(service.finish_task(request.user, task_id, request=request), request.user)
+
+
+@router.post("/tasks/{task_id}/reopen", response=TaskOut)
+@require_section("clients")
+@require_action("deals.work")
+def reopen_task(request, task_id: int):
+    """«Вернуть» после «Готово»: свой шаг, в течение часа."""
+    return _task(service.reopen_task(request.user, task_id, request=request), request.user)
 
 
 @router.get("/{deal_id}", response=DealFull)
@@ -366,14 +377,14 @@ def finish_task(request, task_id: int):
 @require_action("deals.work")
 def read_deal(request, deal_id: int):
     """Сделка с задачами и историей. Менеджер видит свои сделки."""
-    return _full(service.get_deal(request.user, deal_id))
+    return _full(service.get_deal(request.user, deal_id), request.user)
 
 
 @router.post("/{deal_id}/stage", response=DealFull)
 @require_section("clients")
 @require_action("deals.work")
 def move(request, deal_id: int, body: StageIn):
-    return _full(service.move(request.user, deal_id, body.stage, request=request))
+    return _full(service.move(request.user, deal_id, body.stage, request=request), request.user)
 
 
 @router.post("/{deal_id}/facts", response=DealFull)
@@ -381,7 +392,7 @@ def move(request, deal_id: int, body: StageIn):
 @require_action("deals.work")
 def set_facts(request, deal_id: int, body: FactsIn):
     facts = body.dict(exclude_unset=True)
-    return _full(service.set_facts(request.user, deal_id, facts, request=request))
+    return _full(service.set_facts(request.user, deal_id, facts, request=request), request.user)
 
 
 @router.post("/{deal_id}/lost", response=DealFull)
@@ -389,14 +400,14 @@ def set_facts(request, deal_id: int, body: FactsIn):
 @require_action("deals.work")
 def lost(request, deal_id: int, body: LostIn):
     deal = service.close_lost(request.user, deal_id, body.reason, body.note, request=request)
-    return _full(deal)
+    return _full(deal, request.user)
 
 
 @router.post("/{deal_id}/won", response=DealFull)
 @require_section("clients")
 @require_action("deals.work")
 def won(request, deal_id: int):
-    return _full(service.close_won(request.user, deal_id, request=request))
+    return _full(service.close_won(request.user, deal_id, request=request), request.user)
 
 
 @router.post("/{deal_id}/outcome", response=DealFull)
@@ -406,7 +417,7 @@ def outcome(request, deal_id: int, body: OutcomeIn):
     """Результат сигнала «Возврат клиента»: заказ будет, отложить, клиент ушёл."""
     deal = service.return_outcome(request.user, deal_id, body.outcome, on=body.on,
                                   reason=body.reason, note=body.note, request=request)  # fmt: skip
-    return _full(service.get_deal(request.user, deal.pk))
+    return _full(service.get_deal(request.user, deal.pk), request.user)
 
 
 class WorkOut(Schema):
@@ -454,7 +465,8 @@ def transfer_work(request, owner_id: int, body: TransferIn):
 @require_action("deals.all")
 def reassign(request, deal_id: int, body: OwnerIn):
     """Передача сделки другому сотруднику: право руководителя."""
-    return _full(service.reassign(request.user, deal_id, body.owner_id, request=request))
+    deal = service.reassign(request.user, deal_id, body.owner_id, request=request)
+    return _full(deal, request.user)
 
 
 @router.post("/{deal_id}/tasks", response=DealFull)
@@ -462,4 +474,4 @@ def reassign(request, deal_id: int, body: OwnerIn):
 @require_action("deals.work")
 def add_task(request, deal_id: int, body: TaskIn):
     service.add_task(request.user, deal_id, body.title, body.due_at, request=request)
-    return _full(service.get_deal(request.user, deal_id))
+    return _full(service.get_deal(request.user, deal_id), request.user)

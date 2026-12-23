@@ -304,6 +304,26 @@ test("пустая страница раньше конца не крутит ч
   expect(view.items).toHaveLength(50);
 });
 
+test.each([
+  ["закрыли 3 строки", 127, 3],
+  ["добавили 2 строки", 132, -2],
+])(
+  "«Показать ещё», а в списке %s: он читается заново, без пропусков и повторов",
+  async (_, total, from) => {
+    await paint("а");
+    book.asks = [];
+    Object.assign(book, { total, from });
+    await act(async () => view.more());
+    expect(book.asks).toEqual([50, 0, 50]);
+    expect(view.items).toEqual(Array.from({ length: 100 }, (_row, at) => from + at));
+    // Список прежний: дальше идёт только следующая страница.
+    book.asks = [];
+    await act(async () => view.more());
+    expect(book.asks).toEqual([100]);
+    expect(view.items).toHaveLength(total);
+  },
+);
+
 test("«Показать ещё» во время перечитывания берёт страницу после свежих строк", async () => {
   await paint("а");
   book.from = 1000;

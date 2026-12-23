@@ -191,7 +191,10 @@ export function SampleWindow(props: {
                   className="primary"
                   type="button"
                   disabled={busy}
-                  onClick={() => void run("issue", props.issuePath ?? "", {}, s.status.issued)}
+                  onClick={() => {
+                    if (!window.confirm(s.issueAsk(nameText(item.client.name)))) return;
+                    void run("issue", props.issuePath ?? "", {}, s.status.issued);
+                  }}
                 >
                   {s.issue}
                 </button>
