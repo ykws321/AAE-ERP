@@ -292,6 +292,23 @@ Check 'память WSL: половина памяти и больше оста�
         ((Get-WslMemoryGb -TotalGb 16.6) -eq 8) -and ((Get-WslMemoryGb -TotalGb 63.7) -eq 8)
 }
 
+Check 'место на диске: 5 ГБ хватает на обновление, меньше — нет, диск без ответа не мешает (D-246)' {
+    (Test-UpdateRoom -FreeGb 5) -and -not (Test-UpdateRoom -FreeGb 4.9) -and (Test-UpdateRoom -FreeGb $null)
+}
+
+Check 'место на диске: берётся диск, где свободно меньше' {
+    $here = [IO.Path]::GetPathRoot((Resolve-Path $PSScriptRoot).Path)
+    $free = (New-Object IO.DriveInfo $here).AvailableFreeSpace / 1GB
+    $found = Get-FreeGb -Paths $PSScriptRoot, '', $PSScriptRoot
+    ([Math]::Abs($found - $free) -lt 1) -and ($null -eq (Get-FreeGb -Paths @('')))
+}
+
+Check 'обновление: место проверяется до копии и до нового кода' {
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'update.ps1'))
+    $room = $text.IndexOf('Test-UpdateRoom -FreeGb $free')
+    ($room -gt 0) -and ($room -lt $text.IndexOf("'backup', 'once'")) -and ($room -lt $text.IndexOf("'pull'"))
+}
+
 Check '.wslconfig: пустой файл получает предел и возврат памяти' {
     $text = Merge-WslConfig -Text '' -MemoryGb 4
     $text -ceq "[wsl2]`r`nmemory=4GB`r`nswap=2GB`r`n`r`n[experimental]`r`nautoMemoryReclaim=gradual`r`nsparseVhd=true`r`n"

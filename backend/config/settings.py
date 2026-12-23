@@ -185,6 +185,8 @@ MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", "media")
 # Папка резервных копий: служба backup пишет копии, сервер читает их состояние (D-068).
 # Пустое значение: консоль показывает, что копии не настроены.
 BACKUP_DIR = env("BACKUP_DIR")
+# Имя CRM в домене компании (T59): сервер следит за сроком его сертификата (D-246).
+CRM_NAME = env("CRM_NAME")
 
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_MINUTES = 15

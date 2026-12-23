@@ -14,6 +14,7 @@ from apps.ledger.models import Counterparty, Purchase, Sale, SaleLine
 from apps.onec import service as onec
 from apps.onec.models import RawRecord
 from apps.reports import metrics as m
+from apps.reports import service as report_service
 
 from . import test_channels as chat
 from .test_channels import gateway_settings, gw, staff  # noqa: F401
@@ -259,6 +260,65 @@ def test_margin_by_group_client_and_product():
     twins = [rows[0], {**rows[0], "party_id": 13}]
     assert [(row["client"], row["margin_1c"]) for row in m.margin_by(twins, "client")] == [
         ("Кафе", Decimal(800))]  # fmt: skip
+
+
+def sold(product, revenue, cost, quantity=1):
+    return {"client_id": 1, "party_id": 1, "client": "Кафе", "product_id": product,
+            "product": f"Т{product}", "group": "Мак" if product < 3 else "Соль",
+            "quantity": Decimal(quantity), "revenue": Decimal(revenue),
+            "cost": Decimal(cost)}  # fmt: skip
+
+
+def test_sale_without_cost_is_not_a_margin():
+    """Товар продан раньше прихода: в 1С себестоимость 0, и вся выручка выглядела маржой."""
+    rows = [sold(1, 1000, 600), sold(2, 5000, 0), sold(2, -500, 0, -1), sold(3, 700, 0)]
+    # 1000 − 600 = 400, доля от 1000, а не от 6200: иначе маржа вышла бы 5600 и 90 %.
+    assert m.margin(rows) == {"revenue_1c": Decimal(6200), "cost_1c": Decimal(600),
+                              "margin_1c": Decimal(400),
+                              "margin_share": Decimal("40.0")}  # fmt: skip
+    assert m.without_cost(rows) == Decimal(5200)
+    assert [m.line_margin(row) for row in rows] == [Decimal(400), 0, 0, 0]
+    # Без единой себестоимости маржи нет, а не «100 %»: такая строка внизу и не «самая низкая».
+    products = m.margin_by(rows, "product")
+    figures = [tuple(row[name] for name in ("product", "cost_1c", "margin_1c", "margin_share"))
+               for row in products]  # fmt: skip
+    assert figures == [("Т1", Decimal(600), Decimal(400), Decimal("40.0")),
+                       ("Т2", None, None, None), ("Т3", None, None, None)]  # fmt: skip
+    assert [row["product"] for row in m.low_margin(products)] == ["Т1"]
+    # Убыток выше строки без маржи: о нём известно, о ней — нет.
+    loss = m.margin_by([*rows, sold(4, 100, 300)], "product")
+    assert [row["product"] for row in loss] == ["Т1", "Т4", "Т2", "Т3"]
+    # Подарок: выручки нет, себестоимости тоже. Это не «нет себестоимости».
+    assert m.margin([sold(1, 0, 0)])["margin_1c"] == 0 and m.without_cost([sold(1, 0, 0)]) == 0
+
+
+def test_report_names_the_sales_without_cost(client, key, staff, monkeypatch):  # noqa: F811
+    full(client, key)
+    monkeypatch.setattr(timezone, "now", lambda: timezone.make_aware(
+        timezone.datetime(2026, 11, 25, 12, 0)))  # fmt: skip
+    chat.login(client, staff["director"])
+    keys = {tile["key"] for tile in client.get(f"{URL}/company", PERIOD).json()["tiles"]}
+    assert "no_cost_1c" not in keys  # у всех продаж себестоимость есть: лишней плитки нет
+    line = SaleLine.objects.filter(sale__kind="sale", sale__day__month=11).order_by("pk").first()
+    SaleLine.objects.filter(pk=line.pk).update(cost=0)
+    for panel in ("company", "products"):
+        tiles = client.get(f"{URL}/{panel}", PERIOD).json()["tiles"]
+        found = {tile["key"]: tile["value"] for tile in tiles}
+        assert Decimal(found["no_cost_1c"]) == line.revenue, panel
+        known = Decimal(found["revenue_1c"]) - line.revenue
+        assert Decimal(found["margin_1c"]) == known - Decimal(found["cost_1c"]), panel
+    # Разбор ИИ и бонус берут ту же маржу.
+    ahead = [{"key": name, "rows": []} for name in
+             ("horizons", "groups_ahead", "rising", "falling")]  # fmt: skip
+    buy = {"tiles": [], "tables": [{"key": "purchase", "rows": []}]}
+    lines = ledger.sales_lines(date(2026, 11, 1), date(2026, 11, 30))
+    text = report_service._analysis_prompt({"tiles": [], "tables": ahead}, buy, lines)
+    assert f"маржа по ней неизвестна: {line.revenue}" in text
+    # Группа совсем без себестоимости: ИИ не получает слово None вместо маржи.
+    bare = [{**row, "cost": Decimal(0)} for row in lines]
+    assert "None" not in report_service._analysis_prompt({"tiles": [], "tables": ahead}, buy, bare)
+    docs = report_service._onec_source(date(2026, 11, 1), date(2026, 11, 30))["rows"]["margin_1c"]
+    assert sum(row["amount"] for row in docs) == Decimal(found["margin_1c"])
 
 
 def test_reports_show_margin_from_1c(client, key, staff, monkeypatch):  # noqa: F811

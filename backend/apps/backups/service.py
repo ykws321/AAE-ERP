@@ -1,4 +1,4 @@
-"""Резервные копии (T03, D-068): консоль читает состояние копий из папки BACKUP_DIR.
+"""Резервные копии (T03, D-068) и место на диске (D-246): консоль читает папку BACKUP_DIR.
 
 Копии делает служба backup по скрипту ops/backups.sh. Сервер CRM видит папку только для чтения:
 файл status.json и папки копий. Содержимое копий сервер не читает.
@@ -6,6 +6,7 @@
 
 import json
 import re
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,9 @@ from django.utils import timezone
 
 # Копия делается 1 раз в сутки. Нет новой копии дольше 26 часов: служба копий стоит.
 STALE = timedelta(hours=26)
+# Свободно меньше 20 ГБ — владелец видит предупреждение (D-246). Копия и обновление берут до
+# 3 ГБ, файлы людей на том же ПК — больше: запас даёт время освободить место до остановки базы.
+DISK_LOW = 20 * 1024**3
 COPY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}")
 STATES = ("off", "none", "ok", "stale", "failed")
 # Коды шагов скрипта ops/backups.sh и 2 кода сервера. Другое слово в файле состояния: unknown.
@@ -60,6 +64,26 @@ def copies(root: Path) -> list[str]:
     )
 
 
+def disk(root: Path) -> dict | None:
+    """Место на диске с папкой копий: на офисном ПК это тот же диск, где Docker держит базу."""
+    try:
+        usage = shutil.disk_usage(root)
+    except OSError:
+        return None
+    return {"free": usage.free, "total": usage.total, "low": usage.free < DISK_LOW}
+
+
+def troubles(now: datetime | None = None) -> list[dict]:
+    """Беды для «Моего дня» владельца: мало места, нет свежей копии. Консоль открывают редко."""
+    view = overview(now)
+    found = []
+    if view["disk"] and view["disk"]["low"]:
+        found.append({"kind": "disk", "free": view["disk"]["free"], "at": None})
+    if view["state"] in ("failed", "stale"):
+        found.append({"kind": "backup", "free": None, "at": view["last_ok_at"]})
+    return found
+
+
 def overview(now: datetime | None = None) -> dict:
     """Состояние копий для консоли.
 
@@ -77,10 +101,12 @@ def overview(now: datetime | None = None) -> dict:
         "size": 0,
         "copies": 0,
         "keep": 0,
+        "disk": None,
     }
     root = folder()
     if root is None or not root.is_dir():
         return view
+    view["disk"] = disk(root)
     view["copies"] = len(copies(root))
     path = root / "status.json"
     if not path.is_file():

@@ -466,6 +466,7 @@ class HistorySaleOut(Schema):
 class HistoryYearOut(Schema):
     year: int
     sales: int
+    returns: int
     sum: Decimal
 
 

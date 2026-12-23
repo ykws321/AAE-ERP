@@ -588,8 +588,10 @@ def _margin_tiles(sold, start, end, docs) -> list[dict]:
     if sold is None:
         return []
     found = m.margin(sold)
+    unknown = m.without_cost(sold)
     return [_tile(key, found[key]) for key in MARGIN_COLUMNS] + [
-        _tile("bought_1c", ledger.bought_between(start, end, docs=docs))
+        *([_tile("no_cost_1c", unknown)] if unknown else []),
+        _tile("bought_1c", ledger.bought_between(start, end, docs=docs)),
     ]
 
 
@@ -784,7 +786,7 @@ def _onec_source(start, end) -> dict:
             "doc": ("s", line["sale_id"]), "day": line["day"], "revenue": Decimal(0),
             "margin": Decimal(0)})  # fmt: skip
         doc["revenue"] += line["revenue"]
-        doc["margin"] += line["revenue"] - line["cost"]
+        doc["margin"] += m.line_margin(line)
     ids = {doc["client_id"] for doc in docs.values() if doc["client_id"]}
     owners = {**deals.client_owners(ids), **orders.client_owners(ids, by_order=True)}
     rows = {"revenue_1c": [], "margin_1c": []}
@@ -1454,7 +1456,10 @@ def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
     if sold:
         lines.append("Маржа 1С за 12 недель по группам (выручка без НДС, маржа, доля маржи %):")
         lines += [f"- {row['group'] or 'без группы'}: {row['revenue_1c']}, {row['margin_1c']}, "
-                  f"{row['margin_share']}" for row in m.margin_by(sold, "group")]  # fmt: skip
+                  f"{row['margin_share']}" for row in m.margin_by(sold, "group")
+                  if row["margin_1c"] is not None]  # fmt: skip
+        if unknown := m.without_cost(sold):
+            lines.append(f"Выручка без себестоимости в 1С, маржа по ней неизвестна: {unknown}")
         lines.append("Самая низкая доля маржи 1С (товар: доля %):")
         low = m.low_margin(m.margin_by(sold, "product"))[:TOP_LOW_MARGIN]
         lines += [f"- {row['product']}: {row['margin_share']}" for row in low]

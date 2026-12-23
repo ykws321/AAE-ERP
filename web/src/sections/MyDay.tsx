@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { troubleText } from "../backups";
 import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
 import { problemText, refusal, usePhone, usePulse, useSize } from "../hooks";
@@ -261,6 +262,14 @@ export default function MyDay({ me }: { me: Me }) {
             formatMoment(alert.paused_at),
           )}{" "}
           <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+        </p>
+      ))}
+      {role?.troubles?.map((trouble) => (
+        <p key={trouble.kind} className="alert-line num" role="status">
+          {troubleText(trouble)}{" "}
+          {trouble.kind !== "certificate" && (
+            <SectionLink section="console" view="health" name={t.menu.console} />
+          )}
         </p>
       ))}
       {reading && !failed && <p className="muted loading">{t.loading}</p>}

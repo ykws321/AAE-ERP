@@ -22,5 +22,6 @@ export function linesText(lines: HistoryLine[]): string {
 }
 
 export function yearText(year: HistoryYear): string {
-  return h.year(year.year, formatCount(year.sales), formatMoney(year.sum));
+  const returns = year.returns ? formatCount(year.returns) : "";
+  return h.year(year.year, formatCount(year.sales), returns, formatMoney(year.sum));
 }

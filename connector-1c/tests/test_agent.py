@@ -154,6 +154,20 @@ class LinkTest(unittest.TestCase):
         text = self.stop_text(lambda url: agent.Crm(url, "t").post("x", {}))
         self.assertTrue(text.startswith("Нет связи с CRM (127.0.0.1)"), text)
 
+    def refusal(self, status, raw):
+        crm = agent.Crm("http://127.0.0.1", "t")
+        with mock.patch.object(crm.http, "request", return_value=(status, {}, raw)):
+            with self.assertRaises(agent.Stop) as stop:
+                crm.post("finish", {})
+        return str(stop.exception)
+
+    def test_empty_1c_is_named_in_words(self):
+        """D-245: журнал коннектора говорит, что проверить, а не код ответа CRM."""
+        text = self.refusal(409, b'{"error": "onec_empty"}')
+        self.assertIn("права пользователя 1С", text)
+        self.assertNotIn("409", text)
+        self.assertIn("409", self.refusal(409, b'{"error": "other"}'))
+
 
 class CrmRootTest(unittest.TestCase):
     """D-185: CRM в сети офиса по HTTPS со своим центром Caddy. Коннектор верит его корню."""

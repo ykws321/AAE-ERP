@@ -304,11 +304,16 @@ def test_beat_overview_and_check(kinds):
     kinds("t.ok")
     now = timezone.now()
     assert service.alive(now) is False and service.overview(now)["worker_seen_at"] is None
+    assert service.troubles(now) == [{"kind": "jobs", "free": None, "at": None}]
     service.beat(now)
     service.beat(now)
     assert Beat.objects.count() == 1
     assert service.alive(now + service.BEAT_LIMIT) is True
-    assert service.alive(now + service.BEAT_LIMIT + timedelta(seconds=1)) is False
+    late = now + service.BEAT_LIMIT + timedelta(seconds=1)
+    assert service.alive(late) is False
+    # Владелец узнаёт об этом в «Моём дне», с временем последней отметки (D-246).
+    assert service.troubles(now + service.BEAT_LIMIT) == []
+    assert service.troubles(late) == [{"kind": "jobs", "free": None, "at": now}]
     queued, running = service.enqueue("t.ok"), service.enqueue("t.ok")
     Job.objects.filter(pk=running.pk).update(state=State.RUNNING)
     bad = [service.enqueue("t.ok", {"message": 1}) for _ in range(2)]

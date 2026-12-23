@@ -243,6 +243,8 @@ export type RoleDay = {
   sales: boolean;
   money: { key: string; kind: string; value: string | number | null }[] | null;
   exchange: { state: string; at: string | null; base?: string | null } | null;
+  // Беды сервера (D-246): место на диске, копия базы, служба заданий, сертификат. Владелец.
+  troubles?: { kind: string; free: number | null; at: string | null }[] | null;
   risk: number | null;
   dialogs: {
     count: number;
@@ -756,7 +758,7 @@ export interface OnecRun {
   connector: string;
   started_at: string;
   finished_at: string | null;
-  state: "done" | "running" | "broken";
+  state: "done" | "running" | "broken" | "refused";
   mode: "" | "full" | "changes" | "replay";
   requests: number | null;
   read_seconds: number | null;
@@ -809,6 +811,7 @@ export interface BackupState {
   size: number;
   copies: number;
   keep: number;
+  disk: { free: number; total: number; low: boolean } | null;
 }
 
 export interface VoiceState {
@@ -1828,7 +1831,7 @@ export type ClientAct = {
 
 // Продажи 1С клиента за всё время (S06).
 export type HistoryLine = { product: string; quantity: string; unit: string };
-export type HistoryYear = { year: number; sales: number; sum: string };
+export type HistoryYear = { year: number; sales: number; returns: number; sum: string };
 export type ClientHistory = {
   years: HistoryYear[];
   count: number;

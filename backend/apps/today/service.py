@@ -4,21 +4,25 @@
 нагрузка менеджеров. РОП: согласования, что агент сделал сам и что передал людям, закуп
 (упущенный спрос). Директор, «Компания»: продажи, деньги, долги, прогноз, риски,
 согласования. Бухгалтер, «Документы и оплаты»: долги и обмен с 1С (S47).
+Владелец платформы: беды сервера — диск, копия базы, служба заданий, сертификат (D-246).
 Модуль только читает: данные дают модули через свой service.py.
 Блок приходит, только если у роли есть право на его данные.
 """
 
-from apps.accounts.permissions import has_action
+from apps.accounts.permissions import has_action, sections_of
 from apps.agent import service as agent
+from apps.backups import service as backups
 from apps.campaigns import service as campaigns
 from apps.channels import service as channels
 from apps.claims import service as claims
 from apps.deals import service as deals
 from apps.demand import service as demand
+from apps.jobs import service as jobs
 from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.payments import service as payments
 from apps.reports import service as reports
+from config import certificate
 
 # Упущенный спрос: отметки склада «Товара нет» за 30 дней.
 MISSING_DAYS = 30
@@ -39,6 +43,8 @@ def day(user) -> dict:
         out["money"] = money
     if has_action(user, "orders.documents"):
         out["exchange"] = onec.exchange_state()
+    if "console" in sections_of(user):
+        out["troubles"] = [*backups.troubles(), *jobs.troubles(), *certificate.troubles()]
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.
     if has_action(user, "payments.check"):
         out["payments"] = payments.attention(user)

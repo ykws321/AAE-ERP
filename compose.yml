@@ -56,6 +56,8 @@ services:
       TRANSCRIBER_KEY: ${TRANSCRIBER_KEY:-}
       # Папка резервных копий: консоль показывает состояние последней копии (D-068).
       BACKUP_DIR: /srv/backups
+      # Имя CRM: сервер читает срок сертификата у web и предупреждает владельца (D-246).
+      CRM_NAME: ${CRM_NAME:-}
     volumes:
       - media_data:/srv/media
       - ${BACKUP_PATH:-./data/backups}:/srv/backups:ro

@@ -375,6 +375,58 @@ def test_stock_snapshot_marks_a_sold_out_line_gone(client, key):
     assert rows["good-2|wh-1|acc-1330"].gone
 
 
+GOODS, STOCK = "Catalog_Номенклатура", "AccountingRegister_Типовой_Остатки"
+
+
+def many(entity, count):
+    if entity == GOODS:
+        return [
+            good(f"m-{number}", f"Товар {number}", f"1{number:010d}") for number in range(count)
+        ]
+    return [
+        {"Ref_Key": f"s-{number}", "Номенклатура_Key": f"m-{number}", "Склад_Key": "wh-1",
+         "Account_Key": "acc-1330", "Количество": 5, "Сумма": 50}
+        for number in range(count)
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("entity", [GOODS, STOCK])
+def test_an_empty_answer_of_1c_does_not_clear_the_catalog(client, key, entity):
+    """У пользователя 1С забрали право чтения: 1С отвечает «0 записей» без ошибки (D-245)."""
+    load(client, key, {entity: many(entity, 20)})
+    currency = {"Catalog_Валюты": DATA["Catalog_Валюты"]}
+    empty = RUN.replace("aaaa", "abcd")
+    answer = load(client, key, currency, run=empty, complete=["Catalog_Валюты", entity])
+    assert (answer.status_code, answer.json()) == (409, {"error": "onec_empty"})
+    assert RawRecord.objects.filter(entity=entity, gone=False).count() == 20
+    assert Product.objects.filter(is_active=True).count() == (20 if entity == GOODS else 0)
+    # Владелец видит причину в списке прогонов, а прогон не считается удачным.
+    run = service.overview()["runs"][0]
+    assert (run["run"], run["state"], run["finished_at"]) == (empty, "refused", None)
+    # Право вернули: следующий прогон проходит, и 1 оставшаяся запись — уже правда.
+    after = load(client, key, {entity: many(entity, 1)}, run=RUN.replace("aaaa", "abce"))
+    assert (after.status_code, after.json()["gone"]) == (200, 19)
+
+
+def test_a_few_records_may_really_run_out(client, key):
+    load(client, key, {STOCK: many(STOCK, 19)})
+    currency = {"Catalog_Валюты": DATA["Catalog_Валюты"]}
+    answer = load(client, key, currency, run=RUN.replace("aaaa", "abcd"), complete=[STOCK])
+    assert (answer.status_code, answer.json()["gone"]) == (200, 19)
+
+
+def test_an_empty_answer_is_judged_by_its_own_base_and_its_own_read(client, key):
+    """Вторая база новая и пустая: записи официальной — не её. Прогон изменений товары целиком
+    не читает: 0 товаров в нём — не пустой ответ."""
+    load(client, key, {GOODS: many(GOODS, 20)})
+    second = service.issue_token("office-pc-2", "second")
+    for number, (who, complete, status) in enumerate(
+        [(second, [GOODS], 200), (key, ["Catalog_Валюты"], 200), (key, [GOODS], 409)]
+    ):
+        body = {"run": RUN.replace("aaaa", f"abc{number}"), "complete": complete}
+        assert send(client, who, FINISH, body).status_code == status
+
+
 def test_every_entity_of_the_connector_is_accepted():
     """Коннектор 1С и сервер знают одни сущности: новая сущность коннектора без сервера — 422."""
     import importlib.util
