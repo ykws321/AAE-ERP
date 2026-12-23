@@ -70,6 +70,17 @@ test("плитка дня ведёт в представление, где ле�
   expect(name("drafts")).toBe("Журнал");
 });
 
+test("«Качество данных»: число проблем ведёт к самим записям", () => {
+  const menu = ["clients", "catalog_queue", "products"];
+  expect(tilePlace("pairs_open", menu)).toEqual(["clients", "pairs"]);
+  expect(tilePlace("buyers_loose", menu)).toEqual(["clients", "buyers"]);
+  const [section, view] = tilePlace("extra_codes", menu) ?? [];
+  expect(section).toBe("catalog_queue");
+  expect(t.queue.views[view ?? ""]).toBe("Лишние коды");
+  for (const lack of Object.keys(t.products.lacks))
+    expect(tilePlace(lack, menu)).toEqual(["products", lack]);
+});
+
 test("раздела нет в меню — плитка никуда не ведёт", () => {
   expect(tilePlace("exchange", ["my_day", "orders"])).toBeNull();
   expect(tilePlace("неизвестная", ["reports"])).toBeNull();
@@ -90,4 +101,18 @@ test("день без дел: у роли нет ни блоков, ни зак�
     { purchases: 0 },
   ])
     expect(nothingToday(role(block), 0)).toBe(false);
+});
+
+test("нажимаемая плитка отличается от простого числа и в «Моём дне», и в «Отчётах»", () => {
+  const read = import.meta.glob<string>(["./sections.css", "./sections/*.tsx"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  expect(read["./sections.css"]).toMatch(
+    /button\.stat-tile > span:first-child::after \{\s+content:/,
+  );
+  // Подпись — первый элемент плитки-кнопки: знак стоит после неё.
+  for (const file of ["./sections/RoleDay.tsx", "./sections/Reports.tsx"])
+    expect(read[file]).toMatch(/<button\s+className="stat-tile/);
 });

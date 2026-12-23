@@ -144,6 +144,7 @@ describe("сторож места ошибки", () => {
       "./sections/Access.tsx",
       "./sections/Agent.tsx",
       "./sections/AgentSkills.tsx",
+      "./sections/Buyers.tsx",
       "./sections/CatalogQueue.tsx",
       "./sections/Claims.tsx",
       "./sections/Console.tsx",

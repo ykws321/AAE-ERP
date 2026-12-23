@@ -921,8 +921,23 @@ MUTATIONS = [
     ),
     (
         "apps/ledger/service.py",
-        '                  "client_id": bins.get(code) if code else None,',
+        '                  "client_id": chosen.get(ref) or (bins.get(code) if code else None),',
         '                  "client_id": None,',
+    ),
+    (  # ответ человека сильнее БИН: обмен связь не снимает (D-249)
+        "apps/ledger/service.py",
+        '                  "client_id": chosen.get(ref) or (bins.get(code) if code else None),',
+        '                  "client_id": bins.get(code) if code else None,',
+    ),
+    (  # накладная идёт контрагенту с БИН карточки (D-249)
+        "apps/ledger/service.py",
+        "    found = (same_bin.first() or own.first() or Counterparty()).onec_ref",
+        "    found = (own.first() or Counterparty()).onec_ref",
+    ),
+    (  # занятый или неверный БИН в карточку не пишем (D-249)
+        "apps/clients/service.py",
+        "    if not bin_checked(code) or Client.objects.filter(bin=code).exists():",
+        "    if not bin_checked(code):",
     ),
     (
         "apps/reports/service.py",

@@ -28,10 +28,10 @@ type FieldName = (typeof FIELDS)[number];
 type Values = Record<FieldName, string>;
 type Phone = { phone: string; name: string };
 
-function valuesOf(client: Client | null): Values {
+function valuesOf(client: Client | null, draft: Partial<Values> = {}): Values {
   const values = {} as Values;
   for (const name of FIELDS) values[name] = client ? String(client[name] ?? "") : "";
-  return values;
+  return { ...values, ...draft };
 }
 
 function phonesOf(client: Client | null): Phone[] {
@@ -53,12 +53,14 @@ function samePhones(left: Phone[], right: Phone[]) {
 // Форма новой карточки и правки карточки. Правка шлёт только изменённые поля.
 export default function ClientForm(props: {
   client: Client | null;
+  // Новая карточка из записи 1С: название и БИН уже в полях (T72).
+  draft?: Partial<Values>;
   onClose: (saved: Client | null) => void;
 }) {
   const { client } = props;
   const form = t.clients.form;
   const card = t.clients.card;
-  const [values, setValues] = useState(() => valuesOf(client));
+  const [values, setValues] = useState(() => valuesOf(client, props.draft));
   const [phones, setPhones] = useState(() => phonesOf(client));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

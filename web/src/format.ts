@@ -181,3 +181,7 @@ const KAZAKH = "әғқңөұүһіёi";
 const RUSSIAN = "агкноуухиеи";
 export const fold = (text: string) =>
   text.toLowerCase().replace(/[әғқңөұүһіёi]/g, (letter) => RUSSIAN[KAZAKH.indexOf(letter)]);
+
+// Название в тексте стоит в кавычках. В названии уже есть свои — вторая пара не нужна:
+// «ТОО «Кафе Арай»» читали с 2 закрывающими кавычками подряд (T62, круг 70).
+export const quoted = (name: string) => (/[«»"„“”]/.test(name) ? name : `«${name}»`);

@@ -4,7 +4,7 @@ import { OctagonX, Pause, Pencil, Play, Plus, Power, Search } from "lucide-react
 import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatCount, formatDate, formatMoment } from "../format";
+import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { errorText, t } from "../strings";
@@ -860,7 +860,7 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
         {run.files.length > 0 && (
           <>
             <dt>{p.files}</dt>
-            <dd>{run.files.map((file) => `«${file.title}»`).join(", ")}</dd>
+            <dd>{run.files.map((file) => quoted(file.title)).join(", ")}</dd>
           </>
         )}
         {run.function === "learn" && (

@@ -15,17 +15,23 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Count, Min, Sum
+from django.db.models import Count, F, Max, Min, Q, Sum
+from django.utils import timezone
 
+from apps.audit.service import named
 from apps.catalog import service as catalog
 from apps.clients import service as clients
 from config.bases import Base
+from config.errors import ApiProblem
+from config.undo import need_undo
 
 from .models import Counterparty, Payment, Purchase, PurchaseLine, Sale, SaleLine
+
+named(Counterparty, "name", seen="clients")
 
 SECOND_MARK = "second:"
 
@@ -113,8 +119,13 @@ def _digest(head: dict, lines: list[dict]) -> str:
 
 
 def _parties(payloads, base: str) -> dict[str, int]:
-    """Контрагенты 1С базы и связь с клиентом CRM по БИН или ИИН. Пропавший — неактивный."""
+    """Контрагенты 1С базы и связь с клиентом CRM: ответ человека (T72), иначе БИН или ИИН.
+    Пропавший — неактивный. Ответ общий для 2 баз: ссылки общих записей совпадают (T43)."""
     bins = clients.ids_by_bin()
+    chosen = dict(
+        Counterparty.objects.filter(decision=Counterparty.Decision.LINK, client__isnull=False)
+        .values_list("onec_ref", "client_id")
+    )  # fmt: skip
     known = {row.onec_ref: row for row in Counterparty.objects.filter(base=base)}
     live = set()
     for item in payloads(PARTIES):
@@ -123,7 +134,7 @@ def _parties(payloads, base: str) -> dict[str, int]:
         ref = item["Ref_Key"]
         code = str(item.get("ИдентификационныйКодЛичности") or "").strip()[:12]
         values = {"name": str(item.get("Description") or "")[:255], "bin": code,
-                  "client_id": bins.get(code) if code else None,
+                  "client_id": chosen.get(ref) or (bins.get(code) if code else None),
                   "is_active": not item.get("DeletionMark")}  # fmt: skip
         row = known.get(ref)
         if row is None:
@@ -503,11 +514,13 @@ def sale_totals(refs) -> dict[str, Decimal]:
 
 
 def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -> str:
-    """Контрагент базы 1С base клиента CRM, связанный по БИН (S92): живой, первый по порядку.
+    """Контрагент базы 1С base клиента CRM (S92): живой, сначала с БИН карточки, потом по порядку.
     Нет — живой контрагент базы со ссылкой same_ref: вторая база — копия официальной, ссылки
     общих записей совпадают (T43). Нет и его — пусто."""
     rows = Counterparty.objects.filter(base=base, is_active=True).order_by("pk")
-    found = rows.filter(client_id=client_id).values_list("onec_ref", flat=True).first()
+    own = rows.filter(client_id=client_id)
+    same_bin = own.exclude(bin="").filter(bin=F("client__bin"))
+    found = (same_bin.first() or own.first() or Counterparty()).onec_ref
     if not found and same_ref:
         found = rows.filter(onec_ref=same_ref).values_list("onec_ref", flat=True).first()
     return found or ""
@@ -640,3 +653,83 @@ def buyers_since(since, product_ids=None) -> set[int]:
     if product_ids is not None:
         rows = rows.filter(product_id__in=list(product_ids))
     return set(rows.values_list("sale__counterparty__client_id", flat=True))
+
+
+# ---------- Покупатели 1С без карточки (T72) ----------
+
+BUYER_DAYS = 365  # Кто покупал за год, тому нужна карточка. Кто раньше — не мешает в списке.
+
+
+def _loose_buyers():
+    """Покупатели 1С за год, которых CRM не связала с карточкой, и человек ещё не ответил."""
+    since = timezone.localdate() - timedelta(days=BUYER_DAYS - 1)
+    # Карточку удалили после ответа — покупатель снова без карточки: смотрим на связь, не на ответ.
+    year = Q(sales__kind=Sale.Kind.SALE, sales__day__gte=since)
+    return (
+        Counterparty.objects.filter(base=book(), client=None, is_active=True)
+        .exclude(decision=Counterparty.Decision.SKIP)
+        .annotate(year_sum=Sum("sales__total", filter=year), year_sales=Count("sales", filter=year),
+                  last_on=Max("sales__day", filter=year))
+        .filter(year_sales__gt=0)
+    )  # fmt: skip
+
+
+def loose_count() -> int:
+    return _loose_buyers().count()
+
+
+def loose_buyers(*, limit: int, offset: int = 0) -> tuple[list[Counterparty], int]:
+    """Страница списка: крупные сверху."""
+    rows = _loose_buyers().order_by("-year_sum", "pk")
+    return list(rows[offset : offset + limit]), rows.count()
+
+
+def decide_buyer(buyer_id: int, *, client_id: int | None, actor) -> Counterparty:
+    """Ответ человека: карточка покупателя (client_id) или «карточка не нужна» (None).
+
+    Пустой БИН карточки берётся из 1С: без него нет накладной и акта. Ответ — для обеих баз."""
+    with transaction.atomic():
+        buyer = Counterparty.objects.select_for_update().filter(pk=buyer_id).first()
+        if buyer is None:
+            raise ApiProblem(404, "not_found")
+        # Новая карточка с этим БИН уже связана (follow_bin), человек ещё не отвечал: ответ с ней
+        # же — не спор. Повтор ответа закрыт: он забрал бы «Вернуть» у того, кто ответил первым.
+        taken = buyer.client_id is not None and (buyer.decision or buyer.client_id != client_id)
+        if taken or buyer.decision == Counterparty.Decision.SKIP:
+            raise ApiProblem(409, "buyer_closed")
+        filled = client_id is not None and clients.fill_bin(client_id, buyer.bin)
+        same = Counterparty.objects.filter(
+            Q(client=None) | Q(client_id=client_id), onec_ref=buyer.onec_ref
+        )
+        kind = Counterparty.Decision.SKIP if client_id is None else Counterparty.Decision.LINK
+        same.update(client_id=client_id, decision=kind, decided_by=actor,
+                    decided_at=timezone.now(), filled_bin=filled)  # fmt: skip
+    buyer.refresh_from_db()
+    return buyer
+
+
+def reopen_buyer(buyer_id: int, *, actor) -> Counterparty:
+    """«Вернуть»: свой ответ, в течение часа. Отдаёт покупателя с прежней связью."""
+    with transaction.atomic():
+        buyer = Counterparty.objects.select_for_update().filter(pk=buyer_id).first()
+        if buyer is None:
+            raise ApiProblem(404, "not_found")
+        if not buyer.decision:
+            raise ApiProblem(409, "undo_gone")
+        need_undo(actor, buyer.decided_by_id, buyer.decided_at)
+        client_id = buyer.client_id
+        if buyer.filled_bin and client_id is not None:
+            clients.drop_bin(client_id, buyer.bin)
+        Counterparty.objects.filter(
+            onec_ref=buyer.onec_ref, decision=buyer.decision, client_id=client_id
+        ).update(client=None, decision="", decided_by=None, decided_at=None, filled_bin=False)
+    return buyer
+
+
+def follow_bin(client_id: int, code: str) -> None:
+    """БИН карточки изменился: связь с покупателем 1С — сразу, а не после обмена. Ответ человека
+    не трогаем."""
+    own = Counterparty.objects.filter(decision="")
+    own.filter(client_id=client_id).exclude(bin=code or "-").update(client=None)
+    if code:
+        own.filter(client=None, bin=code).update(client_id=client_id)

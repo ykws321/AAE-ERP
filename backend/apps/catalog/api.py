@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
@@ -71,10 +72,15 @@ class ProductPage(Schema):
 @router.get("", response=ProductPage)
 @require_section("products")
 def list_products(
-    request, q: str = "", limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
+    request,
+    q: str = "",
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    lack: Literal["", *service.LACKS] = "",
 ):
-    """Активные товары с последними ценами и свободным остатком 1С по режимам документов."""
-    items, total = service.search_products(q, limit=limit, offset=offset)
+    """Активные товары с последними ценами и свободным остатком 1С по режимам документов.
+    lack — только товары без фасовки, группы или цены: их считает «Качество данных»."""
+    items, total = service.search_products(q, limit=limit, offset=offset, lack=lack)
     swaps = service.substitutes(item.pk for item in items)
     visible = sees_stock(request.user)
     free = orders.free_by_docs([item.pk for item in items]) if visible else {}

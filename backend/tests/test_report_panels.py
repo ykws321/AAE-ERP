@@ -217,6 +217,7 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     glaze = product("G", "Глазурь")
     product("G2", "Глазурь")
     Product.objects.filter(code="G2").update(duplicate_of=glaze)
+    Product.objects.filter(pk=glaze.pk).update(pack_size=20, pack_unit="кг")
     product("X", "Мак", group="")
     Price.objects.create(product=glaze, price_type=PriceType.objects.create(onec_ref="pt",
                          name="Опт"), value=Decimal(1), period=DAY)  # fmt: skip
@@ -230,8 +231,20 @@ def test_quality_panel_counts_cards_catalog_and_exchange(client, staff):  # noqa
     found = tiles(data)
     assert (found["clients_total"], found["cards_full"], found["pairs_open"]) == (2, "50.0", 1)
     # Копия считается только «лишним кодом»: товаров столько же, сколько в разделе «Товары».
-    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (3, 1, 3)
+    assert (found["products_total"], found["extra_codes"], found["no_pack"]) == (3, 1, 2)
     assert (found["no_group"], found["no_price"]) == (1, 2)
+    # Плитка ведёт в «Товары» с этим отбором: в списке ровно столько же (T62, круг 70).
+    lists = {
+        "no_pack": ["Кокос", "Мак"],
+        "no_group": ["Мак"],
+        "no_price": ["Кокос", "Мак"],
+    }
+    for lack, names in lists.items():
+        page = client.get("/api/v1/products", {"lack": lack}).json()
+        assert (page["total"], [row["name"] for row in page["items"]]) == (len(names), names)
+    page = client.get("/api/v1/products", {"lack": "no_price", "q": "мак"}).json()
+    assert [row["name"] for row in page["items"]] == ["Мак"]
+    assert client.get("/api/v1/products", {"lack": "нет такого"}).status_code == 422
     assert (found["exchange"], found["exchange_hours"]) == ("never", None)
     fields = {row["field"]: (row["filled"], row["share"]) for row in table(data, "fields")["rows"]}
     assert fields["phone"] == (1, "50.0") and fields["city"] == (2, "100.0")

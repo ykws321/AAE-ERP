@@ -37,6 +37,14 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   sent: ["agent", "journal"],
   handoffs: ["agent", "journal"],
   drafts: ["agent", "journal"],
+  // «Качество данных» (T62, круг 70): число проблем ведёт к самим записям. «pairs» и «buyers» —
+  // окна «Клиентов», «no_…» — отбор «Товаров».
+  pairs_open: ["clients", "pairs"],
+  buyers_loose: ["clients", "buyers"],
+  extra_codes: ["catalog_queue", "codes"],
+  no_pack: ["products", "no_pack"],
+  no_group: ["products", "no_group"],
+  no_price: ["products", "no_price"],
 };
 
 // Раздела нет в меню сотрудника (S97) — плитка только показывает число.

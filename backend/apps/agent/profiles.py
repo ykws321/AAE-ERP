@@ -231,6 +231,10 @@ def set_fact(fact_id: int, *, value: str | None, state: str | None, actor, reque
     fact = Fact.objects.select_related("profile").filter(pk=fact_id).first()
     if fact is None:
         raise ApiProblem(404, "not_found")
+    # Факт уже убрали: повтор забрал бы «Вернуть» у того, кто убрал, а правка из старого окна
+    # вернула бы факт мимо «Вернуть» (T62, круг 70).
+    if fact.state == Fact.State.REMOVED and (value is not None or state != Fact.State.NEW):
+        raise ApiProblem(409, "fact_closed")
     if value is not None:
         value = " ".join(value.split())
         if not value:

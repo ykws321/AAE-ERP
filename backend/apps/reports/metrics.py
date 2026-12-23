@@ -53,6 +53,7 @@ CATALOG = {
     "clients_total": "count",
     "cards_full": "percent",
     "pairs_open": "count",
+    "buyers_loose": "count",
     "filled": "count",
     "products_total": "count",
     "extra_codes": "count",

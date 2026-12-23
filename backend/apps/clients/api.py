@@ -1,6 +1,7 @@
 """Маршруты раздела «Клиенты»: список, карточка и загрузка из файла."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from django.http import FileResponse
@@ -10,6 +11,7 @@ from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
 from apps.accounts.service import person_name, person_names
+from apps.audit.service import record
 from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.ledger import service as ledger
@@ -319,6 +321,93 @@ def reopen_pair(request, pair_id: int):
     return {"ok": True}
 
 
+class BuyerCardOut(Schema):
+    """Похожая карточка: почему похожа и сама карточка."""
+
+    reason: str
+    client: ClientOut
+
+
+class BuyerOut(Schema):
+    """Покупатель 1С без карточки CRM (T72): продажи за год."""
+
+    id: int
+    name: str
+    bin: str
+    sum: Decimal
+    sales: int
+    last_on: date
+    cards: list[BuyerCardOut]
+
+
+class BuyerPage(Schema):
+    total: int
+    items: list[BuyerOut]
+
+
+class BuyerIn(Schema):
+    """client_id — карточка покупателя. Пусто — карточка не нужна."""
+
+    client_id: int | None = None
+
+
+@router.get("/buyers", response=BuyerPage)
+@require_section("clients")
+@require_action("clients.merge")
+def list_buyers(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    """Покупатели 1С без карточки (T72): крупные сверху, рядом похожие карточки."""
+    rows, total = ledger.loose_buyers(limit=limit, offset=offset)
+    like = dedup.cards_like({row.name for row in rows})
+    facts = _facts(request.user, [card for found in like.values() for card, _ in found])
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": row.pk,
+                "name": row.name,
+                "bin": row.bin,
+                "sum": row.year_sum,
+                "sales": row.year_sales,
+                "last_on": row.last_on,
+                "cards": [
+                    {"reason": why, "client": _client(request.user, card, facts)}
+                    for card, why in like.get(row.name, [])
+                ],
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.post("/buyers/{buyer_id}")
+@require_section("clients")
+@require_action("clients.merge")
+def decide_buyer(request, buyer_id: int, body: BuyerIn):
+    """Ответ: карточка этого покупателя или «карточка не нужна»."""
+    if body.client_id is not None:
+        service.get_client(body.client_id)
+    buyer = ledger.decide_buyer(buyer_id, client_id=body.client_id, actor=request.user)
+    if buyer.client_id is None:
+        record("clients.buyer_skipped", actor=request.user, request=request, obj=buyer)
+    else:
+        deals.refresh_rhythm(buyer.client_id)  # у клиента появилась история покупок
+        record("clients.buyer_linked", actor=request.user, request=request, obj=buyer.client,
+               data={"buyer": buyer.name, "fields": ["bin"] * buyer.filled_bin})  # fmt: skip
+    return {"ok": True}
+
+
+@router.post("/buyers/{buyer_id}/reopen")
+@require_section("clients")
+@require_action("clients.merge")
+def reopen_buyer(request, buyer_id: int):
+    """«Вернуть»: свой ответ, в течение часа."""
+    buyer = ledger.reopen_buyer(buyer_id, actor=request.user)
+    if buyer.client_id is not None:
+        deals.refresh_rhythm(buyer.client_id)
+    record("clients.buyer_reopened", actor=request.user, request=request, obj=buyer)
+    return {"ok": True}
+
+
 class ContactIn(Schema):
     phone: str
     name: str = ""
@@ -361,6 +450,7 @@ def create_client(request, body: ClientIn):
     """Новая карточка клиента. Название обязательно."""
     data = body.dict(exclude_unset=True)
     made = service.create_client(data, actor=request.user, request=request)
+    ledger.follow_bin(made.pk, made.bin)
     return _client(request.user, made)
 
 
@@ -412,6 +502,8 @@ def update_client(request, client_id: int, body: ClientIn):
     """Правка карточки клиента."""
     data = body.dict(exclude_unset=True)
     client = service.update_client(client_id, data, actor=request.user, request=request)
+    if "bin" in data:
+        ledger.follow_bin(client.pk, client.bin)
     return _client(request.user, client)
 
 

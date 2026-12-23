@@ -881,6 +881,18 @@ def set_onec_ref(client_id: int, ref: str) -> bool:
     return bool(Client.objects.filter(pk=client_id, onec_ref="").update(onec_ref=ref))
 
 
+def fill_bin(client_id: int, code: str) -> bool:
+    """БИН из 1С в пустое поле карточки (T72). Неверный или занятый БИН не пишем."""
+    if not bin_checked(code) or Client.objects.filter(bin=code).exists():
+        return False
+    return bool(Client.objects.filter(pk=client_id, bin="").update(bin=code))
+
+
+def drop_bin(client_id: int, code: str) -> None:
+    """«Вернуть» после fill_bin: снимаем только тот БИН, который поставили."""
+    Client.objects.filter(pk=client_id, bin=code).update(bin="")
+
+
 def ids_by_bin() -> dict[str, int]:
     """БИН или ИИН → клиент CRM (S58): контрагент 1С находит свою карточку. Пустой БИН — нет."""
     rows = Client.objects.exclude(bin="").order_by("pk").values_list("bin", "pk")

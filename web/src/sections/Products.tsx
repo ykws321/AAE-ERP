@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
@@ -8,7 +8,7 @@ import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
-import { useViews, useStartView } from "../nav";
+import { StartView, useViews, useStartView } from "../nav";
 import { Empty, ErrorLine, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
 
@@ -39,9 +39,13 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
   const [swapping, setSwapping] = useState<Product | null>(null);
   const [text, setText] = useState("");
   const query = useDebounced(text.trim());
+  // Чего не хватает товару (T62, круг 70): отбор видит тот, кто ведёт справочник. Плитка «Товары
+  // без цены» в «Качестве данных» открывает его сразу.
+  const start = useContext(StartView) ?? "";
+  const [lack, setLack] = useState(canSwap && start in t.products.lacks ? start : "");
   const list = useList<Product, ProductPage>(
-    (offset) => getJson<ProductPage>("/api/v1/products", { q: query, offset, limit: 50 }),
-    query,
+    (offset) => getJson<ProductPage>("/api/v1/products", { q: query, lack, offset, limit: 50 }),
+    `${query}|${lack}`,
   );
   // Остаток и цена меняются за день: вкладка, которую оставили утром, врёт вечером.
   usePulse(list.reload);
@@ -66,6 +70,20 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
             onChange={(event) => setText(event.target.value)}
           />
         </label>
+        {canSwap && (
+          <select
+            value={lack}
+            aria-label={t.products.lack}
+            onChange={(event) => setLack(event.target.value)}
+          >
+            <option value="">{t.products.lackAll}</option>
+            {Object.entries(t.products.lacks).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
         {list.data && <span className="count num">{t.products.count(total)}</span>}
       </div>
       {(list.data?.synced_at || note) && (
@@ -76,10 +94,10 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
         </p>
       )}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && !query && (
+      {list.data && total === 0 && !query && !lack && (
         <Empty title={t.products.empty} hint={t.products.emptyHint} />
       )}
-      {list.data && total === 0 && query && <Empty title={t.products.nothingFound} />}
+      {list.data && total === 0 && (query || lack) && <Empty title={t.products.nothingFound} />}
       {list.items.length > 0 && (
         <div
           className="rows products"
