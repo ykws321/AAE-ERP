@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
-import { useDealsMeta } from "../deals";
+import { useDealsMeta, workSum } from "../deals";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { WorkOf } from "../types";
@@ -40,7 +40,7 @@ export function TransferWindow(props: {
       const moved = await postJson<WorkOf>(`/api/v1/deals/work/${from}/transfer`, {
         to_id: Number(to),
       });
-      setDone(r.transferDone(moved.deals, moved.tasks, moved.orders));
+      setDone(r.transferDone(moved));
     } catch (problem) {
       setError(problemText(problem));
     } finally {
@@ -48,7 +48,7 @@ export function TransferWindow(props: {
     }
   }
 
-  const empty = work !== null && work.deals + work.tasks + work.rhythm + work.orders === 0;
+  const empty = work !== null && workSum(work) === 0;
   const people = (meta?.people ?? []).filter((person) => person.id !== from);
   return (
     <Modal title={r.transferTitle(props.name)} onClose={() => onClose(done !== "")}>
@@ -61,11 +61,7 @@ export function TransferWindow(props: {
             void send();
           }}
         >
-          {!done && (
-            <p className="num">
-              {r.transferWhat(work.deals, work.tasks, work.rhythm, work.orders)}
-            </p>
-          )}
+          {!done && !empty && <p className="num">{r.transferWhat(work)}</p>}
           {empty && <p className="muted">{r.transferNothing}</p>}
           {!empty && !done && (
             <>

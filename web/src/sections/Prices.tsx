@@ -20,6 +20,7 @@ import {
   toggleColumn,
   toggleType,
   PRICE_COLUMNS,
+  droppedText,
 } from "../prices";
 import { t } from "../strings";
 import { toggleId } from "../messages";
@@ -169,6 +170,7 @@ function Builder(props: {
     setBusy(false);
   }
 
+  const dropped = template ? droppedText(template.spec, setup) : "";
   const kinds = doc?.price_types ?? [];
   const canSave = template ? template.mine || setup.can_edit : true;
   return (
@@ -194,6 +196,7 @@ function Builder(props: {
           {p.title}
           <input value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)} />
         </label>
+        {dropped && <p className="notice-warn">{dropped}</p>}
         <fieldset className="price-part">
           <legend>{p.industries}</legend>
           <p className="form-hint">{p.industriesHint}</p>

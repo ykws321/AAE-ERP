@@ -79,6 +79,8 @@ UNIT_FACTORS = {("г", "кг"): Decimal("0.001"), ("мл", "л"): Decimal("0.001
 CHECKS = {
     "empty": "block",
     "no_price": "block",
+    # Товара больше нет в каталоге: такую строку не принимает и правка (_set_lines).
+    "product_gone": "block",
     "no_terms": "approval",
     "price_type": "approval",
     "manual_price": "approval",
@@ -462,6 +464,12 @@ def _total(order: Order):
 # ---------- Проверка ----------
 
 
+def gone_products(lines) -> set[int]:
+    """Товары строк, которых в каталоге больше нет: сняты в 1С или стали копией другой записи."""
+    ids = {line.product_id for line in lines}
+    return ids - set(catalog.order_products(ids))
+
+
 def run_checks(order: Order) -> list[dict]:
     """Проверка заказа перед отправкой: что блокирует заказ и что ждёт решения РОП."""
     lines = list(order.lines.all())
@@ -469,6 +477,9 @@ def run_checks(order: Order) -> list[dict]:
     found: list[dict] = []
     if not lines:
         found.append({"code": "empty"})
+    lost = len(gone_products(lines))
+    if lost:
+        found.append({"code": "product_gone", "lines": lost})
     no_price = sum(1 for line in lines if line.price is None)
     if no_price:
         found.append({"code": "no_price", "lines": no_price})
@@ -1839,7 +1850,7 @@ def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
 
 
 def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
-              received=None, both=None) -> dict:  # fmt: skip
+              received=None, both=None, gone=frozenset()) -> dict:  # fmt: skip
     held = (stock or {}).get(line.product_id)
     pair = (both or {}).get(line.product_id)
     return {
@@ -1857,6 +1868,8 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
         "price": line.price if prices else None,
         "manual": line.manual,
         "amount": line.amount if prices else None,
+        # Товара больше нет в каталоге: черновик с такой строкой не сохранить и не отправить.
+        "gone": line.product_id in gone,
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
@@ -1887,6 +1900,7 @@ def view(user, order: Order) -> dict:
     )
     swaps = _swaps(order, lines, stock)
     received = _receipts(lines)
+    gone = gone_products(lines) if order.stage == Stage.DRAFT else frozenset()
     both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
     return {
         **row_out(order, prices=prices),
@@ -1916,7 +1930,15 @@ def view(user, order: Order) -> dict:
         "cancel_note": order.cancel_note,
         "repeat_of": order.repeat_of_id,
         "lines_items": [
-            _line_out(line, prices=prices, stock=stock, swaps=swaps, received=received, both=both)
+            _line_out(
+                line,
+                prices=prices,
+                stock=stock,
+                swaps=swaps,
+                received=received,
+                both=both,
+                gone=gone,
+            )  # fmt: skip
             for line in lines
         ],
         # Время среза остатков: и в пустом черновике — его видит поиск товара (A-040).

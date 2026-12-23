@@ -8,6 +8,7 @@ import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
+import { workSum } from "../deals";
 import type { WorkOf } from "../types";
 import {
   ErrorLine,
@@ -244,12 +245,10 @@ function WorkLeft({ id, onMove }: { id: number; onMove: () => void }) {
   }, [id, again]);
 
   if (error) return <ErrorLine text={error} onRetry={retry} />;
-  if (!work || work.deals + work.tasks + work.rhythm + work.orders === 0) return null;
+  if (!work || workSum(work) === 0) return null;
   return (
     <div className="work-left">
-      <p className="num">
-        {t.roleDay.transferWhat(work.deals, work.tasks, work.rhythm, work.orders)}
-      </p>
+      <p className="num">{t.roleDay.transferWhat(work)}</p>
       <p className="form-hint">{t.access.workLeft}</p>
       <button className="ghost compact" type="button" onClick={onMove}>
         {t.roleDay.transferDo}

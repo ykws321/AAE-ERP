@@ -328,6 +328,7 @@ class CardLineOut(Schema):
     cost: Decimal | None
     month_qty: Decimal
     month_sum: Decimal | None
+    gone: bool = False
 
 
 class CardOut(Schema):

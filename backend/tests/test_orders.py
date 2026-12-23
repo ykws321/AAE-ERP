@@ -610,6 +610,37 @@ def test_prepaid_order_paid_early_goes_straight_to_shipment(client, people, kind
 # --- Повтор и частые товары ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("why", ["removed", "copy"])
+def test_draft_names_the_line_whose_product_left_the_catalog(client, people, kinds, shop, cafe,
+                                                             why):  # fmt: skip
+    """Отказ «Уберите строку» не говорил какую, а «Отправить» пропускало такой заказ (круг 60)."""
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    both = [
+        {"product_id": shop["glaze"].pk, "packs": "2"},
+        {"product_id": shop["salt"].pk, "quantity": "3"},
+    ]
+    order = change(client, order["id"], {"lines": both}).json()
+    assert [line["gone"] for line in order["lines_items"]] == [False, False]
+    assert "product_gone" not in codes(order)
+    left = {"is_active": False} if why == "removed" else {"duplicate_of": shop["glaze"]}
+    Product.objects.filter(pk=shop["salt"].pk).update(**left)
+    order = client.get(f"{API}/{order['id']}").json()
+    assert [line["gone"] for line in order["lines_items"]] == [False, True]
+    assert {"code": "product_gone", "lines": 1, "level": "block"} in order["checks"]
+    assert change(client, order["id"], {"lines": both}).json() == {"error": "bad_product"}
+    assert post_json(client, f"{API}/{order['id']}/submit").json() == {"error": "order_blocked"}
+    # Строку убрали: заказ уходит.
+    order = change(client, order["id"], {"lines": both[:1]}).json()
+    assert "product_gone" not in codes(order)
+    assert post_json(client, f"{API}/{order['id']}/submit").json()["stage"] == "reserve"
+    # Отправленный заказ прежний товар держит: пометки и запрета нет.
+    Product.objects.filter(pk=shop["glaze"].pk).update(is_active=False)
+    order = client.get(f"{API}/{order['id']}").json()
+    assert [line["gone"] for line in order["lines_items"]] == [False]
+
+
 def test_repeat_order_takes_current_prices_and_skips_gone_products(client, people, kinds, shop,
                                                                    cafe):  # fmt: skip
     terms(cafe, kinds["opt"])

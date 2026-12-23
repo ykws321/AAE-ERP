@@ -69,6 +69,7 @@ import {
   ActionBar,
   ErrorLine,
   FaultLine,
+  GoneProduct,
   KeptOption,
   Modal,
   MoneyInput,
@@ -308,6 +309,9 @@ function DraftEditor(props: {
         if (mine === turn.current) {
           setError(problemText(problem));
           setState("dirty");
+          // Товар сняли, пока черновик открыт: свежий заказ помечает строку (GoneProduct).
+          if (problem instanceof ApiError && problem.code === "bad_product")
+            getJson<Order>(`${API}/${order.id}`).then(onSaved, () => undefined);
         }
         return false;
       });
@@ -504,6 +508,7 @@ function DraftEditor(props: {
                       .join(DOT)}
                   </small>
                   {stock && <small className="order-line-stock num">{stock}</small>}
+                  {item?.gone && <GoneProduct />}
                 </span>
                 <span className="order-line-qty">
                   {row.pack_base && (

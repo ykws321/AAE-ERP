@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { workSum } from "./deals";
 import { t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -11,8 +12,17 @@ import { t } from "./strings";
 let root: Root;
 let work: { status: number; body: unknown };
 let asked: string[];
-const FULL = { user_id: 7, name: "Дана Демо", deals: 3, tasks: 2, rhythm: 1, orders: 4 };
-const NONE = { ...FULL, deals: 0, tasks: 0, rhythm: 0, orders: 0 };
+const FULL = {
+  user_id: 7,
+  name: "Дана Демо",
+  deals: 3,
+  tasks: 2,
+  rhythm: 1,
+  orders: 4,
+  waiting: 5,
+  samples: 6,
+};
+const NONE = { ...FULL, deals: 0, tasks: 0, rhythm: 0, orders: 0, waiting: 0, samples: 0 };
 const answer = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -92,7 +102,7 @@ it("shows the open work as soon as the employee is unticked and hands it over", 
   expect(text()).not.toContain(t.access.workLeft);
   expect(asked.some((line) => line.includes("/deals/work/"))).toBe(false);
   await click(working());
-  expect(text()).toContain(t.roleDay.transferWhat(3, 2, 1, 4));
+  expect(text()).toContain(t.roleDay.transferWhat(FULL));
   expect(text()).toContain(t.access.workLeft);
 
   await click(button(t.roleDay.transferDo));
@@ -131,4 +141,17 @@ it("tells when the work could not be read", async () => {
   work = { status: 500, body: { error: "server" } };
   await openPerson({ is_active: false });
   expect(document.querySelector(".error")).toBeTruthy();
+});
+
+it("names only the parts the employee has", () => {
+  const { transferWhat, transferDone } = t.roleDay;
+  expect(transferWhat({ ...NONE, waiting: 2 })).toBe("Клиентов ждут товар:\u00a02.");
+  expect(transferWhat({ ...NONE, deals: 1, samples: 3 })).toBe(
+    "Открытых сделок:\u00a01. Заявок на образцы:\u00a03.",
+  );
+  expect(transferDone({ ...NONE, orders: 4 })).toBe("Передано. Заказов:\u00a04.");
+  // Осталось только ожидание товара: работа есть, строка в окне нужна.
+  for (const part of ["deals", "tasks", "rhythm", "orders", "waiting", "samples"] as const)
+    expect(workSum({ ...NONE, [part]: 1 })).toBe(1);
+  expect(workSum(NONE)).toBe(0);
 });

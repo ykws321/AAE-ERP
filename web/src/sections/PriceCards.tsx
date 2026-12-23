@@ -11,6 +11,7 @@ import type { CardDraft, PriceCard, PriceCards as Cards, PriceSetup } from "../t
 import {
   Empty,
   ErrorLine,
+  GoneProduct,
   HeadAction,
   KeptOption,
   Modal,
@@ -57,6 +58,7 @@ function CardEditor(props: {
   const [busy, setBusy] = useState(false);
   const change = (next: Partial<CardDraft>) => setDraft((current) => ({ ...current, ...next }));
   const industries = props.setup.industries;
+  const lost = new Set(start?.lines.filter((line) => line.gone).map((line) => line.product_id));
 
   async function send(path: string, body: object) {
     setBusy(true);
@@ -153,7 +155,10 @@ function CardEditor(props: {
           <ul className="price-card-lines">
             {draft.lines.map((line) => (
               <li key={line.product_id}>
-                <span>{line.name}</span>
+                <span className="price-card-name">
+                  {line.name || `№\u00a0${line.product_id}`}
+                  {lost.has(line.product_id) && <GoneProduct />}
+                </span>
                 <input
                   inputMode="decimal"
                   autoComplete="off"

@@ -174,6 +174,7 @@ class LineOut(Schema):
     price: Decimal | None
     manual: bool
     amount: Decimal | None
+    gone: bool = False
     missing: bool
     missing_note: str
     missing_at: datetime | None

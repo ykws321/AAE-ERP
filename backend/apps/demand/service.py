@@ -107,6 +107,16 @@ def join_clients(source_id: int, target_id: int) -> None:
         )
 
 
+def open_of(owner_id: int):
+    """Открытые записи сотрудника: клиент ждёт товар или товар уже пришёл."""
+    return Waiting.objects.filter(owner_id=owner_id, state__in=OPEN)
+
+
+def transfer_open(owner_id: int, to_id: int) -> int:
+    """Передача работы: о приходе товара клиенту скажет новый сотрудник. Число записей."""
+    return open_of(owner_id).update(owner_id=to_id)
+
+
 def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting:
     """Клиенту сообщили о приходе (done) или запись снята. Закрывает свой сотрудник или РОП."""
     _need(user)

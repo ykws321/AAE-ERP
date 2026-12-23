@@ -91,6 +91,7 @@ class CampaignOut(Schema):
     subject: str
     channel_kind: str
     status: str
+    held: bool = False  # идёт, а номер не отправляет
     # Черновик по событию (S102): вид автосообщения; пусто — собрал человек.
     origin: str = ""
     size: int
@@ -111,6 +112,7 @@ class AutoOut(Schema):
     text: str
     channel_id: int | None
     channel: str
+    held: bool = False
     ads: bool
     fields: list[str]
     sent: int
@@ -134,6 +136,7 @@ class ChainOut(Schema):
     trigger: str
     channel_id: int | None
     channel: str
+    held: bool = False
     steps: list[dict]
     enabled: bool
     runs: dict[str, int]

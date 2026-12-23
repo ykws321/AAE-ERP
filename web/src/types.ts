@@ -289,6 +289,8 @@ export type WorkOf = {
   tasks: number;
   rhythm: number;
   orders: number;
+  waiting: number;
+  samples: number;
 };
 
 export type FunnelSettings = {
@@ -855,6 +857,8 @@ export interface PriceCardLine {
   cost: string | null;
   month_qty: string;
   month_sum: string | null;
+  // Товара больше нет в каталоге: карта с такой строкой не сохранится.
+  gone?: boolean;
 }
 
 export interface PriceCard {
@@ -1062,6 +1066,8 @@ export interface OrderLine {
   manual: boolean;
   amount: string | null;
   // Товара нет: склад или отдел продаж (D-148).
+  // Товара больше нет в каталоге: строка черновика не сохранится.
+  gone?: boolean;
   missing: boolean;
   missing_note: string;
   missing_at: string | null;
@@ -1581,6 +1587,8 @@ export type Campaign = {
   group_without: string;
   channel_id: number;
   channel: string;
+  // Включено, а номер не отправляет: отправку сняли, номер на паузе или отключён.
+  held?: boolean;
   text: string;
   text_b: string;
   subject: string;
@@ -1606,6 +1614,8 @@ export type AutoMessage = {
   text: string;
   channel_id: number | null;
   channel: string;
+  // Включено, а номер не отправляет: отправку сняли, номер на паузе или отключён.
+  held?: boolean;
   ads: boolean;
   fields: string[];
   sent: number;
@@ -1629,6 +1639,8 @@ export type CampaignChain = {
   trigger: string;
   channel_id: number | null;
   channel: string;
+  // Включено, а номер не отправляет: отправку сняли, номер на паузе или отключён.
+  held?: boolean;
   steps: ChainStep[];
   enabled: boolean;
   runs: Record<string, number>;

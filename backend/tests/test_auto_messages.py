@@ -102,6 +102,19 @@ def test_auto_messages_start_off_and_the_marketer_edits_them(client, people, lin
         "Проба",
         "mark@example.kz",
     )
+    # Номер не отправляет: включённое автосообщение молчит, и список называет причину (круг 60).
+    assert [row["kind"] for row in client.get(URL).json()["items"] if row["held"]] == []
+    line.mode = "mirror"
+    line.save()
+    # Не в счёт: выключенное с этим номером и включённое без выбранного номера.
+    for kind, channel in (("order_packed", line), ("payment_before", None)):
+        AutoMessage.objects.update_or_create(
+            kind=kind, defaults={"channel": channel, "enabled": channel is None, "text": "Текст"}
+        )
+    held = [row["kind"] for row in client.get(URL).json()["items"] if row["held"]]
+    assert held == ["order_reserved"]
+    line.mode = "send"
+    line.save()
     first = AutoMessage.objects.get(kind="order_reserved").enabled_at
     post_json(client, f"{URL}/order_reserved", {**body, "text": "Заказ № {номер} в работе."})
     assert AutoMessage.objects.get(kind="order_reserved").enabled_at == first  # не включали заново
