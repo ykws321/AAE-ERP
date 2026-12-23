@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
-import { problemText, useAgain, useDebounced, useList } from "../hooks";
+import { problemText, refusal, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
@@ -15,7 +15,8 @@ import type {
   ProspectRules,
   ProspectSetup,
 } from "../types";
-import { ActionMenu, Empty, ErrorLine, HeadAction, Modal, Reading } from "../ui";
+import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, Reading } from "../ui";
+import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import PhoneLink from "./PhoneLink";
 
@@ -239,7 +240,8 @@ function ProspectCard(props: {
 }) {
   const { row } = props;
   const openDialog = useContext(OpenDialog);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
+  const [busy, setBusy] = useState(false);
   const ready = row.state === "new" && row.fit;
   const facts = [
     row.rating !== null ? p.facts.rating(row.rating) : "",
@@ -250,12 +252,15 @@ function ProspectCard(props: {
 
   async function reject() {
     if (!window.confirm(p.rejectAsk)) return;
+    setBusy(true);
+    setFault(null);
     try {
       await postJson(`${API}/${row.id}/reject`, {});
       props.onChange();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault(refusal("reject", problem));
     }
+    setBusy(false);
   }
 
   return (
@@ -299,7 +304,7 @@ function ProspectCard(props: {
       {row.state === "sent" && row.touched_at && (
         <p className="muted">{p.touched(row.touched_by, formatMoment(row.touched_at))}</p>
       )}
-      {error && <ErrorLine text={error} />}
+      <FaultLine fault={fault} at="reject" onFresh={props.onChange} />
       {(row.dialog_id || (props.canReject && row.state === "new")) && (
         <div className="version-actions">
           {row.dialog_id && (
@@ -313,7 +318,12 @@ function ProspectCard(props: {
             </button>
           )}
           {props.canReject && row.state === "new" && (
-            <button className="ghost compact" type="button" onClick={() => void reject()}>
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void reject()}
+            >
               <X aria-hidden="true" />
               {p.reject}
             </button>

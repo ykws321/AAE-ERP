@@ -30,6 +30,9 @@ export function hasTyped(box: Element | null): boolean {
   return [...(seen ?? [])].some(([field, was]) => field.isConnected && field.value !== was);
 }
 
+// Есть ли набранное хоть в 1 открытом окне: окно вопроса стоит поверх окна заказа.
+export const typedNow = (): boolean => [...windows.keys()].some(hasTyped);
+
 export function forgetWindow(box: Element | null): void {
   if (box) windows.delete(box);
 }

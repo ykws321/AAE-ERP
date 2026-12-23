@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
-import { problemText, useAgain, useSearch } from "../hooks";
+import { problemText, refusal, useAgain, useSearch } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
@@ -184,7 +184,7 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
       await postJson(`${API}/waiting/${row.id}/${done ? "done" : "cancel"}`);
       onChanged();
     } catch (problem) {
-      setFault({ at: String(row.id), text: problemText(problem) });
+      setFault(refusal(String(row.id), problem));
     }
     setBusy(false);
   }
@@ -233,7 +233,14 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
                 {d.cancel}
               </button>
             </span>
-            <FaultLine fault={fault} at={String(row.id)} />
+            <FaultLine
+              fault={fault}
+              at={String(row.id)}
+              onFresh={() => {
+                setFault(null);
+                onChanged();
+              }}
+            />
           </article>
         );
       })}
@@ -479,7 +486,7 @@ export function PairsView() {
     try {
       setData(await postJson(`${API}/pairs/${row.id}`, { accept }));
     } catch (problem) {
-      setFault({ at: String(row.id), text: problemText(problem) });
+      setFault(refusal(String(row.id), problem));
     }
     setBusy(false);
   }
@@ -525,7 +532,14 @@ export function PairsView() {
                     {d.pairReject}
                   </button>
                 </span>
-                <FaultLine fault={fault} at={String(row.id)} />
+                <FaultLine
+                  fault={fault}
+                  at={String(row.id)}
+                  onFresh={() => {
+                    setFault(null);
+                    setRound((value) => value + 1);
+                  }}
+                />
               </li>
             ))}
           </ul>
@@ -749,12 +763,12 @@ export function PurchaseBlock(props: {
 function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    setFault(null);
     try {
       await postJson(`/api/v1/orders/${props.row.order_id}/purchase-ordered`, {
         line_id: props.row.line_id,
@@ -762,7 +776,7 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
       });
       props.onDone();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault(refusal("save", problem));
       setBusy(false);
     }
   }
@@ -780,7 +794,7 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
             onChange={(event) => setNote(event.target.value)}
           />
         </label>
-        {error && <ErrorLine text={error} />}
+        <FaultLine fault={fault} at="save" onFresh={props.onDone} />
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>
             {d.purchaseDone}

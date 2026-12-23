@@ -6682,6 +6682,11 @@ button.stat-tile:hover {
   padding-top: calc(var(--gap) * 1.5);
   border-top: 1px solid var(--line);
 }
+/* Черта под последней строкой и граница карточки рядом читались как пустая строка (T62). */
+.price-card:not(:last-child) .report-table tbody tr:last-child,
+.price-card:not(:last-child) .report-table tbody tr:last-child > td {
+  border-bottom: 0;
+}
 .price-card-head {
   display: flex;
   gap: 12px;
@@ -6947,7 +6952,7 @@ select:not([multiple]):not([size]) {
     justify-content: flex-start;
     min-height: 44px;
   }
-  .arrived-actions .ghost {
+  .arrived-actions :is(.ghost, .primary) {
     flex: 1 1 0;
     min-height: 44px;
     padding-inline: 8px;
@@ -7377,6 +7382,11 @@ select:not([multiple]):not([size]) {
   align-items: end;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
+}
+/* Ниже своя граница части: 2 черты подряд читались как пустая строка (T62). */
+.site-rows > .site-row-form:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .site-picks {
   display: flex;
@@ -7818,5 +7828,93 @@ select:not([multiple]):not([size]) {
     > :is(.primary, .ghost):not(.icon-only, .tight, .slim)
     svg {
     display: none;
+  }
+}
+
+/* Печать (Ctrl+P, D-214): на бумаге сам список или открытое окно целиком — без меню, полос и
+   кнопок. Экран прокручивается внутри каркаса, поэтому раньше печаталась только 1 страница. */
+@media print {
+  :is(.rail, .views, .views-bar .bar-title, .tabbar, .top-band, .flyout, .topbar .mark),
+  :is(.topbar-actions, .head-actions, .toolbar, .actions, .order-actions, .page-hint),
+  .modal-head button {
+    display: none !important;
+  }
+  /* Название листа: раздел и выбранное представление. */
+  .topbar {
+    position: static;
+    display: block;
+    height: auto;
+    padding: 0 12px 8px;
+    background: none;
+    border: 0;
+  }
+  .views-bar {
+    position: static;
+    display: block;
+    padding: 0 0 8px;
+  }
+  .view-chips .view-count {
+    color: inherit;
+    background: none;
+  }
+  .view-chips button[aria-pressed="false"] {
+    display: none;
+  }
+  html,
+  body,
+  .shell,
+  .shell.has-views {
+    display: block;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    overflow: visible;
+    background: none;
+  }
+  .page {
+    margin: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  /* Своя прокрутка внутри экрана: на бумаге список идёт до конца. */
+  :is(.modal-body, .panel-body, .chat-rows, .chat-msgs, .board, .price-list) {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  /* Открыто окно: печатается оно, а экран под ним места на бумаге не занимает. */
+  body:has(dialog:modal) .shell {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .modal[open] {
+    position: absolute;
+    inset: 0 0 auto;
+    display: block;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    overflow: visible;
+    visibility: visible;
+    box-shadow: none;
+    animation: none;
+  }
+  /* Вопрос поверх окна: нижнее окно не печатается под ним. */
+  .modal[open]:has(~ .modal[open], .modal[open]) {
+    visibility: hidden;
+  }
+  .modal::backdrop {
+    display: none;
+  }
+  /* Фон на бумагу не идёт: этап и выбранное видно по рамке и чёрным буквам, а не белым. */
+  :is(.order-step.now span, .stage-step.now, [aria-pressed="true"]) {
+    color: var(--ink);
+    border: 1px solid var(--ink);
+  }
+  /* Карточка и строка не рвутся между страницами. */
+  :is(tr, li, .card-part, .metric) {
+    break-inside: avoid;
   }
 }

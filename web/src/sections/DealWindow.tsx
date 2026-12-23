@@ -6,7 +6,7 @@ import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment, nextDue, toLocalInput } from "../format";
-import { problemText, useAgain, usePickedInView } from "../hooks";
+import { afterMove, problemText, useAgain, usePickedInView } from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
@@ -68,6 +68,16 @@ export default function DealWindow(props: {
     };
   }, [props.dealId, again]);
 
+  // Шаг уже сделан под открытым окном: сделка показывает себя заново, слова стоят у этапов.
+  async function refused(at: string, problem: unknown) {
+    const fresh = await afterMove(problem, () => getJson<DealFull>(`${DEALS}/${props.dealId}`));
+    if (fresh) {
+      show(fresh, deal ?? undefined);
+      setChanged(true);
+    }
+    setFault(fresh ? { at: "/stage", text: t.stepGone } : { at, text: problemText(problem) });
+  }
+
   async function send(path: string, body: object = {}, part?: Element | null) {
     setBusy(true);
     setFault(null);
@@ -78,7 +88,7 @@ export default function DealWindow(props: {
       if (path === "/facts") windowSaved(part);
       return true;
     } catch (problem) {
-      setFault({ at: path, text: problemText(problem) });
+      await refused(path, problem);
       return false;
     } finally {
       setBusy(false);
@@ -93,7 +103,7 @@ export default function DealWindow(props: {
       show(await getJson<DealFull>(`${DEALS}/${props.dealId}`), deal ?? undefined);
       setChanged(true);
     } catch (problem) {
-      setFault({ at: "/done", text: problemText(problem) });
+      await refused("/done", problem);
     } finally {
       setBusy(false);
     }

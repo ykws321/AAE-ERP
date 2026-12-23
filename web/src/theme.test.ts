@@ -252,3 +252,21 @@ test("значок приложения указан для браузера и 
 test("iPhone боком не меняет размер текста сам", () => {
   expect(css).toMatch(/html \{\s*-webkit-text-size-adjust: 100%;/);
 });
+
+// Печать (D-214): на белой бумаге тёмная тема давала бледно-серые цифры.
+test("тёмные токены действуют только на экране, печать светлая", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(plain).toMatch(/@media screen \{\s*:root\[data-theme="dark"\]/);
+  expect(plain).toMatch(/@media print \{\s*:root,\s*:root\[data-theme\] \{\s*color-scheme: light;/);
+});
+
+// Черта под последней строкой и граница следующей части рядом читались как пустая строка.
+test("над границей карточки и части нет второй черты", () => {
+  const drops = (rule: string) =>
+    new RegExp(`${rule.replace(/[.()]/g, "\\$&")} \\{[^}]*border-bottom: 0;`).test(sectionsCss);
+  const row = ".price-card:not(:last-child) .report-table tbody tr:last-child";
+  expect(sectionsCss).toContain(`${row},\n`); // телефон: черта у строки
+  expect(drops(`${row} > td`)).toBe(true); // компьютер: черта у ячейки
+  expect(drops(".site-rows > .site-row-form:last-child")).toBe(true);
+  expect(drops(".site-rows > .site-row-form")).toBe(false);
+});

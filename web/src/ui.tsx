@@ -368,11 +368,11 @@ export function Flyout(props: {
 }
 
 // Ответ на нажатие в окне виден сразу (T62): строка встаёт над полосой кнопок, а не под ней.
-function useSeen(text: string) {
+function useSeen(text: string, page: boolean) {
   const line = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (text) showInWindow(line.current);
-  }, [text]);
+    if (text) showInWindow(line.current, page);
+  }, [text, page]);
   return line;
 }
 
@@ -517,7 +517,7 @@ export function Empty({
 export type Note = { ok: boolean; text: string } | null;
 
 export function NoteLine({ note }: { note: Note }) {
-  const line = useSeen(note?.text ?? "");
+  const line = useSeen(note?.text ?? "", true);
   if (!note) return null;
   return (
     <p ref={line} className={note.ok ? "ok-line" : "error"} role={note.ok ? "status" : "alert"}>
@@ -550,14 +550,21 @@ export function MoneyInput({
   );
 }
 
-export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  const line = useSeen(text);
+// acted — ответ на нажатие в строке списка: он виден и под нижней карточкой (FaultLine).
+export function ErrorLine(props: {
+  text: string;
+  onRetry?: () => void;
+  retryText?: string;
+  acted?: boolean;
+}) {
+  const { text, onRetry, retryText = t.retry, acted = false } = props;
+  const line = useSeen(text, acted);
   return (
     <p ref={line} className="error" role="alert">
       {text}{" "}
       {onRetry && (
         <button className="link" type="button" onClick={onRetry}>
-          {t.retry}
+          {retryText}
         </button>
       )}
     </p>
@@ -566,9 +573,19 @@ export function ErrorLine({ text, onRetry }: { text: string; onRetry?: () => voi
 
 // Ошибка действия в окне стоит у своей кнопки (T62, круг 42). Строка вверху длинного окна уводила
 // человека от поля: «Выберите отзыв клиента» — а отзыв ниже экрана. at — какое действие не прошло.
-export type Fault = { at: string; text: string } | null;
-export function FaultLine({ fault, at }: { fault: Fault; at: string }) {
-  return fault?.at === at ? <ErrorLine text={fault.text} /> : null;
+// gone — строку уже закрыл другой человек (hooks.refusal): onFresh читает список заново.
+export type Fault = { at: string; text: string; gone?: boolean } | null;
+export function FaultLine(props: { fault: Fault; at: string; onFresh?: () => void }) {
+  const { fault, at, onFresh } = props;
+  if (fault?.at !== at) return null;
+  return (
+    <ErrorLine
+      text={fault.text}
+      onRetry={fault.gone ? onFresh : undefined}
+      retryText={t.refreshList}
+      acted
+    />
+  );
 }
 
 // Данных ещё нет: идёт чтение или оно не удалось. Без «Повторить» человек на телефоне закрывал

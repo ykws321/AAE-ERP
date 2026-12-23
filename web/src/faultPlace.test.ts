@@ -42,7 +42,7 @@ function silent(file: string): string[] {
     ? []
     : text.matchAll(/\b(?:send|step|run|act|onSend)\(\s*"([^"]*)"/g);
   const asked = [...calls].map((m) => m[1]);
-  const direct = [...text.matchAll(/setFault\(\{ at: "([^"]*)"/g)].map((m) => m[1]);
+  const direct = [...text.matchAll(/(?:setFault\(\{ at: |refusal\()"([^"]*)"/g)].map((m) => m[1]);
   // У строки списка место составное: at={`decide/${имя}`}.
   const places = ['at="$"', 'at="$/', "at={`$/"];
   return [...new Set([...asked, ...direct])].filter(
@@ -159,6 +159,7 @@ describe("сторож места ошибки", () => {
       "./sections/PriceIndustries.tsx",
       "./sections/Prices.tsx",
       "./sections/ProfilePart.tsx",
+      "./sections/Prospects.tsx",
       "./sections/Samples.tsx",
       "./sections/Sessions.tsx",
       "./sections/Site.tsx",

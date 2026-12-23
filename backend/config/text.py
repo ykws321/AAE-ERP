@@ -17,6 +17,29 @@ from config.errors import ApiProblem
 LONGEST_NUMBER = 18
 
 
+# Невидимые знаки: WhatsApp ставит их вокруг номера, Word и сайты — внутри слов. Глаз их не видит,
+# а поиск и проверка поля спотыкаются (T62). Знак склейки эмодзи (200D) остаётся.
+HIDDEN = dict.fromkeys(
+    [0xAD, 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F), 0x2060, *range(0x2066, 0x206A), 0xFEFF]
+)
+
+
+def one_line(value) -> str:
+    """Текст в 1 строку, как его видит человек: без невидимых знаков и лишних пробелов."""
+    return " ".join(str(value or "").translate(HIDDEN).split())
+
+
+def all_words(field: str, text: str) -> Q:
+    """Условие поиска: в поле есть каждое слово текста, порядок слов любой. Нет слов — ничего."""
+    words = text.split()
+    if not words:
+        return Q(pk__in=[])
+    found = Q()
+    for word in words:
+        found &= Q(**{f"{field}__icontains": word})
+    return found
+
+
 def ascii_digits(text: str) -> str:
     """Все цифры текста подряд, как 0–9. «+7 (701) １２３» → «7701123»."""
     out = []

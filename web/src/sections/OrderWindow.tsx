@@ -24,7 +24,7 @@ import { browserStore as storage } from "../browser";
 import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
-import { problemText, useAgain, usePickedInView, useSearch } from "../hooks";
+import { afterMove, problemText, useAgain, usePickedInView, useSearch } from "../hooks";
 import { isNoLink, OUTBOX_EVENT, pendingFor, QUEUED, queue, readBox, withMarks } from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
@@ -913,7 +913,12 @@ export default function OrderWindow(props: {
         setDialog(null);
         setNotice(box.queued);
       } else {
-        setError(problemText(problem));
+        const fresh = await afterMove(problem, () => getJson<Order>(`${API}/${props.orderId}`));
+        if (fresh) {
+          setOrder(fresh);
+          setDialog(null);
+        }
+        setError(fresh ? t.stepGone : problemText(problem));
       }
     } finally {
       setBusy(false);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate, formatPhone } from "../format";
-import { problemText, useList } from "../hooks";
+import { refusal, useList } from "../hooks";
 import { t } from "../strings";
 import type { Client, Pair, PairPage } from "../types";
 import { nameText } from "../dialogName";
@@ -69,7 +69,7 @@ export default function Pairs({
     try {
       await work();
     } catch (problem) {
-      setFault({ at, text: problemText(problem) });
+      setFault(refusal(at, problem));
     } finally {
       setBusy(false);
     }
@@ -158,7 +158,15 @@ export default function Pairs({
               ) : (
                 <p className="muted pair-note">{t.pairs.needsHead}</p>
               )}
-              <FaultLine fault={fault} at={`pair/${pair.id}`} />
+              <FaultLine
+                fault={fault}
+                at={`pair/${pair.id}`}
+                onFresh={() => {
+                  setFault(null);
+                  setDone([]);
+                  list.reload();
+                }}
+              />
             </li>
           );
         })}

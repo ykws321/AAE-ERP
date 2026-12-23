@@ -15,7 +15,15 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useAgain, useDebounced, usePulse, useSearch, useSize } from "../hooks";
+import {
+  afterMove,
+  problemText,
+  useAgain,
+  useDebounced,
+  usePulse,
+  useSearch,
+  useSize,
+} from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -521,7 +529,10 @@ function CampaignWindow(props: {
       setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`));
       setAsking(null);
     } catch (problem) {
-      setError(problemText(problem));
+      const read = () => getJson<Campaign>(`${API}/${props.campaignId}`);
+      const fresh = await afterMove(problem, read);
+      if (fresh) setCampaign(fresh);
+      setError(fresh ? t.stepGone : problemText(problem));
       setAsking(null);
     } finally {
       setBusy(false);

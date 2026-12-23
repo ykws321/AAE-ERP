@@ -21,9 +21,15 @@ function hasMouse(): boolean {
 }
 
 // Полоса кнопок стоит у нижнего края окна и закрывает низ текста: строка встаёт над ней.
-export function showInWindow(line: HTMLElement | null) {
+// page — строка отвечает на нажатие и вне окна: под нижней карточкой её закрывало меню телефона
+// (T62, круг 55). Ошибка чтения экран не двигает: она приходит и без нажатия.
+export function showInWindow(line: HTMLElement | null, page = false) {
   const body = line?.closest<HTMLElement>(".modal-body");
-  if (!line || !body) return;
+  if (!line || (!body && !page)) return;
+  if (!body) {
+    line.scrollIntoView({ block: "nearest" });
+    return;
+  }
   const bars = [...body.querySelectorAll<HTMLElement>(".actions, .order-actions")].filter(
     (bar) => bar.closest(".modal-body") === body && getComputedStyle(bar).position === "sticky",
   );

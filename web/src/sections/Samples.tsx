@@ -4,7 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, cleanNumber, formatPack, momentFact } from "../format";
-import { problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
+import { afterMove, problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
@@ -115,7 +115,15 @@ export function SampleWindow(props: {
       setChanged(true);
       setNote({ ok: true, text: done });
     } catch (problem) {
-      setFault({ at, text: problemText(problem) });
+      const fresh = await afterMove(problem, () =>
+        getJson<SampleRequest>(`${API}/${props.sampleId}`),
+      );
+      if (fresh) {
+        setItem(fresh);
+        setTech(fresh.tech_note);
+        setChanged(true);
+        setNote({ ok: false, text: t.stepGone });
+      } else setFault({ at, text: problemText(problem) });
     } finally {
       setBusy(false);
     }

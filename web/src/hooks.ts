@@ -2,6 +2,8 @@ import type { Room } from "./actions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, getJson } from "./api";
 import { errorText } from "./strings";
+import { typedNow } from "./typed";
+import type { Fault } from "./ui";
 
 // Значение, которое меняется через паузу после последнего ввода.
 export function useDebounced<T>(value: T, delay = 300): T {
@@ -14,7 +16,53 @@ export function useDebounced<T>(value: T, delay = 300): T {
 }
 
 export function problemText(problem: unknown): string {
-  return errorText(problem instanceof ApiError ? problem.code : "server_error");
+  if (!(problem instanceof ApiError)) return errorText("server_error");
+  // «bad_stage» у заказа (409) — этап сменился под открытым окном, у сделки (422) — запрещён переход.
+  const moved = problem.status === 409 && problem.code === "bad_stage";
+  return errorText(moved ? "order_stage" : problem.code);
+}
+
+// Отказы «этот шаг уже сделан»: пока окно стояло открытым, его сделал другой человек или другая
+// вкладка (T62, D-213).
+const STEP_GONE = [
+  "already_packed",
+  "bad_stage",
+  "campaign_stage",
+  "claim_stage",
+  "deal_closed",
+  "merge_undone",
+  "onec_sale_exists",
+  "sample_status",
+  "task_closed",
+];
+
+// Свежее состояние для окна после такого отказа. null — отказ о другом, прочитать не вышло или в
+// окне есть набранное: его не стираем, человек закроет окно сам.
+export async function afterMove<T>(problem: unknown, read: () => Promise<T>): Promise<T | null> {
+  const gone =
+    problem instanceof ApiError && problem.status === 409 && STEP_GONE.includes(problem.code);
+  if (!gone || typedNow()) return null;
+  try {
+    return await read();
+  } catch {
+    return null;
+  }
+}
+
+// То же в списке: строку уже закрыл другой человек. Отказ стоит у строки, рядом — «Обновить
+// список»: у приложения на телефоне нет кнопки обновления страницы.
+const ROW_GONE = [
+  "pair_closed",
+  "pair_decided",
+  "prospect_state",
+  "purchase_closed",
+  "task_closed",
+  "waiting_closed",
+];
+
+export function refusal(at: string, problem: unknown): NonNullable<Fault> {
+  const gone = problem instanceof ApiError && ROW_GONE.includes(problem.code);
+  return { at, text: problemText(problem), gone };
 }
 
 // Повтор чтения по кнопке: ошибка уходит сразу, again в зависимостях эффекта читает заново.
