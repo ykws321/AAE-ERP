@@ -26,7 +26,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText, useDebounced, usePhone, useStaysAtEnd } from "../hooks";
+import { problemText, useCurrentInView, useDebounced, usePhone, useStaysAtEnd } from "../hooks";
 import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
 import {
@@ -37,6 +37,7 @@ import {
   opensUp,
   plainText,
   toggleId,
+  whyEmpty,
 } from "../messages";
 import { callText, errorText, lastLine, t } from "../strings";
 import type {
@@ -46,6 +47,7 @@ import type {
   ChatFeed,
   ChatMessage,
   ChatQuote,
+  ChatStart,
 } from "../types";
 import { ErrorLine, PageTitle, Reading } from "../ui";
 import Composer from "./Composer";
@@ -59,6 +61,9 @@ import ClientPanel from "./ClientPanel";
 import { useProfile } from "../panel";
 
 const API = "/api/v1/chat";
+// Строк списка сразу и по «Показать ещё». LIST_MAX — предел сервера: дальше помогает поиск.
+const LIST_STEP = 50;
+const LIST_MAX = 500;
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
 const LIST_EVERY = 10000;
 const FEED_EVERY = 5000;
@@ -1018,8 +1023,8 @@ function Feed(props: {
 }
 
 // «Сообщения»: диалоги номеров, к которым у человека есть доступ, и экран номеров.
-export default function Chat(props: { me: Me; startWith?: number | null; startText?: string }) {
-  const { me, startWith, startText } = props;
+const FROM_MENU: ChatStart = { id: null, text: "", kind: "" };
+export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatStart }) {
   // Диалоги и номера — переключатель в шапке списка, а не колонка представлений:
   // ширина экрана уходит ленте и карточке клиента (S62).
   const [view, setView] = useState("dialogs");
@@ -1028,10 +1033,18 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
   const [waiting, setWaiting] = useState<number | null>(null);
   const [profile, pickProfile] = useProfile();
   const [channel, setChannel] = useState("");
-  const [kind, setKind] = useState("");
+  // Чужое слово в адресе страницы — не вид списка.
+  const [kind, setKind] = useState(Object.hasOwn(t.chat.kinds, start.kind) ? start.kind : "");
   const [text, setText] = useState("");
   const query = useDebounced(text);
-  const [open, setOpen] = useState<number | null>(startWith ?? null);
+  // Сколько строк показано. Список сам обновляется целиком: «Показать ещё» просит больше строк.
+  const [size, setSize] = useState(LIST_STEP);
+  const [total, setTotal] = useState(0);
+  const narrow = (set: (value: string) => void) => (value: string) => {
+    setSize(LIST_STEP);
+    set(value);
+  };
+  const [open, setOpen] = useState<number | null>(start.id);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
@@ -1054,14 +1067,16 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
   useEffect(() => {
     let active = true;
     const load = () =>
-      getJson<{ items: ChatDialog[]; waiting: number }>(`${API}/dialogs`, {
+      getJson<{ items: ChatDialog[]; total: number; waiting: number }>(`${API}/dialogs`, {
         channel_id: channel,
         q: query,
         kind,
+        limit: size,
       })
         .then((data) => {
           if (active) {
             setDialogs(data.items);
+            setTotal(data.total);
             setWaiting(data.waiting);
             setError("");
           }
@@ -1073,7 +1088,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
       active = false;
       window.clearInterval(timer);
     };
-  }, [channel, query, kind, turn]);
+  }, [channel, query, kind, size, turn]);
 
   // Черновики агента включает владелец платформы в консоли.
   const [draftsOn, setDraftsOn] = useState(false);
@@ -1097,6 +1112,8 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
     [channels],
   );
 
+  // Открытый диалог виден в списке: из «Моего дня» и из карточки открывают и старые (T62).
+  const rows = useCurrentInView<HTMLUListElement>(`${open} ${Boolean(dialogs?.length)}`);
   const noNumbers = channels?.items.length === 0;
   const canConnect = me.actions.includes("chat.numbers");
   const head = (
@@ -1106,7 +1123,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
         <button type="button" aria-pressed={view === "dialogs"} onClick={() => setView("dialogs")}>
           {t.chat.dialogs}
           {Boolean(waiting) && (
-            <i className="num switch-count" aria-label={t.chat.waitingCount(waiting ?? 0)}>
+            <i className="num switch-count" aria-label={t.chat.unreadDialogs(waiting ?? 0)}>
               {waiting}
             </i>
           )}
@@ -1146,13 +1163,13 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
                   value={text}
                   placeholder={t.chat.search}
                   aria-label={t.search}
-                  onChange={(event) => setText(event.target.value)}
+                  onChange={(event) => narrow(setText)(event.target.value)}
                 />
               </label>
               <select
                 value={channel}
                 aria-label={t.chat.numbers}
-                onChange={(event) => setChannel(event.target.value)}
+                onChange={(event) => narrow(setChannel)(event.target.value)}
               >
                 <option value="">{t.chat.allNumbers}</option>
                 {(channels?.items ?? []).map((item) => (
@@ -1164,7 +1181,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
               <select
                 value={kind}
                 aria-label={t.chat.kindLabel}
-                onChange={(event) => setKind(event.target.value)}
+                onChange={(event) => narrow(setKind)(event.target.value)}
               >
                 {Object.entries(t.chat.kinds).map(([code, label]) => (
                   <option key={code} value={code}>
@@ -1178,7 +1195,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
             {dialogs && dialogs.length === 0 && (
               <p className="muted">
                 {!noNumbers
-                  ? t.chat.noDialogs
+                  ? whyEmpty(kind, Boolean(query || channel))
                   : canConnect
                     ? t.chat.noNumbers
                     : t.chat.noNumbersForYou}
@@ -1193,7 +1210,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
             )}
             {/* Пустой список рисовал линию под сообщением «Номеров нет». */}
             {dialogs && dialogs.length > 0 && (
-              <ul className="chat-rows">
+              <ul className="chat-rows" ref={rows}>
                 {dialogs.map((dialog) => (
                   <li key={dialog.id}>
                     <button
@@ -1231,6 +1248,22 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
                     </button>
                   </li>
                 ))}
+                {dialogs.length < total && (
+                  <li className="chat-more">
+                    {size < LIST_MAX ? (
+                      <button
+                        className="ghost"
+                        type="button"
+                        disabled={dialogs.length < size}
+                        onClick={() => setSize(size + LIST_STEP)}
+                      >
+                        {dialogs.length < size ? t.loading : t.more}
+                      </button>
+                    ) : (
+                      <p className="muted">{t.chat.listEnd(dialogs.length)}</p>
+                    )}
+                  </li>
+                )}
               </ul>
             )}
           </section>
@@ -1253,7 +1286,7 @@ export default function Chat(props: { me: Me; startWith?: number | null; startTe
               reason={reason}
               onBack={() => setOpen(null)}
               onChange={reload}
-              startText={open === startWith ? startText : undefined}
+              startText={open === start.id ? start.text : undefined}
             />
           )}
         </div>

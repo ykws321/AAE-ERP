@@ -96,7 +96,7 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
     const hash = () => page.evaluate(() => location.hash);
     if (!(await hash()).startsWith(`#/${section}`)) bad.push(`раздел ${section} не открылся`);
     places.add(await hash());
-    const views = page.locator(phone ? ".view-chips button" : ".view-list button");
+    const views = page.locator(":is(.view-chips, .view-list) button:visible");
     for (let at = 0; at < (await views.count()); at += 1) {
       await views.nth(at).click();
       await page.waitForTimeout(250);

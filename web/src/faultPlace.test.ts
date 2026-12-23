@@ -517,6 +517,13 @@ test("черновик заказа: отказ сохранения — в по
   );
 });
 
+test("карточка «Товар пришёл»: отказ начинается там же, где кнопки", () => {
+  const flat = css.replace(/\s+/g, " ");
+  expect(flat).toContain(".arrived-card > p.error { grid-column: 2;");
+  expect(flat).toContain(".arrived-actions { display: flex; flex-wrap: wrap; grid-column: 2;");
+  expect(flat).toContain(".arrived-actions, .arrived-card > p.error { grid-column: 1 / -1; }");
+});
+
 test("строка заказа у склада: количество справа, отметка «Товара нет» последняя", async () => {
   const { default: OrderWindow } = await import("./sections/OrderWindow");
   await show(createElement(OrderWindow, { me, orderId: 7, onClose: () => undefined }));

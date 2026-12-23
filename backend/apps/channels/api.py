@@ -281,8 +281,9 @@ class DoneOut(Schema):
 class DialogFilter(Schema):
     channel_id: int | None = None
     q: str = Field("", max_length=100)
-    kind: Literal["", "clients", "leads"] = ""
+    kind: Literal["", "clients", "leads", "waiting"] = ""
     offset: int = Field(0, ge=0)
+    limit: int = Field(service.PAGE, ge=1, le=500)
 
 
 class TextIn(Schema):
@@ -573,6 +574,7 @@ def dialogs(request, filters: Query[DialogFilter]):
         query=filters.q,
         kind=filters.kind,
         offset=filters.offset,
+        limit=filters.limit,
     )
     leads = service.lead_dialogs(rows)
     return {"items": [_dialog(row, leads) for row in rows], "total": total,

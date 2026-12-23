@@ -479,16 +479,17 @@
   }
 }
 
-/* Совсем невысокое окно: только значки. Имя раздела — во всплывающей подсказке и для чтения
-   с экрана. Так все разделы стоят без прокрутки (S62). */
+/* Совсем невысокое окно, и разделы с именами не вошли (data-tight, hooks.ts): только значки.
+   Имя раздела — во всплывающей подсказке и для чтения с экрана (S62). У кладовщика 3 раздела:
+   места хватает, имена остаются. */
 @media (max-height: 609px) {
-  .shell:not(.rail-wide) .rail .nav button {
+  .shell:not(.rail-wide) .rail .nav[data-tight] button {
     min-height: 40px;
     padding: 0;
     justify-content: center;
   }
 
-  .shell:not(.rail-wide) .rail .nav button span {
+  .shell:not(.rail-wide) .rail .nav[data-tight] button span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -497,7 +498,7 @@
     white-space: nowrap;
   }
 
-  .shell:not(.rail-wide) .rail .nav button[aria-current="page"]::before {
+  .shell:not(.rail-wide) .rail .nav[data-tight] button[aria-current="page"]::before {
     top: 8px;
     bottom: 8px;
   }

@@ -6,7 +6,10 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
+import source from "./App.tsx?raw";
+import styles from "./App.css?raw";
 import type { Me } from "./api";
+import { useCurrentInView } from "./hooks";
 import { saveRailOpen } from "./shell";
 import { t } from "./strings";
 
@@ -28,7 +31,9 @@ vi.mock("./api", async (load) => ({
 
 const ROW = 44;
 let height = 200;
-let grow: () => void = () => undefined;
+// Смена размера: каждая колонка следит за собой, поэтому зовём всех.
+const watchers = new Set<() => void>();
+const grow = () => watchers.forEach((done) => done());
 let root: Root;
 const revealed: Element[] = [];
 
@@ -47,10 +52,10 @@ beforeEach(() => {
         this.done = done;
       }
       observe() {
-        grow = this.done;
+        watchers.add(this.done);
       }
       disconnect() {
-        grow = () => undefined;
+        watchers.delete(this.done);
       }
     },
   );
@@ -106,6 +111,55 @@ test("переход к разделу над краем прокручивае�
   expect(chat.getAttribute("aria-current")).toBe("page");
   // «Сообщения» — 2-й пункт: верх 44 px минус запас 24.
   expect(nav().scrollTop).toBe(20);
+});
+
+// У «Отчётов» 16 представлений: после обновления страницы открытое стояло за нижним краем колонки
+// (T62, круг 50). Отметка представления — aria-pressed, у раздела — aria-current.
+test("открытое представление стоит в видимой части своей колонки", async () => {
+  const Column = ({ at }: { at: number }) =>
+    createElement(
+      "aside",
+      { className: "rail", ref: useCurrentInView<HTMLElement>(at) },
+      createElement(
+        "div",
+        { className: "nav" },
+        [0, 1, 2, 3, 4, 5, 6, 7].map((n) =>
+          createElement("button", { key: n, type: "button", "aria-pressed": n === at }),
+        ),
+      ),
+    );
+  await act(async () => root.render(createElement(Column, { at: 7 })));
+  // 8 пунктов по 44 px — 352 px, место 200, запас 24.
+  expect(document.querySelector("aside")!.scrollTop).toBe(176);
+  expect(source).toMatch(/className="views"[^>]*ref=\{viewsColumn\}/);
+  expect(source).toMatch(
+    /viewsColumn = useCurrentInView<HTMLElement>\(`\$\{section\} \$\{current\}`\)/,
+  );
+});
+
+// Ниже 610 px имена прячутся, только если разделы с ними не вошли (T62, круг 50): у кладовщика
+// 3 раздела стояли значками без имён, а под ними было пустое место.
+test("имена разделов стоят, пока все разделы входят по высоте", async () => {
+  // Без имён пункт ниже: мерить в этом виде нельзя, «вошло» получится почти всегда.
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.querySelectorAll("button").length * (this.hasAttribute("data-tight") ? 20 : 46);
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
+  await open("#/orders");
+  expect(nav().hasAttribute("data-tight")).toBe(true);
+  height = 321;
+  await act(async () => grow());
+  expect(nav().hasAttribute("data-tight")).toBe(true);
+  height = 322;
+  await act(async () => grow());
+  expect(nav().hasAttribute("data-tight")).toBe(false);
+});
+
+test("в низком окне имя прячет только признак «не вошли»", () => {
+  const low = styles.split("@media (max-height: 609px) {")[1].split("\n}")[0];
+  const rules = low.match(/^ {2}\S.*(?=\{)/gm) ?? [];
+  expect(rules).toHaveLength(3);
+  for (const rule of rules) expect(rule).toContain(".nav[data-tight] button");
 });
 
 test("развёрнутая колонка: раскрытая группа видна сразу", async () => {

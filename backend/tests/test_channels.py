@@ -500,6 +500,55 @@ def test_dialogs_split_leads_and_clients(client, staff, gw):
     assert answer.status_code == 200 and answer.json()["lead"] is True
 
 
+def test_waiting_dialogs_are_the_ones_of_the_day_screen(client, staff, gw):
+    """T62, круг 50: «Ждут ответа» в «Сообщениях» и на экране дня — 1 список и 1 порядок."""
+    channel = make_channel(staff, owner="m1")
+    stamp = 1764500000
+    for number in range(4):
+        jid = f"7701111000{number}@s.whatsapp.net"
+        hook(client, upsert(channel.code, f"IN-{number}", jid=jid, stamp=stamp + number * 60))
+    first, answered, personal, last = Dialog.objects.order_by("id")
+    Message.objects.create(dialog=answered, direction="out", kind="text", text="Да, есть",
+                           status="sent", sent_at=timezone.now())  # fmt: skip
+    Dialog.objects.filter(pk=personal.pk).update(is_personal=True)
+    # Ответ не ушёл: клиент его не видел и ждёт дальше.
+    Message.objects.create(dialog=first, direction="out", kind="text", text="Да, есть",
+                           status="failed", sent_at=timezone.now())  # fmt: skip
+    login(client, staff["m1"])
+    page = client.get(f"{CHAT}/dialogs", {"kind": "waiting"}).json()
+    # Дольше всех ждёт первый: в общем списке порядок обратный.
+    assert ([row["id"] for row in page["items"]], page["total"]) == ([first.pk, last.pk], 2)
+    day = service.unanswered(staff["m1"])
+    assert [row["dialog_id"] for row in day["items"]] == [first.pk, last.pk]
+    assert day["count"] == page["total"]
+    found = client.get(f"{CHAT}/dialogs", {"kind": "waiting", "q": last.phone}).json()
+    assert [row["id"] for row in found["items"]] == [last.pk]
+
+
+def test_dialog_list_gives_as_many_rows_as_asked(client, staff, gw):
+    """T62, круг 50: список показывал 50 последних диалогов и молчал об остальных."""
+    channel = make_channel(staff, owner="m1")
+    moment = timezone.now()
+    Dialog.objects.bulk_create(
+        Dialog(channel=channel, chat_id=f"770111{number:05}@s.whatsapp.net",
+               last_at=moment - timedelta(minutes=number))
+        for number in range(60)
+    )  # fmt: skip
+    login(client, staff["m1"])
+    order = list(Dialog.objects.order_by("-last_at").values_list("pk", flat=True))
+
+    def rows(**filters):
+        page = client.get(f"{CHAT}/dialogs", filters).json()
+        assert page["total"] == 60
+        return [row["id"] for row in page["items"]]
+
+    assert rows() == order[:50]
+    assert rows(limit=100) == order
+    assert rows(limit=20, offset=50) == order[50:]
+    for limit in (0, 501):
+        assert client.get(f"{CHAT}/dialogs", {"limit": limit}).status_code == 422
+
+
 def test_known_client_and_strange_names(client, staff, gw):
     channel = make_channel(staff)
     known = Client.objects.create(name="Пекарня Колос", name_key="пекарня колос")

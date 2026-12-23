@@ -144,7 +144,11 @@ function Dialogs({
       <ul className="task-list">
         {dialogs.items.map((row) => (
           <li key={row.dialog_id}>
-            <button className="task-open" type="button" onClick={() => openDialog(row.dialog_id)}>
+            <button
+              className="task-open"
+              type="button"
+              onClick={() => openDialog(row.dialog_id, "", "waiting")}
+            >
               <b>{nameText(row.name)}</b>
               <small className={row.late ? "late num" : "num"}>
                 {r.waiting(formatMoment(row.since))}
@@ -154,14 +158,18 @@ function Dialogs({
         ))}
       </ul>
       {rest > 0 && (
-        <button className="link num" type="button" onClick={() => openSection("chat")}>
+        <button className="link num" type="button" onClick={() => openSection("chat", "waiting")}>
           {r.more(rest)}
         </button>
       )}
       {drafts > 0 && (
         <p className="day-line num">
           {r.drafts(drafts)}
-          <button className="ghost compact" type="button" onClick={() => openSection("chat")}>
+          <button
+            className="ghost compact"
+            type="button"
+            onClick={() => openSection("chat", "waiting")}
+          >
             {r.openChat}
           </button>
         </p>
