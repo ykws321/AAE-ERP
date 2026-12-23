@@ -79,7 +79,10 @@ def test_big_body_of_a_closed_login_is_not_read(client, make_user, gone):
         type(worker).objects.filter(pk=worker.pk).update(is_active=False)
     else:
         LoginSession.objects.filter(user=worker).update(ended_at=timezone.now())
-    answer, reads = big_body(client, "/api/v1/claims/1/photos", BIG + 1)
+    # Обычный клиент проб не проверяет CSRF и форму не читает: проба прошла бы и без правила.
+    browser = Client(enforce_csrf_checks=True)
+    browser.cookies = client.cookies
+    answer, reads = big_body(browser, "/api/v1/claims/1/photos", BIG + 1)
     assert (answer.status_code, reads) == (401, 0)
 
 
