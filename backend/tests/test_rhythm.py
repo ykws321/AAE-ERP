@@ -377,3 +377,60 @@ def test_order_already_in_1c_is_counted_once(staff, shop):
     # У реализации 1С ответственный — менеджер последнего заказа CRM.
     mine, other = staff["manager"].pk, staff["other"].pk
     assert [item["owner_id"] for item in history] == [mine, other, mine, mine]
+
+
+# --- Передача работы: клиент остаётся у нового сотрудника (T62, круг 61) -----------------------
+
+
+@pytest.mark.parametrize("in_1c", [False, True])
+def test_handed_client_stays_with_the_new_manager_until_a_new_order(staff, shop, in_1c):
+    from apps.orders import service as orders
+
+    m1, m2, third = staff["other"], staff["manager"], staff["head"]
+    cafe = Client.objects.create(name="Проба", name_key="проба")
+    for ago in (30, 20, 10):
+        shipped(cafe, m1, ago, shop)
+    assert service.refresh_rhythm(cafe.pk).owner == m1
+    before = timezone.now()
+    service.transfer_work(third, m1.pk, m2.pk)
+    owner, at = service.handed_clients([cafe.pk])[cafe.pk]
+    assert owner == m2.pk and before <= at <= timezone.now()
+    if in_1c:
+        sold_in_1c(cafe, 5)  # продажа мимо CRM: менеджера у неё нет, клиент остаётся у нового
+    # Пересчёт раз в 6 часов раньше возвращал клиента прежнему менеджеру.
+    assert service.refresh_rhythm(cafe.pk).owner == m2
+    assert orders.client_owners([cafe.pk]) == {cafe.pk: m2.pk}
+    # Бонус за прошлые продажи считается по заказу: передача его не меняет.
+    assert orders.client_owners([cafe.pk], by_order=True) == {cafe.pk: m1.pk}
+    # Новый заказ снова решает, чей это клиент.
+    shipped(cafe, third, 0, shop)
+    assert orders.client_owners([cafe.pk]) == {cafe.pk: third.pk}  # до пересчёта ритма
+    assert service.refresh_rhythm(cafe.pk).owner == third
+
+
+def test_system_task_goes_to_a_person_who_works(staff):
+    cafe = Client.objects.create(name="Проба", name_key="проба")
+    row = Deal.objects.create(client=cafe, funnel="return", stage="signal", owner=staff["other"],
+                              stage_at=timezone.now())  # fmt: skip
+
+    def given(**extra):
+        return service.agent_task(cafe.pk, "Ответьте клиенту", **extra).assignee
+
+    def chained(**extra):
+        return Task.objects.get(pk=service.chain_task(row.pk, "Позвоните", **extra)).assignee
+
+    assert (given(fallback=staff["manager"]), chained()) == (staff["other"], staff["other"])
+    assert given(to_head=True) == chained(to_head=True) == staff["head"]
+    # Сотрудника отключили: задачу берёт сотрудник номера, а без него — РОП.
+    staff["other"].is_active = False
+    staff["other"].save()
+    assert (given(fallback=staff["manager"]), given(), chained()) == (
+        staff["manager"], staff["head"], staff["head"])  # fmt: skip
+    # Роль сменили: сотрудник работает, но сделок больше не ведёт.
+    staff["manager"].role = Role.STOREKEEPER
+    staff["manager"].save()
+    assert given(fallback=staff["manager"]) == staff["head"]
+    # РОП нет: задача остаётся у прежнего, её видно в «Нагрузке отдела».
+    staff["head"].is_active = False
+    staff["head"].save()
+    assert given() == chained() == staff["other"]

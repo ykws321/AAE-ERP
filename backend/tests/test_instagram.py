@@ -401,6 +401,18 @@ def test_poll_stores_new_messages_once_and_makes_a_lead(client, staff, meta, acc
     ]
 
 
+def test_long_meta_number_does_not_stop_reading(client, staff, meta, account):
+    """Номер сообщения у Meta — около 160 знаков, у файла ещё «#1»: база отказывала (T62).
+    Там же знаки, которые база не хранит."""
+    photo = {"mime_type": "image/jpeg", "image_data": {"url": PHOTO}}
+    meta.message("Вот\0 фото \ud83d", at=timezone.now() + timedelta(seconds=5), files=[photo])
+    number = meta.conversations["c_1"]["messages"][0]["id"] = "aWdf" + "Z" * 180
+    service._instagram_job({})
+    assert Channel.objects.get().link_error == ""
+    assert {m.remote_id.removeprefix(number) for m in Message.objects.all()} == {"", "#1"}
+    assert Message.objects.get(kind="text").text == "Вот фото ?"
+
+
 @pytest.fixture
 def talk(client, staff, meta, account):
     meta.message("Есть ли глазурь?", at=timezone.now() + timedelta(seconds=5))

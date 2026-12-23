@@ -112,6 +112,13 @@ function measure(isPhone) {
         (style.borderTopStyle === "inset" || box.height < 32)
       )
         say("поле без стиля", el, `${Math.round(box.height)} px`);
+      // Записанного значения нет в списке: браузер молча показывает первую строку (T62, круг 61).
+      if (el.matches("select:not([multiple])")) {
+        const props = Object.keys(el).find((key) => key.startsWith("__reactProps$"));
+        const kept = el[props]?.value;
+        if (kept !== undefined && kept !== null && String(kept) !== el.value)
+          say("выбор не тот", el, `записано «${kept}», видно «${el.value}»`);
+      }
       if (el.matches("input, textarea") && el.placeholder && !el.value) {
         const pen = document.createElement("canvas").getContext("2d");
         pen.font = style.font;

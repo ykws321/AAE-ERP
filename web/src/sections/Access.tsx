@@ -8,7 +8,7 @@ import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
-import { workSum } from "../deals";
+import { DEAL_ROLES, workSum } from "../deals";
 import type { WorkOf } from "../types";
 import {
   ErrorLine,
@@ -225,8 +225,9 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
 }
 
 // Отключают сотрудника здесь, а работу передают в «Моём дне»: связи не было, и клиенты оставались
-// за тем, кто больше не войдёт (T62, круг 59). Права на передачу нет — нет и строки.
-function WorkLeft({ id, onMove }: { id: number; onMove: () => void }) {
+// за тем, кто больше не войдёт (T62, круг 59). То же при смене роли: кладовщик сделок не видит
+// (круг 61). Права на передачу нет — нет и строки.
+function WorkLeft({ id, why, onMove }: { id: number; why: string; onMove: () => void }) {
   const [work, setWork] = useState<WorkOf | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
@@ -249,7 +250,7 @@ function WorkLeft({ id, onMove }: { id: number; onMove: () => void }) {
   return (
     <div className="work-left">
       <p className="num">{t.roleDay.transferWhat(work)}</p>
-      <p className="form-hint">{t.access.workLeft}</p>
+      <p className="form-hint">{why}</p>
       <button className="ghost compact" type="button" onClick={onMove}>
         {t.roleDay.transferDo}
       </button>
@@ -362,8 +363,13 @@ function EditPerson(props: {
           />
           {t.access.working}
         </label>
-        {!active && !locked && (
-          <WorkLeft key={moved} id={person.id} onMove={() => setMoving(true)} />
+        {(!active || !DEAL_ROLES.includes(role)) && !locked && (
+          <WorkLeft
+            key={moved}
+            id={person.id}
+            why={active ? t.access.workLeftRole : t.access.workLeft}
+            onMove={() => setMoving(true)}
+          />
         )}
         {props.mine && <p className="form-hint">{t.errors.own_account}</p>}
         {error && <ErrorLine text={error} />}

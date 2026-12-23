@@ -12,6 +12,7 @@ import { t } from "./strings";
 let root: Root;
 let work: { status: number; body: unknown };
 let asked: string[];
+let roles = ["manager"];
 const FULL = {
   user_id: 7,
   name: "Дана Демо",
@@ -52,8 +53,7 @@ const click = (item?: HTMLElement | null) =>
 async function openPerson(over = {}) {
   vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
     asked.push(`${options?.method ?? "GET"} ${path} ${options?.body ?? ""}`.trim());
-    if (path === "/api/v1/users")
-      return answer({ me: 1, roles: ["manager"], items: [person(over)] });
+    if (path === "/api/v1/users") return answer({ me: 1, roles, items: [person(over)] });
     if (path.endsWith("/transfer")) {
       work = { status: 200, body: NONE };
       return answer(FULL);
@@ -76,6 +76,7 @@ const working = () => document.querySelector<HTMLInputElement>('.check input[typ
 
 beforeEach(() => {
   asked = [];
+  roles = ["manager"];
   work = { status: 200, body: FULL };
   document.cookie = "csrftoken=probe";
   // jsdom не умеет открывать окна.
@@ -122,6 +123,27 @@ it("shows the open work as soon as the employee is unticked and hands it over", 
 it("reminds about the work of an employee who is already off", async () => {
   await openPerson({ is_active: false });
   expect(text()).toContain(t.access.workLeft);
+});
+
+it("shows the open work when the new role does not lead deals", async () => {
+  roles = ["manager", "storekeeper", "team_lead"];
+  await openPerson();
+  const pick = async (role: string) => {
+    const select = document.querySelector<HTMLSelectElement>("dialog select")!;
+    await act(async () => {
+      select.value = role;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((done) => setTimeout(done, 0));
+    });
+  };
+  await pick("team_lead");
+  expect(asked.some((line) => line.includes("/deals/work/"))).toBe(false);
+  await pick("storekeeper");
+  expect(text()).toContain(t.roleDay.transferWhat(FULL));
+  expect(text()).toContain(t.access.workLeftRole);
+  await click(working()); // и роль сменили, и отключили: важнее, что он не войдёт
+  expect(text()).toContain(t.access.workLeft);
+  expect(text()).not.toContain(t.access.workLeftRole);
 });
 
 it("is silent when there is no work or no right to move it", async () => {

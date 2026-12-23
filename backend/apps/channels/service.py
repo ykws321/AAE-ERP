@@ -25,7 +25,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
-from config.text import all_words, one_line, phone_like
+from config.text import all_words, one_line, phone_like, storable
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
@@ -478,8 +478,8 @@ def _mail_events(mailbox: dict) -> list[dict]:
 def _read_mailbox(channel: Channel) -> int:
     """1 проход по «Входящим» ящика. Место чтения система сдвигает только после записи писем."""
     settings_, password = _mail_settings(channel)
-    found = mail.fetch(settings_, password, after=channel.mail_uid,
-                       validity=channel.mail_uidvalidity)  # fmt: skip
+    found = storable(mail.fetch(settings_, password, after=channel.mail_uid,
+                                validity=channel.mail_uidvalidity))  # fmt: skip
     stored = 0
     for mailbox in found["mails"]:
         for event in _mail_events(mailbox):
@@ -594,7 +594,7 @@ def _read_instagram(channel: Channel) -> int:
     """
     link, secret = _instagram_link(channel)
     since = (channel.ig_read_at or timezone.now()).timestamp()
-    found = instagram.fetch(link, since=since - INSTAGRAM_OVERLAP, secret=secret)
+    found = storable(instagram.fetch(link, since=since - INSTAGRAM_OVERLAP, secret=secret))
     stored = 0
     for message in found["events"]:
         if message["from_me"] and _instagram_sending(channel, message):
@@ -914,7 +914,7 @@ def _open_dialog(channel: Channel, chat_id: str, phone: str, **fields) -> tuple[
 
 def handle(body: dict) -> list[str]:
     """1 запрос шлюза. Повтор запроса ничего не меняет. Отдаёт итог по каждому событию."""
-    code, events = gateway.parse(body)
+    code, events = gateway.parse(storable(body))
     channel = Channel.objects.filter(code=code).first() if code else None
     if channel is None:
         return ["unknown_channel"]

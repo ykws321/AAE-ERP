@@ -1693,7 +1693,8 @@ def purchases(client_id: int) -> list[dict]:
 
     1С — главная книга: заказ «с документами» уже есть в 1С реализацией. Отгрузка CRM считается,
     если заказ «без документов» или отгружен позже последней реализации 1С (обмен ещё не дошёл).
-    Ответственный — менеджер последнего заказа CRM клиента; у реализации 1С менеджера нет."""
+    Ответственный — менеджер последнего заказа CRM клиента; у реализации 1С менеджера нет.
+    ordered_at — когда создан заказ, по которому известен ответственный."""
     rows = list(
         Order.objects.filter(client_id=client_id, shipped_at__isnull=False)
         .exclude(stage=Stage.CANCELLED)
@@ -1711,14 +1712,15 @@ def purchases(client_id: int) -> list[dict]:
     ids = {line.product_id for _, order in shipped for line in order.lines.all()}
     ids |= {pk for sale in sales for pk in sale["product_ids"]}
     groups = catalog.groups_of(ids)
-    owner = rows[-1].owner_id if rows else None
+    owner, ordered_at = (rows[-1].owner_id, rows[-1].created_at) if rows else (None, None)
     found = [
         {"day": day, "total": order.total, "owner_id": order.owner_id,
+         "ordered_at": order.created_at,
          "groups": frozenset(groups[line.product_id] for line in order.lines.all()
                              if groups.get(line.product_id))}
         for day, order in shipped
     ] + [
-        {"day": sale["day"], "total": sale["total"], "owner_id": owner,
+        {"day": sale["day"], "total": sale["total"], "owner_id": owner, "ordered_at": ordered_at,
          "groups": frozenset(groups[pk] for pk in sale["product_ids"] if groups.get(pk))}
         for sale in sales
     ]  # fmt: skip
@@ -2156,14 +2158,20 @@ def client_people(client_ids) -> list[tuple[int, int]]:
     return list(rows.order_by().values_list("client_id", "owner_id").distinct())
 
 
-def client_owners(client_ids) -> dict[int, int]:
-    """Менеджер клиента по последнему заказу (S59, бонус): владелец последнего заказа клиента."""
+def client_owners(client_ids, *, by_order: bool = False) -> dict[int, int]:
+    """Менеджер клиента: владелец последнего заказа, а после «Передать работу» — новый сотрудник.
+
+    by_order — только по заказу: бонус за прошлые продажи передача не меняет (S59)."""
     rows = (
         Order.objects.filter(client_id__in=list(client_ids)).exclude(owner=None)
-        .order_by("client_id", "-created_at", "-id").values_list("client_id", "owner_id")
+        .order_by("client_id", "-created_at", "-id")
+        .values_list("client_id", "owner_id", "created_at")
     )  # fmt: skip
+    handed = {} if by_order else deals.handed_clients(client_ids)
     found: dict[int, int] = {}
-    for client, owner in rows:
+    for client, owner, at in rows:
+        if client in handed and handed[client][1] > at:
+            owner = handed[client][0]
         found.setdefault(client, owner)
     return found
 

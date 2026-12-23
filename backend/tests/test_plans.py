@@ -131,9 +131,28 @@ def test_seller_who_left_stays_in_the_old_plan(client, staff):  # noqa: F811
     # Тимур ушёл: его цель в плане остаётся, РОП может её изменить.
     plan = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff, "3000")}).json()
     assert plan["lines"][0]["target"] == "3000.00"
-    assert "Тимур" in {row["name"] for row in plan["people"]}
+    assert {row["name"]: row["active"] for row in plan["people"]}["Тимур"] is False
     assert post(client, "/api/v1/plans/2026-12-01", {"lines": people_lines(staff)}).json() == {
         "error": "bad_line"}  # в новом плане его нет  # fmt: skip
+
+
+def test_plan_with_a_group_gone_from_1c_is_still_saved(client, staff):  # noqa: F811
+    """Группу переименовали в 1С: РОП получал отказ на любую правку плана месяца (T62, круг 61)."""
+    Product.objects.create(onec_ref="g-1", name="Глазурь", name_key="глазурь", group_name="Глазурь",
+                           synced_at=timezone.now())  # fmt: skip
+    chat.login(client, staff["head"])
+    glaze = {"group": "Глазурь", "metric": "shipped_sum", "target": "500"}
+    assert post(client, f"{URL}/{MONTH}", {"lines": [glaze]}).status_code == 200
+    Product.objects.filter(group_name="Глазурь").update(group_name="Глазури")
+    lines = [*people_lines(staff), {**glaze, "target": "700"}]
+    plan = post(client, f"{URL}/{MONTH}", {"lines": lines}).json()
+    assert plan["groups"] == ["Глазури"]  # экран видит: группы плана в каталоге нет
+    assert [row["target"] for row in plan["lines"] if row["group"]] == ["700.00"]
+    # В другой план ушедшую группу не поставить, а убранная из этого назад не вернётся.
+    other = post(client, "/api/v1/plans/2026-12-01", {"lines": [glaze]})
+    assert other.json() == {"error": "bad_line"}
+    assert post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)}).status_code == 200
+    assert post(client, f"{URL}/{MONTH}", {"lines": [glaze]}).json() == {"error": "bad_line"}
 
 
 # --- Выполнение плана -------------------------------------------------------------------------

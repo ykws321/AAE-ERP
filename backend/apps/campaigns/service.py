@@ -81,8 +81,19 @@ def _get(campaign_id: int, *, lock=False) -> Campaign:
 # ---------- Сегмент ----------
 
 
+def _group(data: dict, field: str) -> str:
+    """Группа товара сегмента. Группу переименовали в 1С — отказ: иначе «не берёт группу» взяло бы
+    и тех, кто её берёт, и рассылка ушла бы не тем (T62)."""
+    name = str(data.get(field) or "").strip()
+    if not name:
+        raise ApiProblem(422, "group_required")
+    if name not in catalog.group_names():
+        raise ApiProblem(422, "group_gone")
+    return name
+
+
 def _target(data: dict) -> dict:
-    """Сегмент и его параметры: город, товар, группы товара. 1 проверка для preview и save."""
+    """Сегмент и его параметры: город, товар, группы. 1 проверка для preview, save и launch."""
     segment = str(data.get("segment") or "")
     if segment not in SEGMENTS:
         raise ApiProblem(422, "bad_segment")
@@ -100,15 +111,10 @@ def _target(data: dict) -> dict:
         raise ApiProblem(422, "product_required")
     if segment == "stopped":
         # Перестали брать группу (S77): брали за год, не брали 90 дней.
-        target["group"] = str(data.get("group") or "").strip()
-        if target["group"] not in set(catalog.group_names()):
-            raise ApiProblem(422, "group_required")
+        target["group"] = _group(data, "group")
     if segment == "white_spot":
-        target["group"] = str(data.get("group") or "").strip()
-        target["group_without"] = str(data.get("group_without") or "").strip()
-        groups = set(catalog.group_names())
-        if target["group"] not in groups or target["group_without"] not in groups:
-            raise ApiProblem(422, "group_required")
+        target["group"] = _group(data, "group")
+        target["group_without"] = _group(data, "group_without")
         if target["group"] == target["group_without"]:
             raise ApiProblem(422, "same_group")
     return target
@@ -335,7 +341,8 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
         campaign = _get(campaign_id, lock=True)
         if campaign.status != Campaign.Status.DRAFT:
             raise ApiProblem(409, "campaign_stage")
-        found = audience(_target_of(campaign), campaign.channel_id)["dialogs"]
+        # Черновик мог лежать долго: его город, товар и группы проверяем заново.
+        found = audience(_target(_target_of(campaign)), campaign.channel_id)["dialogs"]
         if not found:
             raise ApiProblem(409, "no_recipients")
         # 2 варианта текста сравнивают в сегменте от 200 контактов: на малом сегменте разница —

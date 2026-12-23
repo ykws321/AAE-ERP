@@ -248,7 +248,8 @@ class Message(models.Model):
     GONE = (Status.SENT, Status.DELIVERED, Status.READ)
 
     dialog = models.ForeignKey(Dialog, on_delete=models.CASCADE, related_name="messages")
-    remote_id = models.CharField("номер сообщения в канале", max_length=160)
+    # Номер Instagram — около 160 знаков, у вложения письма и Instagram ещё «#номер» (T62).
+    remote_id = models.CharField("номер сообщения в канале", max_length=255)
     direction = models.CharField(max_length=3, choices=Direction.choices)
     origin = models.CharField(max_length=10, choices=Origin.choices)
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.TEXT)

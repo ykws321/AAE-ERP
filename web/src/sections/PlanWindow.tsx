@@ -136,7 +136,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
             </div>
             {data.people.map((person) => (
               <div className="settings-row plan-row" key={person.id}>
-                <span>{person.name}</span>
+                <span>{person.active === false ? t.chat.memberOff(person.name) : person.name}</span>
                 <MoneyInput
                   disabled={!edit}
                   aria-label={`${p.sum}: ${person.name}`}
@@ -161,7 +161,12 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
             {!edit && Object.keys(groups).length === 0 && <p className="muted">{p.noGroups}</p>}
             {Object.keys(groups).map((group) => (
               <label className="settings-row plan-group" key={group}>
-                <span>{group}</span>
+                <span>
+                  {group}
+                  {!data.groups.includes(group) && (
+                    <small className="plan-gone">{p.groupGone}</small>
+                  )}
+                </span>
                 <MoneyInput
                   disabled={!edit}
                   aria-label={`${p.sum}: ${group}`}

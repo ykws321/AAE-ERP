@@ -54,6 +54,9 @@ export function taskText(task: TaskItem): string {
   return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;
 }
 
+// Роли, которые ведут сделки: OWNER_ROLES сервера. В другой роли сотрудник их не видит.
+export const DEAL_ROLES = ["manager", "team_lead", "sales_head"];
+
 // Сколько всего открытой работы у сотрудника: 0 — передавать нечего (S48).
 export function workSum(work: WorkOf): number {
   return work.deals + work.tasks + work.rhythm + work.orders + work.waiting + work.samples;

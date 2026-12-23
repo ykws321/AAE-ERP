@@ -6,7 +6,10 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Me } from "./api";
+import PlanWindow from "./sections/PlanWindow";
+import { Choice, SettingsPart } from "./sections/Site";
 import { t } from "./strings";
+import type { SiteState } from "./site";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -190,4 +193,80 @@ it("every list with a saved id keeps its choice", () => {
     ({ file, body }) => !free.includes(file) && !body.includes("<KeptOption"),
   );
   expect(bad.map(({ file }) => file)).toEqual([]);
+});
+
+it("month plan marks the employee and the product group that are gone", async () => {
+  reads["/api/v1/plans/2026-12-01"] = {
+    month: "2026-12-01",
+    status: "approval",
+    lines: [
+      { owner_id: null, group: "Глазурь", metric: "shipped_sum", target: "500" },
+      { owner_id: null, group: "Какао", metric: "shipped_sum", target: "300" },
+    ],
+    people: [
+      { id: 1, name: "Анна", active: true },
+      { id: 2, name: "Тимур", active: false },
+    ],
+    groups: ["Какао"],
+    updated_by: "",
+    approved_by: "",
+    can_edit: true,
+    can_approve: false,
+  };
+  await show(createElement(PlanWindow, { month: "2026-12-01", onClose: () => undefined }));
+  const names = [...document.querySelectorAll(".plan-row:not(.plan-head) > span")];
+  expect(names.map((item) => item.textContent)).toEqual(["Анна", t.chat.memberOff("Тимур")]);
+  const groups = [...document.querySelectorAll(".plan-group > span")];
+  expect(groups.map((item) => item.textContent)).toEqual([`Глазурь${t.plans.groupGone}`, "Какао"]);
+});
+
+it("site settings say that the saved price type is gone instead of showing another", async () => {
+  const state = { url: "", key_set: false, price_types: [{ id: 1, name: "Оптовая" }] };
+  const settings = (price_type_id: number | null) =>
+    createElement(SettingsPart, {
+      state: { ...state, price_type_id } as unknown as SiteState,
+      onSaved: () => undefined,
+    });
+  const shown = () => document.querySelector("select")?.selectedOptions[0]?.textContent;
+  await show(settings(9));
+  expect(shown()).toBe(t.keptUnknown);
+  act(() => root.render(createElement("div")));
+  await show(settings(1));
+  expect(shown()).toBe("Оптовая");
+  expect(text()).not.toContain(t.keptUnknown);
+  act(() => root.render(createElement("div")));
+  await show(settings(null));
+  expect(text()).not.toContain(t.keptUnknown);
+});
+
+it("a site choice never shows the first line for an empty or a removed value", async () => {
+  const choice = (value: string) =>
+    createElement(Choice, {
+      label: "Группа",
+      value,
+      options: [{ value: "jam", label: "Повидло" }],
+      onChange: () => undefined,
+    });
+  const shown = async (value: string) => {
+    act(() => root.render(createElement("div")));
+    await show(choice(value));
+    return document.querySelector("select")?.selectedOptions[0]?.textContent;
+  };
+  expect(await shown("")).toBe(t.notChosen);
+  expect(await shown("gone")).toBe(t.keptUnknown);
+  expect(await shown("jam")).toBe("Повидло");
+  expect(document.querySelectorAll("option").length).toBe(1);
+});
+
+it("a closed deal without an owner says so instead of an empty heading", async () => {
+  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "lost", owner: "", owner_id: null, facts: {}, tasks: [], events: [] }; // prettier-ignore
+  reads["/api/v1/deals/5"] = deal;
+  reads["/api/v1/deals/meta"] = { funnels: [], system_funnels: [], facts: [], reasons: [], sources: [], people: [] }; // prettier-ignore
+  const { default: DealWindow } = await import("./sections/DealWindow");
+  const me = { id: 1, menu: [], actions: [] } as unknown as Me;
+  await show(createElement(DealWindow, { me, dealId: 5, onClose: () => undefined }));
+  const part = [...document.querySelectorAll(".card-part")].find(
+    (item) => item.querySelector("h3")?.textContent === t.deals.owner,
+  );
+  expect(part?.querySelector("p")?.textContent).toBe(t.deals.noOwner);
 });

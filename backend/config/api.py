@@ -5,15 +5,29 @@ from django.db import connection
 from django.db.utils import DatabaseError
 from ninja import NinjaAPI, Schema, Status
 from ninja.errors import AuthenticationError, ValidationError
+from ninja.parser import Parser
 from ninja.security import django_auth
 
 from apps.accounts.permissions import actions_of, menu_of, totp_required, totp_setup_needed
 from config.errors import ApiProblem
+from config.text import storable
+
+
+class CleanParser(Parser):
+    """Знаки, которые база не хранит, не доходят до модулей: 1 правило на весь API (T62)."""
+
+    def parse_body(self, request):
+        return storable(super().parse_body(request))
+
+    def parse_querydict(self, data, list_fields, request):
+        return storable(super().parse_querydict(data, list_fields, request))
+
 
 api = NinjaAPI(
     title="AlmatyAgroExport CRM API",
     version="0.1.0",
     auth=django_auth,
+    parser=CleanParser(),
     docs_url="/docs" if settings.DEBUG else None,
 )
 

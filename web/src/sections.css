@@ -5007,6 +5007,7 @@ p.order-cancelled {
   font-weight: 600;
   color: var(--ink-2);
 }
+/* Название товара видно целиком: вес упаковки стоит в конце, и обрез прятал именно его (T62). */
 .chip {
   display: inline-flex;
   gap: 4px;
@@ -5014,11 +5015,9 @@ p.order-cancelled {
   max-width: 100%;
   min-height: 32px;
   padding: 2px 12px 2px 8px;
-  overflow: hidden;
   font-size: var(--t-s);
   color: var(--ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: left;
   cursor: pointer;
   background: var(--accent-soft);
   border: 0;
@@ -5658,6 +5657,11 @@ p.order-debt {
 }
 .settings-row.plan-group {
   grid-template-columns: minmax(0, 1fr) 132px;
+}
+/* Группы из плана в каталоге больше нет: пометка под названием. */
+.settings-row .plan-gone {
+  display: block;
+  color: var(--warn);
 }
 .settings-row span {
   display: grid;
@@ -6956,11 +6960,6 @@ select:not([multiple]):not([size]) {
   gap: 6px;
   align-items: center;
   min-width: 0;
-}
-/* Название замены и «свободно» видны целиком: чип переносит текст, а не режет его. */
-.line-demand .chip {
-  text-align: left;
-  white-space: normal;
 }
 .line-demand-swaps > span {
   font-size: var(--t-s);

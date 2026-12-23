@@ -12,7 +12,7 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
-from config.text import ascii_digits, number_text
+from config.text import ascii_digits, file_text, number_text
 
 MAX_ROWS = 20_000
 MAX_SCAN = 200_000  # столько строк книги читаем, вместе с пустыми
@@ -150,13 +150,7 @@ def read_book(data: bytes, file_name: str) -> list[Sheet]:
             for sheet in book.worksheets
         ]
     elif lowered.endswith(".csv"):
-        text = None
-        for encoding in ("utf-8-sig", "cp1251"):
-            try:
-                text = data.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
+        text = file_text(data)
         if text is None:
             raise TableError("bad_file")
         delimiter = max(";,\t", key=text.split("\n", 1)[0].count)
