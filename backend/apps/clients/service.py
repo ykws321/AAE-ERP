@@ -12,7 +12,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import marked, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
-from config.text import ascii_digits, number_text
+from config.text import ascii_digits, number_text, phone_like
 
 from . import dedup, importer
 from .models import (
@@ -140,8 +140,9 @@ def search_clients(
             | Q(contact_person__icontains=text)
             | Q(city__icontains=text)
         )
-        if len(digits) >= 4:
-            condition |= Q(contacts__phone__contains=digits[-10:]) | Q(bin__startswith=digits)
+        phone = phone_like("contacts__phone", text)
+        if phone is not None:
+            condition |= phone | Q(bin__startswith=digits)
         rows = rows.filter(condition).distinct()
     total = rows.count()
     # Названия с буквы идут первыми. Названия из цифр и знаков идут в конце списка.

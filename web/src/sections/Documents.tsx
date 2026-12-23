@@ -8,6 +8,7 @@ import type { Me } from "../api";
 import { problemText, useDebounced, useList, useSearch } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { t } from "../strings";
+import { same } from "../typed";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
 import {
   ActionBar,
@@ -116,22 +117,31 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
     }
   }
 
+  const body = {
+    title,
+    kind,
+    note,
+    valid_until: valid || null,
+    product_ids: products.map((row) => row.id),
+  };
+  const kept = {
+    ...{ title: file.title, kind: file.kind, note: file.note },
+    valid_until: file.valid_until ?? null,
+    product_ids: file.products.map((row) => row.id),
+  };
+
   function save(event: FormEvent) {
     event.preventDefault();
-    void run(() =>
-      postJson(`${API}/${file.id}`, {
-        title,
-        kind,
-        note,
-        valid_until: valid || null,
-        product_ids: products.map((row) => row.id),
-      }),
-    );
+    void run(() => postJson(`${API}/${file.id}`, body));
   }
 
   function toggleArchive() {
     if (!file.archived && !window.confirm(l.archiveAsk)) return;
-    void run(() => postJson(`${API}/${file.id}/archive`, { archived: !file.archived }));
+    // Правки карточки пишутся вместе с архивом, а не пропадают (D-210).
+    void run(async () => {
+      if (!same(body, kept)) await postJson(`${API}/${file.id}`, body);
+      await postJson(`${API}/${file.id}/archive`, { archived: !file.archived });
+    });
   }
 
   const picked = new Set(products.map((row) => row.id));

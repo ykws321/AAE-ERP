@@ -25,7 +25,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
-from config.text import ascii_digits
+from config.text import phone_like
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
@@ -1174,13 +1174,13 @@ def dialogs(
         rows = rows.filter(lead) if kind == "leads" else rows.exclude(lead)
     text = " ".join(query.split())
     if text:
-        digits = ascii_digits(text)
         found = Q(title__icontains=text) | Q(client__name__icontains=text)
         if "@" in text:
             # Письмо в ящик: диалог ищется по адресу отправителя (S25).
             found |= Q(chat_id__icontains=text, channel__kind=Channel.Kind.EMAIL)
-        if len(digits) >= 3:
-            found |= Q(phone__contains=digits)
+        phone = phone_like("phone", text, 3)
+        if phone is not None:
+            found |= phone
         rows = rows.filter(found)
     total = rows.count()
     page = rows.select_related("channel", "client").order_by(*order)[offset : offset + limit]

@@ -3,9 +3,12 @@
 import { act, createElement } from "react";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { OpenSection, StartView } from "./nav";
+import { SampleCard } from "./sections/Samples";
+import { formatMoment, momentFact } from "./format";
 import { t } from "./strings";
 import { ActionMenu, StageBoard } from "./ui";
 
@@ -192,7 +195,7 @@ test("«Мой день»: заказы не прочитаны — строка
 test("«Мой день»: у заказа 1 карточка со всеми поводами, без повторов", async () => {
   const order = {
     ...{ id: 325, client_id: 1, client_name: "ТОО", owner: "", stage: "documents", docs: "with" },
-    ...{ stage_at: "2026-12-04T16:45:00Z", created_at: "2026-12-04T16:45:00Z", total: "62000.00" },
+    ...{ stage_at: "2026-12-04T16:45:00Z", created_at: "2026-12-01T09:10:00Z", total: "62000.00" },
     ...{ deferral_days: 0, lines: 1, missing: 1, packed: false, shipped: false, due_on: null },
     ...{ reserved_until: null, reserve_released: true, returned: false },
     reasons: ["send_documents", "reserve_released", "missing"],
@@ -204,6 +207,24 @@ test("«Мой день»: у заказа 1 карточка со всеми п
     (mark) => mark.textContent,
   );
   expect(marks).toEqual(order.reasons.map((reason) => t.orderAttention[reason]));
+  // Дата карточки — начало этапа, в списке заказов — создание: без слова это 2 разные даты у 1 заказа.
+  const since = t.orders.stageSince(formatMoment(order.stage_at));
+  expect(document.querySelector(".order-card small")!.textContent).toContain(since);
+});
+
+test("карточка образцов называет дату: создана или выдано", () => {
+  const row = {
+    ...{ id: 6, status: "requested", client: { id: 3, name: "Проба" }, owner: "", lines: [] },
+    ...{ created_at: "2026-12-01T09:10:00Z", issued_at: null },
+  };
+  const card = (over: object) =>
+    renderToStaticMarkup(
+      createElement(SampleCard, { row: { ...row, ...over } as never, onOpen: () => undefined }),
+    );
+  expect(card({})).toContain(momentFact(t.samples.created, row.created_at));
+  const issued = card({ issued_at: "2026-12-04T16:45:00Z" });
+  expect(issued).toContain(momentFact(t.samples.issuedAt, "2026-12-04T16:45:00Z"));
+  expect(issued).not.toContain(t.samples.created);
 });
 
 test("«Закуп» ведёт в отчёт «Что закупить», даже когда задач нет", async () => {

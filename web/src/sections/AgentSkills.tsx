@@ -5,6 +5,7 @@ import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { AgentSkill, AgentSkills, AgentSkillVersion } from "../types";
 import { ErrorLine, FaultLine, HeadAction, Modal, Reading } from "../ui";
 import type { Fault } from "../ui";
@@ -163,7 +164,9 @@ function SkillWindow(props: {
 
   async function saveVersion(event: FormEvent) {
     event.preventDefault();
-    if (await send("new", `${API}/${props.id}/versions`, { text, note })) setNote("");
+    if (!(await send("new", `${API}/${props.id}/versions`, { text, note }))) return;
+    setNote("");
+    windowSaved();
   }
 
   return (

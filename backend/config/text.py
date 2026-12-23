@@ -8,6 +8,8 @@ str.isdigit() и re «\\d» берут не только 0–9: «１２» (по
 
 import unicodedata
 
+from django.db.models import Q
+
 # 18 цифр всегда меньше предела bigint в Postgres (19 цифр): номер не даёт ошибку базы.
 LONGEST_NUMBER = 18
 
@@ -29,3 +31,15 @@ def number_text(text: str, longest: int = LONGEST_NUMBER) -> str | None:
         return None
     digits = ascii_digits(clean)
     return digits if len(digits) == len(clean) else None
+
+
+def phone_like(field: str, text: str, least: int = 4) -> Q | None:
+    """Условие поиска по телефону. Номер в базе — «+77010000001», а человек пишет его и «8 701…»,
+    и «701 000», и с пробелами. Цифр меньше least — None: это не телефон."""
+    digits = ascii_digits(text)
+    if len(digits) < least:
+        return None
+    found = Q(**{f"{field}__contains": digits})
+    if digits[0] == "8":
+        found |= Q(**{f"{field}__contains": f"7{digits[1:]}"})
+    return found

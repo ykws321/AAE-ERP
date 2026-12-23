@@ -63,6 +63,7 @@ import type { SectionViews } from "./nav";
 import { fitNames, useCurrentInView, usePickedInView, useReveal } from "./hooks";
 import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
 import type { Place } from "./place";
+import { forgetTyped, watchLeaving } from "./typed";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
@@ -182,6 +183,11 @@ export default function App() {
   const working = state.kind === "user";
   useEffect(() => (working ? watchActivity() : undefined), [working]);
   useEffect(() => watchView(), []);
+  useEffect(() => watchLeaving(), []);
+  const out = state.kind === "anonymous";
+  useEffect(() => {
+    if (out) forgetTyped();
+  }, [out]);
 
   return (
     <>

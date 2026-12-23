@@ -1,4 +1,5 @@
 // Запросы к серверу. Сессия хранится в cookie. Каждый POST несёт токен CSRF.
+import { forgetTyped } from "./typed";
 
 export type Me = {
   email: string;
@@ -91,12 +92,18 @@ export function viewChanged(): void {
   } catch {
     // Хранилище закрыто: другие вкладки обновит человек.
   }
+  reopen();
+}
+
+// Экран принадлежит другому человеку: набранное не держит его.
+function reopen(): void {
+  forgetTyped();
   window.location.assign("/");
 }
 
 export function watchView(): () => void {
   const changed = (event: StorageEvent) => {
-    if (event.key === VIEW_KEY) window.location.assign("/");
+    if (event.key === VIEW_KEY) reopen();
   };
   window.addEventListener("storage", changed);
   return () => window.removeEventListener("storage", changed);

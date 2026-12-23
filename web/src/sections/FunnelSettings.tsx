@@ -3,6 +3,7 @@ import { getJson, postJson } from "../api";
 import { stageName } from "../deals";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
+import { windowSaved } from "../typed";
 import type { FunnelSettings as Settings } from "../types";
 import { ErrorLine, Modal, Reading } from "../ui";
 
@@ -85,6 +86,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
         ),
       };
       show(await postJson<Settings>(API, body));
+      windowSaved();
       setDone(true);
     } catch (problem) {
       setError(problemText(problem));

@@ -106,7 +106,11 @@ export function OrderCard(props: { row: OrderRow; onOpen: () => void; staged?: b
       </span>
       {!props.staged && <StageMark stage={row.stage} deferral={row.deferral_days} />}
       <small>
-        {[row.total !== null ? money(row.total) : "", row.owner, formatMoment(row.stage_at)]
+        {[
+          row.total !== null ? money(row.total) : "",
+          row.owner,
+          o.stageSince(formatMoment(row.stage_at)),
+        ]
           .filter(Boolean)
           .join(DOT)}
       </small>

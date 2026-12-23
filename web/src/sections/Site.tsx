@@ -383,7 +383,7 @@ function CrmLink({
       {error && <ErrorLine text={error} />}
       {found && !product.crm && (
         <ul className="site-crm-found">
-          {found.length === 0 && <li className="muted">{s.crmNone}</li>}
+          {found.length === 0 && <li className="muted">{t.lookup.noProduct}</li>}
           {found.map((item) => (
             <li key={item.id}>
               <button
@@ -1321,6 +1321,18 @@ export default function Site() {
     apply(next);
     return next;
   };
+  // Ушли в другой раздел с правками: черновик записан, на сайт он сам не попадёт (D-210).
+  const unsaved = useRef<SiteContent | null>(null);
+  useEffect(() => {
+    unsaved.current = dirty ? draft : null;
+  });
+  useEffect(
+    () => () => {
+      if (unsaved.current)
+        void postJson(`${API}/draft`, { draft: unsaved.current }).catch(() => undefined);
+    },
+    [],
+  );
   // refused — отказ у своей строки. Без него отказ стоит в шапке, у кнопок шапки.
   const run = (
     name: string,
@@ -1443,7 +1455,9 @@ export default function Site() {
         <VersionsPart
           state={state}
           busy={Boolean(busy)}
-          onRestore={(id, refused) =>
+          onRestore={(id, refused) => {
+            const loses = dirty || state.unpublished.length > 0;
+            if (loses && !window.confirm(s.restoreAsk)) return;
             run(
               "restore",
               async () => {
@@ -1451,12 +1465,14 @@ export default function Site() {
                 setNote({ ok: true, text: s.restored });
               },
               refused,
-            )
-          }
+            );
+          }}
         />
       )}
       {view === "leads" && <LeadsPart state={state} />}
-      {view === "settings" && state.can_settings && <SettingsPart state={state} onSaved={apply} />}
+      {view === "settings" && state.can_settings && (
+        <SettingsPart state={state} onSaved={dirty ? setState : apply} />
+      )}
       {publishing && (
         <Modal title={s.publish} onClose={() => setPublishing(false)}>
           <form

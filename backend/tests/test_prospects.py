@@ -116,6 +116,10 @@ def test_2gis_file_is_read_scored_and_checked_against_the_base(client, people, l
     # Отбор: «подходит» первыми, неподходящие отдельно.
     assert set(found(client, listed["criteria"], fit="yes")) == {
         "Кондитерская Мёд", "Пекарня Вторая", "Кондитерская Наша"}  # fmt: skip
+    # Телефон ищут так, как его пишут люди: через 8, со скобками, частью (T62, круг 52).
+    for query in ("8 701 111 22 44", "+7 (701) 111-22-44", "1112244", "87011112244"):
+        assert set(found(client, listed["criteria"], q=query)) == {"Пекарня Хлеб"}, query
+    assert found(client, listed["criteria"], q="244") == {}
     # Права: файл загружает РОП, список видит раздел «Клиенты».
     login(client, people["manager"])
     blocked = client.post(f"{URL}/criteria/{listed['criteria']}/import",

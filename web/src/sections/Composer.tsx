@@ -38,6 +38,7 @@ import { useLeave } from "../motion";
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
+import { draftFiles, keepDraft } from "../typed";
 import type { LibraryFile } from "../types";
 import ContactWindow from "./ContactWindow";
 import LibraryWindow from "./LibraryWindow";
@@ -75,7 +76,7 @@ export default function Composer(props: {
   const { dialogId, text, setText, act, reply, editing } = props;
   const filesOk = !props.textOnly;
   const maxText = props.textOnly ? INSTAGRAM_MAX_TEXT : MAX_TEXT;
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState(() => draftFiles(dialogId));
   const [voice, setVoice] = useState<Recorded | null>(null);
   const [menu, setMenu] = useState<"" | "plus" | "emoji">("");
   const [win, setWin] = useState<"" | "contact" | "price" | "library" | "pricelist">("");
@@ -119,6 +120,11 @@ export default function Composer(props: {
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [menu]);
+
+  function putFiles(rows: File[]) {
+    setFiles(rows);
+    keepDraft(dialogId, { files: rows });
+  }
 
   function dropVoice() {
     if (voice) URL.revokeObjectURL(voice.url);
@@ -169,19 +175,28 @@ export default function Composer(props: {
     const caption = text;
     const quote = replyField();
     act(async () => {
-      // Файлы уходят по очереди. Подпись и цитата идут с первым файлом, как в WhatsApp.
-      for (const [index, file] of queue.entries()) {
-        await upload(`${API}/dialogs/${dialogId}/send-file`, file, {
-          caption: index === 0 ? caption : "",
-          ...(index === 0 ? quote : {}),
-        });
-        setFiles((rows) => rows.filter((row) => row !== file));
-      }
-      if (queue.length === 0) {
-        await postJson(`${API}/dialogs/${dialogId}/send`, {
-          text: caption,
-          reply_to: reply?.id ?? null,
-        });
+      // Ответ уже в пути: ушли в другой диалог и вернулись — его не отправят 2-й раз (D-210).
+      let left = { text: caption, files: queue };
+      keepDraft(dialogId, { text: "", files: [] });
+      try {
+        // Файлы уходят по очереди. Подпись и цитата идут с первым файлом, как в WhatsApp.
+        for (const [index, file] of queue.entries()) {
+          await upload(`${API}/dialogs/${dialogId}/send-file`, file, {
+            caption: index === 0 ? caption : "",
+            ...(index === 0 ? quote : {}),
+          });
+          left = { ...left, files: left.files.filter((row) => row !== file) };
+          setFiles(left.files);
+        }
+        if (queue.length === 0) {
+          await postJson(`${API}/dialogs/${dialogId}/send`, {
+            text: caption,
+            reply_to: reply?.id ?? null,
+          });
+        }
+      } catch (problem) {
+        keepDraft(dialogId, left);
+        throw problem;
       }
       setText("");
       props.onCancelReply();
@@ -190,7 +205,7 @@ export default function Composer(props: {
 
   function picked(list: FileList | null) {
     const result = addFiles(files, Array.from(list ?? []));
-    setFiles(result.files);
+    putFiles(result.files);
     props.onError(result.dropped ? t.chat.filesDropped(result.dropped) : "");
   }
 
@@ -335,7 +350,7 @@ export default function Composer(props: {
                     type="button"
                     aria-label={t.chat.removeFile}
                     title={t.chat.removeFile}
-                    onClick={() => setFiles((rows) => rows.filter((row) => row !== file))}
+                    onClick={() => putFiles(files.filter((row) => row !== file))}
                   >
                     <X aria-hidden="true" />
                   </button>

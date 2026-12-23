@@ -3,6 +3,7 @@ import { getJson, postJson } from "../api";
 import { formatStamp, monthName } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
+import { same, windowSaved } from "../typed";
 import type { PlanLine, PlanView } from "../types";
 import { ErrorLine, Modal, MoneyInput, Reading } from "../ui";
 
@@ -49,12 +50,14 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     };
   }, [props.month, again]);
 
-  async function run(path: string, body: object, done: string) {
+  async function run(path: string, body: object, done: string, before?: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     setNote("");
     try {
+      await before?.();
       show(await postJson<PlanView>(path, body));
+      windowSaved();
       setNote(done);
       setChanged(true);
     } catch (problem) {
@@ -64,7 +67,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
     }
   }
 
-  function save() {
+  function typedLines(): PlanLine[] {
     const lines: PlanLine[] = [];
     for (const [owner, value] of Object.entries(sums)) {
       if (clean(value)) {
@@ -90,7 +93,21 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
       if (clean(value))
         lines.push({ owner_id: null, group, metric: "shipped_sum", target: clean(value) });
     }
-    void run(`${API}/${props.month}`, { lines }, p.saved);
+    return lines;
+  }
+
+  const url = `${API}/${props.month}`;
+  const save = () => void run(url, { lines: typedLines() }, p.saved);
+  // Утверждают то, что стоит на экране: набранные и не записанные цели сначала пишутся (D-210).
+  function approve() {
+    const lines = typedLines();
+    const written = data?.lines ?? [];
+    const key = (line: PlanLine) =>
+      `${line.metric}|${line.owner_id ?? ""}|${line.group}|${Number(line.target)}`;
+    const changed = edit && !same(lines.map(key).sort(), written.map(key).sort());
+    void run(`${url}/approve`, {}, p.approvedDone, () =>
+      changed ? postJson(url, { lines }) : Promise.resolve(),
+    );
   }
 
   const edit = data?.can_edit ?? false;
@@ -196,12 +213,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
             </button>
           )}
           {data.can_approve && (
-            <button
-              className="primary compact"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(`${API}/${props.month}/approve`, {}, p.approvedDone)}
-            >
+            <button className="primary compact" type="button" disabled={busy} onClick={approve}>
               {p.approve}
             </button>
           )}
