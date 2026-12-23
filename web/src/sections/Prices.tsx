@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { FileDown, FileSpreadsheet, Save, Search, Send, X } from "lucide-react";
+import { askFirst } from "../ask";
 import { GoView, useViews, useStartView } from "../nav";
 import { getJson, isChanged, postFile, postJson } from "../api";
 import type { Me } from "../api";
@@ -510,7 +511,7 @@ function Templates(props: {
   const [fault, setFault] = useState<Fault>(null);
   const [busy, setBusy] = useState(false);
   async function archive({ id, title }: PriceTemplate) {
-    if (!window.confirm(p.listArchiveAsk(title))) return;
+    if (!(await askFirst(p.listArchiveAsk(title)))) return;
     setBusy(true);
     setFault(null);
     try {

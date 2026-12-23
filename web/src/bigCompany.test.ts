@@ -77,6 +77,12 @@ test("карточка клиента называет число заказов
   await act(async () => more()!.click());
   expect(net.asked.at(-1)).toEqual({ client_id: 7, offset: 50 });
   expect(new Set(lines()).size).toBe(100);
+  // Отказ «Нового заказа» стоит у кнопки: под 100 заказами его и кнопку разом не видно (круг 71).
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+  await act(async () => ends.querySelector("button")!.click());
+  vi.unstubAllGlobals();
+  expect(ends.nextElementSibling!.matches("[role=alert]")).toBe(true);
+  expect(document.querySelectorAll("[role=alert]")).toHaveLength(1);
 });
 
 test("5 заказов и меньше: лишнего числа и кнопки нет", async () => {

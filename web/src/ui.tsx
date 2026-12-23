@@ -14,6 +14,8 @@ import { createPortal } from "react-dom";
 import { CircleHelp, Ellipsis, Eye, EyeOff, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
+import { askFirst, setAsker } from "./ask";
+import type { Question } from "./ask";
 import { formatCount, groupSum } from "./format";
 import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
@@ -383,6 +385,8 @@ export function Modal(props: {
   wide?: boolean;
   // Окно-карточка: свойства слева, работа справа.
   xl?: boolean;
+  // Окно-вопрос: уже остальных.
+  ask?: boolean;
   sticky?: boolean;
   // Окно, которое сохраняет само: закрытие ждёт ответ. false — не сохранилось, окно остаётся.
   beforeClose?: () => Promise<boolean>;
@@ -410,7 +414,7 @@ export function Modal(props: {
   async function leave() {
     const ready = props.beforeClose
       ? await props.beforeClose()
-      : !hasTyped(box.current) || window.confirm(t.leaveTyped);
+      : !hasTyped(box.current) || (await askFirst(t.leaveTyped));
     if (ready) box.current?.close();
     else setStayed((value) => value + 1);
   }
@@ -448,7 +452,9 @@ export function Modal(props: {
     <dialog
       ref={box}
       tabIndex={-1}
-      className={["modal", props.wide && "wide", props.xl && "xl"].filter(Boolean).join(" ")}
+      className={["modal", props.wide && "wide", props.xl && "xl", props.ask && "ask"]
+        .filter(Boolean)
+        .join(" ")}
       aria-labelledby={heading}
       onClose={(event) => {
         // React поднимает «close» к окну снаружи: «Отмена заказа» закрывала и сам заказ (T62).
@@ -479,6 +485,80 @@ export function Modal(props: {
       </header>
       <div className="modal-body">{props.children}</div>
     </dialog>
+  );
+}
+
+// Второе нажатие двойного щелчка не отвечает на вопрос, который только что встал под пальцем.
+const ASK_MS = 350;
+
+// Место для вопросов askFirst (D-250). Стоит рядом с разделами: блокировка экрана убирает и вопрос.
+export function AskHost() {
+  const [asked, setAsked] = useState<{ question: Question; answer: (yes: boolean) => void }>();
+  const waits = useRef<(yes: boolean) => void>(undefined);
+  useEffect(() => {
+    setAsker(
+      (question) =>
+        new Promise((answer) => {
+          waits.current?.(false);
+          waits.current = answer;
+          setAsked({ question, answer });
+        }),
+    );
+    return () => {
+      setAsker(null);
+      waits.current?.(false);
+    };
+  }, []);
+  if (!asked) return null;
+  return (
+    <AskWindow
+      question={asked.question}
+      onAnswer={(yes) => {
+        setAsked(undefined);
+        asked.answer(yes);
+      }}
+    />
+  );
+}
+
+function AskWindow(props: { question: Question; onAnswer: (yes: boolean) => void }) {
+  const { title, text, yes, danger } = props.question;
+  const agreed = useRef(false);
+  const born = useRef(0);
+  const first = useRef<HTMLButtonElement>(null);
+  // Enter отвечает «да», как в окне браузера. Опасный шаг ждёт осознанного нажатия: фокус на «Назад».
+  useEffect(() => {
+    born.current = performance.now();
+    first.current?.focus();
+  }, []);
+  // Закрывает само окно: браузер возвращает фокус на кнопку, которая спросила.
+  const close = (button: HTMLElement) => button.closest("dialog")?.close();
+  return (
+    <Modal title={title} ask sticky onClose={() => props.onAnswer(agreed.current)}>
+      {text && <p>{text}</p>}
+      <div className="actions">
+        <button
+          ref={danger ? first : undefined}
+          className="ghost"
+          type="button"
+          onClick={(event) => close(event.currentTarget)}
+        >
+          {t.back}
+        </button>
+        <button
+          ref={danger ? undefined : first}
+          className={danger ? "primary compact danger" : "primary compact"}
+          type="button"
+          onClick={(event) => {
+            if (event.timeStamp - born.current < ASK_MS) return;
+            agreed.current = true;
+            close(event.currentTarget);
+          }}
+        >
+          {yes}
+        </button>
+      </div>
+    </Modal>
   );
 }
 

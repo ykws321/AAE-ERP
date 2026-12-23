@@ -238,13 +238,14 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           )}
         </div>
       )}
+      {/* Отказ стоит у кнопки: под списком на 50 заказов её уже не видно (T62, круг 71). */}
+      {error && <ErrorLine text={error} />}
       <ClientOrderList
         clientId={props.clientId}
         last={data.orders}
         total={data.orders_total}
         onOpen={props.onOpen}
       />
-      {error && <ErrorLine text={error} />}
     </section>
   );
 }

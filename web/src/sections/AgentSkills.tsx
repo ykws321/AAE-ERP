@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { BadgeCheck, FlaskConical, Plus } from "lucide-react";
+import { askFirst } from "../ask";
+import type { Question } from "../ask";
 import { getJson, postJson } from "../api";
 import { formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
@@ -147,8 +149,8 @@ function SkillWindow(props: {
     };
   }, [props.id, again]);
 
-  async function send(at: string, path: string, body: object, ask = "") {
-    if (ask && !window.confirm(ask)) return;
+  async function send(at: string, path: string, body: object, ask?: Question) {
+    if (ask && !(await askFirst(ask))) return;
     setBusy(true);
     setFault(null);
     try {

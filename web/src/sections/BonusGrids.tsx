@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, isChanged, postJson } from "../api";
 import {
   firstDay,
@@ -570,8 +571,8 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                       type="button"
                       className="ghost compact"
                       disabled={busy}
-                      onClick={() => {
-                        if (!window.confirm(b.removeAsk(item.name))) return;
+                      onClick={async () => {
+                        if (!(await askFirst(b.removeAsk(item.name)))) return;
                         void act(async () => {
                           await postJson(`${API}/grids/${item.id}/delete`);
                           return null;

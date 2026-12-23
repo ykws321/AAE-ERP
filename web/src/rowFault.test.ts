@@ -5,6 +5,7 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
 import type { Me } from "./api";
 import { StartView } from "./nav";
 import { t } from "./strings";
@@ -127,7 +128,7 @@ beforeEach(() => {
   posts = [];
   reply = null;
   Element.prototype.scrollIntoView = () => undefined;
-  vi.stubGlobal("confirm", () => true);
+  setAsker(async () => true);
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {

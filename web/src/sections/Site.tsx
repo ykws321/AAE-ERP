@@ -5,6 +5,7 @@ import {
   ImagePlus,
   Link2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -12,6 +13,7 @@ import {
   Unlink,
   Upload,
 } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, isChanged, postJson, upload } from "../api";
 import { DOT, formatMoment } from "../format";
 import { problemText, useAgain, useReveal } from "../hooks";
@@ -1132,7 +1134,7 @@ function LeadsPart({ state }: { state: SiteState }) {
       hint={s.leadsHint}
       actions={
         <button className="ghost compact with-icon" type="button" disabled={busy} onClick={poll}>
-          <RotateCcw aria-hidden="true" />
+          <RefreshCw aria-hidden="true" />
           {s.leadsPoll}
         </button>
       }
@@ -1481,9 +1483,9 @@ export default function Site() {
         <VersionsPart
           state={state}
           busy={Boolean(busy)}
-          onRestore={(id, refused) => {
+          onRestore={async (id, refused) => {
             const loses = dirty || state.unpublished.length > 0;
-            if (loses && !window.confirm(s.restoreAsk)) return;
+            if (loses && !(await askFirst(s.restoreAsk))) return;
             run(
               "restore",
               async () => {

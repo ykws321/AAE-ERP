@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson, upload } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
 import { problemText, refusal, useAgain, useDebounced, useList } from "../hooks";
@@ -251,7 +252,7 @@ function ProspectCard(props: {
   ].filter(Boolean);
 
   async function reject() {
-    if (!window.confirm(p.rejectAsk)) return;
+    if (!(await askFirst(p.rejectAsk))) return;
     setBusy(true);
     setFault(null);
     try {

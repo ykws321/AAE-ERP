@@ -4,10 +4,12 @@ import { Bot, Mic, Square } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { problemText } from "../hooks";
 import { quoted } from "../format";
+import { copyText } from "../messages";
 import { t } from "../strings";
 import type { AgentDraft, FileRef } from "../types";
 import { MAX_SECONDS, canRecord, clockText, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
+import { ErrorLine } from "../ui";
 
 type Box = { draft: AgentDraft | null };
 type Spoken = Box & { instruction: string };
@@ -29,6 +31,7 @@ export default function DraftPanel(props: {
   const [redo, setRedo] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [copied, setCopied] = useState(false);
+  const [uncopied, setUncopied] = useState(false);
   // Номер черновика, файлы которого сотрудник уже приложил.
   const [attached, setAttached] = useState(0);
   // Правка голосом: текст, который система услышала в записи. id — сообщение клиента.
@@ -104,13 +107,10 @@ export default function DraftPanel(props: {
   }
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
+    const done = await copyText(text);
+    setCopied(done);
+    setUncopied(!done);
+    if (done) window.setTimeout(() => setCopied(false), 2000);
   }
 
   function sendRedo(event: FormEvent) {
@@ -129,12 +129,7 @@ export default function DraftPanel(props: {
       </header>
       {busy && <p className="muted">{hearing ? t.agent.hearing : t.agent.writing}</p>}
       {!busy && error && (
-        <p className="draft-note">
-          {error}{" "}
-          <button className="link" type="button" onClick={() => void ask("")}>
-            {t.agent.retry}
-          </button>
-        </p>
+        <ErrorLine text={error} onRetry={() => void ask("")} retryText={t.agent.retry} />
       )}
       {!busy && live?.status === "handoff" && (
         <p className="draft-note">
@@ -153,6 +148,7 @@ export default function DraftPanel(props: {
               {t.agent.files(live.files.map((file) => quoted(file.title)).join(", "))}
             </p>
           )}
+          {uncopied && <ErrorLine text={t.chat.copyFailed} />}
           <div className="actions">
             {props.canSend && (
               <button
@@ -240,7 +236,7 @@ export default function DraftPanel(props: {
               </div>
             </form>
           )}
-          {micError && <p className="draft-note">{micError}</p>}
+          {micError && <ErrorLine text={micError} />}
         </>
       )}
     </aside>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { DOT, fold, formatCount, formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
@@ -101,7 +102,7 @@ function IndustryEditor(props: {
   }
 
   async function archive() {
-    if (!start || !window.confirm(p.industryArchiveAsk(start.name))) return;
+    if (!start || !(await askFirst(p.industryArchiveAsk(start.name)))) return;
     setBusy(true);
     try {
       props.onClose(await postJson<PriceSetup>(`${API}/industries/${start.id}/archive`));

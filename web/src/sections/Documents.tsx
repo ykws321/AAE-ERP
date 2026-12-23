@@ -1,3 +1,4 @@
+import { askFirst } from "../ask";
 import { DOT, formatDate } from "../format";
 import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -137,8 +138,8 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
     void run(() => postJson(`${API}/${file.id}`, onlyChanged(body, kept)));
   }
 
-  function toggleArchive() {
-    if (!file.archived && !window.confirm(l.archiveAsk)) return;
+  async function toggleArchive() {
+    if (!file.archived && !(await askFirst(l.archiveAsk))) return;
     // Правки карточки пишутся вместе с архивом, а не пропадают (D-210).
     void run(async () => {
       if (!same(body, kept)) await postJson(`${API}/${file.id}`, onlyChanged(body, kept));

@@ -758,7 +758,7 @@ p.muted.pair-note {
 .field input,
 .field select {
   width: 100%;
-  min-height: 46px;
+  min-height: 44px;
   padding: 0 14px;
   font-size: var(--t-m);
   color: var(--ink);
@@ -1195,6 +1195,10 @@ p.error-line {
 }
 .modal.wide {
   width: min(920px, calc(100% - 32px));
+}
+/* Вопрос короткий: в окне обычной ширины 1 строка и 2 кнопки терялись бы. */
+.modal.ask {
+  width: min(440px, calc(100% - 32px));
 }
 /* Пока данные загружаются, окно уже почти своего роста: оно не прыгает из полоски в карточку. */
 .modal:has(> .modal-body > p.muted:only-child) {
@@ -2894,7 +2898,8 @@ p.qr-done {
     grid-column: 1 / -1;
   }
   .modal,
-  .modal.wide {
+  .modal.wide,
+  .modal.ask {
     width: 100%;
     max-width: none;
     max-height: 92dvh;
@@ -2978,7 +2983,7 @@ p.qr-done {
 .msg.stuck {
   border-color: var(--danger);
 }
-.chat-msgs .msg .msg-problem {
+.chat-msgs .msg :is(.msg-problem, .error) {
   color: var(--danger);
 }
 .msg-actions {
@@ -5179,8 +5184,8 @@ p.order-cancelled {
 .stepper .icon-button {
   width: 36px;
   min-width: 36px;
-  height: 36px;
-  min-height: 36px;
+  height: 40px;
+  min-height: 40px;
 }
 .switch.small button {
   min-height: 28px;
@@ -6557,7 +6562,7 @@ button.stat-tile:hover {
 }
 .day-load th,
 .day-load td {
-  padding: 8px 6px;
+  padding: 10px 6px;
 }
 .day-load td:first-child {
   white-space: normal;
@@ -6581,6 +6586,10 @@ button.stat-tile:hover {
   align-items: center;
   justify-content: space-between;
   color: var(--ink-2);
+}
+/* Кнопка в мелкой строке — обычная кнопка: её текст не мельче соседних. */
+.day-line > .ghost {
+  font-size: var(--t-m);
 }
 .day-load-name {
   display: grid;
@@ -7306,7 +7315,7 @@ select:not([multiple]):not([size]) {
 }
 .site-field textarea {
   width: 100%;
-  min-height: 46px;
+  min-height: 44px;
   padding: 10px 14px;
   font: inherit;
   font-size: var(--t-m);
@@ -7461,7 +7470,7 @@ select:not([multiple]):not([size]) {
   display: flex;
   gap: 10px;
   align-items: center;
-  min-height: 46px;
+  min-height: 44px;
   font-size: var(--t-m);
 }
 .site-check input {

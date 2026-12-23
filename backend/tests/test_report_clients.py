@@ -65,7 +65,29 @@ def test_churned_when_last_shipment_plus_lost_days_falls_in_the_period():
     ]
     gone = m.churned(orders, start, END, lost)
     assert sorted(gone) == [1, 2, 6] and gone[6]["owner_id"] == 2
-    assert m.churn(3, 12) == Decimal("25.0") and m.churn(1, 0) is None
+
+
+def test_churn_never_exceeds_the_clients_of_the_period_start():
+    """Отток 138,9% (T62, круг 71): ушедших делили на клиентов, среди которых их нет."""
+    start, lost = date(2026, 11, 1), 180
+    orders = [
+        row(1, start - timedelta(days=lost)),  # ушёл 1 ноября: на начало ещё клиент — граница
+        row(2, END - timedelta(days=lost)),  # ушёл 30 ноября
+        row(3, start - timedelta(days=1)),  # покупал накануне — остался
+        row(4, start - timedelta(days=100)),
+        row(4, start + timedelta(days=3)),  # купил в периоде — остался
+        row(5, start - timedelta(days=lost + 1)),  # потерян раньше — не в счёт
+        row(6, start),  # первый раз купил в первый день периода — на начало не клиент
+    ]
+    gone = m.churned(orders, start, END, lost)
+    assert sorted(gone) == [1, 2]
+    assert m.churn(orders, gone, start, lost) == Decimal("50.0")
+    # Длинный период: клиент 6 пришёл и ушёл внутри него. В оттоке его нет, доля не больше 100%.
+    late = date(2027, 6, 30)
+    gone = m.churned(orders, start, late, lost)
+    assert sorted(gone) == [1, 2, 3, 4, 6]
+    assert m.churn(orders, gone, start, lost) == Decimal("100.0")
+    assert m.churn([], {}, start, lost) is None
 
 
 def test_client_value_takes_twelve_months():
@@ -161,8 +183,8 @@ def test_sales_and_clients_panels_count_new_gone_and_reply_time(client, staff, g
 
     clients = client.get(f"{URL}/clients", period).json()
     found = tiles(clients)
-    # Ушёл 1 клиент; на начало ноября активна 1 пекарня (отгрузка 20 октября): отток 100%.
-    assert (found["churned"], found["churn"]) == (1, "100.0")
+    # На начало ноября 2 клиента: пекарня и магазин. Ушёл магазин: отток 50%.
+    assert (found["churned"], found["churn"]) == (1, "50.0")
     top = {row["client"]: row for row in table(clients, "top")["rows"]}
     assert top["Проба пекарня"]["client_value"] == "200.00"
     assert top["Проба пекарня"]["xyz"] == "Z" and top["Проба кафе"]["xyz"] == "Z"

@@ -5,6 +5,8 @@ import type { ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
+import type { Question } from "./ask";
 import type { Me } from "./api";
 import { StartView } from "./nav";
 import { t } from "./strings";
@@ -23,7 +25,7 @@ let gets: string[];
 let reads: Record<string, unknown>;
 let answers: Record<string, unknown>;
 let agrees: boolean;
-let asked: string[];
+let asked: Question[];
 
 const text = () => document.body.textContent ?? "";
 const bar = () => document.querySelector(".undo-bar");
@@ -55,10 +57,10 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   Element.prototype.scrollIntoView = () => undefined;
-  window.confirm = (question?: string) => {
-    asked.push(question ?? "");
+  setAsker(async (question) => {
+    asked.push(question);
     return agrees;
-  };
+  });
   vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
     const [place] = path.replace(API, "").split("?");
     const headers = { "content-type": "application/json" };
@@ -415,7 +417,7 @@ test("окно сделки: свою отметку «Готово» снима
 // ---------- Шаг без пути назад спрашивает ----------
 
 // «Нет» ничего не шлёт, «Да» шлёт. Вопрос называет последствие.
-async function asks(open: () => HTMLElement | undefined, question: string, path: string) {
+async function asks(open: () => HTMLElement | undefined, question: Question, path: string) {
   agrees = false;
   await click(open());
   expect(asked).toEqual([question]);

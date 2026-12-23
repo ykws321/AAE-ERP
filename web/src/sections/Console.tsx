@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
 import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
@@ -324,7 +325,7 @@ function VoiceBlock({ turn }: { turn: number }) {
     if (!state) return;
     // Звук клиентов пойдёт внешней службе: человек подтверждает это решение.
     const outward = provider === "elevenlabs" && state.provider !== "elevenlabs";
-    if (outward && !window.confirm(t.console.voiceAsk)) return;
+    if (outward && !(await askFirst(t.console.voiceAsk))) return;
     setBusy(true);
     setNote("");
     try {
@@ -638,7 +639,7 @@ export default function Console() {
   };
 
   async function clear(name: string) {
-    if (!window.confirm(t.console.clearAsk)) return;
+    if (!(await askFirst(t.console.clearAsk))) return;
     setBusy(true);
     setFault(null);
     try {

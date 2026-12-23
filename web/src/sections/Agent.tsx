@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { OctagonX, Pause, Pencil, Play, Plus, Power, Search } from "lucide-react";
+import { askFirst } from "../ask";
+import type { Question } from "../ask";
 import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
@@ -70,7 +72,7 @@ export default function Agent({ me }: { me: Me }) {
   }, [turn]);
 
   async function flip(stop: boolean) {
-    if (!window.confirm(stop ? p.stopAsk : p.resumeAsk)) return;
+    if (!(await askFirst(stop ? p.stopAsk : p.resumeAsk))) return;
     setBusy(true);
     setError("");
     try {
@@ -169,8 +171,8 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
     };
   }, [props.turn, again]);
 
-  async function act(launch: AgentLaunch, path: string, body: object = {}, ask = "") {
-    if (ask && !window.confirm(ask)) return;
+  async function act(launch: AgentLaunch, path: string, body: object = {}, ask?: Question) {
+    if (ask && !(await askFirst(ask))) return;
     setBusy(true);
     setFault(null);
     try {
@@ -794,7 +796,7 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
 
   async function review(value: string) {
     const ask = run.probe ? p.criticalProbeAsk : p.criticalAsk;
-    if (value === "critical" && !window.confirm(ask)) return;
+    if (value === "critical" && !(await askFirst(ask))) return;
     setBusy(true);
     try {
       onReviewed(await postJson<AgentRun>(`${API}/runs/${run.id}/review`, { review: value, note }));
@@ -1040,7 +1042,7 @@ function StudyCard(props: { study: AgentStudy; canEdit: boolean; onChange: () =>
   const digest = t.studyDigests[study.digest || "none"];
 
   async function act(path: "study" | "digest") {
-    if (path === "study" && study.state === "done" && !window.confirm(l.restudyAsk)) return;
+    if (path === "study" && study.state === "done" && !(await askFirst(l.restudyAsk))) return;
     setBusy(true);
     try {
       await postJson<AgentStudy>(`${API}/learning/${study.channel_id}/${path}`);

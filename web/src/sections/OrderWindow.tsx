@@ -20,6 +20,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { askFirst } from "../ask";
 import { browserStore as storage } from "../browser";
 import { ApiError, getJson, isChanged, postJson, upload } from "../api";
 import type { Me } from "../api";
@@ -870,8 +871,8 @@ function OrderActions(props: {
   onRepeat: () => Promise<void>;
 }) {
   const { order } = props;
-  const ask = (step: keyof typeof o.asks, path: string) => {
-    if (window.confirm(o.asks[step])) void props.onRun(path);
+  const ask = async (step: keyof typeof o.asks, path: string) => {
+    if (await askFirst(o.asks[step])) void props.onRun(path);
   };
   // Действия роли по порядку важности. Главное — шаг этапа, остальные стоят рядом или в меню.
   const every: (Action & { key: string })[] = [
@@ -1647,7 +1648,7 @@ function ActionWindow(props: {
                 disabled={props.busy}
                 onClick={() => void props.onRun("/paid")}
               >
-                <Wallet aria-hidden="true" />
+                <Check aria-hidden="true" />
                 {o.confirm}
               </button>
             </div>

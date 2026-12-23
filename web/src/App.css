@@ -107,7 +107,7 @@
 }
 
 .primary {
-  min-height: 48px;
+  min-height: 44px;
   padding: 0 18px;
   margin-top: 6px;
   font-weight: 600;
@@ -118,6 +118,11 @@
   transition:
     transform var(--fast) var(--ease),
     filter var(--fast) var(--ease);
+}
+
+/* Вход — отдельный экран с 1 делом: поля и кнопка крупнее, чем в разделах. */
+.login .primary {
+  min-height: 48px;
 }
 
 .primary:hover {

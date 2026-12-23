@@ -60,6 +60,31 @@ test("«Назад» закрывает окно, затем возвращае�
   await expect(windows).toHaveCount(0);
   await expect(current(page)).toHaveText(views.board);
 
+  // Набранный текст: «Назад» и крестик открывают вопрос CRM поверх окна (D-250). «Назад» и Esc в
+  // вопросе — «нет»: окно и текст на месте. «Закрыть» закрывает оба.
+  await page.getByRole("button", { name: t.deals.newLead }).first().click();
+  const field = windows.locator("input").first();
+  await field.fill("Проба");
+  const question = page.locator("dialog.ask[open]");
+  await page.goBack();
+  await expect(question.getByRole("heading")).toHaveText(t.leaveTyped.title);
+  await expect(question.getByRole("button", { name: t.back, exact: true })).toBeFocused();
+  await page.goBack();
+  await expect(question).toHaveCount(0);
+  await expect(field).toHaveValue("Проба");
+  await windows.getByRole("button", { name: t.close, exact: true }).click();
+  await expect(question).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(field).toHaveValue("Проба");
+  await page.goBack();
+  await expect(question).toHaveCount(1);
+  // Вопрос не слышит нажатие в первые 350 мс: так на него не отвечает двойной щелчок.
+  await page.waitForTimeout(400);
+  await question.getByRole("button", { name: t.leaveTyped.yes }).click();
+  await expect(windows).toHaveCount(0);
+  await expect(current(page)).toHaveText(views.board);
+
   // Окно закрыли крестиком: 1 нажатие «Назад» возвращает прошлое представление.
   await page.getByRole("button", { name: t.deals.newLead }).first().click();
   await expect(windows).toHaveCount(1);

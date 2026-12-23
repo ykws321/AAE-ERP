@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
+import { askFirst } from "../ask";
 import { ApiError, getJson, postJson } from "../api";
 import { DOT, formatDate } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
@@ -300,7 +301,7 @@ function EditPerson(props: {
 
   // Сброс кода: ответ пишется в блоке второго фактора, не в блоке пароля.
   async function resetCode() {
-    if (!window.confirm(t.access.codeResetAsk)) return;
+    if (!(await askFirst(t.access.codeResetAsk))) return;
     setBusy(true);
     setCodeNote(null);
     try {

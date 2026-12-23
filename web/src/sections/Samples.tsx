@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, cleanNumber, formatPack, momentFact } from "../format";
@@ -193,8 +194,8 @@ export function SampleWindow(props: {
                   className="primary"
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    if (!window.confirm(s.issueAsk(nameText(item.client.name)))) return;
+                  onClick={async () => {
+                    if (!(await askFirst(s.issueAsk(nameText(item.client.name))))) return;
                     void run("issue", props.issuePath ?? "", {}, s.status.issued);
                   }}
                 >
@@ -276,8 +277,8 @@ export function SampleWindow(props: {
                   className="ghost danger"
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(s.cancelAsk)) {
+                  onClick={async () => {
+                    if (await askFirst(s.cancelAsk)) {
                       void run("cancel", `${API}/${item.id}/cancel`, {}, s.status.cancelled);
                     }
                   }}

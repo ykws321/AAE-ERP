@@ -5,6 +5,8 @@ import type { ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
+import { setAsker } from "./ask";
+import type { Question } from "./ask";
 import type { Me } from "./api";
 import css from "./sections.css?raw";
 import { t } from "./strings";
@@ -372,7 +374,7 @@ test("профиль клиента: отказ стоит у «Собрать �
 });
 
 test("обмен с 1С: отказ стоит в строке своего склада и своего ключа", async () => {
-  vi.stubGlobal("confirm", () => true);
+  setAsker(async () => true);
   const { default: OnecPart } = await import("./sections/OnecPart");
   await show(createElement(OnecPart));
   const row = () => errors().map((item) => item.closest("li")!.querySelector("b")!.textContent);
@@ -423,9 +425,9 @@ async function eachRow(name: string, row: string, count: number) {
 test("«Утренняя сводка»: отказ стоит у своего получателя, чата, выключателя и формы", async () => {
   const { SummaryBlock } = await import("./sections/SummaryBlock");
   const s = t.summary;
-  const asked: string[] = [];
+  const asked: Question[] = [];
   let agrees = false;
-  vi.stubGlobal("confirm", (question: string) => {
+  setAsker(async (question) => {
     asked.push(question);
     return agrees;
   });
@@ -461,7 +463,7 @@ test("«Утренняя сводка»: отказ стоит у своего �
 });
 
 test("«Попытки входа» и «Номера»: отказ стоит в своей строке", async () => {
-  vi.stubGlobal("confirm", () => true);
+  setAsker(async () => true);
   const { default: Console } = await import("./sections/Console");
   await show(createElement(Console));
   await eachRow(t.console.unlock, "li", 2);
