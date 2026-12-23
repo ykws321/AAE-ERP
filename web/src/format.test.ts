@@ -1,4 +1,4 @@
-import { describe, expect, it, test } from "vitest";
+import { afterEach, describe, expect, it, test, vi } from "vitest";
 import {
   cleanNumber,
   clockOptions,
@@ -9,13 +9,16 @@ import {
   momentFact,
   formatMoney,
   formatStamp,
+  fromLocalInput,
   formatPack,
   formatPhone,
   fromMapping,
   groupSum,
   secondsBetween,
   nextDue,
+  shiftDay,
   toLocalInput,
+  today,
   toMapping,
 } from "./format";
 
@@ -32,8 +35,8 @@ describe("formatPhone", () => {
 describe("formatDate", () => {
   it("shows day, month, year", () => {
     expect(formatDate("2024-06-10")).toBe("10.06.2024");
-    // Момент — день по часам устройства: 02:30 в Алматы ещё вчера по UTC (T62).
-    expect(formatDate(new Date(2026, 11, 2, 2, 30).toISOString())).toBe("02.12.2026");
+    // Момент — день компании: 02:30 в Алматы ещё вчера по UTC (T62).
+    expect(formatDate("2026-12-01T21:30:00Z")).toBe("02.12.2026");
     expect(formatDate("2026-11-30T15:00:00Z")).toBe("30.11.2026");
   });
   it("gives an empty text for no date", () => {
@@ -107,7 +110,7 @@ describe("mapping", () => {
 
 describe("momentFact", () => {
   it("держит дату на строке со своей подписью", () => {
-    const moment = new Date(2026, 11, 22, 16, 36).toISOString();
+    const moment = "2026-12-22T11:36:00Z";
     expect(momentFact("Принята", moment)).toBe("Принята:\u00a022.12\u00a016:36");
   });
 
@@ -117,9 +120,8 @@ describe("momentFact", () => {
 });
 
 describe("formatMoment", () => {
-  it("shows day, month and time by the clock of the device", () => {
-    // Момент собран из местных частей: тест не зависит от часового пояса.
-    const moment = new Date(2026, 10, 30, 18, 5);
+  it("shows day, month and time by the clock of the company", () => {
+    const moment = new Date("2026-11-30T18:05+05:00");
     // Неразрывный пробел: в узкой карточке время не отрывается от даты.
     expect(formatMoment(moment.toISOString())).toBe("30.11\u00a018:05");
   });
@@ -131,7 +133,7 @@ describe("formatMoment", () => {
 
 describe("formatStamp", () => {
   it("shows the year: the journal keeps records for years", () => {
-    const moment = new Date(2026, 10, 30, 18, 5);
+    const moment = new Date("2026-11-30T18:05+05:00");
     expect(formatStamp(moment.toISOString())).toBe("30.11.2026\u00a018:05");
   });
   it("gives an empty text for a bad moment", () => {
@@ -141,7 +143,7 @@ describe("formatStamp", () => {
 
 describe("nextDue", () => {
   const at = (hour: number, minute: number) =>
-    toLocalInput(nextDue(new Date(2026, 11, 31, hour, minute)));
+    toLocalInput(nextDue(new Date(Date.UTC(2026, 11, 31, hour - 5, minute))));
   it("offers the same time tomorrow during the working day", () => {
     expect(at(9, 0)).toBe("2027-01-01T09:00");
     expect(at(14, 35)).toBe("2027-01-01T14:35");
@@ -169,7 +171,7 @@ describe("the deal window", () => {
 
 describe("toLocalInput", () => {
   it("writes the moment in the form of the date and time field", () => {
-    expect(toLocalInput(new Date(2026, 11, 1, 9, 5))).toBe("2026-12-01T09:05");
+    expect(toLocalInput(new Date("2026-12-01T09:05+05:00"))).toBe("2026-12-01T09:05");
   });
 });
 
@@ -270,5 +272,62 @@ describe("cleanNumber", () => {
       .map(([path]) => path);
     expect(Object.keys(files).length).toBeGreaterThan(80);
     expect(own).toEqual(["./format.ts"]);
+  });
+});
+
+// Старый Windows считает Алматы за UTC+6, сотрудник бывает в командировке: время в CRM от этого
+// не меняется (T62, D-216).
+describe("часы компании", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["Asia/Omsk", "Europe/Moscow", "Asia/Almaty", "Pacific/Auckland", "UTC"])(
+    "устройство в поясе %s показывает то же время",
+    (zone) => {
+      vi.stubEnv("TZ", zone);
+      const late = new Date("2026-12-31T18:40:00Z"); // 23:40 в Алматы
+      expect(formatMoment(late.toISOString())).toBe("31.12\u00a023:40");
+      expect(formatStamp("2026-12-31T19:10:00Z")).toBe("01.01.2027\u00a000:10");
+      expect(formatDate("2026-12-31T19:10:00Z")).toBe("01.01.2027");
+      expect(today(late)).toBe("2026-12-31");
+      expect(today(new Date("2026-12-31T19:10:00Z"))).toBe("2027-01-01");
+      expect(toLocalInput(late)).toBe("2026-12-31T23:40");
+      expect(fromLocalInput("2026-12-31T23:40")).toBe("2026-12-31T18:40:00.000Z");
+      expect(toLocalInput(nextDue(late))).toBe("2027-01-01T10:00");
+    },
+  );
+
+  it("пояс в тесте правда меняется", () => {
+    vi.stubEnv("TZ", "Asia/Omsk");
+    expect(new Date("2026-12-31T18:40:00Z").getHours()).toBe(0);
+    vi.stubEnv("TZ", "UTC");
+    expect(new Date("2026-12-31T18:40:00Z").getHours()).toBe(18);
+  });
+
+  it("экран не берёт часы устройства в обход format.ts", () => {
+    const files = import.meta.glob<string>(
+      ["./*.ts", "./*.tsx", "./sections/*.tsx", "!./*.test.ts"],
+      {
+        query: "?raw",
+        import: "default",
+        eager: true,
+      },
+    );
+    expect(Object.keys(files).length).toBeGreaterThan(80);
+    const local =
+      /\.(?:getHours|getMinutes|getTimezoneOffset|toLocale(?:Time|Date)?String)\(|new Date\(\)\.(?:get|toISO)/;
+    const found = Object.entries(files)
+      .flatMap(([file, text]) => text.split("\n").map((line) => [file, line.trim()] as const))
+      .filter(([, line]) => local.test(line) && !line.startsWith("//"));
+    // Имя месяца и сумма на сайте — не часы.
+    expect(found.map(([file]) => file)).toEqual(["./format.ts", "./site.ts"]);
+  });
+});
+
+describe("shiftDay", () => {
+  it("сдвигает день через конец месяца и года", () => {
+    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
+    expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
   });
 });

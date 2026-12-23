@@ -128,6 +128,8 @@ UPLOADS = {
     ".ogg": "audio/ogg",
     ".m4a": "audio/mp4",
 }
+# Фото система узнаёт и по первым байтам. PNG с именем .jpg годится: браузер и WhatsApp его покажут.
+PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
 
 
 # --- Номера ---------------------------------------------------------------------
@@ -768,19 +770,29 @@ def file_kind(mime: str) -> str:
     return group if group in ("image", "video", "audio") else "file"
 
 
+def is_photo(data: bytes) -> bool:
+    """Первые байты — JPG, PNG или WEBP."""
+    return data.startswith(PHOTO_MAGIC) or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+
+
 def check_upload(name: str, data: bytes, *, images_only: bool = False) -> tuple[str, str]:
     """Файл от сотрудника: имя без пути и тип по расширению. Пустой и большой файл — ошибка.
 
-    images_only: только фото (претензия). Другие виды — ответ attachment_type.
+    images_only: только фото (претензия). Не фото — ответ photo_bad, в том числе файл,
+    у которого от фото только имя: на экране и у клиента он не открывается.
     """
     name = Path(str(name or "")).name[:255]
     mime = UPLOADS.get(Path(name).suffix.lower())
-    if mime is None or (images_only and not mime.startswith("image/")):
+    if images_only and not (mime or "").startswith("image/"):
+        raise ApiProblem(422, "photo_bad")
+    if mime is None:
         raise ApiProblem(422, "attachment_type")
     if not data:
         raise ApiProblem(422, "file_required")
     if len(data) > MAX_UPLOAD:
         raise ApiProblem(422, "file_too_big")
+    if mime.startswith("image/") and not is_photo(data):
+        raise ApiProblem(422, "photo_bad")
     return name, mime
 
 

@@ -16,6 +16,7 @@ import {
   ErrorLine,
   Flyout,
   Modal,
+  NoteLine,
   SearchNote,
   SectionHead,
   TextField,
@@ -261,7 +262,7 @@ export default function Documents({ me }: { me: Me }) {
   const [kindMenu, setKindMenu] = useState<HTMLElement | null>(null);
   const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
-  const [notice, setNotice] = useState<string[]>([]);
+  const [added, setAdded] = useState<{ done: number; failed: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const list = useList<LibraryFile, LibraryPage>(
@@ -272,17 +273,18 @@ export default function Documents({ me }: { me: Me }) {
 
   async function add(files: File[]) {
     setBusy(true);
-    const lines: string[] = [];
+    setAdded(null);
+    const failed: string[] = [];
     let done = 0;
     for (const file of files) {
       try {
         await upload(API, file, { kind: newKind });
         done += 1;
       } catch (problem) {
-        lines.push(l.failed(file.name, problemText(problem)));
+        failed.push(l.failed(file.name, problemText(problem)));
       }
     }
-    setNotice([l.uploaded(done), ...lines]);
+    setAdded({ done, failed });
     setBusy(false);
     list.reload();
   }
@@ -359,13 +361,11 @@ export default function Documents({ me }: { me: Me }) {
         </select>
         {list.data && <span className="count num">{l.count(total)}</span>}
       </div>
-      {notice.length > 0 && (
-        <div className="library-notice" role="status">
-          {notice.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
-      )}
+      {/* Отказ стоял в зелёной полосе после «Загружено файлов: 0» и читался как успех (T62). */}
+      {added && added.done > 0 && <NoteLine note={{ ok: true, text: l.uploaded(added.done) }} />}
+      {added?.failed.map((line, index) => (
+        <ErrorLine key={`${index}|${line}`} text={line} acted />
+      ))}
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && !query && !kind && (
         <Empty

@@ -100,20 +100,22 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           <span>
             {o.rhythmLine(data.rhythm.interval_days, formatDate(data.rhythm.expected_on))}
           </span>
-          <span
-            className={data.rhythm.status === "active" ? "badge" : "badge status-refused"}
-            title={t.rhythm.days(data.rhythm.days, data.rhythm.threshold_days)}
-          >
+          <span className={data.rhythm.status === "active" ? "badge" : "badge status-refused"}>
             {t.rhythmStatus[data.rhythm.status]}
           </span>
+          {data.rhythm.status !== "active" && (
+            <span className="num">
+              {t.rhythm.days(data.rhythm.days, data.rhythm.threshold_days)}
+            </span>
+          )}
         </p>
       )}
       <p className="order-debt">
-        <span title={o.debtHint}>
+        <span>
           {o.debt}: <b className="num">{money(data.debt)}</b>
         </span>
         {data.free_limit !== null && (
-          <span title={o.freeLimitHint}>
+          <span>
             {o.freeLimit}: <b className="num">{money(data.free_limit)}</b>
           </span>
         )}
@@ -123,6 +125,12 @@ export default function OrdersPart(props: { clientId: number; onOpen: (orderId: 
           </span>
         )}
       </p>
+      {/* Пояснение стояло в подсказке мыши: на телефоне его не было (T62). */}
+      {(data.free_limit !== null || Number(data.debt) > 0) && (
+        <p className="form-hint">
+          {data.free_limit === null ? o.debtHint : `${o.debtHint} ${o.freeLimitHint}`}
+        </p>
+      )}
       {data.orders.length > 0 && (
         <ul className="merges">
           {data.orders.map((row) => (

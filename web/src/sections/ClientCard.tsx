@@ -392,7 +392,6 @@ export default function ClientCard(props: {
                     className="link"
                     type="button"
                     disabled={busy}
-                    title={t.clients.merges.hint}
                     onClick={() => void undo(merge)}
                   >
                     {t.clients.merges.undo}
@@ -401,6 +400,9 @@ export default function ClientCard(props: {
               </li>
             ))}
           </ul>
+          {props.canUndo && merges.some((merge) => !merge.undone) && (
+            <p className="form-hint">{t.clients.merges.hint}</p>
+          )}
           {error && <ErrorLine text={error} />}
         </section>
       )}

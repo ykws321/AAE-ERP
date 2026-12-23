@@ -6,6 +6,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
 import appCss from "./App.css?raw";
+import sectionsCss from "./sections.css?raw";
 import { useReveal } from "./hooks";
 import Payments from "./sections/Payments";
 import { t } from "./strings";
@@ -88,6 +89,18 @@ test("каждая раскрываемая строка списка зовёт
     const lists = code.match(/<li[^>]*?\sref=\{/g) ?? [];
     expect([file, lists.length]).toEqual([file, file.includes("Site") ? 2 : 1]);
   }
+});
+
+// Поле окна уходило под полосу кнопок, меню телефона вставало над клавиатурой (T62, круг 56).
+test("поле, в которое печатают, видно: место под кнопки окна, меню над клавиатурой скрыто", () => {
+  const bodies = [...sectionsCss.matchAll(/\.modal-body \{([^}]*)\}/g)].map(([, rule]) => rule);
+  const pads = bodies.flatMap((rule) => rule.match(/scroll-padding[^;]*/g) ?? []);
+  expect(pads).toEqual(["scroll-padding: 8px 0 88px", "scroll-padding-bottom: 132px"]);
+  const typing = appCss.slice(appCss.indexOf("(max-width: 500px) and (max-height: 560px)"));
+  const [, who, rule] = /\.shell:has\(([^{]*?)\)\s*\.tabbar \{([^}]*)\}/.exec(typing)!;
+  expect(rule).toContain("display: none");
+  expect(who).toContain("textarea:focus");
+  expect(who).toMatch(/input:not\(\[type="checkbox"\][^)]*\):focus/);
 });
 
 test("прокрутка на телефоне оставляет место под верхнюю строку и меню", () => {

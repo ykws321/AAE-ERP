@@ -1177,6 +1177,15 @@
   }
 }
 
+/* Клавиатура телефона открыта: меню вставало над ней и забирало 1/6 оставшегося экрана.
+   Скрыто оно только пока человек печатает: у маленького телефона меню остаётся (T62, круг 56). */
+@media (max-width: 500px) and (max-height: 560px) {
+  .shell:has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="date"]):focus)
+    .tabbar {
+    display: none;
+  }
+}
+
 /* Телефон боком: высоты мало, поэтому шапка уезжает со строками, а меню — 1 строка (T62). */
 @media (max-width: 860px) and (max-height: 480px) and (orientation: landscape) {
   :root:has(.top-band) {

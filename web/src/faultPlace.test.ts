@@ -108,6 +108,7 @@ describe("сторож места ошибки", () => {
       "Chat.tsx Feed",
       "ClientCard.tsx ClientCard",
       "ClientCard.tsx ClientCard",
+      "Documents.tsx Documents",
       "OrderWindow.tsx ActionWindow",
       "PriceIndustries.tsx Hints",
       "Site.tsx ProductForm",

@@ -90,7 +90,9 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
     # Фото: только картинки, до 10 штук. Файл отдаёт раздел «Претензии».
     with_photo = photo(client, item["id"]).json()
     assert [row["name"] for row in with_photo["photos"]] == ["фото.png"]
-    assert photo(client, item["id"], "акт.pdf", b"%PDF").json() == {"error": "attachment_type"}
+    assert photo(client, item["id"], "акт.pdf", b"%PDF").json() == {"error": "photo_bad"}
+    # От фото только имя: раньше файл сохранялся и стоял в претензии битой картинкой (T62).
+    assert photo(client, item["id"], "фото.jpg", b"text").json() == {"error": "photo_bad"}
     picture = client.get(f"{CLAIMS}/{item['id']}/photos/{with_photo['photos'][0]['id']}")
     assert b"".join(picture.streaming_content) == PNG
 

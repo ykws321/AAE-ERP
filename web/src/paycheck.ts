@@ -47,13 +47,6 @@ export function onecPayText(pay: OnecPay): string {
   return p.onecPay(pay.number, formatDate(pay.day), money(pay.total), kind);
 }
 
-// День YYYY-MM-DD через days дней от day.
-export function shiftDay(day: string, days: number): string {
-  const [year, month, date] = day.split("-").map(Number);
-  const moved = new Date(Date.UTC(year, month - 1, date + days));
-  return moved.toISOString().slice(0, 10);
-}
-
 // Напоминание раз в час (T32): «Скрыть» убирает полосу на час. Время скрытия помнит браузер.
 export const REMIND_KEY = "aae.payments.hidden";
 export const REMIND_MS = 3_600_000;
@@ -79,10 +72,4 @@ export function saveHiddenAt(store: Pick<Storage, "setItem"> | null, at: number)
 // (часы устройства перевели назад) полосу не держит.
 export function remindDue(hiddenAt: number, now: number): boolean {
   return hiddenAt <= 0 || hiddenAt > now || now - hiddenAt >= REMIND_MS;
-}
-
-// Сегодня по часам устройства: YYYY-MM-DD.
-export function localToday(now: Date = new Date()): string {
-  const shift = now.getTimezoneOffset() * 60000;
-  return new Date(now.getTime() - shift).toISOString().slice(0, 10);
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate, formatMoment } from "../format";
+import { DOT, formatDate, formatMoment, today } from "../format";
 import {
   problemText,
   useAgain,
@@ -77,12 +77,6 @@ export function OrderMarks({ row }: { row: OrderRow }) {
       )}
     </span>
   );
-}
-
-function today(): string {
-  const now = new Date();
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
 
 // Капсула этапа и тонкая полоса этапов под ней: сколько шагов заказ прошёл.

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, formatDate } from "../format";
+import { DOT, formatDate, today } from "../format";
 import { problemText, useSearch } from "../hooks";
 import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
@@ -27,7 +27,7 @@ export default function PriceSendWindow(props: {
   const [client, setClient] = useState<PriceClient | null>(null);
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
   const [caption, setCaption] = useState(() =>
-    p.defaultCaption(props.title, formatDate(props.priceDate ?? new Date().toISOString())),
+    p.defaultCaption(props.title, formatDate(props.priceDate ?? today())),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

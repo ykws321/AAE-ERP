@@ -17,7 +17,7 @@ from apps.catalog.models import Price, PriceType, Product
 from apps.clients.models import Client
 from apps.deals.models import Deal
 from apps.vault import service as vault
-from apps.website import content, worker
+from apps.website import content, service, worker
 from apps.website.models import Ask, Lead, Photo, Site, Version
 
 from .conftest import do_login, post_json
@@ -277,6 +277,103 @@ def test_not_a_picture_is_refused(client, make_user, site):
     login(client, make_user, Role.MARKETER)
     answer = client.post(f"{URL}/photos", {"file": io.BytesIO(b"%PDF-1.4 not a picture")})
     assert (answer.status_code, answer.json()) == (422, {"error": "photo_bad"})
+    # Пустой файл: раньше ответ говорил «Файл сообщения не найден на сервере» (T62).
+    empty = client.post(f"{URL}/photos", {"file": io.BytesIO(b"")})
+    assert (empty.status_code, empty.json()) == (422, {"error": "file_required"})
+    assert site.calls == []
+
+
+def test_photo_from_a_phone_is_made_smaller_by_the_system(client, make_user, site):
+    """48 мегапикселей и больше 3 МБ: сотрудник не уменьшает фото сам (T62)."""
+    login(client, make_user, Role.MARKETER)
+    out = io.BytesIO()
+    phone = Image.new("RGB", (8000, 6000), (200, 120, 40))
+    exif = phone.getexif()
+    exif[0x0112] = 6  # снято вертикально: поворот записан отдельно
+    phone.save(out, "JPEG", exif=exif)
+    data = out.getvalue() + b"\0" * 4_000_000
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(data)})
+    assert answer.status_code == 200, answer.content
+    puts = [call for call in site.calls if call["method"] == "PUT"]
+    assert [Image.open(io.BytesIO(call["data"])).size for call in puts] == [(960, 1200), (480, 600)]
+    assert all(len(call["data"]) < content.LIMITS["photo_bytes"] for call in puts)
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra", "size", "code"),
+    [("JPEG", {}, (8000, 7000), None), ("JPEG", {}, (8000, 7600), "photo_too_large"),
+     ("JPEG", {}, (50000, 1000), "photo_too_large"),
+     ("JPEG", {"progressive": True}, (8000, 5100), "photo_too_large"),
+     ("JPEG", {"progressive": True}, (4000, 3000), None),
+     ("PNG", {}, (8000, 5100), "photo_too_large"), ("WEBP", {}, (8000, 5100), "photo_too_large")],
+)  # fmt: skip
+def test_the_limit_looks_at_the_source_size(
+    client, make_user, site, monkeypatch, kind, extra, size, code
+):
+    """JPG в несколько проходов декодер держит в памяти целиком: draft его не спасает."""
+    login(client, make_user, Role.MARKETER)
+    out = io.BytesIO()
+    Image.new("RGB", size, (200, 120, 40)).save(out, kind, **extra)
+    read = []
+    real = service.ImageOps.exif_transpose
+    monkeypatch.setattr(
+        service.ImageOps, "exif_transpose", lambda image: read.append(image.size) or real(image)
+    )
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(out.getvalue())})
+    if code:
+        assert (answer.status_code, answer.json(), read) == (422, {"error": code}, [])
+        return
+    assert answer.status_code == 200 and len(read) == 1
+    assert read[0][0] < size[0]  # точки прочитаны уже уменьшенными
+
+
+def jpeg(size=(64, 48), mode="RGB", **extra) -> bytes:
+    out = io.BytesIO()
+    Image.new(mode, size).save(out, "JPEG", **extra)
+    return out.getvalue()
+
+
+def by_colors(data: bytes) -> bytes:
+    """Обычный JPG, где цвета идут отдельными проходами: метки progressive у него нет."""
+    whole = bytes.fromhex("ffda000c03010002110311003f00")
+    assert data.count(whole) == 1
+    return data.replace(whole, bytes.fromhex("ffda0008010100003f00"))
+
+
+def test_colors_in_separate_passes_have_the_common_limit(client, make_user, site):
+    login(client, make_user, Role.MARKETER)
+    data = by_colors(jpeg((8000, 5100)))
+    assert not Image.open(io.BytesIO(data)).info.get("progressive")
+    answer = client.post(f"{URL}/photos", {"file": io.BytesIO(data)})
+    assert (answer.status_code, answer.json()) == (422, {"error": "photo_too_large"})
+
+
+def test_one_pass_is_read_from_the_file_itself():
+    assert service._one_pass(jpeg()) and service._one_pass(jpeg(mode="L"))
+    assert service._one_pass(jpeg(exif=b"Exif\x00\x00" + b"\xff\xda" * 40, comment=b"\xff\xc2"))
+    for bad in (
+        jpeg(progressive=True),
+        by_colors(jpeg()),
+        jpeg()[:200],  # до точек не дошли
+        # Метка без длины: за ней progressive, а чтение «с длиной» перепрыгнуло бы его.
+        b"\xff\xd8\xff\xd0" + jpeg(progressive=True)[2:].ljust(0xFFDF, b"\0") + jpeg()[2:],
+        b"\xff\xd8\xff\xd0\x00\x04\x00\x00" + jpeg()[2:],
+        jpeg()[:2] + b"\x00" + jpeg()[2:],  # мусор между метками
+        jpeg()[:2] + b"\xff\xfe\x00\x00" + jpeg()[2:],  # длина 0
+        b"",
+    ):
+        assert not service._one_pass(bad)
+
+
+def test_too_large_photo_says_so(client, make_user, site, monkeypatch):
+    login(client, make_user, Role.MARKETER)
+    send = lambda: client.post(f"{URL}/photos", {"file": io.BytesIO(png())}).json()  # noqa: E731
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "MAX_PIXELS", 1200 * 900 - 1)
+        assert send() == {"error": "photo_too_large"}
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "MAX_PHOTO", len(png()) - 1)
+        assert send() == {"error": "photo_too_large"}
     assert site.calls == []
 
 

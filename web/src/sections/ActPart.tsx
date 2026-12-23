@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { FileText } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
+import { today } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
@@ -12,12 +13,6 @@ import { ErrorLine, Reading } from "../ui";
 const a = t.clients.acts;
 // Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
 const EVERY_MS = 20000;
-
-function today(): string {
-  const now = new Date();
-  const shift = now.getTimezoneOffset() * 60000;
-  return new Date(now.getTime() - shift).toISOString().slice(0, 10);
-}
 
 // Акт сверки в карточке клиента (A-031): период, запрос в 1С, готовые файлы.
 export default function ActPart(props: { clientId: number }) {

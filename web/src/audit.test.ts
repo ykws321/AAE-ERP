@@ -3,6 +3,7 @@ import {
   AUDIT_GROUPS,
   auditViews,
   detailText,
+  emptyHint,
   fieldValue,
   objectTarget,
   objectText,
@@ -71,5 +72,15 @@ describe("журнал действий", () => {
     expect(detailText("orders.moved", "to", "unknown_stage")).toBe("unknown_stage");
     expect(detailText("orders.moved", "to", "toString")).toBe("toString");
     expect(detailText("orders.moved", "total", true)).toBe("да");
+  });
+});
+
+describe("emptyHint", () => {
+  it("начало позже конца — не «событий не было»", () => {
+    expect(emptyHint("2026-12-20", "2026-12-10", true)).toBe(t.audit.reversed);
+    expect(emptyHint("2026-12-10", "2026-12-10", true)).toBe(t.audit.emptyHint);
+    expect(emptyHint("2026-12-20", "", true)).toBe(t.audit.emptyHint);
+    expect(emptyHint("", "2026-12-10", true)).toBe(t.audit.emptyHint);
+    expect(emptyHint("", "", false)).toBeUndefined();
   });
 });

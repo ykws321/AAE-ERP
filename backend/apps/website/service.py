@@ -44,6 +44,12 @@ PHOTO_SIZES = {"l": (960, 1200), "s": (480, 600)}
 THUMB_SIZE = (160, 200)
 PHOTO_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_PIXELS = 40_000_000
+# Обычный JPG с телефона (48–50 мегапикселей) читается сразу уменьшенным. JPG в несколько проходов
+# декодер держит в памяти целиком, поэтому для него предел общий, MAX_PIXELS.
+MAX_PHONE_PIXELS = 60_000_000
+# Файл с телефона весит 4–12 МБ. Система сама уменьшает его: предел сайта (photo_bytes) — для
+# готовых копий, а не для того, что выбрал сотрудник (T62).
+MAX_PHOTO = 16 * 1024 * 1024
 # Адрес сайта: https. http — только для проверки на своём компьютере.
 SITE_URL = re.compile(
     r"^(https://[a-z0-9.-]+\.[a-z]{2,}|http://(localhost|127\.0\.0\.1)(:\d{2,5})?)/?$", re.I
@@ -268,18 +274,52 @@ def _webp(image: Image.Image, size: tuple[int, int], quality: int) -> bytes:
     return out.getvalue()
 
 
+# Метки JPG с длиной, которые стоят до точек: таблицы, интервал, данные программ, заметка.
+JPEG_TABLES = {0xC4, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)}
+
+
+def _one_pass(data: bytes) -> bool:
+    """JPG пишет все цвета за 1 проход: декодер читает его по строкам и сразу уменьшает.
+
+    Остальные виды он держит в памяти целиком. Смотрим строение файла, как сам декодер; что
+    непонятно — не 1 проход.
+    """
+    at, colors = 2, 0
+    while data[at : at + 1] == b"\xff" and at + 10 <= len(data):
+        kind, size = data[at + 1], int.from_bytes(data[at + 2 : at + 4])
+        if kind == 0xDA:  # начало точек: сколько цветов в первом проходе
+            return colors > 0 and data[at + 4] == colors
+        if kind in (0xC0, 0xC1):
+            colors = data[at + 9]
+        elif kind not in JPEG_TABLES:
+            return False
+        at += 2 + size
+    return False
+
+
 def upload_photo(user, data: bytes, *, request=None) -> dict:
     """Фото товара на сайт: обрезка под карточку 4:5, 2 размера webp. Ответ — путь фото."""
     if not data:
-        raise ApiProblem(422, "no_file")
-    if len(data) > content.LIMITS["photo_bytes"]:
+        raise ApiProblem(422, "file_required")
+    if len(data) > MAX_PHOTO:
         raise ApiProblem(422, "photo_too_large")
     try:
         image = Image.open(io.BytesIO(data))
-        if image.format not in PHOTO_FORMATS or image.width * image.height > MAX_PIXELS:
+        if image.format not in PHOTO_FORMATS:
             raise ApiProblem(422, "photo_bad")
+        # Предел сверяется с исходным размером, до чтения точек: после draft размер уже меньше.
+        phone = image.format == "JPEG" and _one_pass(data)
+        if image.width * image.height > (MAX_PHONE_PIXELS if phone else MAX_PIXELS):
+            raise ApiProblem(422, "photo_too_large")
+        # Сторона с запасом: фото с телефона бывает повёрнуто.
+        image.draft("RGB", (max(PHOTO_SIZES["l"]),) * 2)
+        # Узкую длинную картинку draft не уменьшает: она останется большой.
+        if image.width * image.height > MAX_PIXELS:
+            raise ApiProblem(422, "photo_too_large")
         image = ImageOps.exif_transpose(image).convert("RGB")
-    except UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError:
+    except Image.DecompressionBombError:
+        raise ApiProblem(422, "photo_too_large") from None
+    except UnidentifiedImageError, OSError, ValueError:
         raise ApiProblem(422, "photo_bad") from None
     sha = hashlib.sha256(data).hexdigest()[:32]
     site = get_site()

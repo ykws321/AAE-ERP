@@ -66,7 +66,7 @@ describe("fillText", () => {
 
 describe("sampleValues", () => {
   it("gives tomorrow as the due date, also at the end of a month", () => {
-    const values = sampleValues(new Date(2026, 11, 31, 23, 30), {
+    const values = sampleValues(new Date("2026-12-31T23:30+05:00"), {
       product: "Какао 1 кг",
       products: "Какао 1 кг, Глазурь 5 кг",
       prices: "• Какао 1 кг — 5 000 ₸",

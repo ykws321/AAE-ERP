@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { getJson, postJson } from "../api";
 import { useViews, useStartView } from "../nav";
-import { formatDate } from "../format";
+import { formatDate, shiftDay, today } from "../format";
 import { problemText, usePulse, useReveal } from "../hooks";
 import { money } from "../orders";
-import { METHODS, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
+import { METHODS, onecText, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { Me } from "../api";
 import type { PayCheck, PayChecks } from "../types";
@@ -26,7 +26,7 @@ type Mark = { state: string; method?: string; wait_until?: string; note?: string
 // Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки за день и перенесённых.
 export default function Payments(props: { me: Me }) {
   const [scope, setScope] = useStartView("day");
-  const [day, setDay] = useState(localToday);
+  const [day, setDay] = useState(() => today());
   const [data, setData] = useState<PayChecks | null>(null);
   // Отметка не записана: отказ стоит в строке оплаты, пока человек не отметит снова или не уйдёт
   // с этого дня. Вверху списка его принимали за отказ всей страницы (T62, круг 45).
@@ -103,7 +103,7 @@ export default function Payments(props: { me: Me }) {
             <input
               type="date"
               value={day}
-              max={shiftDay(localToday(), 1)}
+              max={shiftDay(today(), 1)}
               onChange={(event) => event.target.value && setDay(event.target.value)}
             />
           </label>
@@ -138,7 +138,7 @@ function PayRow(props: {
 }) {
   const { row } = props;
   const [open, setOpen] = useState<"" | "paid" | "waiting">("");
-  const [until, setUntil] = useState(() => shiftDay(localToday(), 1));
+  const [until, setUntil] = useState(() => shiftDay(today(), 1));
   const [note, setNote] = useState(row.note);
   const [busy, setBusy] = useState(false);
   const box = useReveal<HTMLLIElement>(open);
@@ -235,8 +235,8 @@ function PayRow(props: {
               type="date"
               required
               value={until}
-              min={localToday()}
-              max={shiftDay(localToday(), WAIT_MAX_DAYS)}
+              min={today()}
+              max={shiftDay(today(), WAIT_MAX_DAYS)}
               onChange={(event) => setUntil(event.target.value)}
             />
           </label>

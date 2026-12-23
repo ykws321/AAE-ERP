@@ -2,7 +2,14 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { AUDIT_GROUPS, auditViews, detailText, objectTarget, objectText } from "../audit";
+import {
+  AUDIT_GROUPS,
+  auditViews,
+  detailText,
+  emptyHint,
+  objectTarget,
+  objectText,
+} from "../audit";
 import { DOT, formatStamp } from "../format";
 import { problemText, useAgain, useDebounced, useReveal } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
@@ -191,18 +198,24 @@ export default function Audit({ me }: { me: Me }) {
             <input
               type="date"
               value={dayFrom}
+              max={dayTo || undefined}
               onChange={(event) => setDayFrom(event.target.value)}
             />
           </label>
           <label className="day-field">
             <span>{a.dayTo}</span>
-            <input type="date" value={dayTo} onChange={(event) => setDayTo(event.target.value)} />
+            <input
+              type="date"
+              value={dayTo}
+              min={dayFrom || undefined}
+              onChange={(event) => setDayTo(event.target.value)}
+            />
           </label>
         </div>
       </div>
       {(error || rows === null) && <Reading error={error} onRetry={retry} />}
       {rows && rows.length === 0 && (
-        <Empty title={a.empty} hint={filtered ? a.emptyHint : undefined} />
+        <Empty title={a.empty} hint={emptyHint(dayFrom, dayTo, filtered)} />
       )}
       {rows && rows.length > 0 && (
         <div className="rows audit">

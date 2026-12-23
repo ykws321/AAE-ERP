@@ -111,3 +111,9 @@ export function fieldValue(item: unknown): string {
   }
   return typeof item === "object" ? JSON.stringify(item) : String(item);
 }
+
+// Почему записей нет. Начало позже конца — это не «событий не было» (T62).
+export function emptyHint(from: string, to: string, filtered: boolean): string | undefined {
+  if (to && from > to) return t.audit.reversed;
+  return filtered ? t.audit.emptyHint : undefined;
+}
