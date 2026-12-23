@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from config import net
+
 VERSION = "2023-06-01"
 TIMEOUT = 60
 # Уровень усилия модели (output_config.effort). Пусто — уровень модели по умолчанию.
@@ -65,11 +67,11 @@ def complete(system: str, user: str, *, model: str, key: str, max_tokens: int = 
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
-            data = json.loads(response.read(2 * 1024 * 1024))
+            data = net.parse(response.read(2 * 1024 * 1024))
     except urllib.error.HTTPError as problem:
         kinds = {401: "auth", 403: "auth", 429: "busy", 529: "busy"}
         raise LlmError(kinds.get(problem.code, "down" if problem.code >= 500 else "bad")) from None
-    except urllib.error.URLError, TimeoutError, OSError, ValueError:
+    except (*net.LOST, ValueError):
         raise LlmError("down") from None
     if isinstance(data, dict) and data.get("stop_reason") == "max_tokens":
         raise LlmError("cut")  # обрезанный JSON не разобрать: ответ не идёт дальше

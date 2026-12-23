@@ -12,7 +12,6 @@
 8. Лимит номера «номера с перепиской в день» и пауза между сообщениями (D-062).
 """
 
-import json
 import random
 import re
 from datetime import datetime, time, timedelta
@@ -34,6 +33,7 @@ from apps.jobs import service as jobs
 from apps.orders import service as orders
 from apps.printing import service as printing
 from apps.reports import service as reports
+from config import net
 from config.errors import ApiProblem
 
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
@@ -235,12 +235,7 @@ def suggest(user, *, request=None) -> list[dict]:
     """Сегменты от модели ИИ по кнопке маркетолога или РОП. Кампанию из них создаёт человек."""
     _need(user, "campaigns.work")
     text = agent.ask_text(SUGGEST_KIND, SUGGEST_SYSTEM, _summary(), max_tokens=1200)
-    found = re.search(r"\{.*\}", text, re.S)
-    try:
-        data = json.loads(found.group(0)) if found else {}
-    except ValueError:
-        data = {}
-    items = data.get("segments") if isinstance(data, dict) else None
+    items = (net.embedded(text) or {}).get("segments")
     taken: set = set()
     result = []
     for item in items if isinstance(items, list) else []:

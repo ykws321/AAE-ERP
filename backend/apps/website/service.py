@@ -26,6 +26,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
+from config import net
 from config.errors import ApiProblem
 
 from . import content, worker
@@ -437,15 +438,6 @@ def _apply(draft: dict, change) -> dict | None:
     return None
 
 
-def _model_answer(text: str) -> dict:
-    found = re.search(r"\{.*\}", text, re.S)
-    try:
-        data = json.loads(found.group(0)) if found else {}
-    except ValueError:
-        data = {}
-    return data if isinstance(data, dict) else {}
-
-
 def ask(user, text: str, *, request=None) -> dict:
     """Команда агенту сайта. Правка, которая не прошла проверку, в черновик не идёт."""
     text = " ".join(str(text or "").split())[:ASK_MAX]
@@ -455,7 +447,8 @@ def ask(user, text: str, *, request=None) -> dict:
     draft, before = _draft(site)
     prompt = (f"# Поля\n{_field_guide()}\n\n# Черновик\n"
               f"{json.dumps(draft, ensure_ascii=False)}\n\n# Команда\n{text}")  # fmt: skip
-    data = _model_answer(agent.ask_text(AGENT_KIND, AGENT_SYSTEM, prompt, max_tokens=3000))
+    answer = agent.ask_text(AGENT_KIND, AGENT_SYSTEM, prompt, max_tokens=3000)
+    data = net.embedded(answer) or {}
     say = " ".join(str(data.get("say") or "").split())[:600]
     changed = copy.deepcopy(draft)
     changes = data.get("changes") if isinstance(data.get("changes"), list) else []
@@ -516,11 +509,19 @@ def _clean_items(raw) -> list[dict]:
     return rows[:60]
 
 
+def _sent_at(value):
+    """Время заявки. Негодное (30 февраля, нет пояса) — None: заявка важнее её времени."""
+    try:
+        moment = parse_datetime(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return moment if moment and timezone.is_aware(moment) else None
+
+
 def _take(raw: dict) -> Lead:
-    sent = raw.get("at")
     lead = Lead(
         key=str(raw["id"])[:80],
-        sent_at=parse_datetime(sent) if isinstance(sent, str) else None,
+        sent_at=_sent_at(raw.get("at")),
         name=str(raw.get("name") or "")[:80],
         phone=str(raw.get("phone") or "")[:40],
         company=str(raw.get("company") or "")[:120],

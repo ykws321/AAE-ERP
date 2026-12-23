@@ -4,12 +4,13 @@
 платформы в консоли (D-046). Ключ лежит в хранилище ключей и идёт только в заголовок запроса.
 """
 
-import json
 import urllib.error
 import urllib.request
 import uuid
 
 from django.conf import settings
+
+from config import net
 
 MODEL = "scribe_v2"
 MAX_ANSWER = 4 * 1024 * 1024
@@ -68,11 +69,11 @@ def to_text(data: bytes, key: str, *, timeout: float) -> tuple[str, float]:
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-            answer = json.loads(response.read(MAX_ANSWER))
+            answer = net.parse(response.read(MAX_ANSWER))
     except urllib.error.HTTPError as problem:
         default = "down" if problem.code >= 500 else "bad"
         raise Refused(KINDS.get(problem.code, default)) from None
-    except urllib.error.URLError, TimeoutError, OSError, ValueError:
+    except (*net.LOST, ValueError):
         raise Refused("down") from None
     if not isinstance(answer, dict):
         raise Refused("down")

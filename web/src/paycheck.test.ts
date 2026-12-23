@@ -75,12 +75,13 @@ describe("проверка оплат", () => {
       getItem: (key: string) => box.get(key) ?? null,
       setItem: (key: string, value: string) => void box.set(key, value),
     };
-    expect(readHiddenAt(store)).toBe(0);
-    saveHiddenAt(store, at);
-    expect(readHiddenAt(store)).toBe(at);
-    box.set(REMIND_KEY, "вчера");
-    expect(readHiddenAt(store)).toBe(0); // испорченное значение — полоса не держится
-    expect(readHiddenAt(null)).toBe(0);
+    expect(readHiddenAt(store, 5)).toBe(0);
+    saveHiddenAt(store, at, 5);
+    expect(readHiddenAt(store, 5)).toBe(at);
+    expect(readHiddenAt(store, 6)).toBe(0); // «Скрыть» другого сотрудника не действует
+    box.set(`${REMIND_KEY}.5`, "вчера");
+    expect(readHiddenAt(store, 5)).toBe(0); // испорченное значение — полоса не держится
+    expect(readHiddenAt(null, 5)).toBe(0);
   });
 
   it("подписывает оплату 1С в окне заказа", () => {

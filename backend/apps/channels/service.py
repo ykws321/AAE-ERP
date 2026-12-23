@@ -44,6 +44,9 @@ TRANSCRIBE = "channels.transcribe"
 BUSY_PAUSE = 20  # секунд до повтора, когда служба расшифровки занята другим сообщением
 # Фоновое задание: отправка сообщения из системы. Полоса заданий — код номера.
 SEND = "channels.send"
+# Номер сообщения режется по месту в базе: по короткому своё сообщение не узнать, и оно встало
+# бы в диалог второй раз (T62).
+NUMBER_MAX = Message._meta.get_field("remote_id").max_length
 OFFLINE_PAUSE = 30  # секунд до повтора, когда номер не подключён
 # Сообщение ждёт подключения номера не дольше этого времени. Потом — «ошибка».
 OFFLINE_PATIENCE = timedelta(minutes=10)
@@ -2451,7 +2454,7 @@ def _send_mail(message: Message, dialog: Dialog, channel: Channel, data: bytes) 
     sent_at = timezone.now()
     with transaction.atomic():
         Message.objects.filter(pk=message.pk).update(
-            remote_id=remote_id[:160], subject=subject or channel.title,
+            remote_id=remote_id[:NUMBER_MAX], subject=subject or channel.title,
             status=Message.Status.SENT, sent_at=sent_at, fail_code="",
         )  # fmt: skip
         Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
@@ -2498,7 +2501,10 @@ def _send_instagram(message: Message, dialog: Dialog, channel: Channel) -> None:
     sent_at = timezone.now()
     with transaction.atomic():
         Message.objects.filter(pk=message.pk).update(
-            remote_id=remote_id[:160], status=Message.Status.SENT, sent_at=sent_at, fail_code=""
+            remote_id=remote_id[:NUMBER_MAX],
+            status=Message.Status.SENT,
+            sent_at=sent_at,
+            fail_code="",
         )
         Message.objects.filter(
             dialog=dialog, direction=Message.Direction.IN, status=Message.Status.RECEIVED

@@ -70,6 +70,17 @@ def parse_pack(name: str) -> tuple[Decimal | None, str]:
     return size, {"гр": "г", "kg": "кг"}.get(unit, unit)
 
 
+def _field(item: dict, field: str) -> str:
+    """Текст поля 1С. Поля, которого у записи нет, 1С шлёт словом null: у групп так пусты артикул
+    и единица. 1 такое поле у товара останавливало бы весь обмен (T62)."""
+    return str(item.get(field) or "").strip()
+
+
+def _on_sale():
+    """Товары в продаже: активные, не копии и не услуги. Их видят прайс, заказ, замены и поиск."""
+    return Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+
+
 @transaction.atomic
 def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     """Строит товары, типы цен и цены из сырого слоя. Повтор даёт тот же результат.
@@ -78,13 +89,13 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
     неактивным. Система не удаляет товар: на него ссылаются заказы.
     """
     now = timezone.now()
-    currencies = {item["Ref_Key"]: item.get("Description", "") for item in payloads(CURRENCIES)}
+    currencies = {item["Ref_Key"]: _field(item, "Description") for item in payloads(CURRENCIES)}
 
     types = {row.onec_ref: row for row in PriceType.objects.all()}
     live_types = set()
     for item in payloads(PRICE_TYPES):
         row = types.get(item["Ref_Key"]) or PriceType(onec_ref=item["Ref_Key"])
-        row.name = item.get("Description", "")[:120]
+        row.name = _field(item, "Description")[:120]
         row.currency = currencies.get(item.get("ВалютаЦены_Key", ""), "")[:10]
         row.is_active = not item.get("DeletionMark", False)
         row.save()
@@ -104,11 +115,13 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
         price_type = types.get(item.get("ТипЦен_Key", ""))
         if product is None or price_type is None or item.get("Active") is False:
             continue
-        period = date.fromisoformat(str(item.get("Period", ""))[:10])
+        if not item.get("Period") or item.get("Цена") in (None, ""):
+            continue  # строка без даты или без цены: цены в ней нет
+        period = date.fromisoformat(str(item["Period"])[:10])
         key = (product.id, price_type.id)
         if key not in latest or period > latest[key][0]:
             currency = currencies.get(item.get("Валюта_Key", ""), "") or price_type.currency
-            latest[key] = (period, Decimal(str(item.get("Цена", 0))), currency[:10])
+            latest[key] = (period, Decimal(str(item["Цена"])), currency[:10])
     known = {(row.product_id, row.price_type_id): row for row in Price.objects.all()}
     new_prices, moved = [], []
     for key, (period, value, currency) in latest.items():
@@ -148,10 +161,10 @@ def rebuild(payloads: Callable[..., Iterable[dict]]) -> dict:
 def _rebuild_products(payloads, base: str, now, packs) -> dict:
     """Товары 1 базы 1С из сырого слоя. Товар, которого нет в записях базы, становится
     неактивным. Ответ: товары базы по ссылке 1С и счётчики."""
-    units = {item["Ref_Key"]: item.get("Description", "") for item in payloads(UNITS, base)}
+    units = {item["Ref_Key"]: _field(item, "Description") for item in payloads(UNITS, base)}
     items = list(payloads(PRODUCTS, base))
     groups = {
-        item["Ref_Key"]: item.get("Description", "") for item in items if item.get("IsFolder")
+        item["Ref_Key"]: _field(item, "Description") for item in items if item.get("IsFolder")
     }
     products = {row.onec_ref: row for row in Product.objects.filter(base=base)}
     # Первая загрузка базы — не новинки: новинка — товар, который пришёл к уже загруженной базе.
@@ -160,17 +173,17 @@ def _rebuild_products(payloads, base: str, now, packs) -> dict:
     for item in items:
         if item.get("IsFolder"):
             continue
-        name = " ".join(item.get("Description", "").split())
+        name = " ".join(_field(item, "Description").split())
         size, pack_unit = parse_pack(name)
         known = products.get(item["Ref_Key"])
         from_price = size is None and known is not None and known.pk in packs
         if from_price:
             size, pack_unit = packs[known.pk]
         values = {
-            "code": item.get("Code", "").strip()[:20],
+            "code": _field(item, "Code")[:20],
             "name": name[:255],
             "name_key": name_key(name)[:255],
-            "article": item.get("Артикул", "").strip()[:80],
+            "article": _field(item, "Артикул")[:80],
             "unit": units.get(item.get("БазоваяЕдиницаИзмерения_Key", ""), "")[:20],
             "group_name": groups.get(item.get("Parent_Key", ""), "")[:255],
             "is_service": bool(item.get("Услуга", False)),
@@ -299,7 +312,7 @@ def search_products(
 
     Поиск по коду копии находит главную запись её группы.
     """
-    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    rows = _on_sale()
     text = " ".join(query.split())
     if text:
         condition = (
@@ -324,7 +337,7 @@ def _by_words(text: str) -> list[tuple[Product, int]]:
     if not words:
         return []
     stems = {word[:-2] if len(word) > 6 else word for word in words}  # «глазурь» и «глазури»
-    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    rows = _on_sale()
     found = {}
     for stem in stems:
         for product in rows.filter(name_key__folded=stem)[:50]:
@@ -362,15 +375,18 @@ def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[d
     return result
 
 
-def price_products() -> list[dict]:
-    """Активные товары для раздела «Прайс»: рубрика 1С, фасовка и цена каждого типа цен.
+def price_ids(ids) -> set[int]:
+    """Номера товаров из списка, которые ещё попадают в прайс."""
+    return set(_on_sale().filter(pk__in=list(ids)).values_list("pk", flat=True))
 
-    Копии и услуги в прайс не входят. Цена типа: значение, валюта и дата цены из 1С.
+
+def price_products() -> list[dict]:
+    """Товары раздела «Прайс»: рубрика 1С, фасовка и цена каждого типа цен.
+
+    Цена типа: значение, валюта и дата цены из 1С.
     """
     rows = (
-        Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
-        .prefetch_related("prices__price_type")
-        .order_by("group_name", "name_key", "id")
+        _on_sale().prefetch_related("prices__price_type").order_by("group_name", "name_key", "id")
     )
     return [
         {
@@ -409,7 +425,7 @@ def _rebuild_stock(payloads: Callable[..., Iterable[dict]]) -> int:
         known = {row.onec_ref: row for row in Warehouse.objects.filter(base=base)}
         seen = set()
         for item in payloads(WAREHOUSES, base):
-            ref, name = item["Ref_Key"], (item.get("Description") or "")[:255]
+            ref, name = item["Ref_Key"], _field(item, "Description")[:255]
             active = not item.get("DeletionMark", False)
             seen.add(ref)
             row = known.get(ref)
@@ -573,16 +589,10 @@ def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Produc
     if len(ids) > SUBSTITUTES_MAX:
         raise ApiProblem(422, "too_many_substitutes")
     with transaction.atomic():
-        product = (
-            Product.objects.select_for_update()
-            .filter(pk=product_id, is_active=True, is_service=False, duplicate_of=None)
-            .first()
-        )
+        product = _on_sale().select_for_update().filter(pk=product_id).first()
         if product is None:
             raise ApiProblem(404, "not_found")
-        found = Product.objects.filter(
-            pk__in=ids, is_active=True, is_service=False, duplicate_of=None
-        ).exclude(pk=product.pk)
+        found = _on_sale().filter(pk__in=ids).exclude(pk=product.pk)
         if found.count() != len(ids):
             raise ApiProblem(422, "bad_substitute")
         before = sorted(product.substitutes.values_list("pk", flat=True))
@@ -594,9 +604,7 @@ def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Produc
 
 def order_products(ids) -> dict[int, Product]:
     """Товары для строк заказа: активные главные записи без услуг, с ценами всех типов."""
-    rows = Product.objects.filter(
-        pk__in=list(ids), is_active=True, is_service=False, duplicate_of=None
-    ).prefetch_related("prices__price_type")
+    rows = _on_sale().filter(pk__in=list(ids)).prefetch_related("prices__price_type")
     return {product.pk: product for product in rows}
 
 
@@ -629,10 +637,10 @@ def new_products(since, until) -> list[dict]:
     Не новинка: услуга, неактивный товар, копия главной записи и товар, у которого раньше уже
     была запись с тем же названием (тот же товар под новым кодом или во второй базе)."""
     rows = list(
-        Product.objects.filter(first_seen_at__gt=since, first_seen_at__lte=until, is_active=True,
-                               is_service=False, duplicate_of__isnull=True)
+        _on_sale()
+        .filter(first_seen_at__gt=since, first_seen_at__lte=until)
         .order_by("first_seen_at", "id")
-    )  # fmt: skip
+    )
     older = set(
         Product.objects.filter(name_key__in=[row.name_key for row in rows])
         .filter(Q(first_seen_at__isnull=True) | Q(first_seen_at__lte=since))
@@ -813,7 +821,7 @@ def read_price_sheet(data: bytes) -> list[dict]:
 
 
 def _candidates() -> tuple[dict[str, list[Product]], list[str]]:
-    rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    rows = _on_sale()
     by_key: dict[str, list[Product]] = defaultdict(list)
     for product in rows.order_by("name_key", "id"):
         by_key[match_key(product.name)].append(product)
@@ -914,7 +922,7 @@ def _product_out(product: Product) -> dict:
 def _price_counts() -> dict:
     rows = PriceRow.objects.all()
     by_status = dict(rows.values_list("status").annotate(n=Count("id")).order_by())
-    mains = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
+    mains = _on_sale()
     total = mains.count()
     packed = mains.exclude(pack_size=None).count()
     return {"rows": rows.count(),
@@ -963,8 +971,7 @@ def decide_price_row(*, row_id: int, product_id: int | None, user, request=None)
             raise ApiProblem(404, "not_found")
         product = None
         if product_id is not None:
-            product = Product.objects.filter(pk=product_id, is_active=True, is_service=False,
-                                             duplicate_of=None).first()  # fmt: skip
+            product = _on_sale().filter(pk=product_id).first()
             if product is None:
                 raise ApiProblem(422, "bad_product")
         PriceLink.objects.update_or_create(

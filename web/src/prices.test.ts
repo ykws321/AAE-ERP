@@ -155,11 +155,13 @@ describe("шаблон помнит то, чего больше нет", () => {
       { industries: [9, 3], price_types: [8, 7, 2], groups: ["Старая"] },
       known,
     );
-    expect(text).toBe(t.priceDropped(1, 2, 1));
+    expect(text).toBe(t.priceDropped(1, 2, 1, 0));
     expect(droppedText({ industries: [3], price_types: [2], groups: ["Начинки"] }, known)).toBe("");
-    expect(droppedText({ industries: [9] }, known)).toBe(t.priceDropped(1, 0, 0));
-    expect(droppedText({ price_types: [9] }, known)).toBe(t.priceDropped(0, 1, 0));
-    expect(droppedText({ groups: ["Старая"] }, known)).toBe(t.priceDropped(0, 0, 1));
+    expect(droppedText({ industries: [9] }, known)).toBe(t.priceDropped(1, 0, 0, 0));
+    expect(droppedText({ price_types: [9] }, known)).toBe(t.priceDropped(0, 1, 0, 0));
+    expect(droppedText({ groups: ["Старая"] }, known)).toBe(t.priceDropped(0, 0, 1, 0));
     expect(droppedText({}, known)).toBe("");
+    expect(droppedText({ added: [5, 6] }, known, [6])).toBe(t.priceDropped(0, 0, 0, 1));
+    expect(specFrom({ added: [5, 6] }, known, [6]).added).toEqual([5]);
   });
 });

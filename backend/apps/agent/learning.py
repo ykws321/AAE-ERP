@@ -8,7 +8,6 @@
 цены и сроки в примере могли устареть. Телефон, почта и имя собеседника в примере скрыты.
 """
 
-import json
 import re
 from collections import Counter
 from datetime import datetime, time, timedelta
@@ -20,6 +19,7 @@ from apps.audit.service import record
 from apps.channels import service as channels
 from apps.jobs import service as jobs
 from apps.vault import service as vault
+from config import net
 from config.errors import ApiProblem
 
 from . import catalog, llm, profiles, prompt, runner
@@ -276,15 +276,6 @@ def _skill_text(skill: str) -> str:
     return prompt.skills_text(files) if files else "Урок для всех скиллов."
 
 
-def _json(text: str) -> dict:
-    match = re.search(r"\{.*\}", text or "", re.S)
-    try:
-        data = json.loads(match.group(0)) if match else {}
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _tomorrow() -> datetime:
     day = timezone.localdate() + timedelta(days=1)
     return timezone.make_aware(datetime.combine(day, time(0, 5)))
@@ -305,7 +296,7 @@ def _call(kind: str, system: str, user: str, *, max_tokens: int) -> dict:
                           max_tokens=max_tokens, effort=policy.effort)  # fmt: skip
     LearnCall.objects.create(kind=kind, model=policy.model, tokens_in=answer.tokens_in,
                              tokens_out=answer.tokens_out)  # fmt: skip
-    return _json(answer.text)
+    return net.embedded(answer.text) or {}
 
 
 def comment_lesson(run: Run, *, author) -> Lesson | None:

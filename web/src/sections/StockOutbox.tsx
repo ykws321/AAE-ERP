@@ -2,7 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { CloudOff } from "lucide-react";
 import { browserStore as storage } from "../browser";
 import { postJson } from "../api";
-import { dismissRejected, flush, OUTBOX_EVENT, readBox } from "../outbox";
+import {
+  dismissRejected,
+  dropOthers,
+  flush,
+  othersMarks,
+  OUTBOX_EVENT,
+  ownBox,
+  readBox,
+} from "../outbox";
 import type { Box } from "../outbox";
 import { errorText, t } from "../strings";
 
@@ -13,21 +21,21 @@ const RETRY_MS = 30_000;
 const EMPTY: Box = { marks: [], rejected: [] };
 
 // Строка состояния кладовщика (S64): отметки ждут связи, отправлены или не приняты.
-export default function StockOutbox() {
+export default function StockOutbox({ who }: { who: number }) {
   const store = useMemo(() => storage(), []);
-  const [box, setBox] = useState<Box>(() => (store ? readBox(store) : EMPTY));
+  const [all, setBox] = useState<Box>(() => (store ? readBox(store) : EMPTY));
   const [sent, setSent] = useState(0);
 
   useEffect(() => {
     if (!store) return;
     const update = () => setBox(readBox(store));
     const send = () => {
-      if (readBox(store).marks.length === 0) return;
-      void flush(store, (mark) => postJson(`${API}/${mark.order}${mark.path}`, mark.body)).then(
-        (result) => {
-          if (result.sent > 0 && result.left === 0) setSent(result.sent);
-        },
-      );
+      if (ownBox(readBox(store), who).marks.length === 0) return;
+      void flush(store, who, (mark) =>
+        postJson(`${API}/${mark.order}${mark.path}`, mark.body),
+      ).then((result) => {
+        if (result.sent > 0 && result.left === 0) setSent(result.sent);
+      });
     };
     window.addEventListener(OUTBOX_EVENT, update);
     window.addEventListener("storage", update); // очередь изменила другая вкладка
@@ -40,9 +48,12 @@ export default function StockOutbox() {
       window.removeEventListener("online", send);
       window.clearInterval(timer);
     };
-  }, [store]);
+  }, [store, who]);
 
-  if (!store || (box.marks.length === 0 && box.rejected.length === 0 && sent === 0)) return null;
+  const box = ownBox(all, who);
+  const others = othersMarks(all, who);
+  const total = box.marks.length + box.rejected.length + others.length + sent;
+  if (!store || total === 0) return null;
   return (
     <div className="outbox" role="status">
       {box.marks.length > 0 && (
@@ -59,6 +70,14 @@ export default function StockOutbox() {
           </button>
         </p>
       )}
+      {others.length > 0 && (
+        <p>
+          {s.others(others.map((mark) => s.mark(mark.order, mark.label)).join("; "))}{" "}
+          <button className="link" type="button" onClick={() => setBox(dropOthers(store, who))}>
+            {s.dropOthers}
+          </button>
+        </p>
+      )}
       {box.rejected.length > 0 && (
         <div className="outbox-rejected" role="alert">
           {box.rejected.map((item, index) => (
@@ -66,7 +85,11 @@ export default function StockOutbox() {
               {s.rejected(item.order, item.label, errorText(item.code))}
             </p>
           ))}
-          <button className="link" type="button" onClick={() => setBox(dismissRejected(store))}>
+          <button
+            className="link"
+            type="button"
+            onClick={() => setBox(dismissRejected(store, who))}
+          >
             {s.dismiss}
           </button>
         </div>

@@ -465,6 +465,17 @@ def test_lead_from_the_site_gives_a_client_a_deal_and_a_note(site):
     assert Deal.objects.count() == 1
 
 
+def test_one_broken_lead_does_not_stop_the_others(site):
+    """Время «30 февраля» роняло опрос: заявка первая в списке, и за ней не шёл никто (T62)."""
+    from apps.website import service
+
+    for number, at in enumerate(("2026-02-30T10:00:00Z", "2026-12-03T10:00:00", 5, None)):
+        site.leads = [{**LEAD, "id": f"bad-{number}", "at": at}, {**LEAD, "id": f"ok-{number}"}]
+        assert service.take_leads() == 2
+        assert Lead.objects.get(key=f"bad-{number}").sent_at is None
+        assert Lead.objects.get(key=f"ok-{number}").sent_at is not None
+
+
 def test_marketer_takes_leads_now(client, make_user, site):
     site.leads = [LEAD]
     login(client, make_user, Role.MARKETER)

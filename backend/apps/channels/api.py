@@ -1,6 +1,5 @@
 """Маршруты раздела «Сообщения»: номера, диалоги, сообщения и вебхук шлюза."""
 
-import json
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -18,6 +17,7 @@ from apps.accounts.permissions import (
 )
 from apps.library import service as library
 from apps.library.api import FilePage, file_out
+from config import net
 from config.errors import ApiProblem
 
 from . import gateway, openers, service
@@ -877,7 +877,7 @@ def media(request, message_id: int):
 def hook(request):
     """События шлюза. Тело запроса несёт текст сообщений: в журнал оно не идёт."""
     try:
-        body = json.loads(request.body)
+        body = net.parse(request.body)
     except ValueError:
         raise ApiProblem(422, "bad_request") from None
     if not isinstance(body, dict):

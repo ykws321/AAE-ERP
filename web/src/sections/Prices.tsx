@@ -99,7 +99,7 @@ function Builder(props: {
   const { setup } = props;
   const template = props.templates.find((row) => row.id === props.listId) ?? null;
   const [spec, setSpec] = useState<PriceSpec>(() =>
-    template ? specFrom(template.spec, setup) : emptySpec(setup),
+    template ? specFrom(template.spec, setup, template.gone_products) : emptySpec(setup),
   );
   const [title, setTitle] = useState(template?.title ?? p.defaultTitle);
   const [discount, setDiscount] = useState(spec.discount === "0" ? "" : spec.discount);
@@ -170,7 +170,7 @@ function Builder(props: {
     setBusy(false);
   }
 
-  const dropped = template ? droppedText(template.spec, setup) : "";
+  const dropped = template ? droppedText(template.spec, setup, template.gone_products) : "";
   const kinds = doc?.price_types ?? [];
   const canSave = template ? template.mine || setup.can_edit : true;
   return (

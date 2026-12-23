@@ -1,6 +1,5 @@
 """Вход и выход. Сессия хранится в cookie. Каждый POST требует токен CSRF."""
 
-import json
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -12,6 +11,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.audit import service as audit
 from apps.audit.models import AuditLog
+from config import net
 from config.api import me_payload
 from config.errors import ApiProblem
 
@@ -48,7 +48,7 @@ def _too_many_failures(email: str, ip: str | None) -> bool:
 @csrf_protect
 def login_view(request):
     try:
-        payload = json.loads(request.body or b"{}")
+        payload = net.parse(request.body or b"{}")
     except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     if not isinstance(payload, dict):
@@ -98,7 +98,7 @@ CODE_TRIES = 5
 def login_code_view(request):
     """Второй шаг входа: код приложения. 5 неверных кодов — вход начинается с пароля."""
     try:
-        payload = json.loads(request.body or b"{}")
+        payload = net.parse(request.body or b"{}")
     except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     code = payload.get("code") if isinstance(payload, dict) else None
@@ -183,7 +183,7 @@ def unlock_view(request):
     """Открывает экран после простоя: код приложения, без него — пароль. 5 неверных ответов —
     вход начинается с пароля. Неверный ответ идёт в общий лимит входа."""
     try:
-        payload = json.loads(request.body or b"{}")
+        payload = net.parse(request.body or b"{}")
     except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     secret = payload.get("secret") if isinstance(payload, dict) else None
@@ -226,7 +226,7 @@ def setup_state(request):
 def setup_view(request):
     """Первый запуск: создаёт владельца платформы и входит под ним."""
     try:
-        payload = json.loads(request.body or b"{}")
+        payload = net.parse(request.body or b"{}")
     except ValueError, UnicodeDecodeError:
         return JsonResponse({"error": "bad_request"}, status=400)
     if not isinstance(payload, dict):
