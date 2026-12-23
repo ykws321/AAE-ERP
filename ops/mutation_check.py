@@ -654,8 +654,13 @@ MUTATIONS = [
     ),
     (
         "apps/claims/service.py",
-        '"late": status != "closed" and due < timezone.now()',
+        '"late": status != "closed" and item.decided_at is None and due < timezone.now()',
         '"late": False',
+    ),
+    (
+        "apps/claims/service.py",
+        'status != "closed" and item.decided_at is None and due',
+        'status != "closed" and due',
     ),
     (
         "apps/deals/service.py",

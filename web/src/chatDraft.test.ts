@@ -67,6 +67,10 @@ vi.mock("./api", async (load) => ({
     net.posts.push({ path, body });
     return net.answer();
   },
+  upload: (path: string, file: File, more: Post["body"]) => {
+    net.posts.push({ path, body: { ...more, file: file.name } });
+    return net.answer();
+  },
 }));
 
 let root: Root;
@@ -170,6 +174,65 @@ test("отправка не удалась: ответ ждёт в диалог�
   await to(1);
   await to(0);
   expect(field().value).toBe("Цена");
+});
+
+// Связь медленная: человек пишет дальше, пока прошлое сообщение идёт (круг 53).
+test("набранное, пока ответ шёл, остаётся в поле: уходит только отправленное", async () => {
+  await open();
+  await to(0);
+  await put(field(), "Цена 1 250 ₸");
+  let done: (value: unknown) => void = () => undefined;
+  let fail: (problem: unknown) => void = () => undefined;
+  net.answer = () => new Promise((resolve, reject) => ([done, fail] = [resolve, reject]));
+  await send();
+  await put(field(), "Цена 1 250 ₸ доставка завтра");
+  await act(async () => done({}));
+  expect([field().value, draftText(1)]).toEqual(["доставка завтра", "доставка завтра"]);
+  // Не ушло — в поле и в черновике всё, что набрано.
+  await send();
+  await put(field(), "доставка завтра до обеда");
+  await act(async () => fail(new Error("нет связи")));
+  expect([field().value, draftText(1)]).toEqual(Array(2).fill("доставка завтра до обеда"));
+  // Поле переписали целиком: чужого из него не вырезаем.
+  await send();
+  await put(field(), "Другой ответ");
+  await act(async () => done({}));
+  expect(field().value).toBe("Другой ответ");
+});
+
+test("2 файла: 1-й ушёл, 2-й нет — подпись не уйдёт 2-й раз, добавленный файл ждёт", async () => {
+  await open();
+  await to(0);
+  const pick = async (...names: string[]) => {
+    const picker = document.querySelector<HTMLInputElement>("form input[type=file]")!;
+    const files = names.map((name) => new File(["1"], name, { type: "application/pdf" }));
+    Object.defineProperty(picker, "files", { value: files, configurable: true });
+    await act(async () => void picker.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  await pick("а.pdf", "б.pdf");
+  await put(field(), "Прайс и сертификат");
+  const steps: { done: (value: unknown) => void; fail: (problem: unknown) => void }[] = [];
+  net.answer = () => new Promise((done, fail) => steps.push({ done, fail }));
+  await send();
+  await act(async () => steps[0].done({}));
+  expect(field().value).toBe("");
+  await pick("в.pdf");
+  await act(async () => steps[1].fail(new Error("нет связи")));
+  expect(draftFiles(1).map((file) => file.name)).toEqual(["б.pdf", "в.pdf"]);
+  expect([field().value, draftText(1)]).toEqual(["", ""]);
+  await send();
+  await act(async () => steps[2].done({}));
+  await pick("г.pdf");
+  await act(async () => steps[3].done({}));
+  expect(draftFiles(1).map((file) => file.name)).toEqual(["г.pdf"]);
+  expect(document.querySelector("form")!.textContent).toContain("г.pdf");
+  expect(document.querySelector("form")!.textContent).not.toContain("в.pdf");
+  expect(net.posts.map(({ body }) => [body.file, body.caption])).toEqual([
+    ["а.pdf", "Прайс и сертификат"],
+    ["б.pdf", ""],
+    ["б.pdf", ""],
+    ["в.pdf", ""],
+  ]);
 });
 
 test("выбранный файл ждёт вместе с ответом, убранный — нет", async () => {

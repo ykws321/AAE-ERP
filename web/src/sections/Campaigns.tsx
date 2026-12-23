@@ -15,7 +15,7 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useAgain, useDebounced, useSearch, useSize } from "../hooks";
+import { problemText, useAgain, useDebounced, usePulse, useSearch, useSize } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -1195,6 +1195,7 @@ export default function Campaigns() {
   const [ideas, setIdeas] = useState(false);
   const [idea, setIdea] = useState<CampaignSuggestion | null>(null);
   const [turn, setTurn] = useState(0);
+  usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
   // Представление назвал адрес или выбрал человек: ответ сервера его не меняет.
   const [picked, setPicked] = useState(useContext(StartView) !== null);

@@ -310,5 +310,6 @@ def out(item: Claim) -> dict:
         "executed_at": item.executed_at,
         "created_at": item.created_at,
         "due_at": due,
-        "late": status != "closed" and due < timezone.now(),
+        # Срок — на решение РОП. Решение записано — срок позади, хотя претензия ещё открыта.
+        "late": status != "closed" and item.decided_at is None and due < timezone.now(),
     }

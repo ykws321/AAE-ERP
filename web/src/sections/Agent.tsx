@@ -950,7 +950,8 @@ function Learning() {
 
   const list = useList<AgentLesson, LessonsPage>(
     (offset) => getJson<LessonsPage>(`${API}/lessons`, { state, offset }),
-    `${state}|${turn}`,
+    state,
+    turn,
   );
   const [changed, setChanged] = useState<Record<number, AgentLesson>>({});
   const total = list.data?.total ?? 0;
