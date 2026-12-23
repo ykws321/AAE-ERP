@@ -207,8 +207,20 @@ MUTATIONS = [
     ("apps/channels/service.py", "unread__gt=0).count()", "unread__gte=0).count()"),
     (
         "apps/channels/service.py",
-        "Dialog.objects.filter(channel__in=visible_channels(user), unread__gt=0)",
+        "visible_dialogs(user).filter(unread__gt=0)",
         "Dialog.objects.filter(unread__gt=0)",
+    ),
+    # Журнал (D-238): имя и поиск — только по записям, которые человеку открыты.
+    (
+        "apps/audit/service.py",
+        "if seen is not EVERYONE and not seen & sections_of(user):",
+        "if False:",
+    ),
+    ("apps/audit/service.py", "rows(user) if rows else model", "model"),
+    (
+        "apps/orders/service.py",
+        'clients.with_phone(text) if "clients" in sections_of(user) else None',
+        "clients.with_phone(text)",
     ),
     # Журнал действий (S37): группа по модулю, сотрудник, границы периода.
     ("apps/audit/api.py", 'Q(action__startswith=f"{name}.")', "Q(action__startswith=name)"),
@@ -670,13 +682,13 @@ MUTATIONS = [
     # Экран дня (S46): менеджер видит только свои номера, блоки руководителя — по праву.
     (
         "apps/channels/service.py",
-        'Dialog.objects.filter(channel__in=visible_channels(user)).select_related("client")',
+        'visible_dialogs(user).select_related("client")',
         'Dialog.objects.select_related("client")',
     ),
     # «Сообщения», список «Ждут ответа» (T62): чужие номера и личные диалоги не в счёт.
     (
         "apps/channels/service.py",
-        "    rows = Dialog.objects.filter(channel__in=visible_channels(user))\n    order",
+        "    rows = visible_dialogs(user)\n    order",
         "    rows = Dialog.objects.all()\n    order",
     ),
     (
@@ -1269,7 +1281,11 @@ MUTATIONS = [
     # Проверка оплат (T32, D-168): менеджер — свои строки, право в сервисе, «Не проверено»
     # ставит только CRM, отменённая оплата 1С не возвращается, неполная оплата не отмечается,
     # журнал кассира — свои действия, отменённый заказ не открывается, повтор оплаты — без записи.
-    ("apps/payments/service.py", 'if not has_action(user, "payments.all"):', "if False:"),
+    (
+        "apps/payments/service.py",
+        'rows if has_action(user, "payments.all") else rows.filter(owner=user)',
+        "rows",
+    ),
     (
         "apps/payments/service.py",
         "    _need_check(user)\n    # «Не проверено»",

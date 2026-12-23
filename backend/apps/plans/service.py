@@ -9,12 +9,15 @@ from django.utils import timezone
 
 from apps.accounts import service as accounts
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from config.edits import need_seen
 from config.errors import ApiProblem
 
 from .models import Grid, Line, Plan
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Grid, "name", seen="reports")
 
 MAX_TARGET = Decimal("999999999999.99")
 MAX_AMOUNT = Decimal("999999999.99")

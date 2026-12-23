@@ -307,6 +307,85 @@ def test_export_writes_the_panel_with_screen_labels(client, staff):  # noqa: F81
     assert first[1] == f"На дату: {timezone.localdate():%d.%m.%Y}"
 
 
+def test_export_reads_as_numbers_and_prints_on_one_page_wide():
+    """Файл открывают в Excel (T62): миллионы по разрядам, количество — число, единица на месте."""
+    from openpyxl import load_workbook
+
+    from apps.reports import export
+
+    def column(key, kind):
+        return {"key": key, "kind": kind}
+
+    columns = [column("product", "text"), column("onec_stock", "qty"), column("sum", "money"),
+               column("client_name", "text"), column("lines", "count"),
+               *(column(f"more{n}", "count") for n in range(5))]  # fmt: skip
+    rows = [{"product": "Мак", "onec_stock": Decimal("1668.000"), "sum": Decimal("1652500"),
+             "client_name": "Кафе с очень длинным названием", "lines": 3},
+            {"product": "Кунжут", "onec_stock": Decimal("6.70"), "sum": None}]  # fmt: skip
+    panel = {
+        "start": date(2026, 11, 1), "end": date(2026, 11, 30), "bars": [],
+        "tiles": [{"key": "reply", "kind": "minutes", "value": Decimal("21.5")},
+                  {"key": "term", "kind": "days", "value": Decimal("4")},
+                  {"key": "age", "kind": "hours", "value": 2}],
+        "tables": [{"key": "stock", "columns": columns, "rows": rows}],
+    }  # fmt: skip
+    labels = {"title": "Остатки: склад/офис", "sum": "Отгружено на сумму"}
+    sheet = load_workbook(io.BytesIO(export.build(panel, labels))).active
+    assert sheet.title == "Остатки  склад офис"  # Excel не берёт «:» и «/» в имя листа
+    assert [sheet.cell(row, 2).number_format for row in (4, 5, 6)] == [
+        '#,##0.0" мин"', '#,##0.0" дн."', '#,##0.0" ч"']  # fmt: skip
+    head = next(row for row in range(1, 20) if sheet.cell(row, 1).value == "product")
+    first, second = head + 1, head + 2
+    assert (sheet.cell(first, 2).value, sheet.cell(first, 2).number_format) == (1668, "#,##0")
+    assert (sheet.cell(second, 2).value, sheet.cell(second, 2).number_format) == (6.7, "#,##0.0##")
+    # Запятая делит все разряды. С пробелом в формате 1 652 500 читалось как «1652 500».
+    assert sheet.cell(first, 3).number_format == '#,##0.00" ₸"'
+    assert sheet.cell(second, 3).value in (None, "")
+    # Заголовок не прячется за соседом, длинное имя переносится, число прижато вправо.
+    assert sheet.cell(head, 3).alignment.wrap_text and sheet.cell(first, 4).alignment.wrap_text
+    assert sheet.cell(head, 3).alignment.horizontal == "right"
+    assert sheet.cell(head, 4).alignment.horizontal == "left"
+    widths = [sheet.column_dimensions[letter].width for letter in "ABCDEJ"]
+    assert widths == [44, 19, 19, 22, 14, 14]
+    # Печать: все столбцы на 1 странице, заголовок таблицы — на каждой.
+    assert sheet.sheet_properties.pageSetUpPr.fitToPage is True
+    assert (sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight) == (1, 0)
+    assert sheet.page_setup.orientation == "landscape" and int(sheet.page_setup.paperSize) == 9
+    assert sheet.print_title_rows == f"${head}:${head}"
+
+    # У таблиц разные столбцы — повторяется шапка последней, одинаковые — первой. Узкий — стоя.
+    short = {"key": "short", "columns": columns[:2], "rows": rows}
+    sheet = load_workbook(io.BytesIO(export.build(
+        {**panel, "tables": [short, short]}, labels))).active  # fmt: skip
+    heads = [row for row in range(1, 20) if sheet.cell(row, 1).value == "product"]
+    assert len(heads) == 2 and sheet.print_title_rows == f"${heads[0]}:${heads[0]}"
+    assert sheet.page_setup.orientation == "portrait"
+    orders = {"key": "orders", "columns": [column("client_name", "text"), column("order", "text"),
+              column("number", "text")], "rows": [
+                  {"client_name": "Кафе", "order": 16, "number": "00000000001"},
+                  {"client_name": "Кафе", "order": "16, 17", "number": "3"}]}  # fmt: skip
+    sheet = load_workbook(io.BytesIO(export.build({**panel, "tables": [short, orders]}, {}))).active
+    head = next(row for row in range(1, 30) if sheet.cell(row, 1).value == "client_name")
+    assert sheet.print_title_rows == f"${head}:${head}"
+    # Номер заказа — число и сортируется как число. Номер документа 1С с нулями — текст.
+    assert sheet.cell(head + 1, 2).value == 16 and sheet.cell(head + 2, 2).value == "16, 17"
+    assert sheet.cell(head + 1, 3).value == "00000000001" and sheet.cell(head + 2, 3).value == "3"
+    # «Оплаты из 1С»: заказы оплаты приходят строкой, 1 номер — тоже число.
+    paid = {
+        "key": "paid",
+        "columns": [column("client_name", "text"), column("orders", "text")],
+        "rows": [{"client_name": "Кафе", "orders": "325"}, {"client_name": "Кафе", "orders": ""}],
+    }
+    sheet = load_workbook(io.BytesIO(export.build({**panel, "tables": [paid]}, {}))).active
+    head = next(row for row in range(1, 30) if sheet.cell(row, 1).value == "client_name")
+    assert [sheet.cell(head + row, 2).value for row in (1, 2)] == [325, None]
+    # Текст после числа отступает от него.
+    assert [sheet.cell(head, side).alignment.indent for side in (1, 2)] == [0, 1]
+    # Панель без таблиц: повторять нечего.
+    sheet = load_workbook(io.BytesIO(export.build({**panel, "tables": []}, {}))).active
+    assert not sheet.print_title_rows
+
+
 def test_export_needs_the_right_and_clean_labels(client, staff):  # noqa: F811
     chat.login(client, staff["m1"])
     assert client.get(f"{URL}/setup").json()["export"] is False

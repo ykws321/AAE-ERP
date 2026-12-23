@@ -12,6 +12,7 @@ from pathlib import Path
 
 FONTS = Path(__file__).resolve().parent / "fonts"
 PDF = "application/pdf"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 COMPANY = "AlmatyAgroExport"
 NBSP = "\u00a0"
 CURRENCY = {"KZT": "₸", "RUB": "₽", "USD": "$", "EUR": "€", "": ""}
@@ -135,6 +136,41 @@ def width() -> float:
     return A4[0] - 24 * mm
 
 
+# Формат числа в Excel. Запятая здесь — «разделитель разрядов»: Excel ставит знак своего языка,
+# у нас пробел. Пробел в самом формате («# ##0») делит только последние 3 цифры: 1 652 500 было
+# видно как «1652 500» (T62).
+EXCEL_COUNT = "#,##0"
+EXCEL_MONEY = "#,##0.00"
+EXCEL_PART = "#,##0.0##"
+# Лист шире этого числа знаков печатается боком.
+WIDE_SHEET = 100
+
+
+def sheet_width(sheet) -> float:
+    """Ширина листа в знаках: сумма ширины заданных столбцов."""
+    return sum(column.width for column in sheet.column_dimensions.values())
+
+
+def sheet_name(title: str) -> str:
+    """Имя листа: Excel берёт 31 знак и не берёт []:*?/\\ и апостроф по краям."""
+    return re.sub(r"[\[\]:*?/\\]", " ", title).strip("' ")[:31].rstrip("' ") or "1"
+
+
+def _print_setup(sheet) -> None:
+    """Печать: A4, все столбцы на 1 странице. Иначе цены уходили на лист без товаров (T62)."""
+    from openpyxl.worksheet.properties import PageSetupProperties
+
+    page = sheet.page_setup
+    page.paperSize = sheet.PAPERSIZE_A4
+    page.orientation = "landscape" if sheet_width(sheet) > WIDE_SHEET else "portrait"
+    page.fitToWidth, page.fitToHeight = 1, 0
+    sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    edges = sheet.page_margins
+    edges.left = edges.right = 0.4
+    edges.top, edges.bottom = 0.5, 0.6
+    sheet.oddFooter.right.text = "&P из &N"
+
+
 def workbook_bytes(book) -> bytes:
     """Книга Excel в байты. Текст с «=» в начале остаётся текстом, а не формулой (T40).
 
@@ -142,6 +178,7 @@ def workbook_bytes(book) -> bytes:
     Система сама формулы в файлы не пишет.
     """
     for sheet in book.worksheets:
+        _print_setup(sheet)
         for row in sheet.iter_rows():
             for cell in row:
                 if cell.data_type == "f":

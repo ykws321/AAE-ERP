@@ -19,7 +19,7 @@ from django.dispatch import Signal
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
@@ -29,6 +29,23 @@ from config.text import all_words, one_line, phone_like, storable
 
 from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Channel, "title", seen="chat", rows=lambda user: visible_channels(user))
+named(
+    Dialog,
+    "client__name",
+    instead=("title", "phone"),
+    seen="chat",
+    rows=lambda user: visible_dialogs(user),
+)
+named(
+    Message,
+    "dialog__client__name",
+    instead=("dialog__title", "dialog__phone"),
+    seen="chat",
+    rows=lambda user: Message.objects.filter(dialog__in=visible_dialogs(user)),
+)
 
 User = get_user_model()
 # Новое сообщение собеседника в системе. Агент общения слушает его через свой service.py.
@@ -142,6 +159,11 @@ def visible_channels(user):
     """Номера, которые видит человек: все или те, где он сотрудник номера."""
     rows = Channel.objects.select_related("owner").prefetch_related("members__user")
     return rows if has_action(user, "chat.all") else rows.filter(members__user=user)
+
+
+def visible_dialogs(user):
+    """Диалоги номеров, которые видит человек."""
+    return Dialog.objects.filter(channel__in=visible_channels(user))
 
 
 def get_channel(user, channel_id: int) -> Channel:
@@ -930,7 +952,11 @@ def handle(body: dict) -> list[str]:
             # Рабочий номер закрыт не из системы: устройство отключили или WhatsApp закрыл доступ.
             if event["closed"] and channel.state == Channel.State.WORKING:
                 pause(channel, event["closed"])
-            if _set_state(channel, event["state"]):
+            # Раз в 50 минут WhatsApp переподключает номер за 2–3 секунды, и шлюз пишет
+            # «connecting». Номер от этого не отключился: менеджер видел отказ, а журнал получал
+            # 74 записи в день (T62). Связи нет дольше — состояние запишет чтение раз в 5 минут.
+            blink = event["state"] == Channel.State.QR and channel.state == Channel.State.WORKING
+            if not blink and _set_state(channel, event["state"]):
                 record("chat.channel_state", obj=channel, data={"state": event["state"]})
             done.append("state")
         elif event["type"] == "ack":
@@ -1177,7 +1203,7 @@ def dialogs(
     Лид — диалог без карточки клиента или клиент с открытой сделкой лида, как у агента.
     Личный и служебный диалог не лид и не клиент: фильтр их убирает.
     """
-    rows = Dialog.objects.filter(channel__in=visible_channels(user))
+    rows = visible_dialogs(user)
     order = (F("last_at").desc(nulls_last=True), "-id")
     if channel_id:
         rows = rows.filter(channel_id=channel_id)
@@ -1231,9 +1257,7 @@ def _awaiting_answer(rows):
 def unanswered(user, *, limit: int = 5) -> dict:
     """Кто ждёт ответа, для экрана дня. late — сколько из них ждут дольше нормы. items — кто ждёт
     дольше всех."""
-    rows = _awaiting_answer(
-        Dialog.objects.filter(channel__in=visible_channels(user)).select_related("client")
-    )
+    rows = _awaiting_answer(visible_dialogs(user).select_related("client"))
     edge = timezone.now() - timedelta(minutes=ANSWER_NORM_MINUTES)
     return {
         "count": rows.count(),
@@ -1253,13 +1277,11 @@ def unanswered(user, *, limit: int = 5) -> dict:
 
 def waiting_dialogs(user) -> int:
     """Диалоги с непрочитанными сообщениями по всем номерам, которые видит сотрудник."""
-    return Dialog.objects.filter(channel__in=visible_channels(user), unread__gt=0).count()
+    return visible_dialogs(user).filter(unread__gt=0).count()
 
 
 def get_dialog(user, dialog_id: int, *, lock=False) -> Dialog:
-    rows = Dialog.objects.filter(channel__in=visible_channels(user)).select_related(
-        "channel", "client"
-    )
+    rows = visible_dialogs(user).select_related("channel", "client")
     if lock:
         rows = rows.select_for_update(of=("self",))
     dialog = rows.filter(pk=dialog_id).first()
@@ -1665,7 +1687,7 @@ def client_texts(since: datetime) -> list[Message]:
 def dialog_ids(user):
     """Диалоги номеров сотрудника: подзапрос для списков других модулей (S80). Нет права на
     диалоги или раздел «Сообщения» убран — пусто: чужой раздел текста клиента не покажет."""
-    rows = Dialog.objects.filter(channel__in=visible_channels(user))
+    rows = visible_dialogs(user)
     return (rows if has_action(user, "chat.work") else rows.none()).values("pk")
 
 

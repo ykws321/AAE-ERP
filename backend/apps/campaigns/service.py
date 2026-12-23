@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.agent import service as agent
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -38,6 +38,10 @@ from config.edits import need_seen
 from config.errors import ApiProblem
 
 from .models import AutoMessage, AutoSent, Campaign, Chain, ChainRun, Recipient
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Campaign, "name", seen="campaigns")
+named(Chain, "name", seen="campaigns")
 
 SEGMENTS = ("all", "risk", "lost", "debtors", "active", "leads", "city", "class_a", "waitlist",
             "product", "white_spot", "stopped")  # fmt: skip

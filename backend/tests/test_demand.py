@@ -12,6 +12,7 @@ from apps.deals.models import Deal, Task
 from apps.demand import service as demand
 from apps.demand.models import Lost, Waiting
 from apps.onec.models import ConnectorToken, SyncRun
+from apps.orders import service as orders
 from apps.today import service as today
 
 from . import test_channels as chat
@@ -173,6 +174,13 @@ def test_lost_demand_goes_to_the_goods_report_by_reason(client, people, kinds, s
         ("Кокосовая стружка", None),
         ("Ваниль", None),
     ]
+    # Сумма отказа считается как строка заказа: половина тиына — вверх.
+    line = Lost.objects.filter(pk=rows["price"].pk)
+    line.update(price=Decimal("1000.01"), quantity=Decimal("0.5"))
+    found = demand.lost_between(timezone.localdate(), timezone.localdate())
+    assert found[0]["amount"] == Decimal("500.01") == orders.line_amount(
+        Decimal("0.5"), Decimal("1000.01"))  # fmt: skip
+    line.update(price=rows["price"].price, quantity=rows["price"].quantity)
     chat.login(client, people["head"])
     day = str(timezone.localdate())
     data = client.get("/api/v1/reports/products", {"day_from": day, "day_to": day}).json()

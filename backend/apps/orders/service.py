@@ -28,8 +28,9 @@ from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from apps.accounts.permissions import has_action
-from apps.audit.service import history, record
+from apps.accounts.permissions import has_action, sections_of
+from apps.accounts.service import staff_named
+from apps.audit.service import history, named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -41,10 +42,20 @@ from config import files
 from config.bases import Base
 from config.edits import need_seen
 from config.errors import ApiProblem
-from config.text import note_text, number_text, one_line
+from config.text import note_text, one_line, record_number
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Order, "client__name", seen=("orders", "stock"), rows=lambda user: visible(user))
+named(Terms, "client__name", seen="clients")
+named(
+    File,
+    "name",
+    seen=("orders", "stock"),
+    rows=lambda user: File.objects.filter(order__in=visible(user)),
+)
 
 Stage = Order.Stage
 # Открытые этапы: заказ ещё в работе.
@@ -364,7 +375,8 @@ def pack_base(product) -> Decimal | None:
     return base if base >= GRAM else None  # упаковка меньше 1 г не считается
 
 
-def _amount(quantity: Decimal, price: Decimal | None) -> Decimal:
+def line_amount(quantity: Decimal, price: Decimal | None) -> Decimal:
+    """Сумма строки: количество × цена, половина тиына — вверх. 1 правило на всю CRM."""
     if price is None:
         return Decimal(0)
     return (quantity * price).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -436,7 +448,7 @@ def _set_lines(order: Order, items, *, skip_missing=False) -> int:
                 list_price=list_price,
                 price=price,
                 manual=manual,
-                amount=_amount(quantity, price),
+                amount=line_amount(quantity, price),
             )
         )
     order.lines.all().delete()
@@ -455,7 +467,7 @@ def _reprice(order: Order):
         if not line.manual:
             line.price = list_price
         line.manual = line.price is not None and line.price != list_price
-        line.amount = _amount(line.quantity, line.price)
+        line.amount = line_amount(line.quantity, line.price)
     Line.objects.bulk_update(lines, ["list_price", "price", "manual", "amount"])
 
 
@@ -1471,6 +1483,17 @@ def _has_missing():
     return Exists(Line.objects.filter(order=OuterRef("pk"), missing=True))
 
 
+def _like(text: str, user) -> Q:
+    """Заказ по тому, что видно в его строке: клиент, номер, менеджер. И по телефону клиента —
+    тому, кому открыты клиенты: склад телефонов не видит и подобрать их поиском не может."""
+    found = clients.named(text, "client__") | staff_named(text, "owner__")
+    number = record_number(text)
+    if number:
+        found |= Q(pk=int(number))
+    phone = clients.with_phone(text) if "clients" in sections_of(user) else None
+    return found if phone is None else found | Q(client__in=phone)
+
+
 def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMIT) -> dict:
     """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада.
 
@@ -1483,11 +1506,7 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     rows = visible(user)
     text = one_line(q)
     if text:
-        condition = clients.named(text, "client__")
-        number = number_text(text.lstrip("№ "))
-        if number:
-            condition |= Q(pk=int(number))
-        rows = rows.filter(condition)
+        rows = rows.filter(_like(text, user))
     early = rows.filter(stage__in=EARLY, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
     sets = {
@@ -1522,11 +1541,7 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
         rows = rows.filter(client_id=client_id)
     text = one_line(q)
     if text:
-        condition = clients.named(text, "client__")
-        number = number_text(text.lstrip("№ "))
-        if number:
-            condition |= Q(pk=int(number))
-        rows = rows.filter(condition)
+        rows = rows.filter(_like(text, user))
     counts = {
         row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}
         for row in rows.values("stage").annotate(count=Count("id"), sum=Sum("total"))
@@ -1895,6 +1910,30 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
     }
 
 
+# Сколько записей журнала читает история заказа и сколько строк показывает.
+STORY_READ, STORY_SHOWN = 500, 30
+
+
+def _story(order: Order, prices: bool) -> list[dict]:
+    """История заказа: новые строки сверху. Правки 1 человека подряд — 1 строка с их числом.
+
+    Автосохранение пишет запись на каждую правку: 14 строк «Изменён» закрывали остальное, а после
+    30 правок из истории пропадало, кто и когда создал заказ (T62). Журнал хранит каждую запись."""
+    rows: list[dict] = []
+    for item in history(order, limit=STORY_READ):
+        actor = person(item.actor) or item.actor_email
+        changed = item.action == "orders.changed"
+        last = rows[-1] if rows else None
+        if changed and last and (last["action"], last["actor"]) == (item.action, actor):
+            last["times"] += 1
+            continue
+        total = item.data.get("total") if changed and prices else None
+        rows.append({"action": item.action, "actor": actor, "at": item.created_at,
+                     "times": 1, "total": total})  # fmt: skip
+    # Начало заказа видно всегда, даже если строк больше предела.
+    return rows if len(rows) <= STORY_SHOWN else [*rows[: STORY_SHOWN - 1], rows[-1]]
+
+
 def view(user, order: Order) -> dict:
     files = list(order.files.select_related("added_by", "sent_by"))
     states = channels.message_states([item.message_id for item in files])
@@ -1964,14 +2003,7 @@ def view(user, order: Order) -> dict:
             }
             for item in files
         ],
-        "history": [
-            {
-                "action": row.action,
-                "actor": person(row.actor) or row.actor_email,
-                "at": row.created_at,
-            }
-            for row in history(order, limit=30)
-        ],  # fmt: skip
+        "history": _story(order, prices),
         "terms": terms_view(terms_of(order.client_id)) if prices else None,
         # Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
         # документами — и документ второй базы (T43).

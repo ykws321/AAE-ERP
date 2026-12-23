@@ -8,8 +8,8 @@ from django.utils.http import content_disposition_header
 from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
+from apps.printing import service as printing
 
-from . import export as report_file
 from . import service
 
 router = Router(tags=["reports"])
@@ -86,7 +86,7 @@ def make_file(request, name: str, body: FileIn):
         labels=body.labels,
         request=request,
     )
-    response = HttpResponse(data, content_type=report_file.MIME)
+    response = HttpResponse(data, content_type=printing.XLSX)
     response["Content-Disposition"] = content_disposition_header(True, file_name)
     return response
 

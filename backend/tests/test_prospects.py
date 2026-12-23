@@ -120,6 +120,16 @@ def test_2gis_file_is_read_scored_and_checked_against_the_base(client, people, l
     for query in ("8 701 111 22 44", "+7 (701) 111-22-44", "1112244", "87011112244"):
         assert set(found(client, listed["criteria"], q=query)) == {"Пекарня Хлеб"}, query
     assert found(client, listed["criteria"], q="244") == {}
+    # Компания ищется тем, что видно на карточке: город, адрес, имя в Instagram (T62, круг 65).
+    whole = set(found(client, listed["criteria"]))
+    for query in ("@med_kz", "med_kz", "ленина"):
+        assert set(found(client, listed["criteria"], q=query)) == {"Кондитерская Мёд"}, query
+    cities = {row["city"] for row in found(client, listed["criteria"]).values()}
+    city = next(name for name in cities if name)
+    assert set(found(client, listed["criteria"], q=city.lower())) == {
+        name for name, row in found(client, listed["criteria"]).items() if row["city"] == city
+    }
+    assert set(found(client, listed["criteria"], q="@")) != whole
     # Права: файл загружает РОП, список видит раздел «Клиенты».
     login(client, people["manager"])
     blocked = client.post(f"{URL}/criteria/{listed['criteria']}/import",

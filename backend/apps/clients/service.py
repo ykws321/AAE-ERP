@@ -9,7 +9,7 @@ from django.db.models import Case, Exists, OuterRef, Q, When
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import marked, record
+from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
 from config.text import all_words, ascii_digits, fold, number_text, one_line, phone_like
@@ -24,6 +24,12 @@ from .models import (
     ImportRow,
     MergeRecord,
 )
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Client, "name", seen="clients")
+named(ClientPair, "low__name", "high__name", seen="clients")
+named(MergeRecord, "kept__name", seen="clients")
+named(ImportBatch, "file_name", seen="clients")
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 # Отметка в журнале: менеджера в карточке заменил или убрал не руководитель (D-204).
@@ -116,6 +122,16 @@ def named(text: str, path: str = "") -> Q:
     return exact | all_words(f"{path}name_key", key) if key else exact
 
 
+# Короче — это номер заказа, а не телефон.
+PHONE_SEARCH = 7
+
+
+def with_phone(text: str):
+    """Клиенты с таким телефоном для поиска в других разделах. Текст — не телефон: None."""
+    match = phone_like("phone", text, PHONE_SEARCH)
+    return None if match is None else Contact.objects.filter(match).values("client")
+
+
 def search_clients(
     query: str = "",
     *,
@@ -188,7 +204,7 @@ def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Clien
 
 def mobile_number(text: str) -> str:
     """Мобильный номер из текста человека: «8 701 000 00 01» → «+77010000001». Иначе bad_phone."""
-    raw = str(text or "").strip()
+    raw = importer.open_whatsapp(str(text or "")).strip()
     digits = ascii_digits(raw)
     found = importer.phone_from_digits(digits, raw.startswith("+"), "")
     if found is None or found[1] != "mobile":

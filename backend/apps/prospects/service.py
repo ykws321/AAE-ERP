@@ -7,7 +7,6 @@
 """
 
 import math
-import re
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -15,7 +14,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -25,6 +24,10 @@ from config.text import all_words, one_line, phone_like
 
 from . import source
 from .models import Criteria, CriteriaVersion, Prospect
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Criteria, "name", seen="clients")
+named(Prospect, "name", seen="clients")
 
 PAGE = 50
 MAX_TOUCH = 50  # компаний в 1 нажатии «Написать первым»
@@ -168,12 +171,6 @@ def evaluate(row: dict, version: CriteriaVersion) -> tuple[int, bool, list[str]]
 # ---------- Файл компаний ----------
 
 
-def _wa(text: str, city: str) -> str:
-    """WhatsApp из файла: ссылка wa.me или номер. Номер в виде «+7…»."""
-    found = re.search(r"wa\.me/(\d{10,15})", text)
-    return f"+{found.group(1)}" if found else clients.phone_of(text, city)
-
-
 def import_file(user, criteria_id: int, name: str, data: bytes, *, city: str = "",
                 request=None) -> dict:  # fmt: skip
     """Компании из файла: новые, повторы файла, уже в базе. Оценка — по текущей версии критериев.
@@ -191,7 +188,7 @@ def import_file(user, criteria_id: int, name: str, data: bytes, *, city: str = "
     for row in rows:
         row["city"] = row["city"] or city
         row["phone"] = clients.phone_of(row["phone"], row["city"])
-        row["whatsapp"] = _wa(row["whatsapp"], row["city"])
+        row["whatsapp"] = clients.phone_of(row["whatsapp"], row["city"])
         key = clients.name_key(row["name"])
         ref = row.pop("link") or row["whatsapp"] or row["phone"] or f"{key}|{row['city']}"
         score, fit, reasons = evaluate(row, criteria.current)
@@ -232,9 +229,16 @@ def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
         rows = rows.filter(fit=False)
     text = one_line(q)
     if text:
-        found = clients.named(text) | all_words("rubric", text)
-        phone = phone_like("phone", text)
-        rows = rows.filter(found if phone is None else found | phone)
+        found = clients.named(text) | Q(city__folded=text)
+        for field in ("rubric", "address"):
+            found |= all_words(field, text)
+        # «@sweet.life» на карточке — имя в Instagram, в базе оно без знака «@».
+        if handle := text.lstrip("@"):
+            found |= Q(instagram__icontains=handle)
+        for field in ("phone", "whatsapp"):
+            phone = phone_like(field, text)
+            found = found if phone is None else found | phone
+        rows = rows.filter(found)
     total = rows.count()
     return list(rows.order_by("-fit", "-score", "id")[offset : offset + PAGE]), total
 

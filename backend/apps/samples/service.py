@@ -12,13 +12,16 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.accounts.service import person_name
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.deals import service as deals
 from config.errors import ApiProblem
 from config.text import note_text
 
 from .models import SampleLine, SampleRequest
+
+# Чем журнал действий называет записи модуля (D-238).
+named(SampleRequest, "client__name", seen=("samples", "stock"), rows=lambda user: visible(user))
 
 Status = SampleRequest.Status
 VIEWS = {

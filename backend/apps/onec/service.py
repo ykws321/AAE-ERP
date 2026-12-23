@@ -15,7 +15,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
 from apps.ledger import service as ledger
@@ -24,6 +24,9 @@ from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import ActTask, ConnectorToken, RawRecord, SyncRun, WriteTask
+
+# Чем журнал действий называет записи модуля (D-238).
+named(ConnectorToken, "name", seen="console")
 
 MAX_RECORDS = 500  # столько записей принимает 1 запрос
 BUILD_LOCK = 7303  # номер замка базы на время сборки таблиц из сырого слоя

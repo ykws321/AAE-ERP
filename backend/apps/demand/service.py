@@ -8,14 +8,13 @@
 """
 
 from datetime import date
-from decimal import Decimal
 from types import SimpleNamespace
 
 from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import EVERYONE, named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -25,13 +24,23 @@ from apps.orders import service as orders
 from config.errors import ApiProblem
 from config.undo import need_undo
 
-from .models import Ask, Docs, Lost, Waiting
+from .models import Ask, Docs, Lost, Pair, Waiting
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Waiting, "client__name", "product__name", seen="clients")
+named(Lost, "client__name", "name", seen="clients")
+named(Pair, "product__name", "other__name", seen=EVERYONE)
+named(
+    Ask,
+    "name",
+    seen="chat",
+    rows=lambda user: Ask.objects.filter(message__dialog__in=channels.visible_dialogs(user)),
+)
 
 ARRIVALS_JOB = "demand.arrivals"
 # Срез остатков 1С приходит раз в 5 минут (D-115): проверка прихода идёт так же часто.
 ARRIVALS_EVERY = 300
 OPEN = (Waiting.State.WAITING, Waiting.State.ARRIVED)
-CENT = Decimal("0.01")
 
 
 def _need(user) -> None:
@@ -295,7 +304,7 @@ def lost_between(start: date, end: date, *, docs: str = "") -> list[dict]:
         rows = rows.filter(docs=docs)
     out = []
     for row in rows.select_related("created_by", "product").order_by("created_at", "id"):
-        amount = (row.price * row.quantity).quantize(CENT) if row.price is not None else None
+        amount = orders.line_amount(row.quantity, row.price) if row.price is not None else None
         out.append({
             "order_id": row.order_id,
             "owner_id": row.created_by_id,

@@ -1213,7 +1213,7 @@ export interface Order extends OrderRow {
   // Время среза остатков 1С (S35).
   stock_at: string | null;
   files: OrderFile[];
-  history: { action: string; actor: string; at: string }[];
+  history: { action: string; actor: string; at: string; times?: number; total?: string | null }[];
   terms: OrderTerms | null;
   // Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
   // документами при 2 базах — и документ второй базы (T43).
@@ -1243,8 +1243,16 @@ export interface AuditRow {
   action: string;
   object_type: string;
   object_id: string;
+  // Имя объекта и имена вместо номеров в подробностях (D-238). Записи уже нет — номер.
+  object_name?: string;
+  names?: Record<string, string>;
   data: Record<string, unknown>;
   ip: string | null;
+}
+
+export interface AuditPerson {
+  email: string;
+  name: string;
 }
 
 // Раздел «Отчёты» (S39).

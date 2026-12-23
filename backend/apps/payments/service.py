@@ -20,7 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.jobs import service as jobs
 from apps.ledger import service as ledger
 from apps.onec import service as onec
@@ -29,6 +29,9 @@ from config.bases import Base
 from config.errors import ApiProblem
 
 from .models import Check, Setting
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Check, "client__name", seen="payments", rows=lambda user: _visible(user))
 
 # Оплаты 1С за PAY_DAYS дней до сегодня: оплата бывает раньше отгрузки (предоплата).
 PAY_DAYS = 62
@@ -377,11 +380,13 @@ def soon() -> None:
     jobs.enqueue(SYNC_JOB, key=f"{SYNC_JOB}:after_onec")
 
 
+def _visible(user):
+    rows = Check.objects.all()
+    return rows if has_action(user, "payments.all") else rows.filter(owner=user)
+
+
 def _scoped(user):
-    rows = Check.objects.filter(gone=False)
-    if not has_action(user, "payments.all"):
-        rows = rows.filter(owner=user)
-    return rows
+    return _visible(user).filter(gone=False)
 
 
 def _need_check(user) -> None:

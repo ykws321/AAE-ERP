@@ -22,6 +22,7 @@ import {
   stockText,
   stepAmount,
 } from "./orders";
+import { t } from "./strings";
 import type { DraftLine } from "./orders";
 import type { OnecSale, Order, OrderProduct } from "./types";
 
@@ -350,4 +351,13 @@ describe("пустой список заказов (T62)", () => {
 test("колонка «Сумма» есть, если роль видит хотя бы 1 сумму", () => {
   expect(seesSums([{ total: null }, { total: "0.00" }])).toBe(true);
   expect(seesSums([{ total: null }, { total: null }])).toBe(false);
+});
+
+test("строка журнала заказа: правки подряд — числом, сумма — после последней", () => {
+  const edited = t.orderEvents["orders.changed"];
+  expect(t.orders.event(edited, 14, "62 000 ₸")).toBe(
+    `Изменён\u00a0· правок:${NBSP}14\u00a0· сумма 62 000 ₸`,
+  );
+  // 1 правка без суммы и любое другое действие — только имя.
+  expect(t.orders.event(edited, 1, "")).toBe("Изменён");
 });

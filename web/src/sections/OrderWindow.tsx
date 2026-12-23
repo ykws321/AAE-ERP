@@ -1198,7 +1198,13 @@ export default function OrderWindow(props: {
                 <ul className="events">
                   {order.history.map((row, index) => (
                     <li key={`${row.at}-${index}`}>
-                      <span>{t.orderEvents[row.action] ?? row.action}</span>
+                      <span className="num">
+                        {o.event(
+                          t.orderEvents[row.action] ?? row.action,
+                          row.times ?? 1,
+                          Number(row.total) > 0 ? money(row.total ?? "") : "",
+                        )}
+                      </span>
                       <small>
                         {row.actor}
                         {DOT}

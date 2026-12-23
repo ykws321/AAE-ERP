@@ -812,9 +812,20 @@ def test_channel_state_comes_from_the_gateway(client, staff, gw):
     assert channel.state_at is not None
     state("open")
     assert AuditLog.objects.filter(action="chat.channel_state").count() == 1
+    # Переподключение за 2–3 секунды — не отключение: номер работает, журнал молчит (T62).
+    assert state("connecting") == {"done": ["state"]}
+    channel.refresh_from_db()
+    assert channel.state == "working"
+    state("open")
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == 1
     state("close")
     channel.refresh_from_db()
     assert channel.state == "stopped" and channel.phone == "+77010000009"
+    # Закрытый номер снова ждёт QR-код: это настоящая смена состояния.
+    state("connecting")
+    channel.refresh_from_db()
+    assert channel.state == "qr"
+    assert AuditLog.objects.filter(action="chat.channel_state").count() == 3
     assert state("unknown") == {"done": []}
     state("open")
     assert state("refused") == {"done": ["state"]}  # шлюз остановил вход: QR-код не сканировали

@@ -3,18 +3,21 @@ import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import {
+  actionCodes,
   AUDIT_GROUPS,
   auditViews,
+  detailLabel,
   detailText,
   emptyHint,
   objectTarget,
   objectText,
+  personText,
 } from "../audit";
 import { DOT, formatStamp } from "../format";
 import { problemText, useAgain, useDebounced, useReveal } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
 import { t } from "../strings";
-import type { AuditRow } from "../types";
+import type { AuditPerson, AuditRow } from "../types";
 import { Empty, Reading, SectionHead } from "../ui";
 import { ofView } from "../viewPage";
 
@@ -63,8 +66,8 @@ function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
             <dl className="props">
               {details.map(([key, item]) => (
                 <div key={key}>
-                  <dt>{t.auditFields[key] ?? key}</dt>
-                  <dd>{detailText(row.action, key, item)}</dd>
+                  <dt>{detailLabel(key, item)}</dt>
+                  <dd>{detailText(row.action, key, item, row.names)}</dd>
                 </div>
               ))}
             </dl>
@@ -93,7 +96,7 @@ export default function Audit({ me }: { me: Me }) {
   const [actor, setActor] = useState("");
   const [dayFrom, setDayFrom] = useState("");
   const [dayTo, setDayTo] = useState("");
-  const [actors, setActors] = useState<string[]>([]);
+  const [people, setPeople] = useState<AuditPerson[]>([]);
   const [list, setList] = useState<{ view: string; rows: AuditRow[] } | null>(null);
   const rows = ofView(list, group)?.rows ?? null;
   const [more, setMore] = useState(false);
@@ -103,16 +106,17 @@ export default function Audit({ me }: { me: Me }) {
   const turn = useRef(0);
   const filtered = Boolean(query || actor || dayFrom || dayTo);
 
+  const views = auditViews(me.menu);
   useViews(
-    auditViews(me.menu).map((key) => ({ key, label: a.views[key as keyof typeof a.views] })),
+    views.map((key) => ({ key, label: a.views[key as keyof typeof a.views] })),
     group,
     setGroup,
   );
 
   useEffect(() => {
     let active = true;
-    getJson<string[]>(`${API}/actors`)
-      .then((list) => active && setActors(list))
+    getJson<AuditPerson[]>(`${API}/people`)
+      .then((list) => active && setPeople(list))
       .catch(() => undefined);
     return () => {
       active = false;
@@ -125,6 +129,7 @@ export default function Audit({ me }: { me: Me }) {
         groups: AUDIT_GROUPS[group],
         actor,
         q: query,
+        actions: actionCodes(query, group),
         day_from: dayFrom,
         day_to: dayTo,
         limit: PAGE,
@@ -164,7 +169,7 @@ export default function Audit({ me }: { me: Me }) {
 
   return (
     <>
-      <SectionHead hint={a.hint} />
+      <SectionHead hint={views.includes("onec") ? `${a.hint} ${a.hintOnec}` : a.hint} />
       <div className="toolbar audit-tools">
         <label className="search">
           <Search aria-hidden="true" />
@@ -177,16 +182,16 @@ export default function Audit({ me }: { me: Me }) {
           />
         </label>
         {/* Сотрудник видит только свои действия: выбирать сотрудника не из кого. */}
-        {actors.length > 1 && (
+        {people.length > 1 && (
           <select
             aria-label={a.actor}
             value={actor}
             onChange={(event) => setActor(event.target.value)}
           >
             <option value="">{a.allActors}</option>
-            {actors.map((email) => (
-              <option key={email} value={email}>
-                {email}
+            {people.map((person) => (
+              <option key={person.email} value={person.email}>
+                {personText(person, people)}
               </option>
             ))}
           </select>

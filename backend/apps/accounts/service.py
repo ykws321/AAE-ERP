@@ -17,7 +17,7 @@ from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.audit.service import events, record
+from apps.audit.service import EVERYONE, events, named, record
 from apps.vault import service as vault
 from config.errors import ApiProblem
 
@@ -40,6 +40,9 @@ from .roles import (
     SECTIONS,
     editable_roles,
 )
+
+# Чем журнал действий называет записи модуля (D-238).
+named(User, "first_name", "last_name", instead=("email",), sep=" ", seen=EVERYONE)
 
 SETUP_LOCK = 7301  # номер замка базы на время первого запуска
 OWNER = Role.PLATFORM_OWNER
@@ -615,3 +618,14 @@ def staff_ids() -> set[int]:
 def is_staff_member(user_id) -> bool:
     """Человек — работающий сотрудник, не агент."""
     return User.objects.filter(pk=user_id, is_active=True).exclude(role=Role.AGENT).exists()
+
+
+def staff_named(text: str, path: str = "") -> Q:
+    """Условие «сотрудника зовут так»: каждое слово — в имени или фамилии. path — «owner__»."""
+    words = text.split()
+    if not words:
+        return Q(pk__in=[])
+    found = Q()
+    for word in words:
+        found &= Q(**{f"{path}first_name__folded": word}) | Q(**{f"{path}last_name__folded": word})
+    return found

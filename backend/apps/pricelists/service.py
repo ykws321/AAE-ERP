@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.agent import service as agent
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -32,6 +32,12 @@ from config.undo import need_undo
 
 from . import render
 from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
+
+# Чем журнал действий называет записи модуля (D-238).
+named(PriceList, "title", seen="prices")
+named(Industry, "name", seen="prices")
+named(Sending, "client__name", seen="prices", rows=lambda user: _sendings(user))
+named(TechCard, "name", seen="prices")
 
 COLUMNS = ("code", "article", "pack", "unit", "period")
 SORTS = ("group", "name")
@@ -624,6 +630,11 @@ def send(user, *, raw_spec, title, fmt, client_id: int | None = None,
            data={"rows": row.rows, "format": fmt, "dialog": dialog.pk,
                  "digest": hashlib.sha256(data).hexdigest()[:16]})  # fmt: skip
     return row
+
+
+def _sendings(user):
+    rows = Sending.objects.all()
+    return rows if has_action(user, "prices.history") else rows.none()
 
 
 def history(user, *, client_id: int | None = None, mine: bool = False,

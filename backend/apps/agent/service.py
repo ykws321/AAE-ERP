@@ -7,7 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
-from apps.audit.service import record
+from apps.audit.service import named, record
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -19,7 +19,21 @@ from config.errors import ApiProblem
 from config.text import all_words, note_text, one_line, phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
-from .models import Draft, Launch, LearnCall, Policy, Run
+from .models import Draft, Fact, Launch, LearnCall, Lesson, Policy, Profile, Run, Skill, Study
+
+# Чем журнал действий называет записи модуля (D-238).
+named(Launch, "name", seen="agent")
+named(Skill, "title", seen="agent")
+named(Lesson, "text", seen="agent")
+named(Profile, "client__name", seen="clients")
+named(Fact, "profile__client__name", seen="clients")
+named(
+    Run,
+    "dialog__client__name",
+    seen="chat",
+    rows=lambda user: Run.objects.filter(dialog__in=channels.visible_dialogs(user)),
+)
+named(Study, "channel__title", seen="agent")
 
 # Новое сообщение клиента будит агента. Связь стоит здесь: модули загружают service.py при старте.
 channels.message_received.connect(runner.on_message, dispatch_uid="agent.on_message")
