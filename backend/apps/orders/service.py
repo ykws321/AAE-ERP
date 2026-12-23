@@ -17,6 +17,7 @@
 
 import hashlib
 from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -1527,7 +1528,7 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     return {"total": total, "counts": counts, "items": items}
 
 
-def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
+def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -> dict:
     return {
         "id": order.pk,
         "client_id": order.client_id,
@@ -1547,7 +1548,7 @@ def row_out(order: Order, reason: str = "", *, prices: bool = True) -> dict:
         "reserved_until": order.reserved_until,
         "reserve_released": bool(order.reserve_released_at),
         "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
-        "reason": reason,
+        "reasons": list(reasons),
     }
 
 
@@ -1562,12 +1563,16 @@ def counts(user) -> dict:
 
 
 def attention(user) -> list[dict]:
-    """Заказы, которые ждут действия этого сотрудника. Порядок — как в ATTENTION."""
+    """Заказы, которые ждут действия этого сотрудника. Порядок — как в ATTENTION.
+
+    У заказа 1 строка, даже когда поводов несколько: собрать и сделать документ — это 1 заказ.
+    """
     rows = _counted(visible(user).select_related("client", "owner")).order_by("stage_at", "id")
-    found: list[tuple[str, Order]] = []
+    found: dict[int, tuple[Order, list[str]]] = {}
 
     def add(reason: str, query):
-        found.extend((reason, order) for order in query[:LIST_LIMIT])
+        for order in query[:LIST_LIMIT]:
+            found.setdefault(order.pk, (order, []))[1].append(reason)
 
     if has_action(user, "orders.work"):
         mine = rows.filter(owner=user)
@@ -1597,7 +1602,7 @@ def attention(user) -> list[dict]:
         # Склад не работает в CRM: отгрузку своих заказов отмечает отдел продаж (D-148).
         add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     prices = sees_prices(user)
-    return [row_out(order, reason, prices=prices) for reason, order in found]
+    return [row_out(order, reasons, prices=prices) for order, reasons in found.values()]
 
 
 def client_summary(user, client_id: int) -> dict:

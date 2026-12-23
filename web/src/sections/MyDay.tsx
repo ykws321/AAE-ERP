@@ -299,11 +299,7 @@ export default function MyDay({ me }: { me: Me }) {
               <span className="num">{orders.length}</span>
             </h2>
             {orders.slice(0, ORDERS_SHOWN).map((row) => (
-              <OrderCard
-                key={`${row.reason}-${row.id}`}
-                row={row}
-                onOpen={() => setOrder(row.id)}
-              />
+              <OrderCard key={row.id} row={row} onOpen={() => setOrder(row.id)} />
             ))}
             {orders.length > ORDERS_SHOWN && (
               <button

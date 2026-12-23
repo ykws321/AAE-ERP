@@ -62,7 +62,7 @@ class RowOut(Schema):
     reserved_until: datetime | None
     reserve_released: bool
     returned: bool
-    reason: str
+    reasons: list[str]
 
 
 class CountOut(Schema):

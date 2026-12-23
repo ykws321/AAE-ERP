@@ -150,8 +150,8 @@ def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, peo
         "draft", kinds["opt"].pk, "with"
     )  # fmt: skip
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"], row["returned"]) for row in rows] == [
-        (order["id"], "draft", False)
+    assert [(row["id"], row["reasons"], row["returned"]) for row in rows] == [
+        (order["id"], ["draft"], False)
     ]  # черновик без возврата от РОП — только «черновик»
     single = client.get(f"{API}/products?id={shop['glaze'].pk}&price_type_id={kinds['opt'].pk}")
     assert [(row["id"], row["price"]) for row in single.json()] == [(shop["glaze"].pk, "1000.00")]
@@ -240,7 +240,7 @@ def test_order_outside_terms_waits_for_the_sales_head(client, people, kinds, sho
 
     chat.login(client, people["head"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(order["id"], "approve")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(order["id"], ["approve"])]
     refused = post_json(client, f"{API}/{order['id']}/decide", {"approve": False})
     assert refused.json() == {"error": "note_required"}
     back = post_json(client, f"{API}/{order['id']}/decide",
@@ -249,7 +249,7 @@ def test_order_outside_terms_waits_for_the_sales_head(client, people, kinds, sho
 
     chat.login(client, people["manager"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["reason"], row["returned"]) for row in rows] == [("returned", True)]
+    assert [(row["reasons"], row["returned"]) for row in rows] == [(["returned"], True)]
     change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk, "packs": "1"}]})
     again = post_json(client, f"{API}/{order['id']}/submit").json()
     assert again["stage"] == "check" and again["approval_note"] == ""
@@ -412,7 +412,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert upload(client, number).status_code == 403  # документ кладёт бухгалтерия
     chat.login(client, people["accountant"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "make_documents")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["make_documents"])]
     for name, kind, data, code in (
         ("Счёт.exe", "invoice", b"MZ", "attachment_type"),
         ("Счёт.pdf", "receipt", b"%PDF", "bad_file_kind"),
@@ -433,7 +433,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
 
     chat.login(client, people["manager"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "send_documents")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["send_documents"])]
     again = post_json(client, f"{API}/{number}/send", {}).json()
     assert again["stage"] == "documents"  # копия заказа — не документ 1С: этап тот же
     order = post_json(client, f"{API}/{number}/send", {"file_id": invoice["id"]}).json()
@@ -444,7 +444,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
 
     chat.login(client, people["storekeeper"])
     rows = client.get(f"{API}/attention").json()  # ещё не оплачен: склад только собирает
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "pack")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["pack"])]
     chat.login(client, people["accountant"])
     order = post_json(client, f"{API}/{number}/paid").json()
     assert order["stage"] == "shipment" and order["paid_by"] == "acc@example.kz"
@@ -452,7 +452,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
 
     chat.login(client, people["storekeeper"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"], row["total"]) for row in rows] == [(number, "ship", None)]
+    assert [(row["id"], row["reasons"], row["total"]) for row in rows] == [(number, ["ship"], None)]
     seen = client.get(f"{API}/{number}").json()
     assert seen["total"] is None and seen["lines_items"][0]["price"] is None  # склад без цен
     assert seen["actions"] == ["pack", "missing", "ship", "picking"]
@@ -497,7 +497,7 @@ def test_deferred_order_ships_first_then_waits_for_payment_and_goes_overdue(clie
     assert post_json(client, f"{API}/{number}/reserve").json() == {"error": "bad_stage"}
     Order.objects.filter(pk=number).update(due_on=timezone.localdate() - timedelta(days=1))
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "overdue")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["overdue"])]
     late = new_order(client, cafe)
     late = change(client, late["id"], {"lines": [{"product_id": shop["salt"].pk,
                                                   "quantity": "1"}]}).json()  # fmt: skip
@@ -516,6 +516,19 @@ def test_deferred_order_ships_first_then_waits_for_payment_and_goes_overdue(clie
     assert "overdue" not in codes(late)
 
 
+def test_an_order_with_two_reasons_waits_as_one_card(client, people, cafe):
+    """Документы ждут отправки, и резерв снят: заказ 1, карточка 1, число у раздела — 1."""
+    now = timezone.now()
+    order = Order.objects.create(client=cafe, owner=people["manager"], stage="documents",
+                                 stage_at=now, reserve_released_at=now)  # fmt: skip
+    chat.login(client, people["manager"])
+    rows = client.get(f"{API}/attention").json()
+    assert [(row["id"], row["reasons"]) for row in rows] == [
+        (order.pk, ["send_documents", "reserve_released"])
+    ]
+    assert client.get(f"{API}/counts").json()["attention"] == 1
+
+
 def test_reserve_expires_and_the_manager_extends_it(client, people, kinds, shop, cafe):
     order = confirmed(client, people, kinds, shop, cafe)
     number = order["id"]
@@ -530,7 +543,7 @@ def test_reserve_expires_and_the_manager_extends_it(client, people, kinds, shop,
     assert other.reserve_released_at is None  # оплаченный заказ резерв не теряет
     assert AuditLog.objects.filter(action="orders.reserve_released").count() == 1
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reason"]) for row in rows] == [(number, "reserve_released")]
+    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["reserve_released"])]
     order = post_json(client, f"{API}/{number}/reserve").json()
     assert order["reserved_until"] and order["reserve_released"] is False
     assert client.get(f"{API}/attention").json() == []
@@ -709,13 +722,13 @@ def test_sales_marks_shipment_while_the_warehouse_works_outside_the_crm(client, 
 
     to_shipment(client, people, number)
     rows = client.get(f"{API}/attention").json()
-    assert (number, "ship") in [(row["id"], row["reason"]) for row in rows]
+    assert [row["reasons"] for row in rows if row["id"] == number] == [["ship"]]
     assert "ship" in client.get(f"{API}/{number}").json()["actions"]
     # Товара нет: отгрузку сервер не примет, поэтому не предлагает и не зовёт отгружать (T62).
     short = post_json(client, f"{API}/{number}/missing", {"line_id": line}).json()
     assert "ship" not in short["actions"] and "missing" in short["actions"]
     rows = client.get(f"{API}/attention").json()
-    assert [row["reason"] for row in rows if row["id"] == number] == ["missing"]
+    assert [row["reasons"] for row in rows if row["id"] == number] == [["missing"]]
     post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False})
     # Склад и сейчас может отметить: роль и права склада не убраны.
     chat.login(client, people["storekeeper"])
@@ -744,9 +757,8 @@ def test_sales_marks_shipment_while_the_warehouse_works_outside_the_crm(client, 
     assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "warehouse_marks"}
     missing = post_json(client, f"{API}/{number}/missing", {"line_id": line})
     assert missing.json() == {"error": "warehouse_marks"}
-    assert (number, "ship") not in [
-        (row["id"], row["reason"]) for row in client.get(f"{API}/attention").json()
-    ]
+    waiting = client.get(f"{API}/attention").json()
+    assert not [row["id"] for row in waiting if "ship" in row["reasons"]]
     chat.login(client, people["storekeeper"])
     done = post_json(client, f"{API}/{number}/shipped").json()
     assert (done["stage"], done["shipped_by"]) == ("payment", "store@example.kz")

@@ -251,6 +251,8 @@ def test_every_client_in_a_report_leads_to_the_card(client, staff, monkeypatch):
         for item in client.get(f"{URL}/{panel}", PERIOD).json()["tables"]:
             names = [column["key"] for column in item["columns"]
                      if column["key"] in ("client", "client_name")]  # fmt: skip
+            # Клиент называет строку: на телефоне первая колонка — заголовок карточки (круг 47).
+            assert not names or item["columns"][0]["key"] == names[0], (panel, item["key"])
             for row in item["rows"] if names else ():
                 assert row["client_id"] == ids[row[names[0]]], (panel, item["key"])
                 checked.add((panel, item["key"]))

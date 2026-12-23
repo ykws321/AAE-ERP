@@ -28,24 +28,31 @@ type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
 const ALARMS = ["overdue", "reserve_released", "returned", "missing"];
 
-// Отметки заказа: повод, резерв, срок оплаты, возврат от РОП.
+// Отметки заказа: поводы, резерв, срок оплаты, возврат от РОП.
+// Повод уже назвал беду — отметка о ней же второй раз не нужна.
 export function OrderMarks({ row }: { row: OrderRow }) {
+  const { reasons } = row;
   const late = row.due_on !== null && row.stage === "payment" && row.due_on < today();
   return (
     <span className="deal-marks">
-      {row.reason && (
+      {reasons.map((reason) => (
         <span
-          className={`badge ${ALARMS.includes(row.reason) ? "status-refused" : "status-active"}`}
+          key={reason}
+          className={`badge ${ALARMS.includes(reason) ? "status-refused" : "status-active"}`}
         >
-          {t.orderAttention[row.reason]}
+          {t.orderAttention[reason]}
         </span>
+      ))}
+      {row.returned && !reasons.includes("returned") && (
+        <span className="badge status-refused">{o.returned}</span>
       )}
-      {row.returned && !row.reason && <span className="badge status-refused">{o.returned}</span>}
-      {row.missing > 0 && row.reason !== "missing" && (
+      {row.missing > 0 && !reasons.includes("missing") && (
         <span className="badge status-refused">{o.missingCount(row.missing)}</span>
       )}
       {row.packed && !row.shipped && <span className="badge stage-closed">{o.packedMark}</span>}
-      {row.reserve_released && <span className="badge status-refused">{o.reserveReleased}</span>}
+      {row.reserve_released && !reasons.includes("reserve_released") && (
+        <span className="badge status-refused">{o.reserveReleased}</span>
+      )}
       {row.due_on && row.stage === "payment" && (
         <span className={late ? "badge status-refused num" : "badge num"}>
           {o.dueOn(formatDate(row.due_on))}
@@ -158,7 +165,7 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
           <span>
             <b>{nameText(row.client_name)}</b>
             <OrderMarks row={row} />
-            {/* Номер заказа на телефоне: столбца «№» там нет. */}
+            {/* Номер заказа на телефоне и в узкой рабочей области: столбца «№» там нет. */}
             <small className="row-number num">
               {o.title(row.id)}
               {DOT}
@@ -306,7 +313,7 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
   return (
     <div className="order-attention">
       {rows.map((row) => (
-        <OrderCard key={`${row.reason}-${row.id}`} row={row} onOpen={() => props.onOpen(row.id)} />
+        <OrderCard key={row.id} row={row} onOpen={() => props.onOpen(row.id)} />
       ))}
     </div>
   );

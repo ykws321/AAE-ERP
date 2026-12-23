@@ -67,7 +67,18 @@ function Cell({ column, row }: { column: ReportTable["columns"][number]; row: Re
   const client = clientOf(column.key, row);
   if (client) return <ClientName id={client.id} name={client.name} />;
   const ids = orderIds(column.key, value);
-  if (!ids) return cellText(column.key, column.kind, value);
+  if (!ids) {
+    // Сотрудник без имени назван почтой. Она не держит ширину: перед «@» строка переносится,
+    // и последняя колонка не уходит за край (T62, круг 47).
+    const [name, ...host] = cellText(column.key, column.kind, value).split(/(?=@)/);
+    return (
+      <>
+        {name}
+        {host.length > 0 && <wbr />}
+        {host.join("")}
+      </>
+    );
+  }
   return ids.map((id, place) => (
     <Fragment key={id}>
       {place > 0 && ", "}

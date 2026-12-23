@@ -14,7 +14,7 @@ function Part(props: { title: string; rows: CareRow[]; onOpen: (id: number) => v
   return (
     <section className="card-part">
       <h3>{props.title}</h3>
-      <ul className="merges care">
+      <ul className="merges">
         {props.rows.map((row) => (
           <li key={row.id}>
             <span>
