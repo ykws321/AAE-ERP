@@ -31,13 +31,20 @@ from . import gateway, instagram, mail, openers, transcribe
 from .models import Channel, Dialog, Member, Message, Stop, VoicePolicy
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Channel, "title", seen=lambda user: visible_channels(user))
-named(Dialog, "client__name", instead=("title", "phone"), seen=lambda user: visible_dialogs(user))
+named(Channel, "title", seen="chat", rows=lambda user: visible_channels(user))
+named(
+    Dialog,
+    "client__name",
+    instead=("title", "phone"),
+    seen="chat",
+    rows=lambda user: visible_dialogs(user),
+)
 named(
     Message,
     "dialog__client__name",
     instead=("dialog__title", "dialog__phone"),
-    seen=lambda user: Message.objects.filter(dialog__in=visible_dialogs(user)),
+    seen="chat",
+    rows=lambda user: Message.objects.filter(dialog__in=visible_dialogs(user)),
 )
 
 User = get_user_model()

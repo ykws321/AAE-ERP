@@ -33,7 +33,8 @@ named(Pair, "product__name", "other__name", seen=EVERYONE)
 named(
     Ask,
     "name",
-    seen=lambda user: Ask.objects.filter(message__dialog__in=channels.visible_dialogs(user)),
+    seen="chat",
+    rows=lambda user: Ask.objects.filter(message__dialog__in=channels.visible_dialogs(user)),
 )
 
 ARRIVALS_JOB = "demand.arrivals"

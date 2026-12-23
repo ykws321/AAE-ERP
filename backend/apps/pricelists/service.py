@@ -36,7 +36,7 @@ from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
 # Чем журнал действий называет записи модуля (D-238).
 named(PriceList, "title", seen="prices")
 named(Industry, "name", seen="prices")
-named(Sending, "client__name", seen=lambda user: _sendings(user))
+named(Sending, "client__name", seen="prices", rows=lambda user: _sendings(user))
 named(TechCard, "name", seen="prices")
 
 COLUMNS = ("code", "article", "pack", "unit", "period")

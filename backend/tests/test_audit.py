@@ -13,9 +13,12 @@ from apps.audit.models import AuditLog
 from apps.audit.service import client_ip, record
 from apps.catalog.models import Product
 from apps.channels.models import Channel, Dialog
+from apps.claims.models import Claim
 from apps.clients.models import Client
 from apps.deals.models import Deal, Task
 from apps.orders.models import Order
+from apps.payments.models import Check
+from apps.samples.models import SampleRequest
 
 from .conftest import do_login
 
@@ -337,14 +340,43 @@ def test_journal_hides_names_of_closed_records(client, make_user):
     assert actions(client, q="арай") == []
 
 
+def test_section_taken_away_closes_own_records_too(client, make_user):
+    """Своя сделка и свой заказ без раздела закрыты на экране — и в журнале имени у них нет."""
+    manager = make_user(role=Role.MANAGER)
+    cafe = Client.objects.create(name="Кафе «Арай»")
+    line = Channel.objects.create(title="Мой номер", code="mine")
+    line.members.create(user=manager)
+    deal = Deal.objects.create(client=cafe, stage_at=NOW, owner=manager)
+    own = {
+        "deals.created": deal,
+        "orders.created": Order.objects.create(client=cafe, stage_at=NOW, owner=manager),
+        "payments.checked": Check.objects.create(
+            key="a", day=NOW.date(), client=cafe, owner=manager, total=1
+        ),
+        "claims.created": Claim.objects.create(deal=deal),
+        "samples.created": SampleRequest.objects.create(client=cafe, owner=manager),
+        "chat.created": Dialog.objects.create(channel=line, chat_id="1", client=cafe),
+    }
+    do_login(client, manager.email)
+    AuditLog.objects.all().delete()
+    for action, row in own.items():
+        record(action, actor=manager, obj=row)
+    assert {row["object_name"] for row in rows_of(client).values()} == {"Кафе «Арай»"}
+    assert set(actions(client, q="арай")) == set(own)
+    for code in ("clients", "orders", "payments", "claims", "samples", "chat"):
+        SectionOff.objects.create(user=manager, code=code)
+    assert {row["object_name"] for row in rows_of(client).values()} == {""}
+    assert actions(client, q="арай") == []
+
+
 def test_every_kind_of_the_journal_has_a_name(make_user):
     """Номер в подробностях и в поиске знает свою модель: опечатка в виде молчала бы."""
     assert set(api.KEYS.values()) - set(service.KINDS) == set()
     everyone = [make_user(email=f"{role}@example.kz", role=role) for role in Role.values]
-    for kind, (model, *_, seen) in service.KINDS.items():
+    for kind, (model, *_, (seen, _rows)) in service.KINDS.items():
         assert model._meta.label_lower == kind
-        # Кому видно имя: всем, раздел с настоящим кодом или функция модуля.
-        assert seen is service.EVERYONE or callable(seen) or seen in ALL_SECTIONS, kind
+        # Кому видно имя: всем или разделам с настоящими кодами.
+        assert seen is service.EVERYONE or seen and seen <= set(ALL_SECTIONS), kind
         # Поля есть, и правило видимости работает для каждой роли.
         for person in everyone:
             assert service.names(kind, [10**6], person) == {}

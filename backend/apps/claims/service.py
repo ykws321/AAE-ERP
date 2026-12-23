@@ -29,7 +29,7 @@ from config.text import note_text
 from .models import Claim, ClaimPhoto
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Claim, "deal__client__name", seen=lambda user: visible(user))
+named(Claim, "deal__client__name", seen="claims", rows=lambda user: visible(user))
 
 STAGES = ("accepted", "check", "decision", "execution")
 VIEWS = (*STAGES, "closed")

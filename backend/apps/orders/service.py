@@ -48,9 +48,14 @@ from . import render
 from .models import File, Line, Order, OrderSetting, Terms
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Order, "client__name", seen=lambda user: visible(user))
+named(Order, "client__name", seen=("orders", "stock"), rows=lambda user: visible(user))
 named(Terms, "client__name", seen="clients")
-named(File, "name", seen=lambda user: File.objects.filter(order__in=visible(user)))
+named(
+    File,
+    "name",
+    seen=("orders", "stock"),
+    rows=lambda user: File.objects.filter(order__in=visible(user)),
+)
 
 Stage = Order.Stage
 # Открытые этапы: заказ ещё в работе.

@@ -30,7 +30,8 @@ named(Fact, "profile__client__name", seen="clients")
 named(
     Run,
     "dialog__client__name",
-    seen=lambda user: Run.objects.filter(dialog__in=channels.visible_dialogs(user)),
+    seen="chat",
+    rows=lambda user: Run.objects.filter(dialog__in=channels.visible_dialogs(user)),
 )
 named(Study, "channel__title", seen="agent")
 

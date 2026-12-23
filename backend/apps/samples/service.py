@@ -21,7 +21,7 @@ from config.text import note_text
 from .models import SampleLine, SampleRequest
 
 # Чем журнал действий называет записи модуля (D-238).
-named(SampleRequest, "client__name", seen=lambda user: visible(user))
+named(SampleRequest, "client__name", seen=("samples", "stock"), rows=lambda user: visible(user))
 
 Status = SampleRequest.Status
 VIEWS = {

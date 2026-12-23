@@ -20,24 +20,25 @@ USER = settings.AUTH_USER_MODEL.lower()
 EVERYONE = None
 
 
-def named(model, *fields: str, seen, instead: tuple = (), sep: str = " · ") -> None:
+def named(model, *fields: str, seen, rows=None, instead: tuple = (), sep: str = " · ") -> None:
     """Модуль говорит журналу, как назвать свою запись словами (D-238).
 
     «Клиент № 114» человеку ничего не говорит: номеров клиентов на экранах нет.
     instead — чем назвать запись без имени, по порядку: имя собеседника, потом его телефон.
     Выражение вместо поля даёт код, который знает экран: поиск его не смотрит.
-    seen — кому видна сама запись: EVERYONE, код раздела или функция (человек) → его записи.
+    seen — кому видна сама запись: EVERYONE или разделы, хватает 1 из них.
+    rows — функция (человек) → записи, которые он видит в своём разделе. Пусто — видит все.
     Журнал не показывает имя того, что человеку закрыто: там остаётся номер."""
-    KINDS[model._meta.label_lower] = (model, fields, instead, sep, seen)
+    seen = {seen} if isinstance(seen, str) else seen and set(seen)
+    KINDS[model._meta.label_lower] = (model, fields, instead, sep, (seen, rows))
 
 
 def _seen(kind: str, user):
-    """Записи вида, которые видит user. Раздела нет — пусто."""
-    model, *_, seen = KINDS[kind]
-    if callable(seen):
-        return seen(user)
-    rows = model._base_manager.all()
-    return rows if seen is EVERYONE or seen in sections_of(user) else rows.none()
+    """Записи вида, которые видит user. Раздела нет — пусто, даже если запись его собственная."""
+    model, *_, (seen, rows) = KINDS[kind]
+    if seen is not EVERYONE and not seen & sections_of(user):
+        return model._base_manager.none()
+    return rows(user) if rows else model._base_manager.all()
 
 
 def names(kind: str, ids, user) -> dict[int, str]:

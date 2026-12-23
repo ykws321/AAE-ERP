@@ -31,7 +31,7 @@ from config.errors import ApiProblem
 from .models import Check, Setting
 
 # Чем журнал действий называет записи модуля (D-238).
-named(Check, "client__name", seen=lambda user: _visible(user))
+named(Check, "client__name", seen="payments", rows=lambda user: _visible(user))
 
 # Оплаты 1С за PAY_DAYS дней до сегодня: оплата бывает раньше отгрузки (предоплата).
 PAY_DAYS = 62
