@@ -452,7 +452,9 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
 
     chat.login(client, people["storekeeper"])
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reasons"], row["total"]) for row in rows] == [(number, ["ship"], None)]
+    assert [(row["id"], row["reasons"], row["total"]) for row in rows] == [
+        (number, ["pack", "ship"], None)
+    ]
     seen = client.get(f"{API}/{number}").json()
     assert seen["total"] is None and seen["lines_items"][0]["price"] is None  # склад без цен
     assert seen["actions"] == ["pack", "missing", "ship", "picking"]

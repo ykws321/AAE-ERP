@@ -238,7 +238,18 @@ MUTATIONS = [
         '            raise ApiProblem(409, "missing_lines")\n',
         "        _stage(order, Stage.SHIPMENT)\n",
     ),
-    ("apps/orders/service.py", '"pick": waiting.filter(packed_at=None),', '"pick": waiting,'),
+    ("apps/orders/service.py", '"pick": early.filter(packed_at=None),', '"pick": early,'),
+    # Заказ стоит в 1 очереди склада, метки дел одинаковые в «Складе» и в «Ждут вас» (D-206).
+    (
+        "apps/orders/service.py",
+        "early = rows.filter(stage__in=EARLY, shipped_at=None)",
+        "early = rows.filter(stage__in=HELD, shipped_at=None)",
+    ),
+    (
+        "apps/orders/service.py",
+        'add("pack", rows.filter(stage__in=HELD,',
+        'add("pack", rows.filter(stage__in=EARLY,',
+    ),
     ("apps/orders/service.py", "        if missing and order.packed_at:", "        if False:"),
     # Отчёты (S39): границы сроков долга, классы ABC, ожидание ответа, права панелей.
     ("apps/reports/metrics.py", "    if days <= 30:", "    if days < 30:"),

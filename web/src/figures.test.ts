@@ -72,17 +72,16 @@ test("«Проверка оплат»: сумма стоит у первой с�
 // «Ушли за период» с «Лиды» читались одной фразой. Мера — место таблицы, а не ширина окна.
 test("тесный отступ колонок — только где таблица иначе не входит", () => {
   const flat = css.replace(/\s+/g, " ");
-  const tight = [
-    ...flat.matchAll(
-      /@container \(max-width: (\d+)px\) \{ \.report-table(:not\(dialog \*\))?:has\(th:nth-child\((\d+)\)\) :is\(th, td\) \{ padding-inline: 3px; \} \}/g,
-    ),
-  ];
-  expect(tight.map((rule) => [rule[3], rule[1], !!rule[2]])).toEqual([
-    ["8", "719", true],
-    ["9", "799", false],
-  ]);
+  const at = (rule: string) => flat.indexOf(rule);
+  // Места мало — сначала мельче буквы, потом зазор (круг 48): 6 px остались самым узким таблицам.
+  const nine = ".report-table:has(th:nth-child(9)) :is(th, td)";
+  const wide = `@container (max-width: 799px) { ${nine} { padding-inline: 4px; font-size: var(--t-s); } }`;
+  const narrow = `@container (max-width: 719px) { .report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) { font-size: var(--t-s); } ${nine} { padding-inline: 3px; } }`;
+  expect(at(wide)).toBeGreaterThan(0);
+  // У правил 1 вес: побеждает последнее, узкое место — ниже.
+  expect(at(narrow)).toBeGreaterThan(at(wide));
   // Других правил с отступом 3 px у таблицы отчёта нет, и место меряет сама обёртка.
-  expect(flat.match(/\.report-table[^{}]*:is\(th, td\) \{ padding-inline: 3px;/g)).toHaveLength(2);
+  expect(flat.match(/\.report-table[^{}]*:is\(th, td\) \{ padding-inline: 3px;/g)).toHaveLength(1);
   expect(flat).toMatch(/\.report-table-wrap \{ container-type: inline-size; max-height:/);
 });
 

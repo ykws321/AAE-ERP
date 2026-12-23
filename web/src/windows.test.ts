@@ -173,10 +173,28 @@ describe("вид окна не зависит от места, откуда ег
 
   it("на телефоне кнопки без главной занимают весь ряд", () => {
     const phone = styles.split("@media (max-width: 860px) {").slice(1).join("\n");
-    expect(phone).toMatch(/\.actions:not\(:has\(> \.primary\)\) > :last-child \{\s*flex: 1;/);
+    expect(phone).toMatch(
+      /\.actions:not\(:has\(> \.primary\)\) > :last-child \{\s*flex: 1 1 auto;/,
+    );
     expect(phone).toMatch(
       /\.modal \.toolbar > \.primary:only-child \{\s*flex: 1 1 auto;\s*justify-content: center;/,
     );
+  });
+
+  it("строка о шлюзе не прижата к карточке номера", () => {
+    expect(styles).toMatch(/^\.numbers \+ \.muted \{\s*margin-top: var\(--gap\);/m);
+  });
+
+  // `flex: 1` даёт кнопке ширину 0: она влезала в остаток ряда, и «Поставить на паузу» рвалась.
+  it("на телефоне слова кнопки не рвутся: не вошла рядом — встаёт на новый ряд", () => {
+    const phone = styles.split("@media (max-width: 860px) {").slice(1).join("\n");
+    expect(phone).toMatch(/^ {2}\.actions \{\s*flex-wrap: wrap;/m);
+    expect(phone).toMatch(/^ {2}\.actions \.primary \{\s*flex: 1 1 auto;/m);
+    expect(phone).toMatch(/^ {2}\.site-form > \.actions > \* \{\s*flex: 1 1 auto;/m);
+    // Правила ряда кнопок с нулевой основой больше нет.
+    expect(phone).not.toMatch(/\.actions[^{}]*\{[^}]*flex: 1;/);
+    // Значок не сжимается вместе с кнопкой.
+    expect(/^\.ghost\.with-icon svg \{[^}]*\}/m.exec(styles)?.[0]).toContain("flex: none;");
   });
 
   it("общие правила абзаца действуют и в окнах", () => {

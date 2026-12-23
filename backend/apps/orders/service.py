@@ -49,7 +49,9 @@ Stage = Order.Stage
 # Открытые этапы: заказ ещё в работе.
 OPEN = (Stage.DRAFT, Stage.CHECK, Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT, Stage.SHIPMENT)
 # Этапы с резервом товара: заказ подтверждён и не отгружен.
-HELD = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT, Stage.SHIPMENT)
+# До отгрузки: документы или оплата ещё не готовы.
+EARLY = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT)
+HELD = (*EARLY, Stage.SHIPMENT)
 # Склад видит подтверждённые заказы: черновик и проверка ему не нужны.
 SHIP_VIEW = (*HELD, Stage.CLOSED)
 RESERVE_DAYS = 3
@@ -1461,7 +1463,10 @@ def _has_missing():
 
 
 def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
-    """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада."""
+    """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада.
+
+    Заказ стоит в 1 очереди. Документы и оплата готовы — он в «Отгрузить», даже если не собран.
+    """
     if not has_action(user, "orders.ship"):
         raise ApiProblem(403, "forbidden")
     if view not in STOCK_VIEWS:
@@ -1474,19 +1479,23 @@ def stock_queue(user, *, view: str = "pick", q: str = "") -> dict:
         if number:
             condition |= Q(pk=int(number))
         rows = rows.filter(condition)
-    waiting = rows.filter(stage__in=HELD, shipped_at=None)
+    early = rows.filter(stage__in=EARLY, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
     sets = {
-        "pick": waiting.filter(packed_at=None),
-        "packed": waiting.filter(packed_at__isnull=False),
-        "ship": waiting.filter(stage=Stage.SHIPMENT),
+        "pick": early.filter(packed_at=None),
+        "packed": early.filter(packed_at__isnull=False),
+        "ship": rows.filter(stage=Stage.SHIPMENT, shipped_at=None),
         "done": rows.filter(shipped_at__gte=since),
     }
     counts = {name: query.count() for name, query in sets.items()}
     order = ("-shipped_at", "-id") if view == "done" else ("stage_at", "id")
     page = _counted(sets[view].select_related("client", "owner")).order_by(*order)[:LIST_LIMIT]
     prices = sees_prices(user)
-    return {"items": [row_out(row, prices=prices) for row in page], "counts": counts}
+
+    def todo(row: Order) -> list[str]:
+        return ["pack"] if view == "ship" and not row.packed_at and not row.missing_count else []
+
+    return {"items": [row_out(row, todo(row), prices=prices) for row in page], "counts": counts}
 
 
 def sees_prices(user) -> bool:
@@ -1594,8 +1603,8 @@ def attention(user) -> list[dict]:
         add("overdue", rows.filter(owner=user, stage=Stage.PAYMENT,
                                    due_on__lt=timezone.localdate()))  # fmt: skip
     if has_action(user, "orders.ship"):
-        early = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT)
-        add("pack", rows.filter(stage__in=early, shipped_at=None, packed_at=None)
+        # Оплаченный, но не собранный заказ ждёт 2 дел: метки те же, что в очереди «Отгрузить».
+        add("pack", rows.filter(stage__in=HELD, shipped_at=None, packed_at=None)
             .exclude(_has_missing()))  # fmt: skip
         add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     elif can_ship(user):
