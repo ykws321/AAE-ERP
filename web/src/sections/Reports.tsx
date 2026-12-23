@@ -13,6 +13,7 @@ import {
 } from "../hooks";
 import { tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
+import { useKept } from "../place";
 import { saveFile } from "../prices";
 import {
   asCards,
@@ -159,10 +160,10 @@ export default function Reports({ me }: { me: Me }) {
   // Панель, которую назвали адрес страницы или плитка дня.
   const wanted = useRef(useContext(StartView));
   const [panel, setPanel] = useState("");
-  const [preset, setPreset] = useState<Preset>("month");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [docs, setDocs] = useState("");
+  const [preset, setPreset] = useKept<Preset>("reports.preset", "month");
+  const [from, setFrom] = useKept("reports.from", "");
+  const [to, setTo] = useKept("reports.to", "");
+  const [docs, setDocs] = useKept("reports.docs", "");
   const [data, setData] = useState<ReportPanel | null>(null);
   // Отчёт и файл ошибаются отдельно: «Повторить» читает отчёт, а не сохраняет файл.
   const [lost, setLost] = useState("");
@@ -174,7 +175,7 @@ export default function Reports({ me }: { me: Me }) {
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
   // Период, который выбран сейчас: новый день сдвигает «Этот месяц», а свой период стоит.
-  const chosen = useRef<Preset>("month");
+  const chosen = useRef<Preset>(preset);
   const now = useToday();
   usePulse(() => setTurn((value) => value + 1), SLOW_PULSE_MS);
 
@@ -195,7 +196,7 @@ export default function Reports({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [again, now]);
+  }, [again, now, setFrom, setTo]);
 
   useViews(
     setup ? setup.panels.map((key) => ({ key, label: t.reportPanels[key] ?? key })) : null,

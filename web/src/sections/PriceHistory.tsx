@@ -1,9 +1,9 @@
-import { useState } from "react";
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatMoment } from "../format";
 import { useList } from "../hooks";
+import { useKept } from "../place";
 import { stateBadge } from "../prices";
 import { t } from "../strings";
 import type { PriceHistory as Page, PriceSending } from "../types";
@@ -15,7 +15,7 @@ const p = t.prices;
 
 // Вкладка «История»: кому, кто, когда и какой прайс отправил. Файл — тот, что получил клиент.
 export default function PriceHistory({ me }: { me: Me }) {
-  const [mine, setMine] = useState(me.role === "manager");
+  const [mine, setMine] = useKept("sendings.mine", me.role === "manager");
   const list = useList<PriceSending, Page>(
     (offset) => getJson<Page>(`${API}/history`, { mine: mine ? "true" : undefined, offset }),
     String(mine),

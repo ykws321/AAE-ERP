@@ -36,6 +36,8 @@ function waveOf(src: string): Promise<number[]> {
   return wave;
 }
 
+const WHATSAPP_VOICE = "audio/ogg; codecs=opus";
+
 // Голосовое в ленте как в WhatsApp: кнопка, волна с ходом прослушивания и время.
 // Волна грузится, когда пузырь виден на экране. Звук не читается — волна ровная, звук играет.
 export default function VoicePlayer({ src }: { src: string }) {
@@ -45,7 +47,7 @@ export default function VoicePlayer({ src }: { src: string }) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState("");
 
   useEffect(() => {
     const element = box.current;
@@ -69,9 +71,14 @@ export default function VoicePlayer({ src }: { src: string }) {
     const player = audio.current;
     if (!player) return;
     if (!player.paused) return player.pause();
-    setFailed(false);
-    // Файл не дошёл или формат браузеру незнаком. AbortError — человек сам нажал «Пауза».
-    player.play().catch((problem: Error) => setFailed(problem.name !== "AbortError"));
+    setFailed("");
+    // AbortError — человек сам нажал «Пауза». Старый iPhone не знает формат голосовых WhatsApp:
+    // «проверьте связь» отправляло бы искать не ту беду.
+    player.play().catch((problem: Error) => {
+      if (problem.name === "AbortError") return;
+      const unknown = problem.name === "NotSupportedError" && !player.canPlayType(WHATSAPP_VOICE);
+      setFailed(unknown ? t.chat.voiceUnknown : t.chat.voiceFailed);
+    });
   }
 
   function seekTo(part: number) {
@@ -149,7 +156,7 @@ export default function VoicePlayer({ src }: { src: string }) {
           }}
         />
       </div>
-      {failed && <ErrorLine text={t.chat.voiceFailed} />}
+      {failed && <ErrorLine text={failed} />}
     </>
   );
 }

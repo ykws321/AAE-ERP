@@ -97,7 +97,15 @@ test("голосовое: отказ виден, пауза в начале — 
   play.mockRejectedValue(new DOMException("", "AbortError"));
   await press(t.chat.voicePlay);
   expect(errors()).toEqual([]);
+  const knows = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
   play.mockRejectedValue(new DOMException("", "NotSupportedError"));
+  await press(t.chat.voicePlay);
+  expect(errors()).toEqual([t.chat.voiceFailed]);
+  // Старый iPhone: формат голосовых WhatsApp ему незнаком, и связь тут ни при чём.
+  knows.mockReturnValue("");
+  await press(t.chat.voicePlay);
+  expect(errors()).toEqual([t.chat.voiceUnknown]);
+  play.mockRejectedValue(new DOMException("", "NotAllowedError"));
   await press(t.chat.voicePlay);
   expect(errors()).toEqual([t.chat.voiceFailed]);
   play.mockResolvedValue(undefined);

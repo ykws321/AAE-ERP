@@ -11,6 +11,7 @@ import type { Client } from "./types";
 import ClientCard from "./sections/ClientCard";
 import Documents from "./sections/Documents";
 import OrdersPart from "./sections/OrdersPart";
+import { expectedText } from "./deals";
 import { errorText, t } from "./strings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -90,6 +91,19 @@ describe("заказы в карточке клиента", () => {
   it("клиент под риском: сколько дней без заказа — рядом с меткой", async () => {
     await card({ rhythm: { ...rhythm, status: "risk", expected_on: "2026-12-01" } });
     expect(text()).toContain(t.rhythm.days(40, 30));
+  });
+
+  it("день заказа прошёл: «ждали», а не «ждём» (круг 72)", async () => {
+    await card({ rhythm: { ...rhythm, status: "risk", expected_on: "2026-12-01" } });
+    expect(text()).toContain("ждали заказ 01.12.2026");
+    await act(async () => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await card({ rhythm: { ...rhythm, expected_on: "2099-12-01" } });
+    expect(text()).toContain("ждём заказ 01.12.2099");
+    // Сегодня — ещё не опоздание.
+    expect(expectedText("2026-12-24", "2026-12-24")).toBe("ждём заказ 24.12.2026");
+    expect(expectedText("2026-12-23", "2026-12-24")).toBe("ждали заказ 23.12.2026");
+    expect(t.orders.rhythmLine(null, "ждём заказ 1")).toBe("Ждём заказ 1");
   });
 
   it("клиент в своём ритме: про порог экран молчит", async () => {

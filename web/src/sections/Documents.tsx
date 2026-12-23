@@ -8,6 +8,7 @@ import { useViews, useStartView } from "../nav";
 import type { Me } from "../api";
 import { problemText, useDayTurn, useDebounced, useList, useSearch, PICK } from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
+import { useKept } from "../place";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
 import type { LibraryFile, LibraryPage, Product, ProductPage } from "../types";
@@ -247,9 +248,9 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
 // Раздел «Документы»: база файлов CRM (S30). Загружают и правят каталог и технолог.
 export default function Documents({ me }: { me: Me }) {
   const canEdit = me.actions.includes("library.edit");
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("documents.text", "");
   const query = useDebounced(text.trim());
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useKept("documents.kind", "");
   const [view, setView] = useStartView("active");
   const archived = view === "archive";
   useViews(

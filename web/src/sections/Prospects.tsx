@@ -6,6 +6,7 @@ import { getJson, postJson, upload } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
 import { problemText, refusal, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
+import { useKept } from "../place";
 import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
 import { windowSaved } from "../typed";
@@ -43,10 +44,10 @@ export default function Prospects() {
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
   const [turn, setTurn] = useState(0);
-  const [criteria, setCriteria] = useState<number | null>(null);
-  const [state, setState] = useState("");
-  const [fit, setFit] = useState("");
-  const [text, setText] = useState("");
+  const [criteria, setCriteria] = useKept<number | null>("prospects.criteria", null);
+  const [state, setState] = useKept("prospects.state", "");
+  const [fit, setFit] = useKept("prospects.fit", "");
+  const [text, setText] = useKept("prospects.text", "");
   const [picked, setPicked] = useState<number[]>([]);
   const [shown, setShown] = useState<"criteria" | "new" | "upload" | "touch" | null>(null);
   const query = useDebounced(text.trim());
@@ -64,7 +65,7 @@ export default function Prospects() {
     return () => {
       active = false;
     };
-  }, [turn, again]);
+  }, [turn, again, setCriteria]);
 
   // Критерии ещё не выбраны: список пуст, запроса нет.
   const list = useList<Prospect, ProspectPage>(

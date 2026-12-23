@@ -6,6 +6,7 @@ import { filledFunnels, stageName, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment } from "../format";
 import { problemText, useAgain, usePulse, useSize } from "../hooks";
+import { useKept } from "../place";
 import { t } from "../strings";
 import type { Board, Deal } from "../types";
 import { ListMore, Reading, StageBoard } from "../ui";
@@ -70,8 +71,8 @@ export function ScopeSwitch({
 export default function Funnel({ me, round }: { me: Me; round: number }) {
   const meta = useDealsMeta();
   const canAll = me.actions.includes("deals.all");
-  const [funnel, setFunnel] = useState("new_client");
-  const [scope, setScope] = useState(canAll ? "all" : "mine");
+  const [funnel, setFunnel] = useKept("funnel.kind", "new_client");
+  const [scope, setScope] = useKept("funnel.scope", canAll ? "all" : "mine");
   // Доска помнит свою воронку: пока грузится другая, этапы не теряют названий.
   const [board, setBoard] = useState<(Board & { funnel: string }) | null>(null);
   const [error, setError] = useState("");

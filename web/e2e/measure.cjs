@@ -395,7 +395,9 @@ function measure(isPhone) {
         ),
       );
   }
-  return { found, steps, title: (main?.querySelector("h1")?.innerText || "").trim() };
+  const title = (main?.querySelector("h1")?.innerText || "").trim();
+  // Все слова экрана: по ним проверяют числа со словами, даты и коды.
+  return { found, steps, title, words: root.innerText };
 }
 
 module.exports = { measure };

@@ -71,6 +71,7 @@ import VoicePlayer from "./VoicePlayer";
 import Numbers from "./Numbers";
 import ClientPanel from "./ClientPanel";
 import { useProfile } from "../panel";
+import { seenValue, useKept, useSeen } from "../place";
 
 const API = "/api/v1/chat";
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
@@ -1062,18 +1063,22 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
   const [waiting, setWaiting] = useState<number | null>(null);
   const tellUnread = useContext(TellUnread);
   const [profile, pickProfile] = useProfile();
-  const [channel, setChannel] = useState("");
+  const [channel, setChannel] = useKept("chat.channel", "");
   // Чужое слово в адресе страницы — не вид списка.
-  const [kind, setKind] = useState(Object.hasOwn(t.chat.kinds, start.kind) ? start.kind : "");
-  const [text, setText] = useState("");
+  const [kind, setKind] = useKept(
+    "chat.kind",
+    Object.hasOwn(t.chat.kinds, start.kind) ? start.kind : "",
+  );
+  const [text, setText] = useKept("chat.text", "");
   const query = useDebounced(text);
   const [size, more] = useSize(`${channel}|${query}|${kind}`);
   const [total, setTotal] = useState(0);
   const [open, setOpen] = useState<number | null>(() => {
     // «Написать» с экрана дня (S35) кладёт текст в поле ответа 1 раз: после отправки он не вернётся.
     if (start.id !== null && start.text) keepDraft(start.id, { text: start.text });
-    return start.id;
+    return start.id ?? seenValue("chat.open", null);
   });
+  useSeen("chat.open", open);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);

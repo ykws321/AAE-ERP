@@ -143,6 +143,134 @@ describe("«Назад»", () => {
   });
 });
 
+// Что человек видел на месте (D-252): «Назад» возвращает к той же строке.
+describe("память места", () => {
+  // Экран ставит свои отборы, человек уходит с прокруткой top.
+  const leave = async (values: Record<string, unknown>, top: number) => {
+    const root = createRoot(document.createElement("div"));
+    function Filters() {
+      for (const [name, value] of Object.entries(values)) m.useSeen(name, value);
+      return null;
+    }
+    await act(async () => root.render(createElement(Filters)));
+    m.leavePlace(top);
+    await act(async () => root.unmount());
+  };
+  const seen = () => [m.seenTop(), m.seenValue("clients.text", "")];
+
+  test("«Назад» возвращает отбор и прокрутку, новое место начинается с начала", async () => {
+    go("clients", "list");
+    await leave({ "clients.text": "кафе" }, 500);
+    go("chat");
+    expect(seen()).toEqual([0, ""]);
+    await back();
+    expect(seen()).toEqual([500, "кафе"]);
+    // Место того же номера, но другое: чужого отбора у него нет.
+    go("chat");
+    await leave({ "clients.text": "чат" }, 70);
+    await back();
+    go("orders");
+    expect(seen()).toEqual([0, ""]);
+  });
+
+  test("человек ушёл из окна поверх списка: список помнит своё", async () => {
+    go("clients", "list");
+    m.openLayer(() => undefined);
+    await leave({ "clients.text": "кафе" }, 500);
+    go("chat");
+    await back();
+    expect(window.location.hash).toBe("#/clients/list");
+    expect(seen()).toEqual([500, "кафе"]);
+  });
+
+  test("окно закрыли крестиком, потом ушли: новое место заняло его запись, список помнит своё", async () => {
+    go("clients", "list");
+    m.openLayer(() => undefined)();
+    await leave({ "clients.text": "кафе" }, 500);
+    go("chat");
+    await back();
+    expect(seen()).toEqual([500, "кафе"]);
+  });
+
+  test("отбор, снятый с экрана, следующему месту не достаётся", async () => {
+    go("clients", "list");
+    await leave({ "clients.text": "кафе" }, 500);
+    go("orders", "list");
+    await leave({}, 10);
+    go("chat");
+    await back();
+    expect(seen()).toEqual([10, ""]);
+  });
+
+  test("выход стирает память: следующий человек чужих слов поиска не увидит", async () => {
+    go("clients", "list");
+    await leave({ "clients.text": "кафе" }, 500);
+    m.forgetPlace();
+    expect(seen()).toEqual([0, ""]);
+  });
+
+  test("адрес набрали руками: это новое место, прошлое помнит своё", async () => {
+    await leave({ "clients.text": "первый экран" }, 30);
+    go("clients", "list");
+    const close = vi.fn();
+    m.openLayer(close);
+    await leave({ "clients.text": "кафе" }, 500);
+    window.location.hash = "#/claims/work";
+    await settle();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(visits).toEqual(["#/claims/work"]);
+    expect(seen()).toEqual([0, ""]);
+    await back();
+    expect(visits).toEqual(["#/claims/work", "#/clients/list"]);
+    expect(seen()).toEqual([500, "кафе"]);
+  });
+});
+
+describe("прокрутка прошлого места", () => {
+  // Экран, который пускает прокрутку не дальше своего роста.
+  const grown = (most: number) => {
+    const box = document.createElement("div");
+    let top = 0;
+    const state = { most };
+    Object.defineProperty(box, "scrollTop", {
+      get: () => top,
+      set: (next: number) => {
+        top = Math.min(next, state.most);
+      },
+    });
+    return { box, state };
+  };
+
+  test("список дорос — экран встаёт на прошлую строку и больше не двигается", async () => {
+    const { box, state } = grown(100);
+    m.scrollBack([null, box], 500);
+    expect(box.scrollTop).toBe(100);
+    state.most = 900;
+    await settle();
+    expect(box.scrollTop).toBe(500);
+    box.scrollTop = 40;
+    await settle();
+    expect(box.scrollTop).toBe(40);
+  });
+
+  test("человек взялся за экран: прокрутка его", async () => {
+    const { box, state } = grown(100);
+    m.scrollBack([box], 500);
+    window.dispatchEvent(new Event("touchstart"));
+    box.scrollTop = 60;
+    state.most = 900;
+    await settle();
+    expect(box.scrollTop).toBe(60);
+  });
+
+  test("новое место показано с начала", () => {
+    const { box } = grown(900);
+    box.scrollTop = 300;
+    m.scrollBack([box], 0);
+    expect(box.scrollTop).toBe(0);
+  });
+});
+
 test("useLayer: окно открыто — «Назад» закрывает его, снято с экрана — запись свободна", async () => {
   const closed = vi.fn();
   function Window({ on }: { on: boolean }) {

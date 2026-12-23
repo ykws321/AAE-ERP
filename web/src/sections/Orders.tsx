@@ -28,6 +28,7 @@ import {
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
+import { useKept } from "../place";
 import {
   Empty,
   ErrorLine,
@@ -209,9 +210,9 @@ function ListTab(props: {
   turn: number;
   onOpen: (id: number) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("orders.text", "");
   const query = useDebounced(text.trim());
-  const [stage, setStage] = useState("");
+  const [stage, setStage] = useKept("orders.stage", "");
   const mine = props.mine;
   const list = useList<OrderRow, OrderList>(
     (offset) => getJson<OrderList>(`${API}/list`, { q: query, stage, mine, offset }),

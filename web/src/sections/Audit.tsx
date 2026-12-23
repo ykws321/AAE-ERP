@@ -16,6 +16,7 @@ import {
 import { DOT, formatStamp } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useReveal } from "../hooks";
 import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../nav";
+import { seenValue, useKept, useSeen } from "../place";
 import { t } from "../strings";
 import type { AuditPerson, AuditRow } from "../types";
 import { Empty, Reading, SectionHead } from "../ui";
@@ -91,14 +92,16 @@ function Row({ row, chat }: { row: AuditRow; chat: boolean }) {
 // Раздел «Журнал действий»: группы — представления, фильтры: текст, сотрудник, период.
 export default function Audit({ me }: { me: Me }) {
   const [group, setGroup] = useStartView("all");
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("audit.text", "");
   const query = useDebounced(text.trim());
-  const [actor, setActor] = useState("");
-  const [dayFrom, setDayFrom] = useState("");
-  const [dayTo, setDayTo] = useState("");
+  const [actor, setActor] = useKept("audit.actor", "");
+  const [dayFrom, setDayFrom] = useKept("audit.from", "");
+  const [dayTo, setDayTo] = useKept("audit.to", "");
   const [people, setPeople] = useState<AuditPerson[]>([]);
   const [list, setList] = useState<{ view: string; rows: AuditRow[] } | null>(null);
   const rows = ofView(list, group)?.rows ?? null;
+  // «Назад» раскрывает столько же строк, сколько человек видел (D-252).
+  useSeen(`audit.rows|${group}`, rows?.length ?? 0);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,11 +145,20 @@ export default function Audit({ me }: { me: Me }) {
   // Новые фильтры: список с начала. Ответ старого запроса не перекрывает новый.
   useEffect(() => {
     const mine = ++turn.current;
-    load(null)
-      .then((page) => {
+    const read = async () => {
+      let page = await load(null);
+      let all = page;
+      while (page.length === PAGE && all.length < seenValue(`audit.rows|${group}`, 0)) {
+        page = await load(all[all.length - 1].id);
+        all = [...all, ...page];
+      }
+      return { all, full: page.length === PAGE };
+    };
+    read()
+      .then(({ all, full }) => {
         if (mine !== turn.current) return;
-        setList({ view: group, rows: page });
-        setMore(page.length === PAGE);
+        setList({ view: group, rows: all });
+        setMore(full);
         setError("");
       })
       .catch((problem) => mine === turn.current && setError(problemText(problem)));

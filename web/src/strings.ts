@@ -2268,7 +2268,9 @@ export const t = {
     save: "Сохранить результат",
     dueToday: "Ждём заказ по ритму",
     atRisk: "Клиенты под риском",
-    expected: (day: string) => `ждём заказ ${day}`,
+    // День по ритму прошёл, а заказа нет: «ждём заказ 01.12» звучало как будущее (T62, круг 72).
+    expected: (day: string, passed: boolean) =>
+      passed ? `ждали заказ ${day}` : `ждём заказ ${day}`,
   },
   funnelSettings: {
     open: "Настройки воронок",
@@ -2441,8 +2443,8 @@ export const t = {
       `Просрочено заказов:\u00a0${formatCount(count)}, на ${sum}`,
     rhythmLine: (interval: number | null, expected: string) =>
       interval
-        ? `Ритм: каждые ${interval}\u00a0дн., ждём заказ ${expected}`
-        : `Ждём заказ ${expected}`,
+        ? `Ритм: каждые ${interval}\u00a0дн., ${expected}`
+        : `${expected[0].toUpperCase()}${expected.slice(1)}`,
     inCard: "Заказы",
     // Ценность клиента: класс ABC тот же, что в отчёте «Клиенты» (T62, круг 69).
     yearSum: "Отгрузки за год",
@@ -5115,6 +5117,8 @@ export const t = {
     voicePlay: "Слушать",
     voicePause: "Пауза",
     voiceFailed: "Голосовое не открылось. Проверьте связь и\u00a0нажмите ещё раз.",
+    voiceUnknown:
+      "Этот браузер не\u00a0открывает голосовые WhatsApp. Обновите iOS или откройте CRM на\u00a0компьютере.",
     voiceSeek: "Место в\u00a0голосовом",
     emoji: "Эмодзи",
     pickDoc: "Документ",

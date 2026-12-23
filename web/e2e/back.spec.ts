@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { sectionName, t } from "../src/strings";
+import type { Client, ClientPage } from "../src/types";
 
 const PASSWORD = process.env.E2E_PASSWORD ?? "Probe-E2e-2026";
 const clients = sectionName("clients", "manager");
@@ -109,4 +110,59 @@ test("«Назад» закрывает окно, затем возвращае�
   await page.reload();
   await expect(current(page)).toHaveText(views.list);
   await expect(page).toHaveURL(/#\/clients\/list$/);
+});
+
+const client = (id: number): Client => ({
+  id,
+  name: `Клиент ${id}`,
+  city: "Алматы",
+  activity: "",
+  status: "active",
+  status_text: "",
+  contact_person: "",
+  bin: "",
+  address: "",
+  email: "",
+  site: "",
+  note: "",
+  manager_name: "",
+  owner_name: "",
+  last_contact_on: null,
+  next_contact_on: null,
+  next_step: "",
+  task_status: "",
+  mailing_consent: false,
+  mailing_consent_at: null,
+  contacts: [],
+  lead: false,
+  rhythm: null,
+});
+
+// Длинный список (D-252): менеджер раскрыл его, ушёл в другой раздел и вернулся. Раньше список
+// начинался с начала, и человек искал свою строку заново.
+test("«Назад» возвращает к той же строке длинного списка", async ({ page }) => {
+  const TOTAL = 120;
+  await page.route(/\/api\/v1\/clients\?/, async (route) => {
+    const from = Number(new URL(route.request().url()).searchParams.get("offset") ?? 0);
+    const items = Array.from({ length: Math.min(50, TOTAL - from) }, (_, i) =>
+      client(from + i + 1),
+    );
+    await route.fulfill({ json: { total: TOTAL, cities: [], items } satisfies ClientPage });
+  });
+  await page.goto("/#/clients/list");
+  await page.locator("input[type=email]").fill("e2e-manager@example.kz");
+  await page.locator("input[type=password]").fill(PASSWORD);
+  await page.locator("button[type=submit]").click();
+  await page.getByRole("button", { name: t.more, exact: true }).click();
+  const row = page.locator("main .row").filter({ hasText: /Клиент 90(?!\d)/ });
+  await row.scrollIntoViewIfNeeded();
+  const place = () => row.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const before = await place();
+
+  const bar = phone(page) ? ".tabbar" : ".rail .nav";
+  await page.locator(`${bar} button[title="${sectionName("chat", "manager")}"]`).click();
+  await expect(page).toHaveURL(/#\/chat/);
+  await page.goBack();
+  await expect(row).toBeInViewport();
+  await expect.poll(place).toBe(before);
 });

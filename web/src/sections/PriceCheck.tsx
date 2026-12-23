@@ -4,6 +4,7 @@ import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
 import { problemText, useAgain, useSearch, PICK } from "../hooks";
+import { useKept } from "../place";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
@@ -157,7 +158,7 @@ function RowCard(props: {
 // Сверка товаров с прайсом Excel (T16, D-106): строки прайса и их товары 1С.
 export default function PriceCheck() {
   const [data, setData] = useState<Check | null>(null);
-  const [status, setStatus] = useState<string>("question");
+  const [status, setStatus] = useKept<string>("check.status", "question");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);

@@ -174,3 +174,25 @@ test("каждый вопрос из текстов задан", () => {
     expect(used.length, key).toBe(count);
   }
 });
+
+// Браузерный тест «Назад» падал 1 раз из 4: Esc закрывает окно сразу, а событие «close» приходит
+// через 5 мс, уже к следующему вопросу (T62, круг 72).
+test("новый вопрос сразу после Esc: запоздавшее «закрыто» за него не отвечает", async () => {
+  const [first, second] = [vi.fn(), vi.fn()];
+  await act(async () => void askFirst(drop).then(first));
+  const old = shown()[0];
+  old.open = false;
+  await act(
+    async () =>
+      void askFirst({ title: "Закрыть окно?", yes: "Закрыть", danger: true }).then(second),
+  );
+  await act(async () => void old.dispatchEvent(new Event("close")));
+  expect(first.mock.calls).toEqual([[false]]);
+  expect(second).not.toHaveBeenCalled();
+  expect(shown().map((item) => [item.open, item.querySelector("h2")!.textContent])).toEqual([
+    [true, "Закрыть окно?"],
+  ]);
+  await press(button("Закрыть"));
+  expect(second.mock.calls).toEqual([[true]]);
+  expect(shown()).toHaveLength(0);
+});

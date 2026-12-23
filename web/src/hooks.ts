@@ -2,6 +2,7 @@ import type { Room } from "./actions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, getJson, isChanged } from "./api";
 import { today } from "./format";
+import { seenValue, useSeen } from "./place";
 import { errorText, t } from "./strings";
 import { typedNow } from "./typed";
 import type { Fault } from "./ui";
@@ -146,8 +147,10 @@ const NO_ANSWER = { mark: "", rows: [], error: "" };
 const LIST_STEP = 50;
 export const LIST_MAX = 500;
 export function useSize(key: string): [size: number, more: () => void] {
-  const [asked, setAsked] = useState({ key, size: LIST_STEP });
+  const name = `size|${key}`;
+  const [asked, setAsked] = useState(() => ({ key, size: seenValue(name, LIST_STEP) }));
   const size = asked.key === key ? asked.size : LIST_STEP;
+  useSeen(name, size);
   return [size, () => setAsked({ key, size: size + LIST_STEP })];
 }
 
@@ -205,7 +208,9 @@ export function useList<Item, Data extends Page<Item>>(
   useEffect(() => {
     const mine = ++ticket.current;
     const before = held.current?.key === key ? held.current : null;
-    reading.current = readUpTo<Item, Data>(loader.current, before?.items.length ?? 0)
+    // «Назад» раскрывает столько же строк, сколько человек видел (D-252).
+    const rows = before?.items.length ?? seenValue(`rows|${key}`, 0);
+    reading.current = readUpTo<Item, Data>(loader.current, rows)
       .then(({ data, items }) => {
         if (mine === ticket.current) put({ key, data, items, error: "" });
       })
@@ -241,6 +246,7 @@ export function useList<Item, Data extends Page<Item>>(
   }
 
   const fresh = state?.key === key ? state : null;
+  useSeen(`rows|${key}`, fresh?.items.length ?? 0);
   return {
     data: fresh?.data ?? null,
     items: fresh?.items ?? [],

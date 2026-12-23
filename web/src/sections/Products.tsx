@@ -9,6 +9,7 @@ import { t } from "../strings";
 import type { Product, ProductPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { StartView, useViews, useStartView } from "../nav";
+import { useKept } from "../place";
 import { Empty, ErrorLine, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
 
@@ -37,12 +38,15 @@ export default function Products({ me }: { me: Me }) {
 
 function ProductList({ canSwap }: { canSwap: boolean }) {
   const [swapping, setSwapping] = useState<Product | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("products.text", "");
   const query = useDebounced(text.trim());
   // Чего не хватает товару (T62, круг 70): отбор видит тот, кто ведёт справочник. Плитка «Товары
   // без цены» в «Качестве данных» открывает его сразу.
   const start = useContext(StartView) ?? "";
-  const [lack, setLack] = useState(canSwap && start in t.products.lacks ? start : "");
+  const [lack, setLack] = useKept(
+    "products.lack",
+    canSwap && start in t.products.lacks ? start : "",
+  );
   const list = useList<Product, ProductPage>(
     (offset) => getJson<ProductPage>("/api/v1/products", { q: query, lack, offset, limit: 50 }),
     `${query}|${lack}`,
