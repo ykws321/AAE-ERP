@@ -171,6 +171,7 @@ p.muted.hint {
   align-items: center;
 }
 .ghost.with-icon svg {
+  flex: none;
   width: 18px;
   height: 18px;
 }
@@ -1975,6 +1976,10 @@ video.msg-media {
   margin: 0;
   list-style: none;
 }
+/* Строка под карточками не прижимается к последней карточке. */
+.numbers + .muted {
+  margin-top: var(--gap);
+}
 .number-card {
   display: grid;
   gap: 8px;
@@ -2828,8 +2833,17 @@ p.qr-done {
   .preview li {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Слова кнопки стоят в 1 строку: не вошли рядом — кнопка встаёт на новый ряд. Основа auto, а не
+     0: с нулевой последняя кнопка влезала в остаток ряда и рвала слова (T62, круг 48). */
+  .actions {
+    flex-wrap: wrap;
+  }
   .actions .primary {
-    flex: 1;
+    flex: 1 1 auto;
+  }
+  .site-form > .actions > * {
+    flex: 1 1 auto;
+    justify-content: center;
   }
   /* Единственная кнопка окна — во всю ширину, главная она или нет. */
   .modal .actions > :only-child,
@@ -2839,7 +2853,7 @@ p.qr-done {
   }
   /* Полоса без главной кнопки: её место занимает последняя, «Закрыть с отказом». */
   .actions:not(:has(> .primary)) > :last-child {
-    flex: 1;
+    flex: 1 1 auto;
   }
 }
 
@@ -5970,16 +5984,20 @@ p.order-debt {
   }
 }
 /* Зазор считаем по месту таблицы, а не по окну: на 1024 px она шире, чем на 1179 px, где слева
-   стоит колонка представлений. 6 px между подписями — только там, где иначе таблица не входит:
-   «Ушли за период» и «Лиды» читались одной фразой (T62, круг 46). Таблице в окне кампании
-   обычного отступа хватает. */
+   стоит колонка представлений (T62, круг 46). Места мало — сначала мельче буквы, потом зазор: при
+   6 px «Ушли за период» и «Лиды», «Не отмечена» и «Оплата по счёту» читались одной фразой
+   (круг 48). Таблице в окне кампании обычных хватает. */
 @media (min-width: 861px) {
-  @container (max-width: 719px) {
-    .report-table:not(dialog *):has(th:nth-child(8)) :is(th, td) {
-      padding-inline: 3px;
+  @container (max-width: 799px) {
+    .report-table:has(th:nth-child(9)) :is(th, td) {
+      padding-inline: 4px;
+      font-size: var(--t-s);
     }
   }
-  @container (max-width: 799px) {
+  @container (max-width: 719px) {
+    .report-table:not(dialog *):has(th:nth-child(7)) :is(th, td) {
+      font-size: var(--t-s);
+    }
     .report-table:has(th:nth-child(9)) :is(th, td) {
       padding-inline: 3px;
     }
