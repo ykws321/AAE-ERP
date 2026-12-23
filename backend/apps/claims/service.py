@@ -263,7 +263,8 @@ def _view(rows, view: str):
     return rows.filter(deal__result="open", deal__stage=view)
 
 
-def listing(user, *, view: str = "accepted", client_id: int | None = None, offset: int = 0):
+def listing(user, *, view: str = "accepted", client_id: int | None = None, offset: int = 0,
+            limit: int = PAGE):  # fmt: skip
     """Претензии по этапу и счётчики этапов. С client_id — претензии этого клиента.
     Вид all — все этапы и закрытые: карточка клиента."""
     rows = visible(user)
@@ -273,7 +274,7 @@ def listing(user, *, view: str = "accepted", client_id: int | None = None, offse
         raise ApiProblem(422, "claim_view")
     counts = {key: _view(rows, key).count() for key in VIEWS}
     page = _view(rows, view).prefetch_related("photos")
-    return {"items": list(page[offset : offset + PAGE]), "counts": counts,
+    return {"items": list(page[offset : offset + limit]), "counts": counts,
             "total": counts[view] if view in counts else page.count()}  # fmt: skip
 
 

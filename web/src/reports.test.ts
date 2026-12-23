@@ -85,14 +85,18 @@ describe("пустая панель", () => {
       expect(nothingIn(panel(tile(value)))).toBe(true);
     const zero = { key: "debt", kind: "money", items: [{ key: "a", value: "0", count: 0 }] };
     expect(nothingIn(panel({ bars: [zero] }))).toBe(true);
-    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [] }] }))).toBe(true);
+    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [], total: 0 }] }))).toBe(
+      true,
+    );
   });
   it("число в плитке, полосе или строка таблицы — данные есть", () => {
     expect(nothingIn(panel(tile("12.50")))).toBe(false);
     const bar = (item: object) => [{ key: "abc", kind: "money", items: [item] }] as never;
     expect(nothingIn(panel({ bars: bar({ key: "a", value: 5 }) }))).toBe(false);
     expect(nothingIn(panel({ bars: bar({ key: "a", value: 0, count: 2 }) }))).toBe(false);
-    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [{}] }] }))).toBe(false);
+    expect(nothingIn(panel({ tables: [{ key: "x", columns: [], rows: [{}], total: 1 }] }))).toBe(
+      false,
+    );
   });
 });
 
@@ -166,6 +170,7 @@ describe("подписи панели", () => {
             { key: "share", kind: "percent" },
           ],
           rows: [{ group: "" }, { group: "Мак" }],
+          total: 2,
         },
       ],
     };
@@ -193,6 +198,26 @@ describe("подписи панели", () => {
       "value:exchange:ok": "В порядке",
     });
   });
+});
+
+it("Excel получает слова и для строк, которых нет на экране", () => {
+  const table = (key: string, rows: object[]) => ({
+    key: "purchase",
+    columns: [{ key, kind: "text" }],
+    rows: rows as Record<string, unknown>[],
+    total: 400,
+  });
+  const labels = (key: string, rows: object[]) =>
+    fileLabels({ tiles: [], bars: [], tables: [table(key, rows)] } as never, "Закуп", true, "");
+  // На экране 1-е строки «Растёт», «Стоп» стоит дальше предела.
+  expect(labels("signal", [{ signal: "up" }])).toMatchObject({
+    "value:signal:up": "Растёт",
+    "value:signal:stopped": "Стоп",
+  });
+  expect(labels("group", [{ group: "Мак" }])).toMatchObject({ "value:group:": "Без группы" });
+  expect(labels("owner", [])).toMatchObject({ "value:owner:": "Без менеджера" });
+  // Число без слова подписи не получает.
+  expect(Object.keys(labels("sum_4w", [{ sum_4w: "5" }]))).not.toContain("value:sum_4w:");
 });
 
 describe("forecast cells", () => {

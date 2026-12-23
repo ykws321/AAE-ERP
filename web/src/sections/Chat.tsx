@@ -26,7 +26,14 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
 import { DOT, formatMoment, formatPhone } from "../format";
-import { problemText, useCurrentInView, useDebounced, usePhone, useStaysAtEnd } from "../hooks";
+import {
+  problemText,
+  useCurrentInView,
+  useDebounced,
+  usePhone,
+  useSize,
+  useStaysAtEnd,
+} from "../hooks";
 import { useLayer } from "../place";
 import { dialogLabel, labelClass, labelTitle } from "../labels";
 import {
@@ -49,7 +56,7 @@ import type {
   ChatQuote,
   ChatStart,
 } from "../types";
-import { ErrorLine, PageTitle, Reading } from "../ui";
+import { ErrorLine, ListMore, PageTitle, Reading } from "../ui";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
@@ -61,9 +68,6 @@ import ClientPanel from "./ClientPanel";
 import { useProfile } from "../panel";
 
 const API = "/api/v1/chat";
-// Строк списка сразу и по «Показать ещё». LIST_MAX — предел сервера: дальше помогает поиск.
-const LIST_STEP = 50;
-const LIST_MAX = 500;
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
 const LIST_EVERY = 10000;
 const FEED_EVERY = 5000;
@@ -1037,13 +1041,8 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
   const [kind, setKind] = useState(Object.hasOwn(t.chat.kinds, start.kind) ? start.kind : "");
   const [text, setText] = useState("");
   const query = useDebounced(text);
-  // Сколько строк показано. Список сам обновляется целиком: «Показать ещё» просит больше строк.
-  const [size, setSize] = useState(LIST_STEP);
+  const [size, more] = useSize(`${channel}|${query}|${kind}`);
   const [total, setTotal] = useState(0);
-  const narrow = (set: (value: string) => void) => (value: string) => {
-    setSize(LIST_STEP);
-    set(value);
-  };
   const [open, setOpen] = useState<number | null>(start.id);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
@@ -1163,13 +1162,13 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                   value={text}
                   placeholder={t.chat.search}
                   aria-label={t.search}
-                  onChange={(event) => narrow(setText)(event.target.value)}
+                  onChange={(event) => setText(event.target.value)}
                 />
               </label>
               <select
                 value={channel}
                 aria-label={t.chat.numbers}
-                onChange={(event) => narrow(setChannel)(event.target.value)}
+                onChange={(event) => setChannel(event.target.value)}
               >
                 <option value="">{t.chat.allNumbers}</option>
                 {(channels?.items ?? []).map((item) => (
@@ -1181,7 +1180,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
               <select
                 value={kind}
                 aria-label={t.chat.kindLabel}
-                onChange={(event) => narrow(setKind)(event.target.value)}
+                onChange={(event) => setKind(event.target.value)}
               >
                 {Object.entries(t.chat.kinds).map(([code, label]) => (
                   <option key={code} value={code}>
@@ -1249,19 +1248,8 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                   </li>
                 ))}
                 {dialogs.length < total && (
-                  <li className="chat-more">
-                    {size < LIST_MAX ? (
-                      <button
-                        className="ghost"
-                        type="button"
-                        disabled={dialogs.length < size}
-                        onClick={() => setSize(size + LIST_STEP)}
-                      >
-                        {dialogs.length < size ? t.loading : t.more}
-                      </button>
-                    ) : (
-                      <p className="muted">{t.chat.listEnd(dialogs.length)}</p>
-                    )}
+                  <li className="chat-rest">
+                    <ListMore shown={dialogs.length} total={total} size={size} onMore={more} />
                   </li>
                 )}
               </ul>

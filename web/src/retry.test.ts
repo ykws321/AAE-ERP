@@ -333,7 +333,8 @@ test("«Мой день»: задача не закрылась — «Повто
   await answer("/today", { sales: true });
   const task = { id: 4, deal_id: 9, client: "Проба", title: "Позвонить", due_at: null };
   const lists = { overdue: [], today: [task], leads: [], idle: [], due: [], risk: [] };
-  await answer("/deals/my-day", { ...lists, open: 1, later: 0 });
+  const totals = { overdue: 0, today: 1, leads: 0, idle: 0, due: 0, risk: 0 };
+  await answer("/deals/my-day", { ...lists, totals, open: 1, later: 0 });
   await press(t.deals.done);
   await drop("/deals/tasks/4/done");
   expect(document.querySelectorAll("p.error")).toHaveLength(1);

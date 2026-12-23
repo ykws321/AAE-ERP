@@ -271,8 +271,9 @@ def _asks_job(payload: dict) -> None:
             Ask.objects.get_or_create(message=message, defaults=defaults)
 
 
-def asks(user, *, limit: int = 20) -> list[dict]:
-    """Вопросы о товаре в диалогах сотрудника, свежие сверху."""
+def asks(user, *, limit: int = 500) -> list[dict]:
+    """Вопросы о товаре в диалогах сотрудника, свежие сверху. Экран показывает 3 и число остальных:
+    предел стоит далеко, чтобы число было верным (T62)."""
     rows = open_asks(user).select_related("message__dialog__client", "product")
     return [
         {

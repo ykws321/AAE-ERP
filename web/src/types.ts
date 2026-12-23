@@ -232,6 +232,8 @@ export type Day = {
   open: number;
   due: RhythmRow[];
   risk: RhythmRow[];
+  // Сколько в каждом списке всего: строк приходит меньше.
+  totals: Record<"overdue" | "today" | "leads" | "idle" | "due" | "risk", number>;
 };
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
@@ -1412,6 +1414,8 @@ export interface ReportTable {
   key: string;
   columns: { key: string; kind: string }[];
   rows: Record<string, unknown>[];
+  // Строк всего: на экран приходит не больше предела таблицы.
+  total: number;
 }
 
 export interface ReportPanel {

@@ -118,34 +118,40 @@ function groupLabel(key: string): string {
   return key;
 }
 
+// Колонки, где сервер пишет код, а человек читает слово.
+const WORDS: Record<string, Record<string, string>> = {
+  source: t.dealSources,
+  field: t.reports.fields,
+  part: t.reports.bonusParts,
+  skill: t.agentSkills,
+  signal: t.reports.signals,
+  issue: t.reports.issues,
+  docs_mode: t.orderDocs,
+  pay_kind: t.reports.payKinds,
+  match: t.reports.payMatches,
+  pay_state: t.reports.payStates,
+};
+// Колонки со словами, где пустая ячейка названа.
+const BLANKS: Record<string, string> = {
+  owner: t.reports.noOwner,
+  product: t.reports.noProduct,
+  supplier: "—",
+  segment: t.reports.noSegment,
+  xyz: "—",
+  orders: "—",
+  pay_number: "—",
+  purpose: "—",
+  pay_doc: "—",
+};
+
 // Текст ячейки с кодом: менеджер, источник, группа, поле карточки. Иначе — null.
 function codeText(column: string, value: unknown): string | null {
-  if (column === "owner") return String(value || t.reports.noOwner);
-  if (column === "product") return String(value || t.reports.noProduct);
-  if (column === "supplier") return String(value || "—");
-  if (column === "source") return t.dealSources[String(value)] ?? String(value);
+  if (WORDS[column]) return WORDS[column][String(value ?? "")] ?? String(value);
+  if (BLANKS[column]) return String(value || BLANKS[column]);
   if (column === "group") return groupLabel(String(value ?? ""));
-  if (column === "segment") return String(value || t.reports.noSegment);
-  if (column === "field") return t.reports.fields[String(value)] ?? String(value);
   if (column === "cohort") return String(value).split("-").reverse().join(".");
-  if (column === "part") return t.reports.bonusParts[String(value)] ?? String(value);
   if (column === "bonus_note") return value ? (t.reports.bonusNotes[String(value)] ?? "") : "";
-  if (column === "skill") return t.agentSkills[String(value)] ?? String(value);
-  if (column === "xyz") return value ? String(value) : "—";
-  if (column === "signal") return t.reports.signals[String(value)] ?? String(value);
-  if (column === "issue") return t.reports.issues[String(value)] ?? String(value);
-  if (column === "docs_mode") return t.orderDocs[String(value)] ?? String(value);
   if (column === "onec_sum") return value === null ? "—" : null;
-  if (column === "pay_kind") return t.reports.payKinds[String(value)] ?? String(value);
-  if (column === "match") return t.reports.payMatches[String(value ?? "")] ?? String(value);
-  if (column === "pay_state") return t.reports.payStates[String(value ?? "")] ?? String(value);
-  if (
-    column === "orders" ||
-    column === "pay_number" ||
-    column === "purpose" ||
-    column === "pay_doc"
-  )
-    return value ? String(value) : "—";
   return null;
 }
 
@@ -182,10 +188,14 @@ export function fileLabels(
     labels[`table:${table.key}`] = t.reports.tables[table.key] ?? table.key;
     for (const column of table.columns) {
       labels[column.key] = headLabel(column.key);
-      for (const row of table.rows) {
+      // В файл уходят и строки, которых нет на экране: слова нужны всем кодам колонки, а не только
+      // показанным (T62).
+      const words = WORDS[column.key];
+      const values = table.rows.map((row) => row[column.key]);
+      for (const value of [...values, ...(words ? Object.keys(words) : [null])]) {
         // Подпись нужна, только если текст экрана отличается от значения.
-        const raw = String(row[column.key] ?? "");
-        const text = codeText(column.key, row[column.key]);
+        const raw = String(value ?? "");
+        const text = codeText(column.key, value);
         if (text !== null && text !== raw) labels[`value:${column.key}:${raw}`] = text;
       }
     }

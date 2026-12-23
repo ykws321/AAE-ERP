@@ -1017,6 +1017,7 @@ function AgentPart({
       {asks && error && <ErrorLine text={error} />}
       {!asks && <Reading error={error} onRetry={retry} />}
       {asks && asks.length === 0 && <Empty title={s.agentEmpty} />}
+      {asks && asks.length > 0 && <p className="muted hint">{s.agentLast}</p>}
       <ul className="site-asks">
         {(asks ?? []).map((row) => (
           <li key={row.id}>
@@ -1064,7 +1065,7 @@ function VersionsPart(props: {
   };
   if (state.versions.length === 0) return <Empty title={s.versionsEmpty} />;
   return (
-    <Part title={s.versionsHead}>
+    <Part title={s.versionsHead} hint={s.versionsHint}>
       <ul className="site-versions">
         {state.versions.map((row) => (
           <li key={row.id}>

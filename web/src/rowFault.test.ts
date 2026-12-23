@@ -55,6 +55,7 @@ const answers: Record<string, unknown> = {
   "/deals/my-day": {
     ...{ open: 2, later: 0, overdue: [], today: two.map(task), leads: [], idle: [] },
     ...{ risk: [], due: [] },
+    totals: { overdue: 0, today: 2, leads: 0, idle: 0, due: 0, risk: 0 },
   },
   "/today": { sales: true, dialogs: null, load: null, approvals: null, agent: null },
   "/products/groups": {

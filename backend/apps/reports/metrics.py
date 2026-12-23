@@ -334,7 +334,7 @@ def by_group(lines) -> list[dict]:
     return sorted(found, key=lambda row: (-row["shipped_sum"], row["group"]))
 
 
-def top_products(lines, limit: int) -> list[dict]:
+def top_products(lines) -> list[dict]:
     """Главные товары: сумма строк, доля в продажах, число покупателей."""
     sums = defaultdict(Decimal)
     clients = defaultdict(set)
@@ -347,8 +347,7 @@ def top_products(lines, limit: int) -> list[dict]:
     found = [{"product": names[key][0], "group": names[key][1], "shipped_sum": value,
               "share": percent(value, whole), "buyers": len(clients[key])}
              for key, value in sums.items()]  # fmt: skip
-    found.sort(key=lambda row: (-row["shipped_sum"], row["product"]))
-    return found[:limit]
+    return sorted(found, key=lambda row: (-row["shipped_sum"], row["product"]))
 
 
 def discount(lines) -> dict:
@@ -381,7 +380,7 @@ def lost(lines) -> dict:
 MISSING_REASON = "missing"
 
 
-def lost_by_product(lines, limit: int) -> list[dict]:
+def lost_by_product(lines) -> list[dict]:
     """Упущенный спрос по товарам: больше клиентов — выше, затем больше сумма.
 
     Товар вне каталога («нет в ассортименте») — по названию, как его назвал клиент."""
@@ -391,7 +390,7 @@ def lost_by_product(lines, limit: int) -> list[dict]:
     found = [{"product": part[0]["product"], "group": part[0]["group"], **lost(part)}
              for part in parts.values()]  # fmt: skip
     found.sort(key=lambda row: (-row["lost_clients"], -row["lost_sum"], row["product"]))
-    return found[:limit]
+    return found
 
 
 def lost_by_reason(lines) -> list[dict]:
@@ -451,11 +450,10 @@ def margin_by(lines, field: str) -> list[dict]:
     return found
 
 
-def low_margin(rows: list[dict], limit: int) -> list[dict]:
+def low_margin(rows: list[dict]) -> list[dict]:
     """Товары с самой низкой долей маржи: сначала убыток. Товар без выручки — вне списка."""
     found = [row for row in rows if row["revenue_1c"] > 0]
-    found.sort(key=lambda row: (row["margin_share"], row["product"]))
-    return found[:limit]
+    return sorted(found, key=lambda row: (row["margin_share"], row["product"]))
 
 
 NO_SEGMENT = ""

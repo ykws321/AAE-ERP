@@ -15,7 +15,7 @@ import {
   withCondition,
 } from "../campaigns";
 import { DOT, formatStamp } from "../format";
-import { problemText, useAgain, useDebounced, useSearch } from "../hooks";
+import { problemText, useAgain, useDebounced, useSearch, useSize } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
 import type {
@@ -39,6 +39,7 @@ import {
   Empty,
   ErrorLine,
   HeadAction,
+  ListMore,
   Modal,
   Reading,
   SearchNote,
@@ -1241,7 +1242,11 @@ export default function Campaigns() {
   // «Цепочки» и «Автосообщения» — не этапы кампаний: свой список и свои кнопки.
   const auto = view === "auto" || chains;
 
-  const load = useCallback(() => getJson<CampaignList>(API, { status: view }), [view]);
+  const [size, more] = useSize(view);
+  const load = useCallback(
+    () => getJson<CampaignList>(API, { status: view, limit: size }),
+    [view, size],
+  );
 
   // Ответ старого запроса не перекрывает новый.
   useEffect(() => {
@@ -1305,6 +1310,14 @@ export default function Campaigns() {
             <CampaignCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
+      )}
+      {!auto && shown && (
+        <ListMore
+          shown={shown.items.length}
+          total={shown.counts[view] ?? 0}
+          size={size}
+          onMore={more}
+        />
       )}
       {setup && editing && (
         <CampaignEditor

@@ -4,13 +4,13 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
-import { problemText, usePhone } from "../hooks";
+import { problemText, usePhone, useSize } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
-import type { ChatAlerts, Day, OrderRow, RhythmRow, RoleDay, TaskItem } from "../types";
+import type { ChatAlerts, Day, OrderRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, FaultLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, ListMore, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
@@ -105,10 +105,11 @@ export default function MyDay({ me }: { me: Me }) {
 
   // Списки сделок и задач — у отдела продаж. Флаг даёт сервер вместе с блоками роли.
   const sales = role?.sales ?? false;
+  const [size, more] = useSize(scope);
   useEffect(() => {
     if (!sales) return;
     let active = true;
-    getJson<Day>("/api/v1/deals/my-day", { scope })
+    getJson<Day>("/api/v1/deals/my-day", { scope, limit: size })
       .then((data) => {
         if (active) {
           setDay(data);
@@ -121,7 +122,7 @@ export default function MyDay({ me }: { me: Me }) {
     return () => {
       active = false;
     };
-  }, [scope, turn, sales]);
+  }, [scope, size, turn, sales]);
 
   async function finish(task: TaskItem) {
     setBusy(true);
@@ -136,14 +137,19 @@ export default function MyDay({ me }: { me: Me }) {
     }
   }
 
+  // Список дня длиннее, чем пришло: «Показать ещё» под ним. Число в заголовке — полное (T62).
+  const rest = (list: keyof Day["totals"]) =>
+    day && <ListMore shown={day[list].length} total={day.totals[list]} size={size} onMore={more} />;
+
   // Клиенты по ритму: кто должен заказать и кто под риском. Имя открывает карточку.
-  function clients(title: string, rows: RhythmRow[]) {
+  function clients(title: string, list: "risk" | "due") {
+    const rows = day?.[list] ?? [];
     if (rows.length === 0) return null;
     return (
       <section className="day-block">
         <h2>
           {title}
-          <span className="num">{rows.length}</span>
+          <span className="num">{day?.totals[list]}</span>
         </h2>
         <ul className="task-list">
           {rows.map((row) => (
@@ -169,17 +175,19 @@ export default function MyDay({ me }: { me: Me }) {
             </li>
           ))}
         </ul>
+        {rest(list)}
       </section>
     );
   }
 
-  function tasks(title: string, rows: TaskItem[]) {
+  function tasks(title: string, list: "overdue" | "today") {
+    const rows = day?.[list] ?? [];
     if (rows.length === 0) return null;
     return (
       <section className="day-block">
         <h2>
           {title}
-          <span className="num">{rows.length}</span>
+          <span className="num">{day?.totals[list]}</span>
         </h2>
         <ul className="task-list">
           {rows.map((task) => (
@@ -204,6 +212,7 @@ export default function MyDay({ me }: { me: Me }) {
             </li>
           ))}
         </ul>
+        {rest(list)}
       </section>
     );
   }
@@ -314,15 +323,15 @@ export default function MyDay({ me }: { me: Me }) {
         )}
         {sales && day && (
           <>
-            {shown("tasks") && tasks(t.day.overdue, day.overdue)}
-            {shown("tasks") && tasks(t.day.today, day.today)}
-            {shown("clients") && clients(t.rhythm.atRisk, day.risk)}
-            {shown("clients") && clients(t.rhythm.dueToday, day.due)}
+            {shown("tasks") && tasks(t.day.overdue, "overdue")}
+            {shown("tasks") && tasks(t.day.today, "today")}
+            {shown("clients") && clients(t.rhythm.atRisk, "risk")}
+            {shown("clients") && clients(t.rhythm.dueToday, "due")}
             {shown("deals") && day.leads.length > 0 && (
               <section className="day-block">
                 <h2>
                   {t.day.leads}
-                  <span className="num">{day.leads.length}</span>
+                  <span className="num">{day.totals.leads}</span>
                 </h2>
                 {day.leads.map((deal) => (
                   <DealCard
@@ -332,13 +341,14 @@ export default function MyDay({ me }: { me: Me }) {
                     onOpen={() => setOpen(deal.id)}
                   />
                 ))}
+                {rest("leads")}
               </section>
             )}
             {shown("deals") && day.idle.length > 0 && (
               <section className="day-block">
                 <h2>
                   {t.day.idle}
-                  <span className="num">{day.idle.length}</span>
+                  <span className="num">{day.totals.idle}</span>
                 </h2>
                 <p className="muted">{t.day.idleHint}</p>
                 {day.idle.map((deal) => (
@@ -349,6 +359,7 @@ export default function MyDay({ me }: { me: Me }) {
                     onOpen={() => setOpen(deal.id)}
                   />
                 ))}
+                {rest("idle")}
               </section>
             )}
           </>

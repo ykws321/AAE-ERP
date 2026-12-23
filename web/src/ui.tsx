@@ -14,7 +14,7 @@ import { CircleHelp, Ellipsis, Eye, EyeOff, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { groupSum } from "./format";
-import { usePhone, usePickedInView, useRoom } from "./hooks";
+import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
 import { PageHeading } from "./nav";
@@ -88,6 +88,24 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
         </section>
       ))}
     </div>
+  );
+}
+
+// Конец списка (T62): строк больше, чем показано, — «Показать ещё». Предел выбран — совет искать.
+export function ListMore(props: {
+  shown: number;
+  total: number;
+  size: number;
+  onMore: () => void;
+}) {
+  const { shown, total, size } = props;
+  if (shown >= total) return null;
+  if (size >= LIST_MAX) return <p className="muted num">{t.listEnd(shown, total)}</p>;
+  const reading = shown < size;
+  return (
+    <button className="ghost more" type="button" disabled={reading} onClick={props.onMore}>
+      {reading ? t.loading : t.more}
+    </button>
   );
 }
 

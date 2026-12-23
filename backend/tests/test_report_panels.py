@@ -41,10 +41,11 @@ def test_sales_by_group_and_top_products():
             for row in groups] == [("Глазурь", Decimal(800), Decimal("80.0"), 1, 2),
                                    ("", Decimal(100), Decimal("10.0"), 1, 1),
                                    ("Мак", Decimal(100), Decimal("10.0"), 1, 1)]  # fmt: skip
-    top = m.top_products(lines, 2)
+    top = m.top_products(lines)
     assert [(row["product"], row["shipped_sum"], row["buyers"]) for row in top] == [
-        ("Товар 1", Decimal(800), 2), ("Товар 2", Decimal(100), 1)]  # fmt: skip
-    assert m.by_group([]) == [] and m.top_products([], 5) == []
+        ("Товар 1", Decimal(800), 2), ("Товар 2", Decimal(100), 1),
+        ("Товар 3", Decimal(100), 1)]  # fmt: skip
+    assert m.by_group([]) == [] and m.top_products([]) == []
 
 
 def test_discount_counts_only_prices_below_the_list():
@@ -66,10 +67,9 @@ def test_lost_demand_ranks_products_by_clients_then_sum():
              line(2, "100", client=1)]  # fmt: skip
     assert m.lost(lines) == {"lost_sum": Decimal(1200), "lost_quantity": Decimal(4),
                              "lost_lines": 4, "lost_clients": 2}  # fmt: skip
-    ranked = m.lost_by_product(lines, 5)
+    ranked = m.lost_by_product(lines)
     assert [(row["product"], row["lost_clients"], row["lost_sum"]) for row in ranked] == [
         ("Товар 1", 2, Decimal(200)), ("Товар 2", 1, Decimal(1000))]  # fmt: skip
-    assert len(m.lost_by_product(lines, 1)) == 1
     # Отказ с причиной (S35): «Товара нет» склада — причина «missing».
     lines.append({**line(None, "50", client=3, quantity="2.5"), "reason": "price"})
     assert [(row["reason"], row["lost_quantity"]) for row in m.lost_by_reason(lines)] == [

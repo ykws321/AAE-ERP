@@ -4,7 +4,7 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { problemText, useAgain, useSearch } from "../hooks";
+import { problemText, useAgain, useSearch, useSize } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
@@ -14,6 +14,7 @@ import {
   Empty,
   ErrorLine,
   FaultLine,
+  ListMore,
   Modal,
   NoteLine,
   Reading,
@@ -529,7 +530,8 @@ export default function Claims({ me }: { me: Me }) {
     },
   );
 
-  const load = useCallback(() => getJson<ClaimPage>(API, { view }), [view]);
+  const [size, more] = useSize(view);
+  const load = useCallback(() => getJson<ClaimPage>(API, { view, limit: size }), [view, size]);
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
   useEffect(() => {
@@ -568,6 +570,9 @@ export default function Claims({ me }: { me: Me }) {
             <ClaimCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
+      )}
+      {shown && (
+        <ListMore shown={shown.items.length} total={shown.total} size={size} onMore={more} />
       )}
       {adding && (
         <NewClaim

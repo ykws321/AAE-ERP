@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 
 // Просьба открыть диалог в разделе «Сообщения». Её ставит карточка клиента или сделки.
 // Открыть диалог в «Сообщениях». text — черновик в поле ввода: менеджер правит и отправляет сам.
@@ -78,8 +70,9 @@ export function useViews(items: ViewItem[] | null, current: string, pick: (key: 
     latest.current = pick;
   });
   const stable = useCallback((next: string) => latest.current(next), []);
-  useEffect(() => {
+  // Каркас узнаёт о смене в том же кадре: иначе шаг «Назад» или «Вперёд» попадал между ними (T62).
+  useLayoutEffect(() => {
     set(key ? { items: JSON.parse(key) as ViewItem[], current, pick: stable } : null);
   }, [set, key, current, stable]);
-  useEffect(() => () => set(null), [set]);
+  useLayoutEffect(() => () => set(null), [set]);
 }

@@ -73,10 +73,11 @@ PANELS = {
 DOCS_PANELS = ("sales", "debts", "clients", "company", "products", "market")
 # Панели на сегодня: период на них не влияет.
 UNDATED_PANELS = ("debts", "quality", "forecast", "purchase", "reconcile")
+# Строк таблицы на экране: таблица сама называет предел в «limit». Экран пишет, сколько строк не
+# показано, Excel получает все (T62).
+TABLE_ROWS = 300
 TOP_CLIENTS = 10
 TOP_PRODUCTS = 10
-TOP_LOST = 20
-TOP_STILL = 30
 GROUP_BARS = 12
 OTHER = "_other"
 # Товар без движения: продажи за год до конца периода, но без отгрузок за 90 дней.
@@ -353,8 +354,9 @@ def _clients(start, end, docs) -> dict:
                         "share": row["share"],
                         "client_value": values.get(row["client_id"]),
                     }
-                    for row in grades[:20]
+                    for row in grades
                 ],
+                "limit": 20,
             },
             {
                 "key": "cohorts",
@@ -502,7 +504,6 @@ def _month_forecast(today, docs) -> Decimal:
                                                               docs=docs)), today)  # fmt: skip
 
 
-MARKET_GAPS = 30
 MARKET_GROUPS = 3
 # Средний месяц: 365 дней ÷ 12.
 
@@ -526,7 +527,7 @@ def _market(start, end, docs) -> dict:
                     "share": row["share"]} for row in m.by_group(part)[:MARKET_GROUPS]]  # fmt: skip
     gaps = [{"client": cards[row["client_id"]]["name"], "city": cards[row["client_id"]]["city"],
              **{key: row[key] for key in ("client_id", "segment", "month_now", "month_q3", "gap")}}
-            for row in found["gaps"][:MARKET_GAPS]]  # fmt: skip
+            for row in found["gaps"]]  # fmt: skip
     segments = found["segments"]
     return {
         "tiles": [
@@ -593,11 +594,12 @@ def _margin_tiles(sold, start, end, docs) -> list[dict]:
     ]
 
 
-def _margin_table(key, sold, field, rows) -> list[dict]:
+def _margin_table(key, sold, field, rows, limit=TABLE_ROWS) -> list[dict]:
     if sold is None:
         return []
     first = ("product", "group", "sold_qty") if field == "product" else (field,)
-    return [{"key": key, "columns": _columns(*first, *MARGIN_COLUMNS), "rows": rows}]
+    return [{"key": key, "columns": _columns(*first, *MARGIN_COLUMNS), "rows": rows,
+             "limit": limit}]  # fmt: skip
 
 
 def _company(start, end, docs) -> dict:
@@ -637,17 +639,23 @@ def _company(start, end, docs) -> dict:
                         "shipped_sum": row["sum"],
                         "share": row["share"],
                     }
-                    for row in grades[:TOP_CLIENTS]
+                    for row in grades
                 ],
+                "limit": TOP_CLIENTS,
             },
             {
                 "key": "products",
                 "columns": _columns("product", "group", "shipped_sum", "share", "buyers"),
-                "rows": m.top_products(lines, TOP_PRODUCTS),
+                "rows": m.top_products(lines),
+                "limit": TOP_PRODUCTS,
             },
             *_margin_table("margin_groups", sold, "group", m.margin_by(sold or [], "group")),
             *_margin_table(
-                "margin_clients", sold, "client", m.margin_by(sold or [], "client")[:TOP_CLIENTS]
+                "margin_clients",
+                sold,
+                "client",
+                m.margin_by(sold or [], "client"),
+                TOP_CLIENTS,
             ),
         ],  # fmt: skip
         "bars": [_group_bars(groups)],
@@ -704,7 +712,7 @@ def _products(start, end, docs) -> dict:
                 "columns": _columns(
                     "product", "group", "lost_clients", "lost_lines", "lost_quantity", "lost_sum"
                 ),
-                "rows": m.lost_by_product(missing, TOP_LOST),
+                "rows": m.lost_by_product(missing),
             },
             {
                 "key": "lost_reasons",
@@ -721,16 +729,13 @@ def _products(start, end, docs) -> dict:
             {
                 "key": "still",
                 "columns": _columns("product", "group", "last_shipped"),
-                "rows": still[:TOP_STILL],
+                "rows": still,
             },
-            *_margin_table("margin_products", sold, "product", by_product[:TOP_MARGIN]),
-            *_margin_table("margin_low", sold, "product", m.low_margin(by_product, TOP_LOW_MARGIN)),
+            *_margin_table("margin_products", sold, "product", by_product, TOP_MARGIN),
+            *_margin_table("margin_low", sold, "product", m.low_margin(by_product), TOP_LOW_MARGIN),
         ],
         "bars": [_group_bars(groups)],
     }
-
-
-TOP_NOT_RETURNED = 30
 
 
 # --- Бонус по сетке (S59, D-105) --------------------------------------------------------------
@@ -1065,7 +1070,7 @@ def _work(start, end) -> dict:
             {
                 "key": "not_returned",
                 "columns": _columns("client", "channel", "owner", "missed_at"),
-                "rows": rang["not_returned"][:TOP_NOT_RETURNED],
+                "rows": rang["not_returned"],
             },
         ],  # fmt: skip
         "bars": [],
@@ -1267,7 +1272,7 @@ def export(
 
     Журнал хранит панель, период, режим документов и число строк, не данные."""
     clean = _labels(labels or {})
-    data = panel(user, name, start=start, end=end, docs=docs)
+    data = _whole(user, name, start=start, end=end, docs=docs)
     rows = sum(len(table["rows"]) for table in data["tables"])
     body = report_file.build(data, clean, dated=name not in UNDATED_PANELS)
     record("reports.exported", actor=user, request=request,
@@ -1279,8 +1284,6 @@ def export(
 
 # ---------- Прогноз компании и закуп (S57) ----------
 
-TOP_PURCHASE = 300
-TOP_TREND = 30
 EXPECT_DAYS = 7
 ANALYSIS_KIND = "forecast"
 # Разбор ИИ: что прислать модели. Имён клиентов в запросе нет: только числа, группы и товары.
@@ -1334,7 +1337,8 @@ def _forecast() -> dict:
                 "columns": _columns(
                     "group", "sum_4w", "products", "products_up", "products_down"
                 ),  # fmt: skip
-                "rows": fc.group_trends(_demand(today, stock=False))[:GROUP_BARS],
+                "rows": fc.group_trends(_demand(today, stock=False)),
+                "limit": GROUP_BARS,
             },
             {
                 "key": "expected",
@@ -1392,10 +1396,10 @@ def _purchase(*, stock: bool) -> dict:
                     "supplier",
                     "last_day",
                 ),  # fmt: skip
-                "rows": to_buy[:TOP_PURCHASE],
+                "rows": to_buy,
             },
-            {"key": "rising", "columns": trend_columns, "rows": rising[:TOP_TREND]},
-            {"key": "falling", "columns": trend_columns, "rows": falling[:TOP_TREND]},
+            {"key": "rising", "columns": trend_columns, "rows": rising},
+            {"key": "falling", "columns": trend_columns, "rows": falling},
         ],
         "bars": [],
     }
@@ -1437,8 +1441,9 @@ def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
     lines += [f"- {row['horizon']}: {row['forecast_sum']} ({row['forecast_low']}–"
               f"{row['forecast_high']})" for row in tables["horizons"]]  # fmt: skip
     lines.append("Группы товара, прогноз 4 недель:")
+    ahead = tables["groups_ahead"][:GROUP_BARS]
     lines += [f"- {row['group'] or 'без группы'}: {row['sum_4w']}, рост {row['products_up']}, "
-              f"падение {row['products_down']}" for row in tables["groups_ahead"]]  # fmt: skip
+              f"падение {row['products_down']}" for row in ahead]  # fmt: skip
     for key, title in (("rising", "Спрос растёт"), ("falling", "Спрос падает или стоп")):
         lines.append(f"{title}:")
         lines += [f"- {row['product']} ({row['group']}): {row['trend']} %, {row['signal']}"
@@ -1450,7 +1455,7 @@ def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
         lines += [f"- {row['group'] or 'без группы'}: {row['revenue_1c']}, {row['margin_1c']}, "
                   f"{row['margin_share']}" for row in m.margin_by(sold, "group")]  # fmt: skip
         lines.append("Самая низкая доля маржи 1С (товар: доля %):")
-        low = m.low_margin(m.margin_by(sold, "product"), TOP_LOW_MARGIN)
+        low = m.low_margin(m.margin_by(sold, "product"))[:TOP_LOW_MARGIN]
         lines += [f"- {row['product']}: {row['margin_share']}" for row in low]
     return "\n".join(lines)
 
@@ -1503,6 +1508,22 @@ def grade_clients(grade: str, days: int) -> set[int]:
 
 
 def panel(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
+    """Панель для экрана: у длинной таблицы — первые строки и полное число строк «total»."""
+    data = _whole(user, name, start=start, end=end, docs=docs)
+    tables = [
+        {
+            "key": table["key"],
+            "columns": table["columns"],
+            "rows": table["rows"][: table.get("limit", TABLE_ROWS)],
+            "total": len(table["rows"]),
+        }
+        for table in data["tables"]
+    ]
+    return {**data, "tables": tables}
+
+
+def _whole(user, name: str, *, start=None, end=None, docs: str = "") -> dict:
+    """Панель целиком, все строки таблиц: из неё берут и экран, и Excel."""
     if name not in PANELS:
         raise ApiProblem(404, "not_found")
     if user.role not in PANELS[name]:

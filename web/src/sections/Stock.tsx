@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { problemText, useDebounced } from "../hooks";
+import { problemText, useDebounced, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { SamplePage, StockQueue } from "../types";
-import { Empty, ErrorLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, ListMore, SectionHead } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import OrderWindow from "./OrderWindow";
@@ -64,9 +65,15 @@ export default function Stock({ me }: { me: Me }) {
     setView,
   );
 
+  const [size, more] = useSize(`${view}|${query}`);
   const load = useCallback(
-    () => getJson<StockQueue>(`${API}/orders`, { view: wanted ? "pick" : view, q: query }),
-    [view, wanted, query],
+    () =>
+      getJson<StockQueue>(`${API}/orders`, {
+        view: wanted ? "pick" : view,
+        q: query,
+        limit: size,
+      }),
+    [view, wanted, query, size],
   );
 
   // Ответ старого запроса не перекрывает новый: номер запроса растёт.
@@ -86,15 +93,16 @@ export default function Stock({ me }: { me: Me }) {
     if (!issues) return;
     let active = true;
     const asked = wanted ?? "requested";
-    getJson<SamplePage>(`${API}/samples`, { view: asked })
+    getJson<SamplePage>(`${API}/samples`, { view: asked, limit: size })
       .then((page) => active && setSamples({ ...page, view: asked }))
       .catch((problem) => active && setError(problemText(problem)));
     return () => {
       active = false;
     };
-  }, [issues, wanted, turn]);
+  }, [issues, wanted, size, turn]);
 
   const shownSamples = wanted ? ofView(samples, wanted) : null;
+  const shownOrders = ofView(data, view);
   return (
     <>
       <SectionHead
@@ -110,6 +118,14 @@ export default function Stock({ me }: { me: Me }) {
             <SampleCard key={row.id} row={row} onOpen={() => setOpenSample(row.id)} />
           ))}
         </div>
+      )}
+      {shownSamples && (
+        <ListMore
+          shown={shownSamples.items.length}
+          total={shownSamples.total}
+          size={size}
+          onMore={more}
+        />
       )}
       {openSample !== null && samples && (
         <SampleWindow
@@ -130,11 +146,20 @@ export default function Stock({ me }: { me: Me }) {
           setText={setText}
           query={query}
           view={view}
-          data={ofView(data, view)}
+          data={shownOrders}
           error={error}
           retry={() => setTurn((value) => value + 1)}
           onOpen={setOpen}
-        />
+        >
+          {shownOrders && (
+            <ListMore
+              shown={shownOrders.items.length}
+              total={shownOrders.counts[view] ?? 0}
+              size={size}
+              onMore={more}
+            />
+          )}
+        </StockOrders>
       )}
       {wanted && error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
       {open !== null && (
@@ -162,6 +187,8 @@ function StockOrders(props: {
   error: string;
   retry: () => void;
   onOpen: (id: number) => void;
+  // Конец списка: «Показать ещё».
+  children: ReactNode;
 }) {
   const { data, error, query, view } = props;
   return (
@@ -190,6 +217,7 @@ function StockOrders(props: {
           ))}
         </div>
       )}
+      {props.children}
     </>
   );
 }

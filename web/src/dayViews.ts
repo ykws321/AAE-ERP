@@ -12,9 +12,9 @@ export function dayViews(day: Day | null, orders: number): ViewItem[] {
     ...count("orders", orders, true),
     ...(day
       ? [
-          ...count("tasks", day.overdue.length + day.today.length, day.overdue.length > 0),
-          ...count("clients", day.risk.length + day.due.length),
-          ...count("deals", day.leads.length + day.idle.length),
+          ...count("tasks", day.totals.overdue + day.totals.today, day.totals.overdue > 0),
+          ...count("clients", day.totals.risk + day.totals.due),
+          ...count("deals", day.totals.leads + day.totals.idle),
         ]
       : []),
   ];

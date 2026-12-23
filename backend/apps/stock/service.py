@@ -8,18 +8,18 @@ from apps.samples import service as samples_module
 from config.errors import ApiProblem
 
 
-def queue(user, *, view: str, q: str = "") -> dict:
-    return orders.stock_queue(user, view=view, q=q)
+def queue(user, *, view: str, q: str = "", limit: int) -> dict:
+    return orders.stock_queue(user, view=view, q=q, limit=limit)
 
 
 # Склад видит только 2 вида заявок на образцы: выдать и выдано.
 SAMPLE_VIEWS = ("requested", "issued")
 
 
-def samples(user, *, view: str, offset: int = 0) -> dict:
+def samples(user, *, view: str, offset: int = 0, limit: int) -> dict:
     if view not in SAMPLE_VIEWS:
         raise ApiProblem(422, "bad_view")
-    data = samples_module.listing(user, view=view, offset=offset)
+    data = samples_module.listing(user, view=view, offset=offset, limit=limit)
     return {**data, "counts": {key: data["counts"][key] for key in SAMPLE_VIEWS}}
 
 

@@ -447,8 +447,10 @@ def _with_task():
     return Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
 
 
-def my_day(user, scope: str = "mine") -> dict:
-    """Списки дня: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи."""
+def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
+    """Списки дня: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
+
+    totals — сколько в каждом списке всего: список короче, а число раздела полное (T62)."""
     deals = _scope(user, scope).filter(result=Deal.Result.OPEN)
     tasks = (
         Task.objects.filter(state=Task.State.OPEN, deal__in=deals)
@@ -461,13 +463,17 @@ def my_day(user, scope: str = "mine") -> dict:
     leads = deals.filter(funnel="new_client", stage=first["new_client"])
     idle = deals.annotate(has_task=_with_task()).filter(has_task=False)
     rows = deals.select_related("client", "owner")
+    lists = {
+        "overdue": tasks.filter(due_at__lt=now),
+        "today": tasks.filter(due_at__gte=now, due_at__lt=end),
+        "leads": rows.filter(pk__in=leads).order_by("stage_at"),
+        "idle": rows.filter(pk__in=idle.values("pk")).order_by("stage_at"),
+    }
     return {
-        "overdue": list(tasks.filter(due_at__lt=now)[:LIST_LIMIT]),
-        "today": list(tasks.filter(due_at__gte=now, due_at__lt=end)[:LIST_LIMIT]),
+        **{name: list(query[:limit]) for name, query in lists.items()},
         "later": tasks.filter(due_at__gte=end).count(),
-        "leads": list(rows.filter(pk__in=leads).order_by("stage_at")[:LIST_LIMIT]),
-        "idle": list(rows.filter(pk__in=idle.values("pk")).order_by("stage_at")[:LIST_LIMIT]),
         "open": deals.count(),
+        "totals": {name: query.count() for name, query in lists.items()},
     }
 
 
@@ -554,7 +560,7 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
     return moved
 
 
-def board(user, funnel: str, scope: str = "mine") -> dict:
+def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     """Воронка: открытые сделки по этапам, итог за 30 дней и число сделок в каждой воронке."""
     if funnel not in funnels.FUNNELS:
         raise ApiProblem(422, "bad_funnel")
@@ -572,7 +578,7 @@ def board(user, funnel: str, scope: str = "mine") -> dict:
                 "deals": list(
                     live.filter(stage=code)
                     .annotate(has_task=_with_task())
-                    .order_by("due_at", "stage_at")[:LIST_LIMIT]
+                    .order_by("due_at", "stage_at")[:limit]
                 ),
             }
             for code in funnels.stages(funnel)
@@ -957,7 +963,7 @@ def risk_rhythms(user) -> dict[int, dict]:
     }
 
 
-def rhythm_lists(user, scope: str = "mine") -> dict:
+def rhythm_lists(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     """«Мой день»: кто должен заказать сегодня по ритму и кто под риском."""
     rows = Rhythm.objects.select_related("client", "owner")
     if scope == "all":
@@ -969,8 +975,9 @@ def rhythm_lists(user, scope: str = "mine") -> dict:
     due = rows.filter(status="active", expected_on__lte=today).order_by("expected_on", "id")
     risk = rows.filter(status__in=SIGNAL_STATUSES).order_by("-ratio", "id")
     return {
-        "due": [rhythm_out(row) for row in due[:LIST_LIMIT]],
-        "risk": [rhythm_out(row) for row in risk[:LIST_LIMIT]],
+        "due": [rhythm_out(row) for row in due[:limit]],
+        "risk": [rhythm_out(row) for row in risk[:limit]],
+        "totals": {"due": due.count(), "risk": risk.count()},
     }
 
 
