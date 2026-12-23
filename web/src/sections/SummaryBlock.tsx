@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { DOT, formatPhone } from "../format";
 import { problemText, useAgain } from "../hooks";
@@ -182,8 +183,8 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   type="button"
                   disabled={busy}
                   aria-label={s.removeOf(row.name)}
-                  onClick={() => {
-                    if (!window.confirm(s.removeAsk(row.name))) return;
+                  onClick={async () => {
+                    if (!(await askFirst(s.removeAsk(row.name)))) return;
                     void run(
                       `person/${row.id}`,
                       () => postJson<SummaryState>(`${API}/recipients/${row.id}/remove`, {}),

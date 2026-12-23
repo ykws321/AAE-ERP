@@ -6,6 +6,7 @@ import type { FunctionComponent, ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
 import type { Me } from "./api";
 import { StartView, ViewsSlot } from "./nav";
 import type { SectionViews } from "./nav";
@@ -69,7 +70,7 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   Element.prototype.scrollIntoView = () => undefined;
-  window.confirm = () => true;
+  setAsker(async () => true);
   vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
     const place = path.replace(API, "").split("?")[0];
     const headers = { "content-type": "application/json" };

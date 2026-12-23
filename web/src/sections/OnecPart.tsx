@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Copy, KeyRound } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { copyText } from "../messages";
 import { formatCount, formatDecimal, formatMoment, secondsBetween } from "../format";
@@ -84,13 +85,14 @@ function RunRow({ row }: { row: OnecRun }) {
 }
 
 // Новый ключ: имя, потом ключ 1 раз с кнопкой «Скопировать».
-function IssueWindow(props: { onClose: (changed: boolean) => void }) {
+export function IssueWindow(props: { onClose: (changed: boolean) => void }) {
   const [name, setName] = useState("");
   const [base, setBase] = useState<OnecBase>("main");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  // null — ещё не копировали. false — браузер отказал: ключ показан 1 раз, молчать нельзя.
+  const [copied, setCopied] = useState<boolean | null>(null);
 
   async function issue(event: FormEvent) {
     event.preventDefault();
@@ -146,11 +148,12 @@ function IssueWindow(props: { onClose: (changed: boolean) => void }) {
               {o.copied}
             </p>
           )}
+          {copied === false && <ErrorLine text={t.chat.copyFailed} />}
           <div className="actions">
             <button
               className="primary with-icon"
               type="button"
-              onClick={() => void copyText(key).then(() => setCopied(true))}
+              onClick={() => void copyText(key).then(setCopied)}
             >
               <Copy aria-hidden="true" />
               {o.copy}
@@ -305,8 +308,8 @@ export default function OnecPart() {
                         className="ghost compact"
                         type="button"
                         disabled={busy}
-                        onClick={() => {
-                          if (window.confirm(o.offAsk)) void save(`tokens/${token.id}/off`);
+                        onClick={async () => {
+                          if (await askFirst(o.offAsk)) void save(`tokens/${token.id}/off`);
                         }}
                       >
                         {o.off}

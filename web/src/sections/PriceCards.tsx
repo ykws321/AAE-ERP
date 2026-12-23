@@ -1,3 +1,4 @@
+import { askFirst } from "../ask";
 import { DOT } from "../format";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -204,8 +205,8 @@ function CardEditor(props: {
               className="ghost"
               type="button"
               disabled={busy}
-              onClick={() => {
-                if (window.confirm(c.archiveAsk(start.name))) {
+              onClick={async () => {
+                if (await askFirst(c.archiveAsk(start.name))) {
                   void send(`${API}/${start.id}/archive`, {});
                 }
               }}

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Unplug,
 } from "lucide-react";
+import { askFirst } from "../ask";
 import { postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, clockOptions, formatCount, formatMoment, formatPhone } from "../format";
@@ -626,17 +627,17 @@ export default function Numbers(props: {
     });
   }
 
-  function logout(channel: ChatChannel) {
+  async function logout(channel: ChatChannel) {
     const ask = {
       email: t.chat.mailLogoutAsk,
       instagram: t.chat.instagramLogoutAsk,
     }[channel.kind];
-    if (!window.confirm(ask ?? t.chat.logoutAsk)) return;
+    if (!(await askFirst(ask ?? t.chat.logoutAsk))) return;
     void act(channel, () => postJson(`${API}/${channel.id}/logout`));
   }
 
-  function resume(channel: ChatChannel) {
-    if (!window.confirm(t.chat.pauseLiftAsk)) return;
+  async function resume(channel: ChatChannel) {
+    if (!(await askFirst(t.chat.pauseLiftAsk))) return;
     void act(channel, () => postJson(`${API}/${channel.id}/pause`, { paused: false }));
   }
 

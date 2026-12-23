@@ -114,7 +114,7 @@ import {
   saveRailOpen,
 } from "./shell";
 import type { RailEntry } from "./shell";
-import { ErrorLine, Flyout, Modal, PageTitle, PasswordField } from "./ui";
+import { AskHost, ErrorLine, Flyout, Modal, PageTitle, PasswordField } from "./ui";
 import { UndoBar } from "./UndoBar";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -293,6 +293,7 @@ export default function App() {
             onRenew={renew}
             onLogout={() => setState({ kind: "anonymous" })}
           />
+          <AskHost />
         </>
       )}
     </>

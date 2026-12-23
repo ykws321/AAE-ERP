@@ -45,12 +45,26 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
   });
   const crashes = [];
   page.on("pageerror", (error) => crashes.push(error.message.slice(0, 160)));
-  // Вопрос браузера «Точно?»: сам по себе Playwright отвечает «Нет», и отказ за вопросом не виден.
-  let asked = 0;
-  page.on("dialog", (dialog) => {
-    asked += 1;
-    void dialog.accept();
-  });
+  // Уход со страницы с набранным текстом спрашивает сам браузер: обход уходит.
+  page.on("dialog", (dialog) => void dialog.accept());
+  // Вопрос CRM «Удалить ключ?» (D-250): снимок 1 раз и ответ «да», иначе отказ за ним не виден.
+  const asked = new Set();
+  const agree = async () => {
+    const box = page.locator("dialog.ask[open]");
+    if (!(await box.count())) return;
+    const title = await box.locator("h2").innerText();
+    if (!asked.has(title)) {
+      asked.add(title);
+      const file = `${role}-${width}-${scheme}-ask-${only.split(",")[0]}-${asked.size}.png`;
+      await page.screenshot({ path: path.join(out, file) });
+      const found = await page.evaluate(measure, phone);
+      report.push({ code: "ask", view: title, file, ...found, failures: [] });
+    }
+    // Окно не слышит нажатие в первые 350 мс: так оно не отвечает на двойной щелчок.
+    await page.waitForTimeout(400);
+    await box.locator(".actions .primary").click();
+    await settle();
+  };
   // Где искать кнопки: открытое меню, иначе верхнее окно, иначе страница.
   await page.addInitScript(() => {
     window.auditRoot = () =>
@@ -141,6 +155,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       [one.index, one.text, DOORS],
     );
     await settle();
+    await agree();
     return found;
   };
   // Что ушло с экрана после отказа: строка ошибки или кнопка, которую нажали.
@@ -270,7 +285,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
   );
   if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
   console.log(
-    `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked}`,
+    `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked.size}`,
   );
   for (const line of hidden) console.log("НЕ ВИДНО", line);
   for (const line of silent) console.log("МОЛЧИТ", line);

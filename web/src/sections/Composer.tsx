@@ -18,7 +18,7 @@ import {
   Send,
   Smile,
   Tags,
-  Trash,
+  Trash2,
   Video,
   X,
 } from "lucide-react";
@@ -532,7 +532,7 @@ export default function Composer(props: {
               title={t.chat.dropRecord}
               onClick={recorder.drop}
             >
-              <Trash aria-hidden="true" />
+              <Trash2 aria-hidden="true" />
             </button>
             <span className={recorder.paused ? "rec-dot paused" : "rec-dot"} aria-hidden="true" />
             <span className="num" role="timer" aria-label={t.chat.recordTime}>
@@ -571,7 +571,7 @@ export default function Composer(props: {
               title={t.chat.dropRecord}
               onClick={dropVoice}
             >
-              <Trash aria-hidden="true" />
+              <Trash2 aria-hidden="true" />
             </button>
             <audio
               controls

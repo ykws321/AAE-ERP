@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Check, Copy, Pencil, Plus, Send, Sparkles, Square, X } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import {
   campaignMetric,
@@ -503,8 +504,8 @@ function CampaignActions(props: {
   const { row } = props;
   const can = (action: string) => row.actions.includes(action);
   // «Утвердить» запускает рассылку так же, как «Запустить»: оба шага называют число получателей.
-  const approve = () => {
-    if (window.confirm(c.approveAsk(row.size))) props.onAct("approve");
+  const approve = async () => {
+    if (await askFirst(c.approveAsk(row.size))) props.onAct("approve");
   };
   const main: Action | undefined = can("launch")
     ? { label: c.launch, icon: Send, onPick: () => props.onAsk("launch") }
@@ -529,8 +530,6 @@ function CampaignWindow(props: {
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState<"launch" | "stop" | null>(null);
-  const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -549,13 +548,11 @@ function CampaignWindow(props: {
       // Запускают тот текст, который видят: его мог изменить другой человек (D-236).
       const seen = action === "launch" ? campaign?.updated_at : undefined;
       setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`, {}, seen));
-      setAsking(null);
     } catch (problem) {
       const read = () => getJson<Campaign>(`${API}/${props.campaignId}`);
       const fresh = await afterMove(problem, read);
       if (fresh) setCampaign(fresh);
       setError(fresh ? freshText(problem) : problemText(problem));
-      setAsking(null);
     } finally {
       setBusy(false);
     }
@@ -563,6 +560,7 @@ function CampaignWindow(props: {
 
   // Перед запуском человек видит, сколько клиентов получат сообщение.
   async function askLaunch(row: Campaign) {
+    let size: number;
     setBusy(true);
     setError("");
     try {
@@ -571,42 +569,26 @@ function CampaignWindow(props: {
         city: row.city,
         channel_id: row.channel_id,
       });
-      setCount(shown.recipients);
-      setAsking("launch");
+      size = shown.recipients;
     } catch (problem) {
       setError(problemText(problem));
+      return;
     } finally {
       setBusy(false);
     }
+    // Некому отправлять — нет и вопроса: ответ «да» всё равно закончился бы отказом.
+    if (!size) setError(t.errors.no_recipients);
+    else if (await askFirst(c.launchAsk(size))) void act("launch");
   }
 
-  if (asking && campaign) {
-    return (
-      <Modal
-        title={asking === "launch" ? c.launchTitle : c.stopTitle}
-        onClose={() => setAsking(null)}
-      >
-        <p>{asking === "launch" ? c.launchText(count ?? campaign.size) : c.stopText}</p>
-        <div className="actions">
-          <button className="ghost" type="button" onClick={() => setAsking(null)}>
-            {t.back}
-          </button>
-          <button
-            className={asking === "stop" ? "primary compact danger" : "primary compact"}
-            type="button"
-            disabled={busy}
-            onClick={() => act(asking)}
-          >
-            {asking === "launch" ? c.launch : c.stop}
-          </button>
-        </div>
-      </Modal>
-    );
+  async function askStop() {
+    if (await askFirst(c.stopAsk)) void act("stop");
   }
+
   const row = campaign;
   const labels = c.props;
   const ask = (what: "launch" | "stop") =>
-    what === "launch" && row ? void askLaunch(row) : setAsking(what);
+    void (what === "launch" ? row && askLaunch(row) : askStop());
   return (
     <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
       {!row && <Reading error={error} onRetry={retry} />}

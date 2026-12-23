@@ -601,9 +601,14 @@ def churned(orders, start: date, end: date, lost_days: int) -> dict[int, dict]:
             if start <= row["shipped_on"] + gap <= end}  # fmt: skip
 
 
-def churn(lost: int, active_at_start: int):
-    """Отток: клиенты, ушедшие за период ÷ активные клиенты на начало периода."""
-    return percent(lost, active_at_start)
+def churn(orders, gone, start: date, lost_days: int):
+    """Отток: кто из клиентов на начало периода ушёл за период ÷ клиенты на начало периода.
+
+    Клиент на начало — отгрузка за срок «потерянного» до начала. Прежняя база, 30 дней, не
+    содержала самих ушедших (у них 180 дней без отгрузки): отток показывал больше 100% (D-251)."""
+    since = start - timedelta(days=lost_days)
+    base = {row["client_id"] for row in orders if since <= row["shipped_on"] < start}
+    return percent(len(base & set(gone)), len(base))
 
 
 def client_value(orders, end: date) -> dict[int, Decimal]:

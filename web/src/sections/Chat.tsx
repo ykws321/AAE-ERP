@@ -5,7 +5,7 @@ import {
   BotOff,
   ChevronDown,
   Copy,
-  EllipsisVertical,
+  Ellipsis,
   Forward,
   Lock,
   LockOpen,
@@ -22,6 +22,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
@@ -185,13 +186,18 @@ function Transcript(props: { message: ChatMessage; canAsk: boolean; onDone: () =
   }
 
   // Расшифровка идёт заданием (T30): отказ службы лента показывает причиной, кнопка — повтор.
-  const refused = error || (message.transcript_error ? errorText(message.transcript_error) : "");
   return (
     <>
       <button className="link" type="button" disabled={busy} onClick={() => void ask()}>
         {busy ? t.chat.transcribing : t.chat.transcribe}
       </button>
-      {refused && <p className="msg-note">{refused}</p>}
+      {error ? (
+        <ErrorLine text={error} />
+      ) : (
+        message.transcript_error && (
+          <p className="msg-note msg-problem">{errorText(message.transcript_error)}</p>
+        )
+      )}
     </>
   );
 }
@@ -257,7 +263,7 @@ function Waiting(props: { message: ChatMessage; onChange: () => void }) {
           {stuck ? t.chat.dropMessage : t.chat.cancelSend}
         </button>
       </div>
-      {error && <p className="msg-note">{error}</p>}
+      {error && <ErrorLine text={error} />}
     </>
   );
 }
@@ -640,7 +646,7 @@ function Feed(props: {
     void act(() => postJson(`${API}/messages/${message.id}/react`, { emoji }));
   }
 
-  function onAction(message: ChatMessage, action: MenuAction) {
+  async function onAction(message: ChatMessage, action: MenuAction) {
     setMenu(null);
     const url = `${API}/messages/${message.id}`;
     if (action === "reply") {
@@ -666,7 +672,7 @@ function Feed(props: {
     } else if (action === "select") {
       setSelecting(true);
       setPicked([message.id]);
-    } else if (action === "delete" && window.confirm(t.chat.deleteAsk)) {
+    } else if (action === "delete" && (await askFirst(t.chat.deleteAsk))) {
       void act(() => postJson(`${url}/delete`));
     }
   }
@@ -686,8 +692,8 @@ function Feed(props: {
     });
   }
 
-  function togglePersonal(dialog: ChatDialog) {
-    if (!dialog.is_personal && !window.confirm(t.chat.personalAsk)) return;
+  async function togglePersonal(dialog: ChatDialog) {
+    if (!dialog.is_personal && !(await askFirst(t.chat.personalAsk))) return;
     void act(async () => {
       await postJson(`${API}/dialogs/${dialogId}/personal`, { personal: !dialog.is_personal });
       setOlder([]);
@@ -700,8 +706,8 @@ function Feed(props: {
   }
 
   // «Не писать первым»: отметку ставит сотрудник диалога, снимает руководитель.
-  function toggleStop(stopped: boolean) {
-    if (!window.confirm(stopped ? t.chat.stopLiftAsk : t.chat.stopAsk)) return;
+  async function toggleStop(stopped: boolean) {
+    if (!(await askFirst(stopped ? t.chat.stopLiftAsk : t.chat.stopAsk))) return;
     void act(() => postJson(`${API}/dialogs/${dialogId}/stop`, { stopped: !stopped }));
   }
 
@@ -765,7 +771,7 @@ function Feed(props: {
                 aria-controls={`chat-tools-${dialogId}`}
                 onClick={() => setToolsOpen(!toolsOpen)}
               >
-                <EllipsisVertical aria-hidden="true" />
+                <Ellipsis aria-hidden="true" />
               </button>
               <div
                 id={`chat-tools-${dialogId}`}

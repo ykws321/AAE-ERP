@@ -6,6 +6,7 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
 import { ApiError } from "./api";
 import type { Me } from "./api";
 import { refusal } from "./hooks";
@@ -103,7 +104,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
-  vi.stubGlobal("confirm", () => true);
+  setAsker(async () => true);
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {

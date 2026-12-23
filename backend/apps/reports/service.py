@@ -158,13 +158,12 @@ def _columns(*keys) -> list[dict]:
 
 def _history(start, end, docs) -> list[dict]:
     """Отгрузки для оттока, XYZ, ценности и когорт: 2 года до конца периода, но не позже
-    начала периода минус срок «потерянного» и окно активной базы.
+    начала периода минус срок «потерянного».
 
     Клиент, ушедший в начале длинного периода, сделал последнюю отгрузку за срок ритма
     до начала периода: она должна попасть в выборку."""
     lost_days = deals.rhythm_config()["lost_days"]
-    since = min(end - timedelta(days=MAX_DAYS - 1), start - timedelta(days=lost_days),
-                start - timedelta(days=ACTIVE_DAYS))  # fmt: skip
+    since = min(end - timedelta(days=MAX_DAYS - 1), start - timedelta(days=lost_days))
     return orders.shipped_between(since, end, docs=docs)
 
 
@@ -323,9 +322,8 @@ def _clients(start, end, docs) -> dict:
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
     history = _history(start, end, docs)
-    before = [row for row in history
-              if start - timedelta(days=ACTIVE_DAYS) <= row["shipped_on"] < start]  # fmt: skip
     gone = _churned(history, start, end)
+    churn = m.churn(history, gone, start, deals.rhythm_config()["lost_days"])
     classes = m.xyz(history, end)
     values = m.client_value(history, end)
     grades = m.abc(shipped)
@@ -340,7 +338,7 @@ def _clients(start, end, docs) -> dict:
             _tile("active_base", m.active_base(window)),
             _tile("top10_share", m.top10_share(grades)),
             _tile("churned", len(gone)),
-            _tile("churn", m.churn(len(gone), m.active_base(before))),
+            _tile("churn", churn),
         ],
         "tables": [
             {

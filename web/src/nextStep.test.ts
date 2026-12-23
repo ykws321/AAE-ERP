@@ -7,6 +7,7 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
 import { ApiError } from "./api";
 import { afterMove, problemText } from "./hooks";
 import { StartView, ViewsSlot } from "./nav";
@@ -102,7 +103,7 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   Element.prototype.scrollIntoView = () => undefined;
-  window.confirm = () => true;
+  setAsker(async () => true);
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {
@@ -167,8 +168,8 @@ const typed = async (value: string, next: string) => {
   await put(box, next);
 };
 const cross = async () => {
-  const ask = vi.fn(() => false);
-  window.confirm = ask;
+  const ask = vi.fn(async () => false);
+  setAsker(ask);
   await act(async () => document.querySelector<HTMLElement>("dialog .modal-head button")!.click());
   return ask.mock.calls.length;
 };
@@ -319,8 +320,8 @@ test("сайт: настройки не стирают правки чернов
 });
 
 test("сайт: версия вместо черновика с правками спрашивает, без правок — нет", async () => {
-  const ask = vi.fn(() => false);
-  window.confirm = ask;
+  const ask = vi.fn(async () => false);
+  setAsker(ask);
   net.answer = () => site;
   await show(Site, {}, "versions");
   await press(t.site.restore);

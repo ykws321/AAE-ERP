@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setAsker } from "./ask";
+import type { Question } from "./ask";
 import { watchBack } from "./place";
 import { t } from "./strings";
 import { draftFiles, draftText, forgetTyped, keepDraft, watchLeaving, windowSaved } from "./typed";
@@ -15,7 +17,7 @@ import { Modal } from "./ui";
 
 let root: Root;
 const closed = vi.fn();
-const ask = vi.fn<(text?: string) => boolean>(() => false);
+const ask = vi.fn<(question: Question) => boolean>(() => false);
 
 function Field(props: { type?: string; start?: string }) {
   const [value, setValue] = useState(props.start ?? "");
@@ -54,7 +56,7 @@ beforeEach(() => {
     this.open = false;
     this.dispatchEvent(new Event("close"));
   };
-  window.confirm = ask as typeof window.confirm;
+  setAsker(async (question) => ask(question));
   closed.mockClear();
   ask.mockReset().mockReturnValue(false);
   forgetTyped();

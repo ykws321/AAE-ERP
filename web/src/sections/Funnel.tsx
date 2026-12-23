@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { Settings } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { filledFunnels, stageName, useDealsMeta } from "../deals";
@@ -131,7 +131,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
             title={t.funnelSettings.open}
             onClick={() => setSettings(true)}
           >
-            <SlidersHorizontal aria-hidden="true" />
+            <Settings aria-hidden="true" />
             <span>{t.funnelSettings.open}</span>
           </button>
         </div>

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { UserRound } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { stageName, taskText, useDealsMeta } from "../deals";
@@ -225,8 +226,8 @@ export default function DealWindow(props: {
                   className="primary compact"
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(t.deals.wonAsk)) void send("/won");
+                  onClick={async () => {
+                    if (await askFirst(t.deals.wonAsk)) void send("/won");
                   }}
                 >
                   {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
