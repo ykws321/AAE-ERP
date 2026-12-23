@@ -1,13 +1,14 @@
 // Продление сессии (S95). Сессию продлевает человек: нажатие, клавиша, прокрутка колесом.
 // Фоновое обновление экрана её не продлевает, иначе открытая вкладка не закрылась бы никогда.
 import { fetchMe, SESSION_END, touchSession } from "./api";
-import type { SessionEnd } from "./api";
+import type { Me, SessionEnd } from "./api";
 
 export const TOUCH_EVERY = 60_000; // чаще сервер не беспокоим
 export const CHECK_EVERY = 60_000;
 const EVENTS = ["pointerdown", "keydown", "wheel"] as const;
 
-export function watchActivity(): () => void {
+// seen получает ответ «кто вошёл»: сессию браузера могла сменить другая вкладка (T62).
+export function watchActivity(seen: (me: Me) => void): () => void {
   let touched = Date.now();
   const act = () => {
     if (Date.now() - touched < TOUCH_EVERY) return;
@@ -25,7 +26,7 @@ export function watchActivity(): () => void {
     const me = await fetchMe().catch(() => null);
     if (me === "locked" || me === "anonymous") {
       window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: me }));
-    }
+    } else if (me) seen(me);
   };
   // Компьютер проснулся или вкладку открыли снова: проверка сразу, не через минуту.
   const shown = () => {

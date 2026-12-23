@@ -7,7 +7,7 @@ import { problemText, useAgain, useDebounced } from "../hooks";
 import { t } from "../strings";
 import type { LibraryFile, LibraryPage } from "../types";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
-import { Modal, Reading } from "../ui";
+import { Modal, Reading, SectionLink } from "../ui";
 
 const API = "/api/v1/chat/library";
 
@@ -20,6 +20,8 @@ export default function LibraryWindow(props: {
   const query = useDebounced(text.trim());
   const [kind, setKind] = useState("");
   const [page, setPage] = useState<LibraryPage | null>(null);
+  // Пустая выдача поиска — не пустая библиотека: слова о ней другие.
+  const [sifted, setSifted] = useState(false);
   const [picked, setPicked] = useState<LibraryFile[]>([]);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
@@ -30,6 +32,7 @@ export default function LibraryWindow(props: {
       .then((data) => {
         if (!active) return;
         setPage(data);
+        setSifted(Boolean(query || kind));
         setError("");
       })
       .catch((problem) => active && setError(problemText(problem)));
@@ -79,7 +82,12 @@ export default function LibraryWindow(props: {
           </select>
         </div>
         {(error || !page) && <Reading error={error} onRetry={retry} />}
-        {page && rows.length === 0 && <p className="muted">{t.chat.libraryEmpty}</p>}
+        {page?.items.length === 0 && sifted && <p className="muted">{t.library.nothing}</p>}
+        {page?.items.length === 0 && !sifted && (
+          <p className="muted">
+            {t.chat.libraryEmpty} <SectionLink section="documents" name={t.menuShort.documents} />
+          </p>
+        )}
         <fieldset className="checks price-list" aria-label={t.chat.libraryTitle}>
           {rows.map((file) => {
             const Icon = KIND_ICONS[file.kind] ?? FileText;

@@ -353,3 +353,29 @@ input[type="file"]::file-selector-button {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Высокий контраст Windows (T62): браузер снимает фон и тень. На них одних держались выбранный
+   пункт, главная кнопка, край окна и полосы этапов и графиков. Цвета — системные: их выбрал человек. */
+@media (forced-colors: active) {
+  :is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-checked="true"]):not(
+    :focus-visible
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .primary {
+    border: 1px solid ButtonText !important;
+  }
+
+  dialog {
+    border: 1px solid CanvasText !important;
+  }
+
+  .stage-strip > i,
+  .report-bar-track > i,
+  .campaign-progress > i,
+  .cat-dot {
+    forced-color-adjust: none;
+  }
+}

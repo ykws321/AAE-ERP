@@ -2,6 +2,7 @@
 import { forgetTyped } from "./typed";
 
 export type Me = {
+  id: number;
   email: string;
   first_name: string;
   last_name: string;
@@ -85,18 +86,32 @@ const sessionEnd = (code: string): SessionEnd => (code === "locked" ? "locked" :
 // «Смотреть как» (S96) началось или кончилось: весь экран грузится заново под другим человеком.
 // Другие вкладки этого браузера узнают об этом через хранилище: сессия у них общая.
 const VIEW_KEY = "aae-view-changed";
+// Вход, выход и разблокировка (T62): сессия у браузера 1, другие вкладки сверяют, чей у них экран.
+const SESSION_KEY = "aae-session-changed";
+
+function tellTabs(key: string): void {
+  try {
+    window.localStorage.setItem(key, String(Date.now()));
+  } catch {
+    // Хранилище закрыто: вкладку сверит проверка раз в минуту (activity.ts).
+  }
+}
 
 export function viewChanged(): void {
-  try {
-    window.localStorage.setItem(VIEW_KEY, String(Date.now()));
-  } catch {
-    // Хранилище закрыто: другие вкладки обновит человек.
-  }
+  tellTabs(VIEW_KEY);
   reopen();
 }
 
+export function watchSession(changed: () => void): () => void {
+  const heard = (event: StorageEvent) => {
+    if (event.key === SESSION_KEY) changed();
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
+}
+
 // Экран принадлежит другому человеку: набранное не держит его.
-function reopen(): void {
+export function reopen(): void {
   forgetTyped();
   window.location.assign("/");
 }
@@ -211,11 +226,14 @@ export async function fetchMe(): Promise<Me | SessionEnd> {
 
 export async function login(email: string, password: string): Promise<LoginStep> {
   const response = await post("/api/auth/login", { email, password });
-  return (await response.json()) as LoginStep;
+  const step = (await response.json()) as LoginStep;
+  if (step.email) tellTabs(SESSION_KEY); // со вторым фактором вход ещё впереди
+  return step;
 }
 
 export async function loginCode(code: string): Promise<Me> {
   const response = await post("/api/auth/login/code", { code });
+  tellTabs(SESSION_KEY);
   return (await response.json()) as Me;
 }
 
@@ -227,7 +245,9 @@ export async function fetchLock(): Promise<LockState> {
 }
 
 export async function unlock(secret: string): Promise<Me> {
-  return postJson<Me>("/api/auth/unlock", { secret });
+  const me = await postJson<Me>("/api/auth/unlock", { secret });
+  tellTabs(SESSION_KEY);
+  return me;
 }
 
 // Человек работает: срок сессии и блокировки начинается заново.
@@ -237,6 +257,7 @@ export async function touchSession(): Promise<void> {
 
 export async function logout(): Promise<void> {
   await post("/api/auth/logout");
+  tellTabs(SESSION_KEY);
 }
 
 export type SetupState = { needed: boolean; code: boolean };

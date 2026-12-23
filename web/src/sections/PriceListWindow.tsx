@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { PriceSending, PriceTemplate } from "../types";
-import { Empty, ErrorLine, Modal, Reading } from "../ui";
+import { Empty, ErrorLine, Modal, Reading, SectionLink } from "../ui";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -63,7 +63,9 @@ export default function PriceListWindow(props: {
     <Modal title={t.chat.pickPriceList} onClose={() => props.onClose(false)}>
       <form className="form card-form" onSubmit={send}>
         {templates && templates.length === 0 && (
-          <Empty title={p.listsEmpty} hint={t.chat.priceListHint} />
+          <Empty title={p.listsEmpty} hint={t.chat.priceListHint}>
+            <SectionLink section="prices" view="build" name={t.menuShort.prices} />
+          </Empty>
         )}
         {templates && templates.length > 0 && (
           <>

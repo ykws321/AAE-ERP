@@ -1040,7 +1040,8 @@ const FROM_MENU: ChatStart = { id: null, text: "", kind: "" };
 export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatStart }) {
   // Диалоги и номера — переключатель в шапке списка, а не колонка представлений:
   // ширина экрана уходит ленте и карточке клиента (S62).
-  const [view, setView] = useState("dialogs");
+  // «Номера» открывает и ссылка из другого раздела: консоль, экран дня, кампании (T62).
+  const [view, setView] = useState(start.kind === "numbers" ? "numbers" : "dialogs");
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);

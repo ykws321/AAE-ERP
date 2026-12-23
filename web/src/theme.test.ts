@@ -270,3 +270,19 @@ test("над границей карточки и части нет второй
   expect(drops(".site-rows > .site-row-form:last-child")).toBe(true);
   expect(drops(".site-rows > .site-row-form")).toBe(false);
 });
+
+// Высокий контраст Windows снимает фон и тень (T62, круг 57): выбранный раздел, главная кнопка и край
+// окна пропадали. Правила стоят до стилей экранов, поэтому граница кнопки и окна — с !important.
+test("высокий контраст: выбранное, главная кнопка, окно и полосы видны без фона", () => {
+  const block = /@media \(forced-colors: active\) \{([\s\S]*?)\n\}/
+    .exec(css)![1]
+    .replace(/\s+/g, " ");
+  expect(block).toMatch(
+    /aria-current[^{]*aria-pressed="true"[^{]*aria-checked="true"[^{]*:not\( ?:focus-visible ?\) \{ outline: 2px solid Highlight/,
+  );
+  expect(block).toContain(".primary { border: 1px solid ButtonText !important; }");
+  expect(block).toContain("dialog { border: 1px solid CanvasText !important; }");
+  expect(block).toMatch(
+    /\.stage-strip > i, [^{]*\.report-bar-track > i[^{]*\{ forced-color-adjust: none; \}/,
+  );
+});

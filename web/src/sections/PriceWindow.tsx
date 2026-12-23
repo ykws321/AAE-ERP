@@ -82,7 +82,7 @@ export default function PriceWindow(props: {
           )}
         </div>
         {(error || !page) && <Reading error={error} onRetry={retry} />}
-        {page && rows.length === 0 && <p className="muted">{t.chat.priceEmpty}</p>}
+        {page?.items.length === 0 && <p className="muted">{t.chat.priceEmpty}</p>}
         <fieldset className="checks price-list" aria-label={t.chat.priceTitle}>
           {rows.map((product) => {
             const price = product.prices.find((row) => row.type === type);

@@ -14,7 +14,16 @@ import type {
   SecretRow,
   VoiceState,
 } from "../types";
-import { ErrorLine, FaultLine, Modal, PasswordField, Reading, SectionHead, TextField } from "../ui";
+import {
+  ErrorLine,
+  FaultLine,
+  Modal,
+  PasswordField,
+  Reading,
+  SectionHead,
+  SectionLink,
+  TextField,
+} from "../ui";
 import type { Fault } from "../ui";
 import { SummaryBlock } from "./SummaryBlock";
 import OnecPart from "./OnecPart";
@@ -237,7 +246,9 @@ function AgentBlock({ turn }: { turn: number }) {
   return (
     <section className="console-block">
       <h2>{t.agent.block}</h2>
-      <p className="muted">{t.agent.blockHint}</p>
+      <p className="muted">
+        {t.agent.blockHint} <SectionLink section="agent" name={t.menuShort.agent} />
+      </p>
       {!policy && <Reading error={error} onRetry={retry} />}
       {policy && (
         <form className="form agent-form" onSubmit={save}>
@@ -701,7 +712,10 @@ export default function Console() {
         {view === "numbers" && (
           <section className="console-block">
             <h2>{t.console.channels}</h2>
-            <p className="muted">{t.console.channelsHint}</p>
+            <p className="muted">
+              {t.console.channelsHint}{" "}
+              <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+            </p>
             {unread.numbers && <ErrorLine text={unread.numbers} onRetry={again} />}
             {!channels && !unread.numbers && <p className="muted loading">{t.loading}</p>}
             {channels && channels.items.length === 0 && (

@@ -35,6 +35,11 @@ export const t = {
     railClose: "Свернуть меню",
     account: "Учётная запись",
     myProfile: "Мой профиль",
+    openPlace: (name: string) => `Открыть «${name}»`,
+    // Вкладка открыта со старой версией (D-218).
+    newVersion: "CRM обновилась",
+    newVersionHint: "Откроется этот же раздел",
+    newVersionTake: "Обновить",
   },
   // Короткие имена разделов: колонка разделов и нижнее меню телефона.
   menuShort: {

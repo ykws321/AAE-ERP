@@ -11,6 +11,7 @@ vi.mock("./api", () => ({
 const touch = vi.mocked(touchSession);
 const me = vi.mocked(fetchMe);
 let stop: () => void;
+const seen = vi.fn<(me: unknown) => void>();
 const ended = vi.fn<(kind: string) => void>();
 const onEnd = (event: Event) => ended((event as CustomEvent<string>).detail);
 
@@ -19,8 +20,9 @@ beforeEach(() => {
   touch.mockReset().mockResolvedValue(undefined);
   me.mockReset().mockResolvedValue({ email: "a@b.kz" } as never);
   ended.mockReset();
+  seen.mockReset();
   window.addEventListener(SESSION_END, onEnd);
-  stop = watchActivity();
+  stop = watchActivity(seen);
 });
 
 afterEach(() => {
@@ -43,6 +45,7 @@ describe("watchActivity", () => {
     await vi.advanceTimersByTimeAsync(TOUCH_EVERY * 300);
     expect(touch).not.toHaveBeenCalled();
     expect(me).toHaveBeenCalled(); // только спрашивает сервер, открыт ли экран
+    expect(seen).toHaveBeenLastCalledWith({ email: "a@b.kz" }); // и кто вошёл
     expect(ended).not.toHaveBeenCalled();
   });
 

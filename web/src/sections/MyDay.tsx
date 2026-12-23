@@ -10,7 +10,7 @@ import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
-import { Empty, ErrorLine, FaultLine, ListMore, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, ListMore, SectionHead, SectionLink } from "../ui";
 import type { Fault } from "../ui";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
@@ -255,7 +255,8 @@ export default function MyDay({ me }: { me: Me }) {
             alert.title,
             t.chatPauses[alert.reason] ?? alert.reason,
             formatMoment(alert.paused_at),
-          )}
+          )}{" "}
+          <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
         </p>
       ))}
       {reading && !failed && <p className="muted loading">{t.loading}</p>}

@@ -18,7 +18,7 @@ import { groupSum } from "./format";
 import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
-import { PageHeading } from "./nav";
+import { MenuCodes, OpenSection, PageHeading } from "./nav";
 import { useLayer } from "./place";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
@@ -510,6 +510,18 @@ export function Empty({
       {hint && <p>{hint}</p>}
       {children}
     </div>
+  );
+}
+
+// Текст отправил в другой раздел — рядом кнопка туда (T62): человек не ищет его в меню.
+// name — имя места, как в тексте. Раздела нет в меню — нет и кнопки.
+export function SectionLink(props: { section: string; view?: string; name: string }) {
+  const open = useContext(OpenSection);
+  if (!useContext(MenuCodes).includes(props.section)) return null;
+  return (
+    <button type="button" className="link" onClick={() => open(props.section, props.view)}>
+      {t.shell.openPlace(props.name)}
+    </button>
   );
 }
 
