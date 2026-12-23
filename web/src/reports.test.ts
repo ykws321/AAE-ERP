@@ -53,7 +53,7 @@ describe("число метрики", () => {
     expect(formatMetric("percent", "66.7")).toBe(`66,7${NBSP}%`);
     expect(formatMetric("percent", "100.0")).toBe(`100${NBSP}%`);
     expect(formatMetric("percent", "116.22")).toBe(`116,2${NBSP}%`);
-    expect(formatMetric("percent", "-37.5")).toBe(`-37,5${NBSP}%`);
+    expect(formatMetric("percent", "-37.5")).toBe(`−37,5${NBSP}%`);
     expect(formatMetric("days", "3.0")).toBe("3\u00a0дн.");
     expect(formatMetric("minutes", "12.5")).toBe("12,5\u00a0мин");
   });

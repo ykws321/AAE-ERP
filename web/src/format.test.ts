@@ -215,7 +215,10 @@ test("дробное число по-русски: запятая, без лиш
   expect(formatDecimal(1000, 0)).toBe("1 000");
   expect(formatDecimal(0.04)).toBe("0");
   expect(formatDecimal(1234.5)).toBe("1 234,5");
-  expect(formatDecimal(-0.5)).toBe("-0,5");
+  expect(formatDecimal(-0.5)).toBe("−0,5");
+  // Знак минуса, а не дефис: дефис рвёт строку, и сумма остаётся без знака (T62, круг 72).
+  expect(formatMoney("-2690400.50")).toBe("−2\u00a0690\u00a0400,50");
+  expect(formatCount(-3)).toBe("−3");
   expect(formatDecimal(null)).toBe("—");
   expect(formatDecimal(undefined)).toBe("—");
 });

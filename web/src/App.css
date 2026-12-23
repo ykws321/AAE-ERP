@@ -124,9 +124,10 @@
 .login .primary {
   min-height: 48px;
 }
-
-.primary:hover {
-  filter: brightness(1.08);
+@media (hover: hover) {
+  .primary:hover {
+    filter: brightness(1.08);
+  }
 }
 
 .primary:active {
@@ -156,6 +157,14 @@
   --band-h: 48px;
 }
 
+/* Телефон боком: вырез экрана занимает до 59 px слева или справа. Без выреза отступ 0. */
+:root {
+  --notch-l: env(safe-area-inset-left);
+  --notch-r: env(safe-area-inset-right);
+  /* Поле окна от края экрана. */
+  --edge: max(16px, var(--notch-l), var(--notch-r));
+}
+
 .top-band {
   position: sticky;
   top: 0;
@@ -164,7 +173,7 @@
   gap: 10px;
   align-items: center;
   height: var(--band-h);
-  padding: 0 12px;
+  padding: 0 max(12px, var(--notch-r)) 0 max(12px, var(--notch-l));
   color: var(--warn);
   background: var(--warn-soft);
   border-bottom: 1px solid var(--warn);
@@ -239,6 +248,7 @@
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
   min-height: calc(100dvh - var(--band-h));
+  padding: 0 var(--notch-r) 0 var(--notch-l);
 }
 
 .shell.has-views {
@@ -308,6 +318,8 @@
   padding: 14px 6px 12px;
   color: var(--rail-ink);
   background: var(--rail);
+  /* Большой телефон боком: место выреза того же цвета, что меню. */
+  box-shadow: calc(-1 * var(--notch-l)) 0 0 var(--rail);
 }
 
 .nav {
@@ -349,10 +361,11 @@
     color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
-
-.rail .nav button:hover {
-  color: var(--rail-ink-on);
-  background: var(--rail-hover);
+@media (hover: hover) {
+  .rail .nav button:hover {
+    color: var(--rail-ink-on);
+    background: var(--rail-hover);
+  }
 }
 
 .rail .nav button[aria-current="page"] {
@@ -475,10 +488,11 @@
     color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
-
-.rail-toggle:hover {
-  color: var(--rail-ink-on);
-  background: var(--rail-hover);
+@media (hover: hover) {
+  .rail-toggle:hover {
+    color: var(--rail-ink-on);
+    background: var(--rail-hover);
+  }
 }
 
 .rail-toggle svg {
@@ -554,9 +568,9 @@
    текст и кнопка. Место само нажатий не ловит — их ловит полоса. */
 .undo-place {
   position: fixed;
-  right: 16px;
+  right: var(--edge);
   bottom: 20px;
-  left: 16px;
+  left: var(--edge);
   z-index: 12;
   display: flex;
   justify-content: center;
@@ -645,9 +659,10 @@
   border: 0;
   border-radius: var(--r-s);
 }
-
-.flyout :is(button, a):hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .flyout :is(button, a):hover {
+    background: var(--surface-2);
+  }
 }
 
 .flyout button[aria-current="page"] {
@@ -735,9 +750,10 @@
   border-radius: var(--r-m);
   transition: background var(--fast) var(--ease);
 }
-
-.who-line:hover {
-  background: var(--rail-hover);
+@media (hover: hover) {
+  .who-line:hover {
+    background: var(--rail-hover);
+  }
 }
 
 .who-name {
@@ -772,9 +788,10 @@
   border-radius: var(--r-pill);
   transition: box-shadow var(--fast) var(--ease);
 }
-
-.avatar:hover {
-  box-shadow: 0 0 0 2px var(--accent);
+@media (hover: hover) {
+  .avatar:hover {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
 }
 
 .rail .icon-button {
@@ -782,10 +799,11 @@
   height: 34px;
   color: var(--rail-ink);
 }
-
-.rail .icon-button:hover {
-  color: var(--rail-ink-on);
-  background: var(--rail-hover);
+@media (hover: hover) {
+  .rail .icon-button:hover {
+    color: var(--rail-ink-on);
+    background: var(--rail-hover);
+  }
 }
 
 /* Кнопка-значок каркаса: без рамки. Общая кнопка-значок — в sections.css. */
@@ -840,9 +858,10 @@
   border-radius: var(--r-s);
   transition: background var(--fast) var(--ease);
 }
-
-.view-list button:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .view-list button:hover {
+    background: var(--surface-2);
+  }
 }
 
 .view-list button[aria-pressed="true"] {
@@ -1090,8 +1109,7 @@
     display: block;
     height: calc(100dvh - var(--band-h));
     min-height: 0;
-    padding: 0 env(safe-area-inset-right) calc(88px + env(safe-area-inset-bottom))
-      env(safe-area-inset-left);
+    padding: 0 var(--notch-r) calc(88px + env(safe-area-inset-bottom)) var(--notch-l);
     overflow: hidden auto;
     overscroll-behavior: contain;
     /* Прокрутка к полю или раскрытой строке не ставит их под верхнюю строку и под меню. */
@@ -1194,9 +1212,9 @@
   /* Нижнее меню телефона — единственное стекло в системе (D-074). */
   .tabbar {
     position: fixed;
-    right: calc(10px + env(safe-area-inset-right));
+    right: calc(10px + var(--notch-r));
     bottom: calc(10px + env(safe-area-inset-bottom));
-    left: calc(10px + env(safe-area-inset-left));
+    left: calc(10px + var(--notch-l));
     z-index: 10;
     display: flex;
     gap: 2px;
@@ -1210,9 +1228,9 @@
 
   /* Полоса «Вернуть» стоит над меню телефона. */
   .undo-place {
-    right: calc(10px + env(safe-area-inset-right));
+    right: calc(10px + var(--notch-r));
     bottom: calc(84px + env(safe-area-inset-bottom));
-    left: calc(10px + env(safe-area-inset-left));
+    left: calc(10px + var(--notch-l));
   }
 
   .undo-bar {

@@ -3,14 +3,15 @@ import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { troubleText } from "../backups";
-import { DOT, formatCount, formatDate, formatMoment } from "../format";
-import { taskText } from "../deals";
+import { DOT, formatCount, formatMoment } from "../format";
+import { expectedText, taskText } from "../deals";
 import { problemText, refusal, usePhone, usePulse, useSize } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
+import { useKept } from "../place";
 import { offerUndo } from "../undo";
 import { Empty, ErrorLine, FaultLine, ListMore, SectionHead, SectionLink } from "../ui";
 import type { Fault } from "../ui";
@@ -31,7 +32,7 @@ const ORDERS_SHOWN = 8;
 export default function MyDay({ me }: { me: Me }) {
   const openSection = useContext(OpenSection);
   const canAll = me.actions.includes("deals.all");
-  const [scope, setScope] = useState("mine");
+  const [scope, setScope] = useKept("day.scope", "mine");
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -168,7 +169,7 @@ export default function MyDay({ me }: { me: Me }) {
                 <small className="num">
                   {[
                     row.status === "active"
-                      ? t.rhythm.expected(formatDate(row.expected_on))
+                      ? expectedText(row.expected_on)
                       : t.rhythm.days(row.days, row.threshold_days),
                     scope === "all" ? row.owner : "",
                   ]

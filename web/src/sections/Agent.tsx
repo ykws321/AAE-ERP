@@ -9,6 +9,7 @@ import type { Me } from "../api";
 import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
+import { useKept } from "../place";
 import { errorText, t } from "../strings";
 import { onlyChanged } from "../typed";
 import type {
@@ -681,10 +682,10 @@ function runReason(run: AgentRun): string {
 }
 
 function Runs({ todo, canChat }: { todo: boolean; canChat: boolean }) {
-  const [status, setStatus] = useState("");
-  const [skill, setSkill] = useState("");
-  const [review, setReview] = useState("");
-  const [query, setQuery] = useState("");
+  const [status, setStatus] = useKept("runs.status", "");
+  const [skill, setSkill] = useKept("runs.skill", "");
+  const [review, setReview] = useKept("runs.review", "");
+  const [query, setQuery] = useKept("runs.query", "");
   const late = useDebounced(query);
   const list = useList<AgentRun, RunsPage>(
     (offset) =>
@@ -931,7 +932,7 @@ function Learning() {
   const [data, setData] = useState<AgentLearning | null>(null);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
-  const [state, setState] = useState("");
+  const [state, setState] = useKept("lessons.state", "");
   const refresh = useCallback(() => setTurn((value) => value + 1), []);
 
   useEffect(() => {

@@ -70,7 +70,16 @@ import {
 import type { SectionViews } from "./nav";
 import { reload, useFresh } from "./fresh";
 import { fitNames, useCurrentInView, usePickedInView, useReveal, useUnread } from "./hooks";
-import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
+import {
+  forgetPlace,
+  forgetSeen,
+  leavePlace,
+  readPlace,
+  scrollBack,
+  seenTop,
+  watchBack,
+  writePlace,
+} from "./place";
 import type { Place } from "./place";
 import { forgetTyped, watchLeaving } from "./typed";
 import Access from "./sections/Access";
@@ -240,7 +249,9 @@ export default function App() {
   useEffect(() => watchLeaving(), []);
   const out = state.kind === "anonymous";
   useEffect(() => {
-    if (out) forgetTyped();
+    if (!out) return;
+    forgetTyped();
+    forgetSeen();
   }, [out]);
   // Вход, выход и блокировка меняют экран целиком: новая версия CRM встаёт в этот миг (D-218).
   const { newer, renew } = useFresh();
@@ -813,20 +824,34 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   // Карточка клиента и заказ поверх раздела. Переход в другой раздел закрывает их.
   const [clientOpen, setClientOpen] = useState<number | null>(null);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
-  const openDialog = useCallback((dialogId: number, text = "", kind = "") => {
-    setChatStart({ id: dialogId, text, kind });
-    setChatTurn((turn) => turn + 1);
-    setSection("chat");
-    setClientOpen(null);
-    setOrderOpen(null);
-  }, []);
+  // На телефоне прокручивается каркас, на компьютере — страница.
+  const shell = useRef<HTMLDivElement>(null);
+  const leaveHere = useCallback(
+    () =>
+      leavePlace(
+        Math.max(shell.current?.scrollTop ?? 0, document.scrollingElement?.scrollTop ?? 0),
+      ),
+    [],
+  );
+  const openDialog = useCallback(
+    (dialogId: number, text = "", kind = "") => {
+      // «Написать» из самих «Сообщений» места не меняет.
+      if (section !== "chat") leaveHere();
+      setChatStart({ id: dialogId, text, kind });
+      setChatTurn((turn) => turn + 1);
+      setSection("chat");
+      setClientOpen(null);
+      setOrderOpen(null);
+    },
+    [section, leaveHere],
+  );
   const [error, setError] = useState("");
 
   // Представление, с которого раздел открывается: экран дня открывает воронку (S49).
   const [startView, setStartView] = useState<string | null>(startPlace?.view || null);
   // Другой раздел: представления прошлого раздела уходят сразу, в том же кадре.
   // Иначе колонка показывает чужие представления, пока новый раздел не поставит свои.
-  const pick = useCallback(
+  const show = useCallback(
     (code: string, view?: string) => {
       setMore(false);
       setChatStart(null);
@@ -838,6 +863,14 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       setSection(code);
     },
     [section, views],
+  );
+  // Переход человека: «Назад» вернёт его к той же строке (D-252).
+  const pick = useCallback(
+    (code: string, view?: string) => {
+      leaveHere();
+      show(code, view);
+    },
+    [leaveHere, show],
   );
 
   // Раздел выбран в меню: прошлый экран всё равно уходит, и новая версия CRM встаёт вместе с ним.
@@ -851,6 +884,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const byHand = useRef(false);
   const pickView = (key: string) => {
     if (key === views?.current) return;
+    leaveHere();
     byHand.current = true;
     views?.pick(key);
   };
@@ -865,7 +899,12 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     if (!section) return;
     const known = readPlace(window.location.hash);
     // Представления раздела ещё не пришли, а адрес уже этого раздела: уточнять нечего.
-    if (place === null && known?.section === section) return;
+    // У «Товаров» менеджера их и не будет. Раздел всё равно показан: после обновления страницы
+    // следующий раздел занимал его запись, и «Назад» его пропускал (T62, круг 72).
+    if (place === null && known?.section === section) {
+      written.current = section;
+      return;
+    }
     const moved = byHand.current || (written.current !== "" && written.current !== section);
     byHand.current = false;
     written.current = section;
@@ -884,11 +923,11 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
         return true;
       }
       written.current = code;
-      pick(code, view || undefined);
+      show(code, view || undefined);
       return true;
     };
   });
-  useEffect(() => watchBack((next) => goTo.current(next)), []);
+  useEffect(() => watchBack((next) => goTo.current(next), leaveHere), [leaveHere]);
 
   async function leave() {
     try {
@@ -924,14 +963,12 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     saveRailOpen(browserStore(), !wide);
     setWide(!wide);
   };
-  // Другой раздел или представление открывается с начала: на телефоне прокручивается каркас,
-  // на компьютере — страница.
-  const shell = useRef<HTMLDivElement>(null);
+  // Другой раздел или представление открывается с начала, а после «Назад» — там, где его оставили.
   const current = views?.current;
-  useEffect(() => {
-    if (shell.current) shell.current.scrollTop = 0;
-    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
-  }, [section, current]);
+  useEffect(
+    () => scrollBack([shell.current, document.scrollingElement], seenTop()),
+    [section, current],
+  );
   const rail = useCurrentInView<HTMLElement>(`${section} ${wide}`, fitNames);
   const viewsColumn = useCurrentInView<HTMLElement>(`${section} ${current}`);
   const shellClass = ["shell", column && "has-views", wide && "rail-wide"]

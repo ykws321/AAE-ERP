@@ -8,6 +8,7 @@ import { t } from "../strings";
 import type { BuyerPage, Client, ClientPage, PairPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { nameText } from "../dialogName";
+import { useKept } from "../place";
 import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
 import type { Action } from "../ui";
 import Buyers from "./Buyers";
@@ -23,9 +24,9 @@ import ClientCard, { Status } from "./ClientCard";
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
 
 export default function Clients({ me }: { me: Me }) {
-  const [text, setText] = useState("");
-  const [city, setCity] = useState("");
-  const [picked, setStatus] = useState("");
+  const [text, setText] = useKept("clients.text", "");
+  const [city, setCity] = useKept("clients.city", "");
+  const [picked, setStatus] = useKept("clients.status", "");
   const [open, setOpen] = useState<Client | null>(null);
   const [importing, setImporting] = useState(false);
   const query = useDebounced(text.trim());

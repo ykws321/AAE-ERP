@@ -1,6 +1,7 @@
 // Общие вещи экранов сделок: справочник воронок и тексты.
 import { useEffect, useState } from "react";
 import { getJson } from "./api";
+import { formatDate, today } from "./format";
 import { t } from "./strings";
 import type { DealsMeta, TaskItem, WorkOf } from "./types";
 
@@ -48,6 +49,10 @@ export function filledFunnels(
     .filter((code) => code !== current && (totals[code] ?? 0) > 0)
     .map((code) => ({ code, total: totals[code] }));
 }
+
+// День заказа по ритму клиента: впереди и сегодня — «ждём», позади — «ждали».
+export const expectedText = (day: string, now = today()) =>
+  t.rhythm.expected(formatDate(day), day < now);
 
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
 export function taskText(task: TaskItem): string {

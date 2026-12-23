@@ -96,8 +96,9 @@ export function nextDue(now: Date): Date {
 }
 
 // «3100.00» → «3 100», «3500.50» → «3 500,50». Разделитель групп — неразрывный пробел.
+// Минус — знак «−», а не дефис: по дефису браузер рвёт строку, и сумма теряет знак (T62, круг 72).
 export function formatMoney(value: string): string {
-  const [whole, cents = ""] = value.split(".");
+  const [whole, cents = ""] = value.replace(/^-/, "−").split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   return /^0*$/.test(cents) ? grouped : `${grouped},${cents.padEnd(2, "0").slice(0, 2)}`;
 }
@@ -164,7 +165,7 @@ export function formatDecimal(value: number | null | undefined, digits = 1): str
   const fixed = Math.abs(value).toFixed(digits);
   const [whole, part = ""] = (digits > 0 ? fixed.replace(/\.?0+$/, "") : fixed).split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  const sign = value < 0 && Number(fixed) !== 0 ? "-" : "";
+  const sign = value < 0 && Number(fixed) !== 0 ? "−" : "";
   return `${sign}${grouped}${part ? `,${part}` : ""}`;
 }
 

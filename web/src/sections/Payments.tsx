@@ -8,6 +8,7 @@ import { money } from "../orders";
 import { METHODS, onecText, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { Me } from "../api";
+import { useKept } from "../place";
 import type { PayCheck, PayChecks } from "../types";
 import { Empty, ErrorLine, FaultLine, SectionHead } from "../ui";
 import type { Fault } from "../ui";
@@ -28,7 +29,7 @@ export default function Payments(props: { me: Me }) {
   const [scope, setScope] = useStartView("day");
   // Сегодня идёт за часами, а день, который выбрал человек, стоит.
   const now = useToday();
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useKept("payments.day", "");
   const day = picked || now;
   const [data, setData] = useState<PayChecks | null>(null);
   // Отметка не записана: отказ стоит в строке оплаты, пока человек не отметит снова или не уйдёт

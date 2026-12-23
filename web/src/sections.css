@@ -61,8 +61,10 @@
   border-radius: var(--r-m);
   transition: background var(--fast) var(--ease);
 }
-.ghost:hover {
-  background: var(--accent-soft);
+@media (hover: hover) {
+  .ghost:hover {
+    background: var(--accent-soft);
+  }
 }
 /* Малая кнопка-контур со значком: значок и текст на 1 линии, как у .primary.compact. */
 .ghost.compact {
@@ -95,8 +97,10 @@
   background: none;
   border: 0;
 }
-.link:hover {
-  text-decoration-color: currentcolor;
+@media (hover: hover) {
+  .link:hover {
+    text-decoration-color: currentcolor;
+  }
 }
 .muted {
   margin: 0 0 12px;
@@ -201,8 +205,10 @@ p.muted.hint {
   color: var(--accent-ink);
   background: var(--accent);
 }
-.switch button:not([aria-pressed="true"]):hover {
-  color: var(--ink);
+@media (hover: hover) {
+  .switch button:not([aria-pressed="true"]):hover {
+    color: var(--ink);
+  }
 }
 /* Тема в профиле (D-176): переключатель на всю ширину окна, 3 равных положения. */
 .theme-switch {
@@ -302,8 +308,10 @@ p.muted.hint {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
-.deal-card:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .deal-card:hover {
+    border-color: var(--accent);
+  }
 }
 .deal-card b,
 .deal-card small {
@@ -516,9 +524,11 @@ p.muted.hint {
     color var(--fast) var(--ease),
     background var(--fast) var(--ease);
 }
-.icon-button:hover {
-  color: var(--ink);
-  background: var(--accent-soft);
+@media (hover: hover) {
+  .icon-button:hover {
+    color: var(--ink);
+    background: var(--accent-soft);
+  }
 }
 .icon-button svg,
 .link.with-icon svg {
@@ -1096,10 +1106,14 @@ p.error-line {
   cursor: pointer;
   transition: background var(--fast) var(--ease);
 }
-.rows button.row:hover,
 .rows button.row:focus-visible {
   background: var(--accent-soft);
   outline: none;
+}
+@media (hover: hover) {
+  .rows button.row:hover {
+    background: var(--accent-soft);
+  }
 }
 .row span {
   min-width: 0;
@@ -1183,7 +1197,7 @@ p.error-line {
 
 /* Окно поверх экрана: плотная поверхность с тенью (D-074). */
 .modal {
-  width: min(560px, calc(100% - 32px));
+  width: min(560px, calc(100% - 2 * var(--edge)));
   max-height: min(86dvh, 860px);
   padding: 0;
   overflow: hidden;
@@ -1194,11 +1208,11 @@ p.error-line {
   box-shadow: var(--raise-shadow);
 }
 .modal.wide {
-  width: min(920px, calc(100% - 32px));
+  width: min(920px, calc(100% - 2 * var(--edge)));
 }
 /* Вопрос короткий: в окне обычной ширины 1 строка и 2 кнопки терялись бы. */
 .modal.ask {
-  width: min(440px, calc(100% - 32px));
+  width: min(440px, calc(100% - 2 * var(--edge)));
 }
 /* Пока данные загружаются, окно уже почти своего роста: оно не прыгает из полоски в карточку. */
 .modal:has(> .modal-body > p.muted:only-child) {
@@ -1731,8 +1745,10 @@ p.note {
   border: 0;
   border-bottom: 1px solid var(--line);
 }
-.chat-row:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .chat-row:hover {
+    background: var(--surface-2);
+  }
 }
 /* Открытый диалог: тон акцента и полоса слева, как у активного раздела. */
 .chat-row[aria-current="true"] {
@@ -1990,8 +2006,10 @@ video.msg-media {
   color: var(--ink);
   text-decoration: none;
 }
-.msg-file:hover span {
-  text-decoration: underline;
+@media (hover: hover) {
+  .msg-file:hover span {
+    text-decoration: underline;
+  }
 }
 .msg-file small {
   font-weight: 400;
@@ -2913,11 +2931,11 @@ p.qr-done {
     animation: sheet-out var(--exit) var(--ease-in) both;
   }
   .modal-head {
-    padding: 16px 12px 10px 18px;
+    padding: 16px max(12px, var(--notch-r)) 10px max(18px, var(--notch-l));
   }
   .modal-body {
     --modal-end: calc(18px + env(safe-area-inset-bottom));
-    --modal-side: 18px;
+    --modal-side: max(18px, var(--notch-l), var(--notch-r));
 
     /* Кнопки телефона встают и в 2 ряда. */
     scroll-padding-bottom: 132px;
@@ -3555,12 +3573,16 @@ p.qr-done {
   border: 0;
   border-radius: var(--r-s);
 }
-.composer-menu button:hover,
 .composer-menu button:focus-visible,
-.composer-emoji button:hover,
 .composer-emoji button:focus-visible {
   background: var(--accent-soft);
   outline: none;
+}
+@media (hover: hover) {
+  .composer-menu button:hover,
+  .composer-emoji button:hover {
+    background: var(--accent-soft);
+  }
 }
 .composer-menu svg {
   width: 20px;
@@ -3735,10 +3757,14 @@ p.qr-done {
   width: 16px;
   height: 16px;
 }
-.msg:hover > .msg-more,
 .msg:focus-within > .msg-more,
 .msg-more[aria-expanded="true"] {
   opacity: 1;
+}
+@media (hover: hover) {
+  .msg:hover > .msg-more {
+    opacity: 1;
+  }
 }
 /* Сенсорный экран: наведения нет, кнопка меню видна всегда, но тише. */
 @media (hover: none) {
@@ -3795,12 +3821,16 @@ p.qr-done {
 .msg-menu > button.danger svg {
   color: var(--danger);
 }
-.msg-menu button:hover,
 .msg-menu button:focus-visible,
-.msg-menu a:hover,
 .msg-menu a:focus-visible {
   background: var(--accent-soft);
   outline: none;
+}
+@media (hover: hover) {
+  .msg-menu button:hover,
+  .msg-menu a:hover {
+    background: var(--accent-soft);
+  }
 }
 .msg-react {
   display: flex;
@@ -4011,10 +4041,14 @@ p.qr-done {
   border: 0;
   border-radius: var(--r-s);
 }
-.chat-starred button:hover,
 .chat-starred button:focus-visible {
   background: var(--accent-soft);
   outline: none;
+}
+@media (hover: hover) {
+  .chat-starred button:hover {
+    background: var(--accent-soft);
+  }
 }
 .chat-select-bar {
   display: flex;
@@ -4122,9 +4156,13 @@ p.qr-done {
     border-radius: var(--r-s);
     box-shadow: none;
   }
-  .chat-tools .icon-button:hover,
   .chat-tools .icon-button:focus-visible {
     background: var(--accent-soft);
+  }
+  @media (hover: hover) {
+    .chat-tools .icon-button:hover {
+      background: var(--accent-soft);
+    }
   }
   .chat-tool-label {
     display: inline;
@@ -4267,10 +4305,14 @@ fieldset.plain {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
-.file-row:hover,
 .file-row:focus-visible {
   border-color: var(--accent);
   outline: none;
+}
+@media (hover: hover) {
+  .file-row:hover {
+    border-color: var(--accent);
+  }
 }
 .file-row > svg {
   flex: none;
@@ -4575,10 +4617,14 @@ fieldset.plain {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
-.price-found button:hover,
 .price-found button:focus-visible {
   border-color: var(--accent);
   outline: none;
+}
+@media (hover: hover) {
+  .price-found button:hover {
+    border-color: var(--accent);
+  }
 }
 .price-found svg {
   flex: none;
@@ -5007,10 +5053,14 @@ p.order-cancelled {
   border: 0;
   border-radius: var(--r-s);
 }
-.order-found button:hover,
 .order-found button:focus-visible {
   background: var(--accent-soft);
   outline: none;
+}
+@media (hover: hover) {
+  .order-found button:hover {
+    background: var(--accent-soft);
+  }
 }
 .order-found svg {
   width: 18px;
@@ -5310,7 +5360,7 @@ p.order-note {
    справа полосу 32px. */
 @media (min-width: 861px) {
   .modal.xl {
-    width: min(1180px, calc(100% - 32px));
+    width: min(1180px, calc(100% - 2 * var(--edge)));
   }
 }
 .order-layout {
@@ -6510,8 +6560,10 @@ button.stat-tile {
   text-align: left;
   cursor: pointer;
 }
-button.stat-tile:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  button.stat-tile:hover {
+    border-color: var(--accent);
+  }
 }
 /* Плитка без пояснения держит его строку пустой: числа ряда стоят на 1 линии. */
 .day-tile small:empty::before {
@@ -7216,8 +7268,10 @@ select:not([multiple]):not([size]) {
 .swap-list.found .link svg {
   color: var(--accent);
 }
-.swap-list.found .link:hover b {
-  color: var(--accent);
+@media (hover: hover) {
+  .swap-list.found .link:hover b {
+    color: var(--accent);
+  }
 }
 .swap-list span {
   display: grid;
@@ -7359,8 +7413,10 @@ select:not([multiple]):not([size]) {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-.site-layout:hover {
-  border-color: var(--field-line);
+@media (hover: hover) {
+  .site-layout:hover {
+    border-color: var(--field-line);
+  }
 }
 .site-layout[aria-checked="true"] {
   background: var(--accent-soft);
@@ -7410,8 +7466,10 @@ select:not([multiple]):not([size]) {
   border: 0;
   border-radius: var(--r-m);
 }
-.site-product:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .site-product:hover {
+    background: var(--surface-2);
+  }
 }
 .site-product-name {
   display: grid;

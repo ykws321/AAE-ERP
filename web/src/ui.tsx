@@ -493,7 +493,12 @@ const ASK_MS = 350;
 
 // Место для вопросов askFirst (D-250). Стоит рядом с разделами: блокировка экрана убирает и вопрос.
 export function AskHost() {
-  const [asked, setAsked] = useState<{ question: Question; answer: (yes: boolean) => void }>();
+  const [asked, setAsked] = useState<{
+    question: Question;
+    answer: (yes: boolean) => void;
+    turn: number;
+  }>();
+  const turn = useRef(0);
   const waits = useRef<(yes: boolean) => void>(undefined);
   useEffect(() => {
     setAsker(
@@ -501,7 +506,8 @@ export function AskHost() {
         new Promise((answer) => {
           waits.current?.(false);
           waits.current = answer;
-          setAsked({ question, answer });
+          turn.current += 1;
+          setAsked({ question, answer, turn: turn.current });
         }),
     );
     return () => {
@@ -511,7 +517,10 @@ export function AskHost() {
   }, []);
   if (!asked) return null;
   return (
+    // У каждого вопроса своё окно. Esc закрывает окно сразу, а «закрыто» браузер сообщает на 5 мс
+    // позже: новый вопрос, заданный за это время, получал чужое «нет» и пропадал (T62, круг 72).
     <AskWindow
+      key={asked.turn}
       question={asked.question}
       onAnswer={(yes) => {
         setAsked(undefined);

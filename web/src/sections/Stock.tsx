@@ -5,6 +5,7 @@ import { getJson } from "../api";
 import type { Me } from "../api";
 import { problemText, useDebounced, usePulse, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
+import { useKept } from "../place";
 import { t } from "../strings";
 import type { SamplePage, StockQueue } from "../types";
 import { Empty, ErrorLine, ListMore, SectionHead } from "../ui";
@@ -32,7 +33,7 @@ function sampleView(view: string): SampleView | null {
 // Раздел «Склад» («Сборка и отгрузка»): собрать, собрано, отгрузить, отгружено.
 export default function Stock({ me }: { me: Me }) {
   const [view, setView] = useStartView<string>("pick");
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("stock.text", "");
   const query = useDebounced(text.trim());
   const [data, setData] = useState<(OfView<StockQueue> & { query: string }) | null>(null);
   const [error, setError] = useState("");

@@ -287,6 +287,12 @@ button {
   padding-block: 8px;
 }
 
+/* iPhone: пустое поле даты ниже соседних, а дата стоит посередине. Высота и край — как у всех. */
+::-webkit-date-and-time-value {
+  min-height: 1lh;
+  text-align: inherit;
+}
+
 /* Выбор файла: кнопка внутри поля — кнопка CRM, а не серая кнопка браузера (T62). */
 input[type="file"] {
   align-content: center;
