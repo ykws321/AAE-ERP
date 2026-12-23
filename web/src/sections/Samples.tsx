@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatPack, momentFact } from "../format";
+import { DOT, cleanNumber, formatPack, momentFact } from "../format";
 import { problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
@@ -152,7 +152,7 @@ export function SampleWindow(props: {
               ))}
             </ul>
             {item.note && (
-              <p>
+              <p className="lines">
                 {s.note}: {item.note}
               </p>
             )}
@@ -188,7 +188,7 @@ export function SampleWindow(props: {
               <p>
                 <b>{s.results[item.result]}</b>
               </p>
-              {item.result_note && <p>{item.result_note}</p>}
+              {item.result_note && <p className="lines">{item.result_note}</p>}
             </section>
           )}
           {!props.issuePath && (item.tech_note || writesTech) && (
@@ -215,7 +215,7 @@ export function SampleWindow(props: {
                   </div>
                 </form>
               ) : (
-                <p>{item.tech_note}</p>
+                <p className="lines">{item.tech_note}</p>
               )}
             </section>
           )}
@@ -294,7 +294,10 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
       await postJson(API, {
         deal_id: props.dealId,
         note,
-        lines: lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity })),
+        lines: lines.map((line) => ({
+          product_id: line.product.id,
+          quantity: cleanNumber(line.quantity),
+        })),
       });
       props.onClose(true);
     } catch (problem) {

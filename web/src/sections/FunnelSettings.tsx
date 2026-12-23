@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
+import { cleanNumber } from "../format";
 import { stageName } from "../deals";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
@@ -23,11 +24,15 @@ function split(minutes: number | null): { value: string; unit: string } {
   return { value: String(minutes), unit: "minutes" };
 }
 
+// «1,5» дня — 2160 минут. Пустое поле — без срока.
 function join(value: string, unit: string): number | null {
-  if (!value.trim()) return null;
   const size = UNITS.find(([code]) => code === unit)?.[1] ?? 1;
-  return Math.round(Number(value) * size);
+  const minutes = Math.round(Number(cleanNumber(value) || NaN) * size);
+  return Number.isFinite(minutes) ? minutes : null;
 }
+
+// В поле срока — цифры и 1 запятая. Раньше запятая пропадала, и «1,5» становилось «15» (T62).
+const termText = (text: string) => text.replace(/[^\d.,]/g, "").replace(/([.,]\d*)[.,]/g, "$1");
 
 function label(minutes: number | null): string {
   if (minutes === null) return s.noDeadline;
@@ -81,7 +86,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
         rhythm: Object.fromEntries(
           Object.entries(rhythm).map(([key, value]) => [
             key,
-            key === "factor" ? value.replace(",", ".") : Number.parseInt(value || "0", 10),
+            key === "factor" ? cleanNumber(value) : Number.parseInt(cleanNumber(value) || "0", 10),
           ]),
         ),
       };
@@ -118,7 +123,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                       </span>
                       <input
                         className="num"
-                        inputMode="numeric"
+                        inputMode="decimal"
                         disabled={!edit}
                         placeholder={s.noDeadline}
                         aria-label={`${s.minutes}: ${stageName(row.funnel, row.stage)}`}
@@ -127,7 +132,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                           setRows(
                             rows.map((item, at) =>
                               at === index
-                                ? { ...item, value: event.target.value.replace(/\D/g, "") }
+                                ? { ...item, value: termText(event.target.value) }
                                 : item,
                             ),
                           )

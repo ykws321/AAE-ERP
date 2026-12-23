@@ -235,12 +235,12 @@ def test_platform_owner_sets_hours(client, world):
     login(client, world["boss"])
     hours = post_json(client, f"{AGENT}/hours", {"work_from": "08:30", "work_to": "17:00",
                                                  "work_days": "123456", "wait_minutes": 5,
-                                                 "handoff_text": " Передаю менеджеру. ",
+                                                 "handoff_text": " Передаю менеджеру.\n Ждите ",
                                                  "prices_on": True}).json()  # fmt: skip
     assert (hours["work_from"], hours["work_to"], hours["work_days"]) == ("08:30", "17:00",
                                                                          "123456")  # fmt: skip
     assert (hours["wait_minutes"], hours["handoff_text"], hours["prices_on"]) == (
-        5, "Передаю менеджеру.", True,
+        5, "Передаю менеджеру.\nЖдите", True,
     )  # fmt: skip
     for body, code in (
         ({"work_from": "18:00"}, "bad_work_hours"),

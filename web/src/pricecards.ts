@@ -1,4 +1,5 @@
 // Техкарта клиента (S61): поля окна, тело для сервера и числа карточки.
+import { cleanNumber } from "./format";
 import type { CardDraft, PriceCard, PriceProduct } from "./types";
 
 // Число с сервера для поля окна: без лишних нулей, дробь через запятую. «0.500» → «0,5».
@@ -47,16 +48,15 @@ export function addLine(draft: CardDraft, product: PriceProduct): CardDraft {
 
 // Тело для сервера: числа без пробелов, у строки только товар и расход.
 export function cardBody(draft: CardDraft) {
-  const number = (value: string) => value.replace(/\s/g, "");
   return {
     name: draft.name.trim(),
     industry_id: draft.industry_id,
-    sale_price: number(draft.sale_price),
-    units_per_day: number(draft.units_per_day),
-    other_share: number(draft.other_share) || "0",
-    extra_cost: number(draft.extra_cost) || "0",
+    sale_price: cleanNumber(draft.sale_price),
+    units_per_day: cleanNumber(draft.units_per_day),
+    other_share: cleanNumber(draft.other_share) || "0",
+    extra_cost: cleanNumber(draft.extra_cost) || "0",
     price_type_id: draft.price_type_id,
-    lines: draft.lines.map((line) => ({ product_id: line.product_id, qty: number(line.qty) })),
+    lines: draft.lines.map((line) => ({ product_id: line.product_id, qty: cleanNumber(line.qty) })),
   };
 }
 

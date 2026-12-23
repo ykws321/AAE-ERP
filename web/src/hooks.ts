@@ -1,6 +1,6 @@
 import type { Room } from "./actions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError } from "./api";
+import { ApiError, getJson } from "./api";
 import { errorText } from "./strings";
 
 // Значение, которое меняется через паузу после последнего ввода.
@@ -206,6 +206,36 @@ export function usePulse(refresh: () => void) {
       window.removeEventListener("online", beat);
     };
   }, []);
+}
+
+// Число непрочитанных диалогов для меню (T66). Меню не двигает строки под рукой, поэтому число
+// читается и при открытом окне, и в спрятанной вкладке: там его показывает имя вкладки.
+// Раздел «Сообщения» открыт — он читает список чаще и сообщает число сам: on = false.
+export const UNREAD_MS = 30_000;
+export function useUnread(on: boolean, has: boolean): [number, (count: number) => void] {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!on || !has) return;
+    let active = true;
+    const load = () => {
+      if (!navigator.onLine) return;
+      getJson<{ dialogs: number }>("/api/v1/chat/unread")
+        .then((data) => active && setCount(data.dialogs))
+        .catch(() => undefined); // нет связи — стоит последнее число, раздел скажет об ошибке сам
+    };
+    const shown = () => document.hidden || load();
+    load();
+    const timer = window.setInterval(load, UNREAD_MS);
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("online", load);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("online", load);
+    };
+  }, [on, has]);
+  return [count, setCount];
 }
 
 // Поле поиска не в счёт: запрос тот же, строки обновятся под ним.

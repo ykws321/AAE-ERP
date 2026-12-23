@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate, formatPhone, formatStamp } from "../format";
+import { DOT, formatDate, formatStamp } from "../format";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
@@ -16,6 +16,7 @@ import { stageName } from "../deals";
 import ClientForm from "./ClientForm";
 import DealWindow from "./DealWindow";
 import WriteButton from "./WriteButton";
+import PhoneLink from "./PhoneLink";
 import LeadForm from "./LeadForm";
 import ActPart from "./ActPart";
 import OrdersPart from "./OrdersPart";
@@ -233,9 +234,7 @@ export default function ClientCard(props: {
           <ul className="phones">
             {client.contacts.map((contact) => (
               <li key={contact.id}>
-                <a className="num" href={`tel:${contact.phone}`}>
-                  {formatPhone(contact.phone)}
-                </a>
+                <PhoneLink phone={contact.phone} />
                 <span>
                   {freshFacts(client.name, [
                     contact.name,

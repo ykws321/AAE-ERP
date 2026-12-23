@@ -16,7 +16,7 @@ from apps.library import service as library
 from apps.vault import service as vault
 from config import clock
 from config.errors import ApiProblem
-from config.text import phone_like
+from config.text import note_text, phone_like
 
 from . import catalog, learning, llm, profiles, prompt, rules, runner, skillset
 from .models import Draft, Launch, LearnCall, Policy, Run
@@ -731,7 +731,7 @@ def set_hours(changes: dict, *, actor, request=None) -> dict:
             if changes["wait_minutes"] != policy.wait_minutes:
                 policy.wait_minutes = done["wait_minutes"] = changes["wait_minutes"]
         if changes.get("handoff_text") is not None:
-            text = " ".join(str(changes["handoff_text"]).split())
+            text = note_text(changes["handoff_text"], 1000)
             if not text or len(text) > 300:
                 raise ApiProblem(422, "bad_handoff_text")
             if text != policy.handoff_text:

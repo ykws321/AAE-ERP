@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, formatDate, formatMoment } from "../format";
+import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { loadOrdersSetup, money } from "../orders";
 import { t } from "../strings";
@@ -194,7 +194,7 @@ function TermsForm(props: {
       const next = await postJson<ClientOrders>(`${API}/clients/${props.clientId}/terms`, {
         price_type_id: priceType,
         deferral_days: Number.parseInt(days || "0", 10),
-        credit_limit: limit.replace(/\s/g, "").replace(",", ".") || "0",
+        credit_limit: cleanNumber(limit) || "0",
         docs,
       });
       props.onDone(next);

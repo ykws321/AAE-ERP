@@ -9,6 +9,13 @@ export function formatPhone(phone: string): string {
   return match ? `+7 ${match[1]} ${match[2]} ${match[3]} ${match[4]}` : phone;
 }
 
+// Число, которое набрал человек: «1 250,5» → «1250.5». Пробелы, в том числе неразрывные из 1С и
+// Excel, — прочь, запятая — точка. Правило 1 на все поля: в «Образцах» «0,5» не принималось, а
+// «+» у количества «1 000» в заказе ставил 1 (T62).
+export function cleanNumber(text: string | undefined): string {
+  return (text ?? "").replace(/\s/g, "").replace(",", ".");
+}
+
 // «2024-06-10» → «10.06.2024». Момент ISO — день по часам устройства, не по UTC.
 // Плохая дата даёт пустую строку.
 export function formatDate(day: string | null): string {

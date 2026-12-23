@@ -3,12 +3,12 @@ import { X } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { dialogName } from "../dialogName";
-import { formatPhone } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { ChatDialog, Client } from "../types";
 import { ErrorLine } from "../ui";
 import ClientCard from "./ClientCard";
+import PhoneLink from "./PhoneLink";
 
 // Карточка клиента справа от ленты (S62). Диалог без карточки: номер и канал.
 // Родитель ставит key={client_id}: другой клиент — новая панель без старых данных.
@@ -70,7 +70,9 @@ export default function ClientPanel(props: { me: Me; dialog: ChatDialog; onClose
             <dl className="facts">
               <div>
                 <dt>{t.chat.profilePhone}</dt>
-                <dd className="num">{formatPhone(dialog.phone) || dialog.address}</dd>
+                <dd>
+                  <PhoneLink phone={dialog.phone || dialog.address} />
+                </dd>
               </div>
               <div>
                 <dt>{t.chat.profileChannel}</dt>

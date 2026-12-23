@@ -248,3 +248,7 @@ test("значок приложения указан для браузера и 
     "/icon-512.png 512x512",
   ]);
 });
+
+test("iPhone боком не меняет размер текста сам", () => {
+  expect(css).toMatch(/html \{\s*-webkit-text-size-adjust: 100%;/);
+});

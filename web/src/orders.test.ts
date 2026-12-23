@@ -4,7 +4,6 @@ import {
   addLine,
   baseQuantity,
   checkLevel,
-  cleanNumber,
   draftFrom,
   emptyOrders,
   isManual,
@@ -21,6 +20,7 @@ import {
   stepState,
   stepsOf,
   stockText,
+  stepAmount,
 } from "./orders";
 import type { DraftLine } from "./orders";
 import type { OnecSale, Order, OrderProduct } from "./types";
@@ -60,8 +60,15 @@ const product: OrderProduct = {
 };
 
 describe("ввод количества и цены", () => {
-  it("читает пробелы и запятую", () => {
-    expect(cleanNumber(` 1${NBSP}250,5 `)).toBe("1250.5");
+  it("«+» и «−» считают точно и понимают пробел в «1 000»", () => {
+    // Было: «1 000» и «+» → 1; «1,3» и «−» → 0,30000000000000004.
+    expect(stepAmount(`1${NBSP}000`, 1)).toBe("1001");
+    expect(stepAmount("1 000", -1)).toBe("999");
+    expect(stepAmount("1,3", -1)).toBe("0,3");
+    expect(stepAmount("0,5", 1)).toBe("1,5");
+    expect(stepAmount("1", -1)).toBe("1"); // до нуля не опускается
+    expect(stepAmount("0,5", -1)).toBe("0,5");
+    expect(stepAmount("", 1)).toBe("1");
   });
 
   it("переводит упаковки в базовую единицу", () => {

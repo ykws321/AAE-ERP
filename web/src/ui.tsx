@@ -636,6 +636,8 @@ export function TextField(props: {
   onChange: (value: string) => void;
   type?: "text" | "email" | "tel" | "date";
   autoComplete?: string;
+  // Клавиатура телефона: цифры для БИН, адрес для сайта.
+  inputMode?: "numeric" | "url";
   required?: boolean;
   hint?: string;
 }) {
@@ -645,6 +647,7 @@ export function TextField(props: {
       <input
         type={props.type ?? "text"}
         autoComplete={props.autoComplete ?? "off"}
+        inputMode={props.inputMode}
         required={props.required}
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}

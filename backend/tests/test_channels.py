@@ -314,6 +314,8 @@ def test_employee_sees_only_his_numbers(client, staff, gw):
     Dialog.objects.filter(channel=own).update(unread=0)
     Dialog.objects.filter(channel__in=(shared, other)).update(unread=3)
     assert client.get(f"{CHAT}/dialogs", {"channel_id": own.pk}).json()["waiting"] == 1
+    # Меню показывает то же число (T66): чужой номер в него не входит.
+    assert client.get(f"{CHAT}/unread").json() == {"dialogs": 1}
 
 
 def test_number_label_follows_the_number_not_its_place(client, staff, gw):

@@ -48,6 +48,7 @@ import {
   stepState,
   stepsOf,
   stockText,
+  stepAmount,
 } from "../orders";
 import type { DraftLine } from "../orders";
 import { canWrite } from "../rights";
@@ -514,13 +515,7 @@ function DraftEditor(props: {
                       type="button"
                       className="icon-button"
                       aria-label={o.less}
-                      onClick={() => {
-                        const value = Number(row.amount.replace(",", "."));
-                        if (value > 1)
-                          patch(index, {
-                            amount: plainNumber(String(value - 1), false),
-                          });
-                      }}
+                      onClick={() => patch(index, { amount: stepAmount(row.amount, -1) })}
                     >
                       <Minus aria-hidden="true" />
                     </button>
@@ -535,12 +530,7 @@ function DraftEditor(props: {
                       type="button"
                       className="icon-button"
                       aria-label={o.more}
-                      onClick={() => {
-                        const value = Number(row.amount.replace(",", ".")) || 0;
-                        patch(index, {
-                          amount: plainNumber(String(value + 1), false),
-                        });
-                      }}
+                      onClick={() => patch(index, { amount: stepAmount(row.amount, 1) })}
                     >
                       <Plus aria-hidden="true" />
                     </button>
@@ -1034,7 +1024,7 @@ export default function OrderWindow(props: {
               )}
               {/* Заметка менеджера стоит до товаров: склад читает её раньше сборки (T62). */}
               {order.note && order.stage !== "draft" && (
-                <p className="order-note" role="note">
+                <p className="order-note lines" role="note">
                   <b>{o.note}:</b> {order.note}
                 </p>
               )}

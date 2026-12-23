@@ -244,3 +244,15 @@ def test_touch_needs_text_a_known_number_and_the_right(client, people, listed, n
     assert (empty.status_code, empty.json()) == (422, {"error": "text_required"})
     later = timezone.now() + timedelta(days=1)
     assert Prospect.objects.filter(touched_at__gte=later).count() == 0
+
+
+def test_long_text_is_named_in_the_answer(client, people):
+    """Заметка длиннее поля: «Текст длиннее, чем вмещает поле», а не «Проверьте поля» (T62)."""
+    login(client, people["head"])
+    long = post_json(client, f"{URL}/criteria", {**RULES, "note": "ш" * 1001})
+    assert (long.status_code, long.json()) == (422, {"error": "too_long"})
+    # Длинный список — не текст, другая ошибка поля — тоже: код прежний.
+    many = post_json(client, f"{URL}/touch", {"ids": list(range(201)), "text": "ш"})
+    assert (many.status_code, many.json()) == (422, {"error": "bad_request"})
+    wrong = post_json(client, f"{URL}/criteria", {**RULES, "min_reviews": "много"})
+    assert (wrong.status_code, wrong.json()) == (422, {"error": "bad_request"})

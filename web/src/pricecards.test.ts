@@ -54,12 +54,12 @@ describe("техкарта клиента", () => {
     expect(cardBody({ ...draft, name: "  Торт ", sale_price: "1 500,5", extra_cost: "" })).toEqual({
       name: "Торт",
       industry_id: null,
-      sale_price: "1500,5",
+      sale_price: "1500.5",
       units_per_day: "10",
       other_share: "20",
       extra_cost: "0",
       price_type_id: 3,
-      lines: [{ product_id: 5, qty: "0,5" }],
+      lines: [{ product_id: 5, qty: "0.5" }],
     });
   });
 

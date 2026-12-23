@@ -1244,13 +1244,13 @@ MUTATIONS = [
     ("apps/orders/service.py", "    if not isinstance(active, bool):", "    if False:"),
     (
         "apps/orders/service.py",
-        "    _need_ship(user)\n    note = _text(note, MAX_NOTE)\n",
-        "    note = _text(note, MAX_NOTE)\n",
+        "    _need_ship(user)\n    note = note_text(note, MAX_NOTE)\n",
+        "    note = note_text(note, MAX_NOTE)\n",
     ),
     (
         "apps/orders/service.py",
-        "    _need_ship(user)\n    note = _text(note, MAX_MISSING_NOTE)\n",
-        "    note = _text(note, MAX_MISSING_NOTE)\n",
+        "    _need_ship(user)\n    note = note_text(note, MAX_MISSING_NOTE)\n",
+        "    note = note_text(note, MAX_MISSING_NOTE)\n",
     ),
     # Раздел «Сайт» (W05, D-146): публикует директор, адрес задаёт владелец, агент без цен,
     # черновик с ошибкой не идёт на сайт, правка агента с ошибкой не идёт в черновик.
