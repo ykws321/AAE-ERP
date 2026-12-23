@@ -102,7 +102,8 @@ services:
       context: .
       dockerfile: ops/Dockerfile.web
     restart: unless-stopped
-    mem_limit: 256m
+    # Caddy держит в памяти ответы медленным телефонам: 24 фото по 5 МБ — 220 МБ (T62).
+    mem_limit: 768m
     depends_on:
       backend:
         condition: service_healthy
@@ -117,6 +118,8 @@ services:
       CRM_NAME: ${CRM_NAME:-}
       CF_DNS_TOKEN: ${CF_DNS_TOKEN:-}
       CADDY_SITE: ${CRM_NAME:+${CF_DNS_TOKEN:+name}}
+      # Caddy освобождает память раньше, чем упрётся в mem_limit.
+      GOMEMLIMIT: 640MiB
     # Порт 80 на компьютере может быть занят, например сервером Apache от 1С.
     # Тогда задайте HTTP_PORT и HTTPS_PORT в файле .env.
     ports:

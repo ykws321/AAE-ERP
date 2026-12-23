@@ -10,6 +10,7 @@ import {
   SESSION_END,
   setup,
   upload,
+  UPLOAD_MAX,
 } from "./api";
 import { errorText, t } from "./strings";
 
@@ -219,6 +220,26 @@ describe("postJson and upload", () => {
     const body = init?.body;
     expect(body).toBeInstanceOf(FormData);
     expect((body as FormData).get("file")).toBeInstanceOf(File);
+  });
+
+  it("не отправляет файл, который сервер всё равно не примет", async () => {
+    const sized = (size: number) =>
+      Object.defineProperty(new File(["x"], "clip.mp4"), "size", { value: size });
+    await expect(upload("/api/v1/library", sized(UPLOAD_MAX + 1))).rejects.toMatchObject({
+      code: "file_too_big",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(json(200, { id: 1 }));
+    await upload("/api/v1/library", sized(UPLOAD_MAX));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Число то же, что в тексте отказа и на сервере.
+    const server = Object.values(
+      import.meta.glob<string>("../../backend/apps/channels/service.py", {
+        ...{ query: "?raw", import: "default", eager: true },
+      }),
+    )[0];
+    expect(server).toContain(`\nMAX_UPLOAD = ${UPLOAD_MAX / 1024 / 1024} * 1024 * 1024\n`);
+    expect(errorText("file_too_big")).toContain(`${UPLOAD_MAX / 1024 / 1024}\u00a0МБ`);
   });
 
   it("gives the code of a refused file", async () => {

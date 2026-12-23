@@ -57,29 +57,41 @@ class CaddyHeaders(unittest.TestCase):
         self.assertNotIn("{$CF_DNS_TOKEN}", name)
 
     def test_slow_phone_waits_for_caddy_and_not_for_the_server(self):
-        """Файл в обе стороны Caddy берёт целиком: 3 медленных телефона не держат 3 процесса (T62).
+        """Обычный запрос и фото Caddy берёт целиком: медленный телефон не держит сервер (T62).
 
         Замер 23.12.2026: 3 медленные отправки фото — чужой запрос не ответил за 12 с, с буфером
-        0,06 с. Буфер больше самого большого файла, который принимает сервер."""
-        proxy = re.search(
-            r"reverse_proxy backend:8000 \{(.+?)\}", CADDY.read_text(encoding="utf-8"), re.S
-        )
+        0,06 с. Буфер лежит в памяти web: 30 медленных ответов входят в её предел с запасом 2 раза
+        (24 фото по 5 МБ заняли 220 МБ)."""
+        text = CADDY.read_text(encoding="utf-8")
+        proxy = re.search(r"reverse_proxy backend:8000 \{(.+?)\}", text, re.S)
         self.assertIsNotNone(proxy)
         buffers = dict(re.findall(r"(request|response)_buffers (\d+)MB", proxy.group(1)))
+        self.assertEqual(set(buffers), {"request", "response"})
+        self.assertGreaterEqual(int(buffers["request"]), 1)
+        self.assertGreaterEqual(int(buffers["response"]), 5)
+        web = (OPS.parent / "compose.yml").read_text(encoding="utf-8").split("\n  web:\n")[1]
+        memory = int(re.search(r"mem_limit: (\d+)m", web).group(1))
+        self.assertLessEqual(30 * 2 * max(map(int, buffers.values())), memory)
+        soft = int(re.search(r"GOMEMLIMIT: (\d+)MiB", web).group(1))
+        self.assertLess(soft, memory)
+
+    def test_request_has_a_limit_and_every_crm_file_fits(self):
+        """Тело без предела заполнило бы диск, замолчавший запрос держал бы место (T62)."""
+        text = CADDY.read_text(encoding="utf-8")
         # MAX_PART — часть архива .docx в памяти сервера, по сети такой файл не идёт.
-        apps = OPS.parent / "backend" / "apps"
         limits = [
             int(size) * 1024 * 1024
-            for file in apps.rglob("*.py")
+            for file in (OPS.parent / "backend" / "apps").rglob("*.py")
             for name, size in re.findall(
                 r"(\w+)(?:: int)? = (\d+) \* 1024 \* 1024", file.read_text(encoding="utf-8")
             )
             if name != "MAX_PART"
         ]
         self.assertGreaterEqual(len(limits), 10)
-        self.assertEqual(set(buffers), {"request", "response"})
-        for name, size in buffers.items():
-            self.assertGreater(int(size) * 1_000_000, max(limits), name)
+        top = int(re.search(r"max_size (\d+)MB", text).group(1)) * 1_000_000
+        self.assertGreater(top, 2 * max(limits))
+        self.assertRegex(text, r"read_header \d+s")
+        self.assertRegex(text, r"read_body \d+m")
 
     def test_check_sees_a_missing_header(self):
         self.assertEqual(header("No-Such-Header"), "")
