@@ -48,6 +48,7 @@ import {
   ErrorLine,
   HeadAction,
   ListMore,
+  KeptOption,
   Modal,
   Reading,
   SearchNote,
@@ -275,6 +276,7 @@ function CampaignEditor(props: {
           <label className="field">
             {c.channel}
             <select value={channel} onChange={(event) => setChannel(Number(event.target.value))}>
+              <KeptOption value={channel} among={props.setup.channels} name={saved?.channel} />
               {props.setup.channels.map((row) => (
                 <option key={row.id} value={row.id}>
                   {c.channelLoad(row.title, row.sent_today, row.limit)}
@@ -753,6 +755,7 @@ function AutoEditor(props: {
             onChange={(event) => setChannel(event.target.value ? Number(event.target.value) : null)}
           >
             <option value="">{c.autoChannelAny}</option>
+            <KeptOption value={channel} among={props.setup.channels} name={row.channel} />
             {props.setup.channels.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.title}
@@ -992,6 +995,11 @@ function ChainEditor(props: {
             onChange={(event) => setChannel(event.target.value ? Number(event.target.value) : null)}
           >
             <option value="">{c.autoChannelAny}</option>
+            <KeptOption
+              value={channel}
+              among={props.setup.channels}
+              name={"channel" in props.chain ? props.chain.channel : null}
+            />
             {props.setup.channels.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.title}

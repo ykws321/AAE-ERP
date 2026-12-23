@@ -1,0 +1,193 @@
+// Сотрудника отключили, а запись его помнит (T62, круг 59). Его не было видно, убрать было нечем,
+// и сервер отказывал в любой правке: номер WhatsApp и сетка бонусов.
+import { act, createElement } from "react";
+import type { ReactElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Me } from "./api";
+import { t } from "./strings";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let posts: { path: string; body: Record<string, unknown> }[];
+let reads: Record<string, unknown>;
+const text = () => document.body.textContent ?? "";
+const button = (name: string) =>
+  [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === name);
+const wait = (ms = 0) => act(async () => new Promise((done) => setTimeout(done, ms)));
+const click = async (item?: HTMLElement | null) => {
+  expect(item).toBeTruthy();
+  act(() => item?.click());
+  await wait();
+};
+const show = async (element: ReactElement) => {
+  act(() => root.render(element));
+  await wait(20);
+};
+
+beforeEach(() => {
+  posts = [];
+  reads = {};
+  document.cookie = "csrftoken=probe";
+  HTMLDialogElement.prototype.showModal = function open() {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close() {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+  Element.prototype.scrollIntoView = () => undefined;
+  vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+    if (options?.method === "POST") posts.push({ path, body: JSON.parse(String(options.body)) });
+    return new Response(JSON.stringify(reads[path] ?? {}), {
+      headers: { "content-type": "application/json" },
+    });
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+const ANNA = { id: 1, name: "Анна", role: "manager", works: true };
+const TIMUR = { id: 2, name: "Тимур", role: "manager", works: false };
+const channel = {
+  id: 5,
+  kind: "whatsapp",
+  title: "Офис",
+  phone: "",
+  state: "working",
+  mode: "send",
+  lead_rule: "owner",
+  owner_id: 2,
+  members: [TIMUR, ANNA],
+  dialogs: 1,
+  send_days: "12345",
+  hours_from: "10:00",
+  hours_to: "18:00",
+  history_progress: null,
+  paused: false,
+};
+
+async function openNumber() {
+  const { default: Numbers } = await import("./sections/Numbers");
+  await show(
+    createElement(Numbers, {
+      me: { menu: ["chat"], actions: ["chat.numbers"] } as unknown as Me,
+      data: { items: [channel], people: [ANNA], rules: ["owner", "turn", "manual"] },
+      loading: false,
+      onChange: () => undefined,
+    } as never),
+  );
+}
+
+it("marks the employee who lost the access on the number card", async () => {
+  await openNumber();
+  const facts = [...document.querySelectorAll(".number-card dd")].map((item) => item.textContent);
+  expect(facts[0]).toBe(`${t.chat.memberOff("Тимур")}, Анна`);
+  expect(facts[1]).toBe(t.chat.memberOff("Тимур")); // лиды идут отключённому
+});
+
+it("saves the number without the employee who is gone", async () => {
+  await openNumber();
+  await click(button(t.chat.edit));
+  expect(text()).toContain(t.chat.goneHint(["Тимур"]));
+  await click(document.querySelector<HTMLElement>("dialog button[type=submit]"));
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toMatchObject({ owner_id: null, member_ids: [1] });
+});
+
+async function openGrid() {
+  reads["/api/v1/plans/grids"] = {
+    grids: [
+      {
+        id: 3,
+        name: "Сетка",
+        status: "draft",
+        rules: [
+          { name: "", kind: "percent", base: "shipped", who: "people", people: [2], gate: "0", cap: "0", scope: "own", rate: "3", rates: { 2: "5" }, threshold: "0" }, // prettier-ignore
+        ],
+        since: null,
+        until: null,
+      },
+    ],
+    people: [
+      { id: 1, name: "Анна", active: true },
+      { id: 2, name: "Тимур", active: false },
+    ],
+    can_edit: true,
+    can_activate: false,
+  };
+  const { default: BonusGrids } = await import("./sections/BonusGrids");
+  await show(createElement(BonusGrids, { today: "2026-12-23", onClose: () => undefined }));
+  await click(button(t.bonus.open));
+}
+
+it("shows the gone employee in the rule and lets the head remove them", async () => {
+  await openGrid();
+  const off = t.bonus.personOff("Тимур");
+  const row = () => [...document.querySelectorAll(".bonus-people label")];
+  expect(row().map((item) => item.textContent)).toEqual(["Анна", off]);
+  expect(document.querySelector(".bonus-rates")?.textContent).toContain(off);
+  await click(row()[1].querySelector("input"));
+  expect(row().map((item) => item.textContent)).toEqual(["Анна"]);
+  // Ставку убрали: заново её отключённому не поставить.
+  await click(button(t.bonus.removeRate));
+  const offers = [...document.querySelectorAll(".plan-add option")].map((item) => item.textContent);
+  expect(offers).toEqual([t.bonus.addRate, "Анна"]);
+});
+
+// Список без сохранённого значения показывал первую строку: у сделки уволенного стоял чужой человек.
+it("keeps the saved choice in the list when it is no longer offered", async () => {
+  const { KeptOption } = await import("./ui");
+  const list = (value: number | null, name?: string) =>
+    createElement(
+      "select",
+      { value: value ?? "", onChange: () => undefined },
+      createElement(KeptOption, { value, among: [ANNA], name }),
+      createElement("option", { value: 1 }, "Анна"),
+    );
+  const shown = () => {
+    const select = document.querySelector("select")!;
+    return [select.options.length, select.selectedOptions[0]?.textContent];
+  };
+  await show(list(2, "Тимур"));
+  expect(shown()).toEqual([2, t.keptOption("Тимур")]);
+  await show(list(2));
+  expect(shown()).toEqual([2, t.keptUnknown]);
+  await show(list(1, "Анна"));
+  expect(shown()).toEqual([1, "Анна"]);
+  await show(list(null));
+  expect(shown()[0]).toBe(1);
+});
+
+// Новый список с сохранённым номером из данных обязан держать своё значение.
+it("every list with a saved id keeps its choice", () => {
+  const files = import.meta.glob<string>("./sections/*.tsx", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const selects = Object.entries(files).flatMap(([file, body]) =>
+    [...body.matchAll(/<select\b[\s\S]*?<\/select>/g)].map((match) => ({ file, body: match[0] })),
+  );
+  expect(selects.length).toBeGreaterThan(70);
+  // Значение взято из записи: owner_id, price_type_id, channel_id, industry_id.
+  const saved = selects.filter(({ body }) =>
+    /value=\{(?:\w+\.\w+_id|channel|priceType)(?: \?\? "")?\}/.test(body),
+  );
+  const names = saved.map(({ file }) => file.split("/").at(-1));
+  expect(new Set(names)).toEqual(
+    new Set(["Campaigns.tsx", "Chat.tsx", "DealWindow.tsx", "OrderWindow.tsx", "OrdersPart.tsx", "PriceCards.tsx", "Prospects.tsx", "SummaryBlock.tsx"]), // prettier-ignore
+  );
+  // Фильтр диалогов и номер первого касания живут, пока открыт экран: записи за ними нет.
+  const free = ["./sections/Chat.tsx", "./sections/Prospects.tsx"];
+  const bad = saved.filter(
+    ({ file, body }) => !free.includes(file) && !body.includes("<KeptOption"),
+  );
+  expect(bad.map(({ file }) => file)).toEqual([]);
+});

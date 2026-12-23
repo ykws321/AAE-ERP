@@ -119,7 +119,7 @@ def excerpts(said: str, *, limit: int = EXCERPTS) -> list[dict]:
     # в память не идёт.
     hit = Q()
     for word in sorted(asked, key=len, reverse=True)[:8]:
-        hit |= Q(text__icontains=word) | Q(title__icontains=word)
+        hit |= Q(text__folded=word) | Q(title__folded=word)
     rows = (
         LibraryFile.objects.filter(archived_at=None, text_state=texts.State.OK)
         .filter(Q(valid_until=None) | Q(valid_until__gte=today))
@@ -235,11 +235,11 @@ def search(query: str = "", kind: str = "", *, archived: bool = False, offset: i
         found = Q()
         for word in text.split()[:6]:
             found &= (
-                Q(title__icontains=word)
-                | Q(name__icontains=word)
-                | Q(note__icontains=word)
-                | Q(products__name__icontains=word)
-                | Q(text__icontains=word)  # текст файла (S74)
+                Q(title__folded=word)
+                | Q(name__folded=word)
+                | Q(note__folded=word)
+                | Q(products__name__folded=word)
+                | Q(text__folded=word)  # текст файла (S74)
             )
         rows = rows.filter(found).distinct()
     total = rows.count()

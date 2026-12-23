@@ -20,7 +20,7 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { DealFull, RhythmSignal } from "../types";
-import { FaultLine, Modal, Reading, TextField } from "../ui";
+import { FaultLine, KeptOption, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
 import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
@@ -346,6 +346,7 @@ export default function DealWindow(props: {
               onChange={(event) => void send("/owner", { owner_id: Number(event.target.value) })}
             >
               {deal.owner_id === null && <option value="">{t.deals.noOwner}</option>}
+              <KeptOption value={deal.owner_id} among={meta?.people ?? []} name={deal.owner} />
               {(meta?.people ?? []).map((person) => (
                 <option key={person.id} value={person.id}>
                   {person.name}

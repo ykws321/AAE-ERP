@@ -5,7 +5,7 @@ import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { recipientLine } from "../summary";
 import type { SummaryState, TelegramState } from "../types";
-import { FaultLine, Reading } from "../ui";
+import { FaultLine, KeptOption, Reading } from "../ui";
 import type { Fault } from "../ui";
 
 const s = t.summary;
@@ -141,6 +141,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                       }
                     >
                       <option value="">{s.pickChannel}</option>
+                      <KeptOption value={state.channel_id} among={state.channels} />
                       {state.channels.map((channel) => (
                         <option key={channel.id} value={channel.id}>
                           {channel.working ? channel.title : `${channel.title}\u00a0· ${s.offline}`}

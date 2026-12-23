@@ -1546,6 +1546,35 @@ p.note {
 .inbox-numbers .inbox-head {
   padding-inline: 0;
 }
+/* Переключатель «Диалоги / Номера» стоит там же, где над списком диалогов: под заголовком, слева.
+   Раньше он прыгал к правому краю, и вернуться было нечем на том же месте (T62). Кнопки — справа,
+   в ряду заголовка, как в остальных разделах. */
+@media (min-width: 861px) {
+  .inbox-numbers {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    /* Ряд — по содержимому: карточек много, и ряд шапки сжимался, карточки заходили на неё. */
+    grid-auto-rows: max-content;
+    align-content: start;
+    column-gap: 24px;
+    padding-left: 16px;
+  }
+  .inbox-numbers > * {
+    grid-column: 1 / -1;
+  }
+  .inbox-numbers > .inbox-head {
+    grid-row: 1;
+    grid-column: 1;
+    flex-flow: column nowrap;
+    align-items: flex-start;
+  }
+  .inbox-numbers > .toolbar {
+    grid-row: 1;
+    grid-column: 2;
+    align-self: start;
+    margin: 12px 0 0;
+  }
+}
 /* Колонка списка диалогов стоит на месте колонки представлений и той же ширины (D-166). */
 .chat {
   display: grid;
@@ -2118,6 +2147,18 @@ video.msg-media {
 .number-card .pause-note {
   font-size: var(--t-s);
   color: var(--danger);
+}
+/* Работа отключаемого сотрудника: числа, что с ними делать и кнопка (T62). */
+.work-left {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 14px;
+  background: var(--warn-soft);
+  border-radius: var(--r-m);
+}
+.work-left p {
+  margin: 0;
 }
 p.alert-line {
   padding: 10px 14px;

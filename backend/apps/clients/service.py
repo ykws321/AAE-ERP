@@ -12,7 +12,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import marked, record
 from apps.jobs import service as jobs
 from config.errors import ApiProblem
-from config.text import all_words, ascii_digits, number_text, one_line, phone_like
+from config.text import all_words, ascii_digits, fold, number_text, one_line, phone_like
 
 from . import dedup, importer
 from .models import (
@@ -219,7 +219,9 @@ def known_client(phones, email: str = "", key: str = "", city: str = "") -> Clie
         if found is not None:
             return found
     if key and city:
-        return Client.objects.filter(name_key=key, city__iexact=city).first()
+        rows = Client.objects.filter(name_key__folded=key, city__folded=city).order_by("id")
+        same = (fold(key), fold(city))
+        return next((row for row in rows if (fold(row.name_key), fold(row.city)) == same), None)
     return None
 
 

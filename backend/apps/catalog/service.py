@@ -309,7 +309,7 @@ def search_products(
         if words:
             by_name = Q()
             for word in words:
-                by_name &= Q(name_key__contains=word)
+                by_name &= Q(name_key__folded=word)
             condition |= by_name
         rows = rows.filter(condition).distinct()
     total = rows.count()
@@ -327,7 +327,7 @@ def _by_words(text: str) -> list[tuple[Product, int]]:
     rows = Product.objects.filter(is_active=True, is_service=False, duplicate_of=None)
     found = {}
     for stem in stems:
-        for product in rows.filter(name_key__contains=stem)[:50]:
+        for product in rows.filter(name_key__folded=stem)[:50]:
             found.setdefault(product.pk, [product, 0])[1] += 1
     return sorted(
         ((product, count) for product, count in found.values()),

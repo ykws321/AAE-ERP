@@ -8,9 +8,14 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.agent.models import Run
+from apps.catalog import service as catalog
+from apps.catalog.models import Product
 from apps.channels.models import Channel, Dialog, Message
+from apps.clients import dedup
 from apps.clients import service as clients
 from apps.clients.models import Client, Contact
+from apps.library import service as library
+from apps.library.models import LibraryFile
 from apps.orders.models import Order
 from config.text import all_words
 
@@ -125,3 +130,77 @@ def test_russian_name_is_found_by_kazakh_letters_and_city_and_contact_too(client
         assert total(text) == 1, text
     for text in ("асел_", "100_%", "караг%ы", "караганда"):  # знаки шаблона — просто знаки
         assert total(text) == 0, text
+
+
+# Круг 59: то же правило у товаров, файлов и поиска похожих клиентов.
+def goods(name, code):
+    key, now = catalog.name_key(name), timezone.now()
+    return Product.objects.create(
+        onec_ref=f"ref-{code}", code=code, name=name, name_key=key, synced_at=now
+    )
+
+
+@pytest.mark.parametrize("text", ["қант", "кант", "КАНТ 25", "мөлдiр кант", "молдир"])
+def test_product_is_found_by_russian_letters(db, text):
+    sugar = goods("Қант мөлдір (25кг)", "П-1")
+    goods("Мука высший сорт (50кг)", "П-2")
+    assert [row.pk for row in catalog.search_products(text)[0]] == [sugar.pk]
+
+
+def test_words_of_a_client_find_the_product_by_russian_letters(db):
+    sugar = goods("Глазурь қантты (5кг)", "П-1")
+    goods("Мука высший сорт (50кг)", "П-2")
+    assert catalog.match_ids("глазури кантты?") == ([sugar.pk], True)
+
+
+@pytest.mark.parametrize("field", ["title", "name", "note", "text"])
+def test_file_is_found_whatever_letters_are_typed(db, field):
+    fields = {"title": "Прайс", "name": "a.pdf", "digest": "1", "path": "library/a.pdf", "size": 1}
+    wanted = LibraryFile.objects.create(**{**fields, field: "Мёд және Қант_1"})
+    LibraryFile.objects.create(**{**fields, "title": "Сертификат", "digest": "2"})
+    for text in ("мед", "МЁД", "кант", "қант жане", "кант_1"):
+        assert [row.pk for row in library.search(text)[0]] == [wanted.pk], text
+    for text in ("мёд соль", "кант%1"):
+        assert library.search(text)[1] == 0, text
+
+
+def test_file_text_answers_the_question_in_other_letters(db):
+    LibraryFile.objects.create(
+        title="Условия", name="a.pdf", digest="1", path="library/a.pdf", size=1, text_state="ok",
+        text="Доставка по городу\nМёд храните при 20 градусах",
+    )  # fmt: skip
+    found = library.excerpts("как хранить мед?")
+    assert len(found) == 1 and "Мёд храните" in found[0]["excerpt"]
+
+
+def pair_of(first, second, city=("Алматы", "Алматы")):
+    made = [
+        Client.objects.create(name=name, name_key=clients.name_key(name), city=place)
+        for name, place in zip((first, second), city, strict=True)
+    ]
+    dedup.scan()
+    rows, total = dedup.list_pairs(limit=10, offset=0)
+    assert Client.objects.filter(pk__in=[row.pk for row in made]).count() == 2  # решает человек
+    return total
+
+
+def test_the_same_kazakh_name_becomes_a_question(db):
+    assert pair_of("Нан үйі", "ТОО «Нан уйи»") == 1
+
+
+def test_the_same_city_in_other_letters_is_the_same_city(db):
+    assert pair_of("Достық нан", "Достык нан", ("Қостанай", "Костанай")) == 1
+
+
+def test_other_names_and_cities_are_not_a_question(db):
+    assert pair_of("Нан үйі", "Нан уйи", ("Алматы", "Астана")) == 0
+    assert pair_of("Береке нан", "Сладкий дом") == 0
+
+
+def test_found_company_is_known_by_russian_letters(db):
+    name = "Нан үйі"
+    made = Client.objects.create(name=name, name_key=clients.name_key(name), city="Қостанай")
+    known = lambda key, city: clients.known_client([], key=clients.name_key(key), city=city)  # noqa: E731
+    assert known("Нан уйи", "костанай") == made
+    for key, city in (("Нан", "костанай"), ("Нан уйи", "стан"), ("Нан уйи", "")):
+        assert known(key, city) is None, (key, city)

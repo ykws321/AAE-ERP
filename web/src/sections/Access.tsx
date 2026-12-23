@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
-import { getJson, postJson } from "../api";
+import { ApiError, getJson, postJson } from "../api";
 import { DOT, formatDate } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
 import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
 import { useViews, useStartView } from "../nav";
 import { sectionName, t } from "../strings";
+import type { WorkOf } from "../types";
 import {
   ErrorLine,
   FaultLine,
@@ -20,6 +21,7 @@ import {
 } from "../ui";
 import type { Fault, Note } from "../ui";
 import { Sessions } from "./Sessions";
+import { TransferWindow } from "./TransferWindow";
 import { ViewStart } from "./Views";
 
 type Person = {
@@ -221,6 +223,41 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
   );
 }
 
+// Отключают сотрудника здесь, а работу передают в «Моём дне»: связи не было, и клиенты оставались
+// за тем, кто больше не войдёт (T62, круг 59). Права на передачу нет — нет и строки.
+function WorkLeft({ id, onMove }: { id: number; onMove: () => void }) {
+  const [work, setWork] = useState<WorkOf | null>(null);
+  const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
+
+  useEffect(() => {
+    let live = true;
+    getJson<WorkOf>(`/api/v1/deals/work/${id}`)
+      .then((data) => live && setWork(data))
+      .catch((problem: unknown) => {
+        if (live && !(problem instanceof ApiError && problem.status === 403))
+          setError(problemText(problem));
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, again]);
+
+  if (error) return <ErrorLine text={error} onRetry={retry} />;
+  if (!work || work.deals + work.tasks + work.rhythm + work.orders === 0) return null;
+  return (
+    <div className="work-left">
+      <p className="num">
+        {t.roleDay.transferWhat(work.deals, work.tasks, work.rhythm, work.orders)}
+      </p>
+      <p className="form-hint">{t.access.workLeft}</p>
+      <button className="ghost compact" type="button" onClick={onMove}>
+        {t.roleDay.transferDo}
+      </button>
+    </div>
+  );
+}
+
 function EditPerson(props: {
   person: Person;
   roles: string[];
@@ -239,6 +276,8 @@ function EditPerson(props: {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [moved, setMoved] = useState(0);
   // Запись, которую этот человек менять не может: владелец платформы для директора.
   const locked = !props.roles.includes(person.role);
 
@@ -324,6 +363,9 @@ function EditPerson(props: {
           />
           {t.access.working}
         </label>
+        {!active && !locked && (
+          <WorkLeft key={moved} id={person.id} onMove={() => setMoving(true)} />
+        )}
         {props.mine && <p className="form-hint">{t.errors.own_account}</p>}
         {error && <ErrorLine text={error} />}
         <div className="actions">
@@ -390,6 +432,16 @@ function EditPerson(props: {
             </button>
           </div>
         </form>
+      )}
+      {moving && (
+        <TransferWindow
+          from={person.id}
+          name={fullName(person) || person.email}
+          onClose={(done) => {
+            setMoving(false);
+            if (done) setMoved((count) => count + 1);
+          }}
+        />
       )}
     </Modal>
   );

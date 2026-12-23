@@ -242,6 +242,36 @@ def test_head_drafts_and_director_puts_the_grid_to_work(client, staff, monkeypat
         "error": "forbidden"}  # fmt: skip
 
 
+def test_grid_stays_editable_after_its_employee_is_gone(client, staff, monkeypatch):  # noqa: F811
+    """Сетка называет человека поимённо и личной ставкой. Его отключили — сетку можно менять,
+    его видно, и его можно убрать (T62, круг 59)."""
+    today(monkeypatch)
+    rules = [
+        rule("percent", rate="3", rates={str(staff["m1"].pk): "5"}),
+        rule("fixed", who="people", people=[staff["m1"].pk, staff["m2"].pk], event="order",
+             amount="1000"),
+    ]  # fmt: skip
+    chat.login(client, staff["head"])
+    made = post(client, f"{URL}/grids", {"name": "Сетка", "rules": rules})
+    assert made.status_code == 200, made.content
+    staff["m1"].is_active = False
+    staff["m1"].save()
+    shown = client.get(f"{URL}/grids").json()
+    active = {person["id"]: person["active"] for person in shown["people"]}
+    assert active[staff["m1"].pk] is False and active[staff["m2"].pk] is True
+
+    path = f"{URL}/grids/{shown['grids'][0]['id']}"
+    saved = post(client, path, {"name": "Сетка 2", "rules": shown["grids"][0]["rules"]})
+    assert saved.status_code == 200, saved.content
+    named = lambda: {row["id"] for row in client.get(f"{URL}/grids").json()["people"]}  # noqa: E731
+    both, alone, rates = [staff["m1"].pk, staff["m2"].pk], [staff["m2"].pk], rules[0]["rates"]
+    # Человека видно, пока его называет хоть 1 правило: поимённо или личной ставкой.
+    for own, people, seen in ((rates, alone, True), ({}, both, True), ({}, alone, False)):
+        rules[0]["rates"], rules[1]["people"] = own, people
+        assert post(client, path, {"name": "Сетка 2", "rules": rules}).status_code == 200
+        assert (staff["m1"].pk in named()) is seen
+
+
 def test_old_rules_become_the_grid_in_work(db):
     """Миграция: правила бонуса S53 становятся сеткой в работе с января 2026, тот же расчёт."""
     migration = import_module("apps.plans.migrations.0002_bonus_grids")

@@ -203,7 +203,8 @@ def clean_rules(items) -> list[dict]:
     База: отгрузки CRM, оплаты CRM, выручка 1С без НДС, маржа 1С. Ошибка — bad_bonus."""
     if not isinstance(items, list) or len(items) > MAX_RULES:
         raise _bad_rule()
-    staff = {row["id"] for row in accounts.staff()}
+    # Отключённый остаётся в правиле: бонус за его месяц считается, и сетку можно менять (T62).
+    staff = accounts.staff_ids()
     found = []
     for item in items:
         if not isinstance(item, dict):
@@ -280,6 +281,16 @@ def _grid_out(grid: Grid) -> dict:
     }
 
 
+def _named(rows) -> set[int]:
+    """Люди, которых называют правила сеток: поимённо и личной ставкой."""
+    return {
+        int(person)
+        for grid in rows
+        for rule in grid.rules
+        for person in [*rule.get("people", []), *rule.get("rates", {})]
+    }
+
+
 def grids(user) -> dict:
     """Сетки бонусов для окна «Сетки бонусов»: черновики, сетка в работе, архив; права человека.
     Без права plans.view (менеджер) — только сетка в работе: черновики РОП ему не видны."""
@@ -289,7 +300,7 @@ def grids(user) -> dict:
         rows = rows.filter(status=Grid.Status.ACTIVE)
     return {
         "grids": [_grid_out(grid) for grid in rows],
-        "people": accounts.staff() if editor else [],
+        "people": accounts.staff(_named(rows)) if editor else [],
         "can_edit": editor,
         "can_activate": has_action(user, "plans.rules"),
     }
