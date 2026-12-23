@@ -1,5 +1,5 @@
 import type { Room } from "./actions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { errorText } from "./strings";
 
@@ -167,15 +167,19 @@ export function usePickedInView<T extends HTMLElement>(mark: unknown) {
 // 49). Запас у края — тень и часть соседнего пункта: видно, что список идёт дальше. Полоса сверху
 // меняет высоту колонки, поэтому место проверяем и при смене размера.
 const LIST_EDGE = 24;
-export function useCurrentInView<T extends HTMLElement>(mark: unknown) {
+const CURRENT = '[aria-current="page"], [aria-current="true"], [aria-pressed="true"]';
+export function useCurrentInView<T extends HTMLElement>(mark: unknown, fit?: (box: T) => void) {
   const list = useRef<T>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = list.current;
     if (!box) return;
     const show = () => {
-      const item = box.querySelector<HTMLElement>('[aria-current="page"]');
+      fit?.(box);
+      const item = box.querySelector<HTMLElement>(CURRENT);
       if (!item) return;
       const [a, b] = [box.getBoundingClientRect(), item.getBoundingClientRect()];
+      // На телефоне открытый диалог закрывает список: спрятанный список не двигаем.
+      if (!a.height) return;
       if (b.top < a.top + LIST_EDGE) box.scrollTop -= a.top + LIST_EDGE - b.top;
       else if (b.bottom > a.bottom - LIST_EDGE) box.scrollTop += b.bottom - a.bottom + LIST_EDGE;
     };
@@ -184,8 +188,15 @@ export function useCurrentInView<T extends HTMLElement>(mark: unknown) {
     const size = new ResizeObserver(show);
     size.observe(box);
     return () => size.disconnect();
-  }, [mark]);
+  }, [mark, fit]);
   return list;
+}
+
+// Имена разделов стоят, пока все разделы входят по высоте (T62, круг 50). Мерить надо с именами:
+// без них входит почти всегда.
+export function fitNames(box: HTMLElement) {
+  box.removeAttribute("data-tight");
+  box.toggleAttribute("data-tight", box.scrollHeight > box.clientHeight);
 }
 
 // Лента диалога остаётся у последнего сообщения (T62, круг 49). Черновик агента, полоса «Проверка

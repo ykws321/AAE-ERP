@@ -244,7 +244,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
 
   for (const code of me.menu.filter((item) => !only || only.split(",").includes(item))) {
     await open(`#/${code}`);
-    const views = page.locator(phone ? ".view-chips button" : ".view-list button");
+    const views = page.locator(":is(.view-chips, .view-list) button:visible");
     const places = [];
     for (let at = 0; at < (await views.count()); at += 1) {
       await views.nth(at).click();

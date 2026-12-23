@@ -239,7 +239,7 @@ test("диалог: имя стоит в шапке до ответа и при 
   answers = { [`${API}/chat/dialogs`]: { items: [row], waiting: 0 } };
   const { default: Chat } = await import("./sections/Chat");
   const me = { menu: ["chat"], actions: [] };
-  await show(createElement(Chat, { me: me as never, startWith: 7 }));
+  await show(createElement(Chat, { me: me as never, start: { id: 7, text: "", kind: "" } }));
   await release("/chat/dialogs");
   const head = () => document.querySelector(".chat-top")!.textContent;
   expect(head()).toBe("Проба диалога");

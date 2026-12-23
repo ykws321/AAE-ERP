@@ -665,8 +665,19 @@ MUTATIONS = [
     # Экран дня (S46): менеджер видит только свои номера, блоки руководителя — по праву.
     (
         "apps/channels/service.py",
-        "channel__in=visible_channels(user), is_personal=False, is_staff=False)",
-        "is_personal=False, is_staff=False)",
+        'Dialog.objects.filter(channel__in=visible_channels(user)).select_related("client")',
+        'Dialog.objects.select_related("client")',
+    ),
+    # «Сообщения», список «Ждут ответа» (T62): чужие номера и личные диалоги не в счёт.
+    (
+        "apps/channels/service.py",
+        "    rows = Dialog.objects.filter(channel__in=visible_channels(user))\n    order",
+        "    rows = Dialog.objects.all()\n    order",
+    ),
+    (
+        "apps/channels/service.py",
+        "rows.filter(is_personal=False, is_staff=False)\n        .annotate(",
+        "rows.annotate(",
     ),
     (
         "apps/agent/service.py",

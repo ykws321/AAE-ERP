@@ -1148,19 +1148,27 @@ def set_stop(user, dialog_id: int, stop: bool, *, request=None) -> Dialog:
 
 
 def dialogs(
-    user, *, channel_id: int | None = None, query: str = "", kind: str = "", offset: int = 0
+    user,
+    *,
+    channel_id: int | None = None,
+    query: str = "",
+    kind: str = "",
+    offset: int = 0,
+    limit: int = PAGE,
 ):
-    """Диалоги номеров сотрудника. kind: «leads» — лиды, «clients» — клиенты (S70).
+    """Диалоги номеров сотрудника. kind: «leads» — лиды, «clients» — клиенты (S70), «waiting» —
+    клиент ждёт ответа, дольше всех ждёт первый: тот же счёт, что на экране дня (T62).
 
     Лид — диалог без карточки клиента или клиент с открытой сделкой лида, как у агента.
     Личный и служебный диалог не лид и не клиент: фильтр их убирает.
     """
-    rows = Dialog.objects.filter(channel__in=visible_channels(user)).select_related(
-        "channel", "client"
-    )
+    rows = Dialog.objects.filter(channel__in=visible_channels(user))
+    order = (F("last_at").desc(nulls_last=True), "-id")
     if channel_id:
         rows = rows.filter(channel_id=channel_id)
-    if kind:
+    if kind == "waiting":
+        rows, order = _awaiting_answer(rows), ("last_sent", "id")
+    elif kind:
         rows = rows.filter(is_personal=False, is_staff=False)
         lead = Q(client__isnull=True) | Q(client_id__in=deals.lead_client_ids())
         rows = rows.filter(lead) if kind == "leads" else rows.exclude(lead)
@@ -1175,7 +1183,7 @@ def dialogs(
             found |= Q(phone__contains=digits)
         rows = rows.filter(found)
     total = rows.count()
-    page = rows.order_by(F("last_at").desc(nulls_last=True), "-id")[offset : offset + PAGE]
+    page = rows.select_related("channel", "client").order_by(*order)[offset : offset + limit]
     return list(page), total
 
 
@@ -1183,12 +1191,11 @@ def dialogs(
 ANSWER_NORM_MINUTES = 120
 
 
-def unanswered(user, *, limit: int = 5) -> dict:
-    """Диалоги, где последнее сообщение — от клиента: он ждёт ответа. Личные и служебные диалоги
-    не в счёт.
+def _awaiting_answer(rows):
+    """Диалоги, где последнее сообщение — от клиента: он ждёт ответа. last_sent — с какого времени.
+    Личные и служебные диалоги не в счёт.
 
     Звонок, история чатов до входа номера и ответ, который не ушёл, не меняют ожидание.
-    late — сколько из них ждут дольше нормы. items — самые старые, для экрана дня.
     """
     last = (
         Message.objects.filter(dialog=OuterRef("pk"), history=False)
@@ -1196,14 +1203,21 @@ def unanswered(user, *, limit: int = 5) -> dict:
         .exclude(direction=Message.Direction.OUT, status=Message.Status.FAILED)
         .order_by("-sent_at", "-id")
     )
-    rows = (
-        Dialog.objects.filter(channel__in=visible_channels(user), is_personal=False, is_staff=False)
+    return (
+        rows.filter(is_personal=False, is_staff=False)
         .annotate(
             last_direction=Subquery(last.values("direction")[:1]),
             last_sent=Subquery(last.values("sent_at")[:1]),
         )
         .filter(last_direction=Message.Direction.IN)
-        .select_related("client")
+    )
+
+
+def unanswered(user, *, limit: int = 5) -> dict:
+    """Кто ждёт ответа, для экрана дня. late — сколько из них ждут дольше нормы. items — кто ждёт
+    дольше всех."""
+    rows = _awaiting_answer(
+        Dialog.objects.filter(channel__in=visible_channels(user)).select_related("client")
     )
     edge = timezone.now() - timedelta(minutes=ANSWER_NORM_MINUTES)
     return {

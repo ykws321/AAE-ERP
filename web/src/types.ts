@@ -359,6 +359,9 @@ export type ChatAlerts = {
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };
 
+// С чего открыть «Сообщения»: диалог, черновик ответа и вид списка рядом.
+export type ChatStart = { id: number | null; text: string; kind: string };
+
 export type ChatDialog = {
   id: number;
   channel_id: number;

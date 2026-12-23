@@ -1641,6 +1641,10 @@ p.note {
   list-style: none;
   border-top: 1px solid var(--line);
 }
+.chat-more {
+  display: grid;
+  padding: 12px 16px;
+}
 .chat-row {
   position: relative;
   display: grid;
@@ -6888,8 +6892,9 @@ select:not([multiple]):not([size]) {
   border: 1px solid var(--line);
   border-radius: var(--r-s);
 }
+/* Отказ стоит под кнопками, с их левого края. */
 .arrived-card > p.error {
-  grid-column: 1 / -1;
+  grid-column: 2;
   margin: 4px 0 0;
 }
 .arrived-card > svg {
@@ -6921,8 +6926,11 @@ select:not([multiple]):not([size]) {
    кнопки равной ширины. Мера — ширина карточки, а не экрана (T62, круг 25). */
 @container arrived (max-width: 390px) {
   .arrived-actions {
-    grid-column: 1 / -1;
     gap: 8px;
+  }
+  .arrived-actions,
+  .arrived-card > p.error {
+    grid-column: 1 / -1;
   }
   .arrived-actions .link {
     flex: 1 0 100%;

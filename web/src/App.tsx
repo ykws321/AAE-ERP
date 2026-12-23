@@ -47,6 +47,7 @@ import {
 import type { LockState, SessionEnd } from "./api";
 import { watchActivity } from "./activity";
 import type { Me } from "./api";
+import type { ChatStart } from "./types";
 import {
   OpenClient,
   OpenDialog,
@@ -59,7 +60,7 @@ import {
   rowMark,
 } from "./nav";
 import type { SectionViews } from "./nav";
-import { useCurrentInView, usePickedInView, useReveal } from "./hooks";
+import { fitNames, useCurrentInView, usePickedInView, useReveal } from "./hooks";
 import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
 import type { Place } from "./place";
 import Access from "./sections/Access";
@@ -716,14 +717,14 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
       next.pick(next.items[0].key);
   }, []);
   // Диалог, который раздел «Сообщения» открывает сразу: сотрудник нажал «Написать» в карточке.
-  const [chatStart, setChatStart] = useState<{ id: number; text: string } | null>(null);
+  const [chatStart, setChatStart] = useState<ChatStart | null>(null);
   // Счёт открытий: «Написать» из самих «Сообщений» открывает названный диалог заново.
   const [chatTurn, setChatTurn] = useState(0);
   // Карточка клиента и заказ поверх раздела. Переход в другой раздел закрывает их.
   const [clientOpen, setClientOpen] = useState<number | null>(null);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
-  const openDialog = useCallback((dialogId: number, text?: string) => {
-    setChatStart({ id: dialogId, text: text ?? "" });
+  const openDialog = useCallback((dialogId: number, text = "", kind = "") => {
+    setChatStart({ id: dialogId, text, kind });
     setChatTurn((turn) => turn + 1);
     setSection("chat");
     setClientOpen(null);
@@ -831,7 +832,8 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     if (shell.current) shell.current.scrollTop = 0;
     if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }, [section, current]);
-  const rail = useCurrentInView<HTMLElement>(`${section} ${wide}`);
+  const rail = useCurrentInView<HTMLElement>(`${section} ${wide}`, fitNames);
+  const viewsColumn = useCurrentInView<HTMLElement>(`${section} ${current}`);
   const shellClass = ["shell", column && "has-views", wide && "rail-wide"]
     .filter(Boolean)
     .join(" ");
@@ -895,7 +897,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           )}
         </aside>
         {column && (
-          <aside className="views" aria-label={t.shell.views}>
+          <aside className="views" aria-label={t.shell.views} ref={viewsColumn}>
             <p className="views-title">{sectionName(section, me.role)}</p>
             {views && <ViewList views={{ ...views, pick: pickView }} kind="column" />}
           </aside>
@@ -932,8 +934,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                             <Chat
                               key={chatTurn}
                               me={me}
-                              startWith={chatStart?.id}
-                              startText={chatStart?.text}
+                              start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
                             />
                           )}
                           {section === "console" && <Console />}
