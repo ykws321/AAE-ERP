@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileSpreadsheet } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { DOT, formatPhone, fromMapping, toMapping } from "../format";
+import { DOT, formatCount, formatPhone, fromMapping, toMapping } from "../format";
 import { t } from "../strings";
 import type { ImportData } from "../types";
 import { problemText } from "../hooks";
@@ -177,7 +177,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             {STAT_KEYS.map((key) => (
               <div key={key}>
                 <dt>{t.imports.stats[key]}</dt>
-                <dd className="num">{data.stats[key]}</dd>
+                <dd className="num">{formatCount(data.stats[key])}</dd>
               </div>
             ))}
           </dl>
@@ -189,7 +189,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
               <ul className="problems">
                 {Object.entries(data.stats.problems).map(([code, count]) => (
                   <li key={code}>
-                    <span className="num">{count}</span>
+                    <span className="num">{formatCount(count)}</span>
                     {t.importProblems[code] ?? code}
                   </li>
                 ))}
@@ -267,7 +267,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             {RESULT_KEYS.map((key) => (
               <div key={key}>
                 <dt>{t.imports.done[key]}</dt>
-                <dd className="num">{data.stats.result?.[key]}</dd>
+                <dd className="num">{formatCount(data.stats.result?.[key] ?? 0)}</dd>
               </div>
             ))}
           </dl>

@@ -1512,6 +1512,8 @@ export interface ClientOrders {
   // Лимит минус долг; условий нет — null (A-035).
   free_limit: string | null;
   orders: OrderRow[];
+  // Все заказы клиента, которые видит сотрудник: строк в orders не больше 5.
+  orders_total: number;
   frequent: {
     product_id: number;
     name: string;

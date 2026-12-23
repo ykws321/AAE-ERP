@@ -54,6 +54,7 @@ import PhoneLink from "./PhoneLink";
 
 const API = "/api/v1/site";
 const s = t.site;
+const PROBLEMS_SHOWN = 12;
 
 type Problems = Map<string, string>;
 type Change = (next: SiteContent) => void;
@@ -1265,12 +1266,15 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
         <div className="site-problems" role="alert">
           <b>{s.problemsHead}</b>
           <ul>
-            {state.problems.slice(0, 12).map((row) => (
+            {state.problems.slice(0, PROBLEMS_SHOWN).map((row) => (
               <li key={`${row.path}:${row.code}`}>
                 {pathLabel(row.path, draft)}: {fieldProblemText(row.code)}
               </li>
             ))}
           </ul>
+          {state.problems.length > PROBLEMS_SHOWN && (
+            <p>{s.problemsMore(state.problems.length - PROBLEMS_SHOWN)}</p>
+          )}
         </div>
       )}
     </div>

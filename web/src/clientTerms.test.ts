@@ -9,7 +9,15 @@ import { t } from "./strings";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const orders = {
-  ...{ terms: null, rhythm: null, orders: [], debt: "0", overdue: "0", overdue_orders: 0 },
+  ...{
+    terms: null,
+    rhythm: null,
+    orders: [],
+    orders_total: 0,
+    debt: "0",
+    overdue: "0",
+    overdue_orders: 0,
+  },
   ...{ free_limit: null, can_terms: true, can_order: false },
 };
 vi.mock("./api", async (load) => ({

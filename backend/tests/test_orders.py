@@ -678,6 +678,26 @@ def test_repeat_order_takes_current_prices_and_skips_gone_products(client, peopl
 # --- Права и видимость -----------------------------------------------------------------------
 
 
+def test_client_card_names_all_orders_the_person_sees(client, people, cafe):
+    """Карточка показывала 5 последних заказов и молчала об остальных (T62, круг 66). Число — только
+    о заказах, которые видит этот сотрудник: чужие менеджеру не считаются."""
+
+    def add(buyer, owner):
+        return Order.objects.create(client=buyer, owner=people[owner], stage_at=timezone.now())
+
+    own = [add(cafe, "manager") for _ in range(6)]
+    add(cafe, "head")
+    add(Client.objects.create(name="Другой", name_key="другой"), "manager")
+    chat.login(client, people["manager"])
+    shown = client.get(f"{API}/clients/{cafe.pk}").json()
+    assert shown["orders_total"] == 6
+    assert [row["id"] for row in shown["orders"]] == [row.pk for row in own[:0:-1]]
+    rest = client.get(f"{API}/list", {"client_id": cafe.pk, "offset": 5}).json()
+    assert (rest["total"], [row["id"] for row in rest["items"]]) == (6, [own[0].pk])
+    chat.login(client, people["head"])
+    assert client.get(f"{API}/clients/{cafe.pk}").json()["orders_total"] == 7
+
+
 def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe):
     order = confirmed(client, people, kinds, shop, cafe)
     number = order["id"]

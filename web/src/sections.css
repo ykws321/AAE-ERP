@@ -2641,11 +2641,6 @@ p.qr-done {
   .toolbar.report-tools:has(> .ghost) > select {
     flex-basis: 100%;
   }
-  .toolbar.report-tools > select {
-    flex: 1 1 110px;
-    width: auto;
-    min-width: 0;
-  }
   /* Кнопка в шапке 1 и стоит своей строкой: места хватает, поэтому она с подписью. */
   .ghost.tight:not(
       .head-actions:not(:has(> :not(.head-slot) ~ :not(.head-slot), > .head-slot > *)) > :not(.slim)
@@ -2767,10 +2762,12 @@ p.qr-done {
     flex-basis: 100%;
     max-width: none;
   }
-  /* Фильтры: 2 в строке, третий переходит ниже. Текст выбора не режется. */
+  /* Фильтры: 2 в строке, третий переходит ниже. Поле берёт ширину своего выбора: при равных полях
+     «Прошлый месяц» и «Ожидаем ответа» теряли конец слова (T62, круг 66). */
   .toolbar select {
-    flex: 1 1 140px;
-    min-width: 0;
+    flex: 1 1 auto;
+    min-width: 140px;
+    field-sizing: content;
   }
   .toolbar select:not([multiple]):not([size]) {
     padding-inline: 12px 26px;
@@ -4758,8 +4755,9 @@ a.ghost.with-icon {
 .rows.orders .row {
   grid-template-columns:
     /* 104 px — сумма «987 654 321 ₸» целиком: многоточие в деньгах прячет цифры. */
+    /* 128 px — дата с годом «22.12.2026 12:21»: так стоят заказы прошлых лет (T62, круг 66). */
     64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(104px, 1fr) minmax(0, 1.2fr)
-    108px;
+    128px;
 }
 /* Роль без цен: колонки «Сумма» нет, а не пустая. */
 .rows.orders.no-sum > * > :nth-child(4) {
@@ -4768,7 +4766,7 @@ a.ghost.with-icon {
 @media (min-width: 861px) {
   .rows.orders.no-sum .rows-head,
   .rows.orders.no-sum .row {
-    grid-template-columns: 64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(0, 1.4fr) 108px;
+    grid-template-columns: 64px minmax(0, 2.4fr) minmax(108px, 1fr) minmax(0, 1.4fr) 128px;
   }
 }
 /* Сумма стоит справа, имя менеджера за ней — слева: без зазора «0 ₸ Имя» читается слитно. */
@@ -4944,6 +4942,12 @@ p.order-cancelled {
 .order-search .search {
   max-width: none;
 }
+/* Примечание стоит под списком подбора, а не липнет к его рамке. */
+.search-cut {
+  padding-top: 6px;
+  margin: 0;
+}
+
 .order-found {
   display: grid;
   gap: 2px;
@@ -5361,6 +5365,10 @@ dl.props dd > .link.with-icon {
   gap: 2px;
   min-width: 0;
 }
+/* Кнопки заказа стоят между долгом и списком заказов. */
+.orders-part > .deal-ends {
+  margin: 12px 0;
+}
 .orders-part small {
   font-size: var(--t-s);
   color: var(--ink-2);
@@ -5413,12 +5421,12 @@ p.order-debt {
     .rows.orders .rows-head,
     .rows.orders .row {
       /* 172 px — метка «оплата до 08.12.2026» целиком. */
-      grid-template-columns: 40px minmax(172px, 2.2fr) 104px 104px minmax(0, 1.2fr) 88px;
+      grid-template-columns: 40px minmax(172px, 2.2fr) 104px 104px minmax(0, 1.2fr) 128px;
       column-gap: 12px;
     }
     .rows.orders.no-sum .rows-head,
     .rows.orders.no-sum .row {
-      grid-template-columns: 40px minmax(172px, 2.2fr) 104px minmax(0, 1.4fr) 88px;
+      grid-template-columns: 40px minmax(172px, 2.2fr) 104px minmax(0, 1.4fr) 128px;
     }
   }
   /* Ещё уже: номер и дата встают под имя клиента, как на телефоне. Иначе менеджеру остаётся 60 px,

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, fold, formatMoment } from "../format";
+import { DOT, fold, formatCount, formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
@@ -168,7 +168,11 @@ function IndustryEditor(props: {
                       }
                     />
                     <span>{group.name || p.noGroup}</span>
-                    {group.count > 0 ? <small className="num">{group.count}</small> : <GoneMark />}
+                    {group.count > 0 ? (
+                      <small className="num">{formatCount(group.count)}</small>
+                    ) : (
+                      <GoneMark />
+                    )}
                   </label>
                 </li>
               ))}

@@ -12,6 +12,7 @@ import {
   usePulse,
   useSearch,
   useSize,
+  PICK,
 } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
@@ -28,6 +29,7 @@ import {
   SearchNote,
   SectionHead,
   TextField,
+  SearchCut,
 } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
@@ -299,7 +301,7 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
   const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: 8 }).then((page) => page.items),
+    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
   );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -393,6 +395,7 @@ export function SampleForm(props: { dealId: number; onClose: (changed: boolean) 
             ))}
           </div>
         )}
+        <SearchCut search={search} limit={PICK.few} />
         <TextField label={s.note} value={note} onChange={setNote} />
         {error && <ErrorLine text={error} />}
         <div className="actions">

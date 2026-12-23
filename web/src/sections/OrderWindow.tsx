@@ -24,7 +24,7 @@ import { browserStore as storage } from "../browser";
 import { ApiError, getJson, isChanged, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
-import { afterMove, problemText, useAgain, usePickedInView, useSearch } from "../hooks";
+import { afterMove, problemText, useAgain, usePickedInView, useSearch, PICK } from "../hooks";
 import {
   isNoLink,
   OUTBOX_EVENT,
@@ -86,6 +86,7 @@ import {
   MoneyInput,
   Reading,
   SearchNote,
+  SearchCut,
 } from "../ui";
 import { UndoRow } from "../UndoBar";
 import type { Fault } from "../ui";
@@ -230,6 +231,7 @@ function ProductSearch(props: {
           ))}
         </ul>
       )}
+      <SearchCut search={search} limit={PICK.products} />
     </div>
   );
 }

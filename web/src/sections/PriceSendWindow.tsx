@@ -3,11 +3,11 @@ import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { DOT, formatDate, today } from "../format";
-import { problemText, useSearch } from "../hooks";
+import { problemText, useSearch, PICK } from "../hooks";
 import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal, SearchNote } from "../ui";
+import { ErrorLine, Modal, SearchNote, SearchCut } from "../ui";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -91,6 +91,7 @@ export default function PriceSendWindow(props: {
                 ))}
               </ul>
             )}
+            <SearchCut search={search} limit={PICK.clients} />
           </>
         )}
         {client && (

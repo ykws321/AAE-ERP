@@ -25,7 +25,7 @@ export const TEXT_KINDS = new Set(["text", "reason"]);
 export function asCards(columns: { kind: string }[]): boolean {
   return columns.length > 3 || columns.filter((one) => TEXT_KINDS.has(one.kind)).length > 1;
 }
-export const PERIODS = ["month", "last_month", "days30", "year", "custom"] as const;
+export const PERIODS = ["month", "last_month", "days30", "year", "last_year", "custom"] as const;
 export type Preset = (typeof PERIODS)[number];
 
 function iso(day: Date): string {
@@ -45,6 +45,7 @@ export function periodOf(preset: Preset, today: string): { from: string; to: str
   }
   if (preset === "days30") return { from: iso(new Date(year, month - 1, day - 29)), to: today };
   if (preset === "year") return { from: `${year}-01-01`, to: today };
+  if (preset === "last_year") return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
   return { from: iso(new Date(year, month - 1, 1)), to: iso(now) };
 }
 

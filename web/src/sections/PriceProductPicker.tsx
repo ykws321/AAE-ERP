@@ -2,10 +2,10 @@ import { DOT } from "../format";
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { getJson } from "../api";
-import { useSearch } from "../hooks";
+import { useSearch, PICK } from "../hooks";
 import { t } from "../strings";
 import type { PriceProduct } from "../types";
-import { SearchNote } from "../ui";
+import { SearchNote, SearchCut } from "../ui";
 
 const p = t.prices;
 
@@ -53,6 +53,7 @@ export default function PriceProductPicker(props: {
           ))}
         </ul>
       )}
+      <SearchCut search={search} limit={PICK.products} />
     </div>
   );
 }

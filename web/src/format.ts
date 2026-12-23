@@ -46,25 +46,33 @@ export function formatDate(day: string | null): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
 
-// Момент ISO → «30.11.2026 18:45»: журнал хранит записи годами.
+// Момент ISO → «30.11.2026 18:45»: журнал хранит записи годами. Плохой момент даёт пустую строку.
+// Между датой и временем неразрывный пробел: в узкой карточке время не уходит на строку ниже.
 export function formatStamp(moment: string | null): string {
   const date = new Date(moment ?? "");
   if (!moment || Number.isNaN(date.getTime())) return "";
-  return formatMoment(moment).replace("\u00a0", `.${companyClock(date).getUTCFullYear()}\u00a0`);
+  const [day, time] = toLocalInput(date).split("T");
+  return `${day.slice(8)}.${day.slice(5, 7)}.${day.slice(0, 4)}\u00a0${time}`;
 }
 
-// Момент ISO → «30.11 18:45». Плохой момент даёт пустую строку.
-// Между датой и временем неразрывный пробел: в узкой карточке время не уходит на строку ниже.
-export function formatMoment(moment: string | null): string {
-  const date = new Date(moment ?? "");
-  if (!moment || Number.isNaN(date.getTime())) return "";
-  const [day, time] = toLocalInput(date).split("T");
-  return `${day.slice(8)}.${day.slice(5, 7)}\u00a0${time}`;
+// Момент ISO → «30.11 18:45», а не этого года — «30.11.2024 18:45». CRM хранит заказы и переписку
+// годами: заказ за январь 2024 года выглядел как январский заказ этого года (T62, круг 66).
+export function formatMoment(moment: string | null, now: Date = new Date()): string {
+  const stamp = formatStamp(moment);
+  const year = `.${today(now).slice(0, 4)}\u00a0`;
+  return stamp.replace(year, "\u00a0");
+}
+
+// Момент для узкого списка: «22.12 16:36», а не этого года — «22.12.2026» без времени, той же
+// ширины. С годом и временем в списке диалогов номер клиента терял конец (T62, круг 66).
+export function formatShort(moment: string | null, now?: Date): string {
+  const [day, time] = formatMoment(moment, now).split("\u00a0");
+  return day.length > 5 || !time ? day : `${day}\u00a0${time}`;
 }
 
 // «Принята: 22.12 16:36»: дата стоит на 1 строке со своей подписью. Нет момента — пустая строка.
-export function momentFact(label: string, moment: string | null): string {
-  const text = formatMoment(moment);
+export function momentFact(label: string, moment: string | null, now?: Date): string {
+  const text = formatMoment(moment, now);
   return text && `${label}:\u00a0${text}`;
 }
 

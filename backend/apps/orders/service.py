@@ -84,6 +84,7 @@ GRAM = Decimal("0.001")
 LIST_LIMIT = 50
 ATTENTION_LIMIT = 500  # «Ждут вас»: число раздела — длина списка, поэтому предел далеко (T62)
 FREQUENT = 12
+LAST_ORDERS = 5  # последние заказы в карточке клиента
 # Упаковка в другой единице: 500 г при базовой единице кг дают 0,5 кг.
 UNIT_FACTORS = {("г", "кг"): Decimal("0.001"), ("мл", "л"): Decimal("0.001")}
 # Проверки заказа. block — заказ не уходит. approval — заказ ждёт решения РОП.
@@ -1646,10 +1647,8 @@ def client_summary(user, client_id: int) -> dict:
     # Свободный лимит (A-035): лимит минус долг, не меньше 0. Лимит 0 — отсрочки в долг нет,
     # свободно 0. Условий нет — нет и лимита: None.
     free = max(terms.credit_limit - owed["debt"], Decimal(0)) if terms else None
-    last = list(
-        _counted(visible(user).filter(client=client).select_related("client", "owner"))
-        .order_by("-id")[:5]
-    )  # fmt: skip
+    own = visible(user).filter(client=client)
+    last = list(_counted(own.select_related("client", "owner")).order_by("-id")[:LAST_ORDERS])
     return {
         "client_id": client.pk,
         "client_name": client.name,
@@ -1657,6 +1656,8 @@ def client_summary(user, client_id: int) -> dict:
         **owed,
         "free_limit": free,
         "orders": [row_out(row) for row in last],
+        # Сколько всего: экран показывает последние и раскрывает остальные (T62, круг 66).
+        "orders_total": own.count(),
         "frequent": frequent(client.pk),
         "rhythm": deals.rhythm_view(client.pk),
         "can_terms": has_action(user, "orders.terms"),
@@ -1766,7 +1767,7 @@ def find_products(query: str, price_type_id: int | None, *, product_id: int | No
         found = catalog.order_products([product_id]).get(product_id)
         rows = [found] if found else []
     else:
-        rows, _ = catalog.search_products(query, limit=20)
+        rows, _ = catalog.search_products(query, limit=catalog.PICK_ROWS)
     view = stock_view([SimpleNamespace(product_id=row.pk) for row in rows], docs) if rows else {}
     both = stock_both([row.pk for row in rows]) if rows else {}
     return [product_out(product, price_type_id, view.get(product.pk), both.get(product.pk))
@@ -1795,7 +1796,7 @@ def product_out(product, price_type_id: int | None, stock=None, both=None) -> di
 
 
 def find_clients(query: str) -> list[dict]:
-    rows, _ = clients.search_clients(query, limit=8)
+    rows, _ = clients.search_clients(query, limit=clients.PICK_ROWS)
     return [{"id": row.pk, "name": row.name, "city": row.city} for row in rows]
 
 

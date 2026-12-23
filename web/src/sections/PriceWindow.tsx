@@ -108,6 +108,9 @@ export default function PriceWindow(props: {
             );
           })}
         </fieldset>
+        {page && page.items.length < page.total && (
+          <p className="muted num">{t.listEnd(page.items.length, page.total)}</p>
+        )}
         <div className="actions">
           <button className="ghost" type="button" onClick={props.onClose}>
             {t.chat.cancel}

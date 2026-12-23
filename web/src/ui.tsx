@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { CircleHelp, Ellipsis, Eye, EyeOff, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
-import { groupSum } from "./format";
+import { formatCount, groupSum } from "./format";
 import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
@@ -51,7 +51,7 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
   const row = usePickedInView<HTMLDivElement>(open?.key);
   const count = (column: StageColumn) => (
     <span className="num">
-      {column.total}
+      {formatCount(column.total)}
       {column.note && `\u00a0· ${column.note}`}
     </span>
   );
@@ -67,7 +67,7 @@ export function StageBoard(props: { label: string; columns: StageColumn[] }) {
               onClick={() => setPicked(column.key)}
             >
               {column.title}
-              <span className="num">{column.total}</span>
+              <span className="num">{formatCount(column.total)}</span>
             </button>
           ))}
         </div>
@@ -651,6 +651,13 @@ export function SearchNote(props: { search: Searched<unknown>; none: string; lef
       {line}
     </p>
   );
+}
+
+// Подбор отдаёт первые строки ответа и молчал об этом: нужного товара в них нет — и человек
+// решал, что товара нет в каталоге (T62, круг 66). limit — сколько строк отдаёт сервер.
+export function SearchCut({ search, limit }: { search: Searched<unknown>; limit: number }) {
+  if (search.rows.length < limit) return null;
+  return <p className="muted search-cut">{t.lookup.cut}</p>;
 }
 
 // Поле пароля с кнопкой «показать». Человек видит, что он ввёл.

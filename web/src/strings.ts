@@ -101,6 +101,7 @@ export const t = {
     noProduct: "Товар не найден. Измените поиск.",
     noClient: "Клиент не найден. Измените поиск.",
     taken: "Всё найденное уже в списке.",
+    cut: "Показаны первые строки. Нужной нет\u00a0— уточните поиск.",
   },
   // «Вернуть» после шага в 1 нажатие (T62, D-237): что сделано.
   undo: {
@@ -121,10 +122,10 @@ export const t = {
   // Состав шаблона прайса: части, которых больше нет, экран убирает и называет.
   priceDropped: (industries: number, types: number, groups: number, products: number) =>
     `В шаблоне было то, чего больше нет: ${[
-      industries && `индустрий\u00a0—\u00a0${industries}`,
-      types && `типов цены\u00a0—\u00a0${types}`,
-      groups && `рубрик\u00a0—\u00a0${groups}`,
-      products && `товаров\u00a0—\u00a0${products}`,
+      industries && `индустрий\u00a0—\u00a0${formatCount(industries)}`,
+      types && `типов цены\u00a0—\u00a0${formatCount(types)}`,
+      groups && `рубрик\u00a0—\u00a0${formatCount(groups)}`,
+      products && `товаров\u00a0—\u00a0${formatCount(products)}`,
     ]
       .filter(Boolean)
       .join(", ")}. Проверьте состав прайса до отправки и сохраните шаблон.`,
@@ -171,7 +172,7 @@ export const t = {
     closeOthers: "Закрыть все другие входы",
     closeAll: "Закрыть все входы",
     none: "Открытых входов нет.",
-    more: (count: number) => `Показать ещё\u00a0${count}`,
+    more: (count: number) => `Показать ещё\u00a0${formatCount(count)}`,
   },
   // «Смотреть как» (S96).
   viewAs: {
@@ -710,7 +711,7 @@ export const t = {
       "Сотрудник войдёт по паролю и настроит код заново. Сбрасывайте код, если сотрудник потерял телефон. Продолжить?",
     codeResetDone: "Код сброшен. Сотрудник войдёт по паролю и снова настроит код.",
     add: "Добавить сотрудника",
-    count: (total: number) => `Сотрудников:\u00a0${total}`,
+    count: (total: number) => `Сотрудников:\u00a0${formatCount(total)}`,
     columns: {
       person: "Сотрудник",
       role: "Роль",
@@ -848,7 +849,7 @@ export const t = {
   more: "Показать ещё",
   // Предел списка: остальное находит поиск или другой вид.
   listEnd: (shown: number, total: number) =>
-    `Показано:\u00a0${shown} из\u00a0${total}. Остальные найдёт поиск.`,
+    `Показано:\u00a0${formatCount(shown)} из\u00a0${formatCount(total)}. Остальные найдёт поиск.`,
   close: "Закрыть",
   leaveTyped: "Закрыть окно? То, что вы ввели, не сохранится.",
   back: "Назад",
@@ -873,9 +874,9 @@ export const t = {
     searchHint: "Имя, телефон или БИН",
     allCities: "Все города",
     allStatuses: "Все статусы",
-    count: (total: number) => `Клиентов:\u00a0${total}`,
-    allCount: (total: number) => `Всего:\u00a0${total}`,
-    leadCount: (total: number) => `Лидов:\u00a0${total}`,
+    count: (total: number) => `Клиентов:\u00a0${formatCount(total)}`,
+    allCount: (total: number) => `Всего:\u00a0${formatCount(total)}`,
+    leadCount: (total: number) => `Лидов:\u00a0${formatCount(total)}`,
     importButton: "Загрузить из Excel",
     newButton: "Новый клиент",
     edit: "Изменить",
@@ -913,7 +914,7 @@ export const t = {
       lastContact: "Последний контакт",
       manager: "Менеджер",
     },
-    morePhones: (count: number) => `ещё\u00a0${count}`,
+    morePhones: (count: number) => `ещё\u00a0${formatCount(count)}`,
     noPhone: "нет телефона",
     card: {
       contacts: "Телефоны",
@@ -951,6 +952,8 @@ export const t = {
       ask: "Запросить акт",
       hint: "1С сформирует акт сверки за период. Файл появится здесь через 5–15\u00a0минут.",
       empty: "Актов ещё не было.",
+      // Сервер отдаёт 5 последних актов.
+      last: "Здесь 5\u00a0последних актов. Прежний период запросите заново.",
       period: (start: string, end: string) => `${start} – ${end}`,
       status: {
         queued: "ждёт обмена с\u00a01С",
@@ -986,7 +989,7 @@ export const t = {
     skipColumn: "Не загружать",
     noTitle: (number: number) => `Колонка ${number}`,
     cityFromSheet: "Город брать из названия листа",
-    sheets: (count: number) => `Листов:\u00a0${count}`,
+    sheets: (count: number) => `Листов:\u00a0${formatCount(count)}`,
     check: "Проверить",
     checking: "Проверка…",
     stats: {
@@ -1000,10 +1003,11 @@ export const t = {
     problemsTitle: "Замечания",
     noProblems: "Замечаний нет.",
     onlyProblems: "Только строки с\u00a0замечаниями",
-    sample: (shown: number, total: number) => `Показано строк:\u00a0${shown} из ${total}`,
+    sample: (shown: number, total: number) =>
+      `Показано строк:\u00a0${formatCount(shown)} из ${formatCount(total)}`,
     rowPlace: (sheet: string, number: number) =>
       sheet ? `${sheet}, строка ${number}` : `Строка ${number}`,
-    commit: (count: number) => `Загрузить клиентов:\u00a0${count}`,
+    commit: (count: number) => `Загрузить клиентов:\u00a0${formatCount(count)}`,
     committing: "Загрузка…",
     doneTitle: "Загрузка выполнена",
     done: {
@@ -1173,9 +1177,10 @@ export const t = {
     scopeMine: "Мои",
     scopeAll: "Все",
     empty: "Сделок на этом этапе нет.",
-    funnelOption: (title: string, total: number) => `${title}\u00a0· ${total}`,
+    funnelOption: (title: string, total: number) => `${title}\u00a0· ${formatCount(total)}`,
     funnelElsewhere: "В этой воронке открытых сделок нет. Они есть здесь:",
-    closed30: (won: number, lost: number) => `За 30\u00a0дней: успех ${won}, отказ ${lost}.`,
+    closed30: (won: number, lost: number) =>
+      `За 30\u00a0дней: успех ${formatCount(won)}, отказ ${formatCount(lost)}.`,
     due: (moment: string) => `срок ${moment}`,
     dueLine: (moment: string) => `Срок ${moment}`,
     overdue: "срок прошёл",
@@ -1222,7 +1227,7 @@ export const t = {
     },
     payments: "Проверка оплат",
     paymentsLine: (count: number) =>
-      `Без отметки и обещано на сегодня:\u00a0${count}. Отметьте оплату до конца дня.`,
+      `Без отметки и обещано на сегодня:\u00a0${formatCount(count)}. Отметьте оплату до конца дня.`,
     openPayments: "Открыть «Проверку оплат»",
     purchaseLine: "Спрос, остаток 1С и сколько заказать по каждому товару.",
     openPurchase: "Открыть «Что закупить»",
@@ -1232,11 +1237,11 @@ export const t = {
     today: "Сегодня",
     leads: "Новые лиды",
     orders: "Заказы ждут вас",
-    ordersMore: (count: number) => `Ещё\u00a0${count}\u00a0— в разделе «Заказы».`,
+    ordersMore: (count: number) => `Ещё\u00a0${formatCount(count)}\u00a0— в разделе «Заказы».`,
     idle: "Сделки без задачи",
     quiet: (names: string[]) => `Пусто: ${names.join(", ").toLowerCase()}.`,
     summary: (open: number, later: number) =>
-      `Открытых сделок:\u00a0${open}. Задач на другие дни:\u00a0${later}.`,
+      `Открытых сделок:\u00a0${formatCount(open)}. Задач на другие дни:\u00a0${formatCount(later)}.`,
     idleHint:
       "Каждая открытая сделка имеет следующую задачу. Поставьте задачу или закройте сделку.",
     numberPaused: (title: string, reason: string, moment: string) =>
@@ -1247,10 +1252,10 @@ export const t = {
     dialogs: "Ждут ответа",
     dialogsNone: "Все клиенты получили ответ.",
     dialogsLate: (count: number, minutes: number) =>
-      `Ждут дольше ${minutes % 60 === 0 ? `${minutes / 60}\u00a0ч` : `${minutes}\u00a0мин`}:\u00a0${count}.`,
+      `Ждут дольше ${minutes % 60 === 0 ? `${minutes / 60}\u00a0ч` : `${minutes}\u00a0мин`}:\u00a0${formatCount(count)}.`,
     waiting: (moment: string) => `ждёт с ${moment}`,
-    more: (count: number) => `Ещё\u00a0${count}\u00a0— в разделе «Сообщения».`,
-    drafts: (count: number) => `Черновики агента ждут проверки:\u00a0${count}.`,
+    more: (count: number) => `Ещё\u00a0${formatCount(count)}\u00a0— в разделе «Сообщения».`,
+    drafts: (count: number) => `Черновики агента ждут проверки:\u00a0${formatCount(count)}.`,
     openChat: "Открыть «Сообщения»",
     load: "Нагрузка отдела",
     loadName: "Сотрудник",
@@ -1289,7 +1294,7 @@ export const t = {
       ])}`,
     campaigns: "Кампании ждут утверждения",
     claims: "Претензии ждут решения",
-    claimsLate: (count: number) => `за сроком:\u00a0${count}`,
+    claimsLate: (count: number) => `за сроком:\u00a0${formatCount(count)}`,
     inTime: "все в\u00a0сроке",
     agentSent: "Агент ответил сам",
     agentHandoffs: "Агент передал людям",
@@ -1298,11 +1303,11 @@ export const t = {
     missing: (days: number) => `Товара не было за ${days}\u00a0дн.`,
     missingHint: "Строки заказов с отметкой «Товара нет» при сборке. Это спрос для закупа.",
     missingLine: (clients: number, lines: number) =>
-      `клиентов:\u00a0${clients}\u00a0· строк:\u00a0${lines}`,
+      `клиентов:\u00a0${formatCount(clients)}\u00a0· строк:\u00a0${formatCount(lines)}`,
     missingNone: "Склад не отмечал «Товара нет».",
-    waitingList: (count: number) => `Лист ожидания, клиентов:\u00a0${count}.`,
+    waitingList: (count: number) => `Лист ожидания, клиентов:\u00a0${formatCount(count)}.`,
     funnel: (name: string) => `Воронка «${name}»`,
-    stageLate: (count: number) => `просрочено:\u00a0${count}`,
+    stageLate: (count: number) => `просрочено:\u00a0${formatCount(count)}`,
     openFunnel: "Открыть воронку",
     // Деньги компании (S47): подпись и пометка плитки по ключу метрики отчётов.
     moneyLabels: {
@@ -1386,7 +1391,8 @@ export const t = {
     newCriteria: "Новые критерии",
     editCriteria: "Изменить критерии",
     upload: "Загрузить файл 2ГИС",
-    touch: (count: number) => (count ? `Написать первым:\u00a0${count}` : "Написать первым"),
+    touch: (count: number) =>
+      count ? `Написать первым:\u00a0${formatCount(count)}` : "Написать первым",
     rules: (parts: string[]) => parts.join(DOT),
     ruleRating: (value: number) => `рейтинг от\u00a0${String(value).replace(".", ",")}`,
     ruleReviews: (value: number) => `отзывов от\u00a0${value}`,
@@ -1406,7 +1412,7 @@ export const t = {
     fitYes: "Подходят критериям",
     fitNo: "Не подходят",
     searchHint: "Название, город, телефон",
-    count: (total: number) => `Компаний:\u00a0${total}`,
+    count: (total: number) => `Компаний:\u00a0${formatCount(total)}`,
     nothing: "Компаний нет. Загрузите файл 2ГИС.",
     nothingRead: "Компаний пока нет. Список загружает РОП.",
     nothingFound: "По этому запросу компаний нет.",
@@ -1461,21 +1467,21 @@ export const t = {
     fileCityHint: "Если в файле нет колонки «Город». Выгрузка 2ГИС\u00a0— 1 файл на город.",
     uploadRun: "Загрузить",
     uploaded: (rows: number, added: number, again: number, base: number, fit: number) =>
-      `Строк ${rows}: новых ${added}, повторов ${again}, уже в базе ${base}, подходят ${fit}.`,
+      `Строк ${formatCount(rows)}: новых ${formatCount(added)}, повторов ${formatCount(again)}, уже в базе ${formatCount(base)}, подходят ${formatCount(fit)}.`,
     // Первое касание.
     touchTitle: "Первое касание",
     touchHint:
       "1\u00a0сообщение с номера WhatsApp в лимит «новые номера в день». Система создаёт карточку лида и сделку «Новый клиент». Тому, кто не ответил на первое сообщение, система второй раз не пишет.",
     channel: "Номер",
     channelLeft: (title: string, used: number, limit: number) =>
-      `${title}\u00a0— сегодня ${used} из ${limit}`,
+      `${title}\u00a0— сегодня ${formatCount(used)} из ${formatCount(limit)}`,
     noChannels: "Нет вашего номера WhatsApp в режиме «чтение и отправка».",
     text: "Текст сообщения",
     textHint: (mark: string) => `${mark}\u00a0— название компании.`,
     textStart:
       "Здравствуйте! Это AlmatyAgroExport, сырьё для кондитерских и пекарен. Подскажите, кто у вас отвечает за закупку?",
     send: "Написать",
-    sent: (count: number) => `Ушло в очередь номера:\u00a0${count}.`,
+    sent: (count: number) => `Ушло в очередь номера:\u00a0${formatCount(count)}.`,
     skipped: {
       not_ready: "не подходит или уже обработана",
       new_limit: "сверх лимита номера",
@@ -1485,7 +1491,7 @@ export const t = {
       client_stopped: "просила «стоп»",
       number_paused: "номер на паузе",
     } as Record<string, string>,
-    skippedLine: (reason: string, count: number) => `${reason}:\u00a0${count}`,
+    skippedLine: (reason: string, count: number) => `${reason}:\u00a0${formatCount(count)}`,
   },
   agentReviews: {
     match: "Совпадает",
@@ -1652,7 +1658,8 @@ export const t = {
     effortHint:
       "Сколько модель думает перед ответом. Для переписки с клиентом подходит средний. Выше\u00a0— дольше и дороже.",
     limit: "Запросов к\u00a0модели в\u00a0день",
-    today: (count: number, limit: number) => `Сегодня:\u00a0${count} из ${limit}`,
+    today: (count: number, limit: number) =>
+      `Сегодня:\u00a0${formatCount(count)} из ${formatCount(limit)}`,
     noKey: "Рабочего ключа модели ИИ нет. Агент начнёт работу после ввода ключа.",
     save: "Сохранить",
     saved: "Сохранено",
@@ -1679,7 +1686,7 @@ export const t = {
     stopped: (when: string, who: string) =>
       who ? `Агент остановлен ${when}\u00a0· ${who}.` : `Агент остановлен ${when}.`,
     working: (learn: number, draft: number, auto: number) =>
-      `Работают: обучение ${learn}, черновики ${draft}, сам ${auto}.`,
+      `Работают: обучение ${formatCount(learn)}, черновики ${formatCount(draft)}, сам ${formatCount(auto)}.`,
     tabs: {
       launches: "Запуски",
       review: "Разбор",
@@ -1728,7 +1735,7 @@ export const t = {
     } as Record<string, string>,
     skillVersion: (number: number) => `версия ${number}`,
     skillNoActive: "нет рабочей версии",
-    skillVersions: (count: number) => `версий:\u00a0${count}`,
+    skillVersions: (count: number) => `версий:\u00a0${formatCount(count)}`,
     skillTasks: (names: string) => `Задачи: ${names}`,
     skillOwnTasks: "Работает у агентов, где выбран.",
     newSkill: "Новый скилл",
@@ -1748,9 +1755,10 @@ export const t = {
     probeStart: "Проба на 20 диалогах",
     probeHint:
       "Агент пишет ответы в стол по этой версии. Клиент их не видит. Разбор ответов\u00a0— во вкладке «Разбор».",
-    probeState: (dialogs: number, of: number) => `Проба:\u00a0${dialogs} из ${of} диалогов`,
+    probeState: (dialogs: number, of: number) =>
+      `Проба:\u00a0${formatCount(dialogs)} из ${formatCount(of)} диалогов`,
     probeReviews: (match: number, differs: number, critical: number) =>
-      `Разбор: совпадает ${match}, отличается ${differs}, критичных ${critical}`,
+      `Разбор: совпадает ${formatCount(match)}, отличается ${formatCount(differs)}, критичных ${formatCount(critical)}`,
     activate: "Сделать рабочей",
     activateAsk: "Версия пойдёт во все ответы агента. Сделать её рабочей?",
     activateHint:
@@ -1761,9 +1769,9 @@ export const t = {
     goOnComplaint: "работа дальше",
     author: "Создал",
     stats: (dialogs: number, today: number, answers: number, handoffs: number) =>
-      `Диалогов:\u00a0${dialogs}, сегодня ${today}. Ответов:\u00a0${answers}. Передач человеку:\u00a0${handoffs}.`,
+      `Диалогов:\u00a0${formatCount(dialogs)}, сегодня ${formatCount(today)}. Ответов:\u00a0${formatCount(answers)}. Передач человеку:\u00a0${formatCount(handoffs)}.`,
     draftStats: (used: number, clean: number) =>
-      `Черновиков с ответом сотрудника:\u00a0${used}, без правок:\u00a0${clean}.`,
+      `Черновиков с ответом сотрудника:\u00a0${formatCount(used)}, без правок:\u00a0${formatCount(clean)}.`,
     pause: "Пауза",
     goOn: "Продолжить",
     turnOff: "Выключить",
@@ -1832,7 +1840,7 @@ export const t = {
     allSkills: "Все скиллы",
     allReviews: "Все оценки",
     noted: "С\u00a0комментарием РОП",
-    found: (count: number) => `Ответов:\u00a0${count}`,
+    found: (count: number) => `Ответов:\u00a0${formatCount(count)}`,
     costsHint: "Запросы к модели ИИ за 14\u00a0дней.",
     costsHead: ["Скилл", "День", "Запросов", "Токенов на входе", "Токенов на выходе"],
     button: "Черновик по кнопке",
@@ -1909,7 +1917,7 @@ export const t = {
     phone: "Номер WhatsApp",
     phonePlaceholder: "+7 701 000 00 00",
     add: "Добавить получателя",
-    full: (max: number) => `Получателей ${max}: это предел.`,
+    full: (max: number) => `Получателей ${formatCount(max)}: это предел.`,
     numbers: "Числа сводки",
     numbersOf: (name: string) => `Числа сводки: ${name}`,
     metrics: {
@@ -1936,10 +1944,10 @@ export const t = {
   console: {
     logins: "Попытки входа",
     loginsHint: (limit: number, window: number, hours: number) =>
-      `Почты с неверными паролями за ${hours}\u00a0часа. ${limit} неверных паролей за ${window}\u00a0минут с любых адресов закрывают вход на почту. 5 подряд с 1 адреса закрывают этот адрес на 15\u00a0минут.`,
+      `Почты с неверными паролями за ${hours}\u00a0часа. ${formatCount(limit)} неверных паролей за ${window}\u00a0минут с любых адресов закрывают вход на почту. 5 подряд с 1 адреса закрывают этот адрес на 15\u00a0минут.`,
     loginsNone: "Неверных паролей нет.",
     loginLine: (failures: number, addresses: number, when: string) =>
-      `Неверных паролей:\u00a0${failures}\u00a0· адресов:\u00a0${addresses}\u00a0· последний ${when}`,
+      `Неверных паролей:\u00a0${formatCount(failures)}\u00a0· адресов:\u00a0${formatCount(addresses)}\u00a0· последний ${when}`,
     loginLocked: "Вход закрыт",
     loginOpen: "Вход открыт",
     unlock: "Снять блок",
@@ -1987,7 +1995,7 @@ export const t = {
         without: "Без документов",
         both: "Общий: оба режима",
       },
-      warehouseLines: (count: number) => `строк остатка:\u00a0${count}`,
+      warehouseLines: (count: number) => `строк остатка:\u00a0${formatCount(count)}`,
       // Склад второй базы — всегда «без документов» (D-169): режим не выбирается.
       secondStore: "вторая база: всегда без документов",
       base: "База\u00a01С",
@@ -2074,7 +2082,8 @@ export const t = {
       "Служба копий каждую ночь сохраняет базу CRM, файлы сообщений и вход номеров WhatsApp. Восстановление: инструкция по обслуживанию, часть\u00a016.",
     backupLast: "Последняя целая копия",
     backupNone: "Целой копии ещё нет.",
-    backupCopies: (count: number, keep: number) => `копий хранится:\u00a0${count} из ${keep}`,
+    backupCopies: (count: number, keep: number) =>
+      `копий хранится:\u00a0${formatCount(count)} из ${keep}`,
     backupFailed: (when: string, reason: string) =>
       when ? `Копия не сделана ${when}: ${reason}.` : `Копия не сделана: ${reason}.`,
     backupStale:
@@ -2218,7 +2227,7 @@ export const t = {
     searchPlaceholder: "Клиент, номер, менеджер",
     price: "Цена",
     stageEmpty: "Заказов нет.",
-    count: (total: number) => `Заказов:\u00a0${total}`,
+    count: (total: number) => `Заказов:\u00a0${formatCount(total)}`,
     allStages: "Все этапы",
     empty: "Заказов нет.",
     emptyHint: "Создайте заказ кнопкой «Новый заказ» или из карточки клиента.",
@@ -2234,7 +2243,7 @@ export const t = {
       manager: "Менеджер",
       date: "Дата",
     },
-    linesCount: (count: number) => `строк:\u00a0${count}`,
+    linesCount: (count: number) => `строк:\u00a0${formatCount(count)}`,
     reserveTill: (moment: string) => `резерв до ${moment}`,
     reserveReleased: "резерв снят",
     dueOn: (day: string) => `оплата до ${day}`,
@@ -2244,7 +2253,7 @@ export const t = {
     creating: "Создаю заказ…",
     repeatLast: "Повторить последний",
     skipped: (count: number) =>
-      `Повтор пропустил строк:\u00a0${count}. Этих товаров больше нет в каталоге.`,
+      `Повтор пропустил строк:\u00a0${formatCount(count)}. Этих товаров больше нет в каталоге.`,
     // Форма заказа
     client: "Клиент",
     manager: "Менеджер",
@@ -2307,7 +2316,7 @@ export const t = {
     onecPost: "CRM проводит накладную в\u00a01С",
     onecPostOn: "Кнопка в заказе создаёт и проводит документ в\u00a01С.",
     onecPostOff: "Кнопка в заказе создаёт черновик в 1С. Документ проводит бухгалтер.",
-    missingCount: (count: number) => `Товара нет:\u00a0${count}`,
+    missingCount: (count: number) => `Товара нет:\u00a0${formatCount(count)}`,
     packedMark: "Собран",
     packedBy: (who: string, when: string) => (who ? `Собрал ${who}, ${when}` : `Собран ${when}`),
     missingTitle: "Товара нет на складе",
@@ -2342,8 +2351,8 @@ export const t = {
     freeLimit: "Свободный лимит",
     freeLimitHint:
       "Свободный лимит\u00a0— лимит отсрочки минус долг. Заказ сверх него идёт на согласование РОП.",
-    overdue: (count: number, sum: string) => `Просрочено заказов:\u00a0${count}, на ${sum}`,
-    lastOrders: "Последние заказы",
+    overdue: (count: number, sum: string) =>
+      `Просрочено заказов:\u00a0${formatCount(count)}, на ${sum}`,
     rhythmLine: (interval: number | null, expected: string) =>
       interval
         ? `Ритм: каждые ${interval}\u00a0дн., ждём заказ ${expected}`
@@ -2398,7 +2407,7 @@ export const t = {
     history: "Журнал заказа",
     // Правки подряд — 1 строка: сколько раз и какой стала сумма.
     event: (name: string, times: number, total: string) =>
-      [name, times > 1 ? `правок:\u00a0${times}` : "", total && `сумма ${total}`]
+      [name, times > 1 ? `правок:\u00a0${formatCount(times)}` : "", total && `сумма ${total}`]
         .filter(Boolean)
         .join(DOT),
     approvalNote: "Комментарий РОП",
@@ -2592,6 +2601,7 @@ export const t = {
       last_month: "Прошлый месяц",
       days30: "30\u00a0дней",
       year: "Этот год",
+      last_year: "Прошлый год",
       custom: "Свой период",
     } as Record<string, string>,
     dayFrom: "С\u00a0даты",
@@ -2616,10 +2626,12 @@ export const t = {
       onec_ref: "Связь с\u00a01С",
     } as Record<string, string>,
     noData: "Нет данных за период.",
+    // 1–5 число: за этот месяц ещё ничего нет, смотрят прошлый.
+    showLastMonth: "Показать прошлый месяц",
     noDataYet: "Данных пока нет.",
     // Длинная таблица: экран показывает первые строки, файл — все.
     cut: (shown: number, total: number, file: boolean) =>
-      `Показано строк:\u00a0${shown} из\u00a0${total}.${file ? " Все строки\u00a0— в\u00a0Excel." : ""}`,
+      `Показано строк:\u00a0${formatCount(shown)} из\u00a0${formatCount(total)}.${file ? " Все строки\u00a0— в\u00a0Excel." : ""}`,
     noPanels: "Для этой роли панелей нет.",
     tables: {
       managers: "По менеджерам",
@@ -2683,7 +2695,7 @@ export const t = {
       age_61_90: "61–\u206090\u00a0дн.",
       age_90_plus: "Больше 90\u00a0дн.",
     } as Record<string, string>,
-    clients: (count: number) => `Клиентов:\u00a0${count}`,
+    clients: (count: number) => `Клиентов:\u00a0${formatCount(count)}`,
     noOwner: "Без менеджера",
     minutes: (value: string) => `${value}\u00a0мин`,
     days: (value: string) => `${value}\u00a0дн.`,
@@ -2807,7 +2819,7 @@ export const t = {
     sinceText: (status: string, month: string) => `${status} с\u00a0${month}`,
     rangeText: (status: string, since: string, until: string) =>
       `${status}:\u00a0${since}–${until}`,
-    rulesCount: (count: number) => `Правил:\u00a0${count}`,
+    rulesCount: (count: number) => `Правил:\u00a0${formatCount(count)}`,
     name: "Название сетки",
     rule: (number: number) => `Правило ${number}`,
     addRule: "Добавить правило",
@@ -2891,7 +2903,7 @@ export const t = {
     hint: "Оплату 1С по накладной или с «CRM №» в назначении CRM отмечает сама. Совпадение только по сумме\u00a0— подсказка. Любую отметку можно поменять.",
     day: "День",
     counts: (fresh: number, due: number, paid: number) =>
-      `Без отметки:\u00a0${fresh}\u00a0· обещали на этот день:\u00a0${due}\u00a0· оплачено за день:\u00a0${paid}`,
+      `Без отметки:\u00a0${formatCount(fresh)}\u00a0· обещали на этот день:\u00a0${formatCount(due)}\u00a0· оплачено за день:\u00a0${formatCount(paid)}`,
     empty: {
       day: "Отгрузок за этот день нет.",
       waiting: "Обещаний оплаты нет.",
@@ -2935,7 +2947,10 @@ export const t = {
     // Напоминание раз в час во всей CRM.
     remindTitle: "Проверка оплат",
     remind: (fresh: number, due: number) =>
-      [fresh && `Без отметки:\u00a0${fresh}`, due && `обещали:\u00a0${due}`]
+      [
+        fresh && `Без отметки:\u00a0${formatCount(fresh)}`,
+        due && `обещали:\u00a0${formatCount(due)}`,
+      ]
         .filter(Boolean)
         .join(DOT),
     remindOpen: "Открыть",
@@ -3164,6 +3179,7 @@ export const t = {
     dirty: "Есть несохранённые правки.",
     unpublished: "Правки, которых нет на сайте:",
     byAgent: "Последнюю правку черновика сделал агент сайта.",
+    problemsMore: (count: number) => `Ещё полей с ошибкой:\u00a0${formatCount(count)}.`,
     problemsHead: "Поля с ошибкой. Предпросмотр и публикация ждут исправления:",
     pushError: "Последний обмен с\u00a0сайтом не прошёл:",
     parts: {
@@ -3195,7 +3211,7 @@ export const t = {
     textsPalette: "Только «Палитра»",
     textsTask: "Только «По задаче»",
     sayHint: "Код товара в фигурных скобках ставит фото товара в строку: {rasp}.",
-    count: (used: number, max: number) => `${used} из ${max}`,
+    count: (used: number, max: number) => `${formatCount(used)} из ${formatCount(max)}`,
     catsHead: "Группы товаров",
     catsHint: "Группа\u00a0— полоса на главной «Палитры» и фильтр каталога.",
     addCat: "Добавить группу",
@@ -3283,7 +3299,8 @@ export const t = {
     leadsAt: "Последний опрос сайта:",
     leadNoCard: "Нет карточки: номер неверный",
     leadsPoll: "Забрать заявки сейчас",
-    leadsTaken: (count: number) => (count ? `Новых заявок:\u00a0${count}` : "Новых заявок нет."),
+    leadsTaken: (count: number) =>
+      count ? `Новых заявок:\u00a0${formatCount(count)}` : "Новых заявок нет.",
     openClient: "Открыть клиента",
     settingsHead: "Настройки сайта",
     url: "Адрес сайта",
@@ -3468,7 +3485,7 @@ export const t = {
     suggestBusy: "Модель считает сегменты…",
     suggestEmpty: "Модель не нашла сегментов с клиентами.",
     suggestCounts: (size: number, consent: number) =>
-      `В сегменте ${size}, с согласием на рассылку ${consent}`,
+      `В сегменте ${formatCount(size)}, с согласием на рассылку ${formatCount(consent)}`,
     suggestUse: "Создать кампанию",
     groupWithout: "Не берёт группу",
     segmentProduct: (segment: string, product: string) => `${segment}: ${product}`,
@@ -3483,7 +3500,7 @@ export const t = {
     channel: "Номер или ящик рассылки",
     // Номер в списке кампании (S76): сколько сообщений рассылки ушло сегодня из лимита.
     channelLoad: (title: string, sent: number, limit: number) =>
-      `${title}\u00a0— сегодня ${sent} из ${limit}`,
+      `${title}\u00a0— сегодня ${formatCount(sent)} из ${formatCount(limit)}`,
     text: "Текст сообщения",
     textB: "Вариант Б",
     textBHint:
@@ -3513,16 +3530,16 @@ export const t = {
     edit: "Изменить",
     launchTitle: "Запуск кампании",
     approveAsk: (count: number) =>
-      `Получателей:\u00a0${count}. Сообщения начнут уходить сразу, отправленное вернуть нельзя. Утвердить?`,
+      `Получателей:\u00a0${formatCount(count)}. Сообщения начнут уходить сразу, отправленное вернуть нельзя. Утвердить?`,
     launchText: (count: number) =>
-      `Получателей:\u00a0${count}. После запуска текст и сегмент изменить нельзя.`,
+      `Получателей:\u00a0${formatCount(count)}. После запуска текст и сегмент изменить нельзя.`,
     stopTitle: "Остановка кампании",
     stopText: "Неотправленные сообщения не уйдут. Отправленные останутся в диалогах.",
     noChannels: "Нет номера или ящика для рассылки.",
     noChannelsHint:
       "Рассылку отправляет номер или ящик в режиме «чтение и отправка». Режим ставит владелец платформы в разделе «Сообщения».",
     readOnly: "Кампании ведут маркетолог и РОП.",
-    size: (sent: number, size: number) => `Отправлено ${sent} из ${size}`,
+    size: (sent: number, size: number) => `Отправлено ${formatCount(sent)} из ${formatCount(size)}`,
     propsTitle: "Свойства кампании",
     props: {
       status: "Этап",
@@ -3538,7 +3555,7 @@ export const t = {
     message: "Сообщение",
     variant: (code: string) => `Вариант ${code === "b" ? "Б" : "А"}`,
     variants: "Сравнение вариантов текста",
-    recipientsCount: (count: number) => `Получатели:\u00a0${count}`,
+    recipientsCount: (count: number) => `Получатели:\u00a0${formatCount(count)}`,
     results: "Результат",
     resultsHint:
       "Заказы клиента за 14\u00a0дней после его сообщения. Доля считается от доставленных.",
@@ -3629,7 +3646,7 @@ export const t = {
     autoOff: "Выключено",
     autoAds: "Реклама",
     autoStats: (sent: number, skipped: number, days: number) =>
-      `За ${days}\u00a0дней: отправлено\u00a0${sent}, пропущено\u00a0${skipped}`,
+      `За ${days}\u00a0дней: отправлено\u00a0${formatCount(sent)}, пропущено\u00a0${formatCount(skipped)}`,
     autoChannelAny: "Где клиент писал последним",
     autoFields: (fields: string) => `Поля текста: ${fields}. Система подставит данные заказа.`,
     autoFieldsWaiting: (fields: string) =>
@@ -3648,7 +3665,7 @@ export const t = {
       "• Глазурь шоколадная 5\u00a0кг — 12 000\u00a0₸\nРекомендуем:\n• Какао-порошок 1\u00a0кг — 5 000\u00a0₸",
     autoSampleEvent: "Пример черновика кампании",
     autoDrafts: (drafts: number, days: number) =>
-      `За ${days}\u00a0дней: черновиков кампаний ${drafts}`,
+      `За ${days}\u00a0дней: черновиков кампаний ${formatCount(drafts)}`,
     createdBySystem: "система",
     // Чистый эффект: разница конверсий в процентных пунктах.
     points: (value: string) => `${value}\u00a0п.\u00a0п.`,
@@ -3679,7 +3696,8 @@ export const t = {
     // Отметки без связи (S64): «Собран» и «Товара нет» ждут связи в очереди браузера.
     outbox: {
       queued: "Нет связи. Отметка сохранена на этом устройстве и уйдёт, когда связь вернётся.",
-      pending: (count: number) => `Нет связи с CRM. Отметки ждут отправки:\u00a0${count}.`,
+      pending: (count: number) =>
+        `Нет связи с CRM. Отметки ждут отправки:\u00a0${formatCount(count)}.`,
       pendingHere: "Ждёт связи",
       packed: (packed: boolean) => (packed ? "«Собран»" : "«Не собран»"),
       missing: (position: number | string, missing: boolean) =>
@@ -3691,7 +3709,7 @@ export const t = {
       rejected: (order: number, mark: string, reason: string) =>
         `Отметка не принята: заказ №\u00a0${order}, ${mark}. ${reason}`,
       dismiss: "Понятно",
-      sent: (count: number) => `Связь вернулась. Отметки отправлены:\u00a0${count}.`,
+      sent: (count: number) => `Связь вернулась. Отметки отправлены:\u00a0${formatCount(count)}.`,
     },
   },
   // Раздел «Претензии» (S45): воронка 5 «Рекламация» с данными претензии.
@@ -3832,7 +3850,7 @@ export const t = {
       `Образцы для «${client}» отданы? Отменить выдачу нельзя, менеджер получит задачу узнать отзыв.`,
     issue: "Образцы выданы",
     openDeal: "Открыть сделку",
-    lines: (count: number) => `Товаров:\u00a0${count}`,
+    lines: (count: number) => `Товаров:\u00a0${formatCount(count)}`,
   },
   // Раздел «Журнал действий»: что сделал сотрудник или система.
   audit: {
@@ -4470,7 +4488,7 @@ export const t = {
     withRelated: "И смежные индустрии",
     groups: "Рубрики\u00a01С",
     allGroups: "Все рубрики",
-    groupsChosen: (count: number) => `Выбрано рубрик:\u00a0${count}`,
+    groupsChosen: (count: number) => `Выбрано рубрик:\u00a0${formatCount(count)}`,
     groupSearch: "Найти рубрику",
     priceTypes: "Типы цен",
     priceTypesHint: "До 3 типов цен.",
@@ -4496,7 +4514,7 @@ export const t = {
     productSearch: "Название, код, артикул",
     add: "Добавить",
     remove: "Убрать из прайса",
-    removed: (count: number) => `Убрано вручную:\u00a0${count}`,
+    removed: (count: number) => `Убрано вручную:\u00a0${formatCount(count)}`,
     restore: "Вернуть все",
     added: "добавлен вручную",
     pdf: "Скачать PDF",
@@ -4507,8 +4525,8 @@ export const t = {
     send: "Отправить клиенту",
     summary: (total: number, hidden: number) =>
       hidden > 0
-        ? `Товаров:\u00a0${total}\u00a0· без цены скрыто:\u00a0${hidden}`
-        : `Товаров:\u00a0${total}`,
+        ? `Товаров:\u00a0${formatCount(total)}\u00a0· без цены скрыто:\u00a0${formatCount(hidden)}`
+        : `Товаров:\u00a0${formatCount(total)}`,
     priceDate: (day: string) => `Цены на ${day}`,
     forIndustries: (names: string[]) => `Для: ${names.join(", ")}`,
     noGroup: "Без рубрики",
@@ -4543,11 +4561,11 @@ export const t = {
     mine: "мой",
     // История
     mineOnly: "Только мои",
-    historyCount: (count: number) => `Отправок:\u00a0${count}`,
+    historyCount: (count: number) => `Отправок:\u00a0${formatCount(count)}`,
     historyEmpty: "Прайсы ещё не отправляли.",
     historyMineEmpty: "Вы ещё не отправляли прайс.",
     historyLine: (rows: number, format: string, who: string) =>
-      `товаров:\u00a0${rows}\u00a0· ${format.toUpperCase()}\u00a0· ${who}`,
+      `товаров:\u00a0${formatCount(rows)}\u00a0· ${format.toUpperCase()}\u00a0· ${who}`,
     download: "Скачать отправленный файл",
     withDiscount: (value: string) => `скидка ${value}%`,
     // Индустрии
@@ -4564,14 +4582,14 @@ export const t = {
     related: "Смежные индустрии",
     industryProducts: "Товары вручную",
     industryExcluded: "Товары убраны",
-    industryCount: (count: number) => `Товаров:\u00a0${count}`,
+    industryCount: (count: number) => `Товаров:\u00a0${formatCount(count)}`,
     industryRules: (words: number, groups: number) =>
-      `Слов:\u00a0${words}\u00a0· рубрик:\u00a0${groups}`,
+      `Слов:\u00a0${formatCount(words)}\u00a0· рубрик:\u00a0${formatCount(groups)}`,
     // Рубрику переименовали в 1С или товар сняли с продажи: индустрия потеряла товары.
     industryGone: (groups: number, products: number) =>
       `Больше нет в\u00a0прайсе: ${[
-        groups && `рубрик\u00a0—\u00a0${groups}`,
-        products && `товаров\u00a0—\u00a0${products}`,
+        groups && `рубрик\u00a0—\u00a0${formatCount(groups)}`,
+        products && `товаров\u00a0—\u00a0${formatCount(products)}`,
       ]
         .filter(Boolean)
         .join(", ")}`,
@@ -4586,10 +4604,10 @@ export const t = {
       "Модель ИИ смотрит названия товаров каждой рубрики 1С и предлагает индустрии. Решаете вы: «Принять» добавляет рубрику в индустрии.",
     hintsRun: "Подобрать рубрики",
     hintsRunning: "Модель подбирает рубрики…",
-    hintsDone: (when: string, made: number) => `Подбор ${when}: предложений ${made}.`,
+    hintsDone: (when: string, made: number) => `Подбор ${when}: предложений ${formatCount(made)}.`,
     hintsFailed: (reason: string) => `Подбор не сделан: ${reason}`,
     hintsEmpty: "Новых подсказок нет.",
-    hintCount: (count: number) => `Товаров:\u00a0${count}`,
+    hintCount: (count: number) => `Товаров:\u00a0${formatCount(count)}`,
     accept: "Принять",
     decline: "Отклонить",
   },
@@ -4638,10 +4656,10 @@ export const t = {
     } as Record<string, string>,
     perDayText: (value: string) => `${value}\u00a0шт. в день`,
     priceTypeText: (name: string) => `цены «${name}»`,
-    clients: (count: number) => `клиентов в сегменте:\u00a0${count}`,
+    clients: (count: number) => `клиентов в сегменте:\u00a0${formatCount(count)}`,
     segmentNote: "Ёмкость сегмента\u00a0— клиенты индустрии × закуп у нас одного клиента в месяц.",
     missing: (count: number) =>
-      `Нет цены 1С у товаров:\u00a0${count}. Себестоимость и закуп у нас неполные.`,
+      `Нет цены 1С у товаров:\u00a0${formatCount(count)}. Себестоимость и закуп у нас неполные.`,
     noPrice: "нет цены",
     remove: "Убрать товар",
   },
@@ -4679,8 +4697,8 @@ export const t = {
     emptyHint: "Загрузите прайс, фото товара или документ о качестве.",
     emptyArchive: "В архиве пусто.",
     nothing: "По этому запросу файлов нет.",
-    count: (total: number) => `Файлов:\u00a0${total}`,
-    sent: (count: number) => `Отправлен клиентам:\u00a0${count}`,
+    count: (total: number) => `Файлов:\u00a0${formatCount(total)}`,
+    sent: (count: number) => `Отправлен клиентам:\u00a0${formatCount(count)}`,
     // Текст файла для агента (S74).
     text: (state: string, chars: number) =>
       ({
@@ -4707,7 +4725,7 @@ export const t = {
     archiveAsk:
       "Файл уйдёт из окна сообщений и из списка агента. Отправленные копии останутся в диалогах. Перенести в архив?",
     download: "Скачать",
-    uploaded: (count: number) => `Загружено файлов:\u00a0${count}`,
+    uploaded: (count: number) => `Загружено файлов:\u00a0${formatCount(count)}`,
     failed: (name: string, reason: string) => `${name}: ${reason}`,
   },
   libraryKinds: {
@@ -4805,7 +4823,7 @@ export const t = {
     profileChannel: "Канал",
     // Ответ набран, но не отправлен: стоит в строке списка вместо последнего сообщения.
     unfinished: (text: string) => `Недописано: ${text}`,
-    unreadDialogs: (count: number) => `Непрочитанных диалогов:\u00a0${count}`,
+    unreadDialogs: (count: number) => `Непрочитанных диалогов:\u00a0${formatCount(count)}`,
     dialogs: "Диалоги",
     numbers: "Номера",
     allNumbers: "Все номера",
@@ -4874,15 +4892,15 @@ export const t = {
     mailingKnown: "Номера с\u00a0перепиской в\u00a0день",
     mailingKnownHint: "С кем уже есть переписка. От 1 до 500.",
     mailingLine: (fresh: number, known: number) =>
-      `Рассылка в день: новые номера ${fresh}, номера с перепиской ${known}`,
+      `Рассылка в день: новые номера ${formatCount(fresh)}, номера с перепиской ${formatCount(known)}`,
     // Ящик тоже делает рассылку (S75): те же лимиты, но про адреса.
     mailingNewMail: "Новые адреса в\u00a0день",
     mailingKnownMail: "Адреса с\u00a0перепиской в\u00a0день",
     mailingLineMail: (fresh: number, known: number) =>
-      `Рассылка в день: новые адреса ${fresh}, адреса с перепиской ${known}`,
+      `Рассылка в день: новые адреса ${formatCount(fresh)}, адреса с перепиской ${formatCount(known)}`,
     // Счётчик номера (S76): все сообщения первым — рассылки, автосообщения, сотрудники.
     firstLine: (today: number, week: number) =>
-      `Написал первым: сегодня ${today}, за 7\u00a0дней ${week}`,
+      `Написал первым: сегодня ${formatCount(today)}, за 7\u00a0дней ${formatCount(week)}`,
     pauseFrom: "Пауза между сообщениями рассылки: от, минут",
     pauseTo: "Пауза: до, минут",
     hoursFrom: "Рассылка с",
@@ -4932,7 +4950,7 @@ export const t = {
     dropHere: "Отпустите файл: он встанет к\u00a0ответу",
     pickAudio: "Аудио",
     filesDropped: (count: number) =>
-      `За 1\u00a0раз уходят не больше 10 файлов. Не вошли:\u00a0${count}.`,
+      `За 1\u00a0раз уходят не больше 10 файлов. Не вошли:\u00a0${formatCount(count)}.`,
     // Действия с сообщением (S29).
     actions: "Действия с\u00a0сообщением",
     reactions: "Реакции",
@@ -4965,23 +4983,25 @@ export const t = {
     editing: "Изменение сообщения",
     cancelEdit: "Отменить изменение",
     saveEdit: "Сохранить изменение",
-    pinnedLine: (index: number, total: number) => `Закреплено ${index} из ${total}`,
+    pinnedLine: (index: number, total: number) => `Закреплено ${index} из ${formatCount(total)}`,
     nextPinned: "Следующее закреплённое",
     starredTitle: "Избранные",
     more: "Ещё",
     toolStop: "Не писать первым",
     toolHuman: "Ведёт человек",
     noStarred: "В избранном этого диалога нет сообщений.",
+    starredCut: "Здесь 50\u00a0последних избранных сообщений.",
     notLoaded: "Сообщение старше ленты. Нажмите «Показать старые сообщения».",
-    selected: (count: number) => `Выбрано:\u00a0${count}`,
+    selected: (count: number) => `Выбрано:\u00a0${formatCount(count)}`,
     cancelSelect: "Отменить выбор",
     forwardTitle: "Переслать",
     forwardHint: (count: number) =>
-      `Сообщений:\u00a0${count}. Выберите до 5 диалогов. Сообщения встанут в очередь номера каждого диалога.`,
+      `Сообщений:\u00a0${formatCount(count)}. Выберите до 5 диалогов. Сообщения встанут в очередь номера каждого диалога.`,
     forwardGo: "Переслать",
     cancel: "Отмена",
     forwardLimit: "Не больше 5 диалогов.",
-    forwardDone: (count: number) => `Сообщения встали в очередь. Диалогов:\u00a0${count}.`,
+    forwardDone: (count: number) =>
+      `Сообщения встали в очередь. Диалогов:\u00a0${formatCount(count)}.`,
     forwardFailed: (title: string, reason: string) => `${title}: ${reason}`,
     copied: "Текст скопирован.",
     copyFailed: "Браузер не дал скопировать текст. Выделите текст и скопируйте вручную.",
@@ -4991,7 +5011,7 @@ export const t = {
     libraryHint: "Отметьте до 10 файлов. Текст в поле сообщения пойдёт подписью к первому файлу.",
     librarySearch: "Название, товар, файл",
     libraryEmpty: "Файлов нет. Файлы загружают в разделе «Документы».",
-    librarySend: (count: number) => `Отправить:\u00a0${count}`,
+    librarySend: (count: number) => `Отправить:\u00a0${formatCount(count)}`,
     libraryAll: "Все виды",
     // «+» → Контакт и Каталог/Прайс (S29).
     pickContact: "Контакт",
@@ -5012,7 +5032,7 @@ export const t = {
     priceType: "Тип цены",
     priceSearch: "Название, код, артикул",
     priceNone: "нет цены",
-    priceInsert: (count: number) => `Вставить в сообщение:\u00a0${count}`,
+    priceInsert: (count: number) => `Вставить в сообщение:\u00a0${formatCount(count)}`,
     priceEmpty: "Товары не найдены. Товары и цены приходят из\u00a01С.",
     priceLine: (name: string, price: string, unit: string) =>
       unit ? `${name} — ${price} за ${unit}` : `${name} — ${price}`,
@@ -5030,7 +5050,7 @@ export const t = {
         : bytes >= 1048576
           ? `${(bytes / 1048576).toFixed(1).replace(".", ",")}\u00a0МБ`
           : `${Math.ceil(bytes / 1024)}\u00a0КБ`,
-    unread: (count: number) => `Новых сообщений:\u00a0${count}`,
+    unread: (count: number) => `Новых сообщений:\u00a0${formatCount(count)}`,
     addNumber: "Добавить номер",
     editNumber: "Изменить номер",
     // Почтовый ящик (S25).
@@ -5073,9 +5093,9 @@ export const t = {
     instagramRead:
       "Система спрашивает Meta о новых сообщениях раз в минуту. Сообщения до подключения она не читает. Из системы уходит только текст до 1000\u00a0знаков.",
     // Предел текста у поля ответа: счётчик и строка над полем за пределом.
-    textCount: (length: number, max: number) => `${length} / ${max}`,
+    textCount: (length: number, max: number) => `${formatCount(length)} / ${formatCount(max)}`,
     textOver: (instagram: boolean, max: number, over: number) =>
-      `${instagram ? "Instagram принимает" : "Сообщение принимает"} до ${max} знаков. Лишних:\u00a0${over}.`,
+      `${instagram ? "Instagram принимает" : "Сообщение принимает"} до ${formatCount(max)} знаков. Лишних:\u00a0${formatCount(over)}.`,
     numberTitle: "Название номера",
     numberHint: "Пример: «Тимур, рабочий» или «Общий, отдел продаж».",
     owner: "Ответственный за номер",
@@ -5090,7 +5110,7 @@ export const t = {
     memberOff: (name: string) => `${name} (нет\u00a0доступа)`,
     goneHint: (names: string[]) =>
       `Нет доступа к диалогам: ${names.join(", ")}. «Сохранить» уберёт с номера.`,
-    dialogsCount: (count: number) => `Диалогов:\u00a0${count}`,
+    dialogsCount: (count: number) => `Диалогов:\u00a0${formatCount(count)}`,
     connect: "Подключить",
     check: "Проверить",
     logout: "Отключить номер",
@@ -5111,10 +5131,11 @@ export const t = {
     gateway: "Шлюз WhatsApp: Evolution API.",
   },
   pairs: {
-    button: (count: number) => (count > 0 ? `Похожие клиенты:\u00a0${count}` : "Похожие клиенты"),
+    button: (count: number) =>
+      count > 0 ? `Похожие клиенты:\u00a0${formatCount(count)}` : "Похожие клиенты",
     title: "Похожие клиенты",
     hint: "Система нашла похожие карточки. Если это 1 клиент, выберите карточку, которая остаётся. Вторая карточка сольётся в неё: телефоны и заметки сохранятся. Ответ «разные» система запоминает и больше не спрашивает.",
-    left: (count: number) => `Вопросов:\u00a0${count}`,
+    left: (count: number) => `Вопросов:\u00a0${formatCount(count)}`,
     empty: "Вопросов нет. Похожих клиентов система не нашла.",
     keep: "1 клиент: оставить эту",
     different: "Это разные клиенты",
@@ -5124,7 +5145,7 @@ export const t = {
     merged: (kept: string, gone: string) =>
       `«${gone}» слит в карточку «${kept}». Отменить слияние можно в карточке «${kept}».`,
     scanned: (merged: number, fresh: number) =>
-      `Слито системой:\u00a0${merged}. Новых вопросов:\u00a0${fresh}.`,
+      `Слито системой:\u00a0${formatCount(merged)}. Новых вопросов:\u00a0${formatCount(fresh)}.`,
     likeness: (percent: number) => `Сходство ${percent}%`,
   },
   pairReasons: {
@@ -5140,7 +5161,7 @@ export const t = {
   queue: {
     hint: "1С хранит эти товары под 2 и более кодами. CRM показывает 1 запись: главную. Лишний код пометьте на удаление в 1С: после обмена он уйдёт из этого списка.",
     count: (groups: number, copies: number) =>
-      `Товаров с лишними кодами:\u00a0${groups}. Лишних кодов:\u00a0${copies}.`,
+      `Товаров с лишними кодами:\u00a0${formatCount(groups)}. Лишних кодов:\u00a0${formatCount(copies)}.`,
     empty: "Лишних кодов нет.",
     main: "главный",
     makeMain: "Сделать главным",
@@ -5193,7 +5214,7 @@ export const t = {
   },
   products: {
     searchHint: "Название, код, артикул",
-    count: (total: number) => `Товаров:\u00a0${total}`,
+    count: (total: number) => `Товаров:\u00a0${formatCount(total)}`,
     synced: (day: string) => `Товары из 1С изменены ${day}.`,
     empty: "Товаров пока нет.",
     emptyHint: "Товары и цены приходят из 1С. Обмен с 1С включает владелец платформы.",
@@ -5276,14 +5297,14 @@ export const t = {
     views: { list: "Все товары", pairs: "Пары товаров" } as Record<string, string>,
     pairsHint:
       "Система нашла пары в продажах 1С за год. Ответьте на каждую: замена появится в заказе, когда товара нет, спутник\u00a0— кнопкой «Берут вместе».",
-    pairsCount: (total: number) => `Ждут ответа:\u00a0${total}`,
+    pairsCount: (total: number) => `Ждут ответа:\u00a0${formatCount(total)}`,
     pairsNone: "Пар без ответа нет.",
     pairsNoneHint: "Система ищет новые пары раз в сутки.",
     pairKinds: { swap: "Замена", together: "Берут вместе" } as Record<string, string>,
     pairText: (kind: string, clients: number) =>
       kind === "swap"
-        ? `Перешли с одного товара на другой, клиентов:\u00a0${clients}`
-        : `Взяли оба товара в 1 документе, клиентов:\u00a0${clients}`,
+        ? `Перешли с одного товара на другой, клиентов:\u00a0${formatCount(clients)}`
+        : `Взяли оба товара в 1 документе, клиентов:\u00a0${formatCount(clients)}`,
     pairAccept: { swap: "Да, замена", together: "Да, вместе" } as Record<string, string>,
     pairReject: "Нет",
     pairLabel: (answer: string, product: string, other: string) =>
@@ -5298,7 +5319,7 @@ export const t = {
     askHint: "Отказ попадёт в отчёт «Товары» для закупа.",
     askDocs: "Документы",
     askDrop: "Не спрос",
-    askMore: (count: number) => `Показать ещё\u00a0${count}`,
+    askMore: (count: number) => `Показать ещё\u00a0${formatCount(count)}`,
     askOpen: "Диалог",
   },
 };

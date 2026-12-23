@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate, formatMoment } from "../format";
+import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
 import { problemText, refusal, usePhone, usePulse, useSize } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
@@ -155,7 +155,7 @@ export default function MyDay({ me }: { me: Me }) {
       <section className="day-block">
         <h2>
           {title}
-          <span className="num">{day?.totals[list]}</span>
+          <span className="num">{day && formatCount(day.totals[list])}</span>
         </h2>
         <ul className="task-list">
           {rows.map((row) => (
@@ -193,7 +193,7 @@ export default function MyDay({ me }: { me: Me }) {
       <section className="day-block">
         <h2>
           {title}
-          <span className="num">{day?.totals[list]}</span>
+          <span className="num">{day && formatCount(day.totals[list])}</span>
         </h2>
         <ul className="task-list">
           {rows.map((task) => (
@@ -276,7 +276,7 @@ export default function MyDay({ me }: { me: Me }) {
           <section className="day-block">
             <h2>
               {t.day.payments}
-              <span className="num">{role?.payments}</span>
+              <span className="num">{formatCount(role?.payments ?? 0)}</span>
             </h2>
             <p className="day-line num">
               {t.day.paymentsLine(role?.payments ?? 0)}
@@ -312,7 +312,7 @@ export default function MyDay({ me }: { me: Me }) {
           <section className="day-block">
             <h2>
               {t.day.orders}
-              <span className="num">{orders.length}</span>
+              <span className="num">{formatCount(orders.length)}</span>
             </h2>
             {orders.slice(0, ORDERS_SHOWN).map((row) => (
               <OrderCard key={row.id} row={row} onOpen={() => setOrder(row.id)} />
@@ -338,7 +338,7 @@ export default function MyDay({ me }: { me: Me }) {
               <section className="day-block">
                 <h2>
                   {t.day.leads}
-                  <span className="num">{day.totals.leads}</span>
+                  <span className="num">{formatCount(day.totals.leads)}</span>
                 </h2>
                 {day.leads.map((deal) => (
                   <DealCard
@@ -355,7 +355,7 @@ export default function MyDay({ me }: { me: Me }) {
               <section className="day-block">
                 <h2>
                   {t.day.idle}
-                  <span className="num">{day.totals.idle}</span>
+                  <span className="num">{formatCount(day.totals.idle)}</span>
                 </h2>
                 <p className="muted">{t.day.idleHint}</p>
                 {day.idle.map((deal) => (

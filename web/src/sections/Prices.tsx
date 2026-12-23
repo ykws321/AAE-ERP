@@ -4,7 +4,7 @@ import { FileDown, FileSpreadsheet, Save, Search, Send, X } from "lucide-react";
 import { GoView, useViews, useStartView } from "../nav";
 import { getJson, isChanged, postFile, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, fold, formatDate } from "../format";
+import { DOT, fold, formatCount, formatDate } from "../format";
 import { problemText, useAgain, useDebounced } from "../hooks";
 import {
   addProduct,
@@ -79,7 +79,7 @@ function GroupPicker(props: {
                 }
               />
               <span>{group.name || p.noGroup}</span>
-              <small className="num">{group.count}</small>
+              <small className="num">{formatCount(group.count)}</small>
             </label>
           </li>
         ))}
@@ -221,7 +221,7 @@ function Builder(props: {
                 onClick={() => change({ industries: toggleId(spec.industries, industry.id) })}
               >
                 {industry.name}
-                <small className="num">{industry.count}</small>
+                <small className="num">{formatCount(industry.count)}</small>
               </button>
             ))}
           </div>

@@ -32,6 +32,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { formatCount } from "./format";
 import { browserStore } from "./browser";
 import {
   ApiError,
@@ -542,7 +543,7 @@ function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chip
           <span>{item.label}</span>
           {item.count !== undefined && item.count !== null && (
             <b className={item.alarm && item.count > 0 ? "view-count alarm num" : "view-count num"}>
-              {item.count}
+              {formatCount(item.count)}
             </b>
           )}
         </button>

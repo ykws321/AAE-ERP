@@ -10,8 +10,10 @@ import {
   itemLabel,
   nothingIn,
   orderIds,
+  PERIODS,
   periodOf,
 } from "./reports";
+import { t } from "./strings";
 import type { ReportPanel } from "./types";
 
 const NBSP = " ";
@@ -23,6 +25,10 @@ describe("период отчёта", () => {
     expect(periodOf("last_month", "2026-03-31")).toEqual({ from: "2026-02-01", to: "2026-02-28" });
     expect(periodOf("days30", "2026-12-01")).toEqual({ from: "2026-11-02", to: "2026-12-01" });
     expect(periodOf("year", "2026-12-01")).toEqual({ from: "2026-01-01", to: "2026-12-01" });
+    // В январе смотрят прошлый год: раньше для него вводили 2 даты.
+    expect(periodOf("last_year", "2027-01-04")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+    expect(PERIODS).toContain("last_year");
+    expect(PERIODS.every((key) => t.reports.periods[key])).toBe(true);
   });
 });
 

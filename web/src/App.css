@@ -185,16 +185,29 @@
   white-space: nowrap;
 }
 
+/* Телефон: 2-е число напоминания не режется, а встаёт строкой ниже (T62, круг 66). */
+@media (max-width: 480px) {
+  .top-band p {
+    line-height: 1.15;
+  }
+
+  .top-band small {
+    white-space: normal;
+  }
+}
+
 .top-band button {
   flex-shrink: 0;
 }
 
-/* Узкий телефон: числа важнее значка. */
-@media (max-width: 380px) {
+/* Телефон: числа важнее значка. */
+@media (max-width: 430px) {
   .top-band > svg {
     display: none;
   }
+}
 
+@media (max-width: 380px) {
   .top-band > button {
     padding-inline: 10px;
   }

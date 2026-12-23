@@ -703,7 +703,7 @@ def products(query: str) -> list[dict]:
     """Товары для сегмента: поиск по названию, коду или артикулу, 20 строк."""
     if len(query.strip()) < 2:
         return []
-    found, _ = catalog.search_products(query, limit=20)
+    found, _ = catalog.search_products(query, limit=catalog.PICK_ROWS)
     return [{"id": row.pk, "name": row.name, "code": row.code} for row in found]
 
 

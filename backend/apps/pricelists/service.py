@@ -362,7 +362,7 @@ def setup(user) -> dict:
 def find_products(query: str) -> list[dict]:
     """Товары для кнопки «Добавить товар»: поиск по названию, коду и артикулу. Единица расхода
     (measure) — для строки техкарты."""
-    rows, _ = catalog.search_products(query, limit=20)
+    rows, _ = catalog.search_products(query, limit=catalog.PICK_ROWS)
     return [
         {
             "id": row.pk,
@@ -377,7 +377,7 @@ def find_products(query: str) -> list[dict]:
 
 def find_clients(query: str) -> list[dict]:
     """Клиенты для отправки прайса с подсказкой индустрии по полю «деятельность»."""
-    rows, _ = clients.search_clients(query, limit=8)
+    rows, _ = clients.search_clients(query, limit=clients.PICK_ROWS)
     return [
         {
             "id": row.pk,
