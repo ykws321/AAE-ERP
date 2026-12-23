@@ -31,7 +31,11 @@ def on_unauthorized(request, exc):
 
 @api.exception_handler(ValidationError)
 def on_invalid(request, exc):
-    return api.create_response(request, {"error": "bad_request"}, status=422)
+    # Длинный текст — частая причина: человек вставил переписку в заметку. Её называем (T62).
+    long = any(item.get("type") == "string_too_long" for item in exc.errors)
+    return api.create_response(
+        request, {"error": "too_long" if long else "bad_request"}, status=422
+    )
 
 
 class HealthOut(Schema):

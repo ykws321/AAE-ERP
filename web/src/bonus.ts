@@ -1,3 +1,4 @@
+import { cleanNumber } from "./format";
 import { t } from "./strings";
 import type { BonusGrid, BonusRule } from "./types";
 
@@ -31,9 +32,9 @@ export function withKind(rule: BonusRule, kind: BonusRule["kind"]): BonusRule {
   return { ...common, event: "new_client", amount: "0" };
 }
 
-// Число из поля: пробелы прочь, запятая — точка, пустое поле — 0.
-export function cleanNumber(value: string | undefined): string {
-  return (value ?? "").replace(/\s/g, "").replace(",", ".") || "0";
+// Число из поля: пустое поле — 0.
+export function orZero(value: string | undefined): string {
+  return cleanNumber(value) || "0";
 }
 
 // Ступени из поля «25/25/10»: разделитель — «/» или «;».
@@ -49,26 +50,26 @@ export function ruleBody(rule: BonusRule): BonusRule {
     base: rule.base,
     who: rule.who,
     people: rule.who === "people" ? rule.people : [],
-    gate: cleanNumber(rule.gate),
-    cap: cleanNumber(rule.cap),
+    gate: orZero(rule.gate),
+    cap: orZero(rule.cap),
   };
   if (rule.kind === "percent") {
     const rates = Object.fromEntries(
-      Object.entries(rule.rates ?? {}).map(([person, rate]) => [person, cleanNumber(rate)]),
+      Object.entries(rule.rates ?? {}).map(([person, rate]) => [person, orZero(rate)]),
     );
     return {
       ...body,
       scope: rule.scope,
-      rate: cleanNumber(rule.rate),
+      rate: orZero(rule.rate),
       rates,
-      threshold: cleanNumber(rule.threshold),
+      threshold: orZero(rule.threshold),
     };
   }
   if (rule.kind === "steps") {
-    const steps = (rule.steps ?? []).map((step) => step.replace(/\s/g, "").replace(",", "."));
+    const steps = (rule.steps ?? []).map(cleanNumber);
     return { ...body, unit: rule.unit, value: rule.value, steps: steps.filter(Boolean) };
   }
-  return { ...body, event: rule.event, amount: cleanNumber(rule.amount) };
+  return { ...body, event: rule.event, amount: orZero(rule.amount) };
 }
 
 // Число сервера «25.00» в поле — «25»: лишние нули мешают читать ставку.

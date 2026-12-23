@@ -161,13 +161,13 @@ def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, peo
         {"product_id": shop["glaze"].pk, "packs": "4"},
         {"product_id": shop["salt"].pk, "quantity": "2,5"},
         {"product_id": shop["spice"].pk, "packs": "3"},
-    ], "note": "  Привезти  утром "})  # fmt: skip
+    ], "note": "  Привезти  утром \nподъезд 2 "})  # fmt: skip
     assert answer.status_code == 200, answer.json()
     order = answer.json()
     lines = order["lines_items"]
     assert [line["quantity"] for line in lines] == ["52.000", "2.500", "1.500"]
     assert [line["amount"] for line in lines] == ["52000.00", "251.25", "6000.00"]
-    assert order["total"] == "58251.25" and order["note"] == "Привезти утром"
+    assert order["total"] == "58251.25" and order["note"] == "Привезти утром\nподъезд 2"
     assert codes(order) == ["stock_unknown"]  # только факт: среза остатков 1С нет
 
     sent = post_json(client, f"{API}/{order['id']}/submit").json()

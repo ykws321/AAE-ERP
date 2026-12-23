@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Bot,
@@ -46,6 +46,7 @@ import {
 } from "./api";
 import type { LockState, SessionEnd } from "./api";
 import { watchActivity } from "./activity";
+import { watchWheel } from "./wheel";
 import type { Me } from "./api";
 import type { ChatStart } from "./types";
 import {
@@ -56,11 +57,13 @@ import {
   OpenSection,
   PageHeading,
   StartView,
+  TellUnread,
+  Unread,
   ViewsSlot,
   rowMark,
 } from "./nav";
 import type { SectionViews } from "./nav";
-import { fitNames, useCurrentInView, usePickedInView, useReveal } from "./hooks";
+import { fitNames, useCurrentInView, usePickedInView, useReveal, useUnread } from "./hooks";
 import { forgetPlace, readPlace, watchBack, writePlace } from "./place";
 import type { Place } from "./place";
 import { forgetTyped, watchLeaving } from "./typed";
@@ -182,6 +185,7 @@ export default function App() {
   // Действия человека продлевают сессию. Простой проверяет сервер: он и решает, закрыть ли экран.
   const working = state.kind === "user";
   useEffect(() => (working ? watchActivity() : undefined), [working]);
+  useEffect(watchWheel, []);
   useEffect(() => watchView(), []);
   useEffect(() => watchLeaving(), []);
   const out = state.kind === "anonymous";
@@ -482,6 +486,17 @@ function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chip
   );
 }
 
+// Число непрочитанных диалогов у «Сообщений» и у «Ещё», если раздел стоит там (T66).
+function UnreadCount({ codes }: { codes: string[] }) {
+  const count = useContext(Unread);
+  if (!count || !codes.includes("chat")) return null;
+  return (
+    <i className="nav-count num" aria-label={t.chat.unreadDialogs(count)}>
+      {count > 99 ? "99+" : count}
+    </i>
+  );
+}
+
 function SectionButton(props: {
   code: string;
   role: string;
@@ -503,6 +518,7 @@ function SectionButton(props: {
     >
       <Icon aria-hidden="true" />
       <span>{props.full || props.wide ? name : sectionShort(props.code, props.role)}</span>
+      <UnreadCount codes={[props.code]} />
     </button>
   );
 }
@@ -814,7 +830,9 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const role = t.roles[me.role] ?? me.role;
   const entries = railEntries(me.menu);
   const title = pageTitle(views, sectionName(section, me.role));
-  const tab = t.shell.tabName(sectionName(section, me.role), title);
+  const canChat = me.menu.includes("chat") && me.actions.includes("chat.work");
+  const [unread, tellUnread] = useUnread(section !== "chat", canChat);
+  const tab = t.shell.tabName(sectionName(section, me.role), title, unread);
   useEffect(() => {
     const before = document.title;
     document.title = tab;
@@ -845,7 +863,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
     .join(" ");
 
   return (
-    <>
+    <Unread.Provider value={unread}>
       {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
           там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя. */}
       {!me.viewed && me.actions.includes("payments.check") && me.menu.includes("payments") && (
@@ -937,11 +955,13 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
                           {section === "catalog_queue" && <CatalogQueue />}
                           {section === "my_day" && <MyDay me={me} />}
                           {section === "chat" && (
-                            <Chat
-                              key={chatTurn}
-                              me={me}
-                              start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
-                            />
+                            <TellUnread.Provider value={tellUnread}>
+                              <Chat
+                                key={chatTurn}
+                                me={me}
+                                start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
+                              />
+                            </TellUnread.Provider>
                           )}
                           {section === "console" && <Console />}
                           {section === "agent" && <Agent me={me} />}
@@ -1008,6 +1028,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
             >
               <Ellipsis aria-hidden="true" />
               <span>{t.shell.more}</span>
+              <UnreadCount codes={rest} />
             </button>
           )}
         </nav>
@@ -1042,7 +1063,7 @@ function Shell({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
           />
         )}
       </div>
-    </>
+    </Unread.Provider>
   );
 }
 

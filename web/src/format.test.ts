@@ -1,5 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import {
+  cleanNumber,
   clockOptions,
   formatCount,
   formatDecimal,
@@ -240,5 +241,34 @@ describe("точка, тире и знак единицы", () => {
       // Текст сообщения клиенту уходит в WhatsApp с обычными пробелами.
       .filter((line) => !/\$\{name\} — \$\{price\}|• Глазурь шоколадная/.test(line));
     expect(bad).toEqual([]);
+  });
+});
+
+// Число набирает человек: «0,5», «1 000», скопированное из 1С «1 250,5» (T62, круг 54).
+describe("cleanNumber", () => {
+  test.each([
+    ["0,5", "0.5"],
+    ["1 000", "1000"],
+    [" 1\u00a0250,5 ", "1250.5"],
+    ["7.5", "7.5"],
+    ["", ""],
+    ["12 шт", "12шт"], // не число: остаётся видно, что это не число
+  ])("«%s» → «%s»", (text, clean) => {
+    expect(cleanNumber(text)).toBe(clean);
+  });
+
+  // Своя замена запятой в экране забывала пробелы, а «Образцы» забыли и запятую.
+  test("запятую на точку меняет только это правило", () => {
+    const files = import.meta.glob<string>(["./*.ts", "./sections/*.tsx", "./*.tsx"], {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const own = Object.entries(files)
+      .filter(([path]) => !path.includes(".test."))
+      .filter(([, code]) => /replace\(\s*("," ?|\/,\/g?)\s*,\s*"\."/.test(code))
+      .map(([path]) => path);
+    expect(Object.keys(files).length).toBeGreaterThan(80);
+    expect(own).toEqual(["./format.ts"]);
   });
 });

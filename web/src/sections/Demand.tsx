@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, formatMoment } from "../format";
+import { DOT, cleanNumber, formatMoment } from "../format";
 import { problemText, useAgain, useSearch } from "../hooks";
 import { OpenDialog } from "../nav";
 import { plainNumber } from "../orders";
@@ -109,7 +109,7 @@ export function LostWindow(props: {
       await postJson(`${API}/lost`, {
         order_id: props.orderId,
         product_id: item.product_id,
-        quantity: quantity.replace(",", "."),
+        quantity: cleanNumber(quantity),
         reason,
       });
       props.onDone();
@@ -408,7 +408,7 @@ function AskWindow(props: {
     setBusy(true);
     setError("");
     try {
-      const body = { log: true, quantity: quantity.replace(",", "."), docs };
+      const body = { log: true, quantity: cleanNumber(quantity), docs };
       props.onDone(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, body));
     } catch (problem) {
       setError(problemText(problem));

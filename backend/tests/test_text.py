@@ -1,8 +1,9 @@
-"""Цифры в тексте людей (config.text): одна реализация для поиска, номеров, БИН и кода входа."""
+"""Текст людей (config.text): цифры для поиска, номеров, БИН и кода входа; строки заметок."""
 
 import pytest
 
-from config.text import ascii_digits, number_text, phone_like
+from config.errors import ApiProblem
+from config.text import ascii_digits, note_text, number_text, phone_like
 
 
 def test_ascii_digits_keeps_only_decimal_digits():
@@ -33,3 +34,14 @@ def test_number_text(text, longest, wanted):
 def test_phone_like_needs_enough_digits():
     assert phone_like("phone", "кафе") is None and phone_like("phone", "12") is None
     assert phone_like("phone", "123") is None and phone_like("phone", "123", 3) is not None
+
+
+def test_note_keeps_the_lines_of_a_person():
+    """Адрес, подъезд и телефон с новой строки: раньше заметка склеивалась в 1 строку (T62)."""
+    typed = "  ул. Абая  4 \r\n подъезд 2\n\n\n\nзвонить\tза час \n"
+    assert note_text(typed, 100) == "ул. Абая 4\nподъезд 2\n\nзвонить за час"
+    assert note_text(None, 5) == "" and note_text(" \n ", 5) == ""
+    assert note_text("12345", 5) == "12345"
+    with pytest.raises(ApiProblem) as caught:
+        note_text("123456", 5)
+    assert (caught.value.status, caught.value.code) == (422, "too_long")

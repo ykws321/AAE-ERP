@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { DOT, formatMoment, formatPhone } from "../format";
+import { DOT, cleanNumber, formatMoment } from "../format";
 import { problemText, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { emptyProspects } from "../prospects";
@@ -17,6 +17,7 @@ import type {
 } from "../types";
 import { ActionMenu, Empty, ErrorLine, HeadAction, Modal, Reading } from "../ui";
 import ClientName from "./ClientName";
+import PhoneLink from "./PhoneLink";
 
 const API = "/api/v1/prospects";
 const p = t.prospects;
@@ -277,12 +278,9 @@ function ProspectCard(props: {
       <p className="muted">{[row.city, row.rubric].filter(Boolean).join(DOT)}</p>
       {facts.length > 0 && <p className="num">{facts.join(DOT)}</p>}
       <p className="num">
-        {[
-          row.whatsapp || row.phone ? formatPhone(row.whatsapp || row.phone) : "",
-          row.instagram && `@${row.instagram}`,
-        ]
-          .filter(Boolean)
-          .join(DOT)}
+        {(row.whatsapp || row.phone) && <PhoneLink phone={row.whatsapp || row.phone} />}
+        {(row.whatsapp || row.phone) && row.instagram && DOT}
+        {row.instagram && `@${row.instagram}`}
       </p>
       {!row.fit && row.reasons.length > 0 && (
         <p className="muted">
@@ -370,7 +368,7 @@ function CriteriaWindow(props: {
       name,
       cities,
       rubrics,
-      min_rating: numberOrNull(rating.replace(",", ".")),
+      min_rating: numberOrNull(cleanNumber(rating)),
       min_reviews: Number(reviews) || 0,
       min_followers: Number(followers) || 0,
       max_branches: numberOrNull(branches),

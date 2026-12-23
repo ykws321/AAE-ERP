@@ -13,7 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { DOT, formatMoment, formatPhone } from "../format";
+import { DOT, formatMoment } from "../format";
 import { problemText, useAgain, useReveal } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
@@ -50,6 +50,7 @@ import { errorText, t } from "../strings";
 import { Empty, ErrorLine, FaultLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
 import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
+import PhoneLink from "./PhoneLink";
 
 const API = "/api/v1/site";
 const s = t.site;
@@ -1146,10 +1147,14 @@ function LeadsPart({ state }: { state: SiteState }) {
         {(leads ?? []).map((row) => (
           <li key={row.id}>
             <div className="site-ask-head">
-              <b>{leadName(row) || formatPhone(row.phone)}</b>
+              <b>{leadName(row) || <PhoneLink phone={row.phone} />}</b>
               <small className="muted">{formatMoment(row.at)}</small>
             </div>
-            {leadName(row) && <p className="num">{formatPhone(row.phone)}</p>}
+            {leadName(row) && (
+              <p>
+                <PhoneLink phone={row.phone} />
+              </p>
+            )}
             {row.items.length > 0 && (
               <p>{row.items.map((item) => `${item.name}\u00a0×\u00a0${item.qty}`).join("; ")}</p>
             )}

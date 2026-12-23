@@ -24,6 +24,7 @@ from apps.deals import service as deals
 from apps.orders import service as orders
 from config import files
 from config.errors import ApiProblem
+from config.text import note_text
 
 from .models import Claim, ClaimPhoto
 
@@ -56,9 +57,7 @@ def _need(user, action: str):
 
 
 def _text(value, limit: int, *, required: str = "") -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) > limit:
-        raise ApiProblem(422, "too_long")
+    text = note_text(value, limit)
     if required and not text:
         raise ApiProblem(422, required)
     return text

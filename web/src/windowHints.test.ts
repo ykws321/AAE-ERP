@@ -161,6 +161,19 @@ test.each([
   expect(seen(t.clients.form.managerNow("Дана"))).toBe(said);
 });
 
+// На телефоне БИН набирают на цифровой клавиатуре, сайт — на клавиатуре с точкой и «/».
+test("карточка клиента: клавиатура телефона под поле", async () => {
+  const { default: ClientForm } = await import("./sections/ClientForm");
+  await show(createElement(ClientForm, { client: null, onClose: () => undefined }));
+  const mode = (label: string) =>
+    [...document.querySelectorAll("label")]
+      .find((row) => row.textContent!.startsWith(label))!
+      .querySelector("input")!.inputMode;
+  expect(mode(t.clients.card.bin)).toBe("numeric");
+  expect(mode(t.clients.card.site)).toBe("url");
+  expect(mode(t.clients.card.address)).toBe("");
+});
+
 test("«Добавить шаг»: окно прокручивается к новому шагу", async () => {
   const { default: Campaigns } = await import("./sections/Campaigns");
   await show(createElement(StartView, { value: "chains" }, createElement(Campaigns)));

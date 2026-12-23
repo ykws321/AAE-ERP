@@ -189,6 +189,10 @@ class DialogsOut(Schema):
     waiting: int
 
 
+class UnreadOut(Schema):
+    dialogs: int
+
+
 class MediaOut(Schema):
     url: str
     mime: str
@@ -579,6 +583,14 @@ def dialogs(request, filters: Query[DialogFilter]):
     leads = service.lead_dialogs(rows)
     return {"items": [_dialog(row, leads) for row in rows], "total": total,
             "waiting": service.waiting_dialogs(request.user)}  # fmt: skip
+
+
+@router.get("/unread", response=UnreadOut)
+@require_section("chat")
+@require_action("chat.work")
+def unread(request):
+    """Число у «Сообщений» в меню (T66): то же, что у «Диалогов» в разделе."""
+    return {"dialogs": service.waiting_dialogs(request.user)}
 
 
 @router.post("/dialogs", response=ReachOut)

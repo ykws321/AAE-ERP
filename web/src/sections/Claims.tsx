@@ -313,7 +313,7 @@ export function ClaimWindow(props: {
                 <dt>{c.batch}</dt>
                 <dd>{item.batch || "—"}</dd>
                 <dt>{c.problem}</dt>
-                <dd>{item.problem || "—"}</dd>
+                <dd className="lines">{item.problem || "—"}</dd>
               </dl>
             </section>
           )}
@@ -378,7 +378,7 @@ export function ClaimWindow(props: {
           {item.check_note && (
             <section className="card-part">
               <h3>{c.check}</h3>
-              <p>{item.check_note}</p>
+              <p className="lines">{item.check_note}</p>
             </section>
           )}
           {item.status === "check" && can("claims.check") && (
@@ -415,7 +415,7 @@ export function ClaimWindow(props: {
                 {DOT}
                 {c.sources[item.source]}
               </p>
-              {item.decision_note && <p>{item.decision_note}</p>}
+              {item.decision_note && <p className="lines">{item.decision_note}</p>}
             </section>
           )}
           {item.status === "decision" && can("claims.decide") && (
@@ -470,7 +470,7 @@ export function ClaimWindow(props: {
           {item.execution_note && (
             <section className="card-part">
               <h3>{c.execution}</h3>
-              <p>{item.execution_note}</p>
+              <p className="lines">{item.execution_note}</p>
             </section>
           )}
           {item.status === "execution" && can("claims.execute") && (

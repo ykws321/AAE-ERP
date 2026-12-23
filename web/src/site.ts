@@ -1,5 +1,6 @@
 // Раздел «Сайт» (W05): типы ответа сервера и чистые функции экрана.
 
+import { cleanNumber } from "./format";
 import { t } from "./strings";
 
 export type SiteProduct = {
@@ -277,7 +278,7 @@ export function changeLabel(path: string): string {
 export function numberField(value: string): number | string | null {
   const text = value.trim();
   if (!text) return null;
-  const found = Number(text.replace(",", ".").replace(/\s/g, ""));
+  const found = Number(cleanNumber(text));
   return Number.isFinite(found) ? found : text;
 }
 

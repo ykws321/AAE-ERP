@@ -11,9 +11,10 @@ export const t = {
   product: "CRM",
   navLabel: "Разделы",
   shell: {
-    // Имя вкладки браузера: по нему человек находит вкладку и шаг «Назад».
-    tabName: (section: string, title: string) =>
-      `${[...new Set([section, title])].filter(Boolean).join(": ")}\u00a0— CRM`,
+    // Имя вкладки браузера: по нему человек находит вкладку и шаг «Назад». Число впереди —
+    // непрочитанные диалоги: видно из другой вкладки (T66).
+    tabName: (section: string, title: string, unread = 0) =>
+      `${unread ? `(${unread}) ` : ""}${[...new Set([section, title])].filter(Boolean).join(": ")}\u00a0— CRM`,
     views: "Представления",
     more: "Ещё",
     moreTitle: "Все разделы",

@@ -361,6 +361,34 @@
   height: 20px;
 }
 
+/* Непрочитанные диалоги (T66): число у верхнего угла значка, в строке — у правого края. */
+.nav-count {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 3px);
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--accent-ink);
+  text-align: center;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+
+/* Колонка разделов сама зелёная: число светлое. */
+.rail .nav-count {
+  color: var(--rail);
+  background: var(--rail-mark);
+}
+
+.rail-wide .rail .nav-count {
+  position: static;
+  margin-left: auto;
+}
+
 /* Развёрнутая колонка: пункт в строку, значок слева, полное имя справа (D-166). */
 .rail-wide .rail .nav button {
   flex-direction: row;
@@ -950,6 +978,7 @@
 }
 
 .more-grid button {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1108,6 +1137,7 @@
 
   /* Ширина кнопки — по слову: «Сообщения» длиннее «Ещё» и на 360 px не режется. */
   .tabbar button {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
@@ -1172,6 +1202,10 @@
     flex-direction: row;
     gap: 8px;
     min-height: 40px;
+  }
+
+  .tabbar .nav-count {
+    position: static;
   }
 
   .tabbar {

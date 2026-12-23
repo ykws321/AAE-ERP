@@ -1,7 +1,7 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
-import { formatMoney } from "./format";
+import { cleanNumber, formatMoney } from "./format";
 import { t } from "./strings";
 import type { OnecSale, Order, OrderCheck, OrderLine, OrderProduct, OrdersSetup } from "./types";
 
@@ -45,11 +45,6 @@ export type DraftLine = {
   price: string;
   list_price: string | null;
 };
-
-// «1 250,5» → «1250.5». Пробелы и запятая из ввода человека.
-export function cleanNumber(text: string): string {
-  return text.replace(/[\s\u00a0]/g, "").replace(",", ".");
-}
 
 // Десятичная строка как целое число с places знаками после точки. Плохой ввод — null.
 function scaled(text: string, places: number): bigint | null {
@@ -186,6 +181,13 @@ export function lineFrom(product: OrderProduct): DraftLine {
     price: "",
     list_price: product.price,
   };
+}
+
+// Кнопки «−» и «+» у количества. Счёт точный: 1,3 − 1 = 0,3. Меньше нуля и до нуля не опускают:
+// строку убирает крестик. Не число: «+» ставит 1.
+export function stepAmount(text: string, by: 1 | -1): string {
+  const next = (scaled(text, 3) ?? 0n) + BigInt(by) * 1000n;
+  return next > 0n ? plainNumber(unscaled(next, 3), false) : text;
 }
 
 // Товар уже в заказе: количество растёт на 1, вторая строка не появляется.

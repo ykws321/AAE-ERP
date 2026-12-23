@@ -186,11 +186,16 @@ export default function ClientForm(props: {
         </div>
         <div className="pair">
           <TextField label={card.email} type="email" value={values.email} onChange={set("email")} />
-          <TextField label={card.site} value={values.site} onChange={set("site")} />
+          <TextField label={card.site} inputMode="url" value={values.site} onChange={set("site")} />
         </div>
         <div className="pair">
           <TextField label={card.address} value={values.address} onChange={set("address")} />
-          <TextField label={card.bin} value={values.bin} onChange={set("bin")} />
+          <TextField
+            label={card.bin}
+            inputMode="numeric"
+            value={values.bin}
+            onChange={set("bin")}
+          />
         </div>
         <label className="field">
           {card.note}

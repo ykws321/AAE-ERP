@@ -40,7 +40,7 @@ from apps.onec import service as onec
 from config import files
 from config.bases import Base
 from config.errors import ApiProblem
-from config.text import number_text
+from config.text import note_text, number_text
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -234,13 +234,6 @@ def _stage(order: Order, *stages):
 
 def _enter(order: Order, stage: str):
     order.stage, order.stage_at = stage, timezone.now()
-
-
-def _text(value, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) > limit:
-        raise ApiProblem(422, "too_long")
-    return text
 
 
 # ---------- Условия клиента ----------
@@ -801,7 +794,7 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
         if "deferral_days" in data:
             order.deferral_days = _deferral(data["deferral_days"])
         if "note" in data:
-            order.note = _text(data["note"], MAX_NOTE)
+            order.note = note_text(data["note"], MAX_NOTE)
         if "lines" in data:
             _set_lines(order, data["lines"])
         elif reprice:
@@ -851,7 +844,7 @@ def submit(user, order_id: int, *, request=None) -> Order:
 
 def decide(user, order_id: int, *, approve: bool, note: str = "", request=None) -> Order:
     """Решение РОП по заказу на проверке. Возврат в черновик требует причину."""
-    note = _text(note, MAX_NOTE)
+    note = note_text(note, MAX_NOTE)
     if not approve and not note:
         raise ApiProblem(422, "note_required")
     with transaction.atomic():
@@ -894,7 +887,7 @@ def cancel(user, order_id: int, reason: str, note: str = "", *, request=None) ->
     """Отмена до оплаты и отгрузки. Возврат после отгрузки идёт через рекламацию."""
     if reason not in CANCEL_REASONS:
         raise ApiProblem(422, "bad_reason")
-    note = _text(note, MAX_CANCEL_NOTE)
+    note = note_text(note, MAX_CANCEL_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
@@ -1243,7 +1236,7 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
 
     Склад не работает в CRM (D-148) — отгрузку отмечает отдел продаж по своему заказу."""
     _need_ship(user)
-    note = _text(note, MAX_NOTE)
+    note = note_text(note, MAX_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, Stage.SHIPMENT)
@@ -1296,7 +1289,7 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
 
     Склад не работает в CRM (D-148) — отметку делает отдел продаж по своему заказу."""
     _need_ship(user)
-    note = _text(note, MAX_MISSING_NOTE)
+    note = note_text(note, MAX_MISSING_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, *HELD)
@@ -1393,7 +1386,7 @@ def purchase_ordered(user, order_id: int, line_id: int, *, note: str = "", reque
     """Закупщик: «Заказали у поставщика». Менеджер видит это в строке заказа."""
     if not has_action(user, "orders.purchase"):
         raise ApiProblem(403, "forbidden")
-    note = _text(note, MAX_MISSING_NOTE)
+    note = note_text(note, MAX_MISSING_NOTE)
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         line = order.lines.filter(pk=line_id, missing=True).first()

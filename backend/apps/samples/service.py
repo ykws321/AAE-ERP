@@ -16,6 +16,7 @@ from apps.audit.service import record
 from apps.catalog import service as catalog
 from apps.deals import service as deals
 from config.errors import ApiProblem
+from config.text import note_text
 
 from .models import SampleLine, SampleRequest
 
@@ -45,13 +46,6 @@ def get_request(user, request_id: int, *, lock=False) -> SampleRequest:
     if item is None:
         raise ApiProblem(404, "not_found")
     return item
-
-
-def _text(value, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) > limit:
-        raise ApiProblem(422, "too_long")
-    return text
 
 
 def _lines(rows) -> tuple[list[tuple[int, Decimal]], dict]:
@@ -88,7 +82,7 @@ def create(user, data: dict, *, request=None) -> SampleRequest:
     if not isinstance(deal_id, int) or isinstance(deal_id, bool):
         raise ApiProblem(422, "bad_request")
     lines, products = _lines(data.get("lines"))
-    note = _text(data.get("note"), 500)
+    note = note_text(data.get("note"), 500)
     with transaction.atomic():
         deal = deals.sample_deal(user, deal_id)
         item = SampleRequest.objects.create(
@@ -135,7 +129,7 @@ def answer(user, request_id: int, result: str, note: str = "", *, request=None) 
         raise ApiProblem(403, "forbidden")
     if result not in SampleRequest.Result.values:
         raise ApiProblem(422, "bad_result")
-    note = _text(note, 1000)
+    note = note_text(note, 1000)
     with transaction.atomic():
         item = get_request(user, request_id, lock=True)
         _status(item, Status.ISSUED)
@@ -153,7 +147,7 @@ def tech_note(user, request_id: int, note: str, *, request=None) -> SampleReques
     """Заметка технолога о тесте: как применять товар, что проверить у клиента."""
     if not has_action(user, "samples.tech"):
         raise ApiProblem(403, "forbidden")
-    note = _text(note, 1000)
+    note = note_text(note, 1000)
     with transaction.atomic():
         item = get_request(user, request_id, lock=True)
         _status(item, Status.REQUESTED, Status.ISSUED, Status.DONE)

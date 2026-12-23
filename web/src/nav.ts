@@ -21,6 +21,11 @@ export const OpenClient = createContext<((clientId: number) => void) | null>(nul
 // Открыть заказ поверх любого раздела (T62): из отчёта и претензии. null — раздела «Заказы» нет.
 export const OpenOrder = createContext<((orderId: number) => void) | null>(null);
 
+// Диалоги с непрочитанными сообщениями: число у «Сообщений» в меню (T66). Открытые «Сообщения»
+// сообщают своё число сами: в меню и в разделе всегда одно и то же.
+export const Unread = createContext(0);
+export const TellUnread = createContext<(count: number) => void>(() => {});
+
 // Представление, с которого раздел открывается: его назвали адрес страницы, «Назад» или плитка
 // дня (D-201). null — раздел начинает со своего первого.
 export const StartView = createContext<string | null>(null);

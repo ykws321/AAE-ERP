@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
-import { formatStamp, monthName } from "../format";
+import { cleanNumber, formatStamp, monthName } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { same, windowSaved } from "../typed";
@@ -9,11 +9,6 @@ import { ErrorLine, Modal, MoneyInput, Reading } from "../ui";
 
 const API = "/api/v1/plans";
 const p = t.plans;
-
-// Число цели из поля: запятая — как точка, пустое поле — нет цели.
-function clean(value: string): string {
-  return value.replace(/\s/g, "").replace(",", ".");
-}
 
 // План месяца (S53): РОП ставит цели по сотрудникам и группам товара, директор утверждает.
 export default function PlanWindow(props: { month: string; onClose: (changed: boolean) => void }) {
@@ -70,28 +65,28 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
   function typedLines(): PlanLine[] {
     const lines: PlanLine[] = [];
     for (const [owner, value] of Object.entries(sums)) {
-      if (clean(value)) {
+      if (cleanNumber(value)) {
         lines.push({
           owner_id: Number(owner),
           group: "",
           metric: "shipped_sum",
-          target: clean(value),
+          target: cleanNumber(value),
         });
       }
     }
     for (const [owner, value] of Object.entries(news)) {
-      if (clean(value)) {
+      if (cleanNumber(value)) {
         lines.push({
           owner_id: Number(owner),
           group: "",
           metric: "new_clients",
-          target: clean(value),
+          target: cleanNumber(value),
         });
       }
     }
     for (const [group, value] of Object.entries(groups)) {
-      if (clean(value))
-        lines.push({ owner_id: null, group, metric: "shipped_sum", target: clean(value) });
+      if (cleanNumber(value))
+        lines.push({ owner_id: null, group, metric: "shipped_sum", target: cleanNumber(value) });
     }
     return lines;
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bot,
@@ -25,7 +25,7 @@ import {
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { dialogFacts, dialogName, freshFacts, nameText } from "../dialogName";
-import { DOT, formatMoment, formatPhone } from "../format";
+import { DOT, formatMoment } from "../format";
 import {
   problemText,
   useCurrentInView,
@@ -46,6 +46,7 @@ import {
   toggleId,
   whyEmpty,
 } from "../messages";
+import { TellUnread } from "../nav";
 import { callText, errorText, lastLine, t } from "../strings";
 import type {
   AgentPolicy,
@@ -62,6 +63,7 @@ import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
 import MessageMenu from "./MessageMenu";
+import PhoneLink from "./PhoneLink";
 import type { MenuAction } from "./MessageMenu";
 import VoicePlayer from "./VoicePlayer";
 import Numbers from "./Numbers";
@@ -135,7 +137,11 @@ function Contacts({ message }: { message: ChatMessage }) {
           <UserRound aria-hidden="true" />
           <span>
             <b>{card.name || t.chat.contactCard}</b>
-            {card.phone && <small className="num">{formatPhone(card.phone)}</small>}
+            {card.phone && (
+              <small>
+                <PhoneLink phone={card.phone} />
+              </small>
+            )}
             {card.company && <small>{card.company}</small>}
           </span>
         </li>
@@ -1038,6 +1044,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
   const [channels, setChannels] = useState<ChatChannels | null>(null);
   const [dialogs, setDialogs] = useState<ChatDialog[] | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
+  const tellUnread = useContext(TellUnread);
   const [profile, pickProfile] = useProfile();
   const [channel, setChannel] = useState("");
   // Чужое слово в адресе страницы — не вид списка.
@@ -1084,6 +1091,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
             setDialogs(data.items);
             setTotal(data.total);
             setWaiting(data.waiting);
+            tellUnread(data.waiting);
             setError("");
           }
         })
@@ -1094,7 +1102,7 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
       active = false;
       window.clearInterval(timer);
     };
-  }, [channel, query, kind, size, turn]);
+  }, [channel, query, kind, size, turn, tellUnread]);
 
   // Черновики агента включает владелец платформы в консоли.
   const [draftsOn, setDraftsOn] = useState(false);

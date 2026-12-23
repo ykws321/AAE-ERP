@@ -1337,13 +1337,15 @@ p.card-line {
   gap: 4px 12px;
   align-items: baseline;
 }
-.phones a {
+.phones .num {
   font-size: var(--t-l);
   font-weight: 600;
-  color: var(--accent);
-  text-decoration: none;
+  color: var(--ink);
 }
-.phones span {
+.phones .phone-link {
+  color: var(--accent);
+}
+.phones span:not(.num) {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
@@ -1361,6 +1363,10 @@ p.card-line {
 .facts dd {
   margin: 2px 0 0;
   overflow-wrap: anywhere;
+}
+/* Заметка из большого поля: строки человека остаются строками (T62). */
+.lines {
+  white-space: pre-line;
 }
 p.note {
   max-width: none;
@@ -2615,7 +2621,7 @@ p.qr-done {
     row-gap: 0;
     align-items: center;
   }
-  .phones a {
+  .phone-link {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

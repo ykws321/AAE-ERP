@@ -14,7 +14,8 @@ import { ClaimWindow } from "./sections/Claims";
 import DealWindow from "./sections/DealWindow";
 import Documents from "./sections/Documents";
 import PlanWindow from "./sections/PlanWindow";
-import { SampleWindow } from "./sections/Samples";
+import FunnelSettings from "./sections/FunnelSettings";
+import { SampleForm, SampleWindow } from "./sections/Samples";
 import Site from "./sections/Site";
 import { t } from "./strings";
 import { Modal } from "./ui";
@@ -329,4 +330,42 @@ test("сайт: версия вместо черновика с правками
   await show(Site, {}, "versions");
   await press(t.site.restore);
   expect([ask.mock.calls.length, places()]).toEqual([1, []]);
+});
+
+// «0,5 кг» образца — обычный ввод, а сервер понимает только точку: заявка не уходила.
+test("заявка на образцы понимает «0,5» и «1 000»", async () => {
+  net.reads["/products"] = { items: [{ id: 9, name: "Проба", unit: "кг" }], total: 1 };
+  await show(SampleForm, { dealId: 5, onClose: () => undefined });
+  const find = document.querySelector<HTMLInputElement>("input[type=search]")!;
+  await put(find, "проба");
+  await vi.waitFor(() => expect(document.querySelector(".product-picks button")).not.toBeNull());
+  await act(async () => document.querySelector<HTMLElement>(".product-picks button")!.click());
+  const lines = () => (net.posts.at(-1)?.[1] as { lines: unknown } | undefined)?.lines;
+  await put(holding("1"), "0,5");
+  await press(t.samples.send);
+  expect(lines()).toEqual([{ product_id: 9, quantity: "0.5" }]);
+  await put(holding("0,5"), "1 000");
+  await press(t.samples.send);
+  expect(lines()).toEqual([{ product_id: 9, quantity: "1000" }]);
+});
+
+test("срок этапа «1,5 дня» — 1,5 дня, а не 15", async () => {
+  net.reads["/deals/settings"] = {
+    stages: [{ funnel: "new_client", stage: "lead", minutes: 1440, default: 1440 }],
+    ...{ rhythm: { factor: "1.5", days: 30 }, rhythm_default: { factor: "1.5", days: 30 } },
+    can_edit: true,
+  };
+  net.answer = () => net.reads["/deals/settings"];
+  await show(FunnelSettings, { onClose: () => undefined });
+  await put(holding("1"), "1,5,2 дня");
+  await put(holding("30"), "1 000");
+  await press(t.save);
+  expect(net.posts.at(-1)).toEqual([
+    "/deals/settings",
+    {
+      stages: [{ funnel: "new_client", stage: "lead", minutes: 2189 }],
+      rhythm: { factor: "1.5", days: 1000 },
+    },
+  ]);
+  net.answer = (path) => path;
 });

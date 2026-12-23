@@ -112,7 +112,7 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
         "error": "claim_check_note"
     }
     checked = post_json(client, f"{CLAIMS}/{item['id']}/checked",
-                        {"note": "Партия влажная, склад нарушил хранение"}).json()  # fmt: skip
+                        {"note": "Партия влажная,\nсклад нарушил хранение"}).json()  # fmt: skip
     assert checked["status"] == "decision"
     assert post_json(client, f"{CLAIMS}/{item['id']}/decide",
                      {"decision": "return", "source": "warehouse"}).json() == {

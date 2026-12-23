@@ -1,5 +1,5 @@
 // Раздел «Прайс» (S34): чистые функции экрана. Сервер собирает прайс, экран показывает его.
-import { formatMoney } from "./format";
+import { cleanNumber, formatMoney } from "./format";
 import { t } from "./strings";
 import type { PriceKind, PriceRow, PriceSetup, PriceSpec } from "./types";
 
@@ -94,8 +94,7 @@ export function addProduct(spec: PriceSpec, id: number): PriceSpec {
 
 // Скидка из поля ввода: «7,5» → «7.5». Пустое поле — 0.
 export function discountValue(text: string): string {
-  const clean = text.trim().replace(",", ".");
-  return clean === "" ? "0" : clean;
+  return cleanNumber(text) || "0";
 }
 
 // Цвет значка отправки: прочитан и доставлен — зелёный, ошибка — красный.
