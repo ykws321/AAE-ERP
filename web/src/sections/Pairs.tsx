@@ -7,6 +7,7 @@ import type { Client, Pair, PairPage } from "../types";
 import { nameText } from "../dialogName";
 import { ErrorLine, FaultLine, Modal } from "../ui";
 import type { Fault } from "../ui";
+import { UndoRow } from "../UndoBar";
 
 const PAIRS = "/api/v1/clients/pairs";
 
@@ -49,18 +50,23 @@ export default function Pairs({
   head: boolean;
   onClose: (changed: boolean) => void;
 }) {
+  const [done, setDone] = useState<number[]>([]);
   const list = useList<Pair, PairPage>(
     (offset) => getJson<PairPage>(PAIRS, { offset, limit: 20 }),
     "open",
   );
-  const [done, setDone] = useState<number[]>([]);
+  // На сколько ответы и возвраты изменили число вопросов после чтения списка.
+  const [shift, setShift] = useState<{ data: PairPage | null; by: number }>({ data: null, by: 0 });
   const [merged, setMerged] = useState(false);
   const [busy, setBusy] = useState(false);
   // Пара, на которую не записался ответ: окно не прыгает от неё к началу списка.
   const [fault, setFault] = useState<Fault>(null);
   const [note, setNote] = useState("");
-  const shown = list.items.filter((pair) => !done.includes(pair.id));
-  const left = Math.max((list.data?.total ?? 0) - done.length, 0);
+  // «Разные клиенты»: вопрос закрыт, но строка стоит на месте с «Вернуть» (D-237).
+  const shown = list.items;
+  const moved = shift.data === list.data ? shift.by : 0;
+  const left = Math.max((list.data?.total ?? 0) + moved, 0);
+  const count = (by: number) => setShift({ data: list.data, by: moved + by });
 
   async function run(at: string, work: () => Promise<void>) {
     setBusy(true);
@@ -80,12 +86,23 @@ export default function Pairs({
       await postJson(`${PAIRS}/${pair.id}`, { verdict, keep });
       if (verdict === "same") {
         // Слияние убирает карточку. Вопросы с этой карточкой сервер снял: читаем список заново.
+        const [kept, gone] = pair.low.id === keep ? [pair.low, pair.high] : [pair.high, pair.low];
+        setNote(t.pairs.merged(nameText(kept.name), nameText(gone.name)));
         setMerged(true);
         setDone([]);
         list.reload();
       } else {
         setDone((ids) => [...ids, pair.id]);
+        count(-1);
       }
+    });
+  }
+
+  function reopen(pair: Pair) {
+    void run(`pair/${pair.id}`, async () => {
+      await postJson(`${PAIRS}/${pair.id}/reopen`);
+      setDone((ids) => ids.filter((id) => id !== pair.id));
+      count(1);
     });
   }
 
@@ -124,6 +141,15 @@ export default function Pairs({
       <ul className="pairs" aria-busy={busy || list.busy}>
         {shown.map((pair) => {
           const open = head || !pair.needs_head;
+          if (done.includes(pair.id)) {
+            const text = t.undo.different(nameText(pair.low.name), nameText(pair.high.name));
+            return (
+              <li key={pair.id}>
+                <UndoRow text={text} busy={busy} onBack={() => reopen(pair)} />
+                <FaultLine fault={fault} at={`pair/${pair.id}`} />
+              </li>
+            );
+          }
           return (
             <li key={pair.id}>
               <p className="pair-why">
@@ -171,7 +197,7 @@ export default function Pairs({
           );
         })}
       </ul>
-      {shown.length > 0 && list.items.length < (list.data?.total ?? 0) && (
+      {shown.length > 0 && shown.length < (list.data?.total ?? 0) && (
         <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
           {t.more}
         </button>

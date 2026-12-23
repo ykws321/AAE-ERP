@@ -28,6 +28,7 @@ from config import files
 from config.edits import need_seen
 from config.errors import ApiProblem
 from config.text import number_text
+from config.undo import need_undo
 
 from . import render
 from .models import HintRun, Industry, PriceList, RubricHint, Sending, TechCard
@@ -837,6 +838,21 @@ def decide_hint(user, *, group: str, accept: bool, industries=None, request=None
         hint.save(update_fields=["state", "decided_by", "decided_at"])
     record("prices.hint_accepted" if accept else "prices.hint_declined", actor=user,
            request=request, data={"industries": chosen})  # fmt: skip
+    return hints_view()
+
+
+def reopen_hint(user, *, group: str, request=None) -> dict:
+    """«Вернуть» отклонённую подсказку (D-237). Принятую рубрику убирают в самой индустрии."""
+    with transaction.atomic():
+        hint = RubricHint.objects.select_for_update().filter(group=group).first()
+        if hint is None:
+            raise ApiProblem(404, "not_found")
+        if hint.state != RubricHint.State.DECLINED:
+            raise ApiProblem(409, "undo_gone")
+        need_undo(user, hint.decided_by_id, hint.decided_at)
+        hint.state, hint.decided_by, hint.decided_at = RubricHint.State.NEW, None, None
+        hint.save(update_fields=["state", "decided_by", "decided_at"])
+    record("prices.hint_reopened", actor=user, request=request, data={"group": group})
     return hints_view()
 
 

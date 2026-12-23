@@ -102,6 +102,18 @@ export const t = {
     noClient: "Клиент не найден. Измените поиск.",
     taken: "Всё найденное уже в списке.",
   },
+  // «Вернуть» после шага в 1 нажатие (T62, D-237): что сделано.
+  undo: {
+    back: "Вернуть",
+    task: (client: string, task: string) => `Готово: ${client}, ${task}`,
+    told: (client: string, product: string) => `Сообщили: ${client}, ${product}`,
+    waitingOff: (client: string, product: string) => `Снято с ожидания: ${client}, ${product}`,
+    ask: (client: string, name: string) => `Не спрос: ${client}, ${name}`,
+    hint: (group: string) => `Подсказка отклонена: ${group}`,
+    different: (low: string, high: string) => `Разные клиенты: ${low} и ${high}`,
+    fact: (value: string) => `Убрано: ${value}`,
+    line: (name: string) => `Строка убрана: ${name}`,
+  },
   changedShown:
     "Пока окно было открыто, запись изменил кто-то другой. На экране свежая версия: проверьте её и повторите.",
   stepGone:
@@ -242,6 +254,8 @@ export const t = {
     chain_name_required: "Введите название цепочки.",
     bad_trigger: "Выберите событие запуска цепочки.",
     bad_steps: "Проверьте шаги: день от 0 до 90 по порядку, условие, действие и текст.",
+    undo_late: "Вернуть можно только свой шаг и только в течение часа.",
+    undo_gone: "Вернуть уже нельзя: запись изменилась.",
     changed_elsewhere:
       "Пока вы правили, эту запись изменил кто-то другой. Ваш ввод на экране, но он не записан. Откройте запись заново и внесите правку ещё раз.",
     campaign_stage: "Кампания уже на другом этапе. Закройте окно и откройте кампанию снова.",
@@ -1134,6 +1148,7 @@ export const t = {
     transferred: "Работа сотрудника передана",
     task_added: "Задача поставлена",
     task_done: "Задача сделана",
+    task_reopened: "Задача возвращена",
     outcome: "Результат сигнала",
     settings_changed: "Настройки воронок изменены",
   } as Record<string, string>,
@@ -1186,6 +1201,7 @@ export const t = {
     confirmLost: "Закрыть с\u00a0отказом",
     won: "Заказ отгружен и оплачен",
     wonOther: "Закрыть с\u00a0успехом",
+    wonAsk: "Сделка закроется с успехом. Открыть её снова нельзя. Закрыть?",
     resultWon: "Сделка закрыта: успех",
     resultLost: (reason: string) => `Сделка закрыта: отказ. Причина: ${reason}`,
     openClient: "Карточка клиента",
@@ -1884,6 +1900,8 @@ export const t = {
     never: "Сводки ещё не было.",
     last: (day: string, state: string) => `Последняя сводка ${day}: ${state}.`,
     remove: "Убрать",
+    removeAsk: (name: string) =>
+      `${name} больше не получит сводку. Набор чисел придётся выбирать заново. Убрать?`,
     removeOf: (name: string) => `Убрать ${name} из получателей`,
     person: "Сотрудник",
     pickPerson: "Выберите сотрудника",
@@ -2429,6 +2447,13 @@ export const t = {
       pack: "Отметьте, когда заказ собран и упакован.",
       unpack: "Вернуть заказ в сборку.",
     },
+    // Шаг без пути назад спрашивает и называет последствие (T62, D-237).
+    asks: {
+      onec_sale:
+        "1С получит накладную по строкам заказа. Удалить её сможет только бухгалтерия в 1С. Создать?",
+      handed: "Заказ перейдёт на следующий этап. Вернуть его нельзя. Клиент получил документы?",
+      draft: "Резерв товара снимется, заказ вернётся в черновик. Продолжить?",
+    },
     decideTitle: "Решение по заказу",
     decideNote: "Комментарий для менеджера",
     decideRejectHint: "Для возврата напишите причину.",
@@ -2831,6 +2856,7 @@ export const t = {
     activated: (month: string) => `Сетка в работе с ${month}.`,
     copied: "Копия сохранена как черновик.",
     removed: "Черновик удалён.",
+    removeAsk: (name: string) => `Черновик сетки «${name}» удалится. Вернуть его нельзя. Удалить?`,
     test: "Проверка на истории",
     testHint:
       "Система считает бонус по этим правилам за прошлые месяцы и сравнивает с сеткой, что действовала тогда. Правила не сохраняются и в работу не идут. Маржа 1С идёт менеджеру клиента: владельцу последнего заказа или сделки клиента в CRM.",
@@ -3480,6 +3506,8 @@ export const t = {
     stop: "Остановить",
     edit: "Изменить",
     launchTitle: "Запуск кампании",
+    approveAsk: (count: number) =>
+      `Получателей:\u00a0${count}. Сообщения начнут уходить сразу, отправленное вернуть нельзя. Утвердить?`,
     launchText: (count: number) =>
       `Получателей:\u00a0${count}. После запуска текст и сегмент изменить нельзя.`,
     stopTitle: "Остановка кампании",
@@ -3794,6 +3822,8 @@ export const t = {
     saveResult: "Записать отзыв",
     cancel: "Отменить заявку",
     cancelAsk: "Отменить заявку на образцы?",
+    issueAsk: (client: string) =>
+      `Образцы для «${client}» отданы? Отменить выдачу нельзя, менеджер получит задачу узнать отзыв.`,
     issue: "Образцы выданы",
     openDeal: "Открыть сделку",
     lines: (count: number) => `Товаров:\u00a0${count}`,
@@ -3934,6 +3964,7 @@ export const t = {
     name: "Имя",
     after: "Стало",
     file: "Файл",
+    group: "Рубрика\u00a01С",
     packs: "Фасовок",
     product: "Товар",
     owner: "Ответственный",
@@ -4120,6 +4151,9 @@ export const t = {
     "demand.waiting_closed": "Запись листа ожидания закрыта",
     "demand.arrived": "Товар из листа ожидания пришёл",
     "demand.pair_decided": "Ответ на пару товаров",
+    "demand.pair_reopened": "Ответ на пару товаров возвращён",
+    "demand.ask_reopened": "Вопрос о товаре возвращён",
+    "demand.waiting_reopened": "Запись листа ожидания возвращена",
     "demand.ask_dismissed": "Вопрос о товаре закрыт: не спрос",
     "demand.told": "Клиенту сообщили о приходе: запись закрыта",
     "demand.lost_logged": "Записан отказ клиента",
@@ -4195,6 +4229,7 @@ export const t = {
     "clients.merge_undone": "Слияние клиентов отменено",
     "clients.merged": "Клиенты слиты",
     "clients.pair_different": "Клиенты отмечены как разные",
+    "clients.pair_reopened": "Вопрос о похожих клиентах возвращён",
     "clients.updated": "Клиент изменён",
     "console.secret_cleared": "Ключ удалён",
     "console.secret_set": "Ключ задан",
@@ -4208,6 +4243,7 @@ export const t = {
     "deals.stage_changed": "Этап сделки изменён",
     "deals.task_added": "Задача добавлена",
     "deals.task_done": "Задача выполнена",
+    "deals.task_reopened": "Задача возвращена",
     "deals.won": "Сделка выиграна",
     "library.archived": "Файл в архиве",
     "library.restored": "Файл из архива",
@@ -4275,6 +4311,7 @@ export const t = {
     "prices.card_created": "Техкарта создана",
     "prices.hint_accepted": "Подсказка ИИ принята",
     "prices.hint_declined": "Подсказка ИИ отклонена",
+    "prices.hint_reopened": "Подсказка ИИ возвращена",
     "prices.hints_started": "Запрошены подсказки ИИ",
     "prices.industry_archived": "Индустрия в архиве",
     "prices.industry_changed": "Индустрия изменена",
@@ -4417,6 +4454,10 @@ export const t = {
     // Индустрии
     industryNew: "Новая индустрия",
     industryEdit: "Индустрия",
+    industryArchiveAsk: (name: string) =>
+      `Индустрия «${name}» уйдёт из прайса и из подбора товаров. Вернуть её на экране нельзя. Убрать в архив?`,
+    listArchiveAsk: (title: string) =>
+      `Шаблон «${title}» уйдёт из списка у всех. Вернуть его на экране нельзя. Убрать в архив?`,
     industryName: "Название",
     keywords: "Слова для подбора товаров и клиентов",
     keywordsHint:
@@ -4477,6 +4518,8 @@ export const t = {
     addProduct: "Добавить товар в\u00a0техкарту",
     qty: (name: string, unit: string) => `Расход «${name}» на 1 изделие${unit ? `, ${unit}` : ""}`,
     noLines: "Добавьте хотя бы 1 товар из каталога.",
+    archiveAsk: (name: string) =>
+      `Техкарта «${name}» уйдёт из списка у всех. Вернуть её на экране нельзя. Убрать в архив?`,
     columns: {
       product: "Товар",
       qty: "На 1 изделие",
@@ -4979,6 +5022,8 @@ export const t = {
     needsHead: "У пары больше 1 менеджера. Этот вопрос решает РОП.",
     scan: "Искать заново",
     scanning: "Поиск…",
+    merged: (kept: string, gone: string) =>
+      `«${gone}» слит в карточку «${kept}». Отменить слияние можно в карточке «${kept}».`,
     scanned: (merged: number, fresh: number) =>
       `Слито системой:\u00a0${merged}. Новых вопросов:\u00a0${fresh}.`,
     likeness: (percent: number) => `Сходство ${percent}%`,

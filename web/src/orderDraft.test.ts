@@ -27,6 +27,14 @@ const line = {
   pack_base: null,
   packs: null,
 };
+// Вторая строка заказа: нужна только там, где важно место строки.
+let twin = false;
+let frequent: object[] = [];
+const salt = {
+  ...{ ...line, id: 2, product_id: 10, name: "Соль", position: 2, quantity: "1.000", price: "5" },
+  ...{ list_price: "5", manual: false, amount: "5", missing: false, missing_note: "" },
+  ...{ stock: null, free: null },
+};
 const order = () => ({
   ...{ id: 7, client_id: 3, client_name: "Проба", stage: server.stage, docs: "with", checks: [] },
   ...{ deferral_days: 0, files: [], history: [], total: "20.00", price_type_id: null },
@@ -37,6 +45,7 @@ const order = () => ({
       ...{ ...line, id: 1, position: 1, quantity: server.quantity, price: "10", list_price: "10" },
       ...{ manual: false, amount: "20", missing: false, missing_note: "", stock: null, free: null },
     },
+    ...(twin ? [salt] : []),
   ],
 });
 vi.mock("./api", async (load) => ({
@@ -44,7 +53,8 @@ vi.mock("./api", async (load) => ({
   getJson: (path: string) => {
     if (path.endsWith("/orders/7")) reads += 1;
     if (path.endsWith("/orders/7")) return Promise.resolve(order());
-    if (path.includes("/orders/clients/")) return Promise.resolve({ frequent: [] });
+    if (path.includes("/orders/clients/")) return Promise.resolve({ frequent });
+    if (path.includes("/orders/products")) return Promise.resolve([{ ...line, id: 9 }]);
     if (path.endsWith("/setup")) return Promise.resolve({ price_types: [], reasons: [] });
     return Promise.resolve([]);
   },
@@ -69,6 +79,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
   sent.length = 0;
   answers = [];
+  twin = false;
+  frequent = [];
   reads = 0;
   server = { quantity: "2.000", note: "", version: "v1", stage: "draft" };
 });
@@ -256,4 +268,48 @@ test("правка под чужой заменой уходит со старо
   expect(sent).toHaveLength(2);
   expect(amount().value).toBe("50");
   expect(document.body.textContent).toContain(t.orders.changedElsewhere);
+});
+
+test.each([
+  ["Глазурь", 0],
+  ["Соль", 1],
+])("убранная строка «%s» возвращается на своё место с количеством", async (name, place) => {
+  twin = true;
+  await open();
+  await type("35");
+  const list = () =>
+    [...document.querySelectorAll(".order-lines > li")].map((row) =>
+      row.className === "order-line" ? row.querySelector("b")?.textContent : "вернуть",
+    );
+  const label = t.orders.remove(name);
+  await act(async () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  expect(list()).toEqual(place === 0 ? ["вернуть", "Соль"] : ["Глазурь", "вернуть"]);
+  const row = document.querySelector(".undo-row")!;
+  expect(row.textContent).toContain(t.undo.line(name));
+  await act(async () => row.querySelector("button")!.click());
+  expect(list()).toEqual(["Глазурь", "Соль"]);
+  expect(amount().value).toBe("35");
+  await wait(1000);
+  expect(sent.at(-1)?.body.lines?.map((line) => line.quantity)).toEqual(["35", "1"]);
+});
+
+test("заказ из 1 строки: убранная строка тоже возвращается", async () => {
+  await open();
+  const label = t.orders.remove("Глазурь");
+  await act(async () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  expect(document.body.textContent).toContain(t.orders.noLines);
+  await act(async () => document.querySelector<HTMLElement>(".undo-row button")!.click());
+  expect(amount().value).toBe("2");
+  expect(document.querySelector(".undo-row")).toBeNull();
+});
+
+test("товар добавили снова: «Вернуть» уходит, двух одинаковых строк не будет", async () => {
+  frequent = [{ product_id: 9, name: "Глазурь", orders: 3, packs: null, quantity: "1" }];
+  await open();
+  const label = t.orders.remove("Глазурь");
+  await act(async () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  expect(document.querySelectorAll(".undo-row")).toHaveLength(1);
+  await act(async () => document.querySelector<HTMLElement>(".order-frequent button")!.click());
+  expect(document.querySelectorAll(".order-line")).toHaveLength(1);
+  expect(document.querySelector(".undo-row")).toBeNull();
 });

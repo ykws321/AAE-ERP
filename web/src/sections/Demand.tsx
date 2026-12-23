@@ -19,6 +19,7 @@ import type {
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
+import { offerUndo } from "../undo";
 import { Empty, ErrorLine, FaultLine, Modal, PageHint, Reading, SearchNote } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
@@ -185,7 +186,14 @@ export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
     setBusy(true);
     setFault(null);
     try {
-      await postJson(`${API}/waiting/${row.id}/${done ? "done" : "cancel"}`);
+      const url = `${API}/waiting/${row.id}`;
+      await postJson(`${url}/${done ? "done" : "cancel"}`);
+      const text = done ? t.undo.told : t.undo.waitingOff;
+      offerUndo(
+        text(nameText(row.client), row.product),
+        () => postJson(`${url}/reopen`),
+        onChanged,
+      );
       onChanged();
     } catch (problem) {
       setFault(refusal(String(row.id), problem));
@@ -330,7 +338,10 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
     setBusy(true);
     setFault(null);
     try {
-      setRows(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, { log: false }));
+      const url = `${API}/asks/${row.id}`;
+      setRows(await postJson<ProductAsk[]>(url, { log: false }));
+      const text = t.undo.ask(nameText(row.client), row.name);
+      offerUndo(text, () => postJson(`${url}/reopen`), onChanged);
       onChanged();
     } catch (problem) {
       setFault({ at: String(row.id), text: problemText(problem) });
@@ -488,7 +499,15 @@ export function PairsView() {
     setBusy(true);
     setFault(null);
     try {
-      setData(await postJson(`${API}/pairs/${row.id}`, { accept }));
+      const url = `${API}/pairs/${row.id}`;
+      setData(await postJson(url, { accept }));
+      const said = accept ? d.pairAccept[row.kind] : d.pairReject;
+      const text = d.pairLabel(said, row.product.name, row.other.name);
+      offerUndo(
+        text,
+        () => postJson(`${url}/reopen`),
+        () => setRound((value) => value + 1),
+      );
     } catch (problem) {
       setFault(refusal(String(row.id), problem));
     }

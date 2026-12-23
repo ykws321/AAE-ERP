@@ -212,8 +212,14 @@ export function useList<Item, Data extends Page<Item>>(
       const mine = ++ticket.current;
       try {
         const page = await loader.current(from.items.length);
-        if (mine === ticket.current)
-          put({ key: from.key, data: page, items: [...from.items, ...page.items], error: "" });
+        // Строк стало меньше или больше: их закрыл или добавил другой человек или этот же экран.
+        // Место следующей страницы сдвинулось: список пропускал строки или показывал 1 строку
+        // дважды (T62, круг 64). Поэтому он читается заново до того же места и на страницу дальше.
+        const next =
+          page.total === from.data?.total
+            ? { data: page, items: [...from.items, ...page.items] }
+            : await readUpTo<Item, Data>(loader.current, from.items.length + 1);
+        if (mine === ticket.current) put({ key: from.key, ...next, error: "" });
       } catch (problem) {
         if (mine === ticket.current) put({ ...from, error: problemText(problem) });
       }

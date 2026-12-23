@@ -114,6 +114,7 @@ import {
 } from "./shell";
 import type { RailEntry } from "./shell";
 import { ErrorLine, Flyout, Modal, PageTitle, PasswordField } from "./ui";
+import { UndoBar } from "./UndoBar";
 
 const ICONS: Record<string, LucideIcon> = {
   my_day: Sun,
@@ -1088,6 +1089,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
             </OpenDialog.Provider>
           </PageHeading.Provider>
         </MenuCodes.Provider>
+        <UndoBar place={section} />
         <nav className="tabbar glass" aria-label={t.navLabel}>
           {tabs.map((code) => (
             <SectionButton

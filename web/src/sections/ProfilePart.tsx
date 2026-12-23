@@ -8,6 +8,7 @@ import { t } from "../strings";
 import type { ClientProfile, ProfileFact } from "../types";
 import { ErrorLine, FaultLine, Reading } from "../ui";
 import type { Fault } from "../ui";
+import { UndoRow } from "../UndoBar";
 
 const f = t.clientProfile;
 // Пока ИИ собирает профиль, карточка читает его заново раз в 5 секунд.
@@ -32,6 +33,8 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
   const [value, setValue] = useState(fact.value);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Убранный факт стоит на месте с «Вернуть», пока карточка открыта (D-237).
+  const [removed, setRemoved] = useState(false);
 
   async function save(body: { value?: string; state?: string }) {
     setBusy(true);
@@ -39,7 +42,8 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
       await postJson<ProfileFact>(`/api/v1/agent/facts/${fact.id}`, body);
       setEditing(false);
       setError("");
-      props.onChange();
+      setRemoved(body.state === "removed");
+      if (body.state !== "removed") props.onChange();
     } catch (problem) {
       setError(problemText(problem));
     } finally {
@@ -52,6 +56,18 @@ function FactRow(props: { fact: ProfileFact; canEdit: boolean; onChange: () => v
     void save({ value });
   }
 
+  if (removed) {
+    return (
+      <li className="profile-fact">
+        <UndoRow
+          text={t.undo.fact(fact.value)}
+          busy={busy}
+          onBack={() => void save({ state: fact.state })}
+        />
+        {error && <ErrorLine text={error} />}
+      </li>
+    );
+  }
   return (
     <li className={fact.state === "new" ? "profile-fact proposed" : "profile-fact"}>
       <span className="profile-field">{t.profileFields[fact.field] ?? fact.field}</span>

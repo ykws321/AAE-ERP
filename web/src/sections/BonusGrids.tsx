@@ -570,12 +570,13 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                       type="button"
                       className="ghost compact"
                       disabled={busy}
-                      onClick={() =>
-                        act(async () => {
+                      onClick={() => {
+                        if (!window.confirm(b.removeAsk(item.name))) return;
+                        void act(async () => {
                           await postJson(`${API}/grids/${item.id}/delete`);
                           return null;
-                        }, b.removed)
-                      }
+                        }, b.removed);
+                      }}
                     >
                       {b.remove}
                     </button>

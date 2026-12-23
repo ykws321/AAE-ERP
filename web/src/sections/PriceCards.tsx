@@ -204,7 +204,11 @@ function CardEditor(props: {
               className="ghost"
               type="button"
               disabled={busy}
-              onClick={() => void send(`${API}/${start.id}/archive`, {})}
+              onClick={() => {
+                if (window.confirm(c.archiveAsk(start.name))) {
+                  void send(`${API}/${start.id}/archive`, {});
+                }
+              }}
             >
               {c.archive}
             </button>

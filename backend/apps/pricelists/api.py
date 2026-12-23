@@ -189,6 +189,10 @@ class HintIn(Schema):
     industries: list[int] | None = None
 
 
+class HintBackIn(Schema):
+    group: str
+
+
 class HistoryFilter(Schema):
     client_id: int | None = None
     mine: bool = False
@@ -427,6 +431,14 @@ def decide_hint(request, body: HintIn):
         request.user, group=body.group, accept=body.accept, industries=body.industries,
         request=request,
     )  # fmt: skip
+
+
+@router.post("/hints/reopen", response=HintsOut)
+@require_section("prices")
+@require_action("prices.edit")
+def reopen_hint(request, body: HintBackIn):
+    """«Вернуть» отклонённую подсказку: свой шаг, в течение часа."""
+    return service.reopen_hint(request.user, group=body.group, request=request)
 
 
 @router.post("/send", response=SendingOut)

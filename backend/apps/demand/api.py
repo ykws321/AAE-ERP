@@ -87,6 +87,14 @@ def waiting_cancel(request, waiting_id: int):
     )
 
 
+@router.post("/waiting/{waiting_id}/reopen", response=WaitingOut)
+@require_section("orders")
+@require_action("orders.work")
+def waiting_reopen(request, waiting_id: int):
+    """«Вернуть»: свой шаг, в течение часа."""
+    return service.waiting_out(service.reopen_waiting(request.user, waiting_id, request=request))
+
+
 # ---------- Подсказки спроса (S80) ----------
 
 
@@ -148,6 +156,15 @@ def decide_pair(request, pair_id: int, body: PairIn):
     return hints.pairs(request.user)
 
 
+@router.post("/pairs/{pair_id}/reopen", response=PairsOut)
+@require_section("products")
+@require_action("catalog.substitutes")
+def reopen_pair(request, pair_id: int):
+    """«Вернуть» ответ на пару: свой шаг, в течение часа."""
+    hints.reopen_pair(request.user, pair_id, request=request)
+    return hints.pairs(request.user)
+
+
 @router.get("/companions", response=list[PairProduct])
 @require_section("orders")
 @require_action("orders.work")
@@ -169,6 +186,15 @@ def asks(request):
 @require_action("orders.work")
 def decide_ask(request, ask_id: int, body: AskIn):
     hints.decide_ask(request.user, ask_id, body.dict(), request=request)
+    return hints.asks(request.user)
+
+
+@router.post("/asks/{ask_id}/reopen", response=list[AskOut])
+@require_section("orders")
+@require_action("orders.work")
+def reopen_ask(request, ask_id: int):
+    """«Вернуть» после «Не спрос»: свой шаг, в течение часа."""
+    hints.reopen_ask(request.user, ask_id, request=request)
     return hints.asks(request.user)
 
 

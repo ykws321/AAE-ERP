@@ -532,6 +532,61 @@
   }
 }
 
+/* «Вернуть» после шага в 1 нажатие (D-237): поверх строк, ниже меню профиля. Не стекло: на ней
+   текст и кнопка. Место само нажатий не ловит — их ловит полоса. */
+.undo-place {
+  position: fixed;
+  right: 16px;
+  bottom: 20px;
+  left: 16px;
+  z-index: 12;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.undo-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: 640px;
+  padding: 8px 8px 8px 16px;
+  color: var(--ink);
+  pointer-events: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--raise-shadow);
+  animation: pop-in var(--enter) var(--ease-out) backwards;
+}
+.undo-bar span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Длинное имя клиента — 2 строки. Причина отказа видна целиком. */
+.undo-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.undo-bar button {
+  flex-shrink: 0;
+}
+/* То же в окне: строка стоит на своём месте. */
+.undo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  max-width: none;
+  margin: 6px 0;
+  color: var(--ink-2);
+}
+.undo-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Всплывающее меню: профиль, «Управление». Плотная поверхность с тенью окна. */
 .flyout {
   position: fixed;
@@ -1135,6 +1190,22 @@
       visibility var(--enter);
   }
 
+  /* Полоса «Вернуть» стоит над меню телефона. */
+  .undo-place {
+    right: calc(10px + env(safe-area-inset-right));
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    left: calc(10px + env(safe-area-inset-left));
+  }
+
+  .undo-bar {
+    flex: 1 1 auto;
+    padding-left: 14px;
+  }
+
+  .undo-bar span {
+    flex: 1 1 auto;
+  }
+
   /* Ширина кнопки — по слову: «Сообщения» длиннее «Ещё» и на 360 px не режется. */
   .tabbar button {
     position: relative;
@@ -1220,6 +1291,10 @@
   .tabbar {
     bottom: calc(6px + env(safe-area-inset-bottom));
     padding: 4px;
+  }
+
+  .undo-place {
+    bottom: calc(62px + env(safe-area-inset-bottom));
   }
 
   .tabbar svg {

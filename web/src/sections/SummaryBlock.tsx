@@ -182,13 +182,14 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   type="button"
                   disabled={busy}
                   aria-label={s.removeOf(row.name)}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!window.confirm(s.removeAsk(row.name))) return;
                     void run(
                       `person/${row.id}`,
                       () => postJson<SummaryState>(`${API}/recipients/${row.id}/remove`, {}),
                       setState,
-                    )
-                  }
+                    );
+                  }}
                 >
                   {s.remove}
                 </button>

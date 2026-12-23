@@ -499,10 +499,14 @@ function CampaignActions(props: {
 }) {
   const { row } = props;
   const can = (action: string) => row.actions.includes(action);
+  // «Утвердить» запускает рассылку так же, как «Запустить»: оба шага называют число получателей.
+  const approve = () => {
+    if (window.confirm(c.approveAsk(row.size))) props.onAct("approve");
+  };
   const main: Action | undefined = can("launch")
     ? { label: c.launch, icon: Send, onPick: () => props.onAsk("launch") }
     : can("approve")
-      ? { label: c.approve, icon: Check, onPick: () => props.onAct("approve") }
+      ? { label: c.approve, icon: Check, onPick: approve }
       : undefined;
   const items: Action[] = [];
   if (can("edit")) items.push({ label: c.edit, icon: Pencil, onPick: () => props.onEdit(row) });

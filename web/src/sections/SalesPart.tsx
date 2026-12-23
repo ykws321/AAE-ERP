@@ -33,7 +33,9 @@ export default function SalesPart(props: { clientId: number }) {
     setError("");
     try {
       const next = await getJson<ClientHistory>(`${url}?offset=${data.rows.length}`);
-      setData({ ...next, rows: [...data.rows, ...next.rows] });
+      // Обмен с 1С добавил или убрал продажу: место страницы сдвинулось, история читается заново.
+      if (next.count === data.count) setData({ ...next, rows: [...data.rows, ...next.rows] });
+      else setData(await getJson<ClientHistory>(url));
     } catch (problem) {
       setError(problemText(problem));
     } finally {

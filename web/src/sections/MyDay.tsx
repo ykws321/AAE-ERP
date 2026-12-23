@@ -10,6 +10,7 @@ import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
+import { offerUndo } from "../undo";
 import { Empty, ErrorLine, FaultLine, ListMore, SectionHead, SectionLink } from "../ui";
 import type { Fault } from "../ui";
 import DealWindow from "./DealWindow";
@@ -130,7 +131,10 @@ export default function MyDay({ me }: { me: Me }) {
     setBusy(true);
     setUndone(null);
     try {
-      await postJson(`/api/v1/deals/tasks/${task.id}/done`);
+      const url = `/api/v1/deals/tasks/${task.id}`;
+      await postJson(`${url}/done`);
+      const text = t.undo.task(nameText(task.client), taskText(task));
+      offerUndo(text, () => postJson(`${url}/reopen`), reload);
       reload();
     } catch (problem) {
       setUndone(refusal(String(task.id), problem));

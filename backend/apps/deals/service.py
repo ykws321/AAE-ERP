@@ -15,6 +15,7 @@ from apps.clients import service as clients
 from apps.jobs import service as jobs
 from config import clock
 from config.errors import ApiProblem
+from config.undo import can_undo, need_undo
 
 from . import funnels, rhythm
 from .models import Deal, Rhythm, Setting, Task
@@ -442,6 +443,33 @@ def finish_task(user, task_id: int, *, request=None) -> Task:
         task.state, task.done_at, task.done_by = Task.State.DONE, timezone.now(), user
         task.save(update_fields=["state", "done_at", "done_by"])
     record("deals.task_done", actor=user, request=request, obj=task.deal, data={"task": task.pk})
+    return task
+
+
+def _done_now(task: Task) -> bool:
+    """Задача сделана и ещё к месту: сделка открыта, а задача этапа — от нынешнего этапа."""
+    here = task.kind in ("", task.deal.stage) and task.deal.result == Deal.Result.OPEN
+    return here and task.state == Task.State.DONE
+
+
+def can_reopen(user, task: Task) -> bool:
+    """Свою отметку «Готово» человек снимает в течение часа (D-237)."""
+    return _done_now(task) and can_undo(user, task.done_by_id, task.done_at)
+
+
+def reopen_task(user, task_id: int, *, request=None) -> Task:
+    """«Вернуть»: задача снова открыта, срок прежний."""
+    with transaction.atomic():
+        task = Task.objects.select_for_update().filter(pk=task_id).first()
+        if task is None or not visible(user).filter(pk=task.deal_id).exists():
+            raise ApiProblem(404, "not_found")
+        if not _done_now(task):
+            raise ApiProblem(409, "undo_gone")
+        need_undo(user, task.done_by_id, task.done_at)
+        task.state, task.done_at, task.done_by = Task.State.OPEN, None, None
+        task.save(update_fields=["state", "done_at", "done_by"])
+    record("deals.task_reopened", actor=user, request=request, obj=task.deal,
+           data={"task": task.pk})  # fmt: skip
     return task
 
 

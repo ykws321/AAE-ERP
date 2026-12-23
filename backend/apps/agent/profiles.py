@@ -16,6 +16,7 @@ from apps.clients import service as clients
 from apps.jobs import service as jobs
 from apps.vault import service as vault
 from config.errors import ApiProblem
+from config.undo import need_undo
 
 from . import learning, llm, prompt, runner
 from .models import Fact, Profile
@@ -237,7 +238,10 @@ def set_fact(fact_id: int, *, value: str | None, state: str | None, actor, reque
         if len(value) > VALUE_MAX:
             raise ApiProblem(422, "too_long")
         fact.value, state = value, Fact.State.CONFIRMED
-    if state not in (Fact.State.CONFIRMED, Fact.State.REMOVED):
+    # «Вернуть» после «Убрать» (D-237): неподтверждённый факт снова ждёт ответа, а не «подтверждён».
+    if state == Fact.State.NEW and fact.state == Fact.State.REMOVED:
+        need_undo(actor, fact.by_id, fact.changed_at)
+    elif state not in (Fact.State.CONFIRMED, Fact.State.REMOVED):
         raise ApiProblem(422, "bad_fact_state")
     fact.state, fact.by, fact.changed_at = state, actor, timezone.now()
     fact.save(update_fields=["value", "state", "by", "changed_at"])

@@ -507,7 +507,8 @@ function Templates(props: {
 }) {
   const [fault, setFault] = useState<Fault>(null);
   const [busy, setBusy] = useState(false);
-  async function archive(id: number) {
+  async function archive({ id, title }: PriceTemplate) {
+    if (!window.confirm(p.listArchiveAsk(title))) return;
     setBusy(true);
     setFault(null);
     try {
@@ -540,7 +541,7 @@ function Templates(props: {
                   className="ghost"
                   type="button"
                   disabled={busy}
-                  onClick={() => void archive(row.id)}
+                  onClick={() => void archive(row)}
                 >
                   {p.archive}
                 </button>

@@ -6,6 +6,7 @@ import { DOT, fold, formatMoment } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
+import { offerUndo } from "../undo";
 import type { PriceHint, PriceHints, PriceIndustry, PriceProduct, PriceSetup } from "../types";
 import { ErrorLine, FaultLine, HeadAction, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
@@ -100,7 +101,7 @@ function IndustryEditor(props: {
   }
 
   async function archive() {
-    if (!start) return;
+    if (!start || !window.confirm(p.industryArchiveAsk(start.name))) return;
     setBusy(true);
     try {
       props.onClose(await postJson<PriceSetup>(`${API}/industries/${start.id}/archive`));
@@ -296,11 +297,16 @@ function Hints(props: { setup: PriceSetup; onChanged: () => void }) {
   }, [again]);
 
   // at — чья строка покажет отказ: рубрика 1С или кнопка подбора. Имя рубрики бывает любым.
-  async function act(path: string, body: { group?: string } = {}) {
+  async function act(path: string, body: { group?: string; accept?: boolean } = {}) {
     try {
       setView(await postJson<PriceHints>(`${API}/hints/${path}`, body));
       setFault(null);
       if (path === "decide") props.onChanged();
+      if (path === "decide" && !body.accept && body.group) {
+        const { group } = body;
+        const back = () => postJson(`${API}/hints/reopen`, { group });
+        offerUndo(t.undo.hint(group), back, retry);
+      }
     } catch (problem) {
       setFault({ at: `${path}/${body.group ?? ""}`, text: problemText(problem) });
     }
