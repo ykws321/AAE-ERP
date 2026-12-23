@@ -38,7 +38,7 @@ import { useLeave } from "../motion";
 import { t } from "../strings";
 import { canRecord, clockText, fixDuration, LIVE_BARS, useRecorder, voiceFileName } from "../voice";
 import type { Recorded } from "../voice";
-import { draftFiles, keepDraft } from "../typed";
+import { draftFiles, draftText, keepDraft } from "../typed";
 import type { LibraryFile } from "../types";
 import ContactWindow from "./ContactWindow";
 import LibraryWindow from "./LibraryWindow";
@@ -185,22 +185,37 @@ export default function Composer(props: {
             caption: index === 0 ? caption : "",
             ...(index === 0 ? quote : {}),
           });
-          left = { ...left, files: left.files.filter((row) => row !== file) };
-          setFiles(left.files);
+          if (index === 0) takeOut(caption);
+          left = { text: "", files: left.files.filter((row) => row !== file) };
+          setFiles((rows) => rows.filter((row) => row !== file));
         }
         if (queue.length === 0) {
           await postJson(`${API}/dialogs/${dialogId}/send`, {
             text: caption,
             reply_to: reply?.id ?? null,
           });
+          takeOut(caption);
         }
       } catch (problem) {
-        keepDraft(dialogId, left);
+        // Выбранное, пока отправка шла, стоит после того, что не ушло.
+        const added = draftFiles(dialogId).filter((row) => !queue.includes(row));
+        keepDraft(dialogId, {
+          text: draftText(dialogId) || left.text,
+          files: [...left.files, ...added],
+        });
         throw problem;
       }
-      setText("");
+      const added = draftFiles(dialogId).filter((row) => !queue.includes(row));
+      keepDraft(dialogId, { files: added });
       props.onCancelReply();
     });
+  }
+
+  // Ответ ушёл: поле теряет только его. Набранное, пока он шёл, остаётся: на медленной связи
+  // человек пишет следующее сообщение сразу, и оно стиралось вместе с отправленным (T62).
+  function takeOut(sent: string) {
+    const now = draftText(dialogId);
+    setText(now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
   }
 
   function picked(list: FileList | null) {
@@ -236,8 +251,8 @@ export default function Composer(props: {
           caption: index === 0 ? caption : "",
           reply_to: index === 0 ? quote : null,
         });
+        if (index === 0) takeOut(caption);
       }
-      setText("");
       props.onCancelReply();
     });
   }

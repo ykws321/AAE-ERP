@@ -4,7 +4,7 @@ import { Plus, Search } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
-import { problemText, useAgain, useSearch, useSize } from "../hooks";
+import { problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
 import { CLAIM_STEPS, claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
@@ -35,6 +35,11 @@ const c = t.claims;
 const VIEWS = ["accepted", "check", "decision", "execution", "closed"] as const;
 type View = (typeof VIEWS)[number];
 
+// До решения — срок решения, после — когда решили.
+const decisionMoment = (row: Claim) =>
+  momentFact(c.decided, row.decided_at) ||
+  (row.status === "closed" ? "" : momentFact(c.due, row.due_at));
+
 function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
   return (
     <button className="deal-card order-card" type="button" onClick={onOpen}>
@@ -45,11 +50,7 @@ function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
       <span className="badge">{c.status[row.status]}</span>
       {row.late && <span className="badge late">{c.late}</span>}
       <small>{[row.product?.name, row.batch, row.problem].filter(Boolean).join(DOT)}</small>
-      <small>
-        {[row.owner, row.status !== "closed" && momentFact(c.due, row.due_at)]
-          .filter(Boolean)
-          .join(DOT)}
-      </small>
+      <small>{[row.owner, decisionMoment(row)].filter(Boolean).join(DOT)}</small>
     </button>
   );
 }
@@ -278,7 +279,7 @@ export function ClaimWindow(props: {
               {[
                 `${c.owner}: ${item.owner}`,
                 momentFact(c.created, item.created_at),
-                item.status !== "closed" ? momentFact(c.due, item.due_at) : "",
+                decisionMoment(item),
               ]
                 .filter(Boolean)
                 .join(DOT)}
@@ -541,6 +542,7 @@ export default function Claims({ me }: { me: Me }) {
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
+  usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
 
   useViews(

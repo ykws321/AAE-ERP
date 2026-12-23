@@ -94,67 +94,125 @@ export function useSize(key: string): [size: number, more: () => void] {
 }
 
 type Page<Item> = { total: number; items: Item[] };
-type Loaded<Item, Data> = { mark: string; data: Data | null; items: Item[]; error: string };
+type Loaded<Item, Data> = { key: string; data: Data | null; items: Item[]; error: string };
 
-// Список со страницами. Смена ключа начинает список заново.
+// Читает список с начала до того места, до которого человек его раскрыл.
+async function readUpTo<Item, Data extends Page<Item>>(
+  load: (offset: number) => Promise<Data>,
+  count: number,
+): Promise<{ data: Data; items: Item[] }> {
+  const data = await load(0);
+  let items: Item[] = data.items;
+  while (items.length < count && items.length < data.total) {
+    const page = await load(items.length);
+    if (page.items.length === 0) break;
+    items = [...items, ...page.items];
+  }
+  return { data, items };
+}
+
+// Список со страницами. Смена ключа начинает список заново. turn и reload читают его ещё раз
+// на том же месте: прежние строки стоят, пока идёт ответ, раскрытые страницы не сворачиваются.
 // Ответ старого запроса не учитывается: человек уже изменил поиск.
 export function useList<Item, Data extends Page<Item>>(
   load: (offset: number) => Promise<Data>,
   key: string,
+  turn = 0,
 ) {
   const [round, setRound] = useState(0);
-  const [state, setState] = useState<Loaded<Item, Data>>({
-    mark: "",
-    data: null,
-    items: [],
-    error: "",
-  });
+  const [state, setState] = useState<Loaded<Item, Data> | null>(null);
   const [adding, setAdding] = useState(false);
-  const turn = useRef(0);
+  const held = useRef<Loaded<Item, Data> | null>(null);
+  const ticket = useRef(0);
+  const reading = useRef<Promise<void>>(Promise.resolve());
   const loader = useRef(load);
-  const mark = `${round}|${key}`;
 
   useEffect(() => {
     loader.current = load;
   });
 
-  useEffect(() => {
-    const mine = ++turn.current;
-    loader
-      .current(0)
-      .then((data) => {
-        if (mine === turn.current) setState({ mark, data, items: data.items, error: "" });
-      })
-      .catch((problem: unknown) => {
-        if (mine === turn.current)
-          setState({ mark, data: null, items: [], error: problemText(problem) });
-      });
-  }, [mark]);
+  const put = (next: Loaded<Item, Data>) => {
+    held.current = next;
+    setState(next);
+  };
 
-  function more() {
-    const mine = ++turn.current;
-    setAdding(true);
-    loader
-      .current(state.items.length)
-      .then((data) => {
-        if (mine === turn.current)
-          setState({ mark, data, items: [...state.items, ...data.items], error: "" });
+  useEffect(() => {
+    const mine = ++ticket.current;
+    const before = held.current?.key === key ? held.current : null;
+    reading.current = readUpTo<Item, Data>(loader.current, before?.items.length ?? 0)
+      .then(({ data, items }) => {
+        if (mine === ticket.current) put({ key, data, items, error: "" });
       })
       .catch((problem: unknown) => {
-        if (mine === turn.current) setState({ ...state, error: problemText(problem) });
-      })
-      .finally(() => setAdding(false));
+        if (mine !== ticket.current) return;
+        put({ data: null, items: [], ...before, key, error: problemText(problem) });
+      });
+  }, [key, round, turn]);
+
+  async function more() {
+    const seen = ticket.current;
+    setAdding(true);
+    // Список как раз перечитывается: следующая страница встаёт после свежих строк.
+    await reading.current;
+    const from = held.current;
+    if (seen === ticket.current && from) {
+      const mine = ++ticket.current;
+      try {
+        const page = await loader.current(from.items.length);
+        if (mine === ticket.current)
+          put({ key: from.key, data: page, items: [...from.items, ...page.items], error: "" });
+      } catch (problem) {
+        if (mine === ticket.current) put({ ...from, error: problemText(problem) });
+      }
+    }
+    setAdding(false);
   }
 
-  const fresh = state.mark === mark;
+  const fresh = state?.key === key ? state : null;
   return {
-    data: fresh ? state.data : null,
-    items: fresh ? state.items : [],
-    error: fresh ? state.error : "",
+    data: fresh?.data ?? null,
+    items: fresh?.items ?? [],
+    error: fresh?.error ?? "",
     busy: !fresh || adding,
-    more,
+    more: () => void more(),
     reload: () => setRound((value) => value + 1),
   };
+}
+
+// Экран очереди узнаёт о новом сам (D-211): раз в минуту, при возврате во вкладку и когда
+// появилась сеть. Открыто окно или человек печатает — экран под рукой не меняется.
+export const PULSE_MS = 60_000;
+export function usePulse(refresh: () => void) {
+  const latest = useRef(refresh);
+  useEffect(() => {
+    latest.current = refresh;
+  });
+  useEffect(() => {
+    let last = Date.now();
+    const beat = () => {
+      if (document.hidden || !navigator.onLine || handsBusy()) return;
+      last = Date.now();
+      latest.current();
+    };
+    const shown = () => {
+      if (Date.now() - last >= PULSE_MS) beat();
+    };
+    const timer = window.setInterval(beat, PULSE_MS);
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("online", beat);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("online", beat);
+    };
+  }, []);
+}
+
+// Поле поиска не в счёт: запрос тот же, строки обновятся под ним.
+function handsBusy(): boolean {
+  if (document.querySelector("dialog[open]")) return true;
+  const at = document.activeElement;
+  return Boolean(at?.matches('textarea, input:not([type="search"], [type="checkbox"])'));
 }
 
 // Телефон — та же граница, что в стилях: 860 px. Поворот экрана меняет ответ сразу.

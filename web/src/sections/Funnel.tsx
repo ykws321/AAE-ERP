@@ -5,7 +5,7 @@ import type { Me } from "../api";
 import { filledFunnels, stageName, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import { DOT, formatMoment } from "../format";
-import { problemText, useAgain, useSize } from "../hooks";
+import { problemText, useAgain, usePulse, useSize } from "../hooks";
 import { t } from "../strings";
 import type { Board, Deal } from "../types";
 import { ListMore, Reading, StageBoard } from "../ui";
@@ -79,6 +79,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   const [settings, setSettings] = useState(false);
+  usePulse(() => setTurn((value) => value + 1));
   const [size, more] = useSize(`${funnel}|${scope}`);
 
   useEffect(() => {

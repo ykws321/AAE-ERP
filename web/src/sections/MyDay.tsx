@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
 import { taskText } from "../deals";
-import { problemText, usePhone, useSize } from "../hooks";
+import { problemText, usePhone, usePulse, useSize } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
@@ -42,6 +42,8 @@ export default function MyDay({ me }: { me: Me }) {
     setUndone(null);
     setTurn((value) => value + 1);
   };
+  // Сам экран не гасит отказ у задачи: его убирает человек.
+  usePulse(() => setTurn((value) => value + 1));
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
   const seesNumbers = me.actions.includes("chat.numbers");
   const [alerts, setAlerts] = useState<ChatAlerts["items"]>([]);

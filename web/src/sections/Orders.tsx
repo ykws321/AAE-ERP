@@ -3,7 +3,15 @@ import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment } from "../format";
-import { problemText, useAgain, useDebounced, useList, useSearch, useSize } from "../hooks";
+import {
+  problemText,
+  useAgain,
+  useDebounced,
+  useList,
+  usePulse,
+  useSearch,
+  useSize,
+} from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
@@ -210,7 +218,8 @@ function ListTab(props: {
   const mine = props.mine;
   const list = useList<OrderRow, OrderList>(
     (offset) => getJson<OrderList>(`${API}/list`, { q: query, stage, mine, offset }),
-    `${query}|${stage}|${mine}|${props.turn}`,
+    `${query}|${stage}|${mine}`,
+    props.turn,
   );
   const counts = list.data?.counts ?? {};
   return (
@@ -278,32 +287,40 @@ function BoardTab(props: { turn: number; onOpen: (id: number) => void }) {
     };
   }, [props.turn, size, again]);
 
-  if (!columns || error) return <Reading error={error} onRetry={retry} />;
+  if (!columns) return <Reading error={error} onRetry={retry} />;
   return (
-    <StageBoard
-      label={o.columns.stage}
-      columns={OPEN_STAGES.map((stage) => {
-        const page = columns[stage];
-        const sum = page.counts[stage]?.sum ?? null;
-        return {
-          key: stage,
-          title: t.orderStages[stage],
-          total: page.total,
-          note: sum !== null && page.total > 0 ? money(sum) : undefined,
-          body:
-            page.items.length === 0 ? (
-              <p className="muted">{o.stageEmpty}</p>
-            ) : (
-              <>
-                {page.items.map((row) => (
-                  <OrderCard key={row.id} row={row} staged onOpen={() => props.onOpen(row.id)} />
-                ))}
-                <ListMore shown={page.items.length} total={page.total} size={size} onMore={more} />
-              </>
-            ),
-        };
-      })}
-    />
+    <>
+      {error && <ErrorLine text={error} onRetry={retry} />}
+      <StageBoard
+        label={o.columns.stage}
+        columns={OPEN_STAGES.map((stage) => {
+          const page = columns[stage];
+          const sum = page.counts[stage]?.sum ?? null;
+          return {
+            key: stage,
+            title: t.orderStages[stage],
+            total: page.total,
+            note: sum !== null && page.total > 0 ? money(sum) : undefined,
+            body:
+              page.items.length === 0 ? (
+                <p className="muted">{o.stageEmpty}</p>
+              ) : (
+                <>
+                  {page.items.map((row) => (
+                    <OrderCard key={row.id} row={row} staged onOpen={() => props.onOpen(row.id)} />
+                  ))}
+                  <ListMore
+                    shown={page.items.length}
+                    total={page.total}
+                    size={size}
+                    onMore={more}
+                  />
+                </>
+              ),
+          };
+        })}
+      />
+    </>
   );
 }
 
@@ -327,14 +344,19 @@ function AttentionTab(props: { turn: number; onOpen: (id: number) => void }) {
     };
   }, [props.turn, again]);
 
-  if (!rows || error) return <Reading error={error} onRetry={retry} />;
-  if (rows.length === 0) return <Empty title={o.attentionEmpty} hint={o.attentionHint} />;
+  if (!rows) return <Reading error={error} onRetry={retry} />;
   return (
-    <div className="order-attention">
-      {rows.map((row) => (
-        <OrderCard key={row.id} row={row} onOpen={() => props.onOpen(row.id)} />
-      ))}
-    </div>
+    <>
+      {error && <ErrorLine text={error} onRetry={retry} />}
+      {rows.length === 0 && <Empty title={o.attentionEmpty} hint={o.attentionHint} />}
+      {rows.length > 0 && (
+        <div className="order-attention">
+          {rows.map((row) => (
+            <OrderCard key={row.id} row={row} onOpen={() => props.onOpen(row.id)} />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -415,6 +437,7 @@ export default function Orders({ me }: { me: Me }) {
   const [counts, setCounts] = useState<OrderCounts | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
+  usePulse(() => setTurn((value) => value + 1));
   const pick = useCallback((key: string) => setTab(key as Tab), [setTab]);
 
   // Числа представлений обновляются после каждого изменения заказа.

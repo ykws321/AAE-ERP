@@ -227,6 +227,25 @@ test("карточка образцов называет дату: создан�
   expect(issued).not.toContain(t.samples.created);
 });
 
+test("претензия: до решения стоит срок, после — когда решили", async () => {
+  const at = { created_at: "2026-12-01T09:10:00Z", due_at: "2026-12-04T09:10:00Z", late: false };
+  const row = {
+    ...{ id: 4, status: "decision", client: { id: 3, name: "Проба" }, owner: "", batch: "" },
+    ...{ ...at, product: null, problem: "", decided_at: null as string | null },
+  };
+  const done = { ...row, id: 5, status: "execution", decided_at: "2026-12-05T11:00:00Z" };
+  answers = {
+    [`${API}/claims`]: { items: [row, done], counts: { decision: 2 }, total: 2 },
+  };
+  await open(() => import("./sections/Claims"), "decision");
+  const [waits, decided] = [...document.querySelectorAll(".deal-card")].map(
+    (card) => card.textContent,
+  );
+  expect(waits).toContain(momentFact(t.claims.due, row.due_at));
+  expect(decided).toContain(momentFact(t.claims.decided, done.decided_at));
+  expect(decided).not.toContain(t.claims.due);
+});
+
 test("«Закуп» ведёт в отчёт «Что закупить», даже когда задач нет", async () => {
   answers = {
     [`${API}/today`]: { ...today, purchases: 0 },

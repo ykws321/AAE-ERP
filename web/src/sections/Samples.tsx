@@ -4,7 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatPack, momentFact } from "../format";
-import { problemText, useAgain, useSearch, useSize } from "../hooks";
+import { problemText, useAgain, usePulse, useSearch, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
@@ -391,6 +391,7 @@ export default function Samples({ me }: { me: Me }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
+  usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
 
   useViews(

@@ -261,6 +261,9 @@ def test_late_claim_is_marked(client, staff, world):
     item = new_claim(client, world).json()
     Claim.objects.filter(pk=item["id"]).update(created_at=timezone.now() - timedelta(days=6))
     assert client.get(f"{CLAIMS}/{item['id']}").json()["late"] is True
+    # РОП решил: ждём бухгалтерию, срок решения больше не горит (T62, круг 53).
+    Claim.objects.filter(pk=item["id"]).update(decided_at=timezone.now())
+    assert client.get(f"{CLAIMS}/{item['id']}").json()["late"] is False
 
 
 def test_old_complaint_deals_get_a_claim(staff, world):

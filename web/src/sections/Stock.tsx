@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { problemText, useDebounced, useSize } from "../hooks";
+import { problemText, useDebounced, usePulse, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { SamplePage, StockQueue } from "../types";
@@ -38,6 +38,7 @@ export default function Stock({ me }: { me: Me }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
+  usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
   const issues = me.actions.includes("samples.issue");
   const wanted = sampleView(view);

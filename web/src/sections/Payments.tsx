@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { getJson, postJson } from "../api";
 import { useViews, useStartView } from "../nav";
 import { formatDate } from "../format";
-import { problemText, useReveal } from "../hooks";
+import { problemText, usePulse, useReveal } from "../hooks";
 import { money } from "../orders";
 import { METHODS, localToday, onecText, shiftDay, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
@@ -17,8 +17,6 @@ import OrderName from "./OrderName";
 const p = t.payments;
 const URL = "/api/v1/payments/checks";
 const SCOPES = ["day", "waiting", "unpaid"];
-// Касса и бухгалтерия держат экран открытым: список читается заново раз в 2 минуты.
-const EVERY_MS = 120000;
 // Пределы сервера (payments/service.py): срок обещания и длина заметки.
 const WAIT_MAX_DAYS = 60;
 const NOTE_MAX = 255;
@@ -49,11 +47,8 @@ export default function Payments(props: { me: Me }) {
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void load();
-    }, EVERY_MS);
-    return () => window.clearInterval(timer);
   }, [load]);
+  usePulse(() => void load());
 
   const counts = data?.counts;
   const views = useMemo(

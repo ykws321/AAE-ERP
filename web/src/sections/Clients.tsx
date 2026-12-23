@@ -6,7 +6,7 @@ import type { Me } from "../api";
 import { formatDate, formatPhone } from "../format";
 import { t } from "../strings";
 import type { Client, ClientPage, PairPage } from "../types";
-import { useDebounced, useList } from "../hooks";
+import { useDebounced, useList, usePulse } from "../hooks";
 import { nameText } from "../dialogName";
 import { ActionMenu, Empty, ErrorLine, SectionHead } from "../ui";
 import type { Action } from "../ui";
@@ -39,6 +39,7 @@ export default function Clients({ me }: { me: Me }) {
       getJson<ClientPage>("/api/v1/clients", { q: query, city, status, kind, offset, limit: 50 }),
     `${query}|${city}|${status}|${kind}`,
   );
+  usePulse(list.reload);
   const canImport = me.actions.includes("clients.import");
   const canEdit = me.actions.includes("clients.edit");
   // Представления: все клиенты, клиенты, лиды. «Под риском» и воронка — с правом на сделки.
@@ -291,6 +292,7 @@ export default function Clients({ me }: { me: Me }) {
           dealId={deal}
           onClose={() => {
             setDeal(null);
+            list.reload();
             setRound((value) => value + 1);
           }}
         />
