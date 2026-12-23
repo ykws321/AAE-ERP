@@ -245,7 +245,7 @@ function Waiting(props: { message: ChatMessage; onChange: () => void }) {
 
 // Кто написал сообщение-цитату: собеседник диалога или компания.
 function whoOf(quote: { direction: string; author: string }, dialog?: ChatDialog): string {
-  if (quote.direction === "in") return dialog?.title || t.chat.quoteClient;
+  if (quote.direction === "in") return dialog?.title ? dialogName(dialog) : t.chat.quoteClient;
   return quote.author || t.chat.quoteCompany;
 }
 
@@ -688,7 +688,7 @@ function Feed(props: {
   const withProfile = Boolean(dialog && props.canProfile && !dialog.is_staff);
   return (
     <>
-      <section className="chat-feed" aria-label={called?.title || called?.phone || t.chat.dialogs}>
+      <section className="chat-feed" aria-label={called ? dialogName(called) : t.chat.dialogs}>
         <header className="chat-top">
           <button
             className="icon-button chat-back"

@@ -29,9 +29,15 @@ function onTop(text: string): string[] {
     .flatMap((lines) => lines.filter((line) => /<ErrorLine(?![^>]*onRetry)/.test(line)));
 }
 
+const COMPONENT = /^(?:export default |export )?function (\w+)[\s\S]*?^\}$/gm;
+
 // Действия, у которых нет своей строки ошибки: отказ сервера человек не увидит. Окну с полосой
 // действий строка у каждой кнопки не нужна: отказ стоит в полосе.
-function silent(text: string): string[] {
+function silent(file: string): string[] {
+  // Карточка со своей строкой ошибки в том же файле сюда не относится.
+  const text = file.replace(COMPONENT, (part) =>
+    /<(?:ErrorLine(?![^>]*onRetry)|NoteLine)/.test(part) && !/Fault/.test(part) ? "" : part,
+  );
   const calls = /<ActionBar\b/.test(text)
     ? []
     : text.matchAll(/\b(?:send|step|run|act|onSend)\(\s*"([^"]*)"/g);
@@ -50,6 +56,23 @@ const overBar = (text: string) =>
     /<ErrorLine(?![^>]*onRetry)[^\n]*\n(?:\s*\{\/\*.*\*\/\}\n)?(?:\s*\{\w+ && \(\n)?\s*<\w*Action(?:Bar|s)\b/g,
   ) ?? [];
 
+// Экран со списком (круг 45): отказ кнопки из строки стоял вверху списка. Ищем в 1 компоненте
+// строку ошибки действия, а под ней — список, чьи строки что-то записывают.
+const RECORDS =
+  /disabled=\{(?:props\.)?busy|busy=\{|on(?:Decide|Save|Archive|Act|Change)=|void \w+\(/;
+function overList(text: string): string[] {
+  return [...text.matchAll(COMPONENT)].flatMap(([body, name]) =>
+    [...body.matchAll(/<(?:ErrorLine(?![^>]*onRetry)|NoteLine)/g)]
+      .map((line) => body.slice(line.index))
+      .filter((rest) =>
+        [...rest.matchAll(/\.map\(\(\w+(?:, \w+)?\) =>/g)].some((list) =>
+          RECORDS.test(rest.slice(list.index, list.index + 2600)),
+        ),
+      )
+      .map(() => name),
+  );
+}
+
 describe("сторож места ошибки", () => {
   it("плохой вход пойман", () => {
     const bad =
@@ -61,6 +84,35 @@ describe("сторож места ошибки", () => {
     expect(silent('void send("/owner", {}); <FaultLine fault={fault} at="/owner" />')).toEqual([]);
     expect(silent('void act("decide", body); at={`decided/${id}`}')).toEqual(["decide"]);
     expect(silent('void act("decide", body); at={`decide/${id}`}')).toEqual([]);
+    const head = 'function Head() {\n  void run("save", work);\n  <NoteLine note={note} />\n}\n';
+    expect(silent(head)).toEqual([]);
+    expect(silent(head.replace("<NoteLine note={note} />", "<p />"))).toEqual(["save"]);
+  });
+
+  it("над списком с кнопками в строках ошибки действия нет", () => {
+    const bad =
+      "function Rows() {\n  {error && <ErrorLine text={error} />}\n  {rows.map((row) => (\n" +
+      "    <button disabled={busy} />\n  ))}\n}";
+    expect(overList(bad)).toEqual(["Rows"]);
+    expect(overList(bad.replace("error} />", "error} onRetry={retry} />"))).toEqual([]);
+    expect(overList(bad.replace("<button disabled={busy} />", "<b />"))).toEqual([]);
+    expect(overList(bad.replace("<ErrorLine text={error}", "<NoteLine note={note}"))).toEqual([
+      "Rows",
+    ]);
+    const found = Object.entries(files).flatMap(([file, text]) =>
+      overList(text).map((name) => `${file.split("/").at(-1)} ${name}`),
+    );
+    // Здесь строка стоит сразу под своей кнопкой, а список под ней — другой блок. Лента
+    // переписки держит строку на виду над лентой: у сообщения нет места под ошибку.
+    expect(found.sort()).toEqual([
+      "Chat.tsx Feed",
+      "ClientCard.tsx ClientCard",
+      "ClientCard.tsx ClientCard",
+      "OrderWindow.tsx ActionWindow",
+      "PriceIndustries.tsx Hints",
+      "Site.tsx ProductForm",
+      "WriteButton.tsx WriteButton",
+    ]);
   });
 
   it("ни в одном окне ошибка действия не стоит вверху", () => {
@@ -88,18 +140,28 @@ describe("сторож места ошибки", () => {
   it("у каждого действия окон с FaultLine есть своя строка ошибки", () => {
     const users = Object.entries(files).filter(([, text]) => /useState<Fault>/.test(text));
     expect(users.map(([file]) => file).sort()).toEqual([
+      "./sections/Access.tsx",
+      "./sections/Agent.tsx",
       "./sections/AgentSkills.tsx",
+      "./sections/CatalogQueue.tsx",
       "./sections/Claims.tsx",
       "./sections/Console.tsx",
       "./sections/DealWindow.tsx",
       "./sections/Demand.tsx",
+      "./sections/ImportWizard.tsx",
+      "./sections/MyDay.tsx",
       "./sections/Numbers.tsx",
       "./sections/OnecPart.tsx",
       "./sections/OrderWindow.tsx",
       "./sections/Pairs.tsx",
+      "./sections/Payments.tsx",
+      "./sections/PriceCheck.tsx",
       "./sections/PriceIndustries.tsx",
+      "./sections/Prices.tsx",
       "./sections/ProfilePart.tsx",
       "./sections/Samples.tsx",
+      "./sections/Sessions.tsx",
+      "./sections/Site.tsx",
       "./sections/SummaryBlock.tsx",
     ]);
     expect(users.flatMap(([file, text]) => silent(text).map((at) => file + at))).toEqual([]);

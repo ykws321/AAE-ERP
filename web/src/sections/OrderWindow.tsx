@@ -645,6 +645,10 @@ function Lines(props: {
     <section className="card-part">
       <h3>{o.lines}</h3>
       {order.stock_at && <p className="muted">{o.stockAt(formatMoment(order.stock_at))}</p>}
+      {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
+      {props.onMissing && order.lines_items.some((row) => row.missing) && (
+        <p className="muted">{t.errors.missing_lines}</p>
+      )}
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
           <li key={row.id} className={row.missing ? "order-line missing" : "order-line"}>

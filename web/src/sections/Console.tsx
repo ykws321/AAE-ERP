@@ -586,7 +586,7 @@ export default function Console() {
   const [editing, setEditing] = useState<string | null>(null);
   // Ключ задан или удалён: блок агента читает настройку заново.
   const [keysTurn, setKeysTurn] = useState(0);
-  const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   // Ошибка чтения стоит в своём представлении: чужая красная строка сбивает с толку (T62).
   const [unread, setUnread] = useState<{ keys?: string; numbers?: string }>({});
   const [turn, setTurn] = useState(0);
@@ -615,12 +615,12 @@ export default function Console() {
   async function clear(name: string) {
     if (!window.confirm(t.console.clearAsk)) return;
     setBusy(true);
+    setFault(null);
     try {
       setRows((await postJson<Rows>(`${API}/${name}/clear`)).items);
       setKeysTurn((value) => value + 1);
-      setError("");
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: name, text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -639,7 +639,6 @@ export default function Console() {
   return (
     <>
       <SectionHead />
-      {view === "keys" && error && <ErrorLine text={error} />}
       {/* 1 блок в представлении: заголовок блока повторил бы заголовок страницы. */}
       <div
         className="console-view"
@@ -686,6 +685,7 @@ export default function Console() {
                       </button>
                     )}
                   </span>
+                  <FaultLine fault={fault} at={row.name} />
                 </li>
               ))}
             </ul>

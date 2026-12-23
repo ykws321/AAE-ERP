@@ -19,10 +19,12 @@ const key = (text: string) =>
 const named = (text: string) => /[\p{L}\p{N}]/u.test(text);
 // Короткое название в кавычках не рвётся: «Сладкий дом» стоит на 1 строке целиком (T62).
 const QUOTED = /«[^«»]{1,14}»|"[^"]{1,14}"/g;
-const whole = (text: string) => text.replace(QUOTED, (part) => part.replace(/\s+/g, "\u00a0"));
-// Имя для показа: клиент без имени назван номером, номер читается с пробелами.
+const tied = (text: string) => text.replace(/\s+/g, "\u00a0");
+const whole = (text: string) => text.replace(QUOTED, tied);
+// Имя для показа: клиент без имени назван номером. Номер читается с пробелами и не рвётся:
+// «Новая сделка: +7 700 111 22 / 33» читали как 2 числа (T62, круг 45).
 export const nameText = (text: string) =>
-  isPhone(text) ? formatPhone(`+${digits(text)}`) : whole(text);
+  isPhone(text) ? tied(formatPhone(`+${digits(text)}`)) : whole(text);
 
 // Карточка клиента рядом с перепиской: клиент без имени назван так же, как собеседник в шапке.
 // Иначе номер стоит в шапке, в заголовке карточки и в «Телефонах» — 3 раза (T62, В2).

@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Search } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, formatPhone } from "../format";
+import { dialogName, freshFacts, nameText } from "../dialogName";
+import { DOT } from "../format";
 import { problemText, useAgain, useDebounced } from "../hooks";
 import { MAX_FORWARD_DIALOGS } from "../messages";
 import { errorText, t } from "../strings";
@@ -10,10 +11,6 @@ import type { ChatDialog, ForwardResult } from "../types";
 import { ErrorLine, Modal, Reading } from "../ui";
 
 const API = "/api/v1/chat";
-
-function title(dialog: ChatDialog): string {
-  return dialog.title || formatPhone(dialog.phone) || dialog.channel;
-}
 
 // Окно «Переслать» (S29): поиск диалога, до 5 диалогов, итог по каждому диалогу.
 export default function ForwardWindow(props: {
@@ -72,7 +69,7 @@ export default function ForwardWindow(props: {
     }
   }
 
-  const names = new Map([...(dialogs ?? []), ...picked].map((row) => [row.id, title(row)]));
+  const names = new Map([...(dialogs ?? []), ...picked].map((row) => [row.id, dialogName(row)]));
   // Список: сначала выбранные, потом найденные.
   const rows = [
     ...picked,
@@ -118,8 +115,15 @@ export default function ForwardWindow(props: {
                   checked={picked.some((row) => row.id === dialog.id)}
                   onChange={() => toggle(dialog)}
                 />
-                {title(dialog)}
-                <small>{[dialog.client, dialog.channel].filter(Boolean).join(DOT)}</small>
+                {dialogName(dialog)}
+                <small>
+                  {[
+                    ...freshFacts(dialogName(dialog), [dialog.client]).map(nameText),
+                    dialog.channel,
+                  ]
+                    .filter(Boolean)
+                    .join(DOT)}
+                </small>
               </label>
             ))}
           </fieldset>

@@ -44,3 +44,18 @@ test("«Расход»: скилл и день слева, запросы и т�
     ".rows.figures .num, .rows.figures .rows-head span:not(:first-child, .word) { text-align: right; }",
   );
 });
+
+// Широкая таблица отчёта (T62, круг 45): лишние 5–30 px прятали край последней колонки, а полоса
+// вбок была почти во всю ширину, и её не замечали. Ширину на экране меряет e2e/measure.cjs.
+test("таблица от 8 колонок: короткое слово не держит ширину, число и текст за ним не слипаются", () => {
+  const rule = (name: string) => css.split(`${name} {`)[1]?.split("}")[0] ?? "";
+  const wide = ".report-table:has(th:nth-child(8))";
+  expect(rule(`${wide} td:not(.num, .when, :first-child)`)).toContain("min-width: 0;");
+  const gap = Number(/padding-left: (\d+)px/.exec(rule(`${wide} .num + :not(.num)`))?.[1]);
+  const side = Number(
+    /padding-inline: (\d+)px/.exec(rule(".report-table:has(th:nth-child(12)) :is(th, td)"))?.[1],
+  );
+  expect(gap).toBeGreaterThanOrEqual(side * 2);
+  // Подпись без места для переноса держала ширину, и 13 колонок не входили в экран 1440 px.
+  expect(t.reportMetrics.stock_qty).toBe("Остаток в\u00a01С");
+});

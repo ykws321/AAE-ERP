@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
@@ -7,7 +8,17 @@ import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { CheckProduct, CheckRow, PriceCheck as Check, ProductPage } from "../types";
-import { Empty, ErrorLine, HeadAction, PageHint, Reading, SearchNote, Tiles } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  HeadAction,
+  PageHint,
+  Reading,
+  SearchNote,
+  Tiles,
+} from "../ui";
+import type { Fault } from "../ui";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -81,6 +92,7 @@ function Search(props: { onPick: (id: number) => void; busy: boolean }) {
 function RowCard(props: {
   row: CheckRow;
   busy: boolean;
+  refused: ReactNode;
   onDecide: (row: CheckRow, productId: number | null) => void;
 }) {
   const { row } = props;
@@ -135,6 +147,7 @@ function RowCard(props: {
           </button>
         )}
       </div>
+      {props.refused}
     </li>
   );
 }
@@ -146,6 +159,7 @@ export default function PriceCheck() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
+  const [fault, setFault] = useState<Fault>(null);
   const [note, setNote] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
@@ -168,13 +182,13 @@ export default function PriceCheck() {
 
   async function send(file: File) {
     setBusy(true);
-    setError("");
+    setFault(null);
     setNote("");
     try {
       await upload<Check>(API, file);
       setTurn((value) => value + 1);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: "file", text: problemText(problem) });
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";
@@ -183,14 +197,14 @@ export default function PriceCheck() {
 
   async function decide(row: CheckRow, productId: number | null) {
     setBusy(true);
-    setError("");
+    setFault(null);
     setNote("");
     try {
       await postJson(`${API}/${row.id}`, { product_id: productId });
       setTurn((value) => value + 1);
       setNote(c.done);
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(row.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -263,7 +277,8 @@ export default function PriceCheck() {
           )}
         </Tiles>
       )}
-      {data && error && <ErrorLine text={error} />}
+      {data && error && <ErrorLine text={error} onRetry={retry} />}
+      <FaultLine fault={fault} at="file" />
       {note && (
         <p className="muted" role="status">
           {note}
@@ -273,7 +288,13 @@ export default function PriceCheck() {
       {data && data.rows.length > 0 && (
         <ul className="check-rows" aria-busy={busy}>
           {data.rows.map((row) => (
-            <RowCard key={row.id} row={row} busy={busy} onDecide={decide} />
+            <RowCard
+              key={row.id}
+              row={row}
+              busy={busy}
+              refused={<FaultLine fault={fault} at={String(row.id)} />}
+              onDecide={decide}
+            />
           ))}
         </ul>
       )}

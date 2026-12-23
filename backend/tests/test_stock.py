@@ -77,7 +77,13 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     # Отгрузка: строка без товара её не пускает. Отгрузка ставит отметку сборки.
     Order.objects.filter(pk=number).update(stage="shipment")
     assert ids(client, "ship") == [number]
-    post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": True})
+    ready = client.get(f"{API}/{number}").json()["actions"]
+    assert ready == ["pack", "missing", "ship", "picking"]
+    assert [row["reason"] for row in client.get(f"{API}/attention").json()] == ["ship"]
+    body = {"line_id": line, "missing": True}
+    short = post_json(client, f"{API}/{number}/missing", body).json()
+    assert short["actions"] == ["missing", "picking"]  # кнопки, которая даст отказ, нет
+    assert client.get(f"{API}/attention").json() == []
     assert post_json(client, f"{API}/{number}/shipped").json() == {"error": "missing_lines"}
     post_json(client, f"{API}/{number}/missing", {"line_id": line, "missing": False})
     shipped = post_json(client, f"{API}/{number}/shipped").json()

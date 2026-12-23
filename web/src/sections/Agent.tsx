@@ -19,7 +19,17 @@ import type {
   AgentState,
   AgentStudy,
 } from "../types";
-import { Empty, ErrorLine, HeadAction, Modal, PageHint, Reading, SectionHead } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  HeadAction,
+  Modal,
+  PageHint,
+  Reading,
+  SectionHead,
+} from "../ui";
+import type { Fault } from "../ui";
 import { STUDY_POLL_MS, studyBusy } from "../study";
 import StudyLine from "./StudyLine";
 import { EffortField, ModelField } from "./EngineFields";
@@ -138,6 +148,7 @@ function StateLine({ state }: { state: AgentState }) {
 function Launches(props: { turn: number; canStop: boolean; onChange: () => void }) {
   const [data, setData] = useState<AgentLaunches | null>(null);
   const [error, setError] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AgentLaunch | "new" | null>(null);
@@ -159,12 +170,12 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
   async function act(launch: AgentLaunch, path: string, body: object = {}, ask = "") {
     if (ask && !window.confirm(ask)) return;
     setBusy(true);
+    setFault(null);
     try {
       await postJson(`${API}/launches/${launch.id}/${path}`, body);
-      setError("");
       props.onChange();
     } catch (problem) {
-      setError(problemText(problem));
+      setFault({ at: String(launch.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
@@ -181,7 +192,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
           </button>
         </HeadAction>
       )}
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {data.items.length === 0 && (
         <Empty title={p.noLaunches} hint={data.can_edit ? p.noLaunchesHint : undefined} />
       )}
@@ -230,6 +241,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
                 </button>
               )}
             </div>
+            <FaultLine fault={fault} at={String(launch.id)} />
           </li>
         ))}
       </ul>

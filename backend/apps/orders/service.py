@@ -1592,10 +1592,10 @@ def attention(user) -> list[dict]:
         early = (Stage.RESERVE, Stage.DOCUMENTS, Stage.PAYMENT)
         add("pack", rows.filter(stage__in=early, shipped_at=None, packed_at=None)
             .exclude(_has_missing()))  # fmt: skip
-        add("ship", rows.filter(stage=Stage.SHIPMENT))
+        add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     elif can_ship(user):
         # Склад не работает в CRM: отгрузку своих заказов отмечает отдел продаж (D-148).
-        add("ship", rows.filter(stage=Stage.SHIPMENT))
+        add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     prices = sees_prices(user)
     return [row_out(order, reason, prices=prices) for reason, order in found]
 
@@ -1789,16 +1789,17 @@ def allowed(user, order: Order) -> list[str]:
         can.add("handed")
     if has_action(user, "orders.pay") and stage in HELD and not order.paid_at:
         can.add("pay")
-    if has_action(user, "orders.ship") and stage in HELD and not order.shipped_at:
-        if order.packed_at:
-            can.add("unpack")
-        elif not order.lines.filter(missing=True).exists():
-            can.add("pack")
+    if ship and stage in HELD and not order.shipped_at:
         can.add("missing")
-    elif ship and stage in HELD and not order.shipped_at:
-        can.add("missing")
-    if ship and stage == Stage.SHIPMENT:
-        can.add("ship")
+        # Строка «товара нет»: сервер не примет ни сборку, ни отгрузку, поэтому и не предлагает.
+        whole = not order.lines.filter(missing=True).exists()
+        if has_action(user, "orders.ship"):
+            if order.packed_at:
+                can.add("unpack")
+            elif whole:
+                can.add("pack")
+        if whole and stage == Stage.SHIPMENT:
+            can.add("ship")
     if (ship or has_action(user, "orders.all")) and stage in SHIP_VIEW:
         can.add("picking")
     if has_action(user, "orders.work") and stage != Stage.DRAFT:

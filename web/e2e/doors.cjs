@@ -5,7 +5,7 @@
 // node e2e/doors.cjs <адрес> <почта> <файл пароля> <папка> <ШxВ> [light|dark] [разделы]
 const fs = require("fs");
 const path = require("path");
-const { openBrowser } = require("./browser.cjs");
+const { openBrowser, watchAnswers } = require("./browser.cjs");
 const { measure } = require("./measure.cjs");
 
 const [base, email, passwordFile, out, size, scheme = "light", only = ""] = process.argv.slice(2);
@@ -14,6 +14,9 @@ const phone = width <= 860;
 const role = email.split("@")[0].replace(/^audit-/, "");
 // Просмотр прайса — чтение: у него длинный запрос, поэтому POST.
 const READS = /\/(prices\/preview|login|csrf)/;
+// Отметки склада без связи ждут в очереди и повторяются сами: окно пишет «Ждёт связи».
+// «Прочитано» CRM шлёт сама: не ушло — диалог остаётся непрочитанным, и список это показывает.
+const QUEUED = /\/(orders\/\d+\/(packed|missing)|dialogs\/\d+\/read)$/;
 const CARD = "(^| )(order-card|deal-card|row|chat-row|prospect-row)( |$)";
 const OPEN = "dialog[open], .flyout, [role=menu]";
 // Выбор и галочка вне формы пишут сразу, как кнопка; в форме они только меняют поле.
@@ -29,6 +32,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     locale: "ru-RU",
   });
   const page = await context.newPage();
+  const calm = watchAnswers(page);
   page.setDefaultTimeout(8000);
   let entered = false;
   let stopped = 0;
@@ -36,11 +40,17 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     const request = route.request();
     if (!entered || request.method() === "GET" || READS.test(request.url()))
       return route.continue();
-    stopped += 1;
+    if (!QUEUED.test(request.url())) stopped += 1;
     return route.abort();
   });
   const crashes = [];
   page.on("pageerror", (error) => crashes.push(error.message.slice(0, 160)));
+  // Вопрос браузера «Точно?»: сам по себе Playwright отвечает «Нет», и отказ за вопросом не виден.
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked += 1;
+    void dialog.accept();
+  });
   // Где искать кнопки: открытое меню, иначе верхнее окно, иначе страница.
   await page.addInitScript(() => {
     window.auditRoot = () =>
@@ -49,6 +59,15 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       ) ??
       [...document.querySelectorAll("dialog[open]")].at(-1) ??
       document.querySelector("main.page");
+    window.auditName = (button) =>
+      (
+        (button.localName === "button" ? button.textContent : "").trim() ||
+        button.getAttribute("aria-label") ||
+        button.title ||
+        button.className
+      )
+        .replace(/\s+/g, " ")
+        .slice(0, 60);
   });
   await page.goto(base);
   await page.locator("input[type=email]").fill(email);
@@ -58,10 +77,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
   entered = true;
   const me = await page.evaluate(() => fetch("/api/v1/me").then((answer) => answer.json()));
 
-  const settle = async () => {
-    await page.waitForLoadState("networkidle").catch(() => {});
-    await page.waitForTimeout(300);
-  };
+  const settle = () => calm();
   const open = async (hash) => {
     await page.goto(`${base}?r=${Math.random()}${hash}`);
     await page.locator("main.page h1").first().waitFor({ state: "attached" });
@@ -90,14 +106,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
         return [...root.querySelectorAll(doors)]
           .map((button, index) => ({
             index,
-            text: (
-              (button.localName === "button" ? button.textContent : "").trim() ||
-              button.getAttribute("aria-label") ||
-              button.title ||
-              button.className
-            )
-              .replace(/\s+/g, " ")
-              .slice(0, 60),
+            text: window.auditName(button),
             on: button.checkVisibility() && !button.disabled,
             card: new RegExp(card).test(button.className),
           }))
@@ -105,21 +114,34 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       },
       [CARD, DOORS],
     );
-  const press = async (index) => {
-    await page.evaluate(
-      ([at, doors]) => {
-        const button = [...window.auditRoot().querySelectorAll(doors)][at];
+  // Номер кнопки верен, только пока окно не поменялось: имя сверяется, иначе берётся ближайшая
+  // с тем же именем. Нет такой — обход говорит об этом: чужая кнопка дала бы чужой снимок.
+  const press = async (one) => {
+    const found = await page.evaluate(
+      ([at, name, doors]) => {
+        const all = [...window.auditRoot().querySelectorAll(doors)];
+        const same = all
+          .map((button, index) => ({ button, far: Math.abs(index - at) }))
+          .filter(({ button }) => window.auditName(button) === name && button.checkVisibility())
+          .sort((a, b) => a.far - b.far);
+        const button = same[0]?.button;
         window.auditPressed = button;
-        button?.scrollIntoView({ block: "center" });
-        if (button?.localName !== "select") return button?.click();
-        const next = [...button.options].find((one) => !one.selected && !one.disabled);
-        if (!next) return;
+        if (!button) return false;
+        button.scrollIntoView({ block: "center" });
+        if (button.localName !== "select") {
+          button.click();
+          return true;
+        }
+        const next = [...button.options].find((item) => !item.selected && !item.disabled);
+        if (!next) return true;
         button.value = next.value;
         button.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
       },
-      [index, DOORS],
+      [one.index, one.text, DOORS],
     );
     await settle();
+    return found;
   };
   // Что ушло с экрана после отказа: строка ошибки или кнопка, которую нажали.
   const lost = () =>
@@ -143,6 +165,9 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
   // Охват: сколько представлений обход увидел в каждом разделе.
   const covered = [];
   const hidden = [];
+  const lostDoors = [];
+  // Запись не прошла, а строки ошибки нет: человек думает, что дело сделано.
+  const silent = [];
   let refused = 0;
   const seen = new Set();
   let pressed = 0;
@@ -179,10 +204,21 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       seen.add(key);
       if (!first && JSON.stringify(await state()) !== JSON.stringify(start)) await back();
       first = false;
-      await press(one.index);
+      const before = stopped;
+      // Фильтр, выбранный шагом раньше, мог убрать карточки: возврат к началу и вторая попытка.
+      if (!(await press(one))) {
+        await back();
+        if (!(await press(one))) {
+          // Кнопка не нажата — вид ещё не снят: он останется для другого места.
+          lostDoors.push(`${trail} → ${one.text}`);
+          seen.delete(key);
+          continue;
+        }
+      }
       pressed += 1;
       const now = await state();
       const name = `${trail} → ${one.card ? "карточка" : one.text}`;
+      if (stopped > before && now.errors <= start.errors) silent.push(name);
       if (now.hash !== start.hash && now.windows <= start.windows) continue;
       const grown = now.windows > start.windows;
       const changed =
@@ -201,7 +237,7 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
       if (depth >= 2 || (!grown && now.layers <= start.layers)) continue;
       await walk(code, name, depth + 1, async () => {
         await back();
-        await press(one.index);
+        await press(one);
       });
     }
   };
@@ -233,8 +269,12 @@ const DOORS = "button, select:not(form *), input[type=checkbox]:not(form *)";
     `${role} ${size} ${scheme} ${only}: нажато ${pressed}, снимков ${report.length}, записей остановлено ${stopped}, сбоев ${crashes.length}`,
   );
   if (covered.length) console.log(`представлений: ${covered.join(", ")}`);
-  console.log(`отказов проверено ${refused}, не видно на экране ${hidden.length}`);
+  console.log(
+    `отказов проверено ${refused}, не видно на экране ${hidden.length}, молчат ${silent.length}, вопросов ${asked}`,
+  );
   for (const line of hidden) console.log("НЕ ВИДНО", line);
+  for (const line of silent) console.log("МОЛЧИТ", line);
+  for (const line of new Set(lostDoors)) console.log("НЕ НАЙДЕНА", line);
   for (const line of new Set(crashes)) console.log("СБОЙ", line);
   await browser.close();
 })().catch((error) => {

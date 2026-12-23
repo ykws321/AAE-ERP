@@ -47,7 +47,7 @@ export default function AgentSkillsTab() {
           </button>
         </HeadAction>
       )}
-      {error && <ErrorLine text={error} />}
+      {error && <ErrorLine text={error} onRetry={retry} />}
       {PARTS.map((part) => {
         const rows = data.items.filter((row) => row.part === part);
         if (!rows.length) return null;

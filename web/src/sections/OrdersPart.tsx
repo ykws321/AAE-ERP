@@ -206,7 +206,13 @@ function TermsForm(props: {
 
   return (
     <div className="form order-terms-form">
-      <p className="muted">{o.termsHint}</p>
+      {/* Заголовок остаётся и в правке: «эти условия» в подсказке названы (T62). */}
+      <div className="order-terms">
+        <span>
+          <b>{o.terms}</b>
+          <small>{o.termsHint}</small>
+        </span>
+      </div>
       <label className="field">
         <span>{o.priceType}</span>
         <select
