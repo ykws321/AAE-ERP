@@ -56,6 +56,8 @@ class ProspectOut(Schema):
     dialog_id: int | None
     touched_by: str
     touched_at: datetime | None
+    # Чем кончилось касание: ordered, answered, silent. Касания не было — пусто.
+    outcome: str = ""
 
 
 class ListOut(Schema):
@@ -80,7 +82,7 @@ def _criteria(row, *, full: bool = False) -> dict:
     return out
 
 
-def _prospect(row: Prospect) -> dict:
+def _prospect(row: Prospect, outcome: str = "") -> dict:
     return {
         "id": row.pk,
         "name": row.name,
@@ -106,6 +108,7 @@ def _prospect(row: Prospect) -> dict:
         "dialog_id": row.dialog_id,
         "touched_by": _person(row.touched_by),
         "touched_at": row.touched_at,
+        "outcome": outcome,
     }
 
 
@@ -162,7 +165,8 @@ def items(request, criteria_id: int, state: str = "", fit: str = "", q: str = ""
           offset: int = 0):  # fmt: skip
     rows, total = service.listing(criteria_id, state=state[:20], fit=fit[:5], q=q[:80],
                                   offset=max(0, offset))  # fmt: skip
-    return {"items": [_prospect(row) for row in rows], "total": total}
+    ends = service.outcomes(rows)
+    return {"items": [_prospect(row, ends.get(row.pk, "")) for row in rows], "total": total}
 
 
 @router.post("/{prospect_id}/reject", response=ProspectOut)
@@ -170,6 +174,14 @@ def items(request, criteria_id: int, state: str = "", fit: str = "", q: str = ""
 @require_action("prospects.manage")
 def reject(request, prospect_id: int):
     return _prospect(service.reject(request.user, prospect_id, request=request))
+
+
+@router.post("/{prospect_id}/restore", response=ProspectOut)
+@require_section("clients")
+@require_action("prospects.manage")
+def restore(request, prospect_id: int):
+    """Вернуть компанию, отмеченную «не подходит»."""
+    return _prospect(service.restore(request.user, prospect_id, request=request))
 
 
 @router.post("/touch", response=dict)

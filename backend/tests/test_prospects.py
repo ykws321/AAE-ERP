@@ -215,6 +215,13 @@ def test_first_touch_goes_in_the_number_limit_and_never_twice(client, people, li
     ).json()
     assert blocked == {"sent": 0, "skipped": {"no_second_touch": 1}}
     assert Message.objects.filter(direction="out").count() == 1
+
+    def ends():
+        """Чем кончилось касание — на карточке компании, а не только в истории (T62, круг 77)."""
+        found_now = found(client, listed["criteria"])
+        return {name: row["outcome"] for name, row in found_now.items() if row["outcome"]}
+
+    assert ends() == {"Кондитерская Мёд": "silent"}
     # Ответ компании снимает запрет: это уже переписка, а не второе касание.
     Message.objects.create(
         dialog_id=med.dialog_id,
@@ -235,10 +242,32 @@ def test_first_touch_goes_in_the_number_limit_and_never_twice(client, people, li
     login(client, people["head"])
     history = client.get(f"{URL}/criteria/{listed['criteria']}").json()["history"]
     assert (history[0]["sent"], history[0]["answered"], history[0]["ordered"]) == (1, 1, 0)
+    assert ends() == {"Кондитерская Мёд": "answered"}
     Order.objects.create(client_id=med.client_id, stage="closed", stage_at=timezone.now(),
                          total=Decimal(1))  # fmt: skip
     history = client.get(f"{URL}/criteria/{listed['criteria']}").json()["history"]
     assert history[0]["ordered"] == 1  # «критерий → клиент»: заказ после первого касания
+    assert ends() == {"Кондитерская Мёд": "ordered"}
+    # Другой компании написали уже после этого заказа: заказ первой не пропадает.
+    fresh = Client.objects.create(name="y", name_key="y")
+    Prospect.objects.filter(name="Пекарня Вторая").update(
+        state="sent", dialog=med.dialog_id, client=fresh, touched_at=timezone.now()
+    )
+    assert ends() == {"Кондитерская Мёд": "ordered", "Пекарня Вторая": "silent"}
+    Prospect.objects.filter(name="Пекарня Вторая").update(dialog=None)  # диалог удалён
+    assert ends() == {"Кондитерская Мёд": "ordered"}
+
+
+def test_rejected_company_can_be_returned(client, people, listed):
+    """«Не подходит» нажали по ошибке: компания возвращается в список (T62, круг 77)."""
+    row = found(client, listed["criteria"])["Кондитерская Мёд"]
+    assert post_json(client, f"{URL}/{row['id']}/restore").json() == {"error": "prospect_state"}
+    assert post_json(client, f"{URL}/{row['id']}/reject").json()["state"] == "rejected"
+    login(client, people["manager"])
+    assert post_json(client, f"{URL}/{row['id']}/restore").status_code == 403
+    login(client, people["head"])
+    assert post_json(client, f"{URL}/{row['id']}/restore").json()["state"] == "new"
+    assert AuditLog.objects.filter(action="prospects.restored").count() == 1
 
 
 def test_touch_needs_text_a_known_number_and_the_right(client, people, listed, number, make_user):

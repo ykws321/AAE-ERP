@@ -222,12 +222,19 @@ it("month plan marks the employee and the product group that are gone", async ()
       { id: 2, name: "Тимур", active: false },
     ],
     groups: ["Какао"],
+    before: [],
     updated_by: "",
     approved_by: "",
     can_edit: true,
     can_approve: false,
   };
-  await show(createElement(PlanWindow, { month: "2026-12-01", onClose: () => undefined }));
+  await show(
+    createElement(PlanWindow, {
+      month: "2026-12-01",
+      today: "2026-12-24",
+      onClose: () => undefined,
+    }),
+  );
   const names = [...document.querySelectorAll(".plan-row:not(.plan-head) > span")];
   expect(names.map((item) => item.textContent)).toEqual(["Анна", t.chat.memberOff("Тимур")]);
   const groups = [...document.querySelectorAll(".plan-group > span")];

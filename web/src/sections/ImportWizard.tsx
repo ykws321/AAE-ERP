@@ -13,7 +13,13 @@ const STAT_KEYS = ["rows", "new", "merge_existing", "merge_file", "phones", "ski
 const RESULT_KEYS = ["created", "updated", "unchanged", "skipped"] as const;
 
 // 3 шага: файл, колонки, проверка. До шага 3 система не меняет базу клиентов.
-export default function ImportWizard({ onClose }: { onClose: (changed: boolean) => void }) {
+export default function ImportWizard({
+  canCompare,
+  onClose,
+}: {
+  canCompare: boolean;
+  onClose: (changed: boolean, compare?: boolean) => void;
+}) {
   const [data, setData] = useState<ImportData | null>(null);
   const [step, setStep] = useState(0);
   const [choice, setChoice] = useState<Record<number, string>>({});
@@ -24,6 +30,9 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
   const input = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLOListElement>(null);
   const done = data?.status === "committed";
+  const { merged = 0, pairs = 0 } = data?.stats.result ?? {};
+  // Загрузка и создаёт клиентов, и дополняет: кнопка считает обоих (T62, круг 77).
+  const clients = data ? data.stats.new + data.stats.merge_existing : 0;
 
   // Новый шаг начинается с начала окна, а не с места кнопки прошлого шага.
   useEffect(() => {
@@ -216,6 +225,7 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
                       t.imports.rowPlace(row.sheet, row.number),
                       row.parsed.city,
                       row.parsed.contact,
+                      row.parsed.manager && t.imports.rowManager(row.parsed.manager),
                     ]
                       .filter(Boolean)
                       .join(DOT)}
@@ -249,12 +259,12 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
             <button
               className="primary compact"
               type="button"
-              disabled={busy || data.stats.new + data.stats.merge_existing === 0}
+              disabled={busy || clients === 0}
               onClick={() =>
                 void run(() => postJson<ImportData>(`${IMPORTS}/${data.id}/commit`), 2)
               }
             >
-              {busy ? t.imports.committing : t.imports.commit(data.stats.new)}
+              {busy ? t.imports.committing : t.imports.commit(clients)}
             </button>
           </div>
         </>
@@ -271,7 +281,14 @@ export default function ImportWizard({ onClose }: { onClose: (changed: boolean) 
               </div>
             ))}
           </dl>
+          {merged > 0 && <p className="muted">{t.imports.merged(merged)}</p>}
+          {pairs > 0 && canCompare && <p className="muted">{t.imports.pairs(pairs)}</p>}
           <div className="actions">
+            {pairs > 0 && canCompare && (
+              <button className="ghost" type="button" onClick={() => onClose(true, true)}>
+                {t.imports.comparePairs}
+              </button>
+            )}
             <button className="primary compact" type="button" onClick={() => onClose(true)}>
               {t.imports.finish}
             </button>

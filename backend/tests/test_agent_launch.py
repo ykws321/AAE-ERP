@@ -199,6 +199,10 @@ def test_platform_owner_creates_a_launch_and_it_works_at_once(client, world, clo
     url = f"{AGENT}/launches/{auto['id']}/state"
     paused = post_json(client, url, {"state": "paused"}).json()
     assert (paused["state"], paused["reason"]) == ("paused", "manual")
+    # Паузу поставил человек: диалога у неё нет, экран дня о ней не напоминает (T62, круг 77).
+    assert (paused["pause_dialog_id"], paused["pause_who"]) == (None, "")
+    assert paused["paused_at"] is not None
+    assert client.get("/api/v1/today").json()["agent"]["paused"] == 0
     again = post_json(client, url, {"state": "paused"})
     assert (again.status_code, again.json()) == (409, {"error": "launch_not_on"})
     assert post_json(client, url, {"state": "on"}).status_code == 403
@@ -206,7 +210,8 @@ def test_platform_owner_creates_a_launch_and_it_works_at_once(client, world, clo
     # Правка запуска на паузе не снимает паузу.
     edit = f"{AGENT}/launches/{auto['id']}"
     assert post_json(client, edit, {"daily_dialogs": 7}).json()["state"] == "paused"
-    assert post_json(client, url, {"state": "on"}).json()["state"] == "on"
+    work = post_json(client, url, {"state": "on"}).json()
+    assert (work["state"], work["paused_at"]) == ("on", None)
     wrong = post_json(client, url, {"state": "on"})
     assert (wrong.status_code, wrong.json()) == (409, {"error": "launch_not_paused"})
     assert post_json(client, url, {"state": "boom"}).json() == {"error": "bad_state"}
@@ -560,6 +565,19 @@ def test_complaint_goes_to_the_head_and_pauses_the_auto_launch(client, world, mo
     work(clock)
     auto.refresh_from_db()
     assert (auto.state, auto.reason) == ("paused", "complaint")
+    # Владелец и РОП видят на экране дня, что агент замолчал, а в карточке — чья это жалоба (T62).
+    assert (auto.pause_dialog, auto.paused_at) == (dialog(), clock.now)
+    login(client, world["head"])
+    day = client.get("/api/v1/today").json()["agent"]
+    assert (day["paused"], day["lessons"]) == (1, 0)
+    card = next(row for row in client.get(f"{AGENT}/launches").json()["items"]
+                if row["id"] == auto.pk)  # fmt: skip
+    assert (card["pause_dialog_id"], card["pause_who"]) == (dialog().pk, "Айгуль")
+    # Директор журнала ответов не видит: паузу видит, имя клиента — нет.
+    login(client, world["director"])
+    card = next(row for row in client.get(f"{AGENT}/launches").json()["items"]
+                if row["id"] == auto.pk)  # fmt: skip
+    assert (card["reason"], card["pause_dialog_id"], card["pause_who"]) == ("complaint", None, "")
     assert Launch.objects.get(pk=quiet.pk).state == "on"
     run = Run.objects.filter(launch=care).get()
     assert (run.skill, run.status) == ("complaint", "sent")
@@ -774,7 +792,7 @@ def test_journal_review_readiness_and_costs(client, world, model, clock):
     sent = Run.objects.get(status="sent")
     post_json(client, f"{AGENT}/runs/{sent.pk}/review", {"review": "critical", "note": "цена"})
     auto.refresh_from_db()
-    assert (auto.state, auto.reason) == ("paused", "critical")
+    assert (auto.state, auto.reason, auto.pause_dialog) == ("paused", "critical", sent.dialog)
     ready = {row["skill"]: row for row in service.readiness()}["first_reply"]
     assert (ready["shadow"], ready["reviewed"], ready["match"], ready["critical_last50"]) == (
         1, 1, 1, 1,

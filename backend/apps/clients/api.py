@@ -10,7 +10,7 @@ from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import has_action, require_action, require_section
-from apps.accounts.service import person_name, person_names
+from apps.accounts.service import person_name, person_names, sellers
 from apps.audit.service import record
 from apps.channels import service as channels
 from apps.deals import service as deals
@@ -74,6 +74,8 @@ class ClientOut(Schema):
 class ClientPage(Schema):
     total: int
     cities: list[str]
+    # Чьих клиентов можно выбрать (T62, круг 77): номер и имя. Пусто — выбора нет.
+    managers: list[dict]
     items: list[ClientOut]
 
 
@@ -144,6 +146,15 @@ def _client(user, client, facts: dict | None = None, rhythm: dict | None = None)
     }
 
 
+def _managers(user) -> list[dict]:
+    """Чьих клиентов можно выбрать в списке: менеджеру — своих, отделу — любого продавца."""
+    if not has_action(user, "deals.work"):
+        return []
+    if not has_action(user, "deals.all"):
+        return [{"id": user.pk, "name": person_name(user)}]
+    return [{"id": row["id"], "name": row["name"]} for row in sellers()]
+
+
 def _import(batch, *, only_problems=False, offset=0) -> dict:
     head = service.import_rows(batch, limit=30)
     columns = []
@@ -172,25 +183,35 @@ def list_clients(
     city: str = "",
     status: str | None = None,
     kind: Literal["", "clients", "leads", "risk"] = "",
+    owner: str = Query("", max_length=12),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
     """Клиенты по названию, контакту, городу, БИН или телефону.
 
     kind: «Клиенты» или «Лиды» (S70), «Под риском» — ритм заказов нарушен (T62). Ритм — данные
-    сделок: список видит тот, кто ведёт сделки.
+    сделок: список видит тот, кто ведёт сделки. owner: номер сотрудника или «none» — без менеджера.
+    Менеджер выбирает только своих клиентов: чьи остальные, список ему не говорит.
     """
+    managers = _managers(request.user)
+    known = {str(row["id"]) for row in managers}
+    if owner and owner not in known and not (owner == "none" and len(known) > 1):
+        raise ApiProblem(403, "forbidden")
     if kind == "risk" and not has_action(request.user, "deals.work"):
         raise ApiProblem(403, "forbidden")
     risk = deals.risk_rhythms(request.user) if kind == "risk" else None
     split = kind in ("clients", "leads")
+    only = set(risk) if risk is not None else None
+    if owner:
+        mine = set(service.managed_ids(None if owner == "none" else int(owner)))
+        only = mine if only is None else only & mine
     items, total = service.search_clients(
         q,
         city=city,
         status=status,
         leads=deals.lead_client_ids() if split else None,
         only_leads=kind == "leads" if split else None,
-        only_ids=risk,
+        only_ids=only,
         last_ids=[key for key, row in (risk or {}).items() if row["agreed"]],
         order=("-rhythm__ratio",) if risk is not None else (),
         limit=limit,
@@ -200,6 +221,7 @@ def list_clients(
     return {
         "total": total,
         "cities": service.cities(),
+        "managers": managers,
         "items": [_client(request.user, item, facts, (risk or {}).get(item.id)) for item in items],
     }
 

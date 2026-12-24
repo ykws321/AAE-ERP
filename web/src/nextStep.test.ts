@@ -51,7 +51,7 @@ const meta = {
 const line = { owner_id: 2, group: "", metric: "shipped_sum", target: "500.00" };
 const plan = {
   ...{ month: "2026-12-01", status: "approval", can_edit: true, can_approve: true, lines: [line] },
-  ...{ people: [{ id: 2, name: "Проба" }], groups: [], updated_by: "", updated_at: AT },
+  ...{ people: [{ id: 2, name: "Проба" }], groups: [], before: [], updated_by: "", updated_at: AT },
   ...{ approved_by: "", approved_at: AT },
 };
 const sample = {
@@ -96,7 +96,7 @@ let root: Root;
 beforeEach(() => {
   net.posts = [];
   net.reads = { "/claims/4": claim, "/deals/5": deal, "/deals/meta": meta, "/site": site };
-  net.reads["/plans/2026-12"] = plan;
+  net.reads["/plans/2026-12-01"] = plan;
   net.reads["/samples/6"] = sample;
   net.reads["/library"] = { total: 1, items: [file] };
   HTMLDialogElement.prototype.showModal = function () {
@@ -272,13 +272,13 @@ test("сделка: этап и задача не стирают набранн�
 
 test("план: «Утвердить» утверждает то, что на экране", async () => {
   net.answer = () => plan;
-  await show(PlanWindow, { month: "2026-12", onClose: () => undefined });
+  await show(PlanWindow, { month: "2026-12-01", today: "2026-12-24", onClose: () => undefined });
   await press(t.plans.approve);
-  expect(places()).toEqual(["/plans/2026-12/approve"]);
+  expect(places()).toEqual(["/plans/2026-12-01/approve"]);
   net.posts = [];
   await put(fields()[0], "700");
   await press(t.plans.approve);
-  expect(places()).toEqual(["/plans/2026-12", "/plans/2026-12/approve"]);
+  expect(places()).toEqual(["/plans/2026-12-01", "/plans/2026-12-01/approve"]);
   expect(net.posts[0][1]).toEqual({ lines: [{ ...line, target: "700" }] });
 });
 

@@ -98,42 +98,48 @@ const line = { owner_id: 2, group: "", metric: "shipped_sum", target: "500.00" }
 const plan = (version: string | null, target = "500.00") => ({
   ...{ month: "2026-12-01", status: "approval", can_edit: true, can_approve: true, groups: [] },
   ...{ people: [{ id: 2, name: "Проба" }], updated_by: "", updated_at: version, approved_by: "" },
-  ...{ approved_at: null, lines: [{ ...line, target }] },
+  ...{ approved_at: null, lines: [{ ...line, target }], before: [] },
 });
 async function openPlan() {
   const { default: PlanWindow } = await import("./sections/PlanWindow");
-  await show(createElement(PlanWindow, { month: "2026-12", onClose: () => undefined }));
+  await show(
+    createElement(PlanWindow, {
+      month: "2026-12-01",
+      today: "2026-12-24",
+      onClose: () => undefined,
+    }),
+  );
 }
 
 test("план: запись и утверждение называют версию на экране", async () => {
-  reads["/plans/2026-12"] = plan("v1");
-  answers["/plans/2026-12"] = plan("v2", "700.00");
-  answers["/plans/2026-12/approve"] = plan("v3", "700.00");
+  reads["/plans/2026-12-01"] = plan("v1");
+  answers["/plans/2026-12-01"] = plan("v2", "700.00");
+  answers["/plans/2026-12-01/approve"] = plan("v3", "700.00");
   await openPlan();
   await click(button(t.plans.approve));
   await put("700", "900");
   await click(button(t.plans.approve));
   expect(sent()).toEqual([
-    ["/plans/2026-12/approve", "v1"],
-    ["/plans/2026-12", "v3"],
-    ["/plans/2026-12/approve", "v2"],
+    ["/plans/2026-12-01/approve", "v1"],
+    ["/plans/2026-12-01", "v3"],
+    ["/plans/2026-12-01/approve", "v2"],
   ]);
 });
 
 test("плана ещё нет: запись говорит об этом", async () => {
-  reads["/plans/2026-12"] = plan(null);
-  answers["/plans/2026-12"] = plan("v1");
+  reads["/plans/2026-12-01"] = plan(null);
+  answers["/plans/2026-12-01"] = plan("v1");
   await openPlan();
   await click(button(t.plans.save));
-  expect(sent()).toEqual([["/plans/2026-12", "none"]]);
+  expect(sent()).toEqual([["/plans/2026-12-01", "none"]]);
 });
 
 test("план изменил другой: набранное цело, без набранного — свежие цели на экране", async () => {
-  reads["/plans/2026-12"] = plan("v1");
-  answers["/plans/2026-12"] = conflict;
-  answers["/plans/2026-12/approve"] = conflict;
+  reads["/plans/2026-12-01"] = plan("v1");
+  answers["/plans/2026-12-01"] = conflict;
+  answers["/plans/2026-12-01/approve"] = conflict;
   await openPlan();
-  reads["/plans/2026-12"] = plan("v2", "800.00");
+  reads["/plans/2026-12-01"] = plan("v2", "800.00");
   await put("500", "650");
   await click(button(t.plans.save));
   expect(holding("650")).toBeTruthy();
@@ -142,9 +148,9 @@ test("план изменил другой: набранное цело, без 
   await click(button(t.plans.approve));
   expect(holding("800")).toBeTruthy();
   expect(text()).toContain(t.changedShown);
-  answers["/plans/2026-12/approve"] = plan("v3", "800.00");
+  answers["/plans/2026-12-01/approve"] = plan("v3", "800.00");
   await click(button(t.plans.approve));
-  expect(sent().at(-1)).toEqual(["/plans/2026-12/approve", "v2"]);
+  expect(sent().at(-1)).toEqual(["/plans/2026-12-01/approve", "v2"]);
 });
 
 // ---------- Сетка бонусов ----------

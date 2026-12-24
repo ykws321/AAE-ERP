@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
-import { tilePlace } from "../dayViews";
+import { planView, tilePlace } from "../dayViews";
 import { stageName } from "../deals";
-import { formatCount, formatMoment } from "../format";
+import { formatCount, formatMoment, monthName, today } from "../format";
 import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
@@ -107,6 +107,28 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
       />,
     );
   }
+  // План месяца (T62, круг 77): директор видит, что план ждёт его, РОП — что плана ещё нет.
+  const planPlace = (month: string): TileProps["place"] =>
+    menu.includes("reports") ? ["reports", planView(month)] : null;
+  const plan = day.approvals?.plan;
+  if (plan)
+    tiles.push(
+      <Tile key="plan" label={r.plan} value={monthName(plan)} note="" place={planPlace(plan)} />,
+    );
+  const missing = day.plan_missing;
+  if (missing) {
+    const late = missing <= today();
+    tiles.push(
+      <Tile
+        key="plan_missing"
+        label={r.planMissing}
+        value={monthName(missing)}
+        note={late ? r.planLate : r.planSoon}
+        late={late}
+        place={planPlace(missing)}
+      />,
+    );
+  }
   if (day.risk != null) {
     tiles.push(
       <Tile
@@ -121,7 +143,29 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
   }
   if (day.agent) {
     const place = tilePlace("sent", menu);
-    const { sent, handoffs, drafts } = day.agent;
+    const { sent, handoffs, drafts, paused, lessons } = day.agent;
+    // Агент замолчал сам или урок ждёт владельца: раньше CRM об этом не говорила (T62, круг 77).
+    if (paused > 0)
+      tiles.push(
+        <Tile
+          key="agent_paused"
+          label={r.agentPaused}
+          value={paused}
+          note={r.agentPausedNote}
+          late
+          place={tilePlace("agent_paused", menu)}
+        />,
+      );
+    if (lessons > 0)
+      tiles.push(
+        <Tile
+          key="agent_lessons"
+          label={r.agentLessons}
+          value={lessons}
+          note={r.agentLessonsNote}
+          place={tilePlace("agent_lessons", menu)}
+        />,
+      );
     tiles.push(
       <Tile key="sent" label={r.agentSent} value={sent} note={r.today} place={place} />,
       <Tile key="handoffs" label={r.agentHandoffs} value={handoffs} note={r.today} place={place} />,

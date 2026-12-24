@@ -49,6 +49,13 @@ export function periodOf(preset: Preset, today: string): { from: string; to: str
   return { from: iso(new Date(year, month - 1, 1)), to: iso(now) };
 }
 
+// Месяцы для окна плана: прошлый, этот и следующий, и тот, с которого окно открыли (T62, круг 77).
+export function planMonths(today: string, open: string): string[] {
+  const [year, month] = today.split("-").map(Number);
+  const near = [-1, 0, 1].map((shift) => iso(new Date(year, month - 1 + shift, 1)));
+  return [...new Set([...near, open])].sort();
+}
+
 // Число метрики на экране. Нет числа — прочерк.
 // Доля на экране — до десятых: сотые доли процента ничего не решают.
 function oneDigit(text: string): string {

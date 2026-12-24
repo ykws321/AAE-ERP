@@ -119,6 +119,7 @@ export const t = {
     different: (low: string, high: string) => `Разные клиенты: ${low} и ${high}`,
     fact: (value: string) => `Убрано: ${value}`,
     line: (name: string) => `Строка убрана: ${name}`,
+    prospect: (name: string) => `Не подходит: ${name}`,
   },
   changedShown:
     "Пока окно было открыто, запись изменил кто-то другой. На экране свежая версия: проверьте её и повторите.",
@@ -909,6 +910,10 @@ export const t = {
     searchHint: "Имя, телефон или БИН",
     allCities: "Все города",
     allStatuses: "Все статусы",
+    // Отбор по менеджеру (T62, круг 77): отделу — любой продавец, менеджеру — только его клиенты.
+    allManagers: "Все менеджеры",
+    noManager: "Без менеджера",
+    onlyMine: "Только мои",
     count: (total: number) => `Клиентов:\u00a0${formatCount(total)}`,
     allCount: (total: number) => `Всего:\u00a0${formatCount(total)}`,
     leadCount: (total: number) => `Лидов:\u00a0${formatCount(total)}`,
@@ -1044,6 +1049,7 @@ export const t = {
       `Показано строк:\u00a0${formatCount(shown)} из ${formatCount(total)}`,
     rowPlace: (sheet: string, number: number) =>
       sheet ? `${sheet}, строка ${number}` : `Строка ${number}`,
+    rowManager: (name: string) => `менеджер ${name}`,
     commit: (count: number) => `Загрузить клиентов:\u00a0${formatCount(count)}`,
     committing: "Загрузка…",
     doneTitle: "Загрузка выполнена",
@@ -1053,6 +1059,11 @@ export const t = {
       unchanged: "Без изменений",
       skipped: "Пустых строк",
     },
+    merged: (count: number) =>
+      `CRM слила одинаковых:\u00a0${formatCount(count)}. Журнал слияний стоит в\u00a0карточке клиента.`,
+    pairs: (count: number) =>
+      `Похожих клиентов:\u00a0${formatCount(count)}. Один это клиент или разные, решает человек.`,
+    comparePairs: "Сравнить похожих",
     finish: "Готово",
   },
   importFields: {
@@ -1085,6 +1096,8 @@ export const t = {
     bad_bin: "БИН не из 12\u00a0цифр: текст сохранён в заметке",
     phone_conflict: "Телефон уже принадлежит другому клиенту: номер не перенесён",
     possible_duplicate: "Клиент с таким названием уже есть в этом городе",
+    bad_date: "Такой даты нет: текст сохранён в\u00a0карточке",
+    unknown_manager: "Среди сотрудников CRM такого менеджера нет: имя останется текстом",
   } as Record<string, string>,
   dealFunnels: {
     new_client: "Новый клиент",
@@ -1382,11 +1395,19 @@ export const t = {
     claims: "Претензии ждут решения",
     site: "Сайт ждёт публикации",
     siteNote: "разделов в\u00a0черновике",
+    plan: "План ждёт утверждения",
+    planMissing: "Плана ещё нет",
+    planSoon: "Составьте его до начала месяца",
+    planLate: "Месяц уже идёт",
     claimsLate: (count: number) => `за сроком:\u00a0${formatCount(count)}`,
     inTime: "все в\u00a0сроке",
     agentSent: "Агент ответил сам",
     agentHandoffs: "Агент передал людям",
     agentDrafts: "Агент дал черновики",
+    agentPaused: "Агент встал на паузу",
+    agentPausedNote: "не работает, ждёт решения",
+    agentLessons: "Уроки агента ждут решения",
+    agentLessonsNote: "до решения не работают",
     today: "сегодня",
     missing: (days: number) => `Товара не было за ${days}\u00a0дн.`,
     missingHint: "Строки заказов с отметкой «Товара нет» при сборке. Это спрос для закупа.",
@@ -1487,8 +1508,7 @@ export const t = {
     newCriteria: "Новые критерии",
     editCriteria: "Изменить критерии",
     upload: "Загрузить файл 2ГИС",
-    touch: (count: number) =>
-      count ? `Написать первым:\u00a0${formatCount(count)}` : "Написать первым",
+    touch: (count: number) => `Написать первым:\u00a0${formatCount(count)}`,
     rules: (parts: string[]) => parts.join(DOT),
     ruleRating: (value: number) => `рейтинг от\u00a0${String(value).replace(".", ",")}`,
     ruleReviews: (value: number) => `отзывов от\u00a0${value}`,
@@ -1530,15 +1550,20 @@ export const t = {
     } as Record<string, string>,
     notFit: (list: string) => `Не подходит: ${list}`,
     inBase: "В\u00a0базе:",
+    // Чем кончилось первое касание: метка карточки (T62, круг 77).
+    outcomes: {
+      silent: "Ответа нет",
+      answered: "Ответила",
+      ordered: "Заказала",
+    } as Record<string, string>,
+    leadCard: "Карточка:",
     touched: (who: string, when: string) => `Первое касание: ${who}, ${when}`,
     openChat: "Открыть диалог",
     reject: "Не подходит",
-    rejectAsk: {
-      title: "Компания не подходит?",
-      text: "Она уйдёт из первого касания. Оценка останется в истории.",
-      yes: "Не подходит",
-    },
+    restore: "Вернуть в\u00a0список",
     pick: "Выбрать для первого касания",
+    pickHint: "Отметьте компании, которым написать первым.",
+    unpick: "Снять выбор",
     // Окно критериев: правка даёт новую версию.
     name: "Название критериев",
     cities: "Города",
@@ -1580,8 +1605,11 @@ export const t = {
     textHint: (mark: string) => `${mark}\u00a0— название компании.`,
     textStart:
       "Здравствуйте! Это AlmatyAgroExport, сырьё для кондитерских и пекарен. Подскажите, кто у вас отвечает за закупку?",
-    send: "Написать",
-    sent: (count: number) => `Ушло в очередь номера:\u00a0${formatCount(count)}.`,
+    send: (count: number) => `Написать компаниям:\u00a0${formatCount(count)}`,
+    sent: (count: number) =>
+      count > 0
+        ? `Ушло в\u00a0очередь номера:\u00a0${formatCount(count)}. Ответы придут в\u00a0«Сообщения».`
+        : "Ни одно сообщение не ушло.",
     skipped: {
       not_ready: "не подходит или уже обработана",
       new_limit: "сверх лимита номера",
@@ -1881,6 +1909,8 @@ export const t = {
       "Новая версия становится рабочей после пробы. Прежнюю рабочую версию можно вернуть сразу.",
     showText: "Текст",
     onComplaint: "При жалобе",
+    pauseWho: "Диалог:",
+    pauseOwner: "Продолжает запуск владелец платформы.",
     pauseOnComplaint: "пауза",
     goOnComplaint: "работа дальше",
     author: "Создал",
@@ -3005,6 +3035,16 @@ export const t = {
   // Окно плана месяца и правил бонуса (S53).
   plans: {
     title: (month: string) => `План на ${month}`,
+    month: "Месяц плана",
+    leaveMonth: {
+      title: "Открыть другой месяц?",
+      text: "Цели, которые вы ввели и не сохранили, пропадут.",
+      yes: "Открыть без сохранения",
+      danger: true,
+    },
+    total: (sum: string, clients: string) => `Всего:\u00a0${sum}, новых клиентов:\u00a0${clients}`,
+    takeBefore: "Взять цели прошлого месяца",
+    tookBefore: "Цели прошлого месяца стоят в\u00a0форме. Проверьте их и сохраните план.",
     hint: "РОП ставит цели месяца. Любая правка ждёт решения директора. Пустая цель\u00a0— нет цели.",
     people: "Сотрудники",
     groups: "Группы товара",
@@ -4598,6 +4638,7 @@ export const t = {
     "prospects.criteria_saved": "Критерии поиска компаний сохранены",
     "prospects.imported": "Загружен файл компаний",
     "prospects.rejected": "Компания отмечена «не подходит»",
+    "prospects.restored": "Компания возвращена в\u00a0список поиска",
     "prospects.touched": "Первое касание найденным компаниям",
     "campaigns.stopped": "Кампания остановлена",
     "chat.channel_changed": "Номер изменён",

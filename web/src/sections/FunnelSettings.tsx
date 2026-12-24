@@ -6,7 +6,7 @@ import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { onlyChanged, windowSaved } from "../typed";
 import type { FunnelSettings as Settings } from "../types";
-import { ErrorLine, Modal, Reading } from "../ui";
+import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
 
 const API = "/api/v1/deals/settings";
 const s = t.funnelSettings;
@@ -189,11 +189,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {data && error && <ErrorLine text={error} />}
-      {done && (
-        <p className="muted" role="status">
-          {s.saved}
-        </p>
-      )}
+      <NoteLine note={done ? { ok: true, text: s.saved } : null} />
       {edit && (
         <div className="actions">
           <button className="primary compact" type="button" disabled={busy} onClick={save}>

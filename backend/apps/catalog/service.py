@@ -13,6 +13,7 @@ from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
 from apps.audit.service import EVERYONE, named, record
+from apps.printing.service import pack_text
 from config.bases import Base
 from config.errors import ApiProblem
 
@@ -411,7 +412,7 @@ def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[d
     for product, _ in _by_words(text)[:limit]:
         card = {"товар": product.name, "единица": product.unit}
         if product.pack_size:
-            card["фасовка"] = f"{product.pack_size.normalize():f} {product.pack_unit}".strip()
+            card["фасовка"] = pack_text(product.pack_size, product.pack_unit)
         if prices:
             card["цены"] = {
                 row.price_type.name: float(row.value)
@@ -976,15 +977,11 @@ def load_price_sheet(*, data: bytes, file_name: str, user, request=None) -> dict
     return price_check()
 
 
-def _pack_text(size, unit) -> str:
-    return f"{size.normalize():f} {unit}".strip() if size else ""
-
-
 def _product_out(product: Product) -> dict:
     prices = [{"type": price.price_type.name, "value": price.value}
               for price in product.prices.all() if price.price_type.is_active]  # fmt: skip
     return {"id": product.pk, "name": product.name, "code": product.code,
-            "pack": _pack_text(product.pack_size, product.pack_unit),
+            "pack": pack_text(product.pack_size, product.pack_unit),
             "pack_from_price": product.pack_from_price, "prices": prices}  # fmt: skip
 
 
@@ -1024,7 +1021,7 @@ def price_check(status: str = "") -> dict:
         "counts": _price_counts(),
         "rows": [{"id": row.pk, "position": row.position, "group": row.group, "name": row.name,
                   "price": row.price, "price_docs": row.price_docs,
-                  "pack": _pack_text(row.pack_size, row.pack_unit), "status": row.status,
+                  "pack": pack_text(row.pack_size, row.pack_unit), "status": row.status,
                   "product": _product_out(row.product) if row.product else None,
                   "candidates": [_product_out(near[pk]) for pk in row.candidates if pk in near]}
                  for row in rows],

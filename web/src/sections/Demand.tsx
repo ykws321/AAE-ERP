@@ -747,7 +747,7 @@ export function PurchaseBlock(props: {
             <span>
               <OrderName id={row.order_id} text={d.purchaseFrom(row.order_id)} />
               {DOT}
-              {row.client}
+              {nameText(row.client)}
             </span>
             <small className="num">
               {d.purchaseMark(

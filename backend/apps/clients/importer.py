@@ -70,7 +70,7 @@ MOBILE_CODES = {
 # Замечания к строке. Экран берёт текст каждого кода из strings.ts.
 PROBLEMS = (
     "empty", "no_phone", "no_name", "bad_phone", "bad_bin", "phone_conflict",
-    "possible_duplicate",
+    "possible_duplicate", "bad_date", "unknown_manager",
 )  # fmt: skip
 LEGAL_FORMS = {"тоо", "ип", "ао", "чп", "кх", "ооо", "llp", "тдо"}
 SHEET_NOT_CITY = {"лист", "sheet", "клиенты", "база", "прайс", "данные"}
@@ -524,6 +524,12 @@ def parse_date(text: str) -> tuple[str, str]:
     return "", text
 
 
+def broken_date(text: str) -> bool:
+    """В тексте стоит дата, которой нет в календаре: «31.02.2026» (T62, круг 77)."""
+    found = any(pattern.search(text) for pattern in (DATE_ISO, DATE_DMY, DATE_WORD))
+    return found and not parse_date(text)[0]
+
+
 @dataclass
 class Parsed:
     name: str = ""
@@ -605,6 +611,8 @@ def parse_row(cells: list[str], mapping: dict, sheet_city: str = "") -> Parsed:
         notes.append("Последний контакт: " + left)
     row.next_contact, row.next_step = parse_date(value("next_contact"))
     row.next_step = row.next_step[:255]
+    if broken_date(value("last_contact")) or broken_date(value("next_contact")):
+        row.problems.append("bad_date")
     digits = ascii_digits(value("bin"))
     if len(digits) == 12:
         row.bin = digits

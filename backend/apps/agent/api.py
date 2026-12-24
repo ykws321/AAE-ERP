@@ -183,6 +183,10 @@ class LaunchOut(Schema):
     effort: str
     state: str
     reason: str
+    # Пауза (T62, круг 77): когда и диалог, из-за которого она встала.
+    paused_at: datetime | None = None
+    pause_dialog_id: int | None = None
+    pause_who: str = ""
     created_by: str
     started_at: datetime | None
     updated_at: datetime
@@ -253,7 +257,9 @@ class CostOut(Schema):
     tokens_out: int
 
 
-def _launch(launch) -> dict:
+def _launch(launch, user) -> dict:
+    # Чей диалог остановил запуск, видит тот, кому открыт журнал ответов: там те же имена.
+    dialog = launch.pause_dialog if has_action(user, "agent.review") else None
     picked = list(launch.channels.all())
     probe = launch.probe
     return {
@@ -278,11 +284,18 @@ def _launch(launch) -> dict:
         "effort": launch.effort,
         "state": launch.state,
         "reason": launch.reason,
+        "paused_at": launch.paused_at,
+        "pause_dialog_id": dialog.pk if dialog else None,
+        "pause_who": _who(dialog) if dialog else "",
         "created_by": service._person(launch.created_by),
         "started_at": launch.started_at,
         "updated_at": launch.updated_at,
         "stats": service.launch_stats(launch),
     }
+
+
+def _who(dialog) -> str:
+    return dialog.title or (dialog.client.name if dialog.client else "") or dialog.phone
 
 
 def _run(run) -> dict:
@@ -299,7 +312,7 @@ def _run(run) -> dict:
         "status": run.status,
         "reason": run.reason,
         "dialog_id": dialog.pk,
-        "who": dialog.title or (dialog.client.name if dialog.client else "") or dialog.phone,
+        "who": _who(dialog),
         "client_text": run.message.text or run.message.transcript,
         "text": run.text,
         "note": run.note,
@@ -348,7 +361,7 @@ def resume(request):
 @require_section("agent")
 def launches(request):
     return {
-        "items": [_launch(row) for row in service.launches()],
+        "items": [_launch(row, request.user) for row in service.launches()],
         "readiness": service.readiness(),
         "cross": service.cross_skills(),
         "channels": service.channel_choices(request.user),
@@ -366,7 +379,7 @@ def launches(request):
 @require_action("agent.launch")
 def create_launch(request, body: LaunchIn):
     data = body.dict(exclude_unset=True)
-    return _launch(service.save_launch(data, actor=request.user, request=request))
+    return _launch(service.save_launch(data, actor=request.user, request=request), request.user)
 
 
 @router.post("/launches/{launch_id}", response=LaunchOut)
@@ -375,7 +388,7 @@ def create_launch(request, body: LaunchIn):
 def edit_launch(request, launch_id: int, body: LaunchIn):
     data = body.dict(exclude_unset=True)
     saved = service.save_launch(data, actor=request.user, launch_id=launch_id, request=request)
-    return _launch(saved)
+    return _launch(saved, request.user)
 
 
 @router.post("/launches/{launch_id}/state", response=LaunchOut)
@@ -384,7 +397,7 @@ def edit_launch(request, launch_id: int, body: LaunchIn):
 def launch_state(request, launch_id: int, body: StateIn):
     """Пауза 1 запуска: каждый, у кого есть «Стоп». Продолжение и выключение: владелец платформы."""
     changed = service.set_launch_state(request.user, launch_id, body.state, request=request)
-    return _launch(changed)
+    return _launch(changed, request.user)
 
 
 @router.get("/runs", response=RunsOut)

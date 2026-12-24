@@ -22,6 +22,16 @@ named(Grid, "name", seen="reports")
 MAX_TARGET = Decimal("999999999999.99")
 MAX_AMOUNT = Decimal("999999999.99")
 MAX_LINES = 500
+# За сколько дней до нового месяца CRM напоминает о плане.
+AHEAD_DAYS = 7
+
+
+def next_month(day):
+    return (day.replace(day=1) + timedelta(days=32)).replace(day=1)
+
+
+def previous_month(day):
+    return (day.replace(day=1) - timedelta(days=1)).replace(day=1)
 
 
 def month_of(value) -> object:
@@ -58,6 +68,30 @@ def targets(month) -> dict:
     return {"status": plan.status if plan else "none", "people": people, "groups": groups}
 
 
+def waiting():
+    """Ближайший месяц, чей план ждёт директора: экрану дня того, кто утверждает (T62, круг 77)."""
+    now = timezone.localdate().replace(day=1)
+    rows = Plan.objects.filter(status=Plan.Status.APPROVAL, month__gte=now)
+    return rows.order_by("month").values_list("month", flat=True).first()
+
+
+def missing():
+    """Месяц без плана: этот или, за неделю до его начала, следующий. Экрану дня того, кто
+    составляет план (T62, круг 77). Месяц до него тоже без плана — компания планов не ведёт."""
+    today = timezone.localdate()
+    month, coming = today.replace(day=1), next_month(today)
+    known = set(Plan.objects.filter(month__in=[previous_month(month), month, coming])
+                .values_list("month", flat=True))  # fmt: skip
+    if month not in known:
+        return month if previous_month(month) in known else None
+    return coming if coming not in known and (coming - today).days <= AHEAD_DAYS else None
+
+
+def _line(line: Line) -> dict:
+    return {"owner_id": line.owner_id, "group": line.group, "metric": line.metric,
+            "target": line.target}  # fmt: skip
+
+
 def plan_view(user, month) -> dict:
     """План месяца для окна плана: цели, продавцы, группы товара, кто менял и утвердил."""
     month = month_of(month)
@@ -65,20 +99,21 @@ def plan_view(user, month) -> dict:
     lines = list(plan.lines.all()) if plan else []
     owners = {line.owner_id for line in lines if line.owner_id}
     status = plan.status if plan else "none"
+    people, groups = accounts.sellers(owners), catalog.group_names()
+    # Цели прошлого месяца — начало нового плана. Кто ушёл и какой группы нет, туда не идёт.
+    now = {row["id"] for row in people}
+    before = Line.objects.filter(plan__month=previous_month(month)).order_by("id")
     return {
         "month": month,
         "status": status,
-        "lines": [
-            {
-                "owner_id": line.owner_id,
-                "group": line.group,
-                "metric": line.metric,
-                "target": line.target,
-            }
-            for line in lines
-        ],  # fmt: skip
-        "people": accounts.sellers(owners),
-        "groups": catalog.group_names(),
+        "lines": [_line(line) for line in lines],
+        "before": [
+            _line(line)
+            for line in before
+            if (line.group in groups if line.group else line.owner_id in now)
+        ],
+        "people": people,
+        "groups": groups,
         "updated_by": _person(plan.updated_by) if plan else "",
         "updated_at": plan.updated_at if plan else None,
         "approved_by": _person(plan.approved_by) if plan else "",

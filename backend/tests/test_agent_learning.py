@@ -258,6 +258,10 @@ def test_risky_lesson_waits_for_the_owner(client, world, model, clock):
     held = client.get(f"{AGENT}/lessons", {"state": "held"}).json()
     assert {row["topic"] for row in held["items"]} == {"identity", "documents"}
     assert held["total"] == 2
+    # Экран дня зовёт к ним того, кто решает; РОП урок не принимает (T62, круг 77).
+    assert client.get("/api/v1/today").json()["agent"]["lessons"] == 2
+    login(client, world["head"])
+    assert client.get("/api/v1/today").json()["agent"]["lessons"] == 0
 
 
 def test_lesson_waits_for_the_key_the_limit_and_a_changed_comment(client, world, model, clock):

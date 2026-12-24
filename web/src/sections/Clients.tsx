@@ -24,10 +24,15 @@ import ClientCard, { Status } from "./ClientCard";
 
 const STATUSES = ["in_progress", "waiting", "active", "refused"];
 
+// Названия нет — карточку зовут именем контакта: второй раз под ним оно не стоит (T62).
+const contactOf = (client: Client) =>
+  client.contact_person === client.name ? "" : client.contact_person;
+
 export default function Clients({ me }: { me: Me }) {
   const [text, setText] = useKept("clients.text", "");
   const [city, setCity] = useKept("clients.city", "");
   const [picked, setStatus] = useKept("clients.status", "");
+  const [keptOwner, setOwner] = useKept("clients.owner", "");
   const [open, setOpen] = useState<Client | null>(null);
   const [importing, setImporting] = useState(false);
   const query = useDebounced(text.trim());
@@ -35,12 +40,18 @@ export default function Clients({ me }: { me: Me }) {
   const [view, setView] = useStartView("list");
   // Под риском колонка «Статус» — статус ритма: отбора по статусу клиента там нет.
   const status = view === "risk" ? "" : picked;
+  // Отбор по менеджеру (T62, круг 77). «Под риском» менеджер и так видит только своих.
+  const canPickAny = me.actions.includes("deals.all");
+  const owner = canDeal && (canPickAny || view !== "risk") ? keptOwner : "";
   // «Клиенты», «Лиды» (S70) и «Под риском» (T62) — тот же список с фильтром.
   const kind = ["clients", "leads", "risk"].includes(view) ? view : "";
   const list = useList<Client, ClientPage>(
     (offset) =>
-      getJson<ClientPage>("/api/v1/clients", { q: query, city, status, kind, offset, limit: 50 }),
-    `${query}|${city}|${status}|${kind}`,
+      getJson<ClientPage>("/api/v1/clients", {
+        ...{ q: query, city, status, kind, owner },
+        ...{ offset, limit: 50 },
+      }),
+    `${query}|${city}|${status}|${kind}|${owner}`,
   );
   usePulse(list.reload);
   const canImport = me.actions.includes("clients.import");
@@ -102,7 +113,17 @@ export default function Clients({ me }: { me: Me }) {
       active = false;
     };
   }, [canAnswer, round]);
-  const filtered = Boolean(query || city || status);
+  const filtered = Boolean(query || city || status || owner);
+  const owners = canPickAny
+    ? [
+        ["", t.clients.allManagers],
+        ...(list.data?.managers ?? []).map((person) => [String(person.id), person.name]),
+        ["none", t.clients.noManager],
+      ]
+    : [
+        ["", t.clients.allManagers],
+        [String(me.id), t.clients.onlyMine],
+      ];
   const total = list.data?.total ?? 0;
 
   // 1 главное действие (T62): в «Клиентах» — новый клиент, в остальных представлениях — новый лид.
@@ -201,6 +222,19 @@ export default function Clients({ me }: { me: Me }) {
                 ))}
               </select>
             )}
+            {canDeal && (canPickAny || view !== "risk") && (
+              <select
+                value={owner}
+                aria-label={t.clients.columns.manager}
+                onChange={(event) => setOwner(event.target.value)}
+              >
+                {owners.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
             {list.data && (
               <span className="count num">
                 {(view === "list"
@@ -272,7 +306,7 @@ export default function Clients({ me }: { me: Me }) {
                             ]
                               .filter(Boolean)
                               .join(DOT)
-                          : client.activity || client.contact_person}
+                          : client.activity || contactOf(client)}
                       </small>
                     </span>
                     <span className="cell-city">{client.city}</span>
@@ -372,8 +406,10 @@ export default function Clients({ me }: { me: Me }) {
       )}
       {importing && (
         <ImportWizard
-          onClose={(changed) => {
+          canCompare={canAnswer}
+          onClose={(changed, compare) => {
             setImporting(false);
+            if (compare) setPairs(true);
             if (changed) {
               list.reload();
               setRound((value) => value + 1);
