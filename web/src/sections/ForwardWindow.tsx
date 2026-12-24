@@ -120,7 +120,9 @@ export default function ForwardWindow(props: {
                 {dialogName(dialog)}
                 <small>
                   {[
-                    ...freshFacts(dialogName(dialog), [dialog.client]).map(nameText),
+                    ...freshFacts(dialogName(dialog), [dialog.client, dialog.contact ?? ""]).map(
+                      nameText,
+                    ),
                     dialog.channel,
                   ]
                     .filter(Boolean)

@@ -8,6 +8,7 @@ import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
 import { nameText } from "../dialogName";
 import { ErrorLine, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
+import RecipientField from "./RecipientField";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -25,6 +26,7 @@ export default function PriceSendWindow(props: {
   const [text, setText] = useState("");
   const search = useSearch(text, (q) => getJson<PriceClient[]>(`${API}/clients`, { q }));
   const [client, setClient] = useState<PriceClient | null>(null);
+  const [person, setPerson] = useState<number | null>(null);
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
   const [caption, setCaption] = useState(() =>
     p.defaultCaption(props.title, formatDate(props.priceDate ?? today())),
@@ -50,6 +52,7 @@ export default function PriceSendWindow(props: {
         title: props.title,
         format,
         client_id: client.id,
+        contact_id: person,
         caption,
         list_id: props.listId,
       });
@@ -101,11 +104,19 @@ export default function PriceSendWindow(props: {
               <b>{nameText(client.name)}</b>
               <small>{[client.city, client.activity].filter(Boolean).join(DOT)}</small>
             </span>
-            <button className="link" type="button" onClick={() => setClient(null)}>
+            <button
+              className="link"
+              type="button"
+              onClick={() => {
+                setClient(null);
+                setPerson(null);
+              }}
+            >
               {p.otherClient}
             </button>
           </div>
         )}
+        {client && <RecipientField clientId={client.id} value={person} onChange={setPerson} />}
         {fits.length > 0 && (
           <div className="price-fits">
             <p className="form-hint">{p.clientFits(fits.map((industry) => industry.name))}</p>

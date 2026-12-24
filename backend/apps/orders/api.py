@@ -317,6 +317,7 @@ class CancelIn(Schema):
 class SendIn(Schema):
     file_id: int | None = None
     caption: str = ""
+    contact_id: int | None = None
 
 
 class ShipIn(Schema):
@@ -637,7 +638,7 @@ def onec_sale(request, order_id: int):
 @require_action("orders.work")
 def send(request, order_id: int, body: SendIn):
     item = service.send(request.user, order_id, file_id=body.file_id, caption=body.caption,
-                        request=request)  # fmt: skip
+                        contact_id=body.contact_id, request=request)  # fmt: skip
     return _out(request, item.order)
 
 

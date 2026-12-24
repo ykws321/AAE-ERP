@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
-import { postJson } from "../api";
+import { ApiError, getJson, postJson } from "../api";
+import { nameText } from "../dialogName";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { Client } from "../types";
+import type { Client, ClientPage } from "../types";
 import { ErrorLine, Modal, TextField } from "../ui";
 
 const STATUSES = ["", "in_progress", "waiting", "active", "refused"];
@@ -50,6 +51,25 @@ function samePhones(left: Phone[], right: Phone[]) {
   return text(left) === text(right);
 }
 
+const digits = (text: string) => text.replace(/\D/g, "").slice(-10);
+
+// Чей это телефон или БИН. «Найдите его через поиск» значило закрыть форму и набрать всё заново.
+async function holder(own: Client | null, code: string, bin: string, phones: Phone[]) {
+  const asked = code === "bin_taken" ? [bin] : phones.map((row) => row.phone);
+  for (const q of asked.map((text) => text.trim()).filter(Boolean)) {
+    const page = await getJson<ClientPage>("/api/v1/clients", { q });
+    const found = page.items.find(
+      (row) =>
+        row.id !== own?.id &&
+        (code === "bin_taken"
+          ? row.bin === q
+          : row.contacts.some((contact) => digits(contact.phone) === digits(q))),
+    );
+    if (found) return found.name;
+  }
+  return "";
+}
+
 // Форма новой карточки и правки карточки. Правка шлёт только изменённые поля.
 export default function ClientForm(props: {
   client: Client | null;
@@ -91,7 +111,14 @@ export default function ClientForm(props: {
       const url = client ? `/api/v1/clients/${client.id}` : "/api/v1/clients";
       props.onClose(await postJson<Client>(url, body));
     } catch (problem) {
-      setError(problemText(problem));
+      const code = problem instanceof ApiError ? problem.code : "";
+      let name = "";
+      if (code === "phone_taken" || code === "bin_taken") {
+        // Имя не нашлось — остаётся общий текст ошибки.
+        name = await holder(client, code, values.bin, phones).catch(() => "");
+      }
+      const taken = code === "bin_taken" ? form.binOf : form.phoneOf;
+      setError(name ? taken(nameText(name)) : problemText(problem));
       setBusy(false);
     }
   }
@@ -127,6 +154,7 @@ export default function ClientForm(props: {
         </div>
         <fieldset className="phone-rows">
           <legend>{card.contacts}</legend>
+          {phones.length > 1 && <p className="form-hint">{form.mainHint}</p>}
           {phones.map((row, index) => (
             <div className="phone-row" key={index}>
               <TextField
@@ -155,6 +183,17 @@ export default function ClientForm(props: {
               >
                 <X aria-hidden="true" />
               </button>
+              {index > 0 && row.phone.trim() && (
+                <button
+                  className="link phone-main"
+                  type="button"
+                  onClick={() =>
+                    setPhones((rows) => [rows[index], ...rows.filter((_, at) => at !== index)])
+                  }
+                >
+                  {form.makeMain}
+                </button>
+              )}
             </div>
           ))}
           <button

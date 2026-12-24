@@ -118,6 +118,7 @@ import OrderPay from "./OrderPay";
 import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
 import { ShipForm, ShipLine } from "./ShipPart";
+import RecipientField from "./RecipientField";
 import WriteButton from "./WriteButton";
 
 const API = "/api/v1/orders";
@@ -1631,6 +1632,8 @@ function ActionWindow(props: {
   const [file, setFile] = useState<File | null>(null);
   const documents = order.files.filter((item) => item.kind !== "order");
   const [pick, setPick] = useState(documents.length ? String(documents[0].id) : "");
+  // Кому из людей клиента. Пусто — на основной телефон.
+  const [person, setPerson] = useState<number | null>(null);
 
   const titles = {
     decide: o.decideTitle,
@@ -1772,6 +1775,7 @@ function ActionWindow(props: {
               {o.sendHint}
               {order.stage === "documents" && ` ${o.sendMovesHint}`}
             </p>
+            <RecipientField clientId={order.client_id} value={person} onChange={setPerson} />
             <label className="field">
               <span>{o.sendFile}</span>
               <select value={pick} onChange={(event) => setPick(event.target.value)}>
@@ -1802,6 +1806,7 @@ function ActionWindow(props: {
                   void props.onRun("/send", {
                     file_id: pick ? Number(pick) : null,
                     caption: note,
+                    contact_id: person,
                   })
                 }
               >

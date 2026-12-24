@@ -1306,8 +1306,8 @@ def dialogs(
             found |= phone
         rows = rows.filter(found)
     total = rows.count()
-    page = rows.select_related("channel", "client").order_by(*order)[offset : offset + limit]
-    return list(page), total
+    page = rows.select_related("channel", "client").prefetch_related("client__contacts")
+    return list(page.order_by(*order)[offset : offset + limit]), total
 
 
 # Клиент ждёт ответа 2 часа: напоминание менеджеру (вкладка «Процессы и воронки», «Автоматика»).
@@ -1871,6 +1871,41 @@ def _reach_channel(user, channel_id: int | None) -> Channel:
     if len(found) > 1:
         raise ApiProblem(409, "choose_number")
     return found[0]
+
+
+def follow_phones(client_id: int, phones: list[str]) -> int:
+    """Телефон перешёл в карточку клиента: человек сменил место работы, или карточку завели руками.
+
+    Диалог с ним стоял за прежней компанией: новая карточка писала «переписки нет», а долг
+    прежней компании ушёл бы человеку, который в ней больше не работает (T62)."""
+    rows = Dialog.objects.filter(phone__in=phones, is_personal=False, is_staff=False)
+    return rows.exclude(client_id=client_id).update(client_id=client_id)
+
+
+def recipients(client_id: int):
+    return clients.recipients(client_id)
+
+
+def contact_label(dialog: Dialog) -> str:
+    """Подпись телефона собеседника в карточке клиента: «Айгуль, бухгалтер»."""
+    if dialog.client is None or not dialog.phone:
+        return ""
+    rows = dialog.client.contacts.all()
+    return next((row.name for row in rows if row.phone == dialog.phone), "")
+
+
+def _on_card(rows):
+    """Диалоги, куда CRM пишет клиенту сама: телефон человека стоит в карточке, адрес почты — тот
+    же, что в ней. У Instagram нет ни того ни другого: он остаётся.
+
+    second — не основной телефон: такой диалог идёт после основного, даже если писал последним."""
+    old_mail = (
+        Q(channel__kind=Channel.Kind.EMAIL)
+        & ~Q(client__email="")
+        & ~Q(chat_id__iexact=F("client__email"))
+    )
+    known = Q(phone="") | clients.on_card()
+    return rows.filter(known).exclude(old_mail).annotate(second=clients.on_card(is_primary=False))
 
 
 def reach(user, client_id: int, *, contact_id=None, channel_id=None, request=None):
@@ -2926,8 +2961,9 @@ def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     rows = (
         Dialog.objects.filter(channel_id=channel_id, client_id__in=list(client_ids),
                               is_personal=False, is_staff=False)
-        .filter(Exists(wrote)).order_by("client_id", "-last_at", "-id")
+        .filter(Exists(wrote))
     )  # fmt: skip
+    rows = _on_card(rows).order_by("client_id", "second", "-last_at", "-id")
     found = {}
     for dialog in rows.select_related("channel"):
         if dialog.client_id in found or openers.stopped(dialog):
@@ -3046,6 +3082,7 @@ def dialog_channel(dialog_id: int) -> int | None:
 def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
     """Диалог для автосообщения клиенту: номер в режиме «чтение и отправка», клиент писал сам.
 
+    У клиента несколько людей — пишем на основной телефон карточки, как и кнопки сотрудника.
     channel_id пусто — номер, где клиент писал последним. «Стоп» — диалога нет.
     Только номер или ящик рассылки: Instagram пускает сообщение лишь 24 часа после клиента."""
     wrote = Message.objects.filter(dialog=OuterRef("pk"), direction=Message.Direction.IN)
@@ -3054,7 +3091,7 @@ def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
                                  channel__kind__in=MAILING_KINDS).filter(Exists(wrote))  # fmt: skip
     if channel_id is not None:
         rows = rows.filter(channel_id=channel_id)
-    for dialog in rows.order_by("-last_at", "-id"):
+    for dialog in _on_card(rows).order_by("second", "-last_at", "-id"):
         if not openers.stopped(dialog):
             return dialog.pk
     return None
