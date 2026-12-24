@@ -91,8 +91,12 @@ def test_task_of_a_passed_stage_stays_done(client, task, change):
 def test_own_task_of_a_person_opens_on_any_stage(client, task, people):  # noqa: F811
     own = Task.objects.create(deal=task.deal, title="Позвонить", due_at=timezone.now(),
                               assignee=people["manager"])  # fmt: skip
+    Task.objects.create(deal=task.deal, title="Другая", due_at=timezone.now(),
+                        assignee=people["manager"])  # fmt: skip
     post_json(client, f"{DEALS}/tasks/{own.pk}/done")
     Deal.objects.filter(pk=task.deal_id).update(stage="qualify")
+    rows = {row["id"]: row for row in client.get(f"{DEALS}/{task.deal_id}").json()["tasks"]}
+    assert rows[own.pk]["can_reopen"] is True  # другая задача человека её не заменяет
     assert post_json(client, f"{DEALS}/tasks/{own.pk}/reopen").json()["state"] == "open"
 
 

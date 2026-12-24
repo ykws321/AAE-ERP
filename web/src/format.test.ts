@@ -250,13 +250,13 @@ describe("точка, тире и знак единицы", () => {
     expect(bad).toEqual([]);
   });
 
-  it("тире, «₸», «%» и число после «ещё» держатся за слово слева", () => {
+  it("тире, стрелка, «₸», «%» и число после «ещё» держатся за слово слева", () => {
     const strings = files.filter(([name]) => name === "./strings.ts");
     expect(strings).toHaveLength(1);
     const lines = strings[0][1].split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
     expect(lines.length).toBeGreaterThan(3000);
     const bad = lines
-      .filter((line) => / — |, [₸%](?=[" ])|ещё \$\{/i.test(line))
+      .filter((line) => / — | → |, [₸%](?=[" ])|ещё \$\{/i.test(line))
       // Текст сообщения клиенту уходит в WhatsApp с обычными пробелами.
       .filter((line) => !/\$\{name\} — \$\{price\}|• Глазурь шоколадная/.test(line));
     expect(bad).toEqual([]);

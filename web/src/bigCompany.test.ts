@@ -60,7 +60,7 @@ const text = () => document.body.textContent ?? "";
 async function card(orders: number) {
   net.orders = orders;
   const { default: OrdersPart } = await import("./sections/OrdersPart");
-  await show(createElement(OrdersPart, { clientId: 7, onOpen: () => undefined }));
+  await show(createElement(OrdersPart, { clientId: 7, turn: 0, onOpen: () => undefined }));
 }
 
 test("карточка клиента называет число заказов и раскрывает все", async () => {

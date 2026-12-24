@@ -105,7 +105,8 @@ def test_day_lists_are_cut_but_their_numbers_are_whole(page, people, owner):
         "overdue": 50, "today": 0, "leads": 50, "idle": 50, "due": 50, "risk": 50,
     }  # fmt: skip
     assert day["totals"] == {
-        "overdue": MANY, "today": 0, "leads": MANY, "idle": MANY, "due": MANY, "risk": MANY,
+        "overdue": MANY, "today": 0, "leads": MANY, "terms": 0, "idle": MANY, "due": MANY,
+        "risk": MANY,
     }  # fmt: skip
     whole = page("/deals/my-day", limit=100)
     assert {size(whole[name]) for name in names if name != "today"} == {MANY}

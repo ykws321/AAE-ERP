@@ -216,6 +216,11 @@ def test_manager_closes_a_signal_with_1_of_3_results(client, staff, signal):
     assert deal["stage"] == "signal"
     task = Task.objects.get(deal=signal, state="open")
     assert (task.kind, timezone.localtime(task.due_at).date().isoformat()) == ("signal", later)
+    # Каждый записанный результат — сделанная работа менеджера (D-255).
+    done = Task.objects.filter(deal=signal, state="done").order_by("done_at")
+    assert [(task.kind, task.done_by) for task in done] == [
+        ("signal", staff["manager"]), ("waiting", staff["manager"])
+    ]  # fmt: skip
     # Этап сделки «Возврат клиента» не меняется кнопкой этапа; руками сделку не создать.
     assert post_json(client, f"{DEALS}/{signal.pk}/stage", {"stage": "waiting"}).json() == {
         "error": "bad_stage"

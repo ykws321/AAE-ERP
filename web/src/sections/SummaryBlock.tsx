@@ -236,6 +236,7 @@ export function SummaryBlock({ turn }: { turn: number }) {
                 <input
                   type="tel"
                   inputMode="tel"
+                  autoComplete="off"
                   value={phone}
                   placeholder={s.phonePlaceholder}
                   disabled={busy}

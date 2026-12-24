@@ -31,7 +31,7 @@ const whole = (id: number, status: string) => ({
 });
 const some = <Row>(query: Query, row: (id: number) => Row) =>
   Array.from({ length: Math.min(net.total, Number(query.limit ?? 50)) }, (_, id) => row(id));
-const none = { overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 };
+const none = { terms: 0, overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 };
 
 const routes: Record<string, (query: Query) => unknown> = {
   "/deals/board": (query) => ({

@@ -14,7 +14,7 @@ from apps.catalog.models import Product
 from apps.claims import service
 from apps.claims.models import Claim
 from apps.clients.models import Client
-from apps.deals.models import Deal
+from apps.deals.models import Deal, Task
 from apps.orders import service as orders
 
 from .conftest import do_login, post_json
@@ -160,6 +160,13 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
     assert AuditLog.objects.get(action="claims.edited").data == {"fields": ["batch"]}
     moves = AuditLog.objects.filter(action="deals.stage_changed", data__by="claims")
     assert [row.data["to"] for row in moves.order_by("id")] == ["check", "decision", "execution"]
+    # Каждый шаг закрывает задачу своего этапа. В отчёт отдела продаж идут менеджер и РОП, а
+    # технолог и бухгалтер — нет (D-255).
+    steps = Task.objects.filter(deal=deal, state="done").order_by("done_at")
+    assert [(task.kind, task.done_by) for task in steps] == [
+        ("accepted", staff["manager"]), ("check", None), ("decision", staff["head"]),
+        ("execution", None),
+    ]  # fmt: skip
 
     # Отказ закрывает претензию сразу: исполнять нечего.
     login(client, staff["manager"])
@@ -171,6 +178,8 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
                         {"decision": "refuse", "source": "none"}).json()  # fmt: skip
     assert refused["status"] == "closed"
     assert Deal.objects.get(pk=second["deal_id"]).result == "won"
+    last = Task.objects.get(deal_id=second["deal_id"], kind="decision")
+    assert (last.state, last.done_by) == ("done", staff["head"])
 
 
 def test_claim_rules_rights_and_views(client, staff, world):
@@ -285,3 +294,19 @@ def test_claim_names_the_manager(client, staff, world):
     staff["manager"].save()
     login(client, staff["manager"])
     assert new_claim(client, world).json()["owner"] == "Дана Сеитова"
+
+
+def test_the_longest_waiting_claim_stands_first(client, staff, world):
+    """Кто ждёт дольше, стоял внизу: претензию на 3 дня закрывали новые (T62, круг 73)."""
+    login(client, staff["manager"])
+    first = new_claim(client, world).json()["id"]
+    deal = Deal.objects.create(client=world["shop"], funnel="complaint", stage="accepted",
+                               owner=staff["manager"], stage_at=timezone.now())  # fmt: skip
+    second = Claim.objects.create(deal=deal, problem="Проба").pk
+
+    def ids(**query):
+        return [row["id"] for row in client.get(CLAIMS, query).json()["items"]]
+
+    assert ids(view="accepted") == [first, second]
+    Deal.objects.filter(funnel="complaint").update(result="won", closed_at=timezone.now())
+    assert ids(view="closed") == [second, first]  # история — от новых к старым

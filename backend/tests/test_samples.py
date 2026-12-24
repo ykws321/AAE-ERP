@@ -190,6 +190,64 @@ def test_sample_request_rules_and_scope(client, staff, goods):
     assert client.get(SAMPLES, {"view": "nope"}).json() == {"error": "sample_view"}
 
 
+@pytest.mark.parametrize(
+    ("stage", "asked", "issued"),
+    [
+        ("qualify", "qualify", "qualify"),  # «Предложение» менеджер не пропускает
+        ("offer", "samples", "trial"),
+        ("samples", "samples", "trial"),
+        ("trial", "trial", "trial"),  # вторые образцы не возвращают сделку назад
+    ],
+)
+def test_request_takes_the_offer_to_the_samples_stage(client, staff, goods, stage, asked, issued):
+    """Образцы заказали с «Предложения», а сделка там и осталась до конца (круг 73, D-254)."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    Deal.objects.filter(pk=deal_id).update(stage=stage)
+    tasks = Task.objects.filter(deal_id=deal_id, state=Task.State.OPEN)
+    AuditLog.objects.filter(action="deals.stage_changed").delete()
+    item = ask(client, deal_id, goods).json()
+    assert Deal.objects.get(pk=deal_id).stage == asked
+    moves = AuditLog.objects.filter(action="deals.stage_changed")
+    if stage == "offer":
+        assert moves.get().data == {"from": "offer", "to": "samples", "by": "samples"}
+        assert [task.kind for task in tasks] == ["samples"]
+    else:
+        assert not moves.exists()
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{item['id']}/issue")
+    assert Deal.objects.get(pk=deal_id).stage == issued
+
+
+def test_sample_steps_finish_the_tasks_of_the_manager_only(client, staff, goods):
+    """Задачи закрывают заявка, выдача и отзыв. Кладовщик и технолог — не отдел продаж (D-255)."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    move = f"{DEALS}/{deal_id}/stage"
+    post_json(client, move, {"stage": "offer"})
+    Task.objects.filter(deal_id=deal_id).exclude(state=Task.State.OPEN).delete()
+
+    def done():
+        rows = Task.objects.filter(deal_id=deal_id, state=Task.State.DONE).order_by("done_at")
+        return [(task.kind, task.done_by) for task in rows]
+
+    item = ask(client, deal_id, goods).json()
+    assert done() == [("offer", staff["manager"])]
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{item['id']}/issue")
+    steps = [("offer", staff["manager"]), ("samples", None)]
+    assert done() == steps
+    login(client, staff["manager"])
+    post_json(client, f"{SAMPLES}/{item['id']}/answer", {"result": "good"})
+    steps.append((funnels.SAMPLE_FEEDBACK, staff["manager"]))
+    assert done() == steps
+
+    again = ask(client, deal_id, goods).json()
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{again['id']}/issue")
+    login(client, staff["tech"])
+    post_json(client, f"{SAMPLES}/{again['id']}/answer", {"result": "bad"})
+    assert done() == [*steps, (funnels.SAMPLE_FEEDBACK, None)]
+
+
 def test_issue_of_a_closed_deal_and_a_deal_past_samples(client, staff, goods):
     """Сделка ушла с этапа образцов: этап не меняется, задача «получить отзыв» ставится."""
     deal_id = deal_at_samples(client, staff["manager"])
@@ -242,3 +300,22 @@ def test_people_are_named_by_name_and_only_then_by_mail(client, make_user, goods
     assert ask(client, deal_id, goods).json()["owner"] == "Дана Сеитова"
     assert person_name(make_user(email="n2@example.kz")) == "n2@example.kz"
     assert person_name(None) == ""
+
+
+def test_the_longest_waiting_request_stands_first(client, staff, goods):
+    """Заявка от 22.12 стояла под заявками от 24.12: склад выдавал новые первыми (круг 73)."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    ids = [ask(client, deal_id, goods).json()["id"] for _ in range(2)]
+
+    def queue(url, view):
+        return [row["id"] for row in client.get(url, {"view": view}).json()["items"]]
+
+    assert queue(SAMPLES, "requested") == ids
+    login(client, staff["store"])
+    assert queue(STOCK, "requested") == ids
+    for item in ids:
+        post_json(client, f"{STOCK}/{item}/issue")
+    assert queue(STOCK, "issued") == ids
+    SampleRequest.objects.update(status="done")
+    login(client, staff["tech"])
+    assert queue(SAMPLES, "done") == ids[::-1]  # история — от новых к старым

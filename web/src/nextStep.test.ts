@@ -35,6 +35,9 @@ const claim = {
 };
 const deal = {
   ...{ id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "first", owner: "" },
+  next_stages: ["second"],
+  needs_terms: "",
+  missing: [],
   ...{ result: "open", due_at: AT, facts: { volume: "10", supplier: "Прежний" }, events: [] },
   tasks: [{ id: 8, title: "Позвонить", due_at: AT, done_at: null, state: "open" }],
 };

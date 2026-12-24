@@ -10,6 +10,7 @@ from apps.audit.models import AuditLog
 from apps.clients import dedup
 from apps.clients.models import Client, ClientPair, Contact, MergeRecord
 from apps.deals import funnels
+from apps.deals import service as deals
 from apps.deals.models import Deal, Task
 
 from .conftest import do_login, post_json
@@ -170,20 +171,29 @@ def test_deal_goes_through_the_funnel(client, staff):
     deal = new_lead(client).json()
     url = f"{DEALS}/{deal['id']}"
     post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": "2026-12-01T10:00"})
+    assert client.get(url).json()["missing"] == []  # с «Нового лида» уходят без данных
     assert move(client, deal["id"], "qualify").json()["stage"] == "qualify"
     assert sorted(kinds(deal["id"])) == ["", "qualify"]  # задача человека остаётся
-    assert kinds(deal["id"], "cancelled") == ["new"]
+    names = ["production", "volume", "groups", "supplier"]
+    assert client.get(url).json()["missing"] == names  # город у клиента уже есть
+    assert kinds(deal["id"], "done") == ["new"]  # сделка пошла дальше: задача сделана (D-255)
     # Квалификация: без 4 полей и города сделка не идёт дальше.
     for target in ("offer", "terms"):
         assert move(client, deal["id"], target).status_code == 422
     assert move(client, deal["id"], "offer").json() == {"error": "facts_required"}
     part = post_json(client, f"{url}/facts", {"production": " торты ", "volume": "500 кг"})
     assert part.json()["facts"] == {"production": "торты", "volume": "500 кг"}
+    assert part.json()["missing"] == ["groups", "supplier"]
     assert move(client, deal["id"], "offer").json() == {"error": "facts_required"}
     post_json(client, f"{url}/facts", {"groups": "глазурь", "supplier": "нет"})
     Client.objects.update(city="")
+    assert client.get(url).json()["missing"] == ["city"]
+    Deal.objects.filter(pk=deal["id"]).update(result="lost")  # закрытой сделке ничего не нужно
+    assert client.get(url).json()["missing"] == []
+    Deal.objects.filter(pk=deal["id"]).update(result="open")
     assert move(client, deal["id"], "offer").json() == {"error": "facts_required"}
     Client.objects.update(city="Алматы")
+    assert client.get(url).json()["missing"] == []
     assert move(client, deal["id"], "offer").json()["stage"] == "offer"
     # С «Предложения» менеджер идёт к «Условиям» через образцы и тест. Другой прыжок запрещён.
     assert move(client, deal["id"], "trial").json() == {"error": "bad_stage"}
@@ -209,6 +219,32 @@ def test_deal_goes_through_the_funnel(client, staff):
                    .order_by("id").values_list("action", flat=True))  # fmt: skip
     assert actions.count("deals.stage_changed") == 6 and actions[-1] == "deals.won"
     assert AuditLog.objects.filter(action="deals.facts_changed").count() == 2
+
+
+def test_window_offers_only_the_stages_the_server_accepts(client, staff):
+    """Кнопка этапа, который сервер не примет, выглядела живой (T62, круг 73)."""
+    login(client, staff["head"])
+    deal = new_lead(client).json()
+    assert deal["next_stages"] == ["qualify"]
+    full = {"production": "торты", "volume": "1", "groups": "глазурь", "supplier": "нет"}
+    row = Deal.objects.get(pk=deal["id"])
+    checked = 0
+    for funnel, order in funnels.FUNNELS.items():
+        for stage, _ in order:
+            Deal.objects.filter(pk=row.pk).update(funnel=funnel, stage=stage, facts=full)
+            offered = client.get(f"{DEALS}/{row.pk}").json()["next_stages"]
+            took = []
+            for target, _ in order:
+                Deal.objects.filter(pk=row.pk).update(stage=stage)
+                if move(client, row.pk, target).status_code == 200:
+                    took.append(target)
+                checked += 1
+            assert (funnel, stage, offered) == (funnel, stage, took)
+    assert checked == sum(len(order) ** 2 for order in funnels.FUNNELS.values())
+    # Через этапы — только с «Предложения» к «Условиям».
+    assert funnels.reach("new_client", "offer") == ["new", "qualify", "samples", "terms"]
+    Deal.objects.filter(pk=row.pk).update(funnel="new_client", stage="offer", result="lost")
+    assert client.get(f"{DEALS}/{row.pk}").json()["next_stages"] == []
 
 
 def test_stage_sets_the_deadline(client, staff):
@@ -401,3 +437,43 @@ def test_day_task_names_its_funnel(client, staff, at_noon):
     login(client, staff["manager"])
     day = client.get(f"{DEALS}/my-day").json()
     assert [(row["funnel"], row["kind"]) for row in day["today"]] == [("return", "waiting")]
+
+
+def test_moving_on_counts_the_stage_task_as_done(client, staff):
+    """Менеджер ведёт сделку по этапам, а CRM писала его задачам «снята», и отчёт «Работа с
+    клиентами» показывал 0 сделанных (T62, круг 73, D-255)."""
+    login(client, staff["manager"])
+    deal = new_lead(client).json()
+    url = f"{DEALS}/{deal['id']}"
+    post_json(client, f"{url}/facts", FACTS)
+    post_json(client, f"{url}/tasks", {"title": "Отправить каталог", "due_at": "2026-12-01T10:00"})
+
+    def done():
+        rows = Task.objects.filter(deal_id=deal["id"], state="done").order_by("id")
+        return [(task.kind, task.done_by) for task in rows]
+
+    login(client, staff["director"])  # этап сменил директор: работа его
+    move(client, deal["id"], "qualify")
+    assert done() == [("new", staff["director"])]
+    login(client, staff["manager"])
+    move(client, deal["id"], "offer")
+    mine = [("new", staff["director"]), ("qualify", staff["manager"])]
+    assert done() == mine
+    today = timezone.localdate()
+    people = [row["person_id"] for row in deals.report_tasks(today, today)]
+    assert people == [staff["director"].pk, staff["manager"].pk]
+
+    # Шаг назад работу не добавляет, задача человека ждёт его «Готово».
+    move(client, deal["id"], "qualify")
+    assert done() == mine and kinds(deal["id"], "cancelled") == ["offer"]
+    assert sorted(kinds(deal["id"])) == ["", "qualify"]
+    # У этапа уже есть своя открытая задача: прежнюю «Вернуть» не предлагает.
+    rows = client.get(url).json()["tasks"]
+    assert [row["can_reopen"] for row in rows if row["state"] == "done"] == [False, False]
+
+    # Успех — задача последнего этапа сделана, отказ — снята.
+    Deal.objects.filter(pk=deal["id"]).update(stage="first_order")
+    Task.objects.filter(deal_id=deal["id"], state="open", kind="qualify").update(kind="first_order")
+    assert post_json(client, f"{url}/won").json()["result"] == "won"
+    assert done() == [*mine, ("first_order", staff["manager"])]
+    assert sorted(kinds(deal["id"], "cancelled")) == ["", "offer"]

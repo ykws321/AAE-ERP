@@ -84,6 +84,12 @@ class EventOut(Schema):
 
 
 class DealFull(DealOut):
+    # Этапы, на которые сделку можно перевести сейчас: остальные кнопки окно не предлагает.
+    next_stages: list[str]
+    # Этап, который откроют условия клиента: их утверждает РОП. Пусто — ждать нечего.
+    needs_terms: str
+    # Чего не хватает для следующего этапа: поля квалификации и «city».
+    missing: list[str]
     facts: dict
     lost_note: str
     tasks: list[TaskOut]
@@ -107,6 +113,7 @@ class RhythmOut(Schema):
 
 
 class DayOut(Schema):
+    terms: list[DealOut]
     overdue: list[TaskOut]
     today: list[TaskOut]
     later: int
@@ -249,6 +256,8 @@ def _deal(deal) -> dict:
 def _full(deal, user) -> dict:
     return {
         **_deal(deal),
+        **service.next_stages(user, deal),
+        "missing": service.missing(deal),
         "facts": deal.facts,
         "lost_note": deal.lost_note,
         "tasks": [_task(task, user) for task in service.tasks_of(deal)],
@@ -298,6 +307,7 @@ def my_day(
         **day,
         **rhythm,
         "totals": {**day["totals"], **rhythm["totals"]},
+        "terms": [_deal(deal) for deal in day["terms"]],
         "overdue": [_task(task, request.user) for task in day["overdue"]],
         "today": [_task(task, request.user) for task in day["today"]],
         "leads": [_deal(deal) for deal in day["leads"]],

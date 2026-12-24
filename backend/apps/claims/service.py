@@ -275,7 +275,9 @@ def listing(user, *, view: str = "accepted", client_id: int | None = None, offse
     if view not in (*VIEWS, "all"):
         raise ApiProblem(422, "claim_view")
     counts = {key: _view(rows, key).count() for key in VIEWS}
+    # Очередь работы: первой стоит претензия, которая ждёт дольше. История — от новых к старым.
     page = _view(rows, view).prefetch_related("photos")
+    page = page.order_by("id" if view in STAGES else "-id")
     return {"items": list(page[offset : offset + limit]), "counts": counts,
             "total": counts[view] if view in counts else page.count()}  # fmt: skip
 

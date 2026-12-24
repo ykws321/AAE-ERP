@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -25,7 +25,15 @@ import { browserStore as storage } from "../browser";
 import { ApiError, getJson, isChanged, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatMoment, formatMoney } from "../format";
-import { afterMove, problemText, useAgain, usePickedInView, useSearch, PICK } from "../hooks";
+import {
+  afterMove,
+  problemText,
+  useAgain,
+  useCardClosed,
+  usePickedInView,
+  useSearch,
+  PICK,
+} from "../hooks";
 import {
   isNoLink,
   OUTBOX_EVENT,
@@ -63,8 +71,10 @@ import {
   wrongLine,
   stockText,
   stepAmount,
+  windowActions,
 } from "../orders";
 import type { DraftBody, DraftFields, DraftLine } from "../orders";
+import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type {
@@ -153,7 +163,11 @@ function showLine(id: number) {
 function Checks({ order }: { order: Order }) {
   const { checks } = order;
   const draft = order.stage === "draft";
-  const level = checkLevel(checks);
+  const found = checkLevel(checks);
+  // РОП согласовал — причины остаются записью, а не предупреждением: бухгалтер и склад читали
+  // оранжевое «РОП ещё не утвердил» у согласованного заказа (T62, круг 73).
+  const agreed = !draft && found === "approval" && order.approved_at !== null;
+  const level = agreed ? "ok" : found;
   // Черновик: что будет после отправки. Отправленный заказ: итог проверки при отправке.
   const summary = draft
     ? level === "block"
@@ -161,9 +175,11 @@ function Checks({ order }: { order: Order }) {
       : level === "approval"
         ? o.checksApproval
         : o.checksOk
-    : level === "approval"
-      ? o.checksDoneApproval
-      : o.checksDoneOk;
+    : agreed
+      ? o.checksApproved
+      : level === "approval"
+        ? o.checksDoneApproval
+        : o.checksDoneOk;
   return (
     <section className={`order-checks ${level}`} aria-label={o.checks}>
       <h3>{o.checks}</h3>
@@ -173,7 +189,7 @@ function Checks({ order }: { order: Order }) {
           {checks.map((item) => {
             const row = wrongLine(item.code, order.lines_items);
             return (
-              <li key={item.code} className={item.level}>
+              <li key={item.code} className={agreed ? "info" : item.level}>
                 <span className="badge">{t.orderLevels[item.level]}</span>
                 <span>
                   {checkText(item)}{" "}
@@ -251,7 +267,11 @@ function ProductSearch(props: {
                   )}
                 </span>
                 <span className="num order-found-price">
-                  {row.price ? money(row.price) : o.noListPrice}
+                  {row.price
+                    ? money(row.price)
+                    : props.priceType === null
+                      ? o.pickPriceType
+                      : o.noListPrice}
                 </span>
               </button>
             </li>
@@ -677,6 +697,8 @@ function DraftEditor(props: {
                         <span className="badge status-refused">{o.manual}</span>
                       ) : row.list_price ? (
                         o.listPrice(money(row.list_price))
+                      ) : fields.price_type_id === null ? (
+                        o.pickPriceType
                       ) : (
                         o.noListPrice
                       )}
@@ -897,6 +919,12 @@ function OrderActions(props: {
       onPick: () => ask("onec_sale", "/onec-sale"),
     },
     {
+      key: "deliver",
+      label: o.actions.send,
+      icon: Send,
+      onPick: () => props.onDialog("send"),
+    },
+    {
       key: "handed",
       label: o.actions.handed,
       icon: Check,
@@ -961,8 +989,9 @@ function OrderActions(props: {
       onPick: () => props.onDialog("cancel"),
     },
   ];
-  const actions = every.filter((item) => order.actions.includes(item.key));
-  const first = mainAction(order.stage, order.actions);
+  const allowed = windowActions(order);
+  const actions = every.filter((item) => allowed.includes(item.key));
+  const first = mainAction(order.stage, allowed);
   const main = actions.find((item) => item.key === first);
   const rest = actions.filter((item) => item !== main);
   return <ActionBar main={main} items={rest} busy={props.busy} fault={props.fault} />;
@@ -1060,6 +1089,14 @@ export default function OrderWindow(props: {
       active = false;
     };
   }, [props.orderId, reload, again, adopt]);
+  // Черновик человек правит: ему меняем проверку и имя, строки остаются его.
+  useCardClosed(() => {
+    getJson<Order>(`${API}/${props.orderId}`)
+      .then((fresh) =>
+        order?.stage === "draft" && fresh.stage === "draft" ? setOrder(fresh) : adopt(fresh),
+      )
+      .catch(() => undefined);
+  });
 
   async function run(path: string, body: object = {}) {
     setBusy(true);
@@ -1282,6 +1319,7 @@ export default function OrderWindow(props: {
               busy={busy}
               error={error}
               payInfo={props.me.actions.includes("payments.check")}
+              canTerms={props.me.actions.includes("orders.terms")}
               onClose={() => ask(null)}
               onRun={run}
               onUpload={async (file, kind) => {
@@ -1391,11 +1429,14 @@ function ActionWindow(props: {
   line?: OrderLine | null;
   // Проверка оплат (T35): окно «Отметить оплату» показывает найденную оплату 1С.
   payInfo: boolean;
+  // Право задать условия клиента (РОП, директор).
+  canTerms: boolean;
   onClose: () => void;
   onRun: (path: string, body?: object) => Promise<void>;
   onUpload: (file: File, kind: string) => Promise<void>;
 }) {
   const { kind, order } = props;
+  const openClient = useContext(OpenClient);
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("client_refused");
   const [fileKind, setFileKind] = useState("invoice");
@@ -1425,6 +1466,15 @@ function ActionWindow(props: {
                   <li key={item.code}>{checkText(item)}</li>
                 ))}
             </ul>
+            {/* Условия задают в карточке клиента, а окно решения об этом молчало (T62, круг 73). */}
+            {props.canTerms && openClient && order.checks.some((c) => c.code === "no_terms") && (
+              <p className="form-hint">
+                {o.decideTerms}{" "}
+                <button className="link" type="button" onClick={() => openClient(order.client_id)}>
+                  {o.decideTermsOpen}
+                </button>
+              </p>
+            )}
             <label className="field">
               <span>{o.decideNote}</span>
               <textarea

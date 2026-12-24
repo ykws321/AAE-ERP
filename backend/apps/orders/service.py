@@ -92,6 +92,8 @@ UNIT_FACTORS = {("г", "кг"): Decimal("0.001"), ("мл", "л"): Decimal("0.001
 CHECKS = {
     "empty": "block",
     "no_price": "block",
+    # Цен нет, потому что в заказе не выбран тип цены (T62, круг 73).
+    "no_price_type": "block",
     # Товара больше нет в каталоге: такую строку не принимает и правка (_set_lines).
     "product_gone": "block",
     "no_terms": "approval",
@@ -259,6 +261,11 @@ def terms_of(client_id: int) -> Terms | None:
     return rows.filter(client_id=client_id).first()
 
 
+def clients_with_terms():
+    """Клиенты, которым РОП утвердил условия: подзапрос номеров."""
+    return Terms.objects.values("client_id")
+
+
 def _decimal(value, *, places: Decimal, low: Decimal, high: Decimal, code: str) -> Decimal:
     try:
         number = Decimal(str(value).replace(" ", "").replace(",", "."))
@@ -310,6 +317,7 @@ def set_terms(user, client_id: int, data: dict, *, request=None) -> Terms:
         terms.price_type, terms.deferral_days = kind, deferral
         terms.credit_limit, terms.docs, terms.updated_by = limit, docs, user
         terms.save()
+        deals.terms_approved(client.pk, actor=user, request=request)
     record("orders.terms_changed", actor=user, request=request, obj=terms,
            data={"client": client.pk, "before": before, "after": _terms_out(terms)})  # fmt: skip
     return terms_of(client.pk)
@@ -497,7 +505,8 @@ def run_checks(order: Order) -> list[dict]:
         found.append({"code": "product_gone", "lines": lost})
     no_price = sum(1 for line in lines if line.price is None)
     if no_price:
-        found.append({"code": "no_price", "lines": no_price})
+        why = "no_price" if order.price_type_id else "no_price_type"
+        found.append({"code": why, "lines": no_price})
     if terms is None:
         found.append({"code": "no_terms"})
     else:
@@ -1987,10 +1996,20 @@ def _story(order: Order, prices: bool) -> list[dict]:
     return rows if len(rows) <= STORY_SHOWN else [*rows[: STORY_SHOWN - 1], rows[-1]]
 
 
+def _reasons(order: Order) -> list[dict]:
+    """Проверка заказа на экране. Черновик проверяется сейчас, дальше стоят причины отправки.
+
+    РОП задаёт условия клиента прямо из решения: заказ не повторяет, что их нет (T62)."""
+    if order.stage == Stage.DRAFT:
+        return run_checks(order)
+    if order.stage == Stage.CHECK and terms_of(order.client_id):
+        return [item for item in order.checks if item["code"] != "no_terms"]
+    return order.checks
+
+
 def view(user, order: Order) -> dict:
     files = list(order.files.select_related("added_by", "sent_by"))
     states = channels.message_states([item.message_id for item in files])
-    found = run_checks(order) if order.stage == Stage.DRAFT else order.checks
     prices = sees_prices(user)
     lines = list(order.lines.select_related("purchase_ordered_by"))
     stock = (
@@ -2010,7 +2029,7 @@ def view(user, order: Order) -> dict:
         "currency": order.price_type.currency if order.price_type else "",
         "deferral_days": order.deferral_days,
         "note": order.note,
-        "checks": found,
+        "checks": _reasons(order),
         "approval_note": order.approval_note,
         "approved_by": person(order.approved_by),
         "approved_at": order.approved_at,

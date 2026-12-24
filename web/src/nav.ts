@@ -21,6 +21,9 @@ export const GoView = createContext<(view: string) => void>(() => {});
 // null — раздела «Клиенты» у сотрудника нет, имя клиента остаётся текстом.
 export const OpenClient = createContext<((clientId: number) => void) | null>(null);
 
+// Растёт, когда эта карточка закрылась: окно под ней читает себя заново (useCardClosed).
+export const CardTurn = createContext(0);
+
 // Открыть заказ поверх любого раздела (T62): из отчёта и претензии. null — раздела «Заказы» нет.
 export const OpenOrder = createContext<((orderId: number) => void) | null>(null);
 

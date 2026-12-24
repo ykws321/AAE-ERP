@@ -478,13 +478,19 @@ export default function Samples({ me }: { me: Me }) {
 }
 
 // Часть окна сделки: заявки на образцы этой сделки и кнопка «Заказать образцы».
-export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
+export function DealSamples(props: {
+  me: Me;
+  dealId: number;
+  turn: number;
+  open: boolean;
+  // Заявка и отзыв меняют этап и задачи сделки: окно сделки читает себя заново (T62, круг 73).
+  onChanged: () => void;
+}) {
   const [rows, setRows] = useState<SampleRequest[] | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
   const [form, setForm] = useState(false);
   const [view, setView] = useState<number | null>(null);
-  const [turn, setTurn] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -494,7 +500,7 @@ export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
     return () => {
       active = false;
     };
-  }, [props.dealId, turn, again]);
+  }, [props.dealId, props.turn, again]);
 
   return (
     <section className="card-part">
@@ -521,7 +527,7 @@ export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
           dealId={props.dealId}
           onClose={(changed) => {
             setForm(false);
-            if (changed) setTurn((value) => value + 1);
+            if (changed) props.onChanged();
           }}
         />
       )}
@@ -532,7 +538,7 @@ export function DealSamples(props: { me: Me; dealId: number; open: boolean }) {
           sampleId={view}
           onClose={(changed) => {
             setView(null);
-            if (changed) setTurn((value) => value + 1);
+            if (changed) props.onChanged();
           }}
         />
       )}

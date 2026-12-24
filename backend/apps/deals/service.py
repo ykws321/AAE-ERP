@@ -68,6 +68,27 @@ def _open(deal: Deal):
         raise ApiProblem(409, "deal_closed")
 
 
+def _worker(actor):
+    """Чья это работа с клиентом: продавца. Склад и технолог в отчёт отдела продаж не идут."""
+    sells = getattr(actor, "is_authenticated", False) and (
+        actor.role in OWNER_ROLES or has_action(actor, "deals.all")
+    )
+    return actor if sells else None
+
+
+def _stage_done(deal: Deal, by=None):
+    """Сделка пошла дальше: задача её этапа сделана. CRM писала «снята», и работа менеджера,
+    который ведёт сделки по этапам, не попадала в отчёт (D-255)."""
+    deal.tasks.filter(state=Task.State.OPEN, kind=deal.stage).update(
+        state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(by)
+    )
+
+
+def _forward(deal: Deal, stage: str) -> bool:
+    order = funnels.stages(deal.funnel)
+    return order.index(stage) > order.index(deal.stage)
+
+
 def _enter(deal: Deal, stage: str, *, actor):
     """Вход в этап: срок этапа и задача этапа. Старую задачу этапа система снимает."""
     now = timezone.now()
@@ -194,27 +215,70 @@ def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     return deal
 
 
+def missing(deal: Deal) -> list[str]:
+    """Чего не хватает, чтобы уйти с этапа «Квалификация»: поля квалификации и город клиента."""
+    if deal.result != Deal.Result.OPEN or (deal.funnel, deal.stage) != funnels.FACTS_STAGE:
+        return []
+    empty = [name for name in funnels.FACTS if not deal.facts.get(name)]
+    return empty if deal.client.city else [*empty, "city"]
+
+
+def _at_terms() -> Q:
+    """Сделки на этапе, за которым нужны условия клиента."""
+    found = Q(pk__in=[])
+    for funnel, stage in funnels.APPROVAL_WAIT:
+        found |= Q(funnel=funnel, stage=stage)
+    return found
+
+
+def _approval(deal: Deal) -> str:
+    """Этап, который откроют условия клиента. Пусто — ждать нечего: условия РОП уже утвердил."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    code = funnels.APPROVAL_WAIT.get((deal.funnel, deal.stage), "")
+    return "" if deal.result != Deal.Result.OPEN or orders.terms_of(deal.client_id) else code
+
+
+def next_stages(user, deal: Deal) -> dict:
+    """Куда сотрудник переведёт сделку сейчас и какой этап ждёт условий клиента.
+
+    Окно велело менеджеру нажать «Первый заказ», а открывает его РОП (T62, круг 73)."""
+    if deal.result != Deal.Result.OPEN:
+        return {"next_stages": [], "needs_terms": ""}
+    code = _approval(deal)
+    closed = () if has_action(user, "deals.approve") else (code,)
+    stages = [stage for stage in funnels.reach(deal.funnel, deal.stage) if stage not in closed]
+    return {"next_stages": stages, "needs_terms": code}
+
+
+def terms_approved(client_id: int, *, actor, request=None) -> None:
+    """РОП утвердил условия клиента: сделка, которая их ждала, идёт на «Первый заказ» (D-256)."""
+    rows = Deal.objects.select_for_update().filter(_at_terms(), client_id=client_id)
+    for deal in rows.filter(result=Deal.Result.OPEN):
+        before, stage = deal.stage, funnels.APPROVAL_WAIT[(deal.funnel, deal.stage)]
+        _stage_done(deal, actor)
+        _enter(deal, stage, actor=actor)
+        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        record("deals.stage_changed", actor=actor, request=request, obj=deal,
+               data={"from": before, "to": stage, "by": "terms"})  # fmt: skip
+
+
 def move(user, deal_id: int, stage: str, *, request=None) -> Deal:
     """Переход на этап: на 1 шаг вперёд, через разрешённые этапы или назад."""
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
-        order = funnels.stages(deal.funnel)
-        # Этап сделки «Возврат клиента» меняет результат сигнала, а не кнопка этапа.
-        if stage not in order or deal.funnel in funnels.SYSTEM_FUNNELS:
+        if stage not in funnels.reach(deal.funnel, deal.stage):
             raise ApiProblem(422, "bad_stage")
-        now_at, to = order.index(deal.stage), order.index(stage)
-        skip = funnels.SKIPS.get((deal.funnel, deal.stage))
-        if to == now_at or (to > now_at + 1 and stage != skip):
-            raise ApiProblem(422, "bad_stage")
-        if to > now_at:
-            if (deal.funnel, deal.stage) == funnels.FACTS_STAGE and not (
-                all(deal.facts.get(name) for name in funnels.FACTS) and deal.client.city
-            ):
+        forward = _forward(deal, stage)
+        if forward:
+            if missing(deal):
                 raise ApiProblem(422, "facts_required")
-            if (deal.funnel, stage) in funnels.APPROVAL and not has_action(user, "deals.approve"):
+            if stage == _approval(deal) and not has_action(user, "deals.approve"):
                 raise ApiProblem(403, "approval_required")
         before = deal.stage
+        if forward:
+            _stage_done(deal, user)
         _enter(deal, stage, actor=user)
         deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
     record("deals.stage_changed", actor=user, request=request, obj=deal,
@@ -231,6 +295,24 @@ def sample_deal(user, deal_id: int) -> Deal:
     return deal
 
 
+def samples_requested(deal_id: int, *, actor, request=None) -> None:
+    """Менеджер заказал образцы: сделка идёт на этап образцов, если это её следующий этап.
+
+    Она оставалась на «Предложении», и выдача склада не вела её в тест (D-254)."""
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().get(pk=deal_id)
+        sample = funnels.SAMPLE_STAGES[deal.funnel][0]
+        order = funnels.stages(deal.funnel)
+        before = deal.stage
+        if order.index(sample) != order.index(before) + 1:
+            return
+        _stage_done(deal, actor)
+        _enter(deal, sample, actor=actor)
+        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+    record("deals.stage_changed", actor=actor, request=request, obj=deal,
+           data={"from": before, "to": sample, "by": "samples"})  # fmt: skip
+
+
 def samples_issued(deal_id: int, *, actor, request=None) -> None:
     """Склад выдал образцы: «Клиент получил образцы» — сделка идёт с этапа образцов в тест.
 
@@ -243,6 +325,7 @@ def samples_issued(deal_id: int, *, actor, request=None) -> None:
         sample, trial = funnels.SAMPLE_STAGES.get(deal.funnel, ("", ""))
         before = deal.stage
         if sample and deal.stage == sample:
+            _stage_done(deal, actor)
             _enter(deal, trial, actor=actor)
             deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
         task = Task.objects.create(
@@ -258,14 +341,16 @@ def samples_issued(deal_id: int, *, actor, request=None) -> None:
            data={"task": task.pk, "by": "samples"})  # fmt: skip
 
 
-def samples_answered(deal_id: int) -> None:
+def samples_answered(deal_id: int, *, actor) -> None:
     """Отзыв об образцах записан: задача «получить отзыв» закрыта."""
     Task.objects.filter(
         deal_id=deal_id, kind=funnels.SAMPLE_FEEDBACK, state=Task.State.OPEN
-    ).update(state=Task.State.DONE, done_at=timezone.now())
+    ).update(state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor))
 
 
-def _close(deal: Deal, result: str):
+def _close(deal: Deal, result: str, by=None):
+    if result == Deal.Result.WON:
+        _stage_done(deal, by)
     now = timezone.now()
     deal.result, deal.closed_at, deal.due_at = result, now, None
     deal.tasks.filter(state=Task.State.OPEN).update(state=Task.State.CANCELLED, done_at=now)
@@ -304,7 +389,7 @@ def close_won(user, deal_id: int, *, request=None) -> Deal:
         _not_claim(deal)
         if deal.stage != funnels.stages(deal.funnel)[-1]:
             raise ApiProblem(422, "bad_stage")
-        _close(deal, Deal.Result.WON)
+        _close(deal, Deal.Result.WON, user)
         deal.save()
     record("deals.won", actor=user, request=request, obj=deal, data={"funnel": deal.funnel})
     return deal
@@ -325,6 +410,8 @@ def claim_stage(deal_id: int, stage: str, *, actor, request=None) -> Deal:
         deal = Deal.objects.select_for_update().get(pk=deal_id)
         _open(deal)
         before = deal.stage
+        if _forward(deal, stage):
+            _stage_done(deal, actor)
         _enter(deal, stage, actor=actor)
         deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
     record("deals.stage_changed", actor=actor, request=request, obj=deal,
@@ -337,21 +424,22 @@ def claim_closed(deal_id: int, *, actor, request=None) -> Deal:
     with transaction.atomic():
         deal = Deal.objects.select_for_update().get(pk=deal_id)
         _open(deal)
-        _close(deal, Deal.Result.WON)
+        _close(deal, Deal.Result.WON, actor)
         deal.save()
     record("deals.won", actor=actor, request=request, obj=deal, data={"funnel": deal.funnel})
     return deal
 
 
 def first_order_closed(client_id: int) -> Deal | None:
-    """Заказ клиента отгружен и оплачен (воронка 2). Сделка «Новый клиент» на этапе
-    «Первый заказ» получает успех: условие перехода из документа проекта выполнено.
+    """Заказ клиента отгружен и оплачен (воронка 2): сделка «Новый клиент» получает успех.
+
+    Цель воронки — первый оплаченный заказ, поэтому этап сделки не важен (D-253). Клиент купил
+    сразу, а сделка осталась «Новый лид» и требовала «Ответить клиенту» (T62, круг 73).
     """
-    last = funnels.stages("new_client")[-1]
     with transaction.atomic():
         deal = (
             Deal.objects.select_for_update()
-            .filter(client_id=client_id, funnel="new_client", result=Deal.Result.OPEN, stage=last)
+            .filter(client_id=client_id, funnel="new_client", result=Deal.Result.OPEN)
             .first()
         )
         if deal is None:
@@ -461,7 +549,11 @@ def finish_task(user, task_id: int, *, request=None) -> Task:
 def _done_now(task: Task) -> bool:
     """Задача сделана и ещё к месту: сделка открыта, а задача этапа — от нынешнего этапа."""
     here = task.kind in ("", task.deal.stage) and task.deal.result == Deal.Result.OPEN
-    return here and task.state == Task.State.DONE
+    if not here or task.state != Task.State.DONE:
+        return False
+    # Сделка вернулась на этап или записала новый результат: у этапа уже есть своя открытая задача.
+    twin = Task.objects.filter(deal_id=task.deal_id, kind=task.kind, state=Task.State.OPEN)
+    return not task.kind or not twin.exists()
 
 
 def can_reopen(user, task: Task) -> bool:
@@ -501,8 +593,20 @@ def _with_task():
     return Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
 
 
+def _wait_terms(user):
+    """Сделки ждут условий клиента. Их видит тот, кто утверждает условия, — у чужих сделок тоже:
+    менеджер дальше не идёт, а РОП об этом не узнавал (T62, круг 73)."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    if not has_action(user, "deals.approve"):
+        return Deal.objects.none()
+    rows = visible(user).filter(_at_terms(), result=Deal.Result.OPEN)
+    return rows.exclude(client_id__in=orders.clients_with_terms())
+
+
 def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
-    """Списки дня: просроченные задачи, задачи на сегодня, новые лиды, сделки без задачи.
+    """Списки дня: сделки, которые ждут условий РОП, просроченные задачи, задачи на сегодня,
+    новые лиды, сделки без задачи.
 
     totals — сколько в каждом списке всего: список короче, а число раздела полное (T62)."""
     deals = _scope(user, scope).filter(result=Deal.Result.OPEN)
@@ -518,6 +622,7 @@ def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     idle = deals.annotate(has_task=_with_task()).filter(has_task=False)
     rows = deals.select_related("client", "owner")
     lists = {
+        "terms": _wait_terms(user).select_related("client", "owner").order_by("stage_at", "id"),
         "overdue": tasks.filter(due_at__lt=now),
         "today": tasks.filter(due_at__gte=now, due_at__lt=end),
         "leads": rows.filter(pk__in=leads).order_by("stage_at"),
@@ -979,6 +1084,7 @@ def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
         stage = "waiting" if outcome == "will_order" else "signal"
+        _stage_done(deal, user)  # менеджер поговорил с клиентом и записал результат
         _enter(deal, stage, actor=user)
         deal.tasks.filter(state=Task.State.OPEN, kind=stage).update(due_at=due)
         deal.due_at = due

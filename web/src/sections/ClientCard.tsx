@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
@@ -83,6 +83,22 @@ export default function ClientCard(props: {
   const [claimOpen, setClaimOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
+  // Окно из карточки закрыли. В «Сообщениях» карточка всё это время стоит рядом и показывала
+  // прежние заказы и слово «Лид» (T62, круг 73). Карточку уже закрыли — ответ её не открывает.
+  const change = useRef(props.onChange);
+  useEffect(() => {
+    change.current = props.onChange;
+  });
+  useEffect(() => {
+    if (turn === 0) return;
+    let active = true;
+    getJson<Client>(`/api/v1/clients/${given?.id}`)
+      .then((fresh) => active && change.current(fresh))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [given?.id, turn]);
 
   // Сделки клиента, которые видит человек.
   useEffect(() => {
@@ -165,7 +181,10 @@ export default function ClientCard(props: {
         me={props.me}
         orderId={orderOpen}
         onOpen={setOrderOpen}
-        onClose={() => setOrderOpen(null)}
+        onClose={() => {
+          setOrderOpen(null);
+          setTurn((value) => value + 1);
+        }}
       />
     ) : dealOpen !== null ? (
       <DealWindow
@@ -320,7 +339,7 @@ export default function ClientCard(props: {
           </button>
         </section>
       )}
-      {seesOrders && <OrdersPart clientId={client.id} onOpen={setOrderOpen} />}
+      {seesOrders && <OrdersPart clientId={client.id} turn={turn} onOpen={setOrderOpen} />}
       {seesOrders && <SalesPart clientId={client.id} />}
       <CarePart
         me={props.me}
@@ -329,7 +348,10 @@ export default function ClientCard(props: {
         onSample={setSampleOpen}
         onClaim={setClaimOpen}
       />
-      {props.me.actions.includes("clients.act") && <ActPart clientId={client.id} />}
+      {/* Лид без БИН: заказов и покупателя 1С у него нет, сверять нечего (T62, круг 73). */}
+      {props.me.actions.includes("clients.act") && !(client.lead && !client.bin) && (
+        <ActPart clientId={client.id} />
+      )}
       {/* Сначала работа с клиентом, потом то, что меняют редко: профиль и согласие (T62). */}
       <ProfilePart clientId={client.id} canEdit={props.canEdit} />
       <section className="card-part consent-part">

@@ -33,6 +33,9 @@ const deal = () => ({
   id: 4,
   funnel: "return",
   stage: "signal",
+  next_stages: [],
+  needs_terms: "",
+  missing: [],
   result: "open",
   source: "",
   title: "",
@@ -69,6 +72,8 @@ vi.mock("./api", async (load) => ({
     if (path.endsWith("/orders/setup")) return Promise.resolve({ price_types: [], reasons: [] });
     if (path.endsWith("/orders/7")) return Promise.resolve(order());
     if (path.endsWith("/deals/4")) return Promise.resolve(deal());
+    if (path.endsWith("/orders/clients/3"))
+      return Promise.resolve({ orders: [], orders_total: 0, can_order: false });
     if (path.endsWith("/deals/meta"))
       return Promise.resolve({ funnels: [], facts: [], system_funnels: [], managers: [] });
     if (path.endsWith("/campaigns/setup"))

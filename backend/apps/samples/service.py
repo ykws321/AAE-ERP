@@ -30,6 +30,8 @@ VIEWS = {
     "done": [Status.DONE],
     "cancelled": [Status.CANCELLED],
 }
+# Очередь работы: первой стоит заявка, которая ждёт дольше. История — от новых к старым.
+QUEUES = ("requested", "issued")
 MAX_LINES = 20
 MAX_QUANTITY = Decimal("1000")
 PAGE = 50
@@ -112,6 +114,7 @@ def create(user, data: dict, *, request=None) -> SampleRequest:
             )  # fmt: skip
             for product_id, quantity in lines
         )
+        deals.samples_requested(deal.pk, actor=user, request=request)
     record("samples.requested", actor=user, request=request, obj=item,
            data={"deal": deal.pk, "lines": len(lines)})  # fmt: skip
     return item
@@ -152,7 +155,7 @@ def answer(user, request_id: int, result: str, note: str = "", *, request=None) 
         item.done_at, item.done_by = timezone.now(), user
         item.save(update_fields=["status", "result", "result_note", "done_at", "done_by"])
         if item.deal_id:
-            deals.samples_answered(item.deal_id)
+            deals.samples_answered(item.deal_id, actor=user)
     # Текст отзыва в журнал не идёт: в нём бывают имена людей.
     record("samples.answered", actor=user, request=request, obj=item, data={"result": result})
     return item
@@ -202,6 +205,7 @@ def listing(user, *, view: str = "requested", deal_id: int | None = None,
         raise ApiProblem(422, "sample_view")
     counts = {key: rows.filter(status__in=statuses).count() for key, statuses in VIEWS.items()}
     page = rows.filter(status__in=VIEWS[view]).prefetch_related("lines__product")
+    page = page.order_by("id" if view in QUEUES else "-id")
     return {"items": list(page[offset : offset + limit]), "counts": counts, "total": counts[view]}
 
 
