@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { postJson } from "../api";
+import { ApiError, postJson } from "../api";
 import type { Me } from "../api";
 import { useDealsMeta } from "../deals";
 import { problemText } from "../hooks";
@@ -32,6 +32,7 @@ export default function LeadForm(props: {
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
     setBusy(true);
     setError("");
     const body: Record<string, unknown> = { funnel, source, title };
@@ -41,8 +42,10 @@ export default function LeadForm(props: {
     try {
       props.onClose(await postJson<DealFull>("/api/v1/deals", body));
     } catch (problem) {
-      setError(problemText(problem));
+      const nameless = problem instanceof ApiError && problem.code === "name_required";
+      setError(nameless ? t.deals.nameNeeded : problemText(problem));
       setBusy(false);
+      if (nameless) form.querySelector("input")?.focus();
     }
   }
 
@@ -56,7 +59,14 @@ export default function LeadForm(props: {
         {!client && (
           <>
             <p className="form-hint">{t.deals.leadHint}</p>
-            <TextField label={t.deals.name} value={name} onChange={setName} />
+            {/* Без телефона CRM клиента не найдёт: имя нужно сразу. Отказ стоял внизу формы, а поле
+                осталось за верхним краем телефона (T62, круг 73). */}
+            <TextField
+              label={t.deals.name}
+              required={!phone.trim()}
+              value={name}
+              onChange={setName}
+            />
             <div className="pair">
               <TextField label={t.deals.phone} type="tel" value={phone} onChange={setPhone} />
               <TextField label={t.clients.columns.city} value={city} onChange={setCity} />

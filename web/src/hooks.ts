@@ -1,7 +1,8 @@
 import type { Room } from "./actions";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, getJson, isChanged } from "./api";
 import { today } from "./format";
+import { CardTurn } from "./nav";
 import { seenValue, useSeen } from "./place";
 import { errorText, t } from "./strings";
 import { typedNow } from "./typed";
@@ -80,6 +81,18 @@ export function useAgain(setError: (text: string) => void): [number, () => void]
     setAgain((value) => value + 1);
   };
   return [again, retry];
+}
+
+// Карточку клиента открыли из окна и закрыли. В ней задали город или условия, а сделка и заказ
+// под ней показывали прежнее (T62, круг 73): окно читает себя заново.
+export function useCardClosed(read: () => void) {
+  const turn = useContext(CardTurn);
+  const seen = useRef(turn);
+  useEffect(() => {
+    if (seen.current === turn) return;
+    seen.current = turn;
+    read();
+  });
 }
 
 // Сколько строк отдаёт подбор: заказ, прайс и кампания. Числа держит сервер (PICK_ROWS в модулях

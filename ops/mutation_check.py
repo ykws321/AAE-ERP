@@ -627,7 +627,7 @@ MUTATIONS = [
     ("apps/deals/service.py", "timedelta(days=funnels.SAMPLE_FEEDBACK_DAYS)", "timedelta(days=7)"),
     (
         "apps/deals/service.py",
-        "    ).update(state=Task.State.DONE, done_at=timezone.now())",
+        "    ).update(state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor))",
         "    ).update(state=Task.State.CANCELLED, done_at=timezone.now())",
     ),
     ("apps/deals/service.py", '        raise ApiProblem(422, "sample_funnel")', "        pass"),

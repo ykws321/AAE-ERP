@@ -387,6 +387,9 @@ test("профиль клиента: убранный факт стоит на �
 
 const deal = (result = "open") => ({
   ...{ id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "second", owner: "" },
+  next_stages: ["first"],
+  needs_terms: "",
+  missing: [],
   ...{ owner_id: 1, result, due_at: AT, facts: {}, events: [], lost_reason: "", lost_note: "" },
   tasks: [
     { ...task(8), title: "Моя", state: "done", can_reopen: true },
@@ -399,6 +402,7 @@ const meta = {
   ],
   ...{ system_funnels: [], facts: [], reasons: [], sources: [], people: [] },
 };
+const noOrders = { orders: [], orders_total: 0, can_order: true };
 const boss = {
   menu: ["samples", "orders"],
   actions: ["deals.work", "samples.issue", "prices.edit", "campaigns.approve"],
@@ -407,6 +411,7 @@ const boss = {
 test("окно сделки: свою отметку «Готово» снимают, чужую нет", async () => {
   reads["/deals/5"] = deal();
   reads["/deals/meta"] = meta;
+  reads["/orders/clients/3"] = noOrders;
   const { default: DealWindow } = await import("./sections/DealWindow");
   await show(createElement(DealWindow as never, { me: boss, dealId: 5, onClose: () => undefined }));
   expect(buttons(t.undo.back)).toHaveLength(1);
@@ -430,6 +435,7 @@ async function asks(open: () => HTMLElement | undefined, question: Question, pat
 test("успех сделки спрашивает", async () => {
   reads["/deals/5"] = deal();
   reads["/deals/meta"] = meta;
+  reads["/orders/clients/3"] = noOrders;
   answers["/deals/5/won"] = deal("won");
   const { default: DealWindow } = await import("./sections/DealWindow");
   await show(createElement(DealWindow as never, { me: boss, dealId: 5, onClose: () => undefined }));

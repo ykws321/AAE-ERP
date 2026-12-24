@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
@@ -11,18 +11,28 @@ import {
   formatMoment,
   fromLocalInput,
   nextDue,
+  quoted,
   shiftDay,
   toLocalInput,
   today,
 } from "../format";
-import { afterMove, freshText, problemText, useAgain, usePickedInView } from "../hooks";
+import {
+  afterMove,
+  freshText,
+  problemText,
+  useAgain,
+  useCardClosed,
+  usePickedInView,
+} from "../hooks";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
-import type { DealFull, RhythmSignal } from "../types";
+import type { DealFull, RhythmSignal, TaskItem } from "../types";
 import { FaultLine, KeptOption, Modal, Reading, TextField } from "../ui";
 import type { Fault } from "../ui";
+import OrderWindow from "./OrderWindow";
+import { DealOrders, DealTerms } from "./OrdersPart";
 import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
 
@@ -47,13 +57,21 @@ export default function DealWindow(props: {
   const [title, setTitle] = useState("");
   const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
   const [losing, setLosing] = useState(false);
+  const [orderOpen, setOrderOpen] = useState<number | null>(null);
+  // Растёт, когда закрыли окно поверх сделки: заказы и образцы сделки читаются заново.
+  const [turn, setTurn] = useState(0);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   // Этапы воронки приходят отдельным ответом: ряд ставим к этапу, когда пришли оба.
   const strip = usePickedInView<HTMLOListElement>(meta && deal?.stage);
 
-  // Квалификацию пишет своя кнопка. Другой шаг сделки её правку не стирает (D-210).
-  function show(next: DealFull, before?: DealFull) {
+  // Квалификацию пишет своя кнопка. Другой шаг сделки и новое чтение её правку не стирают
+  // (D-210): before — сделка, с которой человек начал правку.
+  const shown = useRef<DealFull | undefined>(undefined);
+  const factsPart = useRef<HTMLElement>(null);
+  function show(next: DealFull, written = false) {
+    const before = written ? undefined : shown.current;
+    shown.current = next;
     setDeal(next);
     setFacts((typed) => {
       const kept = Object.entries(typed).filter(
@@ -76,12 +94,20 @@ export default function DealWindow(props: {
       active = false;
     };
   }, [props.dealId, again]);
+  // Поверх сделки закрыли заказ, образцы или карточку клиента: этап, город и списки могли
+  // смениться. Прошлый отказ уходит: его причину человек мог только что исправить.
+  function reread() {
+    setTurn((value) => value + 1);
+    setFault(null);
+    retry();
+  }
+  useCardClosed(reread);
 
   // Шаг уже сделан под открытым окном: сделка показывает себя заново, слова стоят у этапов.
   async function refused(at: string, problem: unknown) {
     const fresh = await afterMove(problem, () => getJson<DealFull>(`${DEALS}/${props.dealId}`));
     if (fresh) {
-      show(fresh, deal ?? undefined);
+      show(fresh);
       setChanged(true);
     }
     setFault(
@@ -89,14 +115,14 @@ export default function DealWindow(props: {
     );
   }
 
-  async function send(path: string, body: object = {}, part?: Element | null) {
+  async function send(path: string, body: object = {}) {
     setBusy(true);
     setFault(null);
     try {
       const next = await postJson<DealFull>(`${DEALS}/${props.dealId}${path}`, body);
-      show(next, path === "/facts" ? undefined : (deal ?? undefined));
+      show(next, path === "/facts");
       setChanged(true);
-      if (path === "/facts") windowSaved(part);
+      if (path === "/facts") windowSaved(factsPart.current);
       return true;
     } catch (problem) {
       await refused(path, problem);
@@ -111,7 +137,7 @@ export default function DealWindow(props: {
     setFault(null);
     try {
       await postJson(`${DEALS}/tasks/${taskId}/${step}`);
-      show(await getJson<DealFull>(`${DEALS}/${props.dealId}`), deal ?? undefined);
+      show(await getJson<DealFull>(`${DEALS}/${props.dealId}`));
       setChanged(true);
     } catch (problem) {
       await refused("/done", problem);
@@ -136,13 +162,81 @@ export default function DealWindow(props: {
   const stages = meta?.funnels.find((item) => item.code === deal.funnel)?.stages ?? [];
   const index = stages.findIndex((item) => item.code === deal.stage);
   const open = deal.result === "open";
-  // Этап сделки системной воронки меняет система: сигнал ритма или шаг претензии.
-  const system = meta?.system_funnels.includes(deal.funnel) ?? true;
   const last = index === stages.length - 1;
+  // Этап впереди, на который можно перейти. Остальные кнопки выглядели живыми и отвечали отказом
+  // «Этот переход между этапами запрещён», а какой разрешён — не говорили (T62, круг 73).
+  const ahead = stages.slice(index + 1).filter((item) => deal.next_stages.includes(item.code));
+  const nextHint = ahead.length
+    ? t.deals.stageHint(
+        ahead.map((item) => quoted(stageName(deal.funnel, item.code))).join(t.deals.or),
+      )
+    : "";
+  // Дальше сделку ведут условия клиента: РОП задаёт их здесь, менеджер ждёт РОП.
+  const waited = quoted(stageName(deal.funnel, deal.needs_terms));
+  const approves = me.actions.includes("orders.terms");
+  const awaits = approves ? t.deals.stageTerms(waited) : t.deals.stageAwaits(waited);
   const dirty = (meta?.facts ?? []).some(
     (name) => (facts[name] ?? "") !== (deal.facts[name] ?? ""),
   );
   const canAssign = me.actions.includes("deals.all");
+  // Чего не хватает для следующего этапа. Поле, которое человек уже набрал, не просим.
+  const empty = deal.missing.filter((name) => name !== "city" && !facts[name]?.trim());
+  const needs = t.deals.stageNeeds(
+    empty.map((name) => t.dealFacts[name] ?? name),
+    deal.missing.includes("city"),
+  );
+
+  // Шаг берёт то, что на экране: набранная квалификация сначала пишется, потом меняется этап.
+  // CRM отвечала «заполните квалификацию» человеку, который её заполнил (T62, круг 73).
+  async function step(code: string, forward: boolean) {
+    if (forward && dirty && deal?.missing.length && !(await send("/facts", facts))) return;
+    await send("/stage", { stage: code });
+  }
+
+  // Сделка на 6-м этапе несёт 5 прошлых задач: они стояли выше заказов и формы новой задачи.
+  // «Вернуть» человек ищет сразу после «Готово», поэтому такая задача остаётся на виду.
+  const live = deal.tasks.filter((task) => task.state === "open" || task.can_reopen);
+  const past = deal.tasks.filter((task) => !live.includes(task));
+  const taskRow = (task: TaskItem) => (
+    <li key={task.id} className={task.state === "open" ? "" : "closed"}>
+      <span>
+        <b>{taskText(task)}</b>
+        <small className={task.overdue ? "late num" : "num"}>
+          {[
+            formatMoment(task.due_at),
+            task.assignee,
+            task.state === "done"
+              ? t.deals.taskDone
+              : task.state === "cancelled"
+                ? t.deals.taskCancelled
+                : "",
+          ]
+            .filter(Boolean)
+            .join(DOT)}
+        </small>
+      </span>
+      {task.state === "open" && (
+        <button
+          className="ghost"
+          type="button"
+          disabled={busy}
+          onClick={() => void mark(task.id, "done")}
+        >
+          {t.deals.done}
+        </button>
+      )}
+      {task.can_reopen && (
+        <button
+          className="link"
+          type="button"
+          disabled={busy}
+          onClick={() => void mark(task.id, "reopen")}
+        >
+          {t.undo.back}
+        </button>
+      )}
+    </li>
+  );
 
   return (
     <Modal title={nameText(deal.client)} wide onClose={close}>
@@ -194,8 +288,8 @@ export default function DealWindow(props: {
                   at === index ? "stage-step now" : at < index ? "stage-step past" : "stage-step"
                 }
                 aria-current={at === index ? "step" : undefined}
-                disabled={busy || !open || at === index || system}
-                onClick={() => void send("/stage", { stage: item.code })}
+                disabled={busy || !deal.next_stages.includes(item.code)}
+                onClick={() => void step(item.code, at > index)}
               >
                 {stageName(deal.funnel, item.code)}
               </button>
@@ -211,11 +305,22 @@ export default function DealWindow(props: {
                   ? t.deals.overdueLine
                   : t.deals.dueLine(formatMoment(deal.due_at))
                 : "",
-              system ? "" : t.deals.stageHint,
+              deal.needs_terms ? awaits : nextHint,
             ]
               .filter(Boolean)
               .join(". ")}
           </p>
+        )}
+        {needs && <p className="form-hint">{needs}</p>}
+        {deal.needs_terms && approves && (
+          <DealTerms
+            clientId={deal.client_id}
+            turn={turn}
+            onDone={() => {
+              setChanged(true);
+              reread();
+            }}
+          />
         )}
         {open && deal.funnel !== "complaint" && (
           <>
@@ -287,48 +392,13 @@ export default function DealWindow(props: {
 
       <section className="card-part">
         <h3>{t.deals.tasks}</h3>
-        <ul className="task-list">
-          {deal.tasks.map((task) => (
-            <li key={task.id} className={task.state === "open" ? "" : "closed"}>
-              <span>
-                <b>{taskText(task)}</b>
-                <small className={task.overdue ? "late num" : "num"}>
-                  {[
-                    formatMoment(task.due_at),
-                    task.assignee,
-                    task.state === "done"
-                      ? t.deals.taskDone
-                      : task.state === "cancelled"
-                        ? t.deals.taskCancelled
-                        : "",
-                  ]
-                    .filter(Boolean)
-                    .join(DOT)}
-                </small>
-              </span>
-              {task.state === "open" && (
-                <button
-                  className="ghost"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void mark(task.id, "done")}
-                >
-                  {t.deals.done}
-                </button>
-              )}
-              {task.can_reopen && (
-                <button
-                  className="link"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void mark(task.id, "reopen")}
-                >
-                  {t.undo.back}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+        <ul className="task-list">{live.map(taskRow)}</ul>
+        {past.length > 0 && (
+          <details className="past-tasks">
+            <summary>{t.deals.pastTasks(past.length)}</summary>
+            <ul className="task-list">{past.map(taskRow)}</ul>
+          </details>
+        )}
         <FaultLine fault={fault} at="/done" />
         {open && (
           <form className="task-add" onSubmit={addTask}>
@@ -349,6 +419,10 @@ export default function DealWindow(props: {
         )}
         <FaultLine fault={fault} at="/tasks" />
       </section>
+
+      {me.menu.includes("orders") && deal.funnel !== "complaint" && (
+        <DealOrders clientId={deal.client_id} turn={turn} open={open} onOpen={setOrderOpen} />
+      )}
 
       <section className="card-part">
         <h3>{t.deals.owner}</h3>
@@ -376,7 +450,7 @@ export default function DealWindow(props: {
       </section>
 
       {deal.funnel === "new_client" && (
-        <section className="card-part">
+        <section className="card-part" ref={factsPart}>
           <h3>{t.deals.facts}</h3>
           <div className="form card-form">
             <div className="pair">
@@ -396,9 +470,7 @@ export default function DealWindow(props: {
                   className="ghost"
                   type="button"
                   disabled={busy}
-                  onClick={(event) =>
-                    void send("/facts", facts, event.currentTarget.closest("section"))
-                  }
+                  onClick={() => void send("/facts", facts)}
                 >
                   {t.deals.saveFacts}
                 </button>
@@ -409,7 +481,9 @@ export default function DealWindow(props: {
       )}
 
       {(deal.funnel === "new_client" || deal.funnel === "growth") &&
-        me.menu.includes("samples") && <DealSamples me={me} dealId={deal.id} open={open} />}
+        me.menu.includes("samples") && (
+          <DealSamples me={me} dealId={deal.id} turn={turn} open={open} onChanged={reread} />
+        )}
 
       {deal.events.length > 0 && (
         <section className="card-part">
@@ -434,6 +508,19 @@ export default function DealWindow(props: {
             })}
           </ul>
         </section>
+      )}
+      {orderOpen !== null && (
+        <OrderWindow
+          key={orderOpen}
+          me={me}
+          orderId={orderOpen}
+          onOpen={setOrderOpen}
+          onClose={() => {
+            setOrderOpen(null);
+            // Оплаченный и отгруженный заказ закрывает сделку (D-253).
+            reread();
+          }}
+        />
       )}
     </Modal>
   );

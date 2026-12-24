@@ -1190,41 +1190,44 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
         >
           <section className="chat-list" aria-label={t.chat.dialogs}>
             {head}
-            <div className="toolbar">
-              <label className="search">
-                <Search aria-hidden="true" />
-                <input
-                  type="search"
-                  value={text}
-                  placeholder={t.chat.search}
-                  aria-label={t.search}
-                  onChange={(event) => setText(event.target.value)}
-                />
-              </label>
-              <select
-                value={channel}
-                aria-label={t.chat.numbers}
-                onChange={(event) => setChannel(event.target.value)}
-              >
-                <option value="">{t.chat.allNumbers}</option>
-                {(channels?.items ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.title}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={kind}
-                aria-label={t.chat.kindLabel}
-                onChange={(event) => setKind(event.target.value)}
-              >
-                {Object.entries(t.chat.kinds).map(([code, label]) => (
-                  <option key={code} value={code}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Номеров и диалогов нет: искать и отбирать нечего (T62, круг 73). */}
+            {!(noNumbers && dialogs?.length === 0 && !query && !channel && !kind) && (
+              <div className="toolbar">
+                <label className="search">
+                  <Search aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={text}
+                    placeholder={t.chat.search}
+                    aria-label={t.search}
+                    onChange={(event) => setText(event.target.value)}
+                  />
+                </label>
+                <select
+                  value={channel}
+                  aria-label={t.chat.numbers}
+                  onChange={(event) => setChannel(event.target.value)}
+                >
+                  <option value="">{t.chat.allNumbers}</option>
+                  {(channels?.items ?? []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={kind}
+                  aria-label={t.chat.kindLabel}
+                  onChange={(event) => setKind(event.target.value)}
+                >
+                  {Object.entries(t.chat.kinds).map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {error && <ErrorLine text={error} onRetry={reload} />}
             {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
             {dialogs && dialogs.length === 0 && (

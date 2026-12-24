@@ -259,7 +259,7 @@ it("a site choice never shows the first line for an empty or a removed value", a
 });
 
 it("a closed deal without an owner says so instead of an empty heading", async () => {
-  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "lost", owner: "", owner_id: null, facts: {}, tasks: [], events: [] }; // prettier-ignore
+  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "lost", owner: "", owner_id: null, facts: {}, tasks: [], events: [], next_stages: [], needs_terms: "", missing: [] }; // prettier-ignore
   reads["/api/v1/deals/5"] = deal;
   reads["/api/v1/deals/meta"] = { funnels: [], system_funnels: [], facts: [], reasons: [], sources: [], people: [] }; // prettier-ignore
   const { default: DealWindow } = await import("./sections/DealWindow");

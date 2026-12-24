@@ -203,6 +203,11 @@ export type Deal = {
 export type DealEvent = { action: string; at: string; by: string; data: Record<string, unknown> };
 
 export type DealFull = Deal & {
+  // Этапы, на которые сделку можно перевести сейчас.
+  next_stages: string[];
+  // Этап, который откроют условия клиента. Пусто — ждать нечего.
+  needs_terms: string;
+  missing: string[];
   facts: Record<string, string>;
   lost_note: string;
   tasks: TaskItem[];
@@ -237,6 +242,8 @@ export type RhythmRow = {
 };
 
 export type Day = {
+  // Сделки ждут условий клиента: список приходит тому, кто их утверждает.
+  terms: Deal[];
   overdue: TaskItem[];
   today: TaskItem[];
   later: number;
@@ -246,7 +253,7 @@ export type Day = {
   due: RhythmRow[];
   risk: RhythmRow[];
   // Сколько в каждом списке всего: строк приходит меньше.
-  totals: Record<"overdue" | "today" | "leads" | "idle" | "due" | "risk", number>;
+  totals: Record<"terms" | "overdue" | "today" | "leads" | "idle" | "due" | "risk", number>;
 };
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.

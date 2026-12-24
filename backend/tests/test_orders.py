@@ -15,7 +15,7 @@ from apps.audit.service import record
 from apps.catalog.models import Price, PriceType, Product
 from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client, Contact
-from apps.deals.models import Deal
+from apps.deals.models import Deal, Task
 from apps.jobs import service as jobs
 from apps.orders import render, service
 from apps.orders.models import File, Line, Order, OrderSetting, Terms
@@ -381,6 +381,112 @@ def make_line(manager):
                                   owner=manager)  # fmt: skip
     Member.objects.create(channel=line, user=manager)
     return line
+
+
+def test_lines_without_a_price_type_say_so(client, people, kinds, shop, cafe):
+    """Тип цены не выбран — цен нет ни у одного товара. CRM просила «введите цену» (круг 73)."""
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    row = {"product_id": shop["glaze"].pk, "packs": "1"}
+    order = change(client, order["id"], {"price_type_id": None, "lines": [row]}).json()
+    assert order["checks"][0] == {"code": "no_price_type", "lines": 1, "level": "block"}
+    assert post_json(client, f"{API}/{order['id']}/submit").json() == {"error": "order_blocked"}
+    order = change(client, order["id"], {"price_type_id": kinds["opt"].pk}).json()
+    assert codes(order) == ["no_terms", "stock_unknown"]
+
+
+def test_terms_set_from_the_decision_leave_the_reasons(client, people, kinds, shop, cafe):
+    """РОП задал условия клиента из решения по заказу, а заказ повторял, что их нет (круг 73)."""
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    url = f"{API}/{order['id']}"
+    row = {"product_id": shop["glaze"].pk, "packs": "1", "price": "950"}
+    change(client, order["id"], {"price_type_id": kinds["opt"].pk, "lines": [row]})
+    sent = post_json(client, f"{url}/submit").json()
+    assert sent["stage"] == "check" and codes(sent)[:2] == ["no_terms", "manual_price"]
+
+    chat.login(client, people["head"])
+    assert codes(client.get(url).json()) == codes(sent)
+    terms(cafe, kinds["opt"])
+    assert codes(client.get(url).json()) == codes(sent)[1:]  # остальные причины на месте
+    done = post_json(client, f"{url}/decide", {"approve": True}).json()
+    assert done["stage"] == "reserve" and codes(done) == codes(sent)  # с чем заказ пришёл к РОП
+
+
+def test_deal_waits_for_the_terms_and_moves_on_with_them(client, people, kinds, cafe):
+    """Окно велело менеджеру нажать «Первый заказ», а РОП не узнавал, что его ждут (T62, круг 73).
+
+    РОП видит сделку в «Моём дне». Он задал условия клиента — сделка пошла дальше (D-256)."""
+    at = {"stage_at": timezone.now(), "owner": people["manager"], "client": cafe}
+    deal = Deal.objects.create(funnel="new_client", stage="terms", **at)
+    growth = Deal.objects.create(funnel="growth", stage="trial", **at)
+    Deal.objects.create(funnel="new_client", stage="terms", result="lost", **at)
+    url, day = f"/api/v1/deals/{deal.pk}", "/api/v1/deals/my-day"
+
+    def way(at=url):
+        row = client.get(at).json()
+        return row["next_stages"][-1], row["needs_terms"]
+
+    def waits():
+        found = client.get(day).json()
+        assert found["totals"]["terms"] == len(found["terms"])
+        return [row["id"] for row in found["terms"]]
+
+    chat.login(client, people["manager"])
+    assert way() == ("trial", "first_order")
+    assert way(f"/api/v1/deals/{growth.pk}") == ("first_order", "")
+    assert waits() == []
+    chat.login(client, people["head"])
+    assert way() == ("first_order", "first_order")
+    assert waits() == [deal.pk]  # сделка чужая, вид «Мои»
+
+    body = {"price_type_id": kinds["opt"].pk, "deferral_days": 0, "credit_limit": "0"}
+    other = Client.objects.create(name="Проба цех", name_key="проба цех")
+    early = Deal.objects.create(funnel="new_client", stage="offer", **{**at, "client": other})
+    assert post_json(client, f"{API}/clients/{other.pk}/terms", body).status_code == 200
+    early.refresh_from_db()
+    deal.refresh_from_db()
+    assert (early.stage, deal.stage) == ("offer", "terms")  # ранний этап и чужая сделка стоят
+    Task.objects.create(deal=deal, kind="terms", assignee=people["manager"],
+                        due_at=timezone.now())  # fmt: skip
+    assert post_json(client, f"{API}/clients/{cafe.pk}/terms", body).status_code == 200
+    task = Task.objects.get(deal=deal, kind="terms")
+    assert (task.state, task.done_by) == ("done", people["head"])
+    deal.refresh_from_db()
+    growth.refresh_from_db()
+    assert (deal.stage, growth.stage) == ("first_order", "trial")
+    assert Deal.objects.get(result="lost").stage == "terms"
+    log = AuditLog.objects.get(action="deals.stage_changed")
+    assert (log.actor, log.data) == (people["head"], {"from": "terms", "to": "first_order",
+                                                      "by": "terms"})  # fmt: skip
+    assert waits() == []
+
+    # Условия уже утверждены: дальше менеджер ведёт сам, РОП её в списке не видит.
+    Deal.objects.filter(pk=deal.pk).update(stage="terms")
+    assert waits() == []
+    chat.login(client, people["manager"])
+    assert way() == ("first_order", "")
+    assert post_json(client, f"{url}/stage", {"stage": "first_order"}).status_code == 200
+
+
+@pytest.mark.parametrize("stage", ["new", "offer", "first_order"])
+def test_paid_and_shipped_order_wins_the_new_client_deal_at_any_stage(client, people, kinds, shop,
+                                                                      cafe, stage):  # fmt: skip
+    """Клиент купил сразу: сделка осталась «Новый лид» и требовала «Ответить клиенту» (D-253)."""
+    deals = {
+        funnel: Deal.objects.create(client=cafe, funnel=funnel, stage=at, owner=people["manager"],
+                                    stage_at=timezone.now())
+        for funnel, at in (("new_client", stage), ("growth", "idea"))
+    }  # fmt: skip
+    number = confirmed(client, people, kinds, shop, cafe)["id"]
+    chat.login(client, people["accountant"])
+    assert post_json(client, f"{API}/{number}/paid").status_code == 200
+    Order.objects.filter(pk=number).update(stage="shipment")
+    assert Deal.objects.get(pk=deals["new_client"].pk).result == "open"  # оплачен, не отгружен
+    chat.login(client, people["storekeeper"])
+    assert post_json(client, f"{API}/{number}/shipped").json()["stage"] == "closed"
+    results = {funnel: Deal.objects.get(pk=row.pk).result for funnel, row in deals.items()}
+    assert results == {"new_client": "won", "growth": "open"}
 
 
 def confirmed(client, people, kinds, shop, cafe, **term):

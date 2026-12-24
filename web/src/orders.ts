@@ -261,6 +261,7 @@ export const MANY_LINES = 5;
 const WRONG: Record<string, (row: OrderLine) => boolean> = {
   product_gone: (row) => row.gone === true,
   no_price: (row) => row.price === null,
+  no_price_type: (row) => row.price === null,
   manual_price: (row) => row.manual && row.price !== null,
   stock_short: isShort,
 };
@@ -347,12 +348,20 @@ const STAGE_STEPS: Record<string, string[]> = {
   draft: ["submit"],
   check: ["approve"],
   reserve: ["upload", "onec_sale"],
-  documents: ["handed"],
+  // «Менеджер отправляет документы клиенту»: сначала сама отправка, «Документы у клиента» — для
+  // бумаги с водителем. На телефоне отправка стояла в самом низу окна (T62, круг 73).
+  documents: ["deliver", "handed"],
   payment: ["pay"],
   // Не собран — сначала «Собран»: метка заказа зовёт собрать, и кнопка та же (T62, круг 49).
   shipment: ["pack", "ship"],
 };
 const ANY_STEPS = ["pack", "ship", "pay"];
+
+// Действия окна: к действиям роли с сервера «Отправить клиенту» на этапе «Документы».
+export function windowActions(order: Pick<Order, "stage" | "actions" | "files">): string[] {
+  const ready = order.stage === "documents" && order.files.some((item) => item.kind !== "order");
+  return ready && order.actions.includes("send") ? ["deliver", ...order.actions] : order.actions;
+}
 
 export function mainAction(stage: string, actions: string[]): string | null {
   const steps = [...(STAGE_STEPS[stage] ?? []), ...ANY_STEPS];

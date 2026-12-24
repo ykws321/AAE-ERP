@@ -4,6 +4,8 @@
 Тексты этапов для экрана лежат в web/src/strings.ts.
 """
 
+from itertools import pairwise
+
 DAY = 24 * 60
 DEFAULT_TASK_MINUTES = 3 * DAY  # срок задачи этапа, у которого в документе нет срока
 
@@ -59,6 +61,13 @@ FACTS = ("production", "volume", "groups", "supplier")
 FACTS_STAGE = ("new_client", "qualify")
 # Вход в этап требует право руководителя: «РОП утвердил условия».
 APPROVAL = {("new_client", "first_order")}
+# Этап, на котором сделка ждёт это право, и этап за ним.
+APPROVAL_WAIT = {
+    (funnel, stage): after
+    for funnel, order in FUNNELS.items()
+    for (stage, _), (after, _) in pairwise(order)
+    if (funnel, after) in APPROVAL
+}
 LOST_REASONS = (
     "price",
     "quality",
@@ -99,6 +108,18 @@ OUTCOMES = ("will_order", "postpone", "left")
 
 def stages(funnel: str) -> list[str]:
     return [code for code, _ in FUNNELS[funnel]]
+
+
+def reach(funnel: str, stage: str) -> list[str]:
+    """Этапы, на которые человек переводит сделку: прошлые, следующий и разрешённый через этапы.
+
+    Этап сделки «Возврат клиента» и «Рекламация» меняет система, а не кнопка этапа.
+    """
+    if funnel in SYSTEM_FUNNELS:
+        return []
+    order = stages(funnel)
+    at, skip = order.index(stage), SKIPS.get((funnel, stage))
+    return [code for i, code in enumerate(order) if i != at and (i <= at + 1 or code == skip)]
 
 
 def minutes(funnel: str, stage: str) -> int | None:

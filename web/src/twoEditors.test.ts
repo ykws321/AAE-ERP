@@ -284,7 +284,7 @@ test("условия клиента уходят с версией, «Отмен
   reads["/orders/setup"] = { price_types: [], reasons: [] };
   reads["/orders/clients/7"] = terms("v1", 10);
   answers["/orders/clients/7/terms"] = conflict;
-  await show(createElement(OrdersPart, { clientId: 7, onOpen: () => undefined }));
+  await show(createElement(OrdersPart, { clientId: 7, turn: 0, onOpen: () => undefined }));
   await click(button(t.orders.termsEdit));
   await put("10", "14");
   await click(button(t.save));

@@ -35,12 +35,12 @@ afterEach(async () => {
 test("заголовок «Условия клиента» виден и в карточке, и в правке", async () => {
   const { default: OrdersPart } = await import("./sections/OrdersPart");
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const part = createElement(OrdersPart, { clientId: 7, onOpen: () => {} });
+  const part = createElement(OrdersPart, { clientId: 7, turn: 0, onOpen: () => {} });
   await act(async () => root.render(part));
   const title = () => document.querySelector(".order-terms b")?.textContent;
   expect(title()).toBe(t.orders.terms);
   const edit = [...document.querySelectorAll("button")].find(
-    (button) => button.textContent === t.orders.termsEdit,
+    (button) => button.textContent === t.orders.termsSet,
   )!;
   await act(async () => edit.click());
   expect(document.querySelector(".order-terms-form")).not.toBeNull();

@@ -566,6 +566,7 @@ p.muted.hint {
 }
 .merges + .link,
 .merges + .deal-ends,
+.order-attention + .deal-ends,
 .stage-steps ~ .deal-ends {
   margin-top: 12px;
 }
@@ -5067,21 +5068,27 @@ p.order-cancelled {
   height: 18px;
   color: var(--accent);
 }
+/* Название и остаток 1С видны целиком: фасовка стоит в конце имени, и обрез прятал именно её —
+   «кунжут белый, меш…» (T62, круг 73). */
 .order-found b,
 .order-found small {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Остаток 1С в поиске переносится, а не режется: число «свободно» видно целиком (S35). */
-.order-found small.order-line-stock {
-  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .order-found small,
 .order-found-price {
   font-size: var(--t-s);
   color: var(--ink-2);
+}
+/* Телефон: цена встаёт под товаром, и названию остаётся вся ширина. */
+@media (max-width: 600px) {
+  .order-found button {
+    grid-template-columns: 20px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .order-found svg {
+    grid-row: span 2;
+  }
 }
 .order-frequent {
   display: flex;
@@ -5443,7 +5450,7 @@ dl.props dd > .link.with-icon {
 .order-work > .card-part:last-child {
   margin: 0;
 }
-.orders-part .order-terms {
+.order-terms {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 16px;
@@ -5451,7 +5458,7 @@ dl.props dd > .link.with-icon {
   justify-content: space-between;
 }
 /* В узкой карточке рядом с перепиской ссылка уходит под текст, а не сжимает его в столбик. */
-.orders-part .order-terms > span {
+.order-terms > span {
   display: grid;
   flex: 1 1 160px;
   gap: 2px;
@@ -5461,7 +5468,8 @@ dl.props dd > .link.with-icon {
 .orders-part > .deal-ends {
   margin: 12px 0;
 }
-.orders-part small {
+.orders-part small,
+.order-terms small {
   font-size: var(--t-s);
   color: var(--ink-2);
 }

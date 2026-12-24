@@ -188,6 +188,30 @@ export default function MyDay({ me }: { me: Me }) {
     );
   }
 
+  // Список сделок дня. Чужие — условия клиента утверждает РОП у любого менеджера.
+  function deals(list: "terms" | "leads" | "idle", title: string, hint = "", owners = false) {
+    const rows = day?.[list] ?? [];
+    if (rows.length === 0) return null;
+    return (
+      <section className="day-block">
+        <h2>
+          {title}
+          <span className="num">{day && formatCount(day.totals[list])}</span>
+        </h2>
+        {hint && <p className="muted">{hint}</p>}
+        {rows.map((deal) => (
+          <DealCard
+            key={deal.id}
+            deal={deal}
+            showOwner={owners || scope === "all"}
+            onOpen={() => setOpen(deal.id)}
+          />
+        ))}
+        {rest(list)}
+      </section>
+    );
+  }
+
   function tasks(title: string, list: "overdue" | "today") {
     const rows = day?.[list] ?? [];
     if (rows.length === 0) return null;
@@ -274,7 +298,14 @@ export default function MyDay({ me }: { me: Me }) {
         </p>
       ))}
       {reading && !failed && <p className="muted loading">{t.loading}</p>}
-      {all && sales && day && <p className="muted num">{t.day.summary(day.open, day.later)}</p>}
+      {/* Сделка ушла с «Нового лида» — и пропадала из «Лидов и сделок»: все открытые сделки стоят в
+          воронке, число ведёт туда (T62, круг 73). */}
+      {(all || view === "deals") && sales && day && (
+        <p className="muted num">
+          {t.day.summary(day.open, day.later)}{" "}
+          <SectionLink section="clients" view="board" name={t.clients.views.board} />
+        </p>
+      )}
       {all && role && !phone && <DayTiles day={role} menu={me.menu} />}
       <div className="day-grid">
         {all && role && <DayBlocks day={role} onChanged={reload} />}
@@ -340,45 +371,13 @@ export default function MyDay({ me }: { me: Me }) {
         )}
         {sales && day && (
           <>
+            {shown("deals") && deals("terms", t.day.terms, t.day.termsHint, true)}
             {shown("tasks") && tasks(t.day.overdue, "overdue")}
             {shown("tasks") && tasks(t.day.today, "today")}
             {shown("clients") && clients(t.rhythm.atRisk, "risk")}
             {shown("clients") && clients(t.rhythm.dueToday, "due")}
-            {shown("deals") && day.leads.length > 0 && (
-              <section className="day-block">
-                <h2>
-                  {t.day.leads}
-                  <span className="num">{formatCount(day.totals.leads)}</span>
-                </h2>
-                {day.leads.map((deal) => (
-                  <DealCard
-                    key={deal.id}
-                    deal={deal}
-                    showOwner={scope === "all"}
-                    onOpen={() => setOpen(deal.id)}
-                  />
-                ))}
-                {rest("leads")}
-              </section>
-            )}
-            {shown("deals") && day.idle.length > 0 && (
-              <section className="day-block">
-                <h2>
-                  {t.day.idle}
-                  <span className="num">{formatCount(day.totals.idle)}</span>
-                </h2>
-                <p className="muted">{t.day.idleHint}</p>
-                {day.idle.map((deal) => (
-                  <DealCard
-                    key={deal.id}
-                    deal={deal}
-                    showOwner={scope === "all"}
-                    onOpen={() => setOpen(deal.id)}
-                  />
-                ))}
-                {rest("idle")}
-              </section>
-            )}
+            {shown("deals") && deals("leads", t.day.leads)}
+            {shown("deals") && deals("idle", t.day.idle, t.day.idleHint)}
           </>
         )}
       </div>

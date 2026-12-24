@@ -175,6 +175,9 @@ describe("сторож места ошибки", () => {
 
 const deal = {
   ...{ id: 4, funnel: "new_client", stage: "lead", result: "open", source: "", title: "" },
+  next_stages: ["quality"],
+  needs_terms: "",
+  missing: [],
   ...{ client_id: 3, client: "Проба", city: "", owner_id: null, owner: "", facts: {} },
   ...{ tasks: [], events: [], due_at: null, overdue: false },
 };

@@ -55,6 +55,7 @@ import type { Me } from "./api";
 import type { ChatStart } from "./types";
 import {
   MenuCodes,
+  CardTurn,
   OpenClient,
   OpenDialog,
   OpenOrder,
@@ -823,6 +824,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const [chatTurn, setChatTurn] = useState(0);
   // Карточка клиента и заказ поверх раздела. Переход в другой раздел закрывает их.
   const [clientOpen, setClientOpen] = useState<number | null>(null);
+  const [cardTurn, setCardTurn] = useState(0);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
   // На телефоне прокручивается каркас, на компьютере — страница.
   const shell = useRef<HTMLDivElement>(null);
@@ -1048,86 +1050,93 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
             <ViewList views={{ ...views, pick: pickView }} kind="chips" />
           </div>
         )}
-        <MenuCodes.Provider value={me.menu}>
-          <PageHeading.Provider value={title}>
-            <OpenDialog.Provider value={openDialog}>
-              <OpenSection.Provider value={pick}>
-                <OpenClient.Provider value={me.menu.includes("clients") ? setClientOpen : null}>
-                  <OpenOrder.Provider value={me.menu.includes("orders") ? setOrderOpen : null}>
-                    <GoView.Provider value={goView}>
-                      <ViewsSlot.Provider value={setViews}>
-                        <StartView.Provider value={startView}>
-                          <main className={pageClass(section)} key={section}>
-                            {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
-                            {!me.viewed && me.actions.includes("orders.ship") && (
-                              <StockOutbox who={me.id} />
-                            )}
-                            {error && (
-                              <p className="error" role="alert">
-                                {error}
-                              </p>
-                            )}
-                            {section === "clients" && <Clients me={me} />}
-                            {section === "products" && <Products me={me} />}
-                            {section === "access" && <Access />}
-                            {section === "catalog_queue" && <CatalogQueue />}
-                            {section === "my_day" && <MyDay me={me} />}
-                            {section === "chat" && (
-                              <TellUnread.Provider value={tellUnread}>
-                                <Chat
-                                  key={chatTurn}
-                                  me={me}
-                                  start={chatStart ?? { id: null, text: "", kind: startView ?? "" }}
-                                />
-                              </TellUnread.Provider>
-                            )}
-                            {section === "console" && <Console />}
-                            {section === "agent" && <Agent me={me} />}
-                            {section === "documents" && <Documents me={me} />}
-                            {section === "prices" && <Prices me={me} />}
-                            {section === "orders" && <Orders me={me} />}
-                            {section === "payments" && <Payments me={me} />}
-                            {section === "audit" && <Audit me={me} />}
-                            {section === "stock" && <Stock me={me} />}
-                            {section === "reports" && <Reports me={me} />}
-                            {section === "campaigns" && <Campaigns />}
-                            {section === "site" && <Site />}
-                            {section === "samples" && <Samples me={me} />}
-                            {section === "claims" && <Claims me={me} />}
-                            {section && !BUILT.includes(section) && (
-                              <>
-                                <PageTitle />
-                                <p>{t.sectionInWork}</p>
-                              </>
-                            )}
-                            {!section && <p>{t.noSections}</p>}
-                          </main>
-                        </StartView.Provider>
-                      </ViewsSlot.Provider>
-                    </GoView.Provider>
-                  </OpenOrder.Provider>
-                  {orderOpen !== null && (
-                    <OrderWindow
-                      key={orderOpen}
-                      me={me}
-                      orderId={orderOpen}
-                      onOpen={setOrderOpen}
-                      onClose={() => setOrderOpen(null)}
-                    />
-                  )}
-                  {clientOpen !== null && (
-                    <ClientWindow
-                      key={`client-${clientOpen}`}
-                      me={me}
-                      clientId={clientOpen}
-                      onClose={() => setClientOpen(null)}
-                    />
-                  )}
-                </OpenClient.Provider>
-              </OpenSection.Provider>
-            </OpenDialog.Provider>
-          </PageHeading.Provider>
-        </MenuCodes.Provider>
+        <CardTurn.Provider value={cardTurn}>
+          <MenuCodes.Provider value={me.menu}>
+            <PageHeading.Provider value={title}>
+              <OpenDialog.Provider value={openDialog}>
+                <OpenSection.Provider value={pick}>
+                  <OpenClient.Provider value={me.menu.includes("clients") ? setClientOpen : null}>
+                    <OpenOrder.Provider value={me.menu.includes("orders") ? setOrderOpen : null}>
+                      <GoView.Provider value={goView}>
+                        <ViewsSlot.Provider value={setViews}>
+                          <StartView.Provider value={startView}>
+                            <main className={pageClass(section)} key={section}>
+                              {/* Склад (S64): отметки без связи ждут и уходят на сервер в любом разделе. */}
+                              {!me.viewed && me.actions.includes("orders.ship") && (
+                                <StockOutbox who={me.id} />
+                              )}
+                              {error && (
+                                <p className="error" role="alert">
+                                  {error}
+                                </p>
+                              )}
+                              {section === "clients" && <Clients me={me} />}
+                              {section === "products" && <Products me={me} />}
+                              {section === "access" && <Access />}
+                              {section === "catalog_queue" && <CatalogQueue />}
+                              {section === "my_day" && <MyDay me={me} />}
+                              {section === "chat" && (
+                                <TellUnread.Provider value={tellUnread}>
+                                  <Chat
+                                    key={chatTurn}
+                                    me={me}
+                                    start={
+                                      chatStart ?? { id: null, text: "", kind: startView ?? "" }
+                                    }
+                                  />
+                                </TellUnread.Provider>
+                              )}
+                              {section === "console" && <Console />}
+                              {section === "agent" && <Agent me={me} />}
+                              {section === "documents" && <Documents me={me} />}
+                              {section === "prices" && <Prices me={me} />}
+                              {section === "orders" && <Orders me={me} />}
+                              {section === "payments" && <Payments me={me} />}
+                              {section === "audit" && <Audit me={me} />}
+                              {section === "stock" && <Stock me={me} />}
+                              {section === "reports" && <Reports me={me} />}
+                              {section === "campaigns" && <Campaigns />}
+                              {section === "site" && <Site />}
+                              {section === "samples" && <Samples me={me} />}
+                              {section === "claims" && <Claims me={me} />}
+                              {section && !BUILT.includes(section) && (
+                                <>
+                                  <PageTitle />
+                                  <p>{t.sectionInWork}</p>
+                                </>
+                              )}
+                              {!section && <p>{t.noSections}</p>}
+                            </main>
+                          </StartView.Provider>
+                        </ViewsSlot.Provider>
+                      </GoView.Provider>
+                    </OpenOrder.Provider>
+                    {orderOpen !== null && (
+                      <OrderWindow
+                        key={orderOpen}
+                        me={me}
+                        orderId={orderOpen}
+                        onOpen={setOrderOpen}
+                        onClose={() => setOrderOpen(null)}
+                      />
+                    )}
+                    {clientOpen !== null && (
+                      <ClientWindow
+                        key={`client-${clientOpen}`}
+                        me={me}
+                        clientId={clientOpen}
+                        onClose={() => {
+                          setClientOpen(null);
+                          setCardTurn((value) => value + 1);
+                        }}
+                      />
+                    )}
+                  </OpenClient.Provider>
+                </OpenSection.Provider>
+              </OpenDialog.Provider>
+            </PageHeading.Provider>
+          </MenuCodes.Provider>
+        </CardTurn.Provider>
         <UndoBar place={section} />
         <nav className="tabbar glass" aria-label={t.navLabel}>
           {tabs.map((code) => (

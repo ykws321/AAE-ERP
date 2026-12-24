@@ -69,7 +69,7 @@ describe("заказы в карточке клиента", () => {
   };
   const card = async (change: object) => {
     orders = { ...base, ...change };
-    await show(OrdersPart, { clientId: 3, onOpen: () => {} });
+    await show(OrdersPart, { clientId: 3, turn: 0, onOpen: () => {} });
   };
 
   it("долг и лимит объяснены на экране: на телефоне мыши нет", async () => {
