@@ -426,6 +426,7 @@ export function ClaimWindow(props: {
                 `${c.owner}: ${item.owner}`,
                 momentFact(c.created, item.created_at),
                 decisionMoment(item),
+                momentFact(c.done, item.executed_at),
                 momentFact(c.told, item.told_at),
               ]
                 .filter(Boolean)

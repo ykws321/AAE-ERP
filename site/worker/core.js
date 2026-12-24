@@ -144,11 +144,20 @@ export const problem = (code, status) => json({ error: code }, status);
 
 const clean = (value, max) => String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, max);
 
+// Полный номер, как его читает CRM: «+7 701 …», «8 701 …», «701 …», «727 …». Номер другой страны — с «+».
+// «255-66-77» CRM не наберёт: код города знает только клиент, и спросить его можно только здесь.
+export function fullPhone(text) {
+  if (!/^[+\d\s()\-]+$/.test(text)) return false;
+  const d = digits(text);
+  if (!/^\s*\+/.test(text)) return /^[78]?[79]\d{9}$/.test(d);
+  return d[0] === "7" ? /^7[79]\d{9}$/.test(d) : d.length >= 11 && d.length <= 15;
+}
+
 // Заявка с сайта: поля, длина, товары из каталога. Ответ: { lead } или { error }.
 export function checkLead(body, content) {
   if (!body || typeof body !== "object") return { error: "bad_request" };
   const phone = clean(body.phone, 40);
-  if (digits(phone).length < 7 || digits(phone).length > 15 || !/^[+\d\s()\-]+$/.test(phone)) return { error: "phone" };
+  if (!fullPhone(phone)) return { error: "phone" };
   const products = new Map((content.products || []).map((p) => [p.id, p]));
   const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
   const items = [];

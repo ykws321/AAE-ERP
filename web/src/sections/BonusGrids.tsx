@@ -560,6 +560,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                     {gridPeriod(item)}
                     {DOT}
                     {b.rulesCount(item.rules.length)}
+                    {item.activated_by && `${DOT}${b.startedBy(item.activated_by)}`}
                   </p>
                 </div>
                 <div className="bonus-actions">

@@ -1122,6 +1122,12 @@ export const t = {
     merge_file: "Повтор в\u00a0файле",
     skip: "Пустая строка",
   } as Record<string, string>,
+  // Чем строка файла совпала с клиентом: телефон, БИН или вся строка.
+  importMatches: {
+    phone: "Совпал телефон",
+    bin: "Совпал БИН",
+    row: "Совпала вся строка",
+  } as Record<string, string>,
   importProblems: {
     empty: "Пустая строка",
     no_phone: "Нет телефона",
@@ -1730,6 +1736,11 @@ export const t = {
     noLessons: "Уроков нет.",
     nothingFound: "По этому запросу уроков нет.",
     forAllSkills: "Все скиллы",
+    // Урок меняет ответы агента клиентам: видно, кто это решил.
+    switched: {
+      on: (name: string, at: string) => `Кто включил: ${name}, ${at}`,
+      off: (name: string, at: string) => `Кто выключил: ${name}, ${at}`,
+    },
     waiting: "Модель готовит урок.",
     empty: "В комментарии нет совета. Владелец платформы может написать урок сам.",
     comment: "Комментарий РОП",
@@ -3180,6 +3191,7 @@ export const t = {
     rangeText: (status: string, since: string, until: string) =>
       `${status}:\u00a0${since}–${until}`,
     rulesCount: (count: number) => `Правил:\u00a0${formatCount(count)}`,
+    startedBy: (name: string) => `Кто ввёл в\u00a0работу:\u00a0${name}`,
     name: "Название сетки",
     rule: (number: number) => `Правило ${number}`,
     addRule: "Добавить правило",
@@ -3689,7 +3701,9 @@ export const t = {
     leadsHint:
       "CRM забирает заявки с сайта каждые 2\u00a0минуты: клиент, сделка «Новый клиент», заметка с товарами. Здесь последние 30, раньше\u00a0— в разделе «Клиенты».",
     leadsAt: "Последний опрос сайта:",
-    leadNoCard: "Нет карточки: номер неверный",
+    // Номер не разобран: карточка есть, а номер стоит в её заметке.
+    leadBadPhone: "Номер с\u00a0ошибкой",
+    leadNoCard: "Карточки нет",
     leadsPoll: "Забрать заявки сейчас",
     leadsTaken: (count: number) =>
       count ? `Новых заявок:\u00a0${formatCount(count)}` : "Новых заявок нет.",
@@ -4064,6 +4078,7 @@ export const t = {
         "1\u00a0раз в месяц CRM готовит черновик кампании: каждый клиент получает свои товары за 90\u00a0дней и 3 рекомендации с ценой своего типа цен. Клиент без типа цен пропущен. Запускает маркетолог.",
     } as Record<string, string>,
     autoOn: "Включено",
+    autoLast: "Последнее",
     autoOff: "Выключено",
     autoAds: "Реклама",
     autoStats: (sent: number, skipped: number, days: number, lost = 0) =>
@@ -4213,6 +4228,7 @@ export const t = {
     created: "Принята",
     due: "Решить\u00a0до",
     decided: "Решено",
+    done: "Исполнено",
     late: "Срок решения прошёл",
     inDeal: "Этап меняется в самой претензии.",
     waitYou: (count: number) => `Претензий ждут вас:\u00a0${formatCount(count)}`,

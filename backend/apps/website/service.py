@@ -25,6 +25,7 @@ from apps.agent import service as agent
 from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.clients import service as clients
+from apps.clients.models import Client
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
@@ -559,6 +560,8 @@ def asks() -> list[dict]:
 
 def _lead_note(lead: Lead) -> str:
     parts = [f"Заявка с сайта {timezone.localtime(lead.sent_at or lead.created_at):%d.%m.%Y %H:%M}"]
+    if lead.problem:
+        parts.append(f"Номер с ошибкой: {lead.phone}")
     if lead.name:
         parts.append(lead.name)
     if lead.company:
@@ -591,6 +594,25 @@ def _sent_at(value):
     return moment if moment and timezone.is_aware(moment) else None
 
 
+def _client(lead: Lead) -> Client:
+    """Клиент заявки. Номер не разобран — карточка без телефона, номер стоит в заметке: заявка
+    лежала в разделе «Сайт», которого отдел продаж не видит, и ей никто не звонил (D-294)."""
+    names = [lead.company or lead.name or lead.phone, lead.phone]
+    contacts = [{"phone": lead.phone, "name": lead.name}]
+    try:
+        known = clients.find_by_phone(lead.phone)
+        if known is not None:
+            return known
+    except ApiProblem as problem:
+        lead.problem = problem.code
+        contacts = []
+        names = [lead.company or lead.name or f"Заявка с сайта: {lead.phone}", "Заявка с сайта"]
+    try:
+        return clients.create_client({"name": names[0], "contacts": contacts}, actor=None)
+    except ApiProblem:
+        return clients.create_client({"name": names[1], "contacts": contacts}, actor=None)
+
+
 def _take(raw: dict) -> Lead:
     lead = Lead(
         key=str(raw["id"])[:80],
@@ -604,14 +626,7 @@ def _take(raw: dict) -> Lead:
     )
     with transaction.atomic():
         try:
-            client = clients.find_by_phone(lead.phone)
-            if client is None:
-                card = {"name": lead.company or lead.name or lead.phone,
-                        "contacts": [{"phone": lead.phone, "name": lead.name}]}  # fmt: skip
-                try:
-                    client = clients.create_client(card, actor=None)
-                except ApiProblem:
-                    client = clients.create_client({**card, "name": lead.phone}, actor=None)
+            client = _client(lead)
             lead.client = client
             lead.deal = deals.open_lead(client, source="site")
         except ApiProblem as problem:

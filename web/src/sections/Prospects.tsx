@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { MessageCircle, Pencil, Plus, RotateCcw, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
+import { instagramHref, mailHref, placeHref, siteHref } from "../links";
 import { problemText, refusal, useAgain, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
 import { useKept } from "../place";
@@ -29,6 +30,7 @@ import {
 } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
+import OutLink from "./OutLink";
 import PhoneLink from "./PhoneLink";
 
 const API = "/api/v1/prospects";
@@ -317,8 +319,26 @@ function ProspectCard(props: {
       <p className="num">
         {(row.whatsapp || row.phone) && <PhoneLink phone={row.whatsapp || row.phone} />}
         {(row.whatsapp || row.phone) && row.instagram && DOT}
-        {row.instagram && `@${row.instagram}`}
+        {row.instagram && (
+          <OutLink href={instagramHref(row.instagram)}>{`@${row.instagram}`}</OutLink>
+        )}
       </p>
+      {/* Подходит ли компания, видно на её сайте: CRM знала адрес и не показывала его. */}
+      {row.site && (
+        <p>
+          <OutLink href={siteHref(row.site)}>{row.site.replace(/^https?:\/\/|\/$/gi, "")}</OutLink>
+        </p>
+      )}
+      {row.email && (
+        <p>
+          <OutLink href={mailHref(row.email)}>{row.email}</OutLink>
+        </p>
+      )}
+      {row.address && (
+        <p>
+          <OutLink href={placeHref(row.city, row.address)}>{row.address}</OutLink>
+        </p>
+      )}
       {!row.fit && row.reasons.length > 0 && (
         <p className="muted">
           {p.notFit(row.reasons.map((code) => p.reasons[code] ?? code).join(", "))}

@@ -241,6 +241,8 @@ export default function ImportWizard({
                       ? `: ${row.parsed.target_text}`
                       : ""}
                   </span>
+                  {/* Название другое, а клиент тот же: чем они совпали, решает доверие к загрузке. */}
+                  {row.matched_by && <small>{t.importMatches[row.matched_by]}</small>}
                   {row.problems
                     .filter((code) => code !== "empty")
                     .map((code) => (

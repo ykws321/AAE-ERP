@@ -26,7 +26,7 @@ import {
   VARIANT_METRICS,
   withCondition,
 } from "../campaigns";
-import { DOT, formatCount, formatStamp } from "../format";
+import { DOT, formatCount, formatStamp, momentFact } from "../format";
 import {
   afterMove,
   freshText,
@@ -968,6 +968,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
                   row.drafts === null
                     ? c.autoStats(row.sent, row.skipped, data.days, row.lost)
                     : c.autoDrafts(row.drafts, data.days),
+                  momentFact(c.autoLast, row.last_sent_at),
                   row.ads ? c.autoAds : "",
                   row.channel,
                 ]

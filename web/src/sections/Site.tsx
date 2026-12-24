@@ -55,6 +55,7 @@ import { errorText, t } from "../strings";
 import { Empty, ErrorLine, FaultLine, Modal, NoteLine, Reading, SectionHead } from "../ui";
 import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
+import LinkedText from "./LinkedText";
 import PhoneLink from "./PhoneLink";
 
 const API = "/api/v1/site";
@@ -1194,15 +1195,18 @@ function LeadsPart({ state }: { state: SiteState }) {
             {row.items.length > 0 && (
               <p>{row.items.map((item) => `${item.name}\u00a0×\u00a0${item.qty}`).join("; ")}</p>
             )}
-            {row.comment && <p className="muted">{row.comment}</p>}
-            {row.problem ? (
-              <span className="badge site-bad">{s.leadNoCard}</span>
-            ) : (
-              row.client && (
-                <small>
-                  <ClientName id={row.client_id} name={row.client} />
-                </small>
-              )
+            {row.comment && (
+              <p className="muted">
+                <LinkedText text={row.comment} />
+              </p>
+            )}
+            {row.problem && (
+              <span className="badge site-bad">{row.client ? s.leadBadPhone : s.leadNoCard}</span>
+            )}
+            {row.client && (
+              <small>
+                <ClientName id={row.client_id} name={row.client} />
+              </small>
             )}
           </li>
         ))}

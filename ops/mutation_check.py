@@ -1696,6 +1696,12 @@ MUTATIONS = [
     ),
     # Заказы в карточке клиента (T62, круг 66): число — только тех, что видит сотрудник.
     ("apps/orders/service.py", '"orders_total": own.count(),', '"orders_total": len(last),'),
+    # Заявка с сайта с негодным номером (D-294): карточка и сделка есть, номер — в заметке.
+    (
+        "apps/website/service.py",
+        "        lead.problem = problem.code\n        contacts = []",
+        "        lead.problem = problem.code",
+    ),
     # Кто не видит переписку клиентов (D-293): имена номеров — тому, кто видит все номера.
     (
         "apps/channels/service.py",

@@ -635,13 +635,31 @@ def test_marketer_takes_leads_now(client, make_user, site):
     assert poll()[-1] == "site_key_missing"
 
 
-def test_lead_with_a_bad_phone_is_kept_without_a_card(site):
+def test_lead_with_a_bad_phone_goes_to_the_sales_like_any_other(site, make_user):
+    """Клиент ошибся в номере: заявка лежала в «Сайте», которого отдел продаж не видит (T62)."""
+    from apps.deals import service as deals
     from apps.website import service
 
-    site.leads = [{**LEAD, "phone": "12"}]
-    assert service.take_leads() == 1
-    lead = Lead.objects.get()
-    assert (lead.client_id, lead.problem) == (None, "bad_phone")
+    head = make_user(email="head@example.kz", role=Role.SALES_HEAD)
+    blank = {"company": "", "name": "", "comment": "", "items": []}
+    site.leads = [{**LEAD, "phone": "255-66-77"},
+                  {**LEAD, "id": "no-name", "phone": "12", **blank}]  # fmt: skip
+    assert service.take_leads() == 2
+    first, second = Lead.objects.order_by("id")
+    assert (first.problem, second.problem) == ("bad_phone", "bad_phone")
+    assert (first.client.name, second.client.name) == ("Пекарня Солнце", "Заявка с сайта: 12")
+    assert not first.client.contacts.exists()
+    # Номер не потерян: его и слова клиента читает менеджер в карточке.
+    assert "Номер с ошибкой: 255-66-77. Айгерим. Пекарня Солнце. Товары:" in first.client.note
+    # Сделка без менеджера стоит на «Моём дне» РОП, как любая другая.
+    free = {deal.pk for deal in deals.my_day(head)["free"]}
+    assert {first.deal_id, second.deal_id} <= free
+    # Тот же номер в новой заявке — тот же клиент: второй карточки нет.
+    site.leads = [{**LEAD, "id": "good", "company": "Кафе"}, {**LEAD, "id": "again"}]
+    service.take_leads()
+    good, again = Lead.objects.get(key="good"), Lead.objects.get(key="again")
+    assert "Номер с ошибкой" not in good.client.note
+    assert again.client_id == good.client_id
 
 
 def test_poll_waits_for_the_site_address_and_key(site):

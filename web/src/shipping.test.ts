@@ -41,7 +41,15 @@ const [PAST, FUTURE] = ["2020-02-03", "2199-12-31"];
 const AT = "2026-12-01T08:05:00Z";
 const row = (more: object = {}) =>
   ({
-    ...{ id: 7, client_id: 3, client_name: "Проба", stage: "reserve", stage_at: AT, owner: "Дана" },
+    ...{
+      id: 7,
+      client_id: 3,
+      client_name: "Проба",
+      stage: "reserve",
+      client_city: "Астана",
+      stage_at: AT,
+      owner: "Дана",
+    },
     ...{ total: "0", reasons: [], missing: 0, supply: "", packed: false, shipped: false },
     ...{ due_on: null, deferral_days: 0, reserve_released: false, returned: false },
     ...{ ship_on: null, ship_way: "", ship_to: "", ...more },
@@ -164,8 +172,10 @@ describe("окно заказа", () => {
     expect(clean(line()!.textContent!)).toBe(clean(`${s.on(formatDate(FUTURE))} · ${s.noPlace}`));
     expect(line()!.className).not.toContain("late");
     await act(async () => root.render(null));
-    await open({ actions: ["pack"], ship_way: "pickup" });
+    // Самовывоз выбрали после доставки: прежний адрес заказ помнит, а строка его не пишет.
+    await open({ actions: ["pack"], ship_way: "pickup", ship_to: "Абая 5" });
     expect(line()!.textContent).toBe("Самовывоз"); // «день не назван» — дело менеджера
+    expect(line()!.querySelector("a")).toBeNull();
   });
 
   test("форма берёт прежний адрес и отправляет день, способ и место", async () => {
@@ -185,6 +195,12 @@ describe("окно заказа", () => {
   test("самовывоз не спрашивает адрес, пустой день — без дня", async () => {
     await open({ ship_way: "delivery", ship_to: "Абая 5" });
     expect(clean(line()!.textContent!)).toBe(clean(`${s.noDay} · Доставка: Абая 5${s.edit}`));
+    // Адрес открывает карту: водителю его не переписывают (T62, круг 84).
+    const map = line()!.querySelector("a")!;
+    expect([map.textContent, decodeURIComponent(map.href)]).toEqual([
+      "Абая 5",
+      "https://www.google.com/maps/search/?api=1&query=Астана, Абая 5",
+    ]);
     await press(s.edit);
     expect(document.querySelector("form input[list]")).not.toBeNull();
     await press(t.orderWays.pickup);

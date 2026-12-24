@@ -4,6 +4,7 @@ import { Pencil, Plus, X } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatStamp } from "../format";
+import { mailHref, placeHref, siteHref } from "../links";
 import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
@@ -19,6 +20,7 @@ import ClientName from "./ClientName";
 import DealWindow from "./DealWindow";
 import WriteButton from "./WriteButton";
 import LinkedText from "./LinkedText";
+import OutLink from "./OutLink";
 import PhoneLink from "./PhoneLink";
 import LeadForm from "./LeadForm";
 import ActPart from "./ActPart";
@@ -169,12 +171,12 @@ export default function ClientCard(props: {
   }
 
   const card = t.clients.card;
-  const facts: [string, string][] = [
+  const facts: [string, string, ((value: string) => string)?][] = [
     [card.contactPerson, client.contact_person],
     [card.activity, client.activity],
-    [card.address, client.address],
-    [card.email, client.email],
-    [card.site, client.site],
+    [card.address, client.address, (value) => placeHref(client.city, value)],
+    [card.email, client.email, mailHref],
+    [card.site, client.site, siteHref],
     [card.bin, client.bin],
     [card.manager, client.manager_name || client.owner_name],
     [card.lastContact, formatDate(client.last_contact_on)],
@@ -296,10 +298,12 @@ export default function ClientCard(props: {
       )}
       {known.length > 0 && (
         <dl className="facts">
-          {known.map(([title, value]) => (
+          {known.map(([title, value, href]) => (
             <div key={title}>
               <dt>{title}</dt>
-              <dd>{value}</dd>
+              <dd>
+                <OutLink href={href ? href(value) : ""}>{value}</OutLink>
+              </dd>
             </div>
           ))}
         </dl>
