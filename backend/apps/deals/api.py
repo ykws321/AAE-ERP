@@ -460,6 +460,14 @@ def outcome(request, deal_id: int, body: OutcomeIn):
     return _full(service.get_deal(request.user, deal.pk), request.user)
 
 
+class TakerOut(Schema):
+    id: int
+    name: str
+    deals: int
+    away: bool
+    closed: int  # раздача: клиентов, чью переписку он не видит
+
+
 class WorkOut(Schema):
     user_id: int
     name: str
@@ -469,10 +477,39 @@ class WorkOut(Schema):
     orders: int
     waiting: int
     samples: int
+    active: bool
+    people: list[TakerOut]
 
 
 class TransferIn(Schema):
     to_id: int
+    on_leave: bool = False
+    until: date | None = None
+
+
+class SpreadIn(Schema):
+    to_ids: list[int]
+
+
+class SpreadPart(Schema):
+    id: int
+    name: str
+    deals: int
+    closed: int
+
+
+class SpreadOut(Schema):
+    people: list[SpreadPart]
+    handovers: list[int]
+
+
+class BackOut(Schema):
+    deals: int
+    tasks: int
+    rhythm: int
+    orders: int
+    waiting: int
+    samples: int
 
 
 class MovedOut(Schema):
@@ -483,6 +520,7 @@ class MovedOut(Schema):
     waiting: int
     samples: int
     closed: int  # клиентов, чью переписку новый сотрудник не видит
+    handover: int | None  # запись передачи: по ней работу возвращают
 
 
 @router.get("/work/{owner_id}", response=WorkOut)
@@ -498,7 +536,26 @@ def work_of(request, owner_id: int):
 @require_action("deals.all")
 def transfer_work(request, owner_id: int, body: TransferIn):
     """Передача работы сотрудника другому: право руководителя (S48)."""
-    return service.transfer_work(request.user, owner_id, body.to_id, request=request)
+    return service.transfer_work(
+        request.user, owner_id, body.to_id,
+        on_leave=body.on_leave, until=body.until, request=request,
+    )  # fmt: skip
+
+
+@router.post("/free/spread", response=SpreadOut)
+@require_section("clients")
+@require_action("deals.all")
+def spread(request, body: SpreadIn):
+    """Сделки без менеджера — нескольким людям поровну (D-303)."""
+    return service.spread(request.user, body.to_ids, request=request)
+
+
+@router.post("/handovers/{handover_id}/return", response=BackOut)
+@require_section("clients")
+@require_action("deals.all")
+def give_back(request, handover_id: int):
+    """Вернуть переданную работу (D-302)."""
+    return service.give_back(request.user, handover_id, request=request)
 
 
 @router.post("/{deal_id}/owner", response=DealFull)

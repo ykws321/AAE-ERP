@@ -13,7 +13,7 @@ from apps.catalog.models import Product
 from apps.channels.models import Channel, Dialog, Member
 from apps.clients.models import Client
 from apps.deals import service as deals
-from apps.deals.models import Deal, Rhythm, Task
+from apps.deals.models import Deal, Handover, Rhythm, Task
 from apps.demand.models import Waiting
 from apps.orders import service as orders
 from apps.orders.models import Order
@@ -93,11 +93,17 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     assert preview.status_code == 200, preview.content
     # Сделки: 2 открытые. Задачи: своя и помощника на сделке, своя на чужой сделке.
     expected = {"deals": 2, "tasks": 3, "rhythm": 1, "orders": 1, "waiting": 2, "samples": 2}
-    assert preview.json() == {"user_id": staff["m1"].pk, "name": "Тимур", **expected}
+    people = [{"id": staff[who].pk, "name": name, "deals": held, "away": False, "closed": 0}
+              for who, name, held in (("head", "head@example.kz", 0), ("m2", "Алия", 1),
+                                      ("lead", "Ерлан", 0))]  # fmt: skip
+    assert preview.json() == {"user_id": staff["m1"].pk, "name": "Тимур", "active": True,
+                              "people": people, **expected}  # fmt: skip
     url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
     body = {"to_id": staff["m2"].pk}
     moved = post_json(client, url, body)
-    assert (moved.status_code, moved.json()) == (200, {**expected, "closed": 0})
+    row = Handover.objects.get()
+    assert (moved.status_code, moved.json()) == (
+        200, {**expected, "closed": 0, "handover": row.pk})  # fmt: skip
 
     def owner(item):
         item.refresh_from_db()
@@ -121,7 +127,8 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     ]
     # Повтор ничего не переносит: работы у сотрудника нет.
     again = post_json(client, url, body).json()
-    assert set(again) == {*expected, "closed"} and not any(again.values())
+    assert set(again) == {*expected, "closed", "handover"} and not any(again.values())
+    assert Handover.objects.count() == 1
 
 
 def test_transfer_checks_people_and_rights(client, staff, work):
@@ -179,9 +186,11 @@ def test_leads_without_a_manager_are_seen_and_handed_over(client, staff, work):
     assert first["overdue"] + first["today"] == 1
     url = f"{DEALS}/work/0"
     expected = {"deals": 2, "tasks": 1, "rhythm": 0, "orders": 0, "waiting": 0, "samples": 0}
-    assert client.get(url).json() == {"user_id": 0, "name": "", **expected}
+    seen = client.get(url).json()
+    assert len(seen.pop("people")) == 4
+    assert seen == {"user_id": 0, "name": "", "active": True, **expected}
     moved = post_json(client, f"{url}/transfer", {"to_id": staff["m2"].pk}).json()
-    assert moved == {**expected, "closed": 0}
+    assert moved == {**expected, "closed": 0, "handover": Handover.objects.get().pk}
     assert set(Deal.objects.filter(pk__in=(old.pk, new.pk)).values_list("owner", flat=True)) == {
         staff["m2"].pk
     }

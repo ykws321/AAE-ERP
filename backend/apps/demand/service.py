@@ -179,9 +179,15 @@ def open_of(owner_id: int):
     return Waiting.objects.filter(owner_id=owner_id, state__in=OPEN)
 
 
-def transfer_open(owner_id: int, to_id: int) -> int:
-    """Передача работы: о приходе товара клиенту скажет новый сотрудник. Число записей."""
-    return open_of(owner_id).update(owner_id=to_id)
+def transfer_open(owner_id: int, to_id: int, only=None) -> list[int]:
+    """Передача работы: о приходе товара клиенту скажет новый сотрудник. Номера записей.
+    only — условие, что вернуть: остальное человек вёл сам (D-302)."""
+    rows = open_of(owner_id)
+    if only is not None:
+        rows = rows.filter(only)
+    moved = list(rows.select_for_update().values_list("pk", flat=True))
+    open_of(owner_id).filter(pk__in=moved).update(owner_id=to_id)
+    return moved
 
 
 def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting:

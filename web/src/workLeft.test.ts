@@ -22,6 +22,8 @@ const FULL = {
   orders: 4,
   waiting: 5,
   samples: 6,
+  active: true,
+  people: [{ id: 8, name: "Алия", deals: 3, away: false }],
 };
 const NONE = { ...FULL, deals: 0, tasks: 0, rhythm: 0, orders: 0, waiting: 0, samples: 0 };
 const answer = (body: unknown, status = 200) =>

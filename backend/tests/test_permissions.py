@@ -265,7 +265,8 @@ def test_every_route_names_its_section():
                 if full.startswith("/deals"):
                     action = getattr(operation.view_func, "action", None)
                     # Передача сделки и всей работы сотрудника — право руководителя (S48).
-                    lead = full.endswith("/owner") or full.startswith("/deals/work")
+                    whole = ("/deals/work", "/deals/free", "/deals/handovers")
+                    lead = full.endswith("/owner") or full.startswith(whole)
                     wanted = "deals.all" if lead else "deals.work"
                     # Настройку воронок меняет РОП (S24). Читать её может отдел продаж.
                     if full == "/deals/settings" and "POST" in operation.methods:

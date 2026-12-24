@@ -17,6 +17,7 @@ const net = vi.hoisted(() => ({
   refuse: false,
   day: {},
   closed: null as string | null,
+  breakAt: "",
 }));
 vi.mock("./api", async (load) => ({
   ...(await load<typeof import("./api")>()),
@@ -26,14 +27,23 @@ vi.mock("./api", async (load) => ({
     if (path.endsWith("/deals/meta"))
       return Promise.resolve({ people: [{ id: 22, name: "Алия" }], funnels: {} });
     const work = { deals: 7, tasks: 7, rhythm: 0, orders: 0, waiting: 0, samples: 0 };
-    return Promise.resolve({ user_id: 0, name: "", ...work });
+    const people = [
+      { id: 22, name: "Алия", deals: 1, away: false },
+      { id: 23, name: "Ержан", deals: 0, away: false, closed: 2 },
+      { id: 24, name: "Тимур", deals: 0, away: true },
+    ];
+    return Promise.resolve({ user_id: 0, name: "", active: true, people, ...work });
   },
   postJson: (path: string, body: unknown) => {
     net.posts.push([path.replace("/api/v1", ""), body]);
+    if (net.breakAt && path.endsWith(net.breakAt)) return Promise.reject(new Error("нет связи"));
     if (net.refuse) return Promise.reject(new ApiError(422, "bad_owner"));
     const given = { client: "Лид 2", owner: "Алия", closed_chat: net.closed };
-    const moved = { deals: 7, tasks: 7, rhythm: 0, orders: 0, waiting: 0, samples: 0, closed: 3 };
-    return Promise.resolve(path.endsWith("/transfer") ? moved : given);
+    const people = [
+      { id: 22, name: "Алия", deals: 4, closed: 0 },
+      { id: 23, name: "Ержан", deals: 3, closed: 2 },
+    ];
+    return Promise.resolve(path.endsWith("/spread") ? { people, handovers: [11, 12] } : given);
   },
 }));
 
@@ -60,7 +70,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
-  Object.assign(net, { posts: [], refuse: false, closed: null });
+  Object.assign(net, { posts: [], refuse: false, closed: null, breakAt: "" });
   Object.assign(seen, { more: 0, open: [], changed: 0, blind: [] });
 });
 
@@ -190,19 +200,51 @@ test("видно 5 сделок, остальные — по кнопке, а д
   expect(seen.more).toBe(1);
 });
 
-test("все сразу уходят 1 менеджеру: окно говорит о сделках, а не о работе сотрудника", async () => {
+test("лиды раздают нескольким людям поровну, раздачу можно вернуть", async () => {
   await show(day(5, 7));
   await press(t.day.freeAll);
   const dialog = document.querySelector("dialog")!;
-  expect(dialog.textContent).toContain(t.roleDay.transferFree);
-  expect(dialog.textContent).toContain(t.roleDay.transferFreeHint);
+  expect(dialog.textContent).toContain(t.roleDay.spread);
+  expect(dialog.textContent).toContain(t.roleDay.spreadHint);
   expect(dialog.textContent).not.toContain(t.roleDay.transferHint);
-  await pick(dialog.querySelector("select")!, "22");
-  await press(t.roleDay.transferDo);
-  expect(net.posts).toEqual([["/deals/work/0/transfer", { to_id: 22 }]]);
-  expect(document.querySelector("dialog .alert-line")!.textContent).toContain(
-    t.roleDay.transferClosed(3),
+  expect(button(t.roleDay.spreadDo)!.disabled).toBe(true);
+  const boxes = [...dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+  // Отпускник стоит в списке, но взять работу не может.
+  expect(boxes.map((box) => box.disabled)).toEqual([false, false, true]);
+  // Кто не увидит чат, видно до раздачи.
+  expect([...dialog.querySelectorAll("label .late")].map((one) => one.textContent)).toEqual([
+    t.roleDay.takerBlind(2),
+  ]);
+  await act(async () => boxes[0].click());
+  expect(dialog.textContent).toContain(t.roleDay.spreadEach(7, 7));
+  await act(async () => boxes[1].click());
+  expect(dialog.textContent).toContain(t.roleDay.spreadEach(3, 4));
+  await press(t.roleDay.spreadDo);
+  expect(net.posts).toEqual([["/deals/free/spread", { to_ids: [22, 23] }]]);
+  const people = [
+    { name: "Алия", deals: 4 },
+    { name: "Ержан", deals: 3 },
+  ];
+  expect(dialog.textContent).toContain(t.roleDay.spreadDone(people));
+  expect(dialog.querySelector(".alert-line")!.textContent).toContain(
+    t.roleDay.spreadClosed("Ержан", 2),
   );
+  expect(dialog.querySelector(".alert-line")!.textContent).not.toContain("Алия");
+  // Связь пропала на второй записи: повтор возвращает только её.
+  net.posts = [];
+  net.breakAt = "/deals/handovers/12/return";
+  await press(t.undo.back);
+  expect(net.posts.map(([path]) => path)).toEqual([
+    "/deals/handovers/11/return",
+    "/deals/handovers/12/return",
+  ]);
+  expect(dialog.querySelector(".error")).toBeTruthy();
+  net.breakAt = "";
+  await press(t.undo.back);
+  expect(net.posts.at(-1)![0]).toBe("/deals/handovers/12/return");
+  expect(net.posts).toHaveLength(3);
+  expect(dialog.textContent).toContain(t.roleDay.transferUndone);
+  expect(button(t.undo.back)).toBeUndefined();
 });
 
 test("в нагрузке менеджеров сделки без менеджера названы, а не пустая строка", async () => {

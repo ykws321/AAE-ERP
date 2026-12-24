@@ -394,6 +394,15 @@ p.muted.hint {
 .task-list li > .badge {
   flex: none;
 }
+/* Предупреждение о нескольких людях: каждый с новой строки. */
+.alert-line > .line {
+  display: block;
+}
+/* «Вернуть работу» — 1 строка: сжимается описание, а не кнопка. */
+.leaves li > button {
+  flex: none;
+  white-space: nowrap;
+}
 .task-list li > b.num {
   flex: none;
   white-space: nowrap;
@@ -3260,6 +3269,8 @@ p.qr-done {
 }
 .choice small {
   font-size: var(--t-s);
+}
+.choice small:not(.late) {
   color: var(--ink-2);
 }
 .agent-runs {
@@ -6875,7 +6886,7 @@ button.stat-tile {
 .day-load td:first-child {
   white-space: normal;
 }
-.day-tile small.late,
+small.late,
 .late-line,
 .report-table td.late {
   color: var(--danger);

@@ -11,6 +11,7 @@ from django.db.models import (
     Count,
     Exists,
     ExpressionWrapper,
+    F,
     OuterRef,
     Q,
     Value,
@@ -29,7 +30,7 @@ from config.errors import ApiProblem
 from config.undo import can_undo, need_undo
 
 from . import funnels, rhythm
-from .models import Deal, Rhythm, Setting, Task
+from .models import Deal, Handover, Rhythm, Setting, Task
 
 # Чем журнал действий называет записи модуля (D-238).
 named(Deal, "client__name", seen="clients", rows=lambda user: visible(user))
@@ -57,6 +58,22 @@ def people() -> list:
             "first_name", "last_name", "email"
         )
     )
+
+
+def away() -> dict[int, int]:
+    """Кто передал работу на время и кому: сотрудник → тот, кто его замещает (D-302)."""
+    rows = Handover.objects.filter(away=True, returned_at=None).order_by("made_at", "id")
+    return dict(rows.values_list("source_id", "target_id"))
+
+
+def cover(person):
+    """Кто работает за человека сейчас: он сам или тот, кто его замещает."""
+    gone, seen = away(), set()
+    who = person.pk if person is not None else None
+    while who in gone and who not in seen:
+        seen.add(who)
+        who = gone[who]
+    return person if not seen else User.objects.filter(pk=who).first()
 
 
 def visible(user):
@@ -523,6 +540,8 @@ def reassign(user, deal_id: int, owner_id: int, *, request=None) -> Deal:
         before = deal.owner_id
         if before == owner.pk:
             return deal
+        if owner.pk in away():
+            raise ApiProblem(422, "owner_away")
         deal.owner = owner
         deal.save(update_fields=["owner", "updated_at"])
         deal.tasks.filter(state=Task.State.OPEN).update(assignee=owner)
@@ -584,6 +603,7 @@ def _doer(*people, to_head: bool = False):
     """Кому задача системы: первый из людей, кто ведёт сделки. Таких нет — РОП (T62).
 
     Отключённый и тот, кому сменили роль, задачу не увидят: она уходила им, и клиент ждал."""
+    people = [cover(one) for one in people]
     working = next((one for one in people if one is not None and _leads(one)), None)
     if working is not None and not to_head:
         return working
@@ -724,6 +744,18 @@ def _wait_terms(user):
     return rows.exclude(client_id__in=orders.clients_with_terms())
 
 
+def _free():
+    """Сделки без менеджера: сначала те, кому ещё не ответили, потом новые."""
+    rows = Deal.objects.filter(result=Deal.Result.OPEN, owner=None)
+    return (
+        rows.select_related("client", "owner")
+        .annotate(waits=_waits())
+        .order_by(
+            Case(When(funnel="new_client", stage="new", waits=False, then=0), default=1), "-id"
+        )
+    )
+
+
 def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     """Списки дня: сделки, которые ждут условий РОП, просроченные задачи, задачи на сегодня,
     новые лиды, сделки без менеджера, сделки без задачи.
@@ -748,14 +780,8 @@ def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     idle = idle.filter(has_task=False, waits=False)
     rows = deals.select_related("client", "owner")
     boss = has_action(user, "deals.all")
-    free = Deal.objects.filter(result=Deal.Result.OPEN, owner=None) if boss else deals.none()
     lists = {
-        # Сначала те, кому ещё не ответили, потом новые.
-        "free": free.select_related("client", "owner")
-        .annotate(waits=_waits())
-        .order_by(
-            Case(When(funnel="new_client", stage="new", waits=False, then=0), default=1), "-id"
-        ),
+        "free": _free() if boss else deals.none(),
         "terms": _wait_terms(user).select_related("client", "owner").order_by("stage_at", "id"),
         "overdue": tasks.filter(due_at__lt=now),
         "today": tasks.filter(due_at__gte=now, due_at__lt=end),
@@ -797,11 +823,21 @@ def load() -> list[dict]:
             "overdue": mine.filter(due_at__lt=now).count(),
             "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
         })  # fmt: skip
+    # Отключённый без сделок, но с заказами и образцами: работа стояла, и её не видел никто.
+    gone = User.objects.exclude(is_active=True, role__in=OWNER_ROLES)
+    for person in gone.exclude(pk__in=[row["user_id"] for row in out]).order_by("first_name"):
+        if any(_rest(person.pk).values()):
+            out.append({"user_id": person.pk, "name": person.get_full_name() or person.email,
+                        "active": False, "open": 0, "overdue": 0, "today": 0})  # fmt: skip
+    left = away()
+    for row in out:
+        row["away"] = row["active"] and row["user_id"] in left
+        row["rest"] = 0 if row["active"] else sum(_rest(row["user_id"]).values())
     # Сделки без менеджера — первой строкой: их передают так же, как работу сотрудника.
     deals, mine, _ = _work(NOBODY)
     if free := deals.count():
         out.insert(0, {
-            "user_id": NOBODY, "name": "", "active": True, "open": free,
+            "user_id": NOBODY, "name": "", "active": True, "open": free, "rest": 0, "away": False,
             "overdue": mine.filter(due_at__lt=now).count(),
             "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
         })  # fmt: skip
@@ -822,34 +858,105 @@ def _work(owner_id: int):
     return deals, tasks, Rhythm.objects.filter(owner_id=owner_id)
 
 
-def work_of(user, owner_id: int) -> dict:
-    """Что уйдёт при передаче работы сотрудника: сделки, задачи, ритм клиентов, заказы, лист
-    ожидания и образцы."""
+def _rest(owner_id: int) -> dict[str, int]:
+    """Работа, кроме сделок и задач: ритм клиентов, заказы, лист ожидания, образцы."""
     # Эти модули зовут сделки: импорт при вызове.
     from apps.demand import service as demand
     from apps.orders import service as orders
     from apps.samples import service as samples
+
+    if owner_id == NOBODY:
+        return {"rhythm": 0, "orders": 0, "waiting": 0, "samples": 0}
+    return {
+        "rhythm": Rhythm.objects.filter(owner_id=owner_id).count(),
+        "orders": orders.open_of(owner_id).count(),
+        "waiting": demand.open_of(owner_id).count(),
+        "samples": samples.open_of(owner_id).count(),
+    }
+
+
+def work_of(user, owner_id: int) -> dict:
+    """Что уйдёт при передаче работы сотрудника: сделки, задачи, ритм клиентов, заказы, лист
+    ожидания и образцы. people — кому отдать: сколько сделок у каждого и кто сам в отпуске.
+
+    У раздачи closed — сколько из этих клиентов человек не увидит в чате: РОП узнавал об этом
+    после раздачи."""
+    from apps.channels import service as channels  # каналы зовут сделки: импорт при вызове
 
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
     source = User.objects.filter(pk=owner_id).first()
     if source is None and owner_id != NOBODY:
         raise ApiProblem(404, "not_found")
-    deals, tasks, rhythms = _work(owner_id)
-    if source is None:
-        return {"user_id": NOBODY, "name": "", "deals": deals.count(), "tasks": tasks.count(),
-                "rhythm": 0, "orders": 0, "waiting": 0, "samples": 0}  # fmt: skip
-    return {"user_id": source.pk, "name": source.get_full_name() or source.email,
-            "deals": deals.count(), "tasks": tasks.count(), "rhythm": rhythms.count(),
-            "orders": orders.open_of(owner_id).count(),
-            "waiting": demand.open_of(owner_id).count(),
-            "samples": samples.open_of(owner_id).count()}  # fmt: skip
+    deals, tasks, _ = _work(owner_id)
+    gone = away()
+    buyers = set() if source else set(deals.values_list("client_id", flat=True))
+    held = dict(
+        Deal.objects.filter(result=Deal.Result.OPEN).exclude(owner=None)
+        .values_list("owner_id").annotate(total=Count("id"))
+    )  # fmt: skip
+    return {
+        "user_id": source.pk if source else NOBODY,
+        "name": (source.get_full_name() or source.email) if source else "",
+        "active": source is None or _leads(source),
+        "deals": deals.count(),
+        "tasks": tasks.count(),
+        **_rest(owner_id),
+        "people": [
+            {"id": person.pk, "name": person.get_full_name() or person.email,
+             "deals": held.get(person.pk, 0), "away": person.pk in gone,
+             "closed": len(channels.closed_chats(person, buyers)) if buyers else 0}
+            for person in people() if person.pk != owner_id
+        ],
+    }  # fmt: skip
 
 
-def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
+def _takers(to_ids) -> list:
+    """Кому можно отдать работу: продавцы, которые сами не в отпуске. В том же порядке."""
+    found = {person.pk: person for person in people()}
+    if not to_ids or any(pk not in found for pk in to_ids):
+        raise ApiProblem(422, "bad_owner")
+    gone = away()
+    if any(pk in gone for pk in to_ids):
+        raise ApiProblem(422, "owner_away")
+    return [found[pk] for pk in dict.fromkeys(to_ids)]
+
+
+def _buyers(owner_id: int) -> list[int]:
+    """Клиенты, которых человек ведёт: у них есть его сделка, ритм или другая открытая работа."""
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.samples import service as samples
+
+    deals, _, rhythms = _work(owner_id)
+    rows = [deals, rhythms, *(module.open_of(owner_id) for module in (orders, demand, samples))]
+    found = {pk for part in rows for pk in part.values_list("client_id", flat=True)}
+    return sorted(found - {None})
+
+
+def _give(user, source, target, deal_ids: list[int], tasks, *, request, **extra) -> Handover:
+    """Сделки и задачи — новому сотруднику. Запись помнит, что ушло и чьим было."""
+    row = Handover.objects.create(
+        source=source, target=target, made_by=user, made_at=timezone.now(),
+        items={"deals": deal_ids, "tasks": [list(one) for one in tasks]}, **extra
+    )  # fmt: skip
+    Task.objects.filter(pk__in=[pk for pk, _ in tasks]).update(assignee=target)
+    Deal.objects.filter(pk__in=deal_ids).update(owner=target)
+    # История каждой сделки показывает передачу, как при передаче 1 сделки.
+    for deal in Deal.objects.filter(pk__in=deal_ids):
+        record("deals.reassigned", actor=user, request=request, obj=deal,
+               data={"from": source.pk if source else None, "to": target.pk})  # fmt: skip
+    return row
+
+
+def transfer_work(
+    user, owner_id: int, to_id: int, *, on_leave=False, until: date | None = None, request=None
+) -> dict:
     """Передача работы сотрудника другому: открытые сделки с задачами, клиенты по ритму
     (сделка «Возврат клиента» пойдёт новому сотруднику), открытые заказы (S48), лист ожидания
-    и образцы: их видит только свой сотрудник, и после ухода их не видел никто (T62, круг 60)."""
+    и образцы: их видит только свой сотрудник, и после ухода их не видел никто (T62, круг 60).
+
+    on_leave — на время, until — последний день отсутствия (D-302)."""
     # Эти модули зовут сделки: импорт при вызове.
     from apps.channels import service as channels
     from apps.demand import service as demand
@@ -858,30 +965,186 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
 
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
-    target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()
-    known = owner_id == NOBODY or User.objects.filter(pk=owner_id).exists()
-    if target is None or not known:
+    source = User.objects.filter(pk=owner_id).first()
+    if source is None and owner_id != NOBODY:
         raise ApiProblem(422, "bad_owner")
+    # В отпуск уходит тот, кто работает: отключённому возвращать нечего.
+    if on_leave and (source is None or not _leads(source)):
+        raise ApiProblem(422, "leave_nobody")
+    if until is not None and (not on_leave or until < timezone.localdate()):
+        raise ApiProblem(422, "bad_date")
+    (target,) = _takers([to_id])
     if target.pk == owner_id:
         raise ApiProblem(422, "same_owner")
     with transaction.atomic():
         deals, tasks, rhythms = _work(owner_id)
+        ours = _buyers(owner_id) if on_leave else []
         locked = list(deals.select_for_update().values_list("pk", flat=True))
-        moved = {
-            "tasks": tasks.update(assignee=target),
-            "deals": Deal.objects.filter(pk__in=locked).update(owner=target),
-            "rhythm": rhythms.update(owner=target, handed_at=timezone.now()),
+        row = _give(user, source, target, locked, list(tasks.values_list("pk", "assignee_id")),
+                    request=request, away=on_leave, until=until)  # fmt: skip
+        row.items |= {
+            "rhythm": list(rhythms.values_list("pk", flat=True)),
             "orders": orders.transfer_open(owner_id, target.pk),
             "waiting": demand.transfer_open(owner_id, target.pk),
             "samples": samples.transfer_open(owner_id, target.pk),
         }
-    # История каждой сделки показывает передачу, как при передаче 1 сделки.
-    pair = {"from": owner_id or None, "to": target.pk}
-    for deal in Deal.objects.filter(pk__in=locked):
-        record("deals.reassigned", actor=user, request=request, obj=deal, data=pair)
-    record("deals.transferred", actor=user, request=request, data={**pair, **moved})
+        moved = {kind: len(rows) for kind, rows in row.items.items()}
+        if on_leave:  # новая работа этих клиентов вернётся вместе с ними
+            row.items["clients"] = ours
+        row.save(update_fields=["items"])
+        rhythms.update(owner=target, handed_at=timezone.now())
+    leave = {"away": True, "until": until.isoformat() if until else ""} if on_leave else {}
+    record("deals.transferred", actor=user, request=request,
+           data={"from": owner_id or None, "to": target.pk, **moved, **leave})  # fmt: skip
     buyers = Deal.objects.filter(pk__in=locked).values_list("client_id", flat=True)
-    return {**moved, "closed": len(channels.closed_chats(target, set(buyers)))}
+    # Ничего не ушло — возвращать нечего. Отпуск действует и без работы: лиды идут замещающему.
+    if not on_leave and not any(moved.values()):
+        row.delete()
+    return {**moved, "closed": len(channels.closed_chats(target, set(buyers))),
+            "handover": row.pk}  # fmt: skip
+
+
+def spread(user, to_ids: list[int], *, request=None) -> dict:
+    """Сделки без менеджера — нескольким людям поровну (D-303).
+
+    88 лидов раздавали по 1 или отдавали все 1 человеку. Сделки 1 клиента идут вместе. Клиента,
+    с которым уже работает 1 из выбранных, получает он. При равном числе первым идёт тот, кто
+    видит переписку с клиентом. Порядок — как на экране дня: кому не ответили, раздают первыми,
+    и таких клиентов у всех тоже поровну."""
+    from apps.channels import service as channels  # каналы зовут сделки: импорт при вызове
+
+    if not has_action(user, "deals.all"):
+        raise ApiProblem(403, "forbidden")
+    targets = _takers(to_ids)
+    with transaction.atomic():
+        free = list(_free().select_for_update(of=("self",)))
+        buyers = {deal.client_id for deal in free}
+        known = dict(
+            Deal.objects.filter(result=Deal.Result.OPEN, owner__in=targets, client_id__in=buyers)
+            .values_list("client_id", "owner_id")
+        )  # fmt: skip
+        closed = {one.pk: channels.closed_chats(one, buyers) for one in targets}
+        given = {one.pk: 0 for one in targets}
+        parts: dict[int, list[int]] = {one.pk: [] for one in targets}
+        for deal in free:
+            who = known.get(deal.client_id)
+            if who is None:
+                who = min(given, key=lambda pk: (given[pk], deal.client_id in closed[pk]))
+                known[deal.client_id] = who
+            given[who] += 1
+            parts[who].append(deal.pk)
+        rows = []
+        for one in targets:
+            if ids := parts[one.pk]:
+                tasks = Task.objects.filter(state=Task.State.OPEN, deal_id__in=ids)
+                tasks = list(tasks.values_list("pk", "assignee_id"))
+                rows.append(_give(user, None, one, ids, tasks, request=request))
+    for row in rows:
+        record("deals.transferred", actor=user, request=request,
+               data={"from": None, "to": row.target_id, "deals": len(row.items["deals"]),
+                     "tasks": len(row.items["tasks"])})  # fmt: skip
+    mine = {row.target_id: {deal.client_id for deal in free if deal.pk in set(row.items["deals"])}
+            for row in rows}  # fmt: skip
+    return {
+        "people": [
+            {"id": row.target_id, "name": row.target.get_full_name() or row.target.email,
+             "deals": len(row.items["deals"]),
+             "closed": len(mine[row.target_id] & set(closed[row.target_id]))}
+            for row in rows
+        ],
+        "handovers": [row.pk for row in rows],
+    }  # fmt: skip
+
+
+def _holders(row: Handover) -> set[int]:
+    """Кто ведёт эту работу сейчас: замещающий и те, кому её потом передали целиком. Он сам ушёл
+    в отпуск или уволился — работа уехала дальше, а вернуть её надо первому."""
+    found, queue = set(), [row.target_id]
+    later = Handover.objects.filter(returned_at=None, made_at__gte=row.made_at).exclude(pk=row.pk)
+    while queue:
+        one = queue.pop()
+        if one not in found:
+            found.add(one)
+            queue += later.filter(source_id=one).values_list("target_id", flat=True)
+    return found
+
+
+def give_back(user, handover_id: int, *, request=None) -> dict:
+    """«Вернуть работу» (D-302): записи, которые ушли этой передачей, идут назад.
+
+    Возвращается только то, что открыто и стоит у замещающего: сделку, которую РОП потом отдал
+    третьему, возврат не трогает. Своя работа замещающего остаётся у него. После отпуска идут
+    назад и новые сделки, заказы, ожидания и образцы этих клиентов: клиент спрашивает о заказе
+    своего менеджера, а чужой заказ ему не открыть."""
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.samples import service as samples
+
+    if not has_action(user, "deals.all"):
+        raise ApiProblem(403, "forbidden")
+    with transaction.atomic():
+        row = Handover.objects.select_for_update().filter(pk=handover_id).first()
+        if row is None:
+            raise ApiProblem(404, "not_found")
+        if row.returned_at is not None:
+            raise ApiProblem(409, "handover_closed")
+        if not row.away:
+            need_undo(user, row.made_by_id, row.made_at)
+        elif not _leads(row.source):
+            raise ApiProblem(422, "bad_owner")
+        holders, items, to_id = _holders(row), row.items, row.source_id
+        fresh = Q(client_id__in=items.get("clients", []), created_at__gt=row.made_at)
+        deals = Deal.objects.filter(
+            Q(pk__in=items["deals"]) | fresh, result=Deal.Result.OPEN, owner_id__in=holders
+        )
+        deal_ids = list(deals.select_for_update().values_list("pk", flat=True))
+        before = {pk: who for pk, who in items["tasks"]}
+        tasks = Task.objects.filter(
+            Q(pk__in=before) | Q(deal_id__in=deal_ids),
+            state=Task.State.OPEN, deal__result=Deal.Result.OPEN, assignee_id__in=holders,
+        )  # fmt: skip
+        count = 0
+        for task in tasks:
+            who = before.get(task.pk, to_id)
+            if who != task.assignee_id:
+                count += Task.objects.filter(pk=task.pk).update(assignee_id=who)
+        Deal.objects.filter(pk__in=deal_ids).update(owner_id=to_id)
+        rhythms = Rhythm.objects.filter(pk__in=items.get("rhythm", []), owner_id__in=holders)
+        back = {
+            "deals": len(deal_ids),
+            "tasks": count,
+            "rhythm": rhythms.update(owner_id=to_id, handed_at=timezone.now()),
+        }
+        for kind, module in (("orders", orders), ("waiting", demand), ("samples", samples)):
+            ours = Q(pk__in=items.get(kind, [])) | fresh
+            back[kind] = sum(len(module.transfer_open(one, to_id, ours)) for one in holders)
+        row.returned_by, row.returned_at = user, timezone.now()
+        row.save(update_fields=["returned_by", "returned_at"])
+    pair = {"from": row.target_id, "to": to_id}
+    for deal in Deal.objects.filter(pk__in=deal_ids):
+        record("deals.reassigned", actor=user, request=request, obj=deal, data=pair)
+    record("deals.returned", actor=user, request=request, data={**pair, **back})
+    return back
+
+
+def handovers(user) -> list[dict]:
+    """Работа, переданная на время: руководителю — вся, сотруднику — своя и та, что он ведёт.
+
+    Отключённый не вернётся: его работа остаётся у того, кто её ведёт, и строки нет."""
+    rows = Handover.objects.filter(
+        away=True, returned_at=None, source__is_active=True, source__role__in=OWNER_ROLES
+    ).select_related("source", "target")
+    if not has_action(user, "deals.all"):
+        rows = rows.filter(Q(source=user) | Q(target=user))
+    today = timezone.localdate()
+    return [
+        {"id": row.pk, "source": row.source.get_full_name() or row.source.email,
+         "target": row.target.get_full_name() or row.target.email,
+         "role": {row.source_id: "source", row.target_id: "target"}.get(user.pk, ""),
+         "since": row.made_at, "until": row.until,
+         "over": row.until is not None and row.until < today}
+        for row in rows.order_by(F("until").asc(nulls_last=True), "id")
+    ]  # fmt: skip
 
 
 def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:

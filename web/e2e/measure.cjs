@@ -20,6 +20,15 @@ function measure(isPhone) {
     const box = el.getBoundingClientRect();
     return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
   });
+  // Цвета обычного текста этой темы: подпись и основной.
+  const inkOf = (token) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = `var(${token})`;
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  };
+  const [quiet, plain] = [inkOf("--ink-2"), inkOf("--ink")];
   const scrollsX = (el) => {
     for (let up = el.parentElement; up; up = up.parentElement)
       if (/auto|scroll/.test(getComputedStyle(up).overflowX) && up.scrollWidth > up.clientWidth + 1)
@@ -300,6 +309,9 @@ function measure(isPhone) {
     if (el.matches(".modal-head h2") && parseFloat(style.borderBottomWidth) > 0)
       say("черта под заголовком окна", el, text(el));
     // Ошибка взяла жирный вес у значения карточки.
+    // Предупреждение цветом обычной подписи: правило «… small» перекрыло его (T62, круги 86 и 88).
+    if (el.matches(".late, .late-line, .error") && [quiet, plain].includes(style.color))
+      say("серое предупреждение", el, text(el));
     if (el.matches("p.error") && Number(style.fontWeight) > 500) say("жирная ошибка", el, text(el));
     // Поле поиска без лупы и без своей подписи.
     if (el.matches("input[type=search]") && !el.closest("label")?.querySelector("svg, span"))

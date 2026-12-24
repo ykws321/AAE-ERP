@@ -735,8 +735,8 @@ MUTATIONS = [
     ),
     (
         "apps/deals/service.py",
-        "target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()",
-        "target = User.objects.filter(pk=to_id).first()",
+        "    found = {person.pk: person for person in people()}\n    if not to_ids",
+        "    found = {person.pk: person for person in User.objects.all()}\n    if not to_ids",
     ),
     # Почтовый ящик (S25): пароль в журнал не идёт, действия WhatsApp закрыты.
     # Рассылка (S75): номер и ящик, не Instagram; у письма кампании есть тема.
@@ -1718,6 +1718,22 @@ MUTATIONS = [
         "apps/orders/service.py",
         "if catalog.by_piece(line.unit) and line.quantity % 1)",
         "if False)",
+    ),
+    # Отпуск (D-302): лиды идут мимо отпускника, возврат не трогает чужое. Раздача (D-303).
+    (
+        "apps/channels/service.py",
+        "    takers -= set(deals.away())\n",
+        "",
+    ),
+    (
+        "apps/deals/service.py",
+        'items.get("clients", []), created_at__gt=row.made_at)',
+        'items.get("clients", []))',
+    ),
+    (
+        "apps/deals/service.py",
+        "            given[who] += 1\n",
+        "",
     ),
     # CRM пишет сама только людям карточки (D-300). Переписка идёт за телефоном (D-301).
     (
