@@ -159,7 +159,7 @@ describe("сделка", () => {
   test("отказ создания стоит в блоке заказов", async () => {
     net.answer = () => Promise.reject(new ApiError(403, "forbidden"));
     await open();
-    expect(page()).toContain(t.orders.noneInDeal);
+    expect(page()).toContain(t.orders.noneInDeal.replaceAll("\u00a0", " "));
     await press(t.orders.newOrder);
     const part = buttons(t.orders.newOrder)[0].closest("section")!;
     expect(part.querySelector("[role=alert]")!.textContent).toContain(t.errors.forbidden);
@@ -168,7 +168,7 @@ describe("сделка", () => {
   test("нового заказа нет: сделка закрыта, нет права, рекламация, нет раздела", async () => {
     net.reads["/deals/5"] = deal({ result: "won", next_stages: [] });
     await open();
-    expect(page()).toContain(t.orders.noneInDeal);
+    expect(page()).toContain(t.orders.noneInDeal.replaceAll("\u00a0", " "));
     expect(buttons(t.orders.newOrder)).toHaveLength(0);
     act(() => root.render(null));
     net.reads["/deals/5"] = deal();
@@ -178,11 +178,11 @@ describe("сделка", () => {
     act(() => root.render(null));
     net.reads["/deals/5"] = deal({ funnel: "complaint", next_stages: [] });
     await open();
-    expect(page()).not.toContain(t.orders.noneInDeal);
+    expect(page()).not.toContain(t.orders.noneInDeal.replaceAll("\u00a0", " "));
     act(() => root.render(null));
     net.reads["/deals/5"] = deal();
     await open(me([], ["clients"]));
-    expect(page()).not.toContain(t.orders.noneInDeal);
+    expect(page()).not.toContain(t.orders.noneInDeal.replaceAll("\u00a0", " "));
   });
 });
 

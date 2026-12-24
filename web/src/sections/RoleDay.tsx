@@ -94,6 +94,19 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
       />,
     );
   }
+  // Маркетолог сохранил черновик сайта: публикует его этот человек (T62, круг 75).
+  const site = day.approvals?.site;
+  if (site) {
+    tiles.push(
+      <Tile
+        key="site"
+        label={r.site}
+        value={site}
+        note={r.siteNote}
+        place={tilePlace("site", menu)}
+      />,
+    );
+  }
   if (day.risk != null) {
     tiles.push(
       <Tile

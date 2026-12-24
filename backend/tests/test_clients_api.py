@@ -493,8 +493,8 @@ def test_risk_view_lists_clients_out_of_rhythm_worst_first(client, head, make_us
     page = client.get(URL, {"kind": "risk"}).json()
     assert page["total"] == 2
     assert [(row["name"], row["rhythm"]) for row in page["items"]] == [
-        ("Проба уснул", {"days": 47, "threshold": 15, "status": "sleeping"}),
-        ("Проба риск", {"days": 18, "threshold": 15, "status": "risk"}),
+        ("Проба уснул", {"days": 47, "threshold": 15, "status": "sleeping", "agreed": None}),
+        ("Проба риск", {"days": 18, "threshold": 15, "status": "risk", "agreed": None}),
     ]
     assert [
         row["name"] for row in client.get(URL, {"kind": "risk", "q": "риск"}).json()["items"]

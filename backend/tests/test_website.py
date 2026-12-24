@@ -150,6 +150,37 @@ def test_marketer_saves_the_draft_and_the_site_does_not_change(client, make_user
     assert Version.objects.count() == 0
 
 
+def test_director_sees_on_the_day_screen_that_the_draft_waits(client, make_user, site):
+    """«Сообщите директору» — писал экран маркетолога, а директор о черновике не знал (круг 75)."""
+
+    def waiting(role, first=False):
+        client.logout()
+        if first:
+            make_user(email=f"{role}@example.kz", role=role)
+        do_login(client, email=f"{role}@example.kz")
+        return (client.get("/api/v1/today").json().get("approvals") or {}).get("site")
+
+    def save(**parts):
+        client.logout()
+        do_login(client, email=f"{Role.MARKETER}@example.kz")
+        draft = client.get(URL).json()["draft"]
+        post_json(client, f"{URL}/draft", {"draft": {**draft, **parts}})
+
+    assert waiting(Role.DIRECTOR, first=True) == 0
+    assert waiting(Role.MARKETER, first=True) is None  # публикует не он
+    save()  # сохранили без правок
+    assert waiting(Role.DIRECTOR) == 0
+    save(layout="task")
+    assert waiting(Role.DIRECTOR) == 1  # первой версии ещё нет, а черновик есть
+    post_json(client, f"{URL}/publish", {})
+    assert waiting(Role.DIRECTOR) == 0
+    save(layout="palette")
+    assert waiting(Role.DIRECTOR) == 1
+    # Сайта в CRM ещё нет: экран дня открывается и строки о нём не заводит.
+    Site.objects.all().delete()
+    assert waiting(Role.DIRECTOR) == 0 and not Site.objects.exists()
+
+
 def test_draft_with_a_bad_field_is_kept_but_cannot_go_to_the_site(client, make_user, site):
     login(client, make_user, Role.MARKETER)
     draft = client.get(URL).json()["draft"]

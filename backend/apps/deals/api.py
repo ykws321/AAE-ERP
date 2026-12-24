@@ -104,6 +104,11 @@ class DealFull(DealOut):
     events: list[EventOut]
 
 
+class Agreed(Schema):
+    outcome: str
+    on: date | None
+
+
 class RhythmOut(Schema):
     client_id: int
     client: str
@@ -118,6 +123,7 @@ class RhythmOut(Schema):
     status: str
     signals: list[dict]
     owner: str
+    agreed: Agreed | None = None  # договорились с клиентом под риском (D-262)
 
 
 class DayOut(Schema):

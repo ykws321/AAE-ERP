@@ -57,6 +57,7 @@ class Answer(Schema):
 class Approvals(Schema):
     campaigns: int | None = None
     claims: ClaimsWaiting | None = None
+    site: int | None = None  # разделов сайта в черновике
 
 
 class AgentDay(Schema):

@@ -22,6 +22,7 @@ from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.payments import service as payments
 from apps.reports import service as reports
+from apps.website import service as website
 from config import certificate
 
 # Упущенный спрос: отметки склада «Товара нет» за 30 дней.
@@ -66,6 +67,9 @@ def day(user) -> dict:
         approvals["campaigns"] = campaigns.waiting_approval()
     if has_action(user, "claims.decide"):
         approvals["claims"] = claims.waiting_decision()
+    # Маркетолог сохраняет черновик сайта, а публикует директор: CRM ему об этом не говорила (T62).
+    if has_action(user, "site.publish"):
+        approvals["site"] = website.waiting()
     if approvals:
         out["approvals"] = approvals
     if has_action(user, "agent.review"):

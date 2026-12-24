@@ -411,7 +411,12 @@ function Builder(props: {
                 .filter(Boolean)
                 .join(DOT)}
             </p>
-            {doc.total === 0 && <Empty title={p.empty} hint={p.emptyHint} />}
+            {doc.total === 0 &&
+              (doc.hidden > 0 ? (
+                <Empty title={p.emptyNoPrice} hint={p.emptyNoPriceHint(doc.hidden)} />
+              ) : (
+                <Empty title={p.empty} hint={p.emptyHint} />
+              ))}
             {doc.total > 0 && (
               <div
                 className="rows price-rows"
@@ -522,6 +527,13 @@ function Templates(props: {
     }
     setBusy(false);
   }
+  // Шаблоны с одним именем не различались: индустрии говорят, для кого собран прайс.
+  const names = (row: PriceTemplate) => {
+    const { industries } = specFrom(row.spec, props.setup);
+    return props.setup.industries
+      .filter((item) => industries.includes(item.id))
+      .map((item) => item.name);
+  };
   if (props.templates.length === 0) return <Empty title={p.listsEmpty} hint={p.listsHint} />;
   return (
     <>
@@ -530,6 +542,7 @@ function Templates(props: {
           <li key={row.id} className="file-row price-list-row">
             <span className="file-main">
               <b>{row.title}</b>
+              {names(row).length > 0 && <small>{p.forIndustries(names(row))}</small>}
               <small className="num">
                 {p.author(row.created_by, formatDate(row.updated_at))}
                 {row.mine ? `\u00a0· ${p.mine}` : ""}

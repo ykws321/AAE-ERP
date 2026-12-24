@@ -138,6 +138,15 @@ def state(user) -> dict:
     }
 
 
+def waiting() -> int:
+    """Сколько разделов сайта изменено и ждёт публикации: экрану дня того, кто публикует."""
+    site = Site.objects.filter(pk=1).select_related("published").first()
+    if site is None or not site.draft:
+        return 0
+    now = site.published.content if site.published else content.check(content.defaults())[0]
+    return len(content.changed_parts(now, _draft(site)[0]))
+
+
 def _store(site: Site, draft: dict, user, *, by_agent: bool) -> None:
     site.draft = draft
     site.draft_at = timezone.now()

@@ -139,6 +139,8 @@ class GroupItem(Schema):
     code: str
     is_main: bool
     prices: int
+    # Остаток за этим кодом. None — среза остатков нет или роли остаток не показываем (D-182).
+    stock: Decimal | None = None
 
 
 class GroupOut(Schema):
@@ -159,8 +161,9 @@ class MainIn(Schema):
     product_id: int
 
 
-def _item(product, is_main: bool) -> dict:
+def _item(product, is_main: bool, stock: dict | None = None) -> dict:
     return {
+        "stock": None if stock is None else stock.get(product.pk, Decimal(0)),
         "id": product.id,
         "code": product.code,
         "is_main": is_main,
@@ -168,11 +171,27 @@ def _item(product, is_main: bool) -> dict:
     }
 
 
+class QueueOut(Schema):
+    codes: int
+    questions: int
+
+
+@router.get("/queue", response=QueueOut)
+@require_section("catalog_queue")
+def queue_counts(request):
+    """Сколько ждёт решения в каждом представлении «Очереди справочника»: числа на вкладках."""
+    return service.queue_counts()
+
+
 @router.get("/groups", response=GroupPage)
 @require_section("catalog_queue")
 def list_groups(request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     """Товары, которые 1С хранит под 2 и более кодами."""
     mains, total, copies = service.list_groups(limit=limit, offset=offset)
+    extra = {main.pk: service.same_base_copies(main) for main in mains}
+    stock = None
+    if sees_stock(request.user):
+        stock = service.code_stock(row.pk for main in mains for row in (main, *extra[main.pk]))
     return {
         "total": total,
         "copies": copies,
@@ -183,10 +202,10 @@ def list_groups(request, limit: int = Query(50, ge=1, le=100), offset: int = Que
                 "unit": main.unit,
                 "chosen": main.main_fixed,
                 "items": [
-                    _item(main, True),
+                    _item(main, True, stock),
                     *(
-                        _item(copy, False)
-                        for copy in sorted(service.same_base_copies(main), key=lambda c: c.code)
+                        _item(copy, False, stock)
+                        for copy in sorted(extra[main.pk], key=lambda c: c.code)
                     ),
                 ],
             }

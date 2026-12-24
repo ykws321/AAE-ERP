@@ -36,6 +36,7 @@ class RhythmDays(Schema):
     days: int
     threshold: int
     status: str
+    agreed: dict | None = None  # с клиентом договорились: deals.service.agreed
 
 
 class ClientOut(Schema):
@@ -190,6 +191,7 @@ def list_clients(
         leads=deals.lead_client_ids() if split else None,
         only_leads=kind == "leads" if split else None,
         only_ids=risk,
+        last_ids=[key for key, row in (risk or {}).items() if row["agreed"]],
         order=("-rhythm__ratio",) if risk is not None else (),
         limit=limit,
         offset=offset,

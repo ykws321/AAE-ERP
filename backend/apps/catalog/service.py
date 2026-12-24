@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
 from apps.audit.service import EVERYONE, named, record
@@ -265,18 +265,39 @@ def group_duplicates() -> dict:
     return {"duplicate_groups": with_copies, "duplicate_copies": copies}
 
 
-def list_groups(*, limit: int = 50, offset: int = 0) -> tuple[list[Product], int, int]:
-    """Главные записи, у которых есть копии. Отдаёт страницу, число групп и число копий."""
-    mains = (
+def _groups():
+    """Главные записи, у которых есть копии той же базы."""
+    return (
         Product.objects.filter(is_active=True, duplicate_of=None)
         .annotate(copy_count=Count("copies", filter=Q(copies__base=F("base"))))
         .filter(copy_count__gt=0)
-        .order_by("name_key", "id")
     )
+
+
+def queue_counts() -> dict:
+    """Товары с лишними кодами и строки прайса, которые ждут человека."""
+    return {
+        "codes": _groups().count(),
+        "questions": PriceRow.objects.filter(status=PriceRow.Status.QUESTION).count(),
+    }
+
+
+def list_groups(*, limit: int = 50, offset: int = 0) -> tuple[list[Product], int, int]:
+    """Главные записи, у которых есть копии. Отдаёт страницу, число групп и число копий."""
+    mains = _groups().order_by("name_key", "id")
     total = mains.count()
     copies = extra_codes(Product.objects.filter(is_active=True)).count()
     page = list(mains.prefetch_related("copies__prices", "prices")[offset : offset + limit])
     return page, total, copies
+
+
+def code_stock(ids) -> dict[int, Decimal] | None:
+    """Остаток 1С за каждым кодом отдельно, без сложения с копиями: по нему выбирают главный код.
+    Среза остатков нет — None: «пусто» и «не знаем» — разные ответы."""
+    if stock_state() == "none":
+        return None
+    rows = StockLine.objects.filter(product_id__in=list(ids)).values_list("product_id")
+    return dict(rows.annotate(total=Sum("quantity")))
 
 
 @transaction.atomic

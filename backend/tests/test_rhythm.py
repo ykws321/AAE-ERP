@@ -233,6 +233,84 @@ def test_manager_closes_a_signal_with_1_of_3_results(client, staff, signal):
     assert made.json() == {"error": "bad_funnel"}
 
 
+def test_signal_is_closed_by_a_result_not_by_done(client, staff, signal):
+    """«Готово» прятало клиента: почему он не заказывает, не узнавал никто (T62, круг 75)."""
+    login(client, staff["manager"])
+    task = Task.objects.get(deal=signal, state="open")
+    done = f"{DEALS}/tasks/{task.pk}/done"
+    answer = post_json(client, done)
+    assert (answer.status_code, answer.json()) == (422, {"error": "outcome_required"})
+    soon = (timezone.localdate() + timedelta(days=5)).isoformat()
+    post_json(client, f"{DEALS}/{signal.pk}/outcome", {"outcome": "will_order", "on": soon})
+    task = Task.objects.get(deal=signal, state="open")
+    assert post_json(client, f"{DEALS}/tasks/{task.pk}/done").status_code == 422
+    # Свою задачу в той же сделке человек закрывает сам.
+    post_json(
+        client, f"{DEALS}/{signal.pk}/tasks", {"title": "Позвонить", "due_at": f"{soon}T10:00"}
+    )
+    own = Task.objects.get(deal=signal, title="Позвонить")
+    assert post_json(client, f"{DEALS}/tasks/{own.pk}/done").status_code == 200
+
+
+def test_client_with_an_agreement_leaves_the_top_of_the_risk_list(client, staff, shop, signal):
+    """РОП и менеджер видят, с кем уже договорились, и сначала — кому ещё не звонили."""
+    quiet = Client.objects.create(name="Проба тихий", name_key="проба тихий")
+    for ago in (54, 44, 34):
+        shipped(quiet, staff["manager"], ago, shop)
+    service.refresh_rhythm(quiet.pk)
+    login(client, staff["manager"])
+
+    def risk():
+        rows = client.get(f"{DEALS}/my-day").json()["risk"]
+        return [(row["client"], row["agreed"] and row["agreed"]["outcome"]) for row in rows]
+
+    first = signal.client.name
+    assert risk() == [(first, None), ("Проба тихий", None)]
+    today = timezone.localdate()
+    url = f"{DEALS}/{signal.pk}/outcome"
+    post_json(client, url, {"outcome": "postpone", "on": today.isoformat()})
+    assert risk() == [("Проба тихий", None), (first, "postpone")]
+    listed = client.get("/api/v1/clients", {"kind": "risk"}).json()["items"]
+    assert [row["name"] for row in listed] == ["Проба тихий", first]
+    found = client.get("/api/v1/clients", {"kind": "risk", "q": "проба"}).json()["items"]
+    assert [row["name"] for row in found] == ["Проба тихий", first]
+    assert {row["name"]: row["rhythm"]["agreed"] for row in listed} == {
+        first: {"outcome": "postpone", "on": today.isoformat()}, "Проба тихий": None,
+    }  # fmt: skip
+    # День прошёл: клиента пора спросить снова.
+    signal.refresh_from_db()
+    signal.facts["on"] = (today - timedelta(days=1)).isoformat()
+    signal.save()
+    assert risk() == [(first, None), ("Проба тихий", None)]
+
+
+def test_order_not_shipped_yet_gives_no_signal(client, staff, shop):
+    """Заказ в резерве, а CRM просила выяснить, почему клиент не покупает (T62, круг 75)."""
+    cafe = Client.objects.create(name="Проба ждёт", name_key="проба ждёт")
+    for ago in (70, 60, 50):
+        shipped(cafe, staff["manager"], ago, shop)
+    order = Order.objects.create(client=cafe, owner=staff["manager"], stage="reserve",
+                                 stage_at=timezone.now())  # fmt: skip
+    assert service.refresh_rhythm(cafe.pk).status == "sleeping"
+    assert not Deal.objects.filter(funnel="return").exists()
+    login(client, staff["manager"])
+    risk = client.get(f"{DEALS}/my-day").json()["risk"]
+    assert [row["agreed"] for row in risk] == [{"outcome": "ordered", "on": None}]
+    # Товар уже у клиента, осталась оплата: заказ прошлый, сигнал нужен.
+    long_ago = timezone.now() - timedelta(days=50)
+    Order.objects.filter(pk=order.pk).update(stage="payment", shipped_at=long_ago)
+    service.refresh_rhythm(cafe.pk)
+    assert Deal.objects.filter(funnel="return").count() == 1
+    Deal.objects.all().delete()
+    Order.objects.filter(pk=order.pk).update(shipped_at=None)
+    # Заказ не подтвердили: клиент остался без товара, сигнал нужен.
+    for stage in ("draft", "check", "cancelled"):
+        Order.objects.filter(pk=order.pk).update(stage=stage)
+        service.refresh_rhythm(cafe.pk)
+        assert Deal.objects.filter(funnel="return").count() == 1, stage
+        Deal.objects.all().delete()
+
+
 def test_outcome_is_only_for_the_return_funnel(client, staff, signal):
     login(client, staff["manager"])
     lead = post_json(client, DEALS, {"name": "Лид", "phone": "87010000001"}).json()
@@ -363,6 +441,51 @@ def test_client_with_only_1c_sales_gets_a_rhythm_and_a_return_deal(staff, shop):
     assert Deal.objects.get(funnel="return").client == cafe
     history = orders.purchases(cafe.pk)
     assert history[-1]["groups"] == frozenset({"Глазури"})
+
+
+@pytest.mark.parametrize("since", [True, False])
+def test_sale_in_1c_closes_the_return_deal(staff, shop, since):
+    """Клиент купил через 1С без заказа CRM, а CRM просила менеджера выяснять, почему он не
+    покупает (T62, круг 75)."""
+    cafe = Client.objects.create(name="Проба 1С", name_key="проба 1с")
+    for ago in (70, 60, 50, 40):
+        sold_in_1c(cafe, ago, product=shop)
+    service.refresh_rhythm(cafe.pk)
+    deal = Deal.objects.get(funnel="return")
+    assert deal.facts["since"] == (timezone.localdate() - timedelta(days=40)).isoformat()
+    if not since:  # сделка до D-262
+        deal.facts.pop("since")
+        deal.save()
+    service.refresh_rhythm(cafe.pk)
+    deal.refresh_from_db()
+    assert deal.result == "open"
+    # Продажу 1С провели вчерашним днём: день сделки позже дня покупки.
+    sold_in_1c(cafe, 1, product=shop)
+    service.refresh_rhythm(cafe.pk)
+    deal.refresh_from_db()
+    assert (deal.result, deal.tasks.filter(state="open").count()) == ("won", 0)
+    assert AuditLog.objects.get(action="deals.won").data == {"funnel": "return", "by": "sale"}
+    assert Deal.objects.filter(funnel="return").count() == 1
+
+
+@pytest.mark.parametrize("since", [True, False])
+def test_purchase_closes_the_old_signal_even_when_a_new_one_is_found(staff, shop, since):
+    """Покупка была, но сумма упала вдвое: прошлый сигнал закрыт, новый ждёт следующей проверки."""
+    cafe = Client.objects.create(name="Проба 1С", name_key="проба 1с")
+    for ago in (80, 70, 60, 50, 40):
+        sold_in_1c(cafe, ago, product=shop)
+    service.refresh_rhythm(cafe.pk)
+    deal = Deal.objects.get(funnel="return")
+    facts = {"since": deal.facts["since"]} if since else {}
+    # Со днём прошлой покупки день самой сделки не важен.
+    created = timezone.now() - timedelta(days=0 if since else 9)
+    Deal.objects.update(facts=facts, created_at=created)
+    sold_in_1c(cafe, 8, total="10", product=shop)
+    row = service.refresh_rhythm(cafe.pk)
+    assert row.status == "active" and row.signals
+    deal.refresh_from_db()
+    assert deal.result == "won" and Deal.objects.count() == 1
+    assert deal.facts == facts  # закрытая сделка новых сигналов не получает
 
 
 def test_order_already_in_1c_is_counted_once(staff, shop):
