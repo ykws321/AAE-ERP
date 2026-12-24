@@ -579,6 +579,10 @@ function History({ channel }: { channel: ChatChannel }) {
 // Пока идёт загрузка истории, список номеров читается заново раз в 5 секунд.
 const HISTORY_POLL_MS = 5000;
 
+// «Мой день» зовёт сюда из-за номера без связи: он стоит первым, а не там, куда его поставил алфавит.
+const lostFirst = (rows: ChatChannel[]) =>
+  [...rows].sort((a, b) => Number(Boolean(b.lost_at)) - Number(Boolean(a.lost_at)));
+
 export default function Numbers(props: {
   me: Me;
   data: ChatChannels | null;
@@ -663,7 +667,7 @@ export default function Numbers(props: {
         <Empty title={canManage ? t.chat.noNumbers : t.chat.noNumbersForYou} />
       )}
       <ul className="numbers">
-        {data.items.map((channel) => {
+        {lostFirst(data.items).map((channel) => {
           const owner = channel.members.find((person) => person.id === channel.owner_id);
           const mailbox = channel.kind === "email";
           const instagram = channel.kind === "instagram";
@@ -697,6 +701,11 @@ export default function Numbers(props: {
               <p className="num">
                 {[t.chatKinds[channel.kind], address].filter(Boolean).join(DOT)}
               </p>
+              {channel.lost_at && (
+                <p className="pause-note num" role="status">
+                  {t.chat.lostNote(formatMoment(channel.lost_at))}
+                </p>
+              )}
               {channel.link_error && (
                 <p className="pause-note" role="status">
                   {t.errors[channel.link_error] ?? channel.link_error}

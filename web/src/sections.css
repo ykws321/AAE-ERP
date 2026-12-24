@@ -1698,6 +1698,11 @@ p.note {
 .chat-list > p {
   padding: 0 16px;
 }
+.chat-list > p.alert-line {
+  padding: 10px 12px;
+  margin: 0 16px 12px;
+  font-size: var(--t-s);
+}
 .inbox-head {
   display: flex;
   flex-wrap: wrap;
@@ -2264,7 +2269,8 @@ video.msg-media {
   color: var(--danger);
 }
 /* Работа отключаемого сотрудника: числа, что с ними делать и кнопка (T62). */
-.work-left {
+.work-left,
+.due-note {
   display: grid;
   gap: 8px;
   justify-items: start;
@@ -2272,8 +2278,18 @@ video.msg-media {
   background: var(--warn-soft);
   border-radius: var(--r-m);
 }
-.work-left p {
+.work-left p,
+.due-note p {
   margin: 0;
+}
+.due-note p {
+  color: var(--ink);
+}
+.due-note.late {
+  background: var(--danger-soft);
+}
+.due-note.late p {
+  color: var(--danger);
 }
 p.alert-line {
   padding: 10px 14px;
@@ -6646,6 +6662,44 @@ button.stat-tile > span:first-child::after {
 .code-setup {
   display: grid;
   gap: 12px;
+}
+/* Главная кнопка шага — по подписи, как у соседних форм; на телефоне — во всю ширину. */
+@media (min-width: 861px) {
+  .code-setup > .primary,
+  .code-setup .form > .primary {
+    justify-self: start;
+  }
+}
+/* Профиль: кто вошёл и закрытые формы редких дел (T62). */
+.who-card {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 20px;
+}
+.who-card b {
+  font-size: var(--t-l);
+  overflow-wrap: anywhere;
+}
+.who-card span,
+.who-card small {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.fold {
+  border-top: 1px solid var(--line);
+}
+.fold + :not(.fold) {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.fold > summary {
+  min-height: 44px;
+  align-content: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fold > .form {
+  padding-bottom: 16px;
 }
 .code-qr {
   width: 240px;

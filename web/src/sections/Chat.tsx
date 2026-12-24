@@ -76,6 +76,7 @@ import { seenValue, useKept, useSeen } from "../place";
 const API = "/api/v1/chat";
 // Сервер не шлёт события сам: экран спрашивает список и ленту через эти паузы.
 const LIST_EVERY = 10000;
+const CHANNELS_EVERY = 5 * 60_000; // сервер читает состояние номеров раз в 5 минут
 const FEED_EVERY = 5000;
 // Предел сервера: channels.MAX_STARRED.
 const STARRED_SHOWN = 50;
@@ -1090,11 +1091,19 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
 
   useEffect(() => {
     let active = true;
-    getJson<ChatChannels>(`${API}/channels`)
+    const load = () => getJson<ChatChannels>(`${API}/channels`);
+    load()
       .then((data) => active && setChannels(data))
       .catch((problem) => active && setError(problemText(problem)));
+    // Вкладку держат открытой весь день: номер теряет связь и возвращается без её обновления (T62).
+    const timer = window.setInterval(() => {
+      load()
+        .then((data) => active && setChannels(data))
+        .catch(() => undefined); // об ошибке связи скажет список диалогов
+    }, CHANNELS_EVERY);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [turn, view]);
 
@@ -1229,6 +1238,15 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
               </div>
             )}
             {error && <ErrorLine text={error} onRetry={reload} />}
+            {/* Тихий список читался как «никто не пишет», а у номера не было связи (T62). */}
+            {channels?.items.map(
+              (item) =>
+                item.lost_at && (
+                  <p key={item.id} className="alert-line num" role="status">
+                    {t.chat.lost(item.title, item.kind, formatMoment(item.lost_at), canConnect)}
+                  </p>
+                ),
+            )}
             {!dialogs && !error && <p className="muted loading">{t.loading}</p>}
             {dialogs && dialogs.length === 0 && (
               <p className="muted">

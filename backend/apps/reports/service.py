@@ -1325,7 +1325,7 @@ def _forecast() -> dict:
     """Прогноз компании: выручка на 7–365 дней с коридором, месяц, ожидаемые заказы, группы."""
     today = timezone.localdate()
     end = today - timedelta(days=1)
-    history = orders.shipped_between(end - timedelta(days=2 * YEAR_DAYS), today)
+    history = orders.shipped_between(end - timedelta(days=fc.HISTORY_DAYS), today)
     days = fc.by_day(history)
     first = min(days) if days else None
     last = today + timedelta(days=EXPECT_DAYS - 1)

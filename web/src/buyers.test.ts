@@ -211,7 +211,8 @@ test.each([
   const asked: string[] = [];
   const answer = fetch;
   vi.stubGlobal("fetch", (path: string, options?: RequestInit) => {
-    asked.push(path);
+    // Число у вкладки «Пары товаров» экран спрашивает отдельно (T62, круг 79).
+    if (path.includes("/products")) asked.push(path);
     return answer(path, options);
   });
   reads["/products"] = { total: 0, items: [], price_types: [], stock_state: "none" };

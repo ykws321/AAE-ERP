@@ -484,12 +484,17 @@ function AskWindow(props: {
 }
 
 // «Товары» → «Пары товаров» (S80): закуп отвечает на каждую пару из продаж 1С.
-export function PairsView() {
+// onTotal: число у «Пары товаров» в колонке представлений меняется вместе со списком.
+export function PairsView({ onTotal }: { onTotal?: (total: number) => void }) {
   const [data, setData] = useState<{ total: number; items: ProductPair[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<Fault>(null);
   const [lost, setLost] = useState("");
   const [round, setRound] = useState(0);
+  const total = data?.total;
+  useEffect(() => {
+    if (total !== undefined) onTotal?.(total);
+  }, [total, onTotal]);
 
   useEffect(() => {
     let active = true;
@@ -538,7 +543,10 @@ export function PairsView() {
                 <span className="badge">{d.pairKinds[row.kind]}</span>
                 <div className="pair-text">
                   <b>{row.product.name}</b>
-                  <b>{row.other.name}</b>
+                  <span>
+                    {/* 2 названия друг под другом не говорили, какой товар вместо какого (T62). */}
+                    <small>{d.pairOther[row.kind]}</small> <b>{row.other.name}</b>
+                  </span>
                   <small className="num">{d.pairText(row.kind, row.clients)}</small>
                 </div>
                 <span className="pair-actions">

@@ -1,12 +1,29 @@
 import { askFirst } from "../ask";
 import { DOT, formatDate } from "../format";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Archive, ArchiveRestore, Download, FileText, Search, Upload, X } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Download,
+  FileText,
+  Replace,
+  Search,
+  Upload,
+  X,
+} from "lucide-react";
 import { getJson, postJson, upload } from "../api";
-import { useViews, useStartView } from "../nav";
+import { Waits, useViews, useStartView } from "../nav";
 import type { Me } from "../api";
-import { problemText, useDayTurn, useDebounced, useList, useSearch, PICK } from "../hooks";
+import {
+  PICK,
+  filesMoved,
+  problemText,
+  useDayTurn,
+  useDebounced,
+  useList,
+  useSearch,
+} from "../hooks";
 import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { useKept } from "../place";
 import { t } from "../strings";
@@ -26,6 +43,8 @@ import {
 } from "../ui";
 
 const API = "/api/v1/library";
+// Виды файлов, которые берёт сервер: channels.check_upload.
+const ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp4,.mp3,.ogg,.m4a";
 const l = t.library;
 
 // Размер, отправки и чтение текста: строки над карточкой файла.
@@ -95,8 +114,15 @@ function FileCard({ file, onClose }: { file: LibraryFile; onClose: () => void })
 }
 
 // Правка файла базы: название, вид, заметка, срок, товары, архив.
-function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => void }) {
+// fresh — файл только что встал на место прежнего: осталось внести его срок.
+function FileEditor(props: {
+  file: LibraryFile;
+  fresh: boolean;
+  onClose: (changed: boolean) => void;
+  onReplaced: (file: LibraryFile) => void;
+}) {
   const { file } = props;
+  const picker = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(file.title);
   const [kind, setKind] = useState(file.kind);
   const [note, setNote] = useState(file.note);
@@ -148,11 +174,53 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
     });
   }
 
+  async function replace(next: File) {
+    setBusy(true);
+    setError("");
+    try {
+      // Правки карточки переходят к новому файлу, а не пропадают (D-210).
+      if (!same(body, kept)) await postJson(`${API}/${file.id}`, onlyChanged(body, kept));
+      props.onReplaced(await upload<LibraryFile>(`${API}/${file.id}/replace`, next));
+    } catch (problem) {
+      setError(problemText(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const due = !file.archived && Boolean(file.expired || file.soon);
+  const swap = { label: l.replace, icon: Replace, onPick: () => picker.current?.click() };
   const picked = new Set(products.map((row) => row.id));
   const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
     <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
       <form className="form" onSubmit={save}>
+        {props.fresh && <NoteLine note={{ ok: true, text: l.replaced }} />}
+        {due && file.valid_until && (
+          <div className={file.expired ? "due-note late" : "due-note"} role="status">
+            <p className="num">{l.dueNote(file, formatDate(file.valid_until))}</p>
+            <button
+              type="button"
+              className="ghost compact with-icon"
+              disabled={busy}
+              onClick={swap.onPick}
+            >
+              <Replace aria-hidden="true" />
+              {l.replace}
+            </button>
+          </div>
+        )}
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          accept={ACCEPT}
+          onChange={(event) => {
+            const [next] = event.target.files ?? [];
+            if (next) void replace(next);
+            event.target.value = "";
+          }}
+        />
         <FileLines file={file} />
         <fieldset className="plain">
           <div className="pair">
@@ -172,7 +240,7 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
             <label className="field">
               {l.validUntil}
               <input type="date" value={valid} onChange={(event) => setValid(event.target.value)} />
-              <span className="form-hint">{l.validHint}</span>
+              {!due && <span className="form-hint">{l.validHint}</span>}
             </label>
             <TextField label={l.note} value={note} onChange={setNote} />
           </div>
@@ -233,6 +301,7 @@ function FileEditor(props: { file: LibraryFile; onClose: (changed: boolean) => v
           main={{ label: l.save, submit: true, disabled: !title.trim() }}
           items={[
             fileLink(file),
+            ...(due || file.archived ? [] : [swap]),
             {
               label: file.archived ? l.fromArchive : l.toArchive,
               icon: file.archived ? ArchiveRestore : Archive,
@@ -253,9 +322,13 @@ export default function Documents({ me }: { me: Me }) {
   const [kind, setKind] = useKept("documents.kind", "");
   const [view, setView] = useStartView("active");
   const archived = view === "archive";
+  // «Истекает срок» видит тот, кто ведёт базу: остальным заменить документ нельзя.
+  const due = view === "due" && canEdit;
+  const waiting = useContext(Waits).files;
   useViews(
     [
       { key: "active", label: l.active },
+      ...(canEdit ? [{ key: "due", label: l.due, count: waiting, alarm: waiting > 0 }] : []),
       { key: "archive", label: l.archive },
     ],
     view,
@@ -266,15 +339,26 @@ export default function Documents({ me }: { me: Me }) {
   const [kindMenu, setKindMenu] = useState<HTMLElement | null>(null);
   const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
+  const [fresh, setFresh] = useState(false);
   const [added, setAdded] = useState<{ done: number; failed: string[] } | null>(null);
   const [busy, setBusy] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const list = useList<LibraryFile, LibraryPage>(
-    (offset) => getJson<LibraryPage>(API, { q: query, kind, archived: String(archived), offset }),
-    `${query}|${kind}|${archived}`,
+    (offset) =>
+      getJson<LibraryPage>(API, {
+        ...{ q: query, kind, archived: String(archived), offset },
+        ...(due ? { due: "true" } : {}),
+      }),
+    `${query}|${kind}|${archived}|${due}`,
   );
   useDayTurn(list.reload); // «срок истёк» считается от сегодня
   const total = list.data?.total ?? 0;
+
+  // Файл правили, убрали в архив или заменили: список и число в меню читают себя заново.
+  function moved() {
+    list.reload();
+    filesMoved();
+  }
 
   async function add(files: File[]) {
     setAdded(null);
@@ -296,8 +380,8 @@ export default function Documents({ me }: { me: Me }) {
 
   return (
     <>
-      <SectionHead hint={l.hint}>
-        {canEdit && !archived && (
+      <SectionHead hint={due ? l.dueHint : l.hint}>
+        {canEdit && !archived && !due && (
           <>
             <button
               className="primary with-icon"
@@ -336,7 +420,7 @@ export default function Documents({ me }: { me: Me }) {
               type="file"
               hidden
               multiple
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp4,.mp3,.ogg,.m4a"
+              accept={ACCEPT}
               onChange={(event) => {
                 void add(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -374,8 +458,8 @@ export default function Documents({ me }: { me: Me }) {
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && !query && !kind && (
         <Empty
-          title={archived ? l.emptyArchive : l.empty}
-          hint={!archived && canEdit ? l.emptyHint : undefined}
+          title={due ? l.dueEmpty : archived ? l.emptyArchive : l.empty}
+          hint={!archived && !due && canEdit ? l.emptyHint : undefined}
         />
       )}
       {list.data && total === 0 && (query || kind) && <Empty title={l.nothing} />}
@@ -401,7 +485,9 @@ export default function Documents({ me }: { me: Me }) {
                   </span>
                   <span className="file-side num">
                     {file.valid_until && (
-                      <span className={file.expired ? "badge bad" : "badge"}>
+                      <span
+                        className={`badge ${file.expired ? "bad" : file.soon ? "check-question" : ""}`}
+                      >
                         {validLine(file)}
                       </span>
                     )}
@@ -426,10 +512,18 @@ export default function Documents({ me }: { me: Me }) {
       {open && !canEdit && <FileCard file={open} onClose={() => setOpen(null)} />}
       {open && canEdit && (
         <FileEditor
+          key={open.id}
           file={open}
+          fresh={fresh}
           onClose={(changed) => {
             setOpen(null);
-            if (changed) list.reload();
+            setFresh(false);
+            if (changed) moved();
+          }}
+          onReplaced={(file) => {
+            setOpen(file);
+            setFresh(true);
+            moved();
           }}
         />
       )}

@@ -92,6 +92,8 @@ class Channel(models.Model):
     history_done_at = models.DateTimeField(null=True, blank=True)
     # Первое подключение номера к шлюзу.
     linked_at = models.DateTimeField(null=True, blank=True)
+    # Связи нет с этого времени, и отключил номер не человек (T62): сообщения клиентов не приходят.
+    lost_at = models.DateTimeField(null=True, blank=True)
     # Почтовый ящик (S25): адрес, серверы, вход. Пароль хранит хранилище ключей в виде шифра.
     mail_address = models.CharField("адрес ящика", max_length=254, blank=True)
     imap_host = models.CharField("сервер IMAP", max_length=253, blank=True)

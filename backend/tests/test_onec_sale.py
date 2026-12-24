@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import Role, RoleGrant
 from apps.audit.models import AuditLog
 from apps.onec import service as onec
 from apps.onec.models import WriteTask
@@ -96,6 +97,54 @@ def test_failed_waybill_shows_the_reason_and_can_be_pressed_again(client, key, o
     assert view["onec_sale"]["error"] == "no_contract"
     assert "onec_sale" in view["actions"]
     assert press(client, ordered["id"]).json()["onec_sale"]["status"] == "queued"
+
+
+def test_refused_waybill_waits_for_those_who_can_press_again(client, key, ordered, make_user):
+    """1С отвечает через минуты: менеджер ушёл из заказа и ждал накладную, которой нет (T62)."""
+
+    def seen(user):
+        chat.login(client, user)
+        rows = client.get(f"{API}/attention").json()
+        return {row["id"] for row in rows if "onec_failed" in row["reasons"]}
+
+    owner = Order.objects.get(pk=ordered["id"]).owner
+    other = make_user(email="other-manager@example.kz", role=Role.MANAGER)
+    keeper = make_user(email="keeper-refused@example.kz", role=Role.STOREKEEPER)
+    book = make_user(email="book-refused@example.kz", role=Role.ACCOUNTANT)
+    head = make_user(email="head-refused@example.kz", role=Role.SALES_HEAD)
+    mine = {ordered["id"]}
+
+    def refuse():
+        chat.login(client, owner)
+        assert press(client, ordered["id"]).status_code == 200
+        assert seen(owner) == set()  # задание в пути: ждать ещё рано
+        task = connector(client, key, TASKS).json()["tasks"][0]
+        assert seen(owner) == set()
+        connector(client, key, f"{TASKS}/{task['id']}", {"error": "no_contract", "text": "Нет"})
+        return task["id"]
+
+    refuse()
+    assert (seen(owner), seen(book)) == (mine, mine)
+    # РОП видит заказ менеджера, но причину исправляют менеджер и бухгалтерия.
+    assert (seen(other), seen(keeper), seen(head)) == (set(), set(), set())
+    # Кнопку у роли забрали: звать к ней нечестно.
+    off = RoleGrant.objects.create(role="manager", kind="action", code="orders.onec_sale",
+                                   allowed=False)  # fmt: skip
+    assert seen(owner) == set()
+    off.delete()
+    # Причину исправили и нажали ещё раз: старый отказ больше не зовёт.
+    refuse()
+    assert WriteTask.objects.filter(status="failed").count() == 2 and seen(owner) == mine
+    chat.login(client, owner)
+    press(client, ordered["id"])
+    assert seen(owner) == set() and seen(book) == set()
+    # Заказ отгрузили или отменили: накладная из заказа ему не нужна.
+    WriteTask.objects.update(status="failed")
+    assert seen(owner) == mine
+    Order.objects.filter(pk=ordered["id"]).update(shipped_at=timezone.now())
+    assert seen(owner) == set()
+    Order.objects.filter(pk=ordered["id"]).update(shipped_at=None, stage="cancelled")
+    assert seen(owner) == set()
 
 
 def test_lost_connector_gets_the_task_again_after_the_pause(client, key, ordered):

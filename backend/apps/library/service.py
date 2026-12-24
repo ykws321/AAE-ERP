@@ -7,7 +7,7 @@
 import hashlib
 import mimetypes
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from django.conf import settings
@@ -33,6 +33,7 @@ PAGE = 50
 MAX_TITLE = 160
 MAX_NOTE = 500
 MAX_PRODUCTS = 20
+DUE_DAYS = 30  # за сколько дней до конца срока документ просит замену (T62)
 CANDIDATES = 200  # файлов, из которых агент выбирает подходящие
 EDITABLE = ("title", "kind", "note", "valid_until", "product_ids")
 # Текст файлов базы (S74): задание читает новые файлы пачками раз в 10 минут и сразу после загрузки.
@@ -207,6 +208,23 @@ def update(file_id: int, changes: dict, *, actor, request=None) -> LibraryFile:
     return get_file(file_id)
 
 
+def replace(file_id: int, *, name: str, data: bytes, actor, request=None) -> LibraryFile:
+    """Новый файл вместо прежнего (T62): название, вид, заметка и товары переходят, прежний файл
+    уходит в архив. Срок у нового документа свой: его вносит человек."""
+    with transaction.atomic():
+        old = LibraryFile.objects.select_for_update().filter(pk=file_id).first()
+        if old is None:
+            raise ApiProblem(404, "not_found")
+        if old.archived_at is not None:
+            raise ApiProblem(409, "file_archived")
+        item = upload(name=name, data=data, title=old.title, kind=old.kind, actor=actor,
+                      request=request)  # fmt: skip
+        LibraryFile.objects.filter(pk=item.pk).update(note=old.note)
+        item.products.set(old.products.all())
+        set_archived(old.pk, True, actor=actor, request=request)
+    return get_file(item.pk)
+
+
 def set_archived(file_id: int, archived: bool, *, actor, request=None) -> LibraryFile:
     """Архив: файл уходит из окна сообщений и из списка агента. Возврат — тем же действием."""
     with transaction.atomic():
@@ -227,10 +245,23 @@ def set_archived(file_id: int, archived: bool, *, actor, request=None) -> Librar
     return get_file(file_id)
 
 
-def search(query: str = "", kind: str = "", *, archived: bool = False, offset: int = 0,
-           limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
-    """Файлы базы по названию, имени файла, заметке, товарам и тексту. Архив — отдельно."""
+def _due():
+    """Документы, которым нужна замена: срок истёк или выходит. Архив не в счёт."""
+    edge = timezone.localdate() + timedelta(days=DUE_DAYS)
+    return LibraryFile.objects.filter(archived_at=None, valid_until__lte=edge)
+
+
+def due_count() -> int:
+    return _due().count()
+
+
+def search(query: str = "", kind: str = "", *, archived: bool = False, due: bool = False,
+           offset: int = 0, limit: int = PAGE) -> tuple[list[LibraryFile], int]:  # fmt: skip
+    """Файлы базы по названию, имени файла, заметке, товарам и тексту. Архив — отдельно.
+    due — только документы, которым нужна замена: ближайший срок сверху."""
     rows = LibraryFile.objects.filter(archived_at__isnull=not archived)
+    if due:
+        rows = _due().order_by("valid_until", "id")
     if kind:
         rows = rows.filter(kind=kind)
     text = one_line(query)
@@ -254,6 +285,14 @@ def search(query: str = "", kind: str = "", *, archived: bool = False, offset: i
 
 def expired(item: LibraryFile, today: date | None = None) -> bool:
     return item.valid_until is not None and item.valid_until < (today or timezone.localdate())
+
+
+def soon(item: LibraryFile) -> bool:
+    """Срок ещё не истёк, но выходит: пора заказать новый документ."""
+    today = timezone.localdate()
+    return item.valid_until is not None and (
+        today <= item.valid_until <= today + timedelta(days=DUE_DAYS)
+    )
 
 
 def for_send(file_id: int) -> tuple[LibraryFile, bytes]:

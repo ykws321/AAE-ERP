@@ -1026,6 +1026,7 @@ def settings_view(user) -> dict:
         ],
         "rhythm": rhythm_config(),
         "rhythm_default": dict(funnels.RHYTHM),
+        "limits": {**RHYTHM_LIMITS, "factor": FACTOR_LIMITS},
         "can_edit": has_action(user, "deals.settings"),
     }
 
@@ -1094,6 +1095,9 @@ def set_settings(user, data: dict, *, request=None) -> dict:
                 Setting.objects.update_or_create(key=key, defaults=values)
     if changed:
         record("deals.settings_changed", actor=user, request=request, data=changed)
+    if any(key.startswith("rhythm:") for key in changed):
+        # Плановый пересчёт идёт раз в 6 часов: РОП менял порог, а «Под риском» молчал до вечера.
+        jobs.enqueue(RHYTHM_JOB, {}, key=f"{RHYTHM_JOB}:now")
     return settings_view(user)
 
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { postJson } from "../api";
 import type { Me } from "../api";
+import { DOT, fullName } from "../format";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import { setThemeMode, themeMode, themeModes } from "../themeMode";
@@ -102,6 +103,20 @@ function ThemePart() {
   );
 }
 
+// Имя и роль сотрудника меняют эти роли, в «Доступах». РОП видит раздел, но не правит (D-172).
+const KEEPERS = ["director", "platform_owner"];
+
+// Редкое дело: форма закрыта, пока её не открыли. 2 формы с 5 полями стояли первыми и отодвигали
+// «Второй фактор» и «Где вы вошли» за край экрана телефона (T62, круг 79).
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="fold">
+      <summary>{title}</summary>
+      {children}
+    </details>
+  );
+}
+
 export default function Profile(props: {
   me: Me;
   onClose: () => void;
@@ -158,61 +173,69 @@ export default function Profile(props: {
 
   return (
     <Modal title={t.profile.title} onClose={props.onClose}>
-      <p className="card-line">
-        <b>{props.me.email}</b>
-        <span>{t.roles[props.me.role] ?? props.me.role}</span>
-      </p>
+      <div className="who-card">
+        <b>{fullName(props.me) || props.me.email}</b>
+        <span>
+          {[fullName(props.me) && props.me.email, t.roles[props.me.role] ?? props.me.role]
+            .filter(Boolean)
+            .join(DOT)}
+        </span>
+        {/* Имя видят коллеги: в заказе, в переписке, в журнале. Неверное человек сам не исправит. */}
+        {!KEEPERS.includes(props.me.role) && <small>{t.profile.nameHint}</small>}
+      </div>
       <ThemePart />
-      <form className="form" onSubmit={changePassword}>
-        <h3>{t.profile.passwordTitle}</h3>
-        <PasswordField
-          label={t.profile.current}
-          autoComplete="current-password"
-          value={current}
-          onChange={setCurrent}
-        />
-        <PasswordField
-          label={t.profile.newPassword}
-          autoComplete="new-password"
-          value={next}
-          onChange={setNext}
-        />
-        <PasswordField
-          label={t.profile.repeat}
-          autoComplete="new-password"
-          value={repeat}
-          onChange={setRepeat}
-        />
-        <p className="form-hint">{t.passwordRules}</p>
-        <NoteLine note={passwordNote} />
-        <div className="actions">
-          <button className="primary compact" type="submit" disabled={busy}>
-            {t.profile.changePassword}
-          </button>
-        </div>
-      </form>
-      <form className="form" onSubmit={changeEmail}>
-        <h3>{t.profile.emailTitle}</h3>
-        <TextField
-          label={t.profile.newEmail}
-          type="email"
-          required
-          value={email}
-          onChange={setEmail}
-        />
-        <PasswordField
-          label={t.profile.confirm}
-          autoComplete="current-password"
-          value={confirm}
-          onChange={setConfirm}
-        />
-        <NoteLine note={emailNote} />
-        <div className="actions">
-          <button className="primary compact" type="submit" disabled={busy}>
-            {t.profile.changeEmail}
-          </button>
-        </div>
-      </form>
+      <Fold title={t.profile.changePassword}>
+        <form className="form" onSubmit={changePassword}>
+          <PasswordField
+            label={t.profile.current}
+            autoComplete="current-password"
+            value={current}
+            onChange={setCurrent}
+          />
+          <PasswordField
+            label={t.profile.newPassword}
+            autoComplete="new-password"
+            value={next}
+            onChange={setNext}
+          />
+          <PasswordField
+            label={t.profile.repeat}
+            autoComplete="new-password"
+            value={repeat}
+            onChange={setRepeat}
+          />
+          <p className="form-hint">{t.passwordRules}</p>
+          <NoteLine note={passwordNote} />
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {t.profile.changePassword}
+            </button>
+          </div>
+        </form>
+      </Fold>
+      <Fold title={t.profile.changeEmail}>
+        <form className="form" onSubmit={changeEmail}>
+          <TextField
+            label={t.profile.newEmail}
+            type="email"
+            required
+            value={email}
+            onChange={setEmail}
+          />
+          <PasswordField
+            label={t.profile.confirm}
+            autoComplete="current-password"
+            value={confirm}
+            onChange={setConfirm}
+          />
+          <NoteLine note={emailNote} />
+          <div className="actions">
+            <button className="primary compact" type="submit" disabled={busy}>
+              {t.profile.changeEmail}
+            </button>
+          </div>
+        </form>
+      </Fold>
       <SecondFactorPart me={props.me} onMe={props.onMe} />
       <Sessions />
       {props.me.role !== "platform_owner" && <ViewsPart />}

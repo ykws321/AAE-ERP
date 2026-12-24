@@ -2804,7 +2804,8 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
                 "reason": "reachout_limit",
                 "paused_at": client.get(f"{CHAT}/alerts").json()["items"][0]["paused_at"],
             }
-        ]
+        ],
+        "lost": [],
     }
     # Паузу снимает владелец платформы.
     answer = set_pause(False)
@@ -2820,7 +2821,7 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
     assert (log.data, log.actor) == ({"reason": "reachout_limit"}, staff["boss"])
     assert set_pause(False).status_code == 200  # паузы нет: записи в журнале нет
     assert AuditLog.objects.filter(action="chat.channel_resumed").count() == 1
-    assert client.get(f"{CHAT}/alerts").json() == {"items": []}
+    assert client.get(f"{CHAT}/alerts").json() == {"items": [], "lost": []}
     login(client, staff["m1"])
     assert compose(client, c)["blocked"] == ""
 
@@ -3436,6 +3437,86 @@ def test_system_reads_the_state_of_numbers_by_schedule(client, staff, gw):
     gw.fail = {"state"}
     answer = post_json(client, f"{CHAT}/channels/{waiting.pk}/refresh")
     assert (answer.status_code, answer.json()) == (502, {"error": "gateway_down"})
+
+
+def test_lost_number_is_seen_and_a_switched_off_one_is_not(client, staff, gw, clock):
+    """Номер терял связь молча: клиенты писали, а CRM показывала тихий список (T62)."""
+    number = make_channel(staff, owner="m1")
+    Channel.objects.filter(pk=number.pk).update(state="working", linked_at=clock.now)
+    job = jobs.HANDLERS["channels.state"]
+    began = clock.now
+
+    def seen(who):
+        login(client, staff[who])
+        rows = client.get(f"{CHAT}/channels").json()["items"]
+        return next(row["lost_at"] for row in rows if row["id"] == number.pk)
+
+    def day():
+        login(client, staff["head"])
+        return client.get(f"{CHAT}/alerts").json()
+
+    def lost_at():
+        return Channel.objects.get(pk=number.pk).lost_at
+
+    gw.states[number.code] = "stopped"
+    job.run({})
+    assert lost_at() == began
+    clock.step(minutes=9)
+    # Короткий обрыв не в счёт: номер переподключается сам.
+    assert day() == {"items": [], "lost": []} and seen("m1") is None
+    clock.step(minutes=1)
+    job.run({})  # время первой потери не сдвигается
+    assert lost_at() == began
+    [row] = day()["lost"]
+    assert (row["channel_id"], row["title"], row["kind"]) == (number.pk, number.title, "whatsapp")
+    assert datetime.fromisoformat(row["lost_at"]) == began
+    assert datetime.fromisoformat(seen("m1")) == began
+    # Номер ещё и на паузе: строка 1, о связи — она важнее.
+    Channel.objects.filter(pk=number.pk).update(paused_at=began, pause_reason="complaint")
+    assert day()["items"] == [] and len(day()["lost"]) == 1
+    Channel.objects.filter(pk=number.pk).update(paused_at=None, pause_reason="")
+    # Номер ждёт QR-код: связи всё ещё нет.
+    gw.states[number.code] = "qr"
+    job.run({})
+    assert lost_at() == began and len(day()["lost"]) == 1
+    gw.states[number.code] = "working"
+    job.run({})
+    assert lost_at() is None and day() == {"items": [], "lost": []}
+
+    # Шлюз не отвечает: по номеру тоже ничего не приходит, хотя состояние прежнее.
+    gw.fail = {"state"}
+    with pytest.raises(jobs.Failed):
+        job.run({})
+    clock.step(minutes=5)
+    with pytest.raises(jobs.Failed):
+        job.run({})
+    clock.step(minutes=5)
+    assert Channel.objects.get(pk=number.pk).state == "working"
+    assert datetime.fromisoformat(day()["lost"][0]["lost_at"]) == clock.now - timedelta(minutes=10)
+    gw.fail = set()
+    job.run({})
+    assert day()["lost"] == []
+
+    # Номер отключил человек: это не потеря связи.
+    login(client, staff["head"])
+    assert post_json(client, f"{CHAT}/channels/{number.pk}/logout").status_code == 200
+    clock.step(hours=1)
+    gw.states[number.code] = "stopped"
+    job.run({})
+    assert lost_at() is None and day()["lost"] == [] and seen("m1") is None
+    # Новый номер ещё не подключали: терять было нечего.
+    other = make_channel(staff, owner="m2", title="Новый")
+    Channel.objects.filter(pk=other.pk).update(state="qr")
+    gw.states[other.code] = "failed"
+    job.run({})
+    clock.step(hours=1)
+    assert day()["lost"] == []
+    # Шлюз замолчал: отключённый и не подключённый номера от этого «потерянными» не стали.
+    gw.fail = {"state"}
+    with pytest.raises(jobs.Failed):
+        job.run({})
+    clock.step(hours=1)
+    assert day()["lost"] == []
 
 
 # --- Голосовое из системы ------------------------------------------------------------

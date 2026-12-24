@@ -54,7 +54,7 @@ export default function MyDay({ me }: { me: Me }) {
   usePulse(() => setTurn((value) => value + 1));
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
   const seesNumbers = me.actions.includes("chat.numbers");
-  const [alerts, setAlerts] = useState<ChatAlerts["items"]>([]);
+  const [alerts, setAlerts] = useState<ChatAlerts>({ items: [] });
   // Заказы, которые ждут этого сотрудника: решение, документ, оплата, отгрузка.
   const seesOrders = me.menu.includes("orders");
   const [waitingOrders, setOrders] = useState<OrderRow[] | null>(null);
@@ -104,7 +104,7 @@ export default function MyDay({ me }: { me: Me }) {
     let active = true;
     getJson<ChatAlerts>("/api/v1/chat/alerts")
       .then((data) => {
-        if (active) setAlerts(data.items);
+        if (active) setAlerts(data);
       })
       .catch(() => {
         // Строка о паузе — подсказка. Ошибка её чтения не закрывает «Мой день».
@@ -300,7 +300,14 @@ export default function MyDay({ me }: { me: Me }) {
       </SectionHead>
       {/* «Повторить» читает весь день заново, поэтому строка 1. */}
       {failed && <ErrorLine text={failed} onRetry={reload} />}
-      {alerts.map((alert) => (
+      {/* Номер без связи молчит: клиенты пишут, а CRM об этом не знает. Он стоит первым (T62). */}
+      {alerts.lost?.map((row) => (
+        <p key={row.channel_id} className="alert-line num" role="status">
+          {t.day.numberLost(row.title, row.kind, formatMoment(row.lost_at))}{" "}
+          <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+        </p>
+      ))}
+      {alerts.items.map((alert) => (
         <p key={alert.channel_id} className="alert-line num" role="status">
           {t.day.numberPaused(
             alert.title,

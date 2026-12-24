@@ -83,6 +83,7 @@ class ChannelOut(Schema):
     mail_login: str
     mail_password_set: bool
     link_error: str
+    lost_at: datetime | None = None
     ig_username: str
     # Сколько раз номер написал первым: сегодня и за 7 дней (S76).
     first_today: int
@@ -98,8 +99,16 @@ class AlertOut(Schema):
     paused_at: datetime
 
 
+class LostOut(Schema):
+    channel_id: int
+    title: str
+    kind: str
+    lost_at: datetime
+
+
 class AlertsOut(Schema):
     items: list[AlertOut]
+    lost: list[LostOut]
 
 
 class PauseIn(Schema):
@@ -375,6 +384,7 @@ def _channel(channel: Channel, counts: dict | None = None, marks: dict | None = 
         "mail_login": channel.mail_login,
         "mail_password_set": bool(channel.mail_secret),
         "link_error": channel.link_error,
+        "lost_at": service.lost_since(channel),
         "ig_username": channel.ig_username,
         "first_today": counts.get("today", 0),
         "first_week": counts.get("week", 0),
@@ -555,7 +565,8 @@ def pause(request, channel_id: int, body: PauseIn):
 @require_section("chat")
 @require_action("chat.numbers")
 def alerts(request):
-    """Номера на паузе по сигналу риска: строка для экрана «Мой день»."""
+    """Номера без связи и на паузе по сигналу риска: строки экрана «Мой день». У номера 1 строка:
+    без связи он не только не пишет первым, но и не получает сообщений."""
     rows = service.alerts(request.user)
     return {
         "items": [
@@ -566,7 +577,13 @@ def alerts(request):
                 "paused_at": row.paused_at,
             }
             for row in rows
-        ]  # fmt: skip
+            if service.lost_since(row) is None
+        ],
+        "lost": [
+            {"channel_id": row.pk, "title": row.title, "kind": row.kind, "lost_at": row.lost_at}
+            for row in rows
+            if service.lost_since(row)
+        ],
     }
 
 

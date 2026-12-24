@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { UserPlus } from "lucide-react";
 import { askFirst } from "../ask";
 import { ApiError, getJson, postJson } from "../api";
-import { DOT, formatDate } from "../format";
+import { DOT, formatDate, fullName } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
 import { actionGroups, rightNotes } from "../rights";
 import type { Right, RoleRights } from "../rights";
@@ -39,10 +39,6 @@ type Person = {
   totp_on: string | null;
 };
 type People = { total: number; roles: string[]; me: number; items: Person[] };
-
-function fullName(person: Person): string {
-  return [person.first_name, person.last_name].filter(Boolean).join(" ");
-}
 
 function RoleSelect(props: {
   value: string;
@@ -383,11 +379,7 @@ function EditPerson(props: {
   }
 
   return (
-    <Modal
-      title={[person.first_name, person.last_name].filter(Boolean).join(" ") || person.email}
-      sticky
-      onClose={() => props.onClose(changed)}
-    >
+    <Modal title={fullName(person) || person.email} sticky onClose={() => props.onClose(changed)}>
       <p className="muted form-hint">{person.email}</p>
       <form className="form" onSubmit={save}>
         <div className="pair">

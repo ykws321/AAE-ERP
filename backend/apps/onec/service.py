@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from statistics import median
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.service import named, record
@@ -495,6 +495,16 @@ def take_tasks(token: ConnectorToken) -> list[dict]:
     tasks += [{"id": task.pk, "kind": "print", "ref": task.onec_ref, "number": task.onec_number}
               for task in unprinted]  # fmt: skip
     return tasks + (_take_acts() if token.base == Base.MAIN else [])
+
+
+def refused_sales() -> list[int]:
+    """Заказы, по которым 1С отказала и нового задания нет: накладной не будет, пока человек не
+    исправит причину и не нажмёт кнопку ещё раз."""
+    alive = WriteTask.objects.filter(order_id=OuterRef("order_id"), base=OuterRef("base")).exclude(
+        status=WriteTask.Status.FAILED
+    )
+    rows = WriteTask.objects.filter(~Exists(alive), status=WriteTask.Status.FAILED)
+    return list(rows.order_by("order_id").values_list("order_id", flat=True).distinct())
 
 
 def done_sales(order_ids) -> dict[int, WriteTask]:
