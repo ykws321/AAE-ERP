@@ -22,6 +22,7 @@ import {
   shipLate,
   shipPlace,
 } from "../orders";
+import { canWrite } from "../rights";
 import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
@@ -38,10 +39,11 @@ import {
 } from "../ui";
 import ClientPick from "./ClientPick";
 import OrderWindow from "./OrderWindow";
+import { WaitsTab } from "./Waits";
 
 const API = "/api/v1/orders";
 const o = t.orders;
-type Tab = "attention" | "mine" | "list" | "board";
+type Tab = "attention" | "mine" | "waiting" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
 const ALARMS = [
   ...["overdue", "ship_late", "reserve_released", "returned", "missing", "onec_failed"],
@@ -430,6 +432,9 @@ export default function Orders({ me }: { me: Me }) {
     ...(setup.can_all && setup.can_work
       ? [{ key: "mine", label: o.tabs.mine, count: counts?.mine ?? null }]
       : []),
+    ...(setup.can_work
+      ? [{ key: "waiting", label: o.tabs.waiting, count: counts?.waiting ?? null }]
+      : []),
     { key: "list", label: o.tabs.list, count: counts?.all ?? null },
     { key: "board", label: o.tabs.board },
   ];
@@ -459,7 +464,7 @@ export default function Orders({ me }: { me: Me }) {
 
   return (
     <>
-      <SectionHead hint={o.hint}>
+      <SectionHead hint={tab === "waiting" ? t.waits.hint : o.hint}>
         {(setup?.can_settings || setup?.can_onec_post) && (
           <button
             className={`ghost compact with-icon tight${setup.can_work ? "" : " slim"}`}
@@ -484,6 +489,14 @@ export default function Orders({ me }: { me: Me }) {
         <>
           <div className="tab-body">
             {tab === "attention" && <AttentionTab turn={turn} onOpen={setOpen} />}
+            {tab === "waiting" && setup.can_work && (
+              <WaitsTab
+                turn={turn}
+                canWrite={canWrite(me)}
+                onOpen={setOpen}
+                onChanged={() => setTurn((value) => value + 1)}
+              />
+            )}
             {(tab === "list" || tab === "mine") && (
               <ListTab
                 key={tab}

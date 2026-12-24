@@ -1376,11 +1376,12 @@ def _purchase(*, stock: bool) -> dict:
     rows = _demand(timezone.localdate(), stock=stock)
     bought = ledger.last_purchases()
     units = catalog.units_of([row["product_id"] for row in rows])
+    waits = demand.waiting_sums()
     for row in rows:
         last = bought.get(row["product_id"], {})
         # Без единицы «Закупить 36» не говорило, 36 кг это или 36 мешков (T62, круг 74).
         row.update(unit=units.get(row["product_id"], ""), last_price=last.get("price"),
-                   supplier=last.get("supplier", ""),
+                   supplier=last.get("supplier", ""), waiting_qty=waits.get(row["product_id"]),
                    last_day=last.get("day"))  # fmt: skip
     count = defaultdict(int)
     for row in rows:
@@ -1405,6 +1406,7 @@ def _purchase(*, stock: bool) -> dict:
                     "order_qty",
                     "unit",
                     "stock_qty",
+                    "waiting_qty",
                     "signal",
                     "trend",
                     "week_qty",

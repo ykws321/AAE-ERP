@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
+import { Hourglass, MessageCircleQuestion, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, cleanNumber, formatCount, formatMoment, plainNumber } from "../format";
+import { DOT, cleanNumber, formatCount, formatMoment, momentFact, plainNumber } from "../format";
 import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
 import { t } from "../strings";
@@ -16,6 +16,7 @@ import type {
   ProductRef,
   PurchaseTask,
   RoleDay,
+  SupplyItem,
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
@@ -31,9 +32,7 @@ import {
   SearchCut,
 } from "../ui";
 import type { Fault } from "../ui";
-import ClientName from "./ClientName";
 import OrderName from "./OrderName";
-import WriteButton from "./WriteButton";
 
 // Замены, лист ожидания и упущенный спрос (S35, D-141; вкладка «Товары и документы»).
 const API = "/api/v1/demand";
@@ -43,14 +42,15 @@ const d = t.demand;
 // «Сообщить о поступлении» и «Отказ клиента».
 export function LineDemand(props: {
   item: OrderLine;
-  waiting: boolean;
+  waiting: WaitingItem | undefined;
   busy: boolean;
   onReplace: (row: OrderSubstitute) => void;
   onWait: () => void;
+  onUnwait: (row: WaitingItem) => void;
   onLost: () => void;
   refused: ReactNode;
 }) {
-  const { item } = props;
+  const { item, waiting } = props;
   // Товара больше нет в каталоге: ждать его и записать отказ сервер не даёт. Остаются замены.
   if (item.gone && item.substitutes.length === 0) return null;
   return (
@@ -75,8 +75,20 @@ export function LineDemand(props: {
       )}
       {!item.gone && (
         <span className="line-demand-actions">
-          {props.waiting ? (
-            <span className="badge status-active">{d.waiting}</span>
+          {waiting ? (
+            <>
+              <span className="badge status-active">{d.waiting}</span>
+              {waiting.can_close !== false && (
+                <button
+                  className="ghost compact"
+                  type="button"
+                  disabled={props.busy}
+                  onClick={() => props.onUnwait(waiting)}
+                >
+                  {d.cancel}
+                </button>
+              )}
+            </>
           ) : (
             <button
               className="ghost compact"
@@ -167,108 +179,6 @@ export function LostWindow(props: {
   );
 }
 
-// Экран дня: товар из листа ожидания пришёл. «Написать» открывает диалог с черновиком.
-export function ArrivedBlock(props: { turn: number; onChanged: () => void }) {
-  const [rows, setRows] = useState<WaitingItem[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // Карточка, где отказал сервер: строка над списком уходила за край экрана (T62, круг 44).
-  const [fault, setFault] = useState<Fault>(null);
-  const [again, retry] = useAgain(setError);
-  const { turn, onChanged } = props;
-
-  useEffect(() => {
-    let active = true;
-    getJson<WaitingItem[]>(`${API}/waiting`)
-      .then((items) => {
-        if (!active) return;
-        setRows(items.filter((row) => row.state === "arrived"));
-        setError("");
-      })
-      .catch((problem) => active && setError(problemText(problem)));
-    return () => {
-      active = false;
-    };
-  }, [turn, again]);
-
-  async function close(row: WaitingItem, done: boolean) {
-    setBusy(true);
-    setFault(null);
-    try {
-      const url = `${API}/waiting/${row.id}`;
-      await postJson(`${url}/${done ? "done" : "cancel"}`);
-      const text = done ? t.undo.told : t.undo.waitingOff;
-      offerUndo(
-        text(nameText(row.client), row.product),
-        () => postJson(`${url}/reopen`),
-        onChanged,
-      );
-      onChanged();
-    } catch (problem) {
-      setFault(refusal(String(row.id), problem));
-    }
-    setBusy(false);
-  }
-
-  if (rows.length === 0 && !error) return null;
-  return (
-    <section className="day-block">
-      <h2>
-        {d.arrived}
-        {rows.length > 0 && <span className="num">{rows.length}</span>}
-      </h2>
-      {error && <ErrorLine text={error} onRetry={retry} />}
-      {rows.map((row) => {
-        const quantity = plainNumber(row.quantity);
-        return (
-          <article key={row.id} className="arrived-card">
-            <PackageCheck aria-hidden="true" />
-            <div className="arrived-text">
-              <b>
-                <ClientName id={row.client_id} name={row.client} />
-              </b>
-              <span className="num">{d.arrivedLine(row.product, quantity, row.unit)}</span>
-              {row.arrived_at && (
-                <small className="num">{d.arrivedAt(formatMoment(row.arrived_at))}</small>
-              )}
-            </div>
-            <span className="arrived-actions">
-              <WriteButton
-                clientId={row.client_id}
-                text={d.draft(row.product, quantity, row.unit)}
-              />
-              <button
-                className="ghost compact"
-                type="button"
-                disabled={busy}
-                onClick={() => void close(row, true)}
-              >
-                {d.done}
-              </button>
-              <button
-                className="ghost compact"
-                type="button"
-                disabled={busy}
-                onClick={() => void close(row, false)}
-              >
-                {d.cancel}
-              </button>
-            </span>
-            <FaultLine
-              fault={fault}
-              at={String(row.id)}
-              onFresh={() => {
-                setFault(null);
-                onChanged();
-              }}
-            />
-          </article>
-        );
-      })}
-    </section>
-  );
-}
-
 // Форма заказа: что ещё берут с товарами заказа (S80). Только пары, которые принял человек.
 export function Companions(props: { ids: number[]; onPick: (id: number) => Promise<void> }) {
   const [rows, setRows] = useState<ProductRef[]>([]);
@@ -320,7 +230,7 @@ const ASKS_SHOWN = 3;
 // Экран дня: клиент спросил товар, которого нет (S80). Менеджер пишет отказ или закрывает.
 export function AskBlock(props: { turn: number; onChanged: () => void }) {
   const [rows, setRows] = useState<ProductAsk[]>([]);
-  const [open, setOpen] = useState<ProductAsk | null>(null);
+  const [open, setOpen] = useState<{ row: ProductAsk; wait: boolean } | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -380,7 +290,21 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
             </small>
           </div>
           <span className="arrived-actions">
-            <button className="ghost compact" type="button" onClick={() => setOpen(row)}>
+            {/* Ждать можно товар каталога. Чего в нём нет, о приходе не узнать. */}
+            {row.product && (
+              <button
+                className="ghost compact"
+                type="button"
+                onClick={() => setOpen({ row, wait: true })}
+              >
+                {d.wait}
+              </button>
+            )}
+            <button
+              className="ghost compact"
+              type="button"
+              onClick={() => setOpen({ row, wait: false })}
+            >
               {d.askLog}
             </button>
             <button
@@ -409,7 +333,7 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
       )}
       {open && (
         <AskWindow
-          row={open}
+          {...open}
           onClose={() => setOpen(null)}
           onDone={(items) => {
             setOpen(null);
@@ -424,10 +348,12 @@ export function AskBlock(props: { turn: number; onChanged: () => void }) {
 
 function AskWindow(props: {
   row: ProductAsk;
+  // Клиент ждёт товар или отказался.
+  wait: boolean;
   onClose: () => void;
   onDone: (rows: ProductAsk[]) => void;
 }) {
-  const { row } = props;
+  const { row, wait } = props;
   const [quantity, setQuantity] = useState("");
   // Как в новом заказе: по умолчанию «С документами».
   const [docs, setDocs] = useState("with");
@@ -439,7 +365,7 @@ function AskWindow(props: {
     setBusy(true);
     setError("");
     try {
-      const body = { log: true, quantity: cleanNumber(quantity), docs };
+      const body = { log: !wait, wait, quantity: cleanNumber(quantity), docs };
       props.onDone(await postJson<ProductAsk[]>(`${API}/asks/${row.id}`, body));
     } catch (problem) {
       setError(problemText(problem));
@@ -448,9 +374,12 @@ function AskWindow(props: {
   }
 
   return (
-    <Modal title={d.askTitle(row.product || row.name)} onClose={props.onClose}>
+    <Modal
+      title={(wait ? d.waitTitle : d.askTitle)(row.product || row.name)}
+      onClose={props.onClose}
+    >
       <form className="form card-form" onSubmit={(event) => void submit(event)}>
-        <p className="form-hint">{d.askHint}</p>
+        <p className="form-hint">{wait ? d.waitHint : d.askHint}</p>
         <label className="field">
           <span>{d.quantity(row.unit)}</span>
           <input
@@ -474,7 +403,7 @@ function AskWindow(props: {
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>
-            {busy ? d.saving : d.save}
+            {busy ? d.saving : wait ? d.waitSave : d.save}
           </button>
         </div>
       </form>
@@ -862,6 +791,186 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
           )}
           <button className="primary compact" type="submit" disabled={busy}>
             {made ? d.purchaseSave : d.purchaseDone}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Чего ждут клиенты (T62, круг 93, D-312): лист ожидания закуп не видел. Ответ закупщика видят
+// менеджеры всех клиентов, которые ждут этот товар.
+export function SupplyBlock(props: { turn: number; onChanged: () => void }) {
+  const [rows, setRows] = useState<SupplyItem[] | null>(null);
+  const [error, setError] = useState("");
+  const [again, retry] = useAgain(setError);
+  const [open, setOpen] = useState<{ row: SupplyItem; answer: string } | null>(null);
+  const { turn } = props;
+
+  useEffect(() => {
+    let active = true;
+    getJson<SupplyItem[]>(`${API}/supply`)
+      .then((items) => {
+        if (!active) return;
+        setRows(items);
+        setError("");
+      })
+      .catch((problem) => active && setError(problemText(problem)));
+    return () => {
+      active = false;
+    };
+  }, [turn, again]);
+
+  if (rows?.length === 0 && !error) return null;
+  return (
+    <section className="day-block">
+      <h2>
+        {d.supply}
+        {rows && <span className="num">{formatCount(rows.length)}</span>}
+      </h2>
+      {(error || !rows) && <Reading error={error} onRetry={retry} />}
+      {rows?.map((row) => (
+        <article key={`${row.product_id}-${row.docs}`} className="arrived-card">
+          <Hourglass aria-hidden="true" />
+          <div className="arrived-text">
+            <b className="num">
+              {row.quantity === null
+                ? row.product
+                : d.arrivedLine(row.product, plainNumber(row.quantity), row.unit)}
+            </b>
+            <small className="num">
+              {[
+                d.supplyClients(row.clients),
+                momentFact(d.supplySince, row.since),
+                t.orderDocs[row.docs],
+              ].join(DOT)}
+            </small>
+            {row.supply && (
+              <small className={row.supply === "refused" ? "late num" : "num"}>
+                {(row.supply === "refused" ? d.supplyRefused : d.purchaseOrdered)(
+                  formatMoment(row.supply_at),
+                  row.supply_by,
+                  row.note,
+                )}
+              </small>
+            )}
+          </div>
+          <span className="arrived-actions">
+            {row.supply ? (
+              <button
+                className="ghost compact"
+                type="button"
+                onClick={() => setOpen({ row, answer: row.supply })}
+              >
+                {d.purchaseEdit}
+              </button>
+            ) : (
+              <>
+                <button
+                  className="primary compact"
+                  type="button"
+                  onClick={() => setOpen({ row, answer: "ordered" })}
+                >
+                  {d.purchaseDone}
+                </button>
+                <button
+                  className="ghost compact"
+                  type="button"
+                  onClick={() => setOpen({ row, answer: "refused" })}
+                >
+                  {d.supplyNo}
+                </button>
+              </>
+            )}
+          </span>
+        </article>
+      ))}
+      {open && (
+        <SupplyWindow
+          {...open}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            setOpen(null);
+            props.onChanged();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+// Пустой ответ снимает прежний: закуп ошибся строкой.
+const NO_ANSWER = "";
+
+function SupplyWindow(props: {
+  row: SupplyItem;
+  answer: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { row, onDone } = props;
+  const [answer, setAnswer] = useState(props.answer);
+  const [note, setNote] = useState(row.note);
+  const [busy, setBusy] = useState(false);
+  const [fault, setFault] = useState<Fault>(null);
+  const no = answer === "refused";
+
+  async function send(supply: string) {
+    setBusy(true);
+    setFault(null);
+    try {
+      await postJson(`${API}/supply/${row.product_id}`, { docs: row.docs, supply, note });
+      onDone();
+    } catch (problem) {
+      setFault(refusal("save", problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={d.supplyTitle(row.product)} onClose={props.onClose}>
+      <form
+        className="form card-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send(answer);
+        }}
+      >
+        <label className="field">
+          <span>{d.supplyAnswer}</span>
+          <select value={answer} onChange={(event) => setAnswer(event.target.value)}>
+            {Object.entries(d.supplyAnswers).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="form-hint">{no ? d.supplyNoHint : d.supplyHint}</p>
+        <label className="field">
+          <span>{no ? d.supplyReason : d.supplyNote}</span>
+          <textarea
+            rows={2}
+            maxLength={200}
+            required={no}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        <FaultLine fault={fault} at="save" onFresh={onDone} />
+        <div className="actions">
+          {row.supply && (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void send(NO_ANSWER)}
+            >
+              {d.purchaseUndo}
+            </button>
+          )}
+          <button className="primary compact" type="submit" disabled={busy || (no && !note.trim())}>
+            {d.supplySave}
           </button>
         </div>
       </form>

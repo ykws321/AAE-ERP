@@ -84,6 +84,7 @@ class CountsOut(Schema):
     attention: int
     mine: int
     all: int
+    waiting: int
 
 
 class ListOut(Schema):

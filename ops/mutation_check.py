@@ -1244,13 +1244,13 @@ MUTATIONS = [
     ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
     (
         "apps/demand/service.py",
-        "if held is None or held[1] <= 0 or (not other and held[1] < row.quantity):",
-        "if held is None:",
+        "        if have <= 0 or (not other and have < row.quantity):\n",
+        "        if False:\n",
     ),
     (
         "apps/demand/service.py",
-        "                if fresh is None:\n",
-        "                if False:\n",
+        "            if fresh is None:\n                continue\n",
+        "",
     ),
     ("apps/demand/service.py", "        if row.state not in OPEN:", "        if False:"),
     (
@@ -1735,6 +1735,22 @@ MUTATIONS = [
         "apps/orders/service.py",
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
+    ),
+    # Лист ожидания (D-312): заказ закрывает запись, разобранный товар клиенту не обещают.
+    (
+        "apps/orders/service.py",
+        "    demand.order_took(order, list(order.lines.all()))\n",
+        "",
+    ),
+    (
+        "apps/demand/service.py",
+        "            if have <= 0:\n                _sold_again(row)\n",
+        "",
+    ),
+    (
+        "apps/demand/service.py",
+        " + own.get((row.order_id, row.product_id), Decimal(0))",
+        "",
     ),
     # Документ о качестве (D-310): просроченный не уходит, просьба снимается вместе с заказом.
     (

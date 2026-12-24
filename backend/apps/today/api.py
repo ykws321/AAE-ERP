@@ -175,6 +175,8 @@ class DayOut(Schema):
     answers: list[Answer] | None = None
     # Задачи бухгалтерии на закуп (S65).
     purchases: int | None = None
+    # Товары, которых ждут клиенты, а закуп ещё не ответил (D-312).
+    supply: int | None = None
     # Что закупить: первые товары панели «Отчётов» — закупщику.
     to_buy: ToBuy | None = None
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.

@@ -23,6 +23,10 @@ class Waiting(models.Model):
         DONE = "done", "клиенту сообщили"
         CANCELLED = "cancelled", "снято"
 
+    class Supply(models.TextChoices):
+        ORDERED = "ordered", "заказали у поставщика"
+        REFUSED = "refused", "не закупаем"
+
     client = models.ForeignKey("clients.Client", on_delete=models.CASCADE, related_name="+")
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="+")
     quantity = models.DecimalField(max_digits=12, decimal_places=3)
@@ -32,6 +36,19 @@ class Waiting(models.Model):
     # Заказ, в котором товара не хватило. Пусто — запись не из заказа.
     order = models.ForeignKey(
         "orders.Order", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Клиент ждёт это сверх того, что уже в заказе: остаток уменьшенного заказа (D-304, D-312).
+    rest = models.BooleanField(default=False)
+    # Ответ закупа о товаре: заказали или не закупаем, и что об этом сказать клиенту (D-312).
+    supply = models.CharField(max_length=10, choices=Supply.choices, blank=True)
+    supply_note = models.CharField(max_length=200, blank=True)
+    supply_at = models.DateTimeField(null=True, blank=True)
+    supply_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Задача сделки «Товар пришёл»: она и запись — 1 дело и закрываются вместе (D-312).
+    task = models.ForeignKey(
+        "deals.Task", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     # Сотрудник, который получит задачу о приходе.
     owner = models.ForeignKey(
@@ -145,6 +162,7 @@ class Ask(models.Model):
     class State(models.TextChoices):
         NEW = "new", "ждёт ответа"
         LOGGED = "logged", "записан отказ"
+        WAITS = "waits", "в листе ожидания"
         DISMISSED = "dismissed", "не спрос"
 
     message = models.OneToOneField("channels.Message", on_delete=models.CASCADE, related_name="+")

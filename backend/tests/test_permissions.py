@@ -204,6 +204,9 @@ def test_every_route_names_its_section():
                     section, wanted = "orders", "orders.work"
                     if full.startswith("/demand/pairs"):
                         section, wanted = "products", "catalog.substitutes"
+                    # Чего ждут клиенты (D-312): отвечает закуп.
+                    if full.startswith("/demand/supply"):
+                        wanted = "orders.purchase"
                     assert operation.view_func.section == section, f"{full} is not in {section}"
                     action = getattr(operation.view_func, "action", None)
                     assert action == wanted, f"{full} must require {wanted}"

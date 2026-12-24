@@ -9,6 +9,7 @@ import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
 import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
 import { StageMark } from "./Orders";
+import { ClientWaits } from "./Waits";
 
 const API = "/api/v1/orders";
 const o = t.orders;
@@ -350,6 +351,9 @@ export default function OrdersPart(props: {
       )}
       {/* Отказ стоит у кнопки: под списком на 50 заказов её уже не видно (T62, круг 71). */}
       {(made.error || error) && <ErrorLine text={made.error || error} />}
+      {data.can_order && (
+        <ClientWaits clientId={props.clientId} turn={props.turn} onOpen={props.onOpen} />
+      )}
       <ClientOrderList
         clientId={props.clientId}
         last={data.orders}

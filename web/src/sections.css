@@ -7509,6 +7509,8 @@ select:not([multiple]):not([size]) {
 }
 .arrived-text small {
   font-size: var(--t-s);
+}
+.arrived-text small:not(.late) {
   color: var(--ink-2);
 }
 .arrived-actions {
@@ -7518,6 +7520,28 @@ select:not([multiple]):not([size]) {
   gap: 4px 8px;
   align-items: center;
   margin-top: 6px;
+}
+/* «Ждут товар» и «Ждёт товар» в карточке клиента. */
+.wait-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap: 10px;
+}
+.client-waits {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.client-waits h4 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--t-s);
+}
+.client-waits h4 .num {
+  font-weight: 400;
+  color: var(--ink-2);
 }
 /* Узкая карточка: телефон и 2 столбца «Моего дня» на ноутбуке. «Написать» — своя строка, под ней
    кнопки равной ширины. Мера — ширина карточки, а не экрана (T62, круг 25). */
@@ -8388,7 +8412,7 @@ select:not([multiple]):not([size]) {
   }
   /* Кнопки карточки (номер, запуск агента, разбор) делят ряд целиком, правый край ровный. */
   .number-card .actions > *,
-  .line-demand-actions > * {
+  .line-demand-actions > button {
     flex: 1 1 auto;
     justify-content: center;
     padding-inline: 10px;

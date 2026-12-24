@@ -162,6 +162,7 @@ CATALOG = {
     "qty_12w": "qty",
     "order_qty": "qty",
     "stock_qty": "qty",
+    "waiting_qty": "qty",
     "unit": "text",
     "sum_4w": "money",
     "trend": "percent",

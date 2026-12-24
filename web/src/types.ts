@@ -343,6 +343,7 @@ export type RoleDay = {
   papers?: { order_id: number; client: string; ready: number; refused: number }[] | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
+  supply?: number | null;
   // Что закупить (T62, круг 74): сколько товаров и первые из них. Закупщику.
   to_buy?: { count: number; rows: BuyRow[] } | null;
   // Проверка оплат (T32): строки без отметки и обещания на сегодня.
@@ -1316,6 +1317,35 @@ export interface WaitingItem {
   state: "waiting" | "arrived" | "done" | "cancelled";
   created_at: string;
   arrived_at: string | null;
+  // С круга 93 (D-312): прежний сервер их не шлёт.
+  rest?: boolean;
+  order_stage?: string;
+  owner?: string;
+  mine?: boolean;
+  can_close?: boolean;
+  free?: string | null;
+  gone?: boolean;
+  supply?: "" | "ordered" | "refused";
+  supply_note?: string;
+  supply_at?: string | null;
+  supply_by?: string;
+}
+
+// Чего ждут клиенты, по товарам (D-312): список закупа.
+export interface SupplyItem {
+  product_id: number;
+  product: string;
+  code: string;
+  docs: string;
+  unit: string;
+  // Пусто — клиенты ждут товар в разных единицах.
+  quantity: string | null;
+  clients: number;
+  since: string;
+  supply: "" | "ordered" | "refused";
+  note: string;
+  supply_at: string | null;
+  supply_by: string;
 }
 
 // Пара товаров из продаж 1С (S80): замена или «берут вместе». Отвечает человек.
@@ -1708,6 +1738,7 @@ export interface OrderCounts {
   attention: number;
   mine: number;
   all: number;
+  waiting?: number;
 }
 
 export interface OrdersSetup {
