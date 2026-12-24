@@ -156,7 +156,7 @@ def test_document_asks_for_a_new_one_before_it_expires(client, people):
 
     assert due() == (3, ["вышел", "сегодня", "скоро"])  # ближайший срок сверху
     assert due(q="вышел") == (1, ["вышел"])
-    assert client.get(f"{LIB}/due").json() == {"count": 3}
+    assert client.get(f"{LIB}/due").json() == {"count": 3, "asked": 0}
     marks = {row["title"]: (row["expired"], row["soon"]) for row in client.get(LIB).json()["items"]}
     assert marks == {
         "вышел": (True, False),

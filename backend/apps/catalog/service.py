@@ -410,7 +410,7 @@ PICK_ROWS = 20
 
 
 # Чего не хватает товару: число в «Качестве данных» и отбор в «Товарах» — один и тот же список.
-LACKS = ("no_pack", "no_group", "no_price")
+LACKS = ("no_pack", "no_group", "no_price", "no_quality")
 
 
 def _lacking(rows, lack: str):
@@ -418,6 +418,11 @@ def _lacking(rows, lack: str):
         return rows.filter(pack_size=None)
     if lack == "no_group":
         return rows.filter(group_name="")
+    if lack == "no_quality":
+        # База файлов зовёт справочник: импорт при вызове.
+        from apps.library import service as library
+
+        return rows.exclude(pk__in=library.covered())
     # Цена неактивного типа в прайс не идёт (price_products, price_of): товар без цены.
     priced = Price.objects.filter(product=OuterRef("pk"), price_type__is_active=True)
     return rows.exclude(Exists(priced))

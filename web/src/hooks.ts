@@ -369,17 +369,24 @@ export function useClaimsWait(has: boolean): number {
 
 // Срок документа выходил молча: агент переставал его предлагать, а клиент просил сертификат, которого
 // уже нет (T62, круг 79). Файл заменили — число меняется сразу.
-export const FILES_MS = 30 * 60_000;
+export const FILES_MS = 5 * 60_000;
 const FILES_EVENT = "aae-files";
 export const filesMoved = () => void window.dispatchEvent(new Event(FILES_EVENT));
-export function useFilesDue(has: boolean): number {
-  const [count, setCount] = useState(0);
+// asked — документы, которых ждут клиенты: просьба из заказа (D-310).
+export type FilesDue = { count: number; asked: number };
+const NO_FILES: FilesDue = { count: 0, asked: 0 };
+export function useFilesDue(has: boolean): FilesDue {
+  const [due, setDue] = useState(NO_FILES);
   const load = useCallback(
-    () => getJson<{ count: number }>("/api/v1/library/due").then((data) => data.count),
+    () =>
+      getJson<{ count: number; asked?: number }>("/api/v1/library/due").then((data) => ({
+        count: data.count,
+        asked: data.asked ?? 0,
+      })),
     [],
   );
-  useCounter(has, load, FILES_MS, setCount, FILES_EVENT);
-  return count;
+  useCounter(has, load, FILES_MS, setDue, FILES_EVENT);
+  return due;
 }
 
 // Обмен с 1С стоит, а остаток, цена и долг на экране выглядят свежими (T62, круг 81).

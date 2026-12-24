@@ -11,6 +11,7 @@ import {
   objectText,
   personText,
 } from "./audit";
+import dockerfile from "../../backend/Dockerfile?raw";
 import { t } from "./strings";
 
 describe("журнал действий", () => {
@@ -173,7 +174,8 @@ describe("поиск по журналу", () => {
   });
 
   it("самый длинный запрос входит в строку адреса сервера", () => {
-    // gunicorn принимает строку запроса до 4094 знаков. Остальные фильтры — до 500.
+    // Предел строки запроса задаёт backend/Dockerfile. Остальные фильтры — до 500 знаков.
+    const limit = Number(/--limit-request-line (\d+)/.exec(dockerfile)?.[1]);
     const labels = Object.values(t.auditActions).map((label) => label.toLowerCase());
     const pairs = new Set(
       labels.flatMap((label) => [...label].map((_, at) => label.slice(at, at + 2))),
@@ -184,7 +186,8 @@ describe("поиск по журналу", () => {
       ),
     );
     expect(pairs.size).toBeGreaterThan(200);
-    expect(longest).toBeLessThan(3500);
+    expect(longest).toBeLessThan(limit - 500);
+    expect(longest).toBeGreaterThan(1000); // список и правда длинный: проверка не пустая
   });
 });
 

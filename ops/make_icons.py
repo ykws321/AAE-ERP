@@ -1,5 +1,6 @@
 """Создаёт знаки компании из её логотипа-ярлыка:
 - web/public/icon-192.png, icon-512.png — значки приложения CRM;
+- web/public/icon-maskable-512.png — тот же знак для Android, который режет значок кругом;
 - ops/brand/aae-mark-1024.png — большой знак;
 - web/public/brand/aae-mark.png, aae-label.png — знак колонки разделов и ярлык экрана входа CRM;
 - site/public/media/aae-mark.png — знак сайта: значок вкладки, заставка, шапка, og:image;
@@ -46,6 +47,7 @@ WHITE = (255, 255, 255)
 SHAPES_BOX = (166, 133, 332, 256)
 LETTERS_BOX = (166, 266, 332, 330)
 MARK_FILL = 0.68  # высота знака — доля стороны квадрата; остальное — поля
+MASK_FILL = 0.88  # знак для круга Android: доля стороны
 SIGN_PAD = 0.02  # поле знака без фона: доля его ширины, чтобы край не срезался
 # Сглаживание контура: лист и ладонь — сильное, буквы — слабое, углы букв остаются.
 SMOOTH_SHAPES = 0.03
@@ -210,6 +212,19 @@ def icon(size: int):
     return mark(size)
 
 
+def maskable(size: int):
+    """Знак для значка Android: система режет его кругом, и знак стоит внутри круга 80 % стороны.
+    Без него Android клал зелёный квадрат на белый круг (T62)."""
+    from PIL import Image
+
+    side = round(size * MASK_FILL)
+    whole = Image.open(MARK).convert("RGB")
+    image = Image.new("RGB", (size, size), whole.getpixel((0, 0)))
+    at = (size - side) // 2
+    image.paste(whole.resize((side, side), Image.LANCZOS), (at, at))
+    return image
+
+
 def label(width: int):
     """Логотип-ярлык с подписью «AlmatyAgroExport» (D-166): поле вокруг ярлыка прозрачное.
     Белое поле исходника заливается от краёв: белые буквы внутри ярлыка остаются."""
@@ -264,6 +279,8 @@ def main() -> list[Path]:
         written.append(path)
     icon(1024).save(MARK, optimize=True)
     written.append(MARK)
+    maskable(max(SIZES)).save(OUT / "icon-maskable-512.png", optimize=True)
+    written.append(OUT / "icon-maskable-512.png")
     written.extend(brand())
     written.extend(site())
     return written

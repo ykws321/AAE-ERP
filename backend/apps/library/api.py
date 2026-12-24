@@ -7,6 +7,7 @@ from ninja import Field, File, Form, Router, Schema
 from ninja.files import UploadedFile
 
 from apps.accounts.permissions import require_action, require_section
+from apps.accounts.service import person_name
 from apps.channels import service as channels
 
 from . import service
@@ -46,6 +47,24 @@ class FilePage(Schema):
 
 class DueOut(Schema):
     count: int
+    # Документы о качестве, которых ждут клиенты (D-310).
+    asked: int = 0
+
+
+class AskOut(Schema):
+    order_id: int
+    asked_by: str
+    asked_at: datetime
+
+
+class WantedOut(Schema):
+    product: ProductRef
+    code: str
+    asks: list[AskOut]
+
+
+class RefuseIn(Schema):
+    note: str = Field("", max_length=2000)
 
 
 class FileIn(Schema):
@@ -94,7 +113,45 @@ def list_files(request, q: str = "", kind: str = "", archived: bool = False,
 @require_action("library.edit")
 def due(request):
     """Скольким документам нужна замена: число в меню у того, кто ведёт базу файлов."""
-    return {"count": service.due_count()}
+    return {"count": service.due_count(), "asked": service.wanted_count()}
+
+
+@router.get("/wanted", response=list[WantedOut])
+@require_section("documents")
+@require_action("library.edit")
+def wanted(request):
+    """Документы о качестве, которых ждут клиенты: их просят менеджеры из заказов (D-310)."""
+    return [
+        {
+            "product": {"id": row["product"].pk, "name": row["product"].name},
+            "code": row["product"].code,
+            "asks": [
+                {"order_id": ask.order_id, "asked_by": person_name(ask.asked_by),
+                 "asked_at": ask.asked_at}
+                for ask in row["asks"]
+            ],
+        }
+        for row in service.wanted()
+    ]  # fmt: skip
+
+
+@router.post("/wanted/{product_id}/refuse", response=DueOut)
+@require_section("documents")
+@require_action("library.edit")
+def refuse(request, product_id: int, body: RefuseIn):
+    service.refuse(product_id, body.note, actor=request.user, request=request)
+    return due(request)
+
+
+@router.post("/wanted/{product_id}/file", response=FileOut)
+@require_section("documents")
+@require_action("library.edit")
+def give(request, product_id: int, file: File[UploadedFile]):
+    """Документ в ответ на просьбу. Предел размера — тот же, что у загрузки."""
+    data = file.read(channels.MAX_UPLOAD + 1)
+    item = service.give(product_id, name=file.name or "", data=data, actor=request.user,
+                        request=request)  # fmt: skip
+    return file_out(item)
 
 
 @router.post("", response=FileOut)

@@ -432,6 +432,32 @@ export default function MyDay({ me }: { me: Me }) {
             </ul>
           </section>
         )}
+        {all && role?.papers && role.papers.length > 0 && (
+          <section className="day-block">
+            <h2>
+              {t.roleDay.papers}
+              <span className="num">{formatCount(role.papers.length)}</span>
+            </h2>
+            <ul className="task-list">
+              {role.papers.map((row) => (
+                <li key={row.order_id}>
+                  <button
+                    className="task-open"
+                    type="button"
+                    onClick={() => setOrder(row.order_id)}
+                  >
+                    <b>{nameText(row.client)}</b>
+                    <small className="num">
+                      {t.orders.title(row.order_id)}
+                      {DOT}
+                      {t.roleDay.papersLine(row.ready, row.refused)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {all && sales && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
         {all && (role?.payments ?? 0) > 0 && (
           <section className="day-block">

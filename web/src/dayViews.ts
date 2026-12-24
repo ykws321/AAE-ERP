@@ -53,6 +53,7 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   no_pack: ["products", "no_pack"],
   no_group: ["products", "no_group"],
   no_price: ["products", "no_price"],
+  no_quality: ["products", "no_quality"],
 };
 
 // Окно плана открывается сразу на месяце, который ждёт шага: «plan_2027_01» (T62, круг 77).
@@ -89,6 +90,7 @@ export function nothingToday(role: RoleDay, orders: number): boolean {
     role.missing,
     role.payments,
     role.acts?.length,
+    role.papers?.length,
   ];
   // Блок закупа стоит и пустой: он сам говорит «Задач закупа нет».
   return orders === 0 && role.purchases == null && !blocks.some(Boolean);

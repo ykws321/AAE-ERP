@@ -638,6 +638,9 @@ p.muted.hint {
 .order-props .merges li {
   flex-wrap: wrap;
 }
+.order-props .merges li > span {
+  flex: 1 1 100%;
+}
 .merges small {
   display: block;
   font-size: var(--t-s);
@@ -645,6 +648,62 @@ p.muted.hint {
 /* «На прежний состав заказа» — предупреждение: серым его принимали за справку. */
 .merges small:not(.late-line) {
   color: var(--ink-2);
+}
+
+/* Документы о качестве в заказе (D-310): строки о том, чего нет, и 2 шага под ними. */
+.order-quality :is(.merges, .quality-line) + :is(.quality-line, .quality-steps) {
+  margin-top: 8px;
+}
+.quality-line {
+  margin: 0;
+  font-size: var(--t-s);
+  overflow-wrap: anywhere;
+}
+/* Колонка узкая: шаг стоит под своими словами, а не то справа, то снизу. */
+.quality-line .link {
+  display: block;
+  margin-top: 4px;
+}
+.quality-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+/* «Ждут клиенты»: товар и кто просит — слева, 2 ответа — справа, на телефоне под ними. */
+.quality-asks {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.quality-asks > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.quality-asks > li > span:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.quality-asks small {
+  display: block;
+  font-size: var(--t-s);
+  color: var(--ink-2);
+}
+.quality-asks-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.quality-asks .error {
+  flex-basis: 100%;
 }
 
 /* Вопросы о похожих клиентах */
@@ -4418,6 +4477,20 @@ p.qr-done {
 .price-list {
   max-height: min(52vh, 460px);
   overflow-y: auto;
+}
+/* Список с пределом высоты прокручивается, а не сжимает строки: ряд сетки уходил в минимум высоты
+   строки, и длинные названия ложились друг на друга (T62, круг 92). */
+.flyout,
+.chat-starred,
+.forward-list,
+.msg-menu,
+.price-list,
+.price-groups ul,
+.price-group-list,
+.price-found,
+.order-found,
+.campaign-picks {
+  grid-auto-rows: max-content;
 }
 .price-list label {
   display: flex;

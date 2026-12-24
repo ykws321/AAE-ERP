@@ -25,6 +25,7 @@ const net = vi.hoisted(() => ({
   posts: [] as [string, unknown][],
   items: [] as Record<string, unknown>[],
   due: 0,
+  asked: 0,
   swap: null as Error | null,
   me: null as object | null,
 }));
@@ -42,7 +43,7 @@ vi.mock("./api", async (load) => ({
   fetchMe: () => Promise.resolve(net.me as Me),
   getJson: (path: string, query: Record<string, unknown> = {}) => {
     net.gets.push([path, query]);
-    if (path.endsWith("/library/due")) return Promise.resolve({ count: net.due });
+    if (path.endsWith("/library/due")) return Promise.resolve({ count: net.due, asked: net.asked });
     return Promise.resolve({ items: net.items, total: net.items.length });
   },
   postJson: (path: string, body: unknown) => {
@@ -67,7 +68,14 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   Element.prototype.scrollIntoView = () => undefined;
-  Object.assign(net, { gets: [], posts: [], items: [late, near, far], due: 0, swap: null });
+  Object.assign(net, {
+    gets: [],
+    posts: [],
+    items: [late, near, far],
+    due: 0,
+    asked: 0,
+    swap: null,
+  });
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {
@@ -84,7 +92,7 @@ const show = (actions: string[], view: string | null = null) =>
     const page = createElement(Documents as ComponentType<{ me: object }>, { me });
     const start = createElement(StartView.Provider, { value: view }, page);
     const slot = createElement(ViewsSlot.Provider, { value: keepViews }, start);
-    root.render(createElement(Waits.Provider, { value: { claims: 0, files: 2 } }, slot));
+    root.render(createElement(Waits.Provider, { value: { claims: 0, files: 2, papers: 0 } }, slot));
   });
 const texts = (css: string) => [...document.querySelectorAll(css)].map((one) => one.textContent);
 const press = (label: string) =>
@@ -221,7 +229,7 @@ test("число в меню растёт само и меняется сраз�
   vi.useFakeTimers();
   let seen = -1;
   const Probe = ({ on }: { on: boolean }) => {
-    seen = useFilesDue(on);
+    seen = useFilesDue(on).count;
     return null;
   };
   net.due = 3;
@@ -256,6 +264,15 @@ test("число стоит в меню у «Документов» и нигд�
   const marks = [...document.querySelectorAll(".tabbar .nav-count")];
   expect(marks.map((one) => one.getAttribute("aria-label"))).toEqual([t.library.dueCount(2)]);
   expect(marks[0].textContent).toBe("2");
+});
+
+test("просьбы менеджеров о документах входят в число и названы отдельно", async () => {
+  Object.assign(net, { due: 2, asked: 3 });
+  await openApp(menu());
+  const mark = document.querySelector(".tabbar .nav-count")!;
+  expect(mark.textContent).toBe("5");
+  expect(mark.getAttribute("aria-label")).toContain(t.library.dueCount(2));
+  expect(mark.getAttribute("aria-label")).toContain(t.library.asks.count(3));
 });
 
 test("кто базу не ведёт и кто смотрит чужой экран, числа не спрашивает", async () => {

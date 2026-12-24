@@ -24,7 +24,7 @@ import {
   useList,
   useSearch,
 } from "../hooks";
-import { KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
+import { FILE_TYPES, KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
 import { useKept } from "../place";
 import { t } from "../strings";
 import { onlyChanged, same } from "../typed";
@@ -41,10 +41,9 @@ import {
   TextField,
   SearchCut,
 } from "../ui";
+import QualityAsks from "./QualityAsks";
 
 const API = "/api/v1/library";
-// Виды файлов, которые берёт сервер: channels.check_upload.
-const ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.webp,.mp4,.mp3,.ogg,.m4a";
 const l = t.library;
 
 // Размер, отправки и чтение текста: строки над карточкой файла.
@@ -114,10 +113,10 @@ function FileCard({ file, onClose }: { file: LibraryFile; onClose: () => void })
 }
 
 // Правка файла базы: название, вид, заметка, срок, товары, архив.
-// fresh — файл только что встал на место прежнего: осталось внести его срок.
+// fresh — файл только что встал на место прежнего или закрыл просьбу: осталось внести его срок.
 function FileEditor(props: {
   file: LibraryFile;
-  fresh: boolean;
+  fresh: string;
   onClose: (changed: boolean) => void;
   onReplaced: (file: LibraryFile) => void;
 }) {
@@ -195,7 +194,7 @@ function FileEditor(props: {
   return (
     <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
       <form className="form" onSubmit={save}>
-        {props.fresh && <NoteLine note={{ ok: true, text: l.replaced }} />}
+        {props.fresh && <NoteLine note={{ ok: true, text: props.fresh }} />}
         {due && file.valid_until && (
           <div className={file.expired ? "due-note late" : "due-note"} role="status">
             <p className="num">{l.dueNote(file, formatDate(file.valid_until))}</p>
@@ -214,7 +213,7 @@ function FileEditor(props: {
           ref={picker}
           type="file"
           hidden
-          accept={ACCEPT}
+          accept={FILE_TYPES}
           onChange={(event) => {
             const [next] = event.target.files ?? [];
             if (next) void replace(next);
@@ -324,11 +323,18 @@ export default function Documents({ me }: { me: Me }) {
   const archived = view === "archive";
   // «Истекает срок» видит тот, кто ведёт базу: остальным заменить документ нельзя.
   const due = view === "due" && canEdit;
-  const waiting = useContext(Waits).files;
+  // «Ждут клиенты» (D-310): документы, которых нет в базе, а менеджеры их просят.
+  const wanted = view === "wanted" && canEdit;
+  const { files: waiting, papers } = useContext(Waits);
   useViews(
     [
       { key: "active", label: l.active },
-      ...(canEdit ? [{ key: "due", label: l.due, count: waiting, alarm: waiting > 0 }] : []),
+      ...(canEdit
+        ? [
+            { key: "wanted", label: l.asks.view, count: papers, alarm: papers > 0 },
+            { key: "due", label: l.due, count: waiting, alarm: waiting > 0 },
+          ]
+        : []),
       { key: "archive", label: l.archive },
     ],
     view,
@@ -339,7 +345,7 @@ export default function Documents({ me }: { me: Me }) {
   const [kindMenu, setKindMenu] = useState<HTMLElement | null>(null);
   const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
-  const [fresh, setFresh] = useState(false);
+  const [fresh, setFresh] = useState("");
   const [added, setAdded] = useState<{ done: number; failed: string[] } | null>(null);
   const [busy, setBusy] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -380,8 +386,8 @@ export default function Documents({ me }: { me: Me }) {
 
   return (
     <>
-      <SectionHead hint={due ? l.dueHint : l.hint}>
-        {canEdit && !archived && !due && (
+      <SectionHead hint={wanted ? l.asks.hint : due ? l.dueHint : l.hint}>
+        {canEdit && !archived && !due && !wanted && (
           <>
             <button
               className="primary with-icon"
@@ -420,7 +426,7 @@ export default function Documents({ me }: { me: Me }) {
               type="file"
               hidden
               multiple
-              accept={ACCEPT}
+              accept={FILE_TYPES}
               onChange={(event) => {
                 void add(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -429,86 +435,104 @@ export default function Documents({ me }: { me: Me }) {
           </>
         )}
       </SectionHead>
-      <div className="toolbar">
-        <label className="search">
-          <Search aria-hidden="true" />
-          <input
-            type="search"
-            value={text}
-            placeholder={l.search}
-            aria-label={t.search}
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
-        <select value={kind} aria-label={l.kind} onChange={(event) => setKind(event.target.value)}>
-          <option value="">{l.allKinds}</option>
-          {KINDS.map((key) => (
-            <option key={key} value={key}>
-              {t.libraryKinds[key]}
-            </option>
-          ))}
-        </select>
-        {list.data && <span className="count num">{l.count(total)}</span>}
-      </div>
-      {/* Отказ стоял в зелёной полосе после «Загружено файлов: 0» и читался как успех (T62). */}
-      {added && added.done > 0 && <NoteLine note={{ ok: true, text: l.uploaded(added.done) }} />}
-      {added?.failed.map((line, index) => (
-        <ErrorLine key={`${index}|${line}`} text={line} acted />
-      ))}
-      {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
-      {list.data && total === 0 && !query && !kind && (
-        <Empty
-          title={due ? l.dueEmpty : archived ? l.emptyArchive : l.empty}
-          hint={!archived && !due && canEdit ? l.emptyHint : undefined}
+      {wanted && (
+        <QualityAsks
+          onGiven={(file) => {
+            setOpen(file);
+            setFresh(l.asks.given);
+          }}
         />
       )}
-      {list.data && total === 0 && (query || kind) && <Empty title={l.nothing} />}
-      {list.items.length > 0 && (
-        <ul className="file-list" aria-busy={list.busy}>
-          {list.items.map((file) => {
-            const Icon = KIND_ICONS[file.kind] ?? FileText;
-            return (
-              <li key={file.id}>
-                <button type="button" className="file-row" onClick={() => setOpen(file)}>
-                  <Icon aria-hidden="true" />
-                  <span className="file-main">
-                    <b>{file.title}</b>
-                    <small>
-                      {[
-                        t.libraryKinds[file.kind],
-                        t.shortList(file.products.map((row) => row.name)),
-                        file.note,
-                      ]
-                        .filter(Boolean)
-                        .join(DOT)}
-                    </small>
-                  </span>
-                  <span className="file-side num">
-                    {file.valid_until && (
-                      <span
-                        className={`badge ${file.expired ? "bad" : file.soon ? "check-question" : ""}`}
-                      >
-                        {validLine(file)}
+      {!wanted && (
+        <>
+          <div className="toolbar">
+            <label className="search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                value={text}
+                placeholder={l.search}
+                aria-label={t.search}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </label>
+            <select
+              value={kind}
+              aria-label={l.kind}
+              onChange={(event) => setKind(event.target.value)}
+            >
+              <option value="">{l.allKinds}</option>
+              {KINDS.map((key) => (
+                <option key={key} value={key}>
+                  {t.libraryKinds[key]}
+                </option>
+              ))}
+            </select>
+            {list.data && <span className="count num">{l.count(total)}</span>}
+          </div>
+          {/* Отказ стоял в зелёной полосе после «Загружено файлов: 0» и читался как успех (T62). */}
+          {added && added.done > 0 && (
+            <NoteLine note={{ ok: true, text: l.uploaded(added.done) }} />
+          )}
+          {added?.failed.map((line, index) => (
+            <ErrorLine key={`${index}|${line}`} text={line} acted />
+          ))}
+          {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
+          {list.data && total === 0 && !query && !kind && (
+            <Empty
+              title={due ? l.dueEmpty : archived ? l.emptyArchive : l.empty}
+              hint={!archived && !due && canEdit ? l.emptyHint : undefined}
+            />
+          )}
+          {list.data && total === 0 && (query || kind) && <Empty title={l.nothing} />}
+          {list.items.length > 0 && (
+            <ul className="file-list" aria-busy={list.busy}>
+              {list.items.map((file) => {
+                const Icon = KIND_ICONS[file.kind] ?? FileText;
+                return (
+                  <li key={file.id}>
+                    <button type="button" className="file-row" onClick={() => setOpen(file)}>
+                      <Icon aria-hidden="true" />
+                      <span className="file-main">
+                        <b>{file.title}</b>
+                        <small>
+                          {[
+                            t.libraryKinds[file.kind],
+                            t.shortList(file.products.map((row) => row.name)),
+                            file.note,
+                          ]
+                            .filter(Boolean)
+                            .join(DOT)}
+                        </small>
                       </span>
-                    )}
-                    <small>
-                      {t.chat.size(file.size)}
-                      {DOT}
-                      {l.sent(file.sent)}
-                    </small>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                      <span className="file-side num">
+                        {file.valid_until && (
+                          <span
+                            className={`badge ${file.expired ? "bad" : file.soon ? "check-question" : ""}`}
+                          >
+                            {validLine(file)}
+                          </span>
+                        )}
+                        <small>
+                          {t.chat.size(file.size)}
+                          {DOT}
+                          {l.sent(file.sent)}
+                        </small>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {list.items.length < total && (
+            <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
+              {list.busy ? t.loading : t.more}
+            </button>
+          )}
+          {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
+        </>
       )}
-      {list.items.length < total && (
-        <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
-          {list.busy ? t.loading : t.more}
-        </button>
-      )}
-      {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
       {open && !canEdit && <FileCard file={open} onClose={() => setOpen(null)} />}
       {open && canEdit && (
         <FileEditor
@@ -517,12 +541,12 @@ export default function Documents({ me }: { me: Me }) {
           fresh={fresh}
           onClose={(changed) => {
             setOpen(null);
-            setFresh(false);
+            setFresh("");
             if (changed) moved();
           }}
           onReplaced={(file) => {
             setOpen(file);
-            setFresh(true);
+            setFresh(l.replaced);
             moved();
           }}
         />

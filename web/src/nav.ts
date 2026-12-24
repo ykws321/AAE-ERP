@@ -34,7 +34,8 @@ export const TellUnread = createContext<(count: number) => void>(() => {});
 
 // Числа в меню (T62). claims: претензии ждут шага этого сотрудника. files: документам нужна замена —
 // число видит тот, кто ведёт базу файлов.
-export const Waits = createContext({ claims: 0, files: 0 });
+// papers: документы о качестве, которых ждут клиенты (D-310).
+export const Waits = createContext({ claims: 0, files: 0, papers: 0 });
 // Обмен с 1С стоит: время, после которого CRM 1С не знает. null — обмен идёт (T62).
 export const OnecSince = createContext<string | null>(null);
 

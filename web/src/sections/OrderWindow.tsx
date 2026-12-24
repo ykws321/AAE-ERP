@@ -126,6 +126,7 @@ import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
 import { ShipForm, ShipLine } from "./ShipPart";
 import RecipientField from "./RecipientField";
+import OrderQuality, { QualityForm } from "./OrderQuality";
 import ReduceForm from "./ReduceForm";
 import WriteButton from "./WriteButton";
 
@@ -1002,6 +1003,7 @@ type Dialog =
   | "ask_cancel"
   | "upload"
   | "send"
+  | "quality"
   | "ship"
   | "shipping"
   | "pay"
@@ -1320,6 +1322,21 @@ export default function OrderWindow(props: {
     }
   }
 
+  // Ответ о документе о качестве менеджер увидел: дело уходит с его экрана дня (D-310). Отметка не
+  // записалась — дело осталось, и это не повод пугать человека.
+  const answered = order?.quality?.fresh ?? false;
+  useEffect(() => {
+    if (answered) postJson(`${API}/${props.orderId}/quality/seen`).catch(() => undefined);
+  }, [answered, props.orderId]);
+
+  // Просьба о документе в черновике: сначала уходит набранное, ответ сервера — заказ целиком.
+  async function runSaved(path: string, body?: object) {
+    setBusy(true);
+    const saved = await flushRef.current();
+    setBusy(false);
+    if (saved) await run(path, body);
+  }
+
   // Новое действие начинается с чистого листа: ошибка прошлого к нему не относится.
   function ask(next: Dialog) {
     setError("");
@@ -1427,6 +1444,13 @@ export default function OrderWindow(props: {
               </dl>
               <Facts order={order} />
               <Files order={order} canSend={can("send")} onSend={() => ask("send")} />
+              <OrderQuality
+                order={order}
+                busy={busy}
+                canWork={can("send")}
+                onRun={(path, body) => void runSaved(path, body)}
+                onSend={() => ask("quality")}
+              />
             </aside>
             <div className="order-work">
               <Steps order={order} />
@@ -1806,6 +1830,7 @@ function ActionWindow(props: {
     ask_cancel: o.cancelTitle,
     upload: o.uploadTitle,
     send: o.sendTitle,
+    quality: o.quality.title,
     ship: o.shipTitle,
     shipping: o.shipping.title,
     pay: o.actions.pay,
@@ -1988,6 +2013,14 @@ function ActionWindow(props: {
               </button>
             </div>
           </>
+        )}
+        {kind === "quality" && (
+          <QualityForm
+            order={order}
+            busy={props.busy}
+            failed={failed}
+            onSend={(body) => void props.onRun("/quality/send", body)}
+          />
         )}
         {kind === "missing" && props.line && (
           <>

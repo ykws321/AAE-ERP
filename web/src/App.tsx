@@ -588,12 +588,14 @@ function NavCount({ codes }: { codes: string[] }) {
   const chat = codes.includes("chat") ? unread : 0;
   const claims = codes.includes("claims") ? waits.claims : 0;
   const files = codes.includes("documents") ? waits.files : 0;
-  const count = chat + claims + files;
+  const papers = codes.includes("documents") ? waits.papers : 0;
+  const count = chat + claims + files + papers;
   if (!count) return null;
   const label = [
     chat && t.chat.unreadDialogs(chat),
     claims && t.claims.waitYou(claims),
     files && t.library.dueCount(files),
+    papers && t.library.asks.count(papers),
   ]
     .filter(Boolean)
     .join(". ");
@@ -985,7 +987,10 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const claims = useClaimsWait(!me.viewed && me.menu.includes("claims"));
   const keepsFiles = me.menu.includes("documents") && me.actions.includes("library.edit");
   const files = useFilesDue(!me.viewed && keepsFiles);
-  const waits = useMemo(() => ({ claims, files }), [claims, files]);
+  const waits = useMemo(
+    () => ({ claims, files: files.count, papers: files.asked }),
+    [claims, files],
+  );
   const onecSince = useOnecSince(ONEC_SECTIONS.some((code) => me.menu.includes(code)));
   const tab = t.shell.tabName(sectionName(section, me.role), title, unread);
   useEffect(() => {

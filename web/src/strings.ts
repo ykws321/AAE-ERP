@@ -578,6 +578,8 @@ export const t = {
     bad_file_kind: "Выберите вид файла.",
     file_title_required: "Введите название файла.",
     too_many_products: "К файлу можно привязать до 20 товаров.",
+    file_expired: "Срок этого документа истёк: клиенту он не подходит. Нужен новый документ.",
+    already_answered: "На эту просьбу уже ответили.",
     file_archived: "Файл в архиве базы. Верните его из архива или выберите другой.",
     bad_forward: "Выберите до 20\u00a0сообщений и до 5 диалогов.",
     cannot_forward: "Это сообщение нельзя переслать: звонок, пустое или без файла.",
@@ -1440,6 +1442,14 @@ export const t = {
     stuck: (count: number) => `Сообщение не\u00a0ушло. Диалогов:\u00a0${formatCount(count)}.`,
     openStuck: "Показать",
     acts: "Акты сверки из\u00a01С",
+    papers: "Документы о\u00a0качестве",
+    papersLine: (ready: number, refused: number) =>
+      [
+        ready > 0 && `готово:\u00a0${formatCount(ready)}`,
+        refused > 0 && `не\u00a0будет:\u00a0${formatCount(refused)}`,
+      ]
+        .filter(Boolean)
+        .join(", "),
     load: "Нагрузка отдела",
     loadName: "Сотрудник",
     loadOpen: "Сделки",
@@ -2792,6 +2802,23 @@ export const t = {
     fileSent: (who: string, when: string) =>
       who ? `клиенту отправил ${who}, ${when}` : `отправлен клиенту ${when}`,
     download: "Скачать",
+    // Документы о качестве товаров заказа (D-310).
+    quality: {
+      title: "Документы о\u00a0качестве",
+      sent: (moment: string) => `отправлен клиенту ${moment}`,
+      missing: (names: string) => `Нет документа: ${names}.`,
+      ask: "Запросить у\u00a0технолога",
+      send: "Отправить документы",
+      // В названиях товаров стоят запятые: «стружка Файн, мешок 10 кг».
+      names: (names: string[]) =>
+        names.slice(0, 2).join("; ") +
+        (names.length > 2 ? ` и ещё\u00a0${formatCount(names.length - 2)}` : ""),
+      waiting: (names: string, moment: string) => `Ждём документ с\u00a0${moment}: ${names}.`,
+      drop: "Больше не нужен",
+      refused: (name: string, note: string) => `${name}: документа не\u00a0будет. ${note}`,
+      again: "Запросить снова",
+      limit: (max: number) => `За 1\u00a0раз уходит до ${formatCount(max)}\u00a0файлов.`,
+    },
     // Накладная в 1С (S10, D-121): итог задания коннектору.
     onecSale: {
       // Заказ без документов и копия заказа с документами пишутся во вторую базу (T43).
@@ -3609,6 +3636,7 @@ export const t = {
     no_pack: "Товары без фасовки",
     no_group: "Товары без группы",
     no_price: "Товары без цены",
+    no_quality: "Товары без документа о\u00a0качестве",
     exchange: "Обмен с\u00a01С",
     exchange_hours: "С\u00a0последнего обмена",
     no_waybill: "Отгружены без накладной",
@@ -5094,6 +5122,7 @@ export const t = {
     "library.archived": "Файл в архиве",
     "library.restored": "Файл из архива",
     "library.updated": "Файл изменён",
+    "library.refused": "Документа о качестве не будет",
     "library.uploaded": "Файл загружен",
     "onec.sync_finished": "Обмен с 1С завершён",
     "onec.token_issued": "Ключ коннектора 1С выдан",
@@ -5122,6 +5151,9 @@ export const t = {
     "orders.reserve_released": "CRM сняла резерв",
     "orders.returned": "Заказ возвращён в черновик",
     "orders.sent": "Файл заказа отправлен клиенту",
+    "orders.quality_sent": "Документы о качестве отправлены клиенту",
+    "orders.quality_asked": "Запрошен документ о качестве",
+    "orders.quality_dropped": "Просьба о документе снята",
     "orders.shipped": "Заказ отгружен",
     "orders.submitted": "Заказ отправлен",
     "orders.terms_changed": "Условия клиента изменены",
@@ -5190,6 +5222,9 @@ export const t = {
     "orders.reserve_released": "CRM сняла резерв",
     "orders.document_added": "Добавлен документ\u00a01С",
     "orders.sent": "Файл отправлен клиенту",
+    "orders.quality_sent": "Документы о\u00a0качестве отправлены клиенту",
+    "orders.quality_asked": "Запрошен документ о\u00a0качестве",
+    "orders.quality_dropped": "Просьба о\u00a0документе снята",
     "orders.docs_handed": "Документы у клиента",
     "orders.paid": "Оплата получена",
     "orders.shipped": "Отгружен",
@@ -5481,6 +5516,21 @@ export const t = {
       file.expired
         ? `Срок истёк ${day}: агент этот документ не предлагает. Загрузите новый.`
         : `Срок выходит ${day}. Запросите новый документ заранее и загрузите его сюда.`,
+    // Просьбы из заказов (D-310): клиент ждёт документ, которого нет в базе.
+    asks: {
+      view: "Ждут клиенты",
+      hint: "Менеджеры просят эти документы о\u00a0качестве для клиентов. Если файл уже есть в\u00a0базе, откройте его и добавьте товар: просьба закроется сама.",
+      empty: "Новых просьб нет.",
+      emptyHint: "Менеджер просит документ из заказа, если его нет в\u00a0базе.",
+      count: (count: number) => `Документы ждут клиенты:\u00a0${formatCount(count)}`,
+      give: "Загрузить документ",
+      refuse: "Документа не будет",
+      reason: "Причина",
+      reasonHint: "Менеджер увидит её в\u00a0заказе и ответит клиенту.",
+      tell: "Ответить менеджеру",
+      given:
+        "Документ в\u00a0базе и связан с\u00a0товаром, менеджер его уже видит. Укажите, до какого дня документ действует.",
+    },
     replace: "Заменить новым файлом",
     replaced:
       "Новый файл стоит на месте прежнего, прежний\u00a0— в\u00a0архиве. Укажите, до какого дня действует документ.",
@@ -5844,6 +5894,7 @@ export const t = {
     libraryTitle: "Файл из базы",
     libraryHint: "Отметьте до 10 файлов. Текст в поле сообщения пойдёт подписью к первому файлу.",
     librarySearch: "Название, товар, файл",
+    libraryOpen: "Посмотреть",
     libraryEmpty: "Файлов нет. Файлы загружают в разделе «Документы».",
     librarySend: (count: number) => `Отправить:\u00a0${formatCount(count)}`,
     libraryAll: "Все виды",
@@ -6095,10 +6146,13 @@ export const t = {
     nothingFound: "По этому запросу товаров нет.",
     lack: "Чего не хватает",
     lackAll: "Все товары",
-    lacks: { no_pack: "Без фасовки", no_group: "Без группы", no_price: "Без цены" } as Record<
-      string,
-      string
-    >,
+    lacks: {
+      no_pack: "Без фасовки",
+      no_group: "Без группы",
+      no_price: "Без цены",
+      no_quality: "Без документа о\u00a0качестве",
+    } as Record<string, string>,
+    quality: "Документ о\u00a0качестве",
     columns: {
       name: "Товар",
       code: "Код\u00a01С",

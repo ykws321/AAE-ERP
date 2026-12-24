@@ -7,7 +7,8 @@ from typing import Literal
 from ninja import File, Query, Router, Schema
 from ninja.files import UploadedFile
 
-from apps.accounts.permissions import require_action, require_section, sees_stock
+from apps.accounts.permissions import require_action, require_section, sections_of, sees_stock
+from apps.library import service as library
 from apps.orders import service as orders
 
 from . import service
@@ -30,6 +31,12 @@ class ProductRef(Schema):
     unit: str
 
 
+class QualityOut(Schema):
+    id: int
+    valid_until: date | None
+    expired: bool
+
+
 class ProductOut(Schema):
     id: int
     code: str
@@ -47,6 +54,8 @@ class ProductOut(Schema):
     # При 2 базах «без документов» — весь товар на складе. Остатки не готовы — None.
     free_without: Decimal | None = None
     free_with: Decimal | None = None
+    # Документ о качестве из базы файлов (D-310). Раздела «Документы» у роли нет — None.
+    quality: QualityOut | None = None
 
 
 class SubstitutesIn(Schema):
@@ -55,6 +64,12 @@ class SubstitutesIn(Schema):
 
 def _ref(product) -> dict:
     return {"id": product.id, "code": product.code, "name": product.name, "unit": product.unit}
+
+
+def _quality(item) -> dict | None:
+    if item is None:
+        return None
+    return {"id": item.pk, "valid_until": item.valid_until, "expired": library.expired(item)}
 
 
 class ProductPage(Schema):
@@ -85,6 +100,8 @@ def list_products(
     visible = sees_stock(request.user)
     free = orders.free_by_docs([item.pk for item in items]) if visible else {}
     stock = orders.stock_info() if visible else HIDDEN_STOCK
+    reads = "documents" in sections_of(request.user)
+    papers = library.quality_of([item.pk for item in items]) if reads else {}
     return {
         "total": total,
         "synced_at": service.synced_at(),
@@ -102,8 +119,10 @@ def list_products(
                         "substitutes",
                         "free_without",
                         "free_with",
+                        "quality",
                     )  # fmt: skip
                 },
+                "quality": _quality(papers.get(item.pk)),
                 "free_without": free[item.pk][0] if item.pk in free else None,
                 "free_with": free[item.pk][1] if item.pk in free else None,
                 "substitutes": [_ref(other) for other in swaps.get(item.pk, [])],

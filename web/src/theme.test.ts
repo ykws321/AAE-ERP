@@ -239,13 +239,37 @@ test("карточки в сетке не выходят за край узко�
   expect([...rigidGrids(appCss), ...rigidGrids(sectionsCss)]).toEqual([]);
 });
 
+// Строка с min-height в сетке с max-height сжимается до него: названия ложились друг на друга.
+test("список с пределом высоты прокручивается, а не сжимает строки", () => {
+  const rules = [
+    ...`${appCss}\n${sectionsCss}`
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ];
+  const names = (selector: string) => selector.split(",").map((part) => part.trim());
+  const firm = new Set(
+    rules
+      .filter((rule) => /grid-auto-rows: max-content/.test(rule[2]))
+      .flatMap((rule) => names(rule[1])),
+  );
+  const boxes = rules
+    .filter((rule) => /max-height: (?!none)/.test(rule[2]) && /overflow(-y)?: auto/.test(rule[2]))
+    .flatMap((rule) => names(rule[1]));
+  // Таблица и текст скилла — не сетка строк. Меню сообщения на телефоне — тот же .msg-menu.
+  const plain = [".report-table-wrap", ".skill-text", ".msg-menu.out", ".msg-menu.up"];
+  expect(boxes.length).toBeGreaterThan(8);
+  expect(boxes.filter((box) => !firm.has(box) && !plain.includes(box))).toEqual([]);
+});
+
 test("значок приложения указан для браузера и для iPhone (D-122)", () => {
   expect(page).toContain('<link rel="icon" type="image/png" href="/icon-192.png" />');
   expect(page).toContain('<link rel="apple-touch-icon" href="/icon-192.png" />');
-  const app = JSON.parse(manifest) as { icons: { src: string; sizes: string }[] };
-  expect(app.icons.map((icon) => `${icon.src} ${icon.sizes}`)).toEqual([
-    "/icon-192.png 192x192",
-    "/icon-512.png 512x512",
+  const app = JSON.parse(manifest) as { icons: { src: string; sizes: string; purpose?: string }[] };
+  expect(app.icons.map((icon) => [icon.src, icon.sizes, icon.purpose ?? "any"].join(" "))).toEqual([
+    "/icon-192.png 192x192 any",
+    "/icon-512.png 512x512 any",
+    // Android режет значок кругом: без этого файла он кладёт квадрат на белый круг (T62).
+    "/icon-maskable-512.png 512x512 maskable",
   ]);
 });
 

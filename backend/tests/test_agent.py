@@ -184,6 +184,15 @@ def test_agent_writes_a_draft_from_one_dialog_only(client, ready, model):
         ("Дадите отсрочку?", "money"),
         ("В партии брак, верните деньги", "money"),
         ("Товар пришёл с плесенью", "complaint"),
+        ("Хочу пожаловаться на водителя", "complaint"),
+        ("Я на вас пожалуюсь", "complaint"),
+        ("Мука заплесневела", "complaint"),
+        ("Подам в суд", "complaint"),
+        ("Половину партии забраковали", "complaint"),
+        ("Можно подешевле?", "money"),
+        ("Какой у нас долг?", "money"),
+        ("Сверьте долги за ноябрь", "money"),
+        ("Есть ли у нас задолженность?", "money"),
     ],
 )
 def test_human_topics_go_to_the_manager_without_the_model(client, world, model, text, reason):
@@ -195,6 +204,15 @@ def test_human_topics_go_to_the_manager_without_the_model(client, world, model, 
     assert model.calls == [] and Draft.objects.get().tokens_out == 0
 
 
+def test_a_sticker_is_not_a_question_to_the_model(client, world, model):
+    Policy.objects.update_or_create(pk=1, defaults={"drafts_on": True})
+    say(world, "Стикер")
+    login(client, world["m1"])
+    draft = post_json(client, url(world)).json()["draft"]
+    assert (draft["status"], draft["reason"]) == ("handoff", "no_text")
+    assert model.calls == []
+
+
 def test_ordinary_questions_do_not_trigger_the_rules():
     calm = (
         "Здравствуйте, нужна глазурь 200 кг",
@@ -202,6 +220,13 @@ def test_ordinary_questions_do_not_trigger_the_rules():
         "Сколько стоит фундук",
         "Нужна работа с документами: накладная и счёт",
         "Заботливый робототехник",
+        # Слово внутри другого слова — не тема: 7 из 8 передач на пробной базе были такими.
+        "Пришлите счёт, пожалуйста",
+        "Пожалуйста, 5 мешков кунжута",
+        "Пожалуй, возьму 2 коробки",
+        "Как долго ждать доставку?",
+        "Подолгу ждём машину, поторопите водителя",
+        "Нужен сосуд для глазури",
     )
     for text in calm:
         assert rules.handoff_reason(text) == "", text

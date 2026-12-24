@@ -111,7 +111,13 @@ export default function LibraryWindow(props: {
                 <span className="price-name">
                   {file.title}
                   <small>
-                    {[t.libraryKinds[file.kind], t.chat.size(file.size)].join(DOT)}
+                    {[
+                      t.libraryKinds[file.kind],
+                      t.chat.size(file.size),
+                      t.shortList(file.products.map((row) => row.name)),
+                    ]
+                      .filter(Boolean)
+                      .join(DOT)}
                     {file.valid_until && (
                       <>
                         {DOT}
@@ -122,6 +128,15 @@ export default function LibraryWindow(props: {
                     )}
                   </small>
                 </span>
+                {/* Название не говорит, та ли это партия: файл видно до отправки. */}
+                <a
+                  className="link"
+                  href={`${API}/${file.id}/file`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t.chat.libraryOpen}
+                </a>
               </label>
             );
           })}
