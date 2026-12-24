@@ -270,27 +270,30 @@ test("«Ждут товар»: поиск по клиенту, товару и �
   expect(document.querySelector("input[type=search]")).toBeNull();
 });
 
-test("карточка клиента читает записи только этого клиента, пустого блока нет", async () => {
+test("карточка клиента читает записи только этого клиента, без записей стоит только «Добавить»", async () => {
   const { ClientWaits } = await import("./sections/Waits");
   net.answers["/demand/waiting"] = [wait(3)];
-  await show(ClientWaits, { clientId: 3, turn: 0, onOpen: () => {} });
+  await show(ClientWaits, { clientId: 3, client: "Кафе", turn: 0, onOpen: () => {} });
   expect(net.gets).toEqual([["/api/v1/demand/waiting", { client_id: 3 }]]);
   expect(text()).toContain(w.inClient);
   net.answers["/demand/waiting"] = [];
   await press(d.cancel);
   expect(net.gets).toHaveLength(2);
-  expect(text()).toBe("");
+  expect(text()).toBe(plain(w.add));
   // Блок стоит в «Заказах» карточки у того, кто ведёт заказы.
   const { default: OrdersPart } = await import("./sections/OrdersPart");
   net.answers["/demand/waiting"] = [wait(3)];
   const orders = {
     ...{ terms: null, rhythm: null, debt: "0", overdue: "0", overdue_orders: 0 },
-    ...{ free_limit: null, can_terms: false, orders: [], orders_total: 0 },
+    ...{ free_limit: null, can_terms: false, orders: [], orders_total: 0, client_name: "Кафе" },
   };
   for (const can_order of [true, false]) {
     net.answers["/orders/clients/3"] = { ...orders, can_order };
     await show(OrdersPart, { clientId: 3, turn: 0, onOpen: () => {} });
     expect(cards()).toHaveLength(can_order ? 1 : 0);
+    if (!can_order) continue;
+    await press(w.add);
+    expect(text()).toContain(plain(d.waitTitle("Кафе")));
   }
 });
 

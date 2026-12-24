@@ -12,6 +12,7 @@ import type { Board, Deal } from "../types";
 import { ListMore, Reading, StageBoard } from "../ui";
 import DealWindow from "./DealWindow";
 import FunnelSettings from "./FunnelSettings";
+import LostDeals from "./LostDeals";
 
 // Карточка сделки в списке этапа и в списках дня.
 export function DealCard({
@@ -35,6 +36,7 @@ export function DealCard({
             {deal.overdue ? t.deals.overdue : t.deals.due(formatMoment(deal.due_at))}
           </span>
         )}
+        {deal.back && <span className="badge status-active">{t.deals.back}</span>}
         {deal.waits ? (
           <span className="badge">{t.deals.waits}</span>
         ) : (
@@ -84,6 +86,7 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
   const [open, setOpen] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   const [settings, setSettings] = useState(false);
+  const [lost, setLost] = useState(false);
   usePulse(() => setTurn((value) => value + 1));
   const [size, more] = useSize(`${funnel}|${scope}`);
 
@@ -130,6 +133,11 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
         {/* Итог и настройки переходят на новую строку вместе. */}
         <div className="tool-end">
           {board && <span className="count num">{t.deals.closed30(board.won, board.lost)}</span>}
+          {board && board.lost > 0 && board.funnel === funnel && (
+            <button className="link" type="button" onClick={() => setLost(true)}>
+              {t.deals.lostOpen}
+            </button>
+          )}
           <button
             className="ghost with-icon tight"
             type="button"
@@ -146,6 +154,17 @@ export default function Funnel({ me, round }: { me: Me; round: number }) {
           onClose={() => {
             setSettings(false);
             setTurn((value) => value + 1);
+          }}
+        />
+      )}
+      {lost && (
+        <LostDeals
+          me={me}
+          funnel={funnel}
+          scope={scope}
+          onClose={(changed) => {
+            setLost(false);
+            if (changed) setTurn((value) => value + 1);
           }}
         />
       )}

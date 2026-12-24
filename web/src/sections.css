@@ -623,6 +623,10 @@ p.muted.hint {
 .stage-steps ~ .deal-ends {
   margin-top: 12px;
 }
+/* Кнопки под итогом закрытой сделки не касаются ни его, ни «Этапа» под ними. */
+[role="status"] + .deal-ends {
+  margin: 12px 0 var(--gap);
+}
 /* Длинное имя переносится, «Открыть» остаётся справа. */
 .merges li {
   display: flex;

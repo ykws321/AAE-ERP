@@ -1,16 +1,26 @@
 import { useEffect, useState } from "react";
-import { Hourglass, PackageCheck, PackageX, Search } from "lucide-react";
+import type { FormEvent } from "react";
+import { Hourglass, PackageCheck, PackageX, Plus, Search } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { nameText } from "../dialogName";
-import { DOT, fold, formatCount, formatMoment, momentFact, plainNumber } from "../format";
+import {
+  DOT,
+  cleanNumber,
+  fold,
+  formatCount,
+  formatMoment,
+  momentFact,
+  plainNumber,
+} from "../format";
 import { problemText, refusal, useAgain } from "../hooks";
 import { useKept } from "../place";
 import { t } from "../strings";
-import type { WaitingItem } from "../types";
+import type { Product, WaitingItem } from "../types";
 import { offerUndo } from "../undo";
-import { Empty, ErrorLine, FaultLine, Reading } from "../ui";
+import { Empty, ErrorLine, FaultLine, Modal, Reading } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
+import ProductSearch from "./ProductSearch";
 import WriteButton from "./WriteButton";
 
 // Лист ожидания (T62, круг 93, D-312): кто и чего ждёт. Раньше запись была видна только в день
@@ -293,21 +303,25 @@ function useWaits(path: string, turn: number, clientId?: number) {
   return { rows, error, retry, reload: () => setRound((value) => value + 1) };
 }
 
-// Карточка клиента: чего он ждёт. Пусто — блока нет.
+// Карточка клиента: чего он ждёт, и новая запись.
 export function ClientWaits(props: {
   clientId: number;
+  client: string;
   turn: number;
   onOpen: (orderId: number) => void;
 }) {
   const { rows, error, retry, reload } = useWaits("", props.turn, props.clientId);
+  const [adding, setAdding] = useState(false);
   if (error && !rows) return <ErrorLine text={error} onRetry={retry} />;
-  if (!rows || rows.length === 0) return null;
+  if (!rows) return null;
   return (
     <div className="client-waits">
-      <h4>
-        {w.inClient}
-        <span className="num">{formatCount(rows.length)}</span>
-      </h4>
+      {rows.length > 0 && (
+        <h4>
+          {w.inClient}
+          <span className="num">{formatCount(rows.length)}</span>
+        </h4>
+      )}
       {rows.map((row) => (
         // «Написать» уже стоит в шапке карточки клиента.
         <WaitCard
@@ -319,7 +333,107 @@ export function ClientWaits(props: {
           onChanged={reload}
         />
       ))}
+      <button className="link with-icon" type="button" onClick={() => setAdding(true)}>
+        <Plus aria-hidden="true" />
+        {w.add}
+      </button>
+      {adding && (
+        <NewWait
+          clientId={props.clientId}
+          client={props.client}
+          onClose={(added) => {
+            setAdding(false);
+            if (added) reload();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+// Сколько товара ждут и нужны ли документы: запись в лист ожидания и отказ на вопрос клиента.
+export function WaitFields(props: {
+  unit: string;
+  quantity: string;
+  docs: string;
+  onQuantity: (value: string) => void;
+  onDocs: (value: string) => void;
+}) {
+  return (
+    <>
+      <label className="field">
+        <span>{d.quantity(props.unit)}</span>
+        <input
+          className="num"
+          inputMode="decimal"
+          required
+          value={props.quantity}
+          onChange={(event) => props.onQuantity(event.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span>{d.askDocs}</span>
+        <select value={props.docs} onChange={(event) => props.onDocs(event.target.value)}>
+          {Object.entries(t.orderDocs).map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+// Клиент спросил товар, которого нет: по телефону, на встрече или вместо отказа. Раньше запись
+// делали только из черновика заказа и из вопроса, который нашёл агент (T62, круг 94).
+function NewWait(props: { clientId: number; client: string; onClose: (added: boolean) => void }) {
+  const [product, setProduct] = useState<Product | null>(null);
+  const [quantity, setQuantity] = useState("");
+  // Как в новом заказе: по умолчанию «С документами».
+  const [docs, setDocs] = useState("with");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!product) return;
+    setBusy(true);
+    setError("");
+    try {
+      await postJson(API, {
+        client_id: props.clientId,
+        product_id: product.id,
+        quantity: cleanNumber(quantity),
+        docs,
+      });
+      props.onClose(true);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={d.waitTitle(props.client)} onClose={() => props.onClose(false)}>
+      <form className="form card-form" onSubmit={(event) => void submit(event)}>
+        <p className="form-hint">{d.waitHint}</p>
+        <ProductSearch value={product} onPick={setProduct} />
+        <WaitFields
+          unit={product?.unit ?? ""}
+          quantity={quantity}
+          docs={docs}
+          onQuantity={setQuantity}
+          onDocs={setDocs}
+        />
+        {error && <ErrorLine text={error} />}
+        <div className="actions">
+          <button className="primary compact" type="submit" disabled={busy || !product}>
+            {busy ? d.saving : d.waitSave}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

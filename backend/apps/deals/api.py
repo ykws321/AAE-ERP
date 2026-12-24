@@ -75,6 +75,8 @@ class DealOut(Schema):
     has_task: bool | None = None
     # Компания написала первой и ждёт ответа клиента: дело не за нами (D-259).
     waits: bool = False
+    # Клиент уже отказывался и вернулся (D-313).
+    back: bool = False
     created_at: datetime
     closed_at: datetime | None
     lost_reason: str
@@ -87,7 +89,34 @@ class EventOut(Schema):
     data: dict
 
 
+class RefusalOut(Schema):
+    at: datetime
+    reason: str
+    note: str
+    owner: str
+
+
+class LostDeal(DealOut):
+    lost_note: str
+
+
+class ReasonOut(Schema):
+    code: str
+    total: int
+
+
+class LostOut(Schema):
+    total: int
+    reasons: list[ReasonOut]
+    deals: list[LostDeal]
+
+
 class DealFull(DealOut):
+    # Отказ ещё можно снять. Прошлый отказ этого клиента: на чём расстались (D-313).
+    can_return: bool
+    before: RefusalOut | None
+    # Первый заказ подтверждён: сделку закроет его оплата.
+    placed: bool
     # Этапы, на которые сделку можно перевести сейчас: остальные кнопки окно не предлагает.
     next_stages: list[str]
     # Этап, который откроют условия клиента: их утверждает РОП. Пусто — ждать нечего.
@@ -271,14 +300,22 @@ def _deal(deal) -> dict:
         "overdue": deal.due_at is not None and deal.due_at < timezone.now(),
         "has_task": getattr(deal, "has_task", None),
         "waits": getattr(deal, "waits", False),
+        "back": getattr(deal, "back", False),
         "created_at": deal.created_at,
         "closed_at": deal.closed_at,
         "lost_reason": deal.lost_reason,
     }
 
 
+def _refusal(found: dict | None) -> dict | None:
+    return found and {**found, "owner": _name(found["owner"])}
+
+
 def _full(deal, user) -> dict:
     return {
+        "can_return": service.can_return(deal),
+        "before": _refusal(service.before(user, deal)),
+        "placed": service.placed(deal),
         "claim_id": service.claim_ids([deal]).get(deal.pk),
         **_deal(deal),
         "waits": service.waits(deal),
@@ -363,6 +400,21 @@ def board(
     }
 
 
+@router.get("/lost", response=LostOut)
+@require_section("clients")
+@require_action("deals.work")
+def lost_list(
+    request,
+    funnel: str = "new_client",
+    scope: str = Query("mine", pattern="^(mine|all)$"),
+    limit: int = Query(service.LIST_LIMIT, ge=1, le=500),
+):
+    """Отказы за 30 дней: причины и сделки."""
+    data = service.lost_list(request.user, funnel, scope, limit)
+    rows = [{**_deal(deal), "lost_note": deal.lost_note} for deal in data["deals"]]
+    return {**data, "deals": rows}
+
+
 @router.get("/settings", response=SettingsOut)
 @require_section("clients")
 @require_action("deals.work")
@@ -441,6 +493,14 @@ def set_facts(request, deal_id: int, body: FactsIn):
 def lost(request, deal_id: int, body: LostIn):
     deal = service.close_lost(request.user, deal_id, body.reason, body.note, request=request)
     return _full(deal, request.user)
+
+
+@router.post("/{deal_id}/reopen", response=DealFull)
+@require_section("clients")
+@require_action("deals.work")
+def reopen(request, deal_id: int):
+    """Снять отказ: сделка снова открыта на том же этапе."""
+    return _full(service.reopen_deal(request.user, deal_id, request=request), request.user)
 
 
 @router.post("/{deal_id}/won", response=DealFull)

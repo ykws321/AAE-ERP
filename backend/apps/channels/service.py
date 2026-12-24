@@ -1212,14 +1212,15 @@ def _store(channel: Channel, event: dict) -> str:
         _drop_file(media.get("media_path", ""))
         return verdict
     # Слово «стоп» из истории тоже запрет: клиент просил не писать ему первым.
-    if not from_me and openers.is_stop(text, letter=channel.kind == Channel.Kind.EMAIL):
+    stopped = not from_me and openers.is_stop(text, letter=channel.kind == Channel.Kind.EMAIL)
+    if stopped:
         _stop(dialog)
     if history:
         return "stored"  # агент не отвечает на историю, расшифровки нет: файл не забран
     _ask_transcript(message)
     if not from_me:
-        if dialog.client_id is not None and not dialog.is_staff:
-            deals.asked(dialog.client_id)
+        if dialog.client_id is not None and not dialog.is_staff and not stopped:
+            deals.asked(dialog.client_id, source=channel.kind, pick=lambda: _lead_owner(channel))
         message_received.send(sender=Message, message=message)
     elif not dialog.messages.filter(status=Message.Status.PENDING).exists():
         # Иначе это копия сообщения, которое CRM отправляет в эту секунду: о нём скажет отправка.

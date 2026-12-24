@@ -1,5 +1,6 @@
 """Сделки и задачи: лид, этапы воронки, отказ, успех. Другие модули зовут только этот файл."""
 
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -49,6 +50,10 @@ OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
 LIST_LIMIT = 50
 # Компания написала первой: столько дней ждём ответа клиента, потом решает менеджер (D-259).
 CLIENT_DAYS = 3
+# Клиент отказался и пишет снова: раньше этого срока «жаль, спасибо» — ещё не новый лид (D-313).
+COMEBACK_DAYS = 3
+# Итог воронки «за 30 дней». Столько же дней отказ можно снять.
+CLOSED_DAYS = 30
 
 
 def people() -> list:
@@ -155,6 +160,25 @@ def _owner_for(actor, owner_id: int | None):
     return owner
 
 
+def _refused(client_id: int) -> Deal | None:
+    """Прошлый отказ: последняя сделка клиента «Новый клиент», если она закрыта отказом."""
+    last = Deal.objects.filter(client_id=client_id, funnel="new_client").order_by("-pk").first()
+    return last if last is not None and last.result == Deal.Result.LOST else None
+
+
+def _known(old: Deal | None) -> dict:
+    """Квалификация из прошлой сделки: клиент вернулся, второй раз его не расспрашивают."""
+    facts = old.facts if old is not None else {}
+    return {name: facts[name] for name in funnels.FACTS if facts.get(name)}
+
+
+def _keeper(client):
+    """Менеджер, который уже работал с клиентом. В отпуске он — тот, кто его замещает."""
+    known = clients.crm_managers([client]).get(client.pk)
+    owner = cover(User.objects.filter(pk=known).first())
+    return owner if owner is not None and owner.pk in {row.pk for row in people()} else None
+
+
 def create_deal(data: dict, *, actor, request=None) -> Deal:
     """Новый лид или новая сделка клиента.
 
@@ -183,8 +207,12 @@ def create_deal(data: dict, *, actor, request=None) -> Deal:
                 if phone:
                     card["contacts"] = [{"phone": phone}]
                 client = clients.create_client(card, actor=actor, request=request)
+        old = _refused(client.pk) if funnel == "new_client" else None
+        # Ответы клиента из чужой сделки человек не получает: её он не видит.
+        if old is not None and not visible(actor).filter(pk=old.pk).exists():
+            old = None
         deal = Deal(client=client, funnel=funnel, owner=owner, source=source, title=title,
-                    created_by=actor)  # fmt: skip
+                    facts=_known(old), created_by=actor)  # fmt: skip
         _enter_new(deal, actor)
     record(
         "deals.created",
@@ -199,19 +227,48 @@ def create_deal(data: dict, *, actor, request=None) -> Deal:
 def open_lead(client, *, owner=None, source: str = "") -> Deal:
     """Лид из канала: сделка в воронке «Новый клиент» и задача «ответить».
 
-    У клиента уже есть открытая сделка в этой воронке — функция отдаёт её.
+    У клиента уже есть открытая сделка в этой воронке — функция отдаёт её. Клиента уже кто-то вёл,
+    а канал менеджера не назвал — лид идёт к нему: заявка с сайта от знакомого клиента вставала
+    в «Без менеджера» (D-313).
     """
     known = _open_leads().filter(client=client).first()
     if known is not None:
         return known
-    deal = Deal(client=client, funnel="new_client", owner=owner,
+    owner, old = owner or _keeper(client), _refused(client.pk)
+    deal = Deal(client=client, funnel="new_client", owner=owner, facts=_known(old),
                 source=source if source in funnels.SOURCES else "")  # fmt: skip
     with transaction.atomic():
         _enter_new(deal, None)
-    record("deals.created", obj=deal,
-           data={"funnel": deal.funnel, "client": client.pk,
-                 "owner": owner.pk if owner else None, "source": deal.source})  # fmt: skip
+    data = {"funnel": deal.funnel, "client": client.pk, "owner": owner.pk if owner else None,
+            "source": deal.source}  # fmt: skip
+    record("deals.created", obj=deal, data={**data, "by": "comeback"} if old else data)
     return deal
+
+
+def _came_back(client_id: int, *, source: str = "", pick=None, ordered=False) -> Deal | None:
+    """Клиент отказался, а теперь пишет или заказывает: новая сделка (D-313).
+
+    Он писал в WhatsApp, а сделки не было: его не видели ни воронка, ни отчёт, ни срок ответа.
+    «Жаль, спасибо» сразу после отказа — не новое обращение: ждём COMEBACK_DAYS. «Нет связи»
+    опровергает само сообщение. «Нецелевой» сделку не получает, покупатель — тоже: он уже клиент.
+    pick — кому отдать лид, если прежнего менеджера нет.
+    """
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    old = _refused(client_id)
+    if old is None or orders.purchases(client_id):
+        return None
+    if not ordered:
+        since = timezone.now() - timedelta(days=COMEBACK_DAYS)
+        fresh = old.closed_at is not None and old.closed_at > since
+        if old.lost_reason == "not_target" or (fresh and old.lost_reason != "no_contact"):
+            return None
+    try:
+        with transaction.atomic():
+            owner = _keeper(old.client) or (pick() if pick else None)
+            return open_lead(old.client, owner=owner, source=source or old.source)
+    except ApiProblem:
+        return None  # 2 сообщения сразу: сделку уже завело другое
 
 
 def _enter_new(deal: Deal, actor):
@@ -352,10 +409,14 @@ def answered(client_id: int, *, by=None, first: bool = False, agent: bool = Fals
     record(what[0], actor=by, obj=deal, data=what[1])
 
 
-def asked(client_id: int) -> None:
+def asked(client_id: int, *, source: str = "", pick=None) -> None:
     """Клиент написал, а «Ответить клиенту» уже сделана: он ответил на наше первое сообщение.
-    Сделка снова ждёт нас: новая задача и срок этапа (D-259)."""
+    Сделка снова ждёт нас: новая задача и срок этапа (D-259). Сделка закрыта отказом — клиент
+    вернулся (D-313)."""
     start = funnels.stages("new_client")[0]
+    if not _open_leads().filter(client_id=client_id).exists():
+        _came_back(client_id, source=source, pick=pick)
+        return
     with transaction.atomic():
         leads = _open_leads().filter(client_id=client_id, stage=start)
         deal = leads.select_for_update().select_related(None).first()
@@ -508,6 +569,80 @@ def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None)
     return deal
 
 
+def can_return(deal: Deal) -> bool:
+    """Отказ ещё можно снять: он свежий, и другой такой сделки у клиента нет — ни позже, ни
+    открытой (после слияния карточек открытая бывает и старше)."""
+    if deal.result != Deal.Result.LOST or deal.funnel == funnels.CLAIM_FUNNEL:
+        return False
+    if not deal.closed_at or deal.closed_at < timezone.now() - timedelta(days=CLOSED_DAYS):
+        return False
+    same = Deal.objects.filter(client_id=deal.client_id, funnel=deal.funnel)
+    return not same.filter(Q(pk__gt=deal.pk) | Q(result=Deal.Result.OPEN)).exists()
+
+
+def reopen_deal(user, deal_id: int, *, request=None) -> Deal:
+    """Отказ нажали по ошибке или клиент передумал: сделка снова идёт с того же этапа (D-313).
+
+    Возвращается и то, что снял отказ: задачи человека и заявки на образцы.
+    """
+    from apps.orders import service as orders
+    from apps.samples import service as samples
+
+    with transaction.atomic():
+        deal = get_deal(user, deal_id, lock=True)
+        if not can_return(deal):
+            raise ApiProblem(409, "deal_stays_closed")
+        since, sellers = deal.closed_at, {person.pk for person in people()}
+        owner = cover(deal.owner)
+        if owner is None or owner.pk not in sellers:
+            owner = user if user.pk in sellers else None
+        deal.owner, deal.result, deal.closed_at = owner, Deal.Result.OPEN, None
+        deal.lost_reason, deal.lost_note = "", ""
+        deal.tasks.filter(state=Task.State.CANCELLED, kind="", done_at=since).update(
+            state=Task.State.OPEN, done_at=None, assignee=owner
+        )
+        _enter(deal, deal.stage, actor=user)
+        deal.save()
+        samples.deal_back(deal.pk, since, actor=user, request=request)
+    record("deals.reopened", actor=user, request=request, obj=deal, data={"stage": deal.stage})
+    if deal.funnel == "new_client" and orders.clients_in_work().filter(client=deal.client).exists():
+        _first_order(deal.client_id)  # заказ уже подтверждён: просить «Оформить» его нечего
+        deal.refresh_from_db()
+    return deal
+
+
+def lost_list(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
+    """Отказы воронки за 30 дней и их причины. Число «отказ 5» никуда не вело (T62, круг 94)."""
+    if funnel not in funnels.FUNNELS:
+        raise ApiProblem(422, "bad_funnel")
+    since = timezone.now() - timedelta(days=CLOSED_DAYS)
+    rows = _scope(user, scope).filter(funnel=funnel, result=Deal.Result.LOST, closed_at__gte=since)
+    reasons = Counter(rows.values_list("lost_reason", flat=True))
+    return {
+        "total": rows.count(),
+        "reasons": [{"code": code, "total": total} for code, total in reasons.most_common()],
+        "deals": list(rows.select_related("client", "owner").order_by("-closed_at", "-pk")[:limit]),
+    }
+
+
+def before(user, deal: Deal) -> dict | None:
+    """Прошлый отказ этого клиента в той же воронке: окно сделки говорит, на чём расстались.
+
+    Когда и почему — знает каждый, кто ведёт клиента сейчас. Пояснение и менеджера прошлой сделки
+    видит тот, кто видит саму сделку.
+    """
+    if deal.funnel == funnels.CLAIM_FUNNEL:
+        return None
+    rows = Deal.objects.filter(client_id=deal.client_id, funnel=deal.funnel, pk__lt=deal.pk)
+    old = rows.filter(result=Deal.Result.LOST).select_related("owner").order_by("-pk").first()
+    if old is None:
+        return None
+    seen = visible(user).filter(pk=old.pk).exists()
+    return {"at": old.closed_at or old.stage_at, "reason": old.lost_reason,
+            "note": old.lost_note if seen else "",
+            "owner": old.owner if seen else None}  # fmt: skip
+
+
 def close_won(user, deal_id: int, *, request=None) -> Deal:
     """Успех. Сделка закрывается только с последнего этапа воронки."""
     with transaction.atomic():
@@ -555,6 +690,29 @@ def claim_closed(deal_id: int, *, actor, request=None) -> Deal:
         deal.save()
     record("deals.won", actor=actor, request=request, obj=deal, data={"funnel": deal.funnel})
     return deal
+
+
+def _first_order(client_id: int) -> None:
+    """Заказ клиента подтверждён: сделка «Новый клиент» стоит на «Первом заказе» без задачи.
+
+    CRM просила «Ответить клиенту» и «Оформить первый заказ» у того, кто его оформил (T62, круг
+    94). Дальше заказ ведут склад и бухгалтерия, а сделку закроет оплата (D-253)."""
+    last = funnels.stages("new_client")[-1]
+    with transaction.atomic():
+        deal = _open_leads().filter(client_id=client_id).select_for_update().first()
+        if deal is None:
+            return
+        before = deal.stage
+        _stage_done(deal, deal.owner)
+        deal.tasks.filter(state=Task.State.OPEN).exclude(kind="").update(
+            state=Task.State.CANCELLED, done_at=timezone.now()
+        )
+        deal.stage, deal.client_turn, deal.due_at = last, False, None
+        if before != last:
+            deal.stage_at = timezone.now()
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
+    if before != last:
+        record("deals.stage_changed", obj=deal, data={"from": before, "to": last, "by": "order"})
 
 
 def first_order_closed(client_id: int) -> Deal | None:
@@ -772,7 +930,19 @@ def _with_task():
     нет, но и забытой она не считается (D-257)."""
     task = Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
     others = Q(funnel=funnels.CLAIM_FUNNEL) & ~Q(stage=funnels.CLAIM_OWN)
-    return ExpressionWrapper(task | others, output_field=BooleanField())
+    return ExpressionWrapper(task | others | _placed(), output_field=BooleanField())
+
+
+def _placed() -> Q:
+    """Первый заказ подтверждён: дальше его ведёт сам заказ, делать по сделке нечего (D-313)."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    return Q(funnel="new_client", stage=funnels.stages("new_client")[-1],
+             result=Deal.Result.OPEN, client_id__in=orders.clients_in_work())  # fmt: skip
+
+
+def placed(deal: Deal) -> bool:
+    return Deal.objects.filter(_placed(), pk=deal.pk).exists()
 
 
 def _waits():
@@ -781,6 +951,14 @@ def _waits():
     # Срока нет — сравнение в SQL даёт «пусто», а не «нет»: сделка пропала бы из всех списков.
     timed = Q(due_at__isnull=False, due_at__gt=timezone.now())
     return ExpressionWrapper(Q(client_turn=True) & timed & ~task, output_field=BooleanField())
+
+
+def _returned():
+    """Клиент уже отказывался и вернулся: метка на карточке новой сделки."""
+    lost = Deal.objects.filter(
+        client=OuterRef("client"), funnel="new_client", result=Deal.Result.LOST
+    )
+    return ExpressionWrapper(Q(funnel="new_client") & Exists(lost), output_field=BooleanField())
 
 
 def waits(deal: Deal) -> bool:
@@ -821,7 +999,7 @@ def _free():
     rows = Deal.objects.filter(result=Deal.Result.OPEN, owner=None)
     return (
         rows.select_related("client", "owner")
-        .annotate(waits=_waits())
+        .annotate(waits=_waits(), back=_returned())
         .order_by(
             Case(When(funnel="new_client", stage="new", waits=False, then=0), default=1), "-id"
         )
@@ -850,7 +1028,7 @@ def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     leads = leads.annotate(waits=_waits()).filter(waits=False).values("pk")
     idle = deals.annotate(has_task=_with_task(), waits=_waits())
     idle = idle.filter(has_task=False, waits=False)
-    rows = deals.select_related("client", "owner")
+    rows = deals.select_related("client", "owner").annotate(back=_returned())
     boss = has_action(user, "deals.all")
     lists = {
         "free": _free() if boss else deals.none(),
@@ -1227,7 +1405,7 @@ def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> di
     base = seen.filter(funnel=funnel)
     live = base.filter(result=Deal.Result.OPEN).select_related("client", "owner")
     counts = dict(live.values_list("stage").annotate(total=Count("id")))
-    since = timezone.now() - timedelta(days=30)
+    since = timezone.now() - timedelta(days=CLOSED_DAYS)
     closed = base.filter(closed_at__gte=since)
     return {
         "stages": [
@@ -1236,7 +1414,7 @@ def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> di
                 "total": counts.get(code, 0),
                 "deals": list(
                     live.filter(stage=code)
-                    .annotate(has_task=_with_task(), waits=_waits())
+                    .annotate(has_task=_with_task(), waits=_waits(), back=_returned())
                     .order_by("due_at", "stage_at")[:limit]
                 ),
             }
@@ -1258,7 +1436,7 @@ def funnel_summary(funnel: str = "new_client") -> dict:
     live = base.filter(result=Deal.Result.OPEN)
     totals = dict(live.values_list("stage").annotate(total=Count("id")))
     late = dict(live.filter(due_at__lt=now).values_list("stage").annotate(total=Count("id")))
-    closed = base.filter(closed_at__gte=now - timedelta(days=30))
+    closed = base.filter(closed_at__gte=now - timedelta(days=CLOSED_DAYS))
     return {
         "funnel": funnel,
         "stages": [
@@ -1561,7 +1739,10 @@ def _rhythm_job(payload: dict) -> None:
 
 def order_placed(client_id: int, *, by: str = "order") -> Deal | None:
     """Клиент сделал заказ (order) или купил через 1С (sale): сделка «Возврат клиента» получает
-    успех. Цель воронки достигнута."""
+    успех. Цель воронки достигнута. Заказ нового клиента ведёт его сделку на «Первый заказ»."""
+    if by == "order":
+        _came_back(client_id, ordered=True)
+        _first_order(client_id)
     with transaction.atomic():
         deal = (
             Deal.objects.select_for_update()
@@ -1744,6 +1925,7 @@ def report_leads(start, end, funnel: str = "new_client") -> list[dict]:
             "created_on": timezone.localtime(deal.created_at).date(),
             "closed_on": timezone.localtime(deal.closed_at).date() if deal.closed_at else None,
             "result": deal.result,
+            "reason": deal.lost_reason,
         }
         for deal in rows.order_by("id")
     ]

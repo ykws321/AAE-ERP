@@ -33,6 +33,7 @@ import {
 } from "../ui";
 import type { Fault } from "../ui";
 import OrderName from "./OrderName";
+import { WaitFields } from "./Waits";
 
 // Замены, лист ожидания и упущенный спрос (S35, D-141; вкладка «Товары и документы»).
 const API = "/api/v1/demand";
@@ -380,26 +381,13 @@ function AskWindow(props: {
     >
       <form className="form card-form" onSubmit={(event) => void submit(event)}>
         <p className="form-hint">{wait ? d.waitHint : d.askHint}</p>
-        <label className="field">
-          <span>{d.quantity(row.unit)}</span>
-          <input
-            className="num"
-            inputMode="decimal"
-            required
-            value={quantity}
-            onChange={(event) => setQuantity(event.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>{d.askDocs}</span>
-          <select value={docs} onChange={(event) => setDocs(event.target.value)}>
-            {Object.entries(t.orderDocs).map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <WaitFields
+          unit={row.unit}
+          quantity={quantity}
+          docs={docs}
+          onQuantity={setQuantity}
+          onDocs={setDocs}
+        />
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>
