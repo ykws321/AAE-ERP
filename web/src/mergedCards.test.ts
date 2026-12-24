@@ -44,7 +44,10 @@ beforeEach(() => {
     else read.push(path.replace("/api/v1", ""));
     // Ссылка помнит номер 9, а карточку слили с карточкой 7: сервер отдаёт общую.
     const url = path.replace("/api/v1", "").split("?")[0];
-    const common = { id: 7, name: "Общая карточка", contacts: [], note: NOTE, bin: "1" };
+    const common = {
+      ...{ id: 7, name: "Общая карточка", contacts: [], note: NOTE, bin: "1" },
+      ...{ city: "Алматы", address: "Абая, 5", email: "zakup@aae.example", site: "aae.kz" },
+    };
     const answers: Record<string, unknown> = {
       ...{ "/clients/7/merges": merges, "/clients/9": common, "/clients/7": common },
       "/orders/clients/7": { ...figures, orders: [], orders_total: 0 },
@@ -91,6 +94,15 @@ test("кнопка отмены стоит у слияния, которое м�
   expect(document.body.textContent).toContain("Общая карточка");
   const note = document.querySelector("p.note")!;
   expect([note.textContent, note.querySelector("a")?.href]).toEqual([NOTE, "https://aae.kz/"]);
+  // Адрес, почту и сайт открывают нажатием, а БИН — не ссылка (T62, круг 84).
+  const facts = [...document.querySelectorAll<HTMLAnchorElement>(".facts a")];
+  expect(facts.map((link) => [link.textContent, decodeURIComponent(link.href)])).toEqual([
+    ["Абая, 5", "https://www.google.com/maps/search/?api=1&query=Алматы, Абая, 5"],
+    ["zakup@aae.example", "mailto:zakup@aae.example"],
+    ["aae.kz", "https://aae.kz/"],
+  ]);
+  // Сайт — в новой вкладке, почта — в своей программе.
+  expect(facts.map((link) => link.target)).toEqual(["_blank", "", "_blank"]);
   expect(rows()).toEqual([
     ["ИП Колос", t.clients.merges.undo],
     ["Колос цех", t.clients.merges.later("ИП Колос")],

@@ -1180,6 +1180,11 @@ function LessonCard(props: {
         )}
         <span className="muted">{t.lessonSources[lesson.source] ?? lesson.source}</span>
         <span className="muted num">{formatMoment(lesson.created_at)}</span>
+        {lesson.switched_by && (lesson.state === "on" || lesson.state === "off") && (
+          <span className="muted num">
+            {l.switched[lesson.state](lesson.switched_by, formatMoment(lesson.switched_at))}
+          </span>
+        )}
       </header>
       {editing ? (
         <form className="form" onSubmit={submit}>

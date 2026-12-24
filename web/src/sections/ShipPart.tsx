@@ -2,9 +2,11 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Check, Truck } from "lucide-react";
 import { DOT, today } from "../format";
+import { placeHref } from "../links";
 import { shipDay, shipLate, shipPlace } from "../orders";
 import { t } from "../strings";
 import type { Order } from "../types";
+import OutLink from "./OutLink";
 
 const s = t.orders.shipping;
 const WAYS = ["delivery", "pickup"] as const;
@@ -14,11 +16,16 @@ const WAYS = ["delivery", "pickup"] as const;
 export function ShipLine({ order, onEdit }: { order: Order; onEdit?: () => void }) {
   const [day, place] = [shipDay(order), shipPlace(order)];
   if (!day && !place && !onEdit) return null;
-  const parts = [day || (onEdit && s.noDay), place || (day && s.noPlace)].filter(Boolean);
+  const text = [day || (onEdit && s.noDay), place || (day && s.noPlace)].filter(Boolean).join(DOT);
+  // Адрес — последнее слово строки, и он открывает карту.
+  const address = order.ship_way === "delivery" ? order.ship_to : "";
   return (
     <p className={shipLate(order) ? "order-note ship-line late" : "order-note ship-line"}>
       <Truck aria-hidden="true" />
-      <span>{day || place ? parts.join(DOT) : s.none}</span>
+      <span>
+        {day || place ? text.slice(0, text.length - address.length) : s.none}
+        <OutLink href={placeHref(order.client_city, address)}>{address}</OutLink>
+      </span>
       {onEdit && (
         <button className="link" type="button" onClick={onEdit}>
           {day || place ? s.edit : s.set}

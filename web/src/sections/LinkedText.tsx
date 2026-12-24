@@ -1,16 +1,12 @@
-import { Fragment } from "react";
 import { splitLinks } from "../links";
+import OutLink from "./OutLink";
 
-// Текст, в котором адрес сайта — ссылка: каталог, место на карте и счёт открывают нажатием,
-// а не переписывают по буквам (T77).
+// Текст, в котором адрес сайта, почта и телефон — ссылки: каталог, место на карте и номер
+// открывают нажатием, а не переписывают по буквам (T77).
 export default function LinkedText({ text }: { text: string }) {
-  return splitLinks(text).map((part, index) =>
-    part.href ? (
-      <a key={index} className="link" href={part.href} target="_blank" rel="noopener noreferrer">
-        {part.text}
-      </a>
-    ) : (
-      <Fragment key={index}>{part.text}</Fragment>
-    ),
-  );
+  return splitLinks(text).map((part, index) => (
+    <OutLink key={index} href={part.href}>
+      {part.text}
+    </OutLink>
+  ));
 }

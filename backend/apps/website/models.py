@@ -118,7 +118,7 @@ class Lead(models.Model):
     layout = models.CharField(max_length=20, blank=True)
     client = models.ForeignKey(Client, null=True, blank=True, on_delete=models.SET_NULL)
     deal = models.ForeignKey(Deal, null=True, blank=True, on_delete=models.SET_NULL)
-    # Номер не разобран: заявка без карточки. Менеджер видит её в разделе «Сайт».
+    # Номер не разобран: карточка без телефона, номер — в её заметке (D-294).
     problem = models.CharField(max_length=40, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

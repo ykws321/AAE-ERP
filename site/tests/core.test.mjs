@@ -49,6 +49,13 @@ test("lead: phone is required, items come from the catalogue", () => {
   assert.equal(lead.layout, "task");
 });
 
+test("lead: a full phone passes, a phone the CRM cannot dial is asked again", () => {
+  const ok = ["+7 (701) 555-66-77", "8 701 555 66 77", "77015556677", "701 555 66 77", "8 727 255 66 77", "+7 916 555 66 77", "+996 555 123 456", "+86 138 0013 8000"];
+  const bad = ["255-66-77", "+7 701 555 66 7", "8 701 555 66 7", "8 701 555 66 77 8", "996 555 123 456", "8 555 123 45 67", "+996 555 1234", "+1234567890123456", "", "8 701 555 66 77 доб", "+"];
+  for (const phone of ok) assert.equal(checkLead({ phone }, defaults).lead?.phone, phone, phone);
+  for (const phone of bad) assert.deepEqual(checkLead({ phone }, defaults), { error: "phone" }, phone);
+});
+
 test("about text becomes paragraphs", () => {
   assert.equal(renderParagraphs("a\n\n<b>"), "<p>a</p><p>&lt;b&gt;</p>");
 });

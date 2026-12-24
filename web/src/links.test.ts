@@ -5,7 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { splitLinks } from "./links";
+import { instagramHref, mailHref, placeHref, siteHref, splitLinks } from "./links";
 import { GoView } from "./nav";
 import Chat from "./sections/Chat";
 import { t } from "./strings";
@@ -49,6 +49,103 @@ test.each([
   "",
 ])("«%s» остаётся текстом", (text) => {
   expect(links(text)).toEqual([]);
+});
+
+test.each([
+  ["Звоните 8 (701) 555-66-77!", "8 (701) 555-66-77", "tel:+77015556677"],
+  ["+7 701 555 66 77 20 кг", "+7 701 555 66 77", "tel:+77015556677"],
+  ["77015556677", "77015556677", "tel:+77015556677"],
+  ["Склад 8-727-255-66-77, доб. 5", "8-727-255-66-77", "tel:+77272556677"],
+  ["8 916 555 66 77", "8 916 555 66 77", "tel:+79165556677"],
+  ["+8 701 555 66 77", "8 701 555 66 77", "tel:+77015556677"],
+  ["т.8 701 555 66 77", "8 701 555 66 77", "tel:+77015556677"],
+  ["+996 555 123 456 20 кг", "+996 555 123 456", "tel:+996555123456"],
+  ["+8613800138000", "+8613800138000", "tel:+8613800138000"],
+  ["Пишите a.b-c@mail.example.kz.", "a.b-c@mail.example.kz", "mailto:a.b-c@mail.example.kz"],
+])("в «%s» номер или почта", (text, shown, href) => {
+  expect(links(text)).toEqual([{ text: shown, href }]);
+});
+
+test("2 номера подряд — 2 ссылки", () => {
+  expect(links("+7 701 555 66 77 8 702 555 66 77").map((part) => part.href)).toEqual([
+    "tel:+77015556677",
+    "tel:+77025556677",
+  ]);
+});
+
+test.each([
+  "БИН 770140001234",
+  "ИИК KZ77015556677",
+  "Счёт 1877015556677",
+  "8 700 000 000 ₸",
+  "7 900 000 ₸",
+  "Заказ 77015556",
+  "+7 701 555 66",
+  "+7 701 555 66 7",
+  "+77015556677890",
+  "+99655512345",
+  "+49 8901 234 56 78",
+  "+49 (8901) 234 56 78",
+  "2+77015556677",
+  "@aae_kz",
+  "2@",
+])("«%s» — не номер телефона и не почта", (text) => {
+  expect(links(text)).toEqual([]);
+});
+
+test("адрес на карте: с городом, а ссылка клиента точнее слов", () => {
+  const map = (city: string, address: string) => decodeURIComponent(placeHref(city, address));
+  const query = "https://www.google.com/maps/search/?api=1&query=";
+  expect(map("Алматы", "Абая, 5")).toBe(`${query}Алматы, Абая, 5`);
+  expect(map("Алматы", "г. АЛМАТЫ, Абая, 5")).toBe(`${query}г. АЛМАТЫ, Абая, 5`);
+  // Город не назван: пустого места и запятой перед адресом нет.
+  expect(map("", "Абая, 5")).toBe(`${query}Абая, 5`);
+  expect(placeHref("Алматы", "Абая & 5")).toContain("%26");
+  expect(placeHref("Алматы", "Склад, 8 701 555 66 77 https://go.example.com/x1")).toBe(
+    "https://go.example.com/x1",
+  );
+  expect(placeHref("Алматы", "")).toBe("");
+});
+
+test.each([
+  [" zakup@aae.example ", "mailto:zakup@aae.example"],
+  ["нет", ""],
+  ["a@b", ""],
+  ["a@b.kz?bcc=c@d.kz", ""],
+  ["", ""],
+])("почта «%s» в карточке", (email, href) => {
+  expect(mailHref(email)).toBe(href);
+});
+
+test.each([
+  ["aae.kz", "https://aae.kz/"],
+  [" https://aae.kz/a ", "https://aae.kz/a"],
+  ["нет сайта", ""],
+  ["aae.kz и aae-food.kz", ""],
+  ["aae.kz/a b", ""],
+  ["нет", ""],
+  ["", ""],
+  ["javascript:alert(1)", ""],
+  ["a@aae.kz", ""],
+])("сайт «%s» в карточке", (site, href) => {
+  expect(siteHref(site)).toBe(href);
+});
+
+test("Instagram открывается по имени, а не по чужому адресу", () => {
+  expect(instagramHref("aae.kz_1")).toBe("https://www.instagram.com/aae.kz_1/");
+  expect(instagramHref("a/../b")).toBe("");
+});
+
+// Чужое сообщение на 60 000 знаков не вешает переписку: разбор идёт не дольше секунды.
+test.each([
+  ["слово", "a".repeat(60_000)],
+  ["скобки", `https://aae.kz/${")".repeat(60_000)}`],
+  ["цифры", "7 7".repeat(20_000)],
+])("длинное сообщение: %s", (_, text) => {
+  const start = performance.now();
+  const parts = splitLinks(text);
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(parts.map((part) => part.text).join("")).toBe(text);
 });
 
 test("текст без ссылки и ссылка без текста — 1 часть", () => {

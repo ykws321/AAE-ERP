@@ -191,6 +191,11 @@ describe("загрузка клиентов из Excel", () => {
         problems: ["unknown_manager", "bad_date"],
         parsed: { name: "Кафе", city: "", contact: "", manager: "Асхат", phones: [] },
       },
+      {
+        ...{ position: 1, sheet: "Алматы", number: 3, action: "merge_existing", problems: [] },
+        matched_by: "phone",
+        parsed: { name: "Пекарня", city: "", contact: "", manager: "", phones: [] },
+      },
     ],
     ...more,
   });
@@ -220,6 +225,10 @@ describe("загрузка клиентов из Excel", () => {
     expect(page()).toContain("менеджер Асхат");
     expect(page()).toContain(clean(t.importProblems.unknown_manager));
     expect(page()).toContain(clean(t.importProblems.bad_date));
+    // Чем строка совпала с клиентом, сказано у неё, а у нового клиента — нет (T62, круг 84).
+    const marks = [...document.querySelectorAll(".preview .marks")].map((row) => row.textContent);
+    expect(marks[0]).not.toContain("Совпал");
+    expect(marks[1]).toContain(t.importMatches.phone);
     // 1 новый и 2, которых файл дополнит: кнопка говорит о 3.
     await press(buttons(t.imports.commit(3))[0]);
     expect(sent.at(-1)![0]).toBe("/clients/imports/5/commit");
