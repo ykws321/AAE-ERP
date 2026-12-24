@@ -24,10 +24,10 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function card(value: object | null) {
+async function card(value: object | null, orders: object[] = []) {
   summary = {
     ...{ client_id: 3, client_name: "Проба", terms: null, debt: "0.00", overdue: "0.00" },
-    ...{ overdue_orders: 0, free_limit: null, orders: [], orders_total: 0, frequent: [] },
+    ...{ overdue_orders: 0, free_limit: null, orders, orders_total: orders.length, frequent: [] },
     ...{ rhythm: null, can_terms: false, can_order: false, value },
   };
   await act(async () =>
@@ -53,6 +53,17 @@ test("за год не покупал: класса нет, день перво�
 
 test("не покупал ни разу: строки нет", async () => {
   expect(await card(null)).not.toContain(t.orders.yearSum);
+});
+
+test.each([
+  ["20000.00", "62 000 ₸ · остаток 20 000 ₸ · Дана"],
+  [null, "62 000 ₸ · Дана"],
+])("заказ с частью оплаты называет остаток (T78): %s", async (left_sum, line) => {
+  const order = {
+    ...{ id: 5, stage: "payment", deferral_days: 5, total: "62000.00", owner: "Дана" },
+    ...{ created_at: "2026-12-01T05:00:00Z", left_sum },
+  };
+  expect(await card(null, [order])).toContain(line);
 });
 
 test("у каждого класса отчёта есть слово", () => {

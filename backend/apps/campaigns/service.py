@@ -935,9 +935,11 @@ def _render(kind: str, text: str, fact: dict) -> str:
     if AUTO_KINDS[kind]["source"] == "waiting":
         values = {"товар": fact["product"]}
     else:
+        total = printing.money(fact["total"], "KZT")
         values = {
             "номер": str(fact["id"]),
-            "сумма": printing.money(fact["total"], "KZT"),
+            # Часть клиент уже заплатил (T78): «заказа № 5 на остаток 20 000 ₸».
+            "сумма": f"остаток {total}" if fact["part"] else total,
             "срок": printing.day(fact["due_on"]),
         }
     return PLACEHOLDER.sub(lambda match: values.get(match.group(1), match.group(0)), text)

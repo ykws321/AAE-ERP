@@ -193,6 +193,36 @@ def test_second_base_book_keeps_its_parties_and_its_own_products(client, key):  
     assert Sale.objects.filter(base="main").count() == 3  # официальная база не тронута
 
 
+def test_return_knows_its_sale(client, key):  # noqa: F811
+    """T78: возврат по накладной уменьшает долг по ней. Чей возврат — говорит сам документ 1С."""
+    empty = "00000000-0000-0000-0000-000000000000"
+    kind, order_kind = f"StandardODATA.{SALES}", "StandardODATA.Document_СчетНаОплатуПокупателю"
+
+    def back(ref, total, **links):
+        return {**doc(ref, "2026-11-15", "party-1", total, goods=[]), **links}
+
+    returns = [
+        back("back-1", 100, Сделка="sale-1", Сделка_Type=kind),
+        back("back-2", 30, Сделка="sale-1", Сделка_Type=kind),
+        back("back-3", 7, Сделка=empty, Сделка_Type=kind, ДокументОснование="sale-2",
+             ДокументОснование_Type=kind),
+        back("back-4", 5, Сделка="sale-2", Сделка_Type=order_kind),  # сделка — не реализация
+        back("back-5", 5),  # коннектор старой версии: полей ещё нет
+    ]  # fmt: skip
+    load(client, key, {**DATA, **BOOK, RETURNS: returns})
+    assert dict(Sale.objects.filter(kind="return").values_list("onec_ref", "sale_ref")) == {
+        "back-1": "sale-1", "back-2": "sale-1", "back-3": "sale-2", "back-4": "", "back-5": "",
+    }  # fmt: skip
+    assert set(Sale.objects.filter(kind="sale").values_list("sale_ref", flat=True)) == {""}
+    assert ledger.returned_totals(["sale-1", "sale-2", "sale-9", ""]) == {
+        "sale-1": Decimal(130), "sale-2": Decimal(7)}  # fmt: skip
+    # Вторая база 1С — копия: ссылки совпадают, а возврат у каждой свой.
+    Sale.objects.create(base="second", onec_ref="back-1", kind="return", day=date(2026, 11, 15),
+                        total=Decimal(9), sale_ref="sale-1", digest="0")  # fmt: skip
+    assert ledger.returned_totals(["sale-1"]) == {"sale-1": Decimal(130)}
+    assert ledger.returned_totals(["second:sale-1"]) == {"second:sale-1": Decimal(9)}
+
+
 def test_window_marks_gone_only_inside_the_window(client, key):  # noqa: F811
     full(client, key)
     window = {SALES: "2026-11-11", LINES: "2026-11-11"}

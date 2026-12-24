@@ -183,8 +183,18 @@ def _returns(payloads, parties, products) -> dict[str, tuple[dict, list[dict]]]:
                  "quantity": -_qty(line.get("Количество")), "revenue": -_net(line, included),
                  "vat": -_money(line.get("СуммаНДС")), "cost": -_money(line.get("Себестоимость"))}
                 for line in item.get("Товары") or []]  # fmt: skip
-        found[item["Ref_Key"]] = (_head(item, Sale.Kind.RETURN, parties), rows)
+        head = {**_head(item, Sale.Kind.RETURN, parties), "sale_ref": _returned_sale(item)}
+        found[item["Ref_Key"]] = (head, rows)
     return found
+
+
+def _returned_sale(item: dict) -> str:
+    """Реализация, по которой возврат: «Сделка», иначе «Документ основание». Нет — пусто."""
+    for name in ("Сделка", "ДокументОснование"):
+        ref = item.get(name) or ""
+        if item.get(f"{name}_Type") == SALE_TYPE and ref != EMPTY:
+            return ref[:36]
+    return ""
 
 
 def _head(item: dict, kind: str, parties: dict) -> dict:
@@ -510,6 +520,16 @@ def sale_totals(refs) -> dict[str, Decimal]:
         rows = Sale.objects.filter(base=base, kind=Sale.Kind.SALE, onec_ref__in=raw)
         found.update({qualified(base, ref): total for ref, total in
                       rows.values_list("onec_ref", "total")})  # fmt: skip
+    return found
+
+
+def returned_totals(refs) -> dict[str, Decimal]:
+    """Возвраты по реализациям 1С: ссылка реализации → сумма её возвратов (T78)."""
+    found = {}
+    for base, raw in _by_base(refs).items():
+        rows = Sale.objects.filter(base=base, kind=Sale.Kind.RETURN, sale_ref__in=raw)
+        sums = rows.values_list("sale_ref").annotate(sum=Sum("total")).order_by()
+        found.update({qualified(base, ref): total for ref, total in sums})
     return found
 
 

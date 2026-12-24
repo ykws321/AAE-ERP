@@ -470,3 +470,205 @@ def test_waybill_further_than_near_days_stays_alone(people, cafe):  # noqa: F811
     payments.sync()
     assert Check.objects.get(key=f"o:{row.pk}").sale_ref == ""
     assert Check.objects.filter(key="s:sale-far").exists()
+
+
+def test_part_of_the_payment_makes_the_debt_smaller(client, people, cafe):  # noqa: F811
+    """T78: клиент заплатил часть — долг, лимит, отчёт и список заказов считают остаток."""
+    me, party = people["manager"], ledger_party(cafe)
+    row = order(cafe, me, "10000", deferral=5)
+    done(row, "sale-p")
+    sale("sale-p", party, "10000")
+    paid("pay-p", party, "4000", sales=[("sale-p", "4000")])
+    paid("pay-usd", party, "90", sales=[("sale-p", "90")])
+    Payment.objects.filter(onec_ref="pay-usd").update(currency="840")  # доллары тенге не закрывают
+    before = Order.objects.get(pk=row.pk).updated_at
+    payments.sync()
+    saved = Order.objects.get(pk=row.pk)
+    assert (saved.paid_at, saved.paid_sum, saved.left_sum, saved.updated_at) == (
+        None, Decimal(4000), Decimal(6000), before)  # fmt: skip
+    assert state(f"o:{row.pk}")[0] == "waiting"  # срок ещё не прошёл
+    owed = order_service.debt(cafe.pk)
+    assert (owed["debt"], owed["overdue"]) == (Decimal(6000), Decimal(0))
+    assert [item["total"] for item in order_service.open_debts()] == [Decimal(6000)]
+    Order.objects.filter(pk=row.pk).update(due_on=timezone.localdate() - timedelta(days=1))
+    assert order_service.debt(cafe.pk)["overdue"] == Decimal(6000)
+    waiting = payments.view(timezone.localdate(), timezone.localdate())["waiting"]
+    assert [(item["crm_sum"], item["left_sum"]) for item in waiting] == [
+        (Decimal(10000), Decimal(6000))
+    ]
+    chat.login(client, me)
+    seen = client.get(f"/api/v1/orders/{row.pk}").json()
+    assert (seen["paid_sum"], seen["left_sum"]) == ("4000.00", "6000.00")
+    chat.login(client, people["storekeeper"])  # складу деньги не приходят
+    seen = client.get(f"/api/v1/orders/{row.pk}").json()
+    assert (seen["paid_sum"], seen["left_sum"]) == (None, None)
+
+    # Остаток пришёл без номера заказа: сумма подходит, решает человек.
+    rest = paid("pay-rest", party, "6000")
+    paid("pay-odd", party, "5910")
+    payments.sync()
+    assert Check.objects.get(order_id=row.pk).hint == ""  # сколько это в тенге, знает бухгалтер
+    Payment.objects.filter(onec_ref__in=("pay-usd", "pay-odd")).delete()
+    payments.sync()
+    assert (Check.objects.get(order_id=row.pk).hint, order_service.debt(cafe.pk)["debt"]) == (
+        "PAY-REST", Decimal(6000))  # fmt: skip
+    rest.delete()
+    paid("pay-q", party, "6000", sales=[("sale-p", "6000")])
+    assert payments.sync()["auto_paid"] == 1  # 2 части закрыли сумму
+    saved = Order.objects.get(pk=row.pk)
+    assert (saved.paid_at is not None, saved.paid_sum, saved.left_sum) == (True, Decimal(0), None)
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(0)
+    # Бухгалтер снял оплату: это не оплата части, долг — вся сумма.
+    payments.mark(people["accountant"], Check.objects.get(key=f"o:{row.pk}").pk, state="unpaid")
+    payments.sync()
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(10000)
+    # Оплату удалили в 1С: осталась первая часть, потом ни одной.
+    Payment.objects.filter(onec_ref="pay-q").delete()
+    payments.sync()
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(6000)
+    Payment.objects.filter(onec_ref="pay-p").delete()
+    payments.sync()
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(10000)
+
+
+def test_late_payment_finds_a_shipment_older_than_two_months(people, cafe):  # noqa: F811
+    """Отгрузка 100 дней назад, деньги пришли сегодня: CRM ставит «Оплачено», а не красный долг."""
+    me, party = people["manager"], ledger_party(cafe)
+    old = timezone.localdate() - timedelta(days=100)
+    Setting.objects.filter(key="start").update(value=(old - timedelta(days=9)).isoformat())
+    rows = {name: order(cafe, me, "5000", shipped=100) for name in ("whole", "part", "off", "ages")}
+    for name, row in rows.items():
+        done(row, f"sale-{name}")
+        day = old if name != "ages" else old - timedelta(days=266)
+        Check.objects.create(key=f"o:{row.pk}", day=day, client=cafe, owner=me, order_id=row.pk,
+                             total=row.total, sale_ref=f"sale-{name}", state="unpaid")  # fmt: skip
+    Order.objects.filter(pk=rows["off"].pk).update(stage=Stage.CANCELLED)
+    for name, amount in (("whole", "5000"), ("part", "2000"), ("off", "5000"), ("ages", "5000")):
+        paid(f"pay-{name}", party, amount, sales=[(f"sale-{name}", amount)])
+    # Старая оплата, за 160 дней до сегодня: предоплата за 60 дней до отгрузки тоже находится.
+    paid("pay-early", party, "1000", sales=[("sale-part", "1000")], days=160)
+    assert payments.sync()["auto_paid"] == 1
+    assert state(f"o:{rows['whole'].pk}") == ("paid", "bank", "onec")
+    assert Order.objects.get(pk=rows["whole"].pk).stage == Stage.CLOSED
+    part = Order.objects.get(pk=rows["part"].pk)
+    assert (part.paid_sum, part.left_sum) == (Decimal(3000), Decimal(2000))
+    gone = order(cafe, me, "2000", shipped=100, stage=Stage.CANCELLED)
+    make(f"o:{gone.pk}", cafe, me, "unpaid", days=100, total="2000")
+    Check.objects.filter(key=f"o:{gone.pk}").update(order_id=gone.pk)
+    paid("pay-two", party, "2000")
+    payments.sync()
+    assert Check.objects.get(order_id=rows["part"].pk).hint == "PAY-TWO"  # отменённый не в счёт
+    assert state(f"o:{rows['off'].pk}")[0] == "unpaid"  # отменённый заказ не оплачивают
+    assert state(f"o:{rows['ages'].pk}")[0] == "unpaid"  # год прошёл: решает человек
+
+
+def back(ref, party, total, sale_ref, base="main"):
+    return Sale.objects.create(base=base, onec_ref=ref, kind="return", number=ref.upper(),
+                               counterparty=party, day=timezone.localdate(), total=Decimal(total),
+                               sale_ref=sale_ref, digest="0")  # fmt: skip
+
+
+def test_goods_that_came_back_are_not_a_debt(client, people, cafe):  # noqa: F811
+    """Клиент вернул товар по претензии, 1С это знает: лишнего CRM с него не требует (T78)."""
+    me, party = people["manager"], ledger_party(cafe)
+    row, whole = order(cafe, me, "10000"), order(cafe, me, "700")
+    cheap = order(cafe, me, "900")  # бухгалтер поправил накладную: клиенту дали скидку
+    dear = order(cafe, me, "300")  # накладная дороже заказа: клиенту обещали 300
+    for item, ref, total in ((row, "sale-r", "10000"), (whole, "sale-all", "700"),
+                             (cheap, "sale-cheap", "850"), (dear, "sale-dear", "350")):  # fmt: skip
+        done(item, ref)
+        sale(ref, party, total)
+    back("back-1", party, "1500", "sale-r")
+    back("back-2", party, "500", "sale-r")
+    back("back-3", party, "700", "sale-all")
+    back("back-4", party, "50", "")  # возврат не назвал реализацию: чей он, CRM не гадает
+    payments.sync()
+    left = {item.pk: Order.objects.get(pk=item.pk).left_sum for item in (row, whole, cheap, dear)}
+    assert left == {row.pk: Decimal(8000), whole.pk: Decimal(0), cheap.pk: Decimal(850),
+                    dear.pk: None}  # fmt: skip
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(8000 + 850 + 300)
+    assert len(order_service.open_debts()) == 3  # за возвращённый товар долга нет
+    Order.objects.update(due_on=timezone.localdate() - timedelta(days=1))
+    assert order_service.debt(cafe.pk)["overdue_orders"] == 3
+    assert order_service.overdue_clients() == {cafe.pk}
+    Order.objects.exclude(pk=whole.pk).update(paid_at=timezone.now())
+    assert order_service.overdue_clients() == set()  # вернул товар — в должники не попал
+    Order.objects.update(paid_at=None)
+    chat.login(client, me)
+    late = {item["id"] for item in client.get("/api/v1/orders/attention").json()
+            if "overdue" in item["reasons"]}  # fmt: skip
+    assert late == {row.pk, cheap.pk, dear.pk}
+    chat.login(client, people["accountant"])
+    seen = {item["order_id"]: item["returned"] for item in client.get(URL).json()["rows"]}
+    assert (seen[row.pk], seen[whole.pk], seen[cheap.pk]) == ("2000.00", "700.00", "0.00")
+    whole_debt = paid("pay-sum", party, "8000")  # без номера заказа: равна остатку, а не заказу
+    payments.sync()
+    assert Check.objects.get(order_id=row.pk).hint == "PAY-SUM"
+    today = timezone.localdate()
+    found = {item["order"]: item["pay_number"] for item in payments.view(today, today)["waiting"]}
+    assert found == {row.pk: "PAY-SUM", whole.pk: "", cheap.pk: "", dear.pk: ""}
+    whole_debt.delete()
+    # Кассир отметил наличные, потом снял отметку: возврат из долга не выпал и без обмена с 1С.
+    check = Check.objects.get(order_id=row.pk)
+    payments.mark(people["accountant"], check.pk, state="paid", method="cash")
+    payments.sync()
+    chat.login(client, me)
+    card = f"/api/v1/orders/{row.pk}"
+    assert client.get(card).json()["left_sum"] is None  # оплачен: осталось — не о нём
+    payments.mark(people["accountant"], check.pk, state="unpaid")
+    assert client.get(card).json()["left_sum"] == "8000.00"
+    Order.objects.filter(pk=row.pk).update(stage=Stage.CANCELLED)
+    assert client.get(card).json()["left_sum"] is None
+    Order.objects.filter(pk=row.pk).update(stage=Stage.PAYMENT)
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(8000 + 850 + 300)
+    paid("pay-r", party, "8000", sales=[("sale-r", "8000")])
+    assert payments.sync()["auto_paid"] == 1  # заплатил всё, кроме возвращённого
+    assert Order.objects.get(pk=row.pk).stage == Stage.CLOSED
+
+
+def test_one_payment_for_every_open_order_is_a_hint(people, cafe):  # noqa: F811
+    """Клиент перевёл долг одной суммой: бухгалтер видит номер оплаты у каждого заказа."""
+    me, party = people["manager"], ledger_party(cafe)
+    a, b = order(cafe, me, "3000"), order(cafe, me, "2000")
+    stranger = Counterparty.objects.create(onec_ref="party-2", name="ТОО Мимо")
+    sale("sale-x", stranger, "4000")
+    sale("sale-y", stranger, "1000")
+    paid("pay-ab", party, "5000")
+    payments.sync()
+    hints = dict(Check.objects.values_list("key", "hint"))
+    assert hints == {f"o:{a.pk}": "PAY-AB", f"o:{b.pk}": "PAY-AB", "s:sale-x": "", "s:sale-y": ""}
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(5000)  # подсказка долг не снимает
+    # Покупатель 1С без карточки: своя оплата подходит, чужая на ту же сумму — нет.
+    other = Counterparty.objects.create(onec_ref="party-3", name="ТОО Другое")
+    paid("pay-other", other, "4000")
+    payments.sync()
+    assert Check.objects.get(key="s:sale-x").hint == ""
+    paid("pay-own", stranger, "4000")
+    payments.sync()
+    assert Check.objects.get(key="s:sale-x").hint == "PAY-OWN"
+    # Касса от сотрудника и накладная без контрагента: чьи они, неизвестно — не пара.
+    sale("sale-nobody", None, "700")
+    paid("pay-nobody", None, "700", kind="cash")
+    payments.sync()
+    assert Check.objects.get(key="s:sale-nobody").hint == ""
+
+
+def test_payment_naming_a_paid_order_does_not_pay_another(people, cafe):  # noqa: F811
+    """«За CRM №5 и №9»: №5 давно оплачен, а сколько пришло за №9, неизвестно."""
+    me, party = people["manager"], ledger_party(cafe)
+    Setting.objects.filter(key="start").update(
+        value=(timezone.localdate() - timedelta(days=200)).isoformat()
+    )
+    old, late = order(cafe, me, "5000", shipped=100), order(cafe, me, "4000", shipped=100)
+    for row, mark in ((old, "paid"), (late, "unpaid")):
+        make(f"o:{row.pk}", cafe, me, mark, days=100, total=str(row.total))
+        Check.objects.filter(key=f"o:{row.pk}").update(order_id=row.pk)
+    Check.objects.filter(order_id=old.pk).update(sale_ref="sale-old-paid")
+    paid("pay-two", party, "9000", purpose=f"за CRM №{old.pk} и CRM №{late.pk}")
+    paid("pay-gone", party, "9000", purpose=f"за CRM №{late.pk} и CRM №99999")
+    # Оплата старой оплаченной накладной — её: на ту же сумму у чужого заказа подсказки нет.
+    paid("pay-old", party, "4000", sales=[("sale-old-paid", "4000")])
+    assert payments.sync()["auto_paid"] == 0
+    row = Check.objects.get(order_id=late.pk)
+    assert (row.state, row.onec_paid, row.hint) == ("unpaid", Decimal(0), "")
+    assert order_service.debt(cafe.pk)["debt"] == Decimal(9000)

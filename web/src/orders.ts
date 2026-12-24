@@ -397,9 +397,16 @@ export function mainAction(stage: string, actions: string[], credit = false): st
   return steps.find((step) => actions.includes(step)) ?? null;
 }
 
+// Возврат на всю сумму: заказ не оплачен, но клиент больше не должен (T78).
+export const payNothing = (order: Pick<OrderRow, "left_sum">): boolean =>
+  Boolean(order.left_sum) && Number(order.left_sum) === 0;
+
 // Клиент обещал платить до due_on, а деньги не пришли.
-export const payLate = (order: Pick<Order, "stage" | "due_on">): boolean =>
-  order.stage === "payment" && order.due_on !== null && order.due_on < today();
+export const payLate = (order: Pick<OrderRow, "stage" | "due_on" | "left_sum">): boolean =>
+  order.stage === "payment" &&
+  order.due_on !== null &&
+  order.due_on < today() &&
+  !payNothing(order);
 
 // Когда и куда везти заказ (T75). Уехал или отменён — о дне уже не говорим.
 type Shipping = Pick<OrderRow, "stage" | "shipped" | "ship_on" | "ship_way" | "ship_to">;
@@ -417,11 +424,33 @@ export function shipPlace(order: Shipping): string {
   return order.ship_way === "delivery" ? t.orders.shipping.place(order.ship_to) : "";
 }
 
+// Остаток долга, когда клиент должен не всю сумму (T78). Должен всю или ничего — пусто.
+export function payLeft(order: Pick<OrderRow, "left_sum">): string {
+  return order.left_sum ? money(order.left_sum) : "";
+}
+
+// Из чего вышел остаток: «Оплачено 40 ₸, возврат или скидка в 1С 10 ₸, осталось 50 ₸.»
+export function payParts(order: Pick<OrderRow, "total" | "paid_sum" | "left_sum">): string {
+  const left = payLeft(order);
+  const paid = Number(order.paid_sum ?? 0);
+  const cut = Number(order.total) - paid - Number(order.left_sum);
+  const sum = (value: number) => (value > 0 ? money(String(value)) : "");
+  return left && t.orders.payPart(sum(paid), sum(cut), left);
+}
+
 // Подсказка под лентой шагов. У отсрочки срок оплаты стоял внизу окна, в свойствах заказа.
-export function stageHint(order: Pick<Order, "stage" | "due_on">): string {
+export function stageHint(order: Pick<Order, "stage" | "due_on" | "left_sum">): string {
+  if (order.stage === "payment" && payNothing(order)) return t.orders.payNothing;
   if (order.stage !== "payment" || !order.due_on) return t.orderStageHints[order.stage];
   const day = formatDate(order.due_on);
   return payLate(order) ? t.orders.payLate(day) : t.orders.payTill(day);
+}
+
+// Напоминание об оплате: сумма заказа или остаток, если часть клиент уже заплатил.
+export function payDraft(order: Order): string {
+  const left = payLeft(order);
+  const sum = left ? t.orders.payLeft(left) : money(order.total ?? "");
+  return t.orders.payDraft(order.id, sum, formatDate(order.due_on));
 }
 
 // Вид документа 1С, который кладут в заказ первым. Счёт нужен предоплате; у отсрочки и после счёта

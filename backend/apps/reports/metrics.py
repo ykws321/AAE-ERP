@@ -74,6 +74,7 @@ CATALOG = {
     "number": "text",
     "docs_mode": "text",
     "crm_sum": "money",
+    "left_sum": "money",
     "onec_sum": "money",
     "reserved": "qty",
     "onec_stock": "qty",

@@ -8,6 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api";
 import App from "./App";
 import { CLAIMS_MS, claimsMoved } from "./hooks";
+import { OpenDialog } from "./nav";
+import { payDraft, payParts } from "./orders";
 import CarePart from "./sections/CarePart";
 import Claims, { ClaimStart, ClaimWindow } from "./sections/Claims";
 import DealWindow from "./sections/DealWindow";
@@ -15,6 +17,7 @@ import MyDay from "./sections/MyDay";
 import OrderWindow from "./sections/OrderWindow";
 import { SampleWindow } from "./sections/Samples";
 import { sectionName, t } from "./strings";
+import type { Order } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -486,4 +489,27 @@ test("оплата просрочена: менеджеру видно срок 
   await show(createElement(OrderWindow, { me: me(), orderId: 7, onClose: none }));
   expect(document.querySelector(".late-line")).toBeNull();
   expect(buttons(t.orders.payRemind)).toHaveLength(0);
+  // Клиент заплатил часть (T78): черновик в чате называет остаток.
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const part = order({ ...late, paid_sum: "70000.00", left_sum: "2500.00" });
+  net.reads["/orders/7"] = part;
+  net.answer["/dialogs"] = { dialog_id: 9 };
+  const opened: unknown[] = [];
+  const sheet = createElement(OrderWindow, { me: me(), orderId: 7, onClose: none });
+  const open = (...what: unknown[]) => void opened.push(what);
+  await show(createElement(OpenDialog.Provider, { value: open }, sheet));
+  // Из чего остаток — своей строкой, срок красным под ней.
+  expect(document.querySelector(".late-line")!.textContent).toBe(t.orders.payLate("07.01.2026"));
+  expect(document.body.textContent).toContain(payParts(part as unknown as Order));
+  await press(t.orders.payRemind);
+  expect(opened).toEqual([[9, payDraft(part as unknown as Order)]]);
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  // Клиент вернул весь товар (T78): срок прошёл, но напоминать не о чем.
+  net.reads["/orders/7"] = order({ ...late, paid_sum: "0.00", left_sum: "0.00" });
+  await show(createElement(OrderWindow, { me: me(), orderId: 7, onClose: none }));
+  expect(document.querySelector(".late-line")).toBeNull();
+  expect(buttons(t.orders.payRemind)).toHaveLength(0);
+  expect(document.body.textContent).toContain(t.orders.payNothing);
 });

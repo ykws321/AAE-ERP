@@ -22,7 +22,10 @@ import {
   stockText,
   stepAmount,
   nextFileKind,
+  payDraft,
   payLate,
+  payLeft,
+  payParts,
   stageHint,
 } from "./orders";
 import { today } from "./format";
@@ -31,6 +34,7 @@ import type { DraftLine } from "./orders";
 import type { OnecSale, Order, OrderProduct } from "./types";
 
 const NBSP = "\u00a0";
+const plain = (text: string) => text.replaceAll(NBSP, " ");
 
 function line(extra: Partial<DraftLine> = {}): DraftLine {
   return {
@@ -342,6 +346,35 @@ test("срок оплаты стоит под лентой шагов", () => {
   expect(at("closed", "2026-01-07")).toBe(t.orderStageHints.closed);
   expect(payLate({ stage: "closed", due_on: "2026-01-07" })).toBe(false);
   expect(payLate({ stage: "payment", due_on: today() })).toBe(false); // платят до конца дня
+});
+
+test("клиент должен не всю сумму: окно, список и напоминание называют остаток (T78)", () => {
+  const order = {
+    ...{ id: 5, stage: "payment", due_on: "2026-01-07" },
+    ...{ total: "62000.00", paid_sum: "42000.00", left_sum: "20000.00" },
+  } as Order;
+  const parts = (extra: Partial<Order> = {}) => plain(payParts({ ...order, ...extra }));
+  expect(parts()).toBe("Оплачено 42 000 ₸, осталось 20 000 ₸.");
+  expect(stageHint(order)).toBe(t.orders.payLate("07.01.2026"));
+  expect(plain(payDraft(order))).toContain("заказа № 5 на остаток 20 000 ₸. Срок был 07.01.2026");
+  const whole = { ...order, paid_sum: null, left_sum: null };
+  expect(payParts(whole)).toBe("");
+  expect(plain(payDraft(whole))).toContain("заказа № 5 на 62 000 ₸. Срок был 07.01.2026");
+  // Клиент вернул часть товара: в 1С он должен меньше.
+  expect(parts({ left_sum: "15000.00" })).toBe(
+    "Оплачено 42 000 ₸, возврат или скидка в 1С 5 000 ₸, осталось 15 000 ₸.",
+  );
+  expect(parts({ paid_sum: "0.00", left_sum: "60000.00" })).toBe(
+    "Возврат или скидка в 1С 2 000 ₸, осталось 60 000 ₸.",
+  );
+  // Вернул всё: долга нет, просрочки тоже.
+  const nothing = { ...order, paid_sum: "0.00", left_sum: "0.00" };
+  expect(payLate(nothing)).toBe(false);
+  expect(plain(payParts(nothing))).toBe("Возврат или скидка в 1С 62 000 ₸, осталось 0 ₸.");
+  expect(stageHint(nothing)).toBe(t.orders.payNothing);
+  expect(stageHint({ ...nothing, stage: "closed" })).toBe(t.orderStageHints.closed);
+  expect([payLeft({}), payLeft({ left_sum: null })]).toEqual(["", ""]);
+  expect([payLeft(order), payLeft(nothing)].map(plain)).toEqual(["20 000 ₸", "0 ₸"]);
 });
 
 test("первым кладут счёт, а у отсрочки и после счёта — накладную", () => {

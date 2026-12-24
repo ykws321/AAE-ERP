@@ -1220,7 +1220,7 @@ def _payments(user, start, end) -> dict:
             {
                 "key": "payments_wait",
                 "columns": _columns(
-                    "client_name", "order", "crm_sum", "due_on", "pay_number", "pay_day"
+                    "client_name", "order", "crm_sum", "left_sum", "due_on", "pay_number", "pay_day"
                 ),
                 "rows": waiting,
             },

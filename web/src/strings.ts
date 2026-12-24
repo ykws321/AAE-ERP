@@ -2520,6 +2520,14 @@ export const t = {
     payTill: (day: string) => `Клиент платит до ${day}. Оплату отмечает бухгалтерия.`,
     payLate: (day: string) =>
       `Срок оплаты прошёл ${day}. Менеджер напоминает клиенту, бухгалтерия отмечает оплату.`,
+    // Клиент должен не всю сумму (T78): часть оплатил, вернул товар или получил скидку.
+    payPart: (paid: string, cut: string, left: string) => {
+      const less = cut && `озврат или скидка в\u00a01С ${cut}`;
+      if (!paid) return `В${less}, осталось\u00a0${left}.`;
+      return `Оплачено ${paid}, ${less ? `в${less}, ` : ""}осталось\u00a0${left}.`;
+    },
+    payNothing: "Клиент больше ничего не должен: бухгалтерия закрывает заказ отметкой оплаты.",
+    payLeft: (left: string) => `остаток ${left}`,
     // Черновик в поле ввода: менеджер правит его и отправляет сам.
     payRemind: "Напомнить об оплате",
     payDraft: (id: number, sum: string, day: string) =>
@@ -3290,9 +3298,13 @@ export const t = {
     order: (id: number) => `Заказ №\u00a0${id}`,
     waybill: (number: string) => `Накладная 1С №\u00a0${number}`,
     carried: (day: string) => `Перенесено с ${day}`,
-    onecPaid: (sum: string) => `В 1С оплачено ${sum}`,
+    onecParts: (parts: string[]) => `В\u00a01С ${parts.join(", ")}`,
+    onecPaid: (sum: string) => `оплачено\u00a0${sum}`,
+    onecBack: (sum: string) => `возврат\u00a0${sum}`,
+    onecLeft: (sum: string) => `осталось\u00a0${sum}`,
+    onecOver: (sum: string) => `переплата\u00a0${sum}`,
     found: (number: string) =>
-      `В 1С есть оплата №\u00a0${number} на эту сумму. Проверьте и отметьте.`,
+      `В\u00a01С есть оплата №\u00a0${number}: сумма подходит. Проверьте и отметьте.`,
     states: {
       new: "Не проверено",
       paid: "Оплачено",
@@ -3416,6 +3428,7 @@ export const t = {
     number: "Накладная\u00a01С",
     docs_mode: "Документы",
     crm_sum: "Сумма CRM",
+    left_sum: "Осталось оплатить",
     onec_sum: "Сумма\u00a01С",
     reserved: "Резерв CRM",
     onec_stock: "Остаток в\u00a01С",

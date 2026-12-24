@@ -363,19 +363,28 @@ def _terms_out(terms: Terms) -> dict:
 # ---------- Долг по заказам системы ----------
 
 
+# Клиент ещё должен: возврат на всю сумму закрыл долг, хотя заказ не оплачен (T78).
+OWES = ~Q(left_sum=0)
+
+
 def _unpaid(client_id: int, *, exclude: int | None = None):
     """Отгружено и не оплачено: долг клиента по заказам системы."""
-    rows = Order.objects.filter(client_id=client_id, shipped_at__isnull=False, paid_at=None)
+    rows = Order.objects.filter(OWES, client_id=client_id, shipped_at__isnull=False, paid_at=None)
     rows = rows.exclude(stage=Stage.CANCELLED)
     return rows.exclude(pk=exclude) if exclude else rows
+
+
+def left_of(order: Order) -> Decimal:
+    """Сколько клиент ещё должен по заказу: оплату частью, возврат и скидку 1С вычли (T78)."""
+    return order.total if order.left_sum is None else order.left_sum
 
 
 def debt(client_id: int, *, exclude: int | None = None) -> dict:
     """Долг и просрочка клиента по заказам CRM. Долг из 1С CRM не читает (T71)."""
     rows = _unpaid(client_id, exclude=exclude)
     late = rows.filter(due_on__lt=timezone.localdate())
-    total = rows.aggregate(sum=Sum("total"))["sum"] or Decimal(0)
-    late_sum = late.aggregate(sum=Sum("total"))["sum"] or Decimal(0)
+    total = sum(map(left_of, rows), Decimal(0))
+    late_sum = sum(map(left_of, late), Decimal(0))
     return {"debt": total, "overdue": late_sum, "overdue_orders": late.count()}
 
 
@@ -747,6 +756,8 @@ def _pay_row(order: Order) -> dict:
         "due_on": order.due_on,
         "deferral_days": order.deferral_days,
         "paid": order.paid_at is not None,
+        "paid_sum": order.paid_sum,
+        "left_sum": order.left_sum,
         "paid_by_id": order.paid_by_id,
         "cancelled": order.stage == Stage.CANCELLED,
     }
@@ -1432,6 +1443,12 @@ def set_paid(order_id: int, *, paid: bool, actor=None, source: str = "", request
     return True
 
 
+def set_left(order_id: int, *, paid: Decimal, left: Decimal | None) -> None:
+    """Часть оплаты и остаток долга из 1С (T78): их считают долг, лимит и напоминание клиенту.
+    Время правки заказа не меняется: открытую форму менеджера часть оплаты не закрывает."""
+    Order.objects.filter(pk=order_id).update(paid_sum=paid, left_sum=left)
+
+
 def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки.
 
@@ -1790,6 +1807,12 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
 
 
 def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -> dict:
+    partly = (
+        prices
+        and order.left_sum is not None
+        and order.paid_at is None
+        and order.stage != Stage.CANCELLED
+    )
     return {
         "id": order.pk,
         "client_id": order.client_id,
@@ -1800,6 +1823,9 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "docs": order.docs,
         "deferral_days": order.deferral_days,
         "total": order.total if prices else None,
+        # Часть оплаты и остаток долга из 1С. Клиент должен всю сумму или ничего — null.
+        "paid_sum": order.paid_sum if partly else None,
+        "left_sum": order.left_sum if partly else None,
         "lines": getattr(order, "lines_count", None),
         "missing": getattr(order, "missing_count", 0),
         "supply": SUPPLY[order.supply] if hasattr(order, "supply") else "",
@@ -1863,7 +1889,7 @@ def attention(user) -> list[dict]:
     if has_action(user, "orders.pay"):
         add("mark_paid", rows.filter(stage=Stage.PAYMENT))
     if has_action(user, "orders.work"):
-        add("overdue", rows.filter(owner=user, stage=Stage.PAYMENT,
+        add("overdue", rows.filter(OWES, owner=user, stage=Stage.PAYMENT,
                                    due_on__lt=timezone.localdate()))  # fmt: skip
         # Клиенту обещали день, а товар на складе: менеджер торопит или называет другой (T75).
         add("ship_late", rows.filter(owner=user, stage__in=HELD, shipped_at=None,
@@ -2408,9 +2434,12 @@ def shipped_between(start, end, *, docs: str = "") -> list[dict]:
 
 
 def open_debts(*, docs: str = "") -> list[dict]:
-    """Отгруженные и не оплаченные заказы: долг клиента на сегодня."""
-    rows = _report_orders(docs).filter(shipped_at__isnull=False, paid_at=None)
-    return [_report_row(order) for order in rows.order_by("shipped_at", "id")]
+    """Отгруженные и не оплаченные заказы: долг клиента на сегодня. total — остаток долга."""
+    rows = _report_orders(docs).filter(OWES, shipped_at__isnull=False, paid_at=None)
+    return [
+        {**_report_row(order), "total": left_of(order)}
+        for order in rows.order_by("shipped_at", "id")
+    ]
 
 
 def turnover(start, end) -> list[dict]:
@@ -2596,7 +2625,7 @@ def clients_ordered(start, end) -> set[int]:
 def overdue_clients() -> set[int]:
     """Должники: отгружено, не оплачено, срок оплаты прошёл."""
     rows = Order.objects.exclude(stage=Stage.CANCELLED).filter(
-        shipped_at__isnull=False, paid_at=None, due_on__lt=timezone.localdate()
+        OWES, shipped_at__isnull=False, paid_at=None, due_on__lt=timezone.localdate()
     )
     return set(rows.values_list("client_id", flat=True))
 
@@ -2687,7 +2716,7 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
     now = now or timezone.now()
     today = timezone.localdate(now)
     rows = Order.objects.exclude(stage=Stage.CANCELLED)
-    unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)
+    unpaid = rows.filter(OWES, shipped_at__isnull=False, paid_at=None)
     if fact == "reserved":
         rows = rows.filter(stage=Stage.RESERVE, stage_at__gte=since)
     elif fact == "docs_ready":
@@ -2719,7 +2748,10 @@ def order_facts(fact: str, since, now=None) -> list[dict]:
             count = before.count() + earlier[row.client_id]
             if count != (0 if fact == "first_shipped" else 2):
                 continue
-        found.append({"id": row.pk, "client_id": row.client_id, "total": row.total,
+        # Клиенту называют остаток: часть он уже заплатил (T78).
+        part = row.left_sum is not None
+        found.append({"id": row.pk, "client_id": row.client_id, "part": part,
+                      "total": left_of(row) if part else row.total,
                       "due_on": row.due_on})  # fmt: skip
     return found
 

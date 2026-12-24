@@ -66,7 +66,9 @@ import {
   nextFileKind,
   onecSaleText,
   orderSum,
+  payDraft,
   payLate,
+  payParts,
   plainNumber,
   replaceLine,
   sameDraft,
@@ -159,6 +161,7 @@ function Steps({ order }: { order: Order }) {
           );
         })}
       </ol>
+      {payParts(order) && <p className="num">{payParts(order)}</p>}
       <p className={payLate(order) ? "late-line num" : "muted num"}>{stageHint(order)}</p>
     </>
   );
@@ -1334,7 +1337,7 @@ export default function OrderWindow(props: {
                 <WriteButton
                   clientId={order.client_id}
                   label={o.payRemind}
-                  text={o.payDraft(order.id, money(order.total ?? ""), formatDate(order.due_on))}
+                  text={payDraft(order)}
                 />
               )}
               {notice && <p className="muted">{notice}</p>}
