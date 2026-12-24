@@ -216,6 +216,19 @@ function Test-UpdateRoom {
     return ($null -eq $FreeGb) -or ($FreeGb -ge 5)
 }
 
+function Invoke-Retry {
+    # Шаг, которому мешает связь: обрыв на секунду ронял обновление CRM (T62). Последний отказ
+    # уходит тому, кто звал.
+    param([scriptblock]$Step, [int]$Times = 3, [int]$WaitSec = 5)
+    for ($try = 1; $try -lt $Times; $try++) {
+        try { & $Step; return } catch {
+            Write-Host "Попытка $try из ${Times}: $($_.Exception.Message). Повтор через $WaitSec с."
+            Start-Sleep -Seconds $WaitSec
+        }
+    }
+    & $Step
+}
+
 function Merge-WslConfig {
     # Текст файла %UserProfile%\.wslconfig: предел памяти и возврат свободной памяти Windows.
     # Другие строки файла остаются. Ключ из раздела ставится на место прежнего значения.
@@ -497,5 +510,5 @@ Export-ModuleMember -Function New-Secret, Select-LanAddress, Get-LanAddress, Rea
     Merge-EnvValues, Get-Origins, New-EnvValues, Format-EnvText, Select-BackupFolder,
     Select-Port, Get-BusyPorts, Get-ShortcutText, Get-CrmUrl, Invoke-Native, Get-ConnectorEnv,
     Get-ConnectorPaths, Get-ConnectorArguments, Test-LogTooBig, Test-StaleFile, Get-ConnectorTasks, New-HiddenTaskAction, Get-StartTask,
-    Get-WslMemoryGb, Get-FreeGb, Test-UpdateRoom, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
+    Get-WslMemoryGb, Get-FreeGb, Test-UpdateRoom, Invoke-Retry, Merge-WslConfig, Get-EnvUpgrade, Get-ConnectorUpgrade, Set-EnvFileText,
     Update-ConnectorFiles, Test-Admin, Get-StaffUrl, Test-CrmName, Test-DnsToken, Select-DnsZone, Test-OfficeAddress, Get-DnsChange

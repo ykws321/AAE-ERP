@@ -29,8 +29,8 @@ ANSWER = "agent.answer"
 CLOSE = "agent.close"
 # Вопрос о цене или наличии: скилл «Цена и наличие».
 PRICE_WORDS = re.compile(
-    r"цен[аыуе]|сколько|почём|почем|прайс|наличи|остат|есть ли|е[щш]ё есть|еще есть|есть\s*\?"
-    r"|бағас|қанша",
+    r"\bцен[аыуе]|сколько|\bпоч[её]м\b|\bпрайс|\bналичи|\bостат|\bесть ли|\bе[щш][её] есть"
+    r"|\bесть\s*\?|\bбаға|\bқанша",
     re.I,
 )
 LIVE = (Draft.Status.READY, Draft.Status.HANDOFF)
@@ -68,7 +68,7 @@ def circle_of(dialog) -> str:
 
 def route(dialog, message) -> str:
     """Скилл задачи для ответа на сообщение клиента."""
-    said = message.text or message.transcript
+    said = channels.said(message)
     if not company_wrote(dialog):
         return "first_reply"
     if rules.handoff_reason(said) == "complaint":
@@ -155,7 +155,7 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
     и файлы базы, которые агенту можно приложить. own и probe — скиллы запуска (S73)."""
     found = None
     allowed = ()
-    said = message.text or message.transcript
+    said = channels.said(message)
     if skill in ("product", "price"):
         prices = policy.prices_on and skill == "price"
         found = products.match_products(said, prices=prices)
@@ -341,7 +341,7 @@ def answer_job(payload: dict) -> None:
     if message is None or policy.stopped_at:
         return
     now = timezone.now()
-    said = message.text or message.transcript
+    said = channels.said(message)
     _stop_conditions(dialog, said, policy)
     if channels.agent_may_answer(dialog, now):
         return
@@ -381,7 +381,7 @@ def answer_job(payload: dict) -> None:
 
 def _answer(dialog, message, skill: str, launches: list[Launch], policy: Policy) -> None:
     """Ответ всех готовых запусков. Запуски с 1 набором скиллов делят 1 запрос к модели (S73)."""
-    said = message.text or message.transcript
+    said = channels.said(message)
     reason = rules.handoff_reason(said) if said else "no_text"
     if reason == "complaint" and skill == "complaint":
         reason = ""  # скилл «Жалоба» сам отвечает на жалобу и передаёт диалог РОП

@@ -152,7 +152,7 @@ def make(user, dialog_id: int, instruction: str = "", *, request=None) -> Draft:
             message = channels.transcribe_now(user, message.pk, request=request)
         except ApiProblem:
             pass
-    said = message.text or message.transcript
+    said = channels.said(message)
     reason = rules.handoff_reason(said) if said else "no_text"
     if reason:
         # Жёсткое правило сработало до модели: запроса к модели нет.

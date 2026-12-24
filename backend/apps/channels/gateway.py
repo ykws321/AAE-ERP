@@ -70,6 +70,7 @@ ACKS = {
     "PLAYED": "read",
 }
 # Собеседник-человек. Группы, статусы и каналы-рассылки система не читает.
+STICKER = "Стикер"  # картинка вместо слов: имя в списке диалогов, а не текст клиента
 PERSON = re.compile(r"^[\w.:-]+@(s\.whatsapp\.net|c\.us|lid)$")
 PHONE_JID = re.compile(r"^(\d{10,15})(:\d+)?@(s\.whatsapp\.net|c\.us)$")
 # Обёртки сообщения: настоящее сообщение лежит внутри.
@@ -609,7 +610,7 @@ def _spoken(kind: str, body: dict) -> str:
                       _at(body, "location.name"), _at(body, "description"),
                       _at(body, "joinLink"))  # fmt: skip
     if kind == "stickerMessage":
-        return "Стикер"  # только анимированный: его файл браузер не показывает
+        return STICKER  # только анимированный: его файл браузер не показывает
     if kind == "groupInviteMessage":
         name = _at(body, "groupName")
         return _lines(f"Приглашение в группу «{name}»" if name else "", _at(body, "caption"))
@@ -687,7 +688,8 @@ def _message(data: dict) -> dict | None:
         event["kind"], event["card"] = "contact", {"contacts": [card for card in cards if card]}
     elif kind in MEDIA and not body.get("isLottie"):
         event["kind"] = "voice" if kind == "audioMessage" and body.get("ptt") else MEDIA[kind]
-        event["text"] = str(body.get("caption") or "")
+        # Стикер в списке диалогов назывался «Фото» (T62).
+        event["text"] = STICKER if kind == "stickerMessage" else str(body.get("caption") or "")
         if not once:
             event["media"] = {
                 "mime": str(body.get("mimetype") or "").split(";")[0].strip().lower(),

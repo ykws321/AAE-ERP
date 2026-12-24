@@ -112,6 +112,8 @@ export type Product = {
   // Свободный остаток 1С (S04): без документов и с документами. Остатки не готовы — null.
   free_without: string | null;
   free_with: string | null;
+  // Документ о качестве (D-310). null — его нет или у роли нет раздела «Документы».
+  quality?: Pick<LibraryFile, "id" | "valid_until" | "expired"> | null;
 };
 
 export type ProductRef = {
@@ -337,6 +339,8 @@ export type RoleDay = {
         client: string;
       })[]
     | null;
+  // Ответы технолога о документах о качестве для заказов этого менеджера (D-310).
+  papers?: { order_id: number; client: string; ready: number; refused: number }[] | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
   // Что закупить (T62, круг 74): сколько товаров и первые из них. Закупщику.
@@ -1421,9 +1425,40 @@ export interface Order extends OrderRow {
   onec_sale_second?: OnecSale | null;
   // Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
   places: string[];
+  // Документы о качестве товаров (D-310). null — у заказа их нет или роли они не нужны.
+  quality?: OrderPapers | null;
   actions: string[];
   skipped: number;
 }
+
+export type QualityFile = {
+  id: number;
+  title: string;
+  valid_until: string | null;
+  expired: boolean;
+  products: string[];
+  sent_at: string | null; // когда ушёл этому клиенту
+};
+
+export type OrderPapers = {
+  files: QualityFile[];
+  // Товары без действующего документа. state: "" — не просили, new — ждём, refused — не будет.
+  none: {
+    product_id: number;
+    name: string;
+    state: string;
+    asked_at: string | null;
+    note: string;
+  }[];
+  fresh: boolean; // ответ, которого менеджер заказа ещё не видел
+};
+
+// Документ о качестве, который ждут клиенты: товар и заказы, где о нём просят (D-310).
+export type WantedPaper = {
+  product: { id: number; name: string };
+  code: string;
+  asks: { order_id: number; asked_by: string; asked_at: string }[];
+};
 
 export interface OnecSale {
   base: "main" | "second";

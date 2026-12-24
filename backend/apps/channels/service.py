@@ -1784,6 +1784,17 @@ def message_states(ids) -> dict[int, str]:
     return {pk: ("deleted" if deleted else status) for pk, status, deleted in rows}
 
 
+def library_sent(client_id: int, file_ids) -> dict[int, datetime]:
+    """Когда файл базы последний раз ушёл этому клиенту. Не ушёл — номера файла нет в ответе."""
+    rows = Message.objects.filter(
+        dialog__client_id=client_id,
+        library_file_id__in=list(file_ids),
+        direction=Message.Direction.OUT,
+        deleted="",
+    ).exclude(status=Message.Status.FAILED)
+    return dict(rows.order_by().values_list("library_file_id").annotate(at=Max("sent_at")))
+
+
 def last_message_id(channel_id: int) -> int:
     """Номер последнего сообщения номера. Сообщений нет: 0."""
     rows = Message.objects.filter(dialog__channel_id=channel_id)
@@ -2230,6 +2241,11 @@ def send_contact(user, dialog_id: int, *, name: str, phone: str, company: str = 
     record("chat.contact_sent", actor=user, request=request, obj=dialog,
            data={"message": message.pk})  # fmt: skip
     return message
+
+
+def said(message: Message) -> str:
+    """Слова клиента: текст или расшифровка. Стикер — не слова: на него отвечает человек."""
+    return "" if message.text == gateway.STICKER else message.text or message.transcript
 
 
 def plain_text(message: Message) -> str:

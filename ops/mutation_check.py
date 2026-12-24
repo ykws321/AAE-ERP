@@ -1736,6 +1736,18 @@ MUTATIONS = [
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
     ),
+    # Документ о качестве (D-310): просроченный не уходит, просьба снимается вместе с заказом.
+    (
+        "apps/orders/service.py",
+        "        if any(library.expired(known[pk]) for pk in wanted):",
+        "        if False:",
+    ),
+    (
+        "apps/orders/service.py",
+        "    order.save()\n    library.drop_asks(order.pk)\n",
+        "    order.save()\n",
+    ),
+    ("apps/agent/rules.py", r"|\bжалу\w+|", r"|жалу\w+|"),
     # Образцы (D-309): отказ снимает заявку, «Готово» не закрывает отзыв, отзыв не для склада.
     (
         "apps/samples/service.py",

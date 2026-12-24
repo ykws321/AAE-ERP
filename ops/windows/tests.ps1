@@ -309,6 +309,23 @@ Check 'обновление: место проверяется до копии �
     ($room -gt 0) -and ($room -lt $text.IndexOf("'backup', 'once'")) -and ($room -lt $text.IndexOf("'pull'"))
 }
 
+Check 'связь: 2 обрыва и успех — шаг прошёл; 3 обрыва — отказ с причиной' {
+    $script:tries = 0
+    Invoke-Retry -WaitSec 0 { $script:tries++; if ($script:tries -lt 3) { throw 'нет сети' } } *> $null
+    $passed = $script:tries -eq 3
+    $script:tries = 0
+    $why = ''
+    try { Invoke-Retry -WaitSec 0 { $script:tries++; throw 'нет сети' } *> $null } catch { $why = $_.Exception.Message }
+    $passed -and ($script:tries -eq 3) -and ($why -ceq 'нет сети')
+}
+
+Check 'обновление: связь с GitHub проверяется до копии базы, новый код ставится после неё' {
+    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'update.ps1'))
+    $link = $text.IndexOf("Invoke-Retry { Invoke-Native git @('fetch') }")
+    $copy = $text.IndexOf("'backup', 'once'")
+    ($link -gt 0) -and ($link -lt $copy) -and ($copy -lt $text.IndexOf("'merge', '--ff-only'"))
+}
+
 Check '.wslconfig: пустой файл получает предел и возврат памяти' {
     $text = Merge-WslConfig -Text '' -MemoryGb 4
     $text -ceq "[wsl2]`r`nmemory=4GB`r`nswap=2GB`r`n`r`n[experimental]`r`nautoMemoryReclaim=gradual`r`nsparseVhd=true`r`n"

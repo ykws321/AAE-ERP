@@ -848,6 +848,10 @@ def test_router_picks_the_skill_and_circle(world, clock):
     say("Пришлите описание глазури")
     assert last() == ("product", "clients")
     assert not runner.PRICE_WORDS.search("Здравствуйте, нужна мука")
+    for calm in ("Почему не отвечаете?", "Этого достаточно", "Оцените наш магазин"):
+        assert not runner.PRICE_WORDS.search(calm), calm
+    for price in ("Почём кунжут?", "Почем кунжут?", "Цены на муку", "Какие остатки", "Мука есть?"):
+        assert runner.PRICE_WORDS.search(price), price
     assert runner.PRICE_WORDS.search("Бағасы қанша?")
 
 

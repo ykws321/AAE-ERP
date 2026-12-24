@@ -91,6 +91,21 @@ class IconTest(unittest.TestCase):
             width = struct.unpack(">I", path.read_bytes()[16:20])[0]
             self.assertEqual(width, size, path.name)
 
+    def test_android_circle_does_not_cut_the_mark(self):
+        # Android оставляет от значка круг: видна середина в 80 % стороны.
+        rows = pixels(make_icons.OUT / "icon-maskable-512.png")
+        side, middle = len(rows), (len(rows) - 1) / 2
+        far = [
+            ((x - middle) ** 2 + (y - middle) ** 2) ** 0.5
+            for y, row in enumerate(rows)
+            for x, point in enumerate(row)
+            if max(abs(a - b) for a, b in zip(point, make_icons.GREEN, strict=True)) > 6
+        ]
+        self.assertEqual(side, 512)
+        self.assertEqual(rows[0][0], make_icons.GREEN)
+        self.assertLessEqual(max(far), side * 0.4, "знак выходит за круг")
+        self.assertGreater(max(far), side * 0.36, "знак мельче, чем позволяет круг")
+
     def test_crm_brand_files_come_from_the_logo(self):
         # Знак колонки разделов: зелёный фон логотипа в углу (D-166).
         mark = make_icons.BRAND_OUT / "aae-mark.png"

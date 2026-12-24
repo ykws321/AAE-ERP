@@ -123,6 +123,15 @@ class Funnel(Schema):
     lost: int
 
 
+class PaperRow(Schema):
+    """Ответ о документах о качестве для заказа (D-310)."""
+
+    order_id: int
+    client: str
+    ready: int
+    refused: int
+
+
 class ActRow(Schema):
     id: int
     client_id: int
@@ -157,6 +166,7 @@ class DayOut(Schema):
     stuck: int | None = None
     # Ответы 1С по актам сверки, которые человек просил и ещё не видел (T62).
     acts: list[ActRow] | None = None
+    papers: list[PaperRow] | None = None
     # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
     arrived: int | None = None
     # Вопросы клиентов о товаре, которого нет (S80).

@@ -37,6 +37,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.ledger import service as ledger
+from apps.library import service as library
 from apps.onec import service as onec
 from config import files
 from config.bases import Base
@@ -524,6 +525,8 @@ def _set_lines(order: Order, items, *, skip_missing=False, kept=None, units=None
         )
     order.lines.all().delete()
     Line.objects.bulk_create(rows)
+    if order.pk:
+        library.drop_asks(order.pk, keep=[row.product_id for row in rows])
     return skipped
 
 
@@ -1060,6 +1063,8 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
             _set_lines(order, data["lines"], kept=kept, units=units)
         elif reprice:
             _reprice(order)
+        if not _has_quality(order):
+            library.drop_asks(order.pk)  # товар без документов: технолог ждал бы зря
         _total(order)
         order.save()
     record("orders.changed", actor=user, request=request, obj=order,
@@ -1261,6 +1266,7 @@ def _drop(order: Order) -> str:
     order.reserved_until, order.refund_asked_at = None, None
     _leave_box(order)
     order.save()
+    library.drop_asks(order.pk)
     onec.drop_sales(order.pk, "order_cancelled")
     return before
 
@@ -1348,6 +1354,7 @@ def reduce_line(user, order_id: int, line_id: int, quantity, *, wait: bool = Fal
             order.docs_ready_at, order.docs_handed_at = None, None
         order.save()
         lines = list(order.lines.select_related("product").order_by("position"))
+        library.drop_asks(order.pk, keep=[row.product_id for row in lines])
         for base, _ in _sale_bases(order):
             task = onec.sale_task(order.pk, base)
             if task is not None and task.status == "queued":
@@ -1703,6 +1710,138 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
            data={"file": item.pk, "kind": item.kind, "dialog": dialog.pk,
                  "digest": item.digest[:16]})  # fmt: skip
     return item
+
+
+def _quality(user, order: Order, lines) -> dict | None:
+    """Документы о качестве товаров заказа (D-310): какие есть, когда ушли клиенту и чего нет.
+
+    «Без документов» — товар без официальных документов (D-119): таких бумаг у него нет."""
+    if not lines or not _has_quality(order) or not sees_prices(user):
+        return None
+    names = {line.product_id: line.name for line in lines}
+    papers = library.quality(names)
+    sent = channels.library_sent(order.client_id, [item.pk for item in papers]) if papers else {}
+    asks = library.asks_of(order.pk)
+    theirs = {
+        item.pk: [row.pk for row in item.products.all() if row.pk in names] for item in papers
+    }
+    good = [item for item in papers if not library.expired(item)]
+    ready = {pk for item in good for pk in theirs[item.pk]}
+    # Документ с истёкшим сроком виден, пока его не сменил новый.
+    shown = [item for item in papers if item in good or set(theirs[item.pk]) - ready]
+    files_out = [
+        {
+            "id": item.pk, "title": item.title, "valid_until": item.valid_until,
+            "expired": item not in good, "sent_at": sent.get(item.pk),
+            "products": [names[pk] for pk in names if pk in theirs[item.pk]],
+        }
+        for item in shown
+    ]  # fmt: skip
+    none = []
+    for pk, name in names.items():
+        if pk in ready:
+            continue
+        ask = asks.get(pk)
+        # Документ был, но его срок вышел или файл убрали: просьба о нём нужна снова.
+        state = "" if ask is None or ask.state == "ready" else ask.state
+        none.append({"product_id": pk, "name": name, "state": state,
+                     "asked_at": ask.asked_at if state else None,
+                     "note": ask.note if state else ""})  # fmt: skip
+    mine = order.owner_id == user.pk
+    fresh = mine and any(row.state != "new" and row.seen_at is None for row in asks.values())
+    return {"files": files_out, "none": none, "fresh": fresh}
+
+
+def _has_quality(order: Order) -> bool:
+    return order.docs == Order.Docs.WITH and order.stage != Stage.CANCELLED
+
+
+def _quality_order(user, order_id: int) -> Order:
+    order = get_order(user, order_id, lock=True)
+    _need_work(user, order)
+    if not _has_quality(order):
+        raise ApiProblem(409, "bad_stage")
+    return order
+
+
+def ask_quality(user, order_id: int, product_ids: list[int], *, request=None) -> Order:
+    """Клиент ждёт документ о качестве, а в базе его нет: просьба встаёт в «Документах»."""
+    with transaction.atomic():
+        order = _quality_order(user, order_id)
+        mine = set(order.lines.values_list("product_id", flat=True))
+        if not product_ids or not set(product_ids) <= mine:
+            raise ApiProblem(404, "not_found")
+        fresh = library.ask(order.pk, product_ids, actor=user)
+    if fresh:
+        record("orders.quality_asked", actor=user, request=request, obj=order,
+               data={"count": len(fresh)})  # fmt: skip
+    return order
+
+
+def drop_quality(user, order_id: int, *, request=None) -> Order:
+    """Документ клиенту больше не нужен: просьба уходит из «Документов»."""
+    with transaction.atomic():
+        order = _quality_order(user, order_id)
+        gone = library.drop_asks(order.pk, answered=False)
+    if gone:
+        record("orders.quality_dropped", actor=user, request=request, obj=order,
+               data={"count": gone})  # fmt: skip
+    return order
+
+
+def see_quality(user, order_id: int) -> None:
+    """Менеджер открыл свой заказ: ответы о документах он видит."""
+    order = get_order(user, order_id)
+    if order.owner_id == user.pk:
+        library.see_answers(order.pk)
+
+
+def quality_news(user) -> list[dict]:
+    """Ответы о документах о качестве по заказам этого менеджера: дело экрана дня (D-310)."""
+    rows = library.answers(visible(user).filter(owner=user).exclude(stage=Stage.CANCELLED))
+    found: dict[int, dict] = {}
+    for row in rows:
+        entry = found.setdefault(row.order_id, {
+            "order_id": row.order_id, "client": row.order.client.name, "ready": 0, "refused": 0,
+        })  # fmt: skip
+        entry[row.state] += 1
+    return list(found.values())
+
+
+def quality_file(user, order_id: int, file_id: int):
+    """Документ о качестве из окна заказа: только документ товара этого заказа."""
+    order = get_order(user, order_id)
+    lines = list(order.lines.all())
+    seen = _quality(user, order, lines)
+    if seen is None or file_id not in {item["id"] for item in seen["files"]}:
+        raise ApiProblem(404, "not_found")
+    item = library.get_file(file_id)
+    return library.file_path(item), item.name, item.mime
+
+
+def send_quality(user, order_id: int, *, file_ids: list[int], caption: str = "",
+                 contact_id: int | None = None, request=None) -> Order:  # fmt: skip
+    """Документы о качестве клиенту в его диалог. Заказ стоит на том же этапе."""
+    with transaction.atomic():
+        order = _quality_order(user, order_id)
+        papers = library.quality(order.lines.values_list("product_id", flat=True))
+        known = {item.pk: item for item in papers}
+        wanted = list(dict.fromkeys(file_ids))
+        if not wanted or not set(wanted) <= set(known):
+            raise ApiProblem(404, "not_found")
+        if any(library.expired(known[pk]) for pk in wanted):
+            raise ApiProblem(409, "file_expired")
+        # Все файлы читаем до первой отправки: потерянный файл не оставит клиента с половиной.
+        ready = [library.for_send(pk) for pk in wanted]
+        dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id, request=request)
+        for item, data in ready:
+            channels.send_file(user, dialog.pk, name=item.name, data=data, caption=caption,
+                               library_id=item.pk, request=request)  # fmt: skip
+            library.note_sent(item.pk)
+            caption = ""  # подпись идёт к первому файлу
+    record("orders.quality_sent", actor=user, request=request, obj=order,
+           data={"count": len(wanted), "dialog": dialog.pk})  # fmt: skip
+    return order
 
 
 def handed(user, order_id: int, *, request=None) -> Order:
@@ -2787,6 +2926,7 @@ def view(user, order: Order) -> dict:
             _sale_out(order, Base.SECOND) if order.docs == Order.Docs.WITH else None
         ),
         "places": _places(user, order) if "shipping" in actions else [],
+        "quality": _quality(user, order, lines),
         "actions": actions,
     }
 

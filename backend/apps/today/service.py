@@ -45,6 +45,9 @@ def day(user) -> dict:
         # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
         out["arrived"] = demand.arrived_count(user)
         out["asks"] = demand.asks_count(user)
+        # Документ о качестве для заказа: технолог загрузил его или ответил, что не будет (D-310).
+        if has_action(user, "orders.work"):
+            out["papers"] = orders.quality_news(user)
     # Решение по претензии принято, а клиент о нём не знает (D-257).
     if has_action(user, "claims.create"):
         out["answers"] = claims.answers(user)

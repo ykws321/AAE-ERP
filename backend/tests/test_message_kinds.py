@@ -126,6 +126,7 @@ def test_an_animated_sticker_has_no_broken_picture():
     assert (event["kind"], event["text"], event["media"]) == ("text", "Стикер", None)
     still = read({"stickerMessage": {"mimetype": "image/webp"}})
     assert still["kind"] == "image" and still["media"]["mime"] == "image/webp"
+    assert still["text"] == "Стикер"  # в списке диалогов он назывался «Фото»
 
 
 @pytest.mark.parametrize("kind", [

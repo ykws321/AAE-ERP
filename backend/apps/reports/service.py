@@ -1246,6 +1246,7 @@ def _quality() -> dict:
             _tile("no_pack", goods["no_pack"]),
             _tile("no_group", goods["no_group"]),
             _tile("no_price", goods["no_price"]),
+            _tile("no_quality", goods["no_quality"]),
             _tile("exchange", exchange["state"]),
             _tile("exchange_hours", hours),
         ],

@@ -272,6 +272,31 @@ class OldBoxOut(Schema):
     moves: list[BoxMoveOut]
 
 
+class QualityFileOut(Schema):
+    id: int
+    title: str
+    valid_until: date | None
+    expired: bool
+    products: list[str]
+    sent_at: datetime | None  # когда ушёл этому клиенту
+
+
+class QualityNoneOut(Schema):
+    product_id: int
+    name: str
+    state: str  # new — просили, refused — документа не будет; пусто — не просили
+    asked_at: datetime | None
+    note: str
+
+
+class QualityOut(Schema):
+    """Документы о качестве товаров заказа (D-310)."""
+
+    files: list[QualityFileOut]
+    none: list[QualityNoneOut]
+    fresh: bool  # на просьбу ответили, а менеджер заказа ответа ещё не видел
+
+
 class OrderOut(RowOut):
     updated_at: datetime
     client_city: str
@@ -312,6 +337,7 @@ class OrderOut(RowOut):
     onec_sale_second: OnecSaleOut | None = None
     # Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
     places: list[str] = []
+    quality: QualityOut | None = None
     actions: list[str]
     skipped: int = 0
 
@@ -352,6 +378,20 @@ class SendIn(Schema):
     file_id: int | None = None
     caption: str = ""
     contact_id: int | None = None
+
+
+class QualityAskIn(Schema):
+    product_ids: list[int] = Field(max_length=500)
+
+
+class QualitySendIn(Schema):
+    file_ids: list[int] = Field(max_length=10)
+    caption: str = ""
+    contact_id: int | None = None
+
+
+class SeenOut(Schema):
+    seen: bool
 
 
 class ShipIn(Schema):
@@ -684,6 +724,48 @@ def add_document(request, order_id: int, file: File[UploadedFile], kind: Form[st
 def download(request, order_id: int, file_id: int):
     path, name, mime = service.file_of(request.user, order_id, file_id)
     return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+
+
+@router.get("/{order_id}/quality-file/{file_id}")
+@require_section("orders")
+def quality_file(request, order_id: int, file_id: int):
+    """Документ о качестве товара этого заказа (D-310)."""
+    path, name, mime = service.quality_file(request.user, order_id, file_id)
+    return FileResponse(path.open("rb"), as_attachment=True, filename=name, content_type=mime)
+
+
+@router.post("/{order_id}/quality/ask", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def ask_quality(request, order_id: int, body: QualityAskIn):
+    return _out(request, service.ask_quality(request.user, order_id, body.product_ids,
+                                             request=request))  # fmt: skip
+
+
+@router.post("/{order_id}/quality/drop", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def drop_quality(request, order_id: int):
+    return _out(request, service.drop_quality(request.user, order_id, request=request))
+
+
+@router.post("/{order_id}/quality/seen", response=SeenOut)
+@require_section("orders")
+@require_action("orders.work")
+def see_quality(request, order_id: int):
+    """Заказ открыт: ответы о документах уходят с экрана дня его менеджера."""
+    service.see_quality(request.user, order_id)
+    return {"seen": True}
+
+
+@router.post("/{order_id}/quality/send", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def send_quality(request, order_id: int, body: QualitySendIn):
+    order = service.send_quality(request.user, order_id, file_ids=body.file_ids,
+                                 caption=body.caption, contact_id=body.contact_id,
+                                 request=request)  # fmt: skip
+    return _out(request, order)
 
 
 @router.post("/{order_id}/onec-sale", response=OrderOut)

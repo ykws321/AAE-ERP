@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, formatPack } from "../format";
+import { validLine } from "../library";
 import { moneyIn } from "../prices";
 import { freeText, stockColumns, stockNote } from "../products";
 import { t } from "../strings";
@@ -50,19 +51,21 @@ export default function Products({ me }: { me: Me }) {
       </>
     );
   }
-  return <ProductList canSwap={canSwap} />;
+  const canLack = canSwap || me.actions.includes("library.edit");
+  return <ProductList canSwap={canSwap} canLack={canLack} />;
 }
 
-function ProductList({ canSwap }: { canSwap: boolean }) {
+function ProductList({ canSwap, canLack }: { canSwap: boolean; canLack: boolean }) {
   const [swapping, setSwapping] = useState<Product | null>(null);
   const [text, setText] = useKept("products.text", "");
   const query = useDebounced(text.trim());
-  // Чего не хватает товару (T62, круг 70): отбор видит тот, кто ведёт справочник. Плитка «Товары
+  // Чего не хватает товару (T62, круг 70): отбор видит тот, кто ведёт справочник или документы о
+  // качестве. Плитка «Товары
   // без цены» в «Качестве данных» открывает его сразу.
   const start = useContext(StartView) ?? "";
   const [lack, setLack] = useKept(
     "products.lack",
-    canSwap && start in t.products.lacks ? start : "",
+    canLack && start in t.products.lacks ? start : "",
   );
   const list = useList<Product, ProductPage>(
     (offset) => getJson<ProductPage>("/api/v1/products", { q: query, lack, offset, limit: 50 }),
@@ -91,7 +94,7 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
             onChange={(event) => setText(event.target.value)}
           />
         </label>
-        {canSwap && (
+        {canLack && (
           <select
             value={lack}
             aria-label={t.products.lack}
@@ -163,6 +166,18 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
                 {product.substitutes.length > 0 && (
                   <small title={t.products.substitutes(product.substitutes.map((row) => row.name))}>
                     {t.products.substitutes(product.substitutes.map((row) => row.name))}
+                  </small>
+                )}
+                {product.quality && (
+                  <small className={product.quality.expired ? "late-line num" : "num"}>
+                    <a
+                      className="link"
+                      href={`/api/v1/library/${product.quality.id}/file`}
+                      download
+                    >
+                      {t.products.quality}
+                    </a>{" "}
+                    {validLine(product.quality)}
                   </small>
                 )}
                 {canSwap && (

@@ -60,6 +60,7 @@ CATALOG = {
     "no_pack": "count",
     "no_group": "count",
     "no_price": "count",
+    "no_quality": "count",
     "exchange": "state",
     "exchange_hours": "hours",
     # Сверка с 1С (A-033): число расхождений, заказ, суммы, резерв и остаток.

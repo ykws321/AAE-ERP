@@ -44,3 +44,36 @@ class LibraryFile(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class Wanted(models.Model):
+    """Клиент ждёт документ о качестве, а в базе его нет (D-310). Отвечает тот, кто ведёт базу."""
+
+    class State(models.TextChoices):
+        NEW = "new", "ждёт документа"
+        READY = "ready", "документ есть"
+        REFUSED = "refused", "документа не будет"
+
+    product = models.ForeignKey("catalog.Product", on_delete=models.CASCADE, related_name="+")
+    order = models.ForeignKey("orders.Order", on_delete=models.CASCADE, related_name="+")
+    state = models.CharField(max_length=8, choices=State.choices, default=State.NEW)
+    # Почему документа не будет: слова технолога для менеджера.
+    note = models.CharField("причина", max_length=300, blank=True)
+    asked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    asked_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Менеджер открыл заказ и увидел ответ: дело уходит с его экрана дня.
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["asked_at", "id"]
+        verbose_name = "просьба о документе"
+        verbose_name_plural = "просьбы о документах"
+
+    def __str__(self):
+        return f"{self.order_id}:{self.product_id}:{self.state}"

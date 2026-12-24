@@ -24,7 +24,7 @@ from config.errors import ApiProblem
 from config.text import one_line
 
 from . import text as texts
-from .models import LibraryFile
+from .models import LibraryFile, Wanted
 
 # Чем журнал действий называет записи модуля (D-238).
 named(LibraryFile, "title", seen="documents")
@@ -33,6 +33,7 @@ PAGE = 50
 MAX_TITLE = 160
 MAX_NOTE = 500
 MAX_PRODUCTS = 20
+MAX_REASON = 300  # почему документа не будет (D-310)
 DUE_DAYS = 30  # за сколько дней до конца срока документ просит замену (T62)
 CANDIDATES = 200  # файлов, из которых агент выбирает подходящие
 EDITABLE = ("title", "kind", "note", "valid_until", "product_ids")
@@ -108,6 +109,7 @@ def _text_job(payload: dict) -> None:
         read_text(item)
     if LibraryFile.objects.filter(text_state="").exists():
         jobs.enqueue(TEXT, {}, key=f"{TEXT}:now")  # остались файлы: следующая пачка сразу
+    _settle()  # документ пришёл к товару и без технолога: 2 кода товара в 1С стали 1
 
 
 def excerpts(said: str, *, limit: int = EXCERPTS) -> list[dict]:
@@ -202,6 +204,7 @@ def update(file_id: int, changes: dict, *, actor, request=None) -> LibraryFile:
                 changed.append(key)
         if changed:
             item.save()
+            _settle()
     if changed:
         record("library.updated", actor=actor, request=request, obj=item,
                data={"file": item.pk, "fields": changed})  # fmt: skip
@@ -222,6 +225,7 @@ def replace(file_id: int, *, name: str, data: bytes, actor, request=None) -> Lib
         LibraryFile.objects.filter(pk=item.pk).update(note=old.note)
         item.products.set(old.products.all())
         set_archived(old.pk, True, actor=actor, request=request)
+        _settle()
     return get_file(item.pk)
 
 
@@ -240,6 +244,7 @@ def set_archived(file_id: int, archived: bool, *, actor, request=None) -> Librar
             raise ApiProblem(409, "file_exists")
         item.archived_at = timezone.now() if archived else None
         item.save(update_fields=["archived_at", "updated_at"])
+        _settle()
     record("library.archived" if archived else "library.restored", actor=actor,
            request=request, obj=item, data={"file": item.pk})  # fmt: skip
     return get_file(file_id)
@@ -293,6 +298,153 @@ def soon(item: LibraryFile) -> bool:
     return item.valid_until is not None and (
         today <= item.valid_until <= today + timedelta(days=DUE_DAYS)
     )
+
+
+def _valid():
+    """Документы о качестве, которые можно дать клиенту: не в архиве, срок не истёк."""
+    return LibraryFile.objects.filter(kind=LibraryFile.Kind.QUALITY, archived_at=None).filter(
+        Q(valid_until=None) | Q(valid_until__gte=timezone.localdate())
+    )
+
+
+def covered():
+    """Номера товаров, у которых есть действующий документ о качестве."""
+    return LibraryFile.products.through.objects.filter(libraryfile__in=_valid()).values(
+        "product_id"
+    )
+
+
+def quality(product_ids) -> list[LibraryFile]:
+    """Документы о качестве этих товаров, и с истёкшим сроком. Архив не в счёт."""
+    rows = LibraryFile.objects.filter(
+        kind=LibraryFile.Kind.QUALITY, archived_at=None, products__in=list(product_ids)
+    )
+    return list(rows.distinct().defer("text").prefetch_related("products").order_by("title", "id"))
+
+
+def quality_of(product_ids) -> dict[int, LibraryFile]:
+    """Товар → его документ о качестве. Из нескольких — тот, что действует дольше."""
+    best: dict[int, LibraryFile] = {}
+    for item in quality(product_ids):
+        for product in item.products.all():
+            known = best.get(product.pk)
+            if known is None or (item.valid_until or date.max) > (known.valid_until or date.max):
+                best[product.pk] = item
+    return best
+
+
+def ask(order_id: int, product_ids, *, actor) -> list[int]:
+    """Просьба к тому, кто ведёт базу: клиент ждёт документ о качестве. Отдаёт товары, о которых
+    просьба новая. Документ уже есть или о нём уже просят — второй просьбы нет."""
+    waits = Wanted.objects.filter(order_id=order_id, state=Wanted.State.NEW)
+    known = set(waits.values_list("product_id", flat=True)) | {
+        row["product_id"] for row in covered().filter(product_id__in=list(product_ids))
+    }
+    fresh = [pk for pk in dict.fromkeys(product_ids) if pk not in known]
+    # Прежний ответ по товару больше не нужен: спрашивают снова.
+    Wanted.objects.filter(order_id=order_id, product_id__in=fresh).delete()
+    Wanted.objects.bulk_create(
+        [Wanted(order_id=order_id, product_id=pk, asked_by=actor) for pk in fresh]
+    )
+    return fresh
+
+
+def drop_asks(order_id: int, *, keep=(), answered: bool = True) -> int:
+    """Просьба больше не нужна: менеджер снял её, заказ отменён или товара в нём нет.
+    answered=False — ответы технолога остаются: «документа не будет» верно и дальше."""
+    rows = Wanted.objects.filter(order_id=order_id).exclude(product_id__in=list(keep))
+    if not answered:
+        rows = rows.filter(state=Wanted.State.NEW)
+    return rows.delete()[0]
+
+
+def asks_of(order_id: int) -> dict[int, Wanted]:
+    """Товар заказа → просьба о его документе и ответ на неё."""
+    return {row.product_id: row for row in Wanted.objects.filter(order_id=order_id)}
+
+
+def answers(orders) -> list[Wanted]:
+    """Ответы по заказам orders, которых менеджер ещё не видел."""
+    return list(
+        Wanted.objects.filter(order__in=orders, seen_at=None)
+        .exclude(state=Wanted.State.NEW)
+        .select_related("order__client")
+        .order_by("closed_at", "id")
+    )
+
+
+def see_answers(order_id: int) -> None:
+    rows = Wanted.objects.filter(order_id=order_id, seen_at=None).exclude(state=Wanted.State.NEW)
+    rows.update(seen_at=timezone.now())
+
+
+def _settle() -> None:
+    """Документ появился — просьбы о нём закрыты сами."""
+    Wanted.objects.filter(state=Wanted.State.NEW, product_id__in=covered()).update(
+        state=Wanted.State.READY, closed_at=timezone.now()
+    )
+
+
+def _open_asks():
+    return Wanted.objects.filter(state=Wanted.State.NEW)
+
+
+def wanted() -> list[dict]:
+    """Чего ждут клиенты: товар и заказы, в которых о его документе просили. Старые сверху."""
+    found: dict[int, dict] = {}
+    for row in _open_asks().select_related("product", "asked_by"):
+        entry = found.setdefault(row.product_id, {"product": row.product, "asks": []})
+        entry["asks"].append(row)
+    return list(found.values())
+
+
+def wanted_count() -> int:
+    return _open_asks().values("product_id").distinct().count()
+
+
+def refuse(product_id: int, note: str, *, actor, request=None) -> None:
+    """Документа не будет: менеджер видит причину в заказе и говорит клиенту."""
+    note = one_line(note)
+    if not note:
+        raise ApiProblem(422, "note_required")
+    if len(note) > MAX_REASON:
+        raise ApiProblem(422, "too_long")
+    with transaction.atomic():
+        rows = _open_asks().filter(product_id=product_id).select_for_update()
+        ids = list(rows.values_list("pk", flat=True))
+        if not ids:
+            raise ApiProblem(409, "already_answered")
+        Wanted.objects.filter(pk__in=ids).update(
+            state=Wanted.State.REFUSED, note=note, closed_at=timezone.now(), closed_by=actor
+        )
+        product = catalog.order_products([product_id]).get(product_id)
+    record("library.refused", actor=actor, request=request, obj=product,
+           data={"reason": note, "count": len(ids)})  # fmt: skip
+
+
+def give(product_id: int, *, name: str, data: bytes, actor, request=None) -> LibraryFile:
+    """Документ о качестве в ответ на просьбу: файл сразу связан с товаром. Такой файл уже есть
+    в базе — он получает ещё 1 товар."""
+    if not catalog.known_ids([product_id]):
+        raise ApiProblem(404, "not_found")
+    with transaction.atomic():
+        same = LibraryFile.objects.select_for_update().filter(
+            digest=hashlib.sha256(data).hexdigest(), archived_at=None
+        )
+        item = same.first()
+        if item is None:
+            item = upload(name=name, data=data, kind=LibraryFile.Kind.QUALITY, actor=actor,
+                          request=request)  # fmt: skip
+            item.products.set([product_id])
+            _settle()
+        elif item.kind != LibraryFile.Kind.QUALITY:
+            raise ApiProblem(409, "file_exists")
+        elif expired(item):
+            raise ApiProblem(409, "file_expired")
+        else:
+            ids = [*item.products.values_list("pk", flat=True), product_id]
+            update(item.pk, {"product_ids": ids}, actor=actor, request=request)
+    return get_file(item.pk)
 
 
 def for_send(file_id: int) -> tuple[LibraryFile, bytes]:

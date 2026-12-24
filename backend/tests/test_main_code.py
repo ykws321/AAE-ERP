@@ -18,7 +18,7 @@ from apps.claims.models import Claim
 from apps.deals.models import Deal
 from apps.demand.models import Ask, Lost, Pair, Waiting
 from apps.ledger.models import Purchase, PurchaseLine, Sale, SaleLine
-from apps.library.models import LibraryFile
+from apps.library.models import LibraryFile, Wanted
 from apps.onec.models import ConnectorToken, SyncRun
 from apps.orders.models import Line, Order
 from apps.pricelists.models import Industry, PriceList, TechCard
@@ -80,6 +80,7 @@ def rows_of(product, salt, client) -> list[tuple]:
         (swaps.objects.get(from_product=product), "from_product"),
         (swaps.objects.get(to_product=product), "to_product"),
         (files.objects.get(), "product"),
+        (Wanted.objects.create(order=order, product=product), "product"),
         (PriceRow.objects.create(sheet=sheet, position=1, name=NAME, name_key="какао",
                                  product=product, status="linked"), "product"),
         (PriceLink.objects.create(name_key="какао", product=product), "product"),

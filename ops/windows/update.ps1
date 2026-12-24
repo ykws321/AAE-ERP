@@ -4,8 +4,9 @@
   powershell -ExecutionPolicy Bypass -File ops\windows\update.ps1 -Bundle data\main.bundle
 
 0. Проверяет место на диске: меньше 5 ГБ — обновление не начинается (D-246).
-1. Делает резервную копию: служба backup, команда once.
-2. Берёт новый код: git pull из GitHub или из файла пакета git (ключ -Bundle).
+1. Спрашивает GitHub о новом коде, до 3 попыток. Связи нет — копия базы не тратится.
+2. Делает резервную копию (служба backup, команда once) и ставит новый код: из GitHub или из
+   файла пакета git (ключ -Bundle).
 3. Дописывает в .env строки, которых нет у прежней установки (Get-EnvUpgrade), и переводит
    коннектор 1С этого ПК на HTTPS CRM (Update-ConnectorFiles, D-185).
 4. Пересобирает и запускает CRM: docker compose up -d --build --wait.
@@ -25,6 +26,12 @@ try {
     if (-not (Test-UpdateRoom -FreeGb $free)) {
         throw ("На диске свободно {0:N1} ГБ, обновлению нужно 5 ГБ. CRM работает в прежней версии. Освободите место и запустите снова." -f $free)
     }
+    if (-not $Bundle) {
+        Write-Host '== Связь с GitHub'
+        try { Invoke-Retry { Invoke-Native git @('fetch') } } catch {
+            throw "Нет связи с GitHub. CRM работает в прежней версии. Проверьте интернет и запустите снова. $($_.Exception.Message)"
+        }
+    }
     if (-not $NoBackup) {
         Write-Host '== Резервная копия'
         Invoke-Native docker @('compose', 'run', '--rm', '-T', 'backup', 'once')
@@ -36,7 +43,7 @@ try {
         Invoke-Native git @('bundle', 'verify', $file)
         Invoke-Native git @('pull', '--ff-only', $file, 'main')
     } else {
-        Invoke-Native git @('pull', '--ff-only')
+        Invoke-Native git @('merge', '--ff-only', '@{u}')
     }
     $after = (& git rev-parse --short HEAD)
     Write-Host "Версия: $before → $after"
