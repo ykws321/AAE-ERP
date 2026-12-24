@@ -641,6 +641,9 @@ p.muted.hint {
 .merges small {
   display: block;
   font-size: var(--t-s);
+}
+/* «На прежний состав заказа» — предупреждение: серым его принимали за справку. */
+.merges small:not(.late-line) {
   color: var(--ink-2);
 }
 
@@ -1592,6 +1595,11 @@ p.note {
   align-items: center;
   min-height: 44px;
   margin-bottom: 8px;
+}
+/* Пояснение под подписью галочки. */
+.check span > small {
+  display: block;
+  color: var(--ink-2);
 }
 .check input {
   flex: none;
@@ -5499,12 +5507,24 @@ p.save-state {
 .order-checks li.info .badge {
   background: var(--surface);
 }
-p.order-note {
+:is(p, div).order-note {
   padding: 8px 12px;
   margin: 0 0 12px;
   background: var(--field-bg);
   border-left: 3px solid var(--accent);
   border-radius: var(--r-s);
+}
+/* Что изменилось: каждая правка с новой строки, под ней — кто и когда. */
+div.order-note p {
+  margin: 4px 0 0;
+}
+div.order-note small {
+  display: block;
+  margin: 0;
+}
+/* Подсказки этапа нет: запись не прилипает к ленте шагов. */
+.order-steps + .order-note {
+  margin-top: 12px;
 }
 /* Когда и куда везти (T75): значок, день с местом, «Изменить» у края. */
 p.order-note.ship-line {
@@ -6178,10 +6198,17 @@ p.order-debt {
 .order-line-missing small {
   color: var(--ink-2);
 }
-/* Отметка склада — последней в строке: сначала название, количество и цена. */
-.order-line > .link {
+/* Красная строка стояла вплотную к линии первого товара. */
+/* «p.» — сильнее общего «.late-line { margin: 0 }» ниже: иначе строка липнет к линии товара. */
+p.order-stuck {
+  margin-bottom: 12px;
+}
+/* Шаги строки — последними: сначала название, количество и цена. */
+.order-line-steps {
+  display: flex;
+  flex-wrap: wrap;
   grid-column: 1 / -1;
-  justify-self: start;
+  gap: 4px 16px;
   font-size: var(--t-s);
 }
 
@@ -7348,6 +7375,10 @@ select:not([multiple]):not([size]) {
   padding: 8px 10px;
   background: var(--surface-2);
   border-radius: var(--r-s);
+}
+/* Светлая метка на светлой панели не видна: ей нужен край. */
+.line-demand .badge {
+  border-color: var(--accent);
 }
 .line-demand-swaps,
 .line-demand-actions {

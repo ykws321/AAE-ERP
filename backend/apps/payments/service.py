@@ -430,6 +430,13 @@ def _tell_left(row: Check, order: dict, due: Decimal) -> None:
         orders.set_left(row.order_id, paid=part, left=left)
 
 
+def order_unpaid(order_id: int, user) -> None:
+    """Оплату сняли в самом заказе (D-305): строка проверки оплат говорит то же."""
+    rows = Check.objects.filter(order_id=order_id, state=Check.State.PAID)
+    rows.update(state=Check.State.UNPAID, method="", source=Check.Source.PERSON, checked_by=user,
+                checked_at=timezone.now())  # fmt: skip
+
+
 @jobs.handler(SYNC_JOB, every=SYNC_EVERY)
 def _sync_job(payload: dict) -> None:
     sync()
@@ -574,6 +581,11 @@ def mark(user, check_id: int, *, state: str, method: str = "", wait_until: date 
         row = _scoped(user).select_for_update().filter(pk=check_id).first()
         if row is None:
             raise ApiProblem(404, "not_found")
+        if state != Check.State.PAID and row.order_id:
+            # Оплата 1С, а не её сумма: оплата в валюте и доля 0 тенге тоже не ошибка сотрудника.
+            block = orders.unpay_block(user, row.order_id, confirmed=bool(row.seen))
+            if block:
+                raise ApiProblem(409, block)
         before = row.state
         row.state = state
         if note is not None:

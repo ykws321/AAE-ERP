@@ -478,7 +478,11 @@ def queue_sale(*, order_id: int, payload: dict, user, request=None, base: str = 
         if last is not None and last.status in (WriteTask.Status.QUEUED, WriteTask.Status.TAKEN):
             raise ApiProblem(409, "onec_sale_pending")
         if last is not None and last.status == WriteTask.Status.DONE:
-            raise ApiProblem(409, "onec_sale_exists")
+            if not is_deleted(last):
+                raise ApiProblem(409, "onec_sale_exists")
+            # Бухгалтерия удалила документ в 1С: место занимает новый (D-304).
+            last.status, last.error = WriteTask.Status.FAILED, "onec_deleted"
+            last.save(update_fields=["status", "error"])
         try:
             with transaction.atomic():
                 task = WriteTask.objects.create(order_id=order_id, base=base, payload=payload,
@@ -489,6 +493,55 @@ def queue_sale(*, order_id: int, payload: dict, user, request=None, base: str = 
            data={"order": order_id, "base": base,
                  "lines": len(payload.get("lines", []))})  # fmt: skip
     return task
+
+
+SALE_ENTITY = "Document_РеализацияТоваровУслуг"
+
+
+def renew_sale(order_id: int, base: str, payload: dict) -> None:
+    """Коннектор задание ещё не взял: накладная создастся сразу на новый состав (D-304)."""
+    waits = WriteTask.objects.filter(order_id=order_id, base=base, status=WriteTask.Status.QUEUED)
+    waits.update(payload=payload)
+
+
+def stop_print(order_id: int) -> None:
+    """Состав заказа сменился: форму прежней накладной в заказ не кладём (D-304). Исправленную
+    кладёт бухгалтерия."""
+    busy = (WriteTask.Status.TAKEN, WriteTask.Status.DONE)
+    rows = WriteTask.objects.filter(order_id=order_id, status__in=busy, file_id=None)
+    rows.update(print_form=False)
+
+
+# Задание сняла сама CRM или бухгалтерия в 1С. Это не отказ 1С: нажимать кнопку никто не зовёт.
+DROPPED = ("order_cancelled", "order_changed", "onec_deleted")
+
+
+def drop_sales(order_id: int, why: str) -> int:
+    """Накладная, которую 1С ещё не создала, не нужна: заказ отменён или снова черновик.
+    Число снятых заданий."""
+    waits = WriteTask.objects.filter(order_id=order_id, status=WriteTask.Status.QUEUED)
+    return waits.update(status=WriteTask.Status.FAILED, error=why, done_at=timezone.now())
+
+
+def is_deleted(task: WriteTask) -> bool:
+    """Документ задания удалили или пометили на удаление в 1С. Знаем после обмена."""
+    row = RawRecord.objects.filter(base=task.base, entity=SALE_ENTITY, key=task.onec_ref).first()
+    return row is not None and (row.gone or bool(row.payload.get("DeletionMark")))
+
+
+def alive_sales(order_ids) -> dict[int, list[WriteTask]]:
+    """Накладные заказов, которые CRM создала и в 1С не удалили: заказ → задания обеих баз.
+
+    Документ, которого обмен ещё не принёс, считается живым."""
+    tasks = list(WriteTask.objects.filter(status=WriteTask.Status.DONE,
+                                          order_id__in=list(order_ids)))  # fmt: skip
+    seen = RawRecord.objects.filter(entity=SALE_ENTITY, key__in=[row.onec_ref for row in tasks])
+    dead = {(row.base, row.key) for row in seen if row.gone or row.payload.get("DeletionMark")}
+    found: dict[int, list[WriteTask]] = {}
+    for task in tasks:
+        if (task.base, task.onec_ref) not in dead:
+            found.setdefault(task.order_id, []).append(task)
+    return found
 
 
 def take_tasks(token: ConnectorToken) -> list[dict]:
@@ -524,6 +577,7 @@ def refused_sales() -> list[int]:
         status=WriteTask.Status.FAILED
     )
     rows = WriteTask.objects.filter(~Exists(alive), status=WriteTask.Status.FAILED)
+    rows = rows.exclude(error__in=DROPPED)
     return list(rows.order_by("order_id").values_list("order_id", flat=True).distinct())
 
 
@@ -547,13 +601,22 @@ def sale_orders(refs) -> dict[str, int]:
 
 
 def draft_files() -> dict[int, str]:
-    """Файлы заказа с формой непроведённого документа коннектора (S90): файл → ссылка 1С с
-    меткой базы. Черновик в 1С товар не списывает: такой файл не снимает резерв, пока документ
-    не проведён."""
-    rows = WriteTask.objects.filter(status=WriteTask.Status.DONE, posted=False,
-                                    file_id__isnull=False)  # fmt: skip
+    """Файлы заказа с формой документа коннектора, который товар не списал: файл → ссылка 1С с
+    меткой базы. Это черновик (S90) и документ, который в 1С удалили (D-304). Такой файл не снимает
+    резерв, пока документ не проведён."""
+    dead = RawRecord.objects.filter(
+        Q(gone=True) | Q(payload__DeletionMark=True),
+        base=OuterRef("base"), entity=SALE_ENTITY, key=OuterRef("onec_ref"),
+    )  # fmt: skip
+    made = Q(status=WriteTask.Status.DONE) & (Q(posted=False) | Exists(dead))
+    rows = WriteTask.objects.filter(made | Q(error="onec_deleted"), file_id__isnull=False)
     return {file_id: ledger.qualified(base, ref) for file_id, base, ref in
             rows.values_list("file_id", "base", "onec_ref")}  # fmt: skip
+
+
+def print_order(task_id: int) -> int | None:
+    """Заказ задания печати. Заказ блокируют раньше задания: в том же порядке, что и правка."""
+    return WriteTask.objects.filter(pk=task_id).values_list("order_id", flat=True).first()
 
 
 def print_task(task_id: int, token: ConnectorToken) -> WriteTask:
@@ -566,6 +629,9 @@ def print_task(task_id: int, token: ConnectorToken) -> WriteTask:
     _same_base(token, task)
     if task.status != WriteTask.Status.DONE:
         raise ApiProblem(409, "task_not_done")
+    # Пока коннектор печатал, состав заказа сменился: форма — на прежний (D-304).
+    if task.file_id is None and not task.print_form:
+        raise ApiProblem(409, "print_cancelled")
     return task
 
 

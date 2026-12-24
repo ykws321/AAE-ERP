@@ -556,7 +556,7 @@ test("строка заказа у склада: количество справ
   expect([...row.children].map((item) => item.className.split(" ").at(-1))).toEqual([
     "order-line-name",
     "order-line-qty",
-    "link",
+    "order-line-steps",
   ]);
   expect(row.lastElementChild!.textContent).toBe(t.orders.actions.markMissing);
   // На телефоне без цен количество встаёт в 1-й ряд, в правую колонку.

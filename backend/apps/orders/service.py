@@ -124,8 +124,11 @@ DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
 # Повод заказа в списке «Ждут вас».
 ATTENTION = (
     "returned",
+    "refund",
     "missing",
     "onec_failed",
+    "drop_waybill",
+    "fix_waybill",
     "draft",
     "approve",
     "make_documents",
@@ -143,12 +146,16 @@ ACTIONS = (
     "approve",
     "draft",
     "cancel",
+    "ask_cancel",
+    "keep",
     "extend",
+    "reduce",
     "upload",
     "onec_sale",
     "send",
     "handed",
     "pay",
+    "unpay",
     "unpack",
     "pack",
     "missing",
@@ -260,6 +267,12 @@ def _need_work(user, order: Order):
 def _stage(order: Order, *stages):
     if order.stage not in stages:
         raise ApiProblem(409, "bad_stage")
+
+
+def _moving(order: Order):
+    """Клиент отказался от оплаченного заказа (D-305): собирать, менять и отгружать его не надо."""
+    if order.refund_asked_at:
+        raise ApiProblem(409, "refund_asked")
 
 
 def _enter(order: Order, stage: str):
@@ -960,6 +973,7 @@ def set_shipping(user, order_id: int, *, ship_on: date | None, way: str, place: 
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
         _stage(order, *OPEN)
+        _moving(order)
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
         today = timezone.localdate()
@@ -1121,7 +1135,10 @@ def to_draft(user, order_id: int, *, request=None) -> Order:
         order.reserved_until = None
         order.approved_by, order.approved_at = None, None
         order.packed_at, order.packed_by = None, None  # состав изменится: сборка заново
+        order.changed_at = timezone.now()  # и документы: прежние — на прежний состав (D-304)
         order.save()
+        onec.drop_sales(order.pk, "order_changed")
+        onec.stop_print(order.pk)
     record("orders.returned", actor=user, request=request, obj=order, data={"from": before})
     return order
 
@@ -1137,14 +1154,178 @@ def cancel(user, order_id: int, reason: str, note: str = "", *, request=None) ->
         _stage(order, *OPEN)
         if order.paid_at or order.shipped_at:
             raise ApiProblem(409, "bad_stage")
-        before = order.stage
-        _enter(order, Stage.CANCELLED)
         order.cancel_reason, order.cancel_note = reason, note
-        order.reserved_until = None
-        order.save()
+        before = _drop(order)
     record("orders.cancelled", actor=user, request=request, obj=order,
            data={"from": before, "reason": reason})  # fmt: skip
     return order
+
+
+def _drop(order: Order) -> str:
+    """Заказ отменён: резерв и накладная, которую 1С ещё не создала, не нужны. Прежний этап."""
+    before = order.stage
+    _enter(order, Stage.CANCELLED)
+    # Просьба исполнена. Иначе заказ пропал бы и из дел: «Удалите накладную в 1С».
+    order.reserved_until, order.refund_asked_at = None, None
+    order.save()
+    onec.drop_sales(order.pk, "order_cancelled")
+    return before
+
+
+def ask_cancel(user, order_id: int, *, asked: bool = True, reason: str = "", note: str = "",
+               request=None) -> Order:  # fmt: skip
+    """Клиент отказался от оплаченного заказа (D-305).
+
+    Деньги клиента у компании, и сразу отменить такой заказ нельзя. Менеджер просит отмену, заказ
+    встаёт у бухгалтерии: «Верните деньги клиенту». Снятая оплата отменяет заказ сама (set_paid).
+    asked=False — клиент передумал: заказ идёт дальше с того же места."""
+    if asked and reason not in CANCEL_REASONS:
+        raise ApiProblem(422, "bad_reason")
+    note = note_text(note, MAX_CANCEL_NOTE)
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, *HELD)
+        if not order.paid_at or order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        if asked:
+            _moving(order)
+        elif not order.refund_asked_at:
+            return order  # просьбы уже нет: менять нечего
+        order.refund_asked_at = timezone.now() if asked else None
+        order.cancel_reason, order.cancel_note = (reason, note) if asked else ("", "")
+        order.save()
+    data = {"reason": reason, "total": str(order.total)} if asked else {}
+    record("orders.refund_asked" if asked else "orders.refund_dropped", actor=user,
+           request=request, obj=order, data=data)  # fmt: skip
+    return order
+
+
+# Этапы после первого документа: новый состав ведёт заказ за новыми документами.
+AFTER_DOCUMENTS = (Stage.DOCUMENTS, Stage.PAYMENT, Stage.SHIPMENT)
+
+
+def reduce_line(user, order_id: int, line_id: int, quantity, *, wait: bool = False,
+                request=None) -> Order:  # fmt: skip
+    """Отгрузить меньше, чем заказали (D-304): товара не хватило или клиент берёт меньше.
+
+    Заказ с документами нельзя было ни изменить, ни отгрузить без строки «Товара нет»: оставалось
+    отменить его, а оплаченный не отменить. Уменьшение не требует решения РОП: сумма только падает.
+    Ноль убирает строку. Документы на прежний состав не годятся: заказ снова в «Резерве», а
+    бухгалтерия делает новые. wait — остальное клиент ждёт, иначе нехватка идёт в упущенный спрос.
+    """
+    from apps.demand import service as demand  # спрос и оплаты зовут заказы: импорт при вызове
+    from apps.payments import service as payments
+
+    left = _decimal(quantity, places=GRAM, low=Decimal(0), high=MAX_QUANTITY, code="bad_quantity")
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, *HELD)
+        _moving(order)
+        if order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        line = order.lines.filter(pk=line_id).first()
+        if line is None:
+            raise ApiProblem(404, "not_found")
+        was, short = line.quantity, line.missing
+        if left >= was:
+            raise ApiProblem(422, "not_less")
+        if catalog.by_piece(line.unit) and left % 1:
+            raise ApiProblem(422, "whole_pieces")
+        if not left and order.lines.count() == 1:
+            raise ApiProblem(422, "last_line")
+        rest = {"order_id": order.pk, "product_id": line.product_id, "quantity": was - left}
+        # 1С сменила единицу: число строки введено в прежней, и ждать «20 шт» вместо кг нельзя.
+        same = not new_units([line])
+        if wait and not same:
+            raise ApiProblem(422, "unit_changed")
+        if wait:
+            demand.add_waiting(user, rest, more=True, request=request)
+        elif short and same:
+            demand.log_lost(user, {**rest, "reason": "no_stock"}, request=request)
+        _less(line, left)
+        _total(order)
+        order.changed_at = timezone.now()
+        order.packed_at, order.packed_by = None, None  # лишнее надо выложить: сборка заново
+        if order.paid_sum:  # клиент оплатил часть: остаток долга — от новой суммы
+            order.left_sum = max(order.total - order.paid_sum, Decimal(0))
+        if order.stage in AFTER_DOCUMENTS:
+            _enter(order, Stage.RESERVE)
+            order.docs_ready_at, order.docs_handed_at = None, None
+        order.save()
+        lines = list(order.lines.select_related("product").order_by("position"))
+        for base, _ in _sale_bases(order):
+            task = onec.sale_task(order.pk, base)
+            if task is not None and task.status == "queued":
+                onec.renew_sale(order.pk, base, _sale_payload(order, lines, base))
+        onec.stop_print(order.pk)
+    record("orders.line_reduced", actor=user, request=request, obj=order,
+           data={"code": line.code, "product": line.name, "was": str(was), "now": str(left),
+                 "unit": line.unit, "wait": wait, "total": str(order.total)})  # fmt: skip
+    payments.soon()  # остаток долга или переплата — от новой суммы
+    return order
+
+
+def _less(line: Line, left: Decimal) -> None:
+    """Новое количество строки. Ноль убирает её, номера остальных идут подряд."""
+    if not left:
+        order_id = line.order_id
+        line.delete()
+        rows = list(Line.objects.filter(order_id=order_id).order_by("position", "id"))
+        for number, row in enumerate(rows, start=1):
+            row.position = number
+        Line.objects.bulk_update(rows, ["position"])
+        return
+    # Целых упаковок не осталось — строка стоит в базовой единице.
+    whole = line.packs is not None and line.pack_base and not left % line.pack_base
+    line.packs = left / line.pack_base if whole else None
+    line.quantity, line.amount = left, line_amount(left, line.price)
+    line.missing, line.missing_note = False, ""
+    line.missing_at, line.missing_by = None, None
+    line.purchase_ordered_at, line.purchase_ordered_by, line.purchase_note = None, None, ""
+    line.save()
+
+
+def _outdated(order: Order, item: File) -> bool:
+    """Документ 1С на прежний состав: по такому счёту клиент заплатит не ту сумму (D-304)."""
+    return (order.changed_at is not None and item.kind in (File.Kind.INVOICE, File.Kind.WAYBILL)
+            and item.added_at < order.changed_at)  # fmt: skip
+
+
+def _old_waybill(order: Order, task) -> bool:
+    """Накладная 1С создана на прежний состав, и новой формы в заказе ещё нет."""
+    if order.changed_at is None or order.stage == Stage.CANCELLED or task.status != "done":
+        return False
+    fresh = order.files.filter(kind=File.Kind.WAYBILL, added_at__gte=order.changed_at)
+    if fresh.exists():
+        return False
+    lines = list(order.lines.select_related("product").order_by("position"))
+    try:
+        now = _sale_payload(order, lines, task.base)["lines"]
+    except ApiProblem:  # связь с 1С пропала: сверить не с чем
+        return True
+    return _composition(now) != _composition(task.payload.get("lines", []))
+
+
+def _composition(lines: list[dict]) -> list[tuple]:
+    return sorted((row["product"], Decimal(row["quantity"]), Decimal(row["price"]))
+                  for row in lines)  # fmt: skip
+
+
+def _sale_out(order: Order, base: str) -> dict | None:
+    """Накладная 1С в карточке заказа: old — на прежний состав, left — заказ отменён, а она жива,
+    gone — её удалили в 1С."""
+    task = onec.sale_task(order.pk, base)
+    row = onec.sale_view(task)
+    if row is None:
+        return None
+    dead = order.stage == Stage.CANCELLED
+    left = dead and any(
+        item.pk == task.pk for item in onec.alive_sales([order.pk]).get(order.pk, [])
+    )
+    gone = task.status == "done" and onec.is_deleted(task)
+    return {**row, "old": not gone and _old_waybill(order, task), "left": left, "gone": gone}
 
 
 def extend_reserve(user, order_id: int, *, request=None) -> Order:
@@ -1153,6 +1334,7 @@ def extend_reserve(user, order_id: int, *, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
         _stage(order, *HELD)
+        _moving(order)
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
         order.reserved_until = timezone.now() + timedelta(days=RESERVE_DAYS)
@@ -1250,11 +1432,12 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
     path = files.save("orders", name, data)
     try:
         with transaction.atomic():
+            rows = Order.objects.select_for_update()
+            order = rows.filter(pk=onec.print_order(task_id)).first()
             task = onec.print_task(task_id, token)
             if task.file_id:
                 files.remove(path)
                 return File.objects.get(pk=task.file_id)
-            order = Order.objects.select_for_update().get(pk=task.order_id)
             item = _attach(order, kind=File.Kind.WAYBILL, name=name, path=path, mime=mime,
                            data=data, user=None)  # fmt: skip
             onec.set_print_file(task, item.pk)
@@ -1283,11 +1466,13 @@ def _sale_bases(order: Order) -> list[tuple[str, bool]]:
 
 
 def _sales_to_queue(order: Order) -> list[tuple[str, bool]]:
-    """Базы, где документа заказа нет: задания не было или 1С отказала."""
+    """Базы, где документа заказа нет: задания не было, 1С отказала или документ там удалили."""
     return [
         (base, print_form)
         for base, print_form in _sale_bases(order)
-        if (task := onec.sale_task(order.pk, base)) is None or task.status == "failed"
+        if (task := onec.sale_task(order.pk, base)) is None
+        or task.status == "failed"
+        or (task.status == "done" and onec.is_deleted(task))
     ]
 
 
@@ -1298,7 +1483,7 @@ def _may_onec_sale(user, order: Order, work: bool) -> bool:
     кнопка есть, пока в одной из баз заказа документа нет (задания не было или 1С отказала)."""
     if not has_action(user, "orders.onec_sale"):
         return False
-    if order.stage not in HELD or order.shipped_at:
+    if order.stage not in HELD or order.shipped_at or order.refund_asked_at:
         return False
     if not (work or has_action(user, "orders.documents")):
         return False
@@ -1348,20 +1533,21 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
 def onec_sale(user, order_id: int, request=None) -> Order:
     """Задания коннекторам: непроведённая реализация в 1С по строкам заказа (S10, D-121) — в
     каждой базе заказа, где документа ещё нет (T43). Все задания или ни одного."""
-    order = get_order(user, order_id)
-    if not _may_onec_sale(user, order, _may_work(user, order)):
-        raise ApiProblem(409, "onec_sale_not_allowed")
-    lines = list(order.lines.select_related("product").order_by("position"))
-    if not lines:
-        raise ApiProblem(422, "empty_order")
-    if any(line.price is None for line in lines):
-        raise ApiProblem(422, "line_without_price")
-    # Документ 1С берёт её нынешнюю единицу: «100 кг» стало бы «100 шт» (T62).
-    if new_units(lines):
-        raise ApiProblem(422, "unit_changed")
-    wanted = [(base, print_form, _sale_payload(order, lines, base))
-              for base, print_form in _sales_to_queue(order)]  # fmt: skip
     with transaction.atomic():
+        # Замок заказа: правка и отмена в ту же секунду не дают накладной на прежний состав.
+        order = get_order(user, order_id, lock=True)
+        if not _may_onec_sale(user, order, _may_work(user, order)):
+            raise ApiProblem(409, "onec_sale_not_allowed")
+        lines = list(order.lines.select_related("product").order_by("position"))
+        if not lines:
+            raise ApiProblem(422, "empty_order")
+        if any(line.price is None for line in lines):
+            raise ApiProblem(422, "line_without_price")
+        # Документ 1С берёт её нынешнюю единицу: «100 кг» стало бы «100 шт» (T62).
+        if new_units(lines):
+            raise ApiProblem(422, "unit_changed")
+        wanted = [(base, print_form, _sale_payload(order, lines, base))
+                  for base, print_form in _sales_to_queue(order)]  # fmt: skip
         for base, print_form, payload in wanted:
             onec.queue_sale(order_id=order.pk, payload=payload, user=user, request=request,
                             base=base, print_form=print_form)  # fmt: skip
@@ -1392,6 +1578,8 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
             item = order.files.filter(pk=file_id).first()
             if item is None:
                 raise ApiProblem(404, "not_found")
+            if _outdated(order, item):
+                raise ApiProblem(422, "file_outdated")
             data = _read(item)
         try:
             dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id,
@@ -1436,6 +1624,24 @@ def _pay(order: Order, user) -> None:
     order.save()
 
 
+def unpay(user, order_id: int, *, request=None) -> Order:
+    """Снять оплату неотгруженного заказа (D-305): отметили по ошибке или деньги вернули клиенту.
+
+    «Проверка оплат» показывает отгрузки и накладные 1С. Предоплаты там ещё нет, и ошибочную
+    отметку было негде снять. Отгруженный заказ правят в «Проверке оплат»."""
+    from apps.payments import service as payments  # оплаты зовут заказы: импорт при вызове
+
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, *HELD)
+        if not order.paid_at or order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        set_paid(order.pk, paid=False, actor=user, source="person", refunded=True,
+                 request=request)  # fmt: skip
+        payments.order_unpaid(order.pk, user)
+    return get_order(user, order_id)
+
+
 def mark_paid(user, order_id: int, *, request=None) -> Order:
     """Бухгалтерия отмечает оплату в заказе. Оплату из 1С ставит проверка оплат (T32)."""
     with transaction.atomic():
@@ -1451,12 +1657,37 @@ def mark_paid(user, order_id: int, *, request=None) -> Order:
     return order
 
 
-def set_paid(order_id: int, *, paid: bool, actor=None, source: str = "", request=None) -> bool:
+def unpay_block(user, order_id: int, *, confirmed: bool = False) -> str:
+    """Почему этот сотрудник не может снять оплату в «Проверке оплат» (D-305). Пусто — может.
+
+    Зовут внутри транзакции: замок заказа держится, пока отметку не запишут. confirmed — деньги
+    уже видны в 1С: это не ошибка сотрудника."""
+    order = Order.objects.select_for_update().filter(pk=order_id).first()
+    return _unpay_block(user, order, confirmed=confirmed) if order else ""
+
+
+def _unpay_block(user, order: Order, *, confirmed: bool = False) -> str:
+    """Товар ещё на складе: без оплаты такой заказ менеджер отменяет сам, а деньги клиента остались
+    бы у компании. Оплату бухгалтерии и 1С снимает бухгалтерия, свою ошибку — кто отметил."""
+    if not order.paid_at or order.shipped_at:
+        return ""
+    if order.refund_asked_at:
+        return "refund_in_order"
+    if user is None:  # отметку переносит сама CRM
+        return "not_your_payment"
+    own = order.paid_by_id == user.pk and not confirmed
+    return "" if own or has_action(user, "orders.pay") else "not_your_payment"
+
+
+def set_paid(order_id: int, *, paid: bool, actor=None, source: str = "", refunded: bool = False,
+             request=None) -> bool:  # fmt: skip
     """Отметка оплаты из проверки оплат (T32, D-168). Право на строку проверил модуль payments.
 
     paid=True — как «Отметить оплату» в заказе. paid=False снимает оплату: закрытый заказ и
-    предоплата, что ждёт отгрузку, возвращаются на этап «Оплата». actor=None — отметку
+    предоплата, что ждёт отгрузку, возвращаются на этап «Оплата». Заказ, который просили отменить,
+    отменяет только бухгалтерия в самом заказе: refunded (unpay, D-305). actor=None — отметку
     поставила CRM по оплате 1С. Отдаёт True, если заказ изменился."""
+    before = ""
     with transaction.atomic():
         order = Order.objects.select_for_update().filter(pk=order_id).first()
         if order is None or (order.paid_at is not None) == paid:
@@ -1466,15 +1697,23 @@ def set_paid(order_id: int, *, paid: bool, actor=None, source: str = "", request
                 return False
             _pay(order, actor)
         else:
-            if order.stage not in (Stage.CLOSED, Stage.SHIPMENT, Stage.PAYMENT):
+            # Правило стоит здесь, под замком заказа: снять оплату просят и человек, и сборка.
+            if order.stage == Stage.CANCELLED or (not refunded and _unpay_block(actor, order)):
                 return False
             order.paid_at, order.paid_by, order.closed_at = None, None, None
-            if order.stage != Stage.PAYMENT:
-                _enter(order, Stage.PAYMENT)
-            order.save()
+            if order.refund_asked_at:
+                before = _drop(order)
+            else:
+                # До документов заказ ждёт не оплату: этап остаётся (D-304).
+                if order.stage in (Stage.CLOSED, Stage.SHIPMENT):
+                    _enter(order, Stage.PAYMENT)
+                order.save()
     data = {"total": str(order.total), "stage": order.stage, "source": source}
     record("orders.paid" if paid else "orders.unpaid", actor=actor, request=request, obj=order,
            data=data)  # fmt: skip
+    if before:
+        record("orders.cancelled", actor=actor, request=request, obj=order,
+               data={"from": before, "reason": order.cancel_reason})  # fmt: skip
     if paid and order.stage == Stage.CLOSED:
         _closed(order, actor, request)
     return True
@@ -1495,6 +1734,7 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, Stage.SHIPMENT)
+        _moving(order)
         if order.lines.filter(missing=True).exists():
             raise ApiProblem(409, "missing_lines")
         order.shipped_at, order.shipped_by, order.ship_note = timezone.now(), user, note
@@ -1523,6 +1763,7 @@ def pack(user, order_id: int, *, packed: bool = True, request=None) -> Order:
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
         if packed:
+            _moving(order)
             if order.packed_at:
                 raise ApiProblem(409, "already_packed")
             if order.lines.filter(missing=True).exists():
@@ -1548,6 +1789,7 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, *HELD)
+        _moving(order)
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
         line = order.lines.filter(pk=line_id).first()
@@ -1615,9 +1857,12 @@ def _mark_supply(orders: Iterable[Order]) -> None:
 
 
 def _purchase_lines() -> list[Line]:
-    """Строки «товара нет», закуп по которым не пришёл в 1С. Старые отметки — выше."""
+    """Строки «товара нет», закуп по которым не пришёл в 1С. Старые отметки — выше.
+
+    Заказ отменили или просят отменить: закупать для него нечего (T62, круг 89)."""
+    live = Q(order__stage__in=HELD, order__refund_asked_at=None)
     rows = list(
-        Line.objects.filter(missing=True)
+        Line.objects.filter(live, missing=True)
         .select_related("order", "order__client", "missing_by", "purchase_ordered_by")
         .order_by("missing_at", "id")
     )
@@ -1780,12 +2025,14 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     text = one_line(q)
     if text:
         rows = rows.filter(_like(text, user))
-    early = rows.filter(stage__in=EARLY, shipped_at=None)
+    # Отмену оплаченного заказа уже попросили (D-305): собирать и везти его не надо.
+    live = rows.filter(refund_asked_at=None)
+    early = live.filter(stage__in=EARLY, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
     sets = {
         "pick": early.filter(packed_at=None),
         "packed": early.filter(packed_at__isnull=False),
-        "ship": rows.filter(stage=Stage.SHIPMENT, shipped_at=None),
+        "ship": live.filter(stage=Stage.SHIPMENT, shipped_at=None),
         "done": rows.filter(shipped_at__gte=since),
     }
     counts = {name: query.count() for name, query in sets.items()}
@@ -1873,6 +2120,7 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "reserved_until": order.reserved_until,
         "reserve_released": bool(order.reserve_released_at),
         "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
+        "refund_asked": order.stage in HELD and order.refund_asked_at is not None,
         "ship_on": order.ship_on,
         "ship_way": order.ship_way,
         "ship_to": order.ship_to,
@@ -1890,6 +2138,14 @@ def counts(user) -> dict:
     }
 
 
+def _old_waybills(rows) -> list[int]:
+    """Какие из заказов ждут, пока бухгалтерия исправит накладную в 1С."""
+    changed = list(rows.filter(changed_at__isnull=False))
+    tasks = onec.alive_sales([order.pk for order in changed])
+    return [order.pk for order in changed
+            if any(_old_waybill(order, task) for task in tasks.get(order.pk, []))]  # fmt: skip
+
+
 def attention(user) -> list[dict]:
     """Заказы, которые ждут действия этого сотрудника. Порядок — как в ATTENTION.
 
@@ -1902,6 +2158,9 @@ def attention(user) -> list[dict]:
         for order in query[:ATTENTION_LIMIT]:
             found.setdefault(order.pk, (order, []))[1].append(reason)
 
+    if has_action(user, "orders.pay"):
+        add("refund", rows.filter(refund_asked_at__isnull=False, stage__in=HELD))
+    rows = rows.filter(refund_asked_at=None)  # остальным с таким заказом делать нечего
     if has_action(user, "orders.work"):
         mine = rows.filter(owner=user)
         add("returned", mine.filter(stage=Stage.DRAFT).exclude(approval_note=""))
@@ -1912,12 +2171,24 @@ def attention(user) -> list[dict]:
         if not has_action(user, "orders.documents"):
             refused = refused.filter(owner=user)
         add("onec_failed", refused)
+    if has_action(user, "orders.documents"):
+        # Заказ отменён, а накладная в 1С осталась: товар и долг числятся за клиентом (D-304).
+        since = timezone.now() - timedelta(days=RECONCILE_DAYS)
+        gone = rows.filter(stage=Stage.CANCELLED, stage_at__gte=since)
+        add(
+            "drop_waybill",
+            gone.filter(pk__in=list(onec.alive_sales(gone.values_list("pk", flat=True)))),
+        )
+        add("fix_waybill", rows.filter(pk__in=_old_waybills(rows.filter(stage=Stage.RESERVE))))
     if has_action(user, "orders.work"):
         add("draft", rows.filter(owner=user, stage=Stage.DRAFT, approval_note=""))
     if has_action(user, "orders.approve"):
         add("approve", rows.filter(stage=Stage.CHECK))
     if has_action(user, "orders.documents"):
-        add("make_documents", rows.filter(stage=Stage.RESERVE))
+        waits = rows.filter(stage=Stage.RESERVE)
+        # Накладная в 1С есть, но на прежний состав: новую CRM не создаст, эту правит бухгалтерия.
+        old = _old_waybills(waits)
+        add("make_documents", waits.exclude(pk__in=old))
     if has_action(user, "orders.work"):
         mine = rows.filter(owner=user)
         add("send_documents", mine.filter(stage=Stage.DOCUMENTS))
@@ -2135,6 +2406,12 @@ def allowed(user, order: Order) -> list[str]:
     """Действия, которые этот сотрудник может сделать с заказом сейчас."""
     work = _may_work(user, order)
     stage = order.stage
+    if order.refund_asked_at and stage in HELD:
+        # Просят отменить (D-305): дальше шаг бухгалтерии или ведущего заказ, если клиент передумал.
+        can = {"keep"} if work else set()
+        if has_action(user, "orders.pay"):
+            can.add("unpay")
+        return [action for action in ACTIONS if action in can]
     # «Отгружен» и «Товара нет»: склад или, пока склад не работает в CRM, кто ведёт заказ.
     ship = has_action(user, "orders.ship") or (work and can_ship(user))
     can = set()
@@ -2149,7 +2426,9 @@ def allowed(user, order: Order) -> list[str]:
     if work and stage in OPEN and not order.paid_at and not order.shipped_at:
         can.add("cancel")
     if work and stage in HELD and not order.shipped_at:
-        can.add("extend")
+        can |= {"extend", "reduce"}
+        if order.paid_at:
+            can.add("ask_cancel")
     if has_action(user, "orders.documents") and stage in (*HELD, Stage.CLOSED):
         can.add("upload")
     if _may_onec_sale(user, order, work):
@@ -2158,8 +2437,12 @@ def allowed(user, order: Order) -> list[str]:
         can.add("send")
     if work and stage == Stage.DOCUMENTS:
         can.add("handed")
-    if has_action(user, "orders.pay") and stage in HELD and not order.paid_at:
-        can.add("pay")
+    if has_action(user, "orders.pay") and stage in HELD:
+        # Оплату отгруженного заказа снимают в «Проверке оплат».
+        if not order.paid_at:
+            can.add("pay")
+        elif not order.shipped_at:
+            can.add("unpay")
     if ship and stage in HELD and not order.shipped_at:
         can.add("missing")
         # Строка «товара нет»: сервер не примет ни сборку, ни отгрузку, поэтому и не предлагает.
@@ -2263,8 +2546,9 @@ def _story(order: Order, prices: bool) -> list[dict]:
             last["times"] += 1
             continue
         total = item.data.get("total") if changed and prices else None
+        cut = item.data if item.action == "orders.line_reduced" and "product" in item.data else None
         rows.append({"action": item.action, "actor": actor, "at": item.created_at,
-                     "times": 1, "total": total})  # fmt: skip
+                     "times": 1, "total": total, "cut": cut})  # fmt: skip
     # Начало заказа видно всегда, даже если строк больше предела.
     return rows if len(rows) <= STORY_SHOWN else [*rows[: STORY_SHOWN - 1], rows[-1]]
 
@@ -2348,6 +2632,7 @@ def view(user, order: Order) -> dict:
                 "sent_by": person(item.sent_by),
                 "sent_at": item.sent_at,
                 "state": states.get(item.message_id, "gone") if item.message_id else "",
+                "outdated": _outdated(order, item),
             }
             for item in files
         ],
@@ -2355,12 +2640,10 @@ def view(user, order: Order) -> dict:
         "terms": terms_view(terms_of(order.client_id)) if prices else None,
         # Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
         # документами — и документ второй базы (T43).
-        "onec_sale": onec.sale_view(onec.sale_task(order.pk, _own_base(order))),
+        "onec_sale": _sale_out(order, _own_base(order)),
         "onec_sale_second": (
-            onec.sale_view(onec.sale_task(order.pk, Base.SECOND))
-            if order.docs == Order.Docs.WITH
-            else None
-        ),  # fmt: skip
+            _sale_out(order, Base.SECOND) if order.docs == Order.Docs.WITH else None
+        ),
         "places": _places(user, order) if "shipping" in actions else [],
         "actions": actions,
     }

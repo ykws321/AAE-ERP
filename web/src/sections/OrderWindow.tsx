@@ -51,10 +51,12 @@ import {
   baseQuantity,
   checkLevel,
   checkText,
+  cutsOf,
   draftBody,
   draftFrom,
   fieldsFrom,
   fileTitle,
+  hasPapers,
   isManual,
   isShort,
   keepPrices,
@@ -66,6 +68,7 @@ import {
   nextFileKind,
   onecSaleText,
   orderSum,
+  papersOf,
   payDraft,
   payLate,
   payParts,
@@ -90,6 +93,7 @@ import type {
   ClientOrders,
   OnecSale,
   Order,
+  OrderEvent,
   OrderLine,
   OrderProduct,
   OrdersSetup,
@@ -119,6 +123,7 @@ import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
 import { ShipForm, ShipLine } from "./ShipPart";
 import RecipientField from "./RecipientField";
+import ReduceForm from "./ReduceForm";
 import WriteButton from "./WriteButton";
 
 const API = "/api/v1/orders";
@@ -162,7 +167,10 @@ function Steps({ order }: { order: Order }) {
         })}
       </ol>
       {payParts(order) && <p className="num">{payParts(order)}</p>}
-      <p className={payLate(order) ? "late-line num" : "muted num"}>{stageHint(order)}</p>
+      {/* Отмену попросили: «Склад собирает заказ» уже неправда (D-305). */}
+      {!order.refund_asked && (
+        <p className={payLate(order) ? "late-line num" : "muted num"}>{stageHint(order)}</p>
+      )}
     </>
   );
 }
@@ -866,6 +874,8 @@ function Lines(props: {
   // Склад отмечает строку: товара нет / товар есть.
   onMissing?: (line: OrderLine) => void;
   onFound?: (line: OrderLine) => void;
+  // Кто ведёт заказ: отгрузить меньше (D-304).
+  onReduce?: (line: OrderLine) => void;
 }) {
   const { order } = props;
   const prices = order.total !== null;
@@ -877,7 +887,11 @@ function Lines(props: {
       {/* Склад видит товар сам: строка нужна тому, кто решает по числу в CRM. */}
       {prices && ["check", "reserve"].includes(order.stage) && <OnecLate what="stock" />}
       {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
-      {props.onMissing && supply && <p className="muted">{o.supplyHint[supply]}</p>}
+      {props.onReduce && supply === "wait" ? (
+        <p className="late-line order-stuck">{o.supplyMine}</p>
+      ) : (
+        props.onMissing && supply && <p className="muted">{o.supplyHint[supply]}</p>
+      )}
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
           <li
@@ -947,15 +961,24 @@ function Lines(props: {
             {prices && (
               <b className="num order-line-amount">{row.price !== null && money(row.amount)}</b>
             )}
-            {props.onMissing && !row.missing && (
-              <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
-                {o.actions.markMissing}
-              </button>
-            )}
-            {props.onFound && row.missing && (
-              <button className="link" type="button" onClick={() => props.onFound?.(row)}>
-                {o.actions.found}
-              </button>
+            {(props.onReduce || props.onMissing) && (
+              <span className="order-line-steps">
+                {props.onReduce && (
+                  <button className="link" type="button" onClick={() => props.onReduce?.(row)}>
+                    {row.missing ? o.actions.reduceMissing : o.actions.reduce}
+                  </button>
+                )}
+                {props.onMissing && !row.missing && (
+                  <button className="link" type="button" onClick={() => props.onMissing?.(row)}>
+                    {o.actions.markMissing}
+                  </button>
+                )}
+                {props.onFound && row.missing && (
+                  <button className="link" type="button" onClick={() => props.onFound?.(row)}>
+                    {o.actions.found}
+                  </button>
+                )}
+              </span>
             )}
           </li>
         ))}
@@ -971,7 +994,17 @@ function Lines(props: {
 }
 
 type Dialog =
-  "decide" | "cancel" | "upload" | "send" | "ship" | "shipping" | "pay" | "missing" | null;
+  | "decide"
+  | "cancel"
+  | "ask_cancel"
+  | "upload"
+  | "send"
+  | "ship"
+  | "shipping"
+  | "pay"
+  | "missing"
+  | "reduce"
+  | null;
 
 // Строка действий заказа (T62).
 function OrderActions(props: {
@@ -1071,7 +1104,9 @@ function OrderActions(props: {
       icon: RotateCcw,
       // До резерва терять нечего: заказ возвращается без вопроса.
       onPick: () =>
-        order.stage === "reserve" ? ask("draft", "/draft") : void props.onRun("/draft"),
+        order.stage === "reserve"
+          ? ask(hasPapers(order) ? "draftDocs" : "draft", "/draft")
+          : void props.onRun("/draft"),
     },
     { key: "repeat", label: o.actions.repeat, icon: Copy, onPick: () => void props.onRepeat() },
     {
@@ -1080,6 +1115,28 @@ function OrderActions(props: {
       icon: Ban,
       danger: true,
       onPick: () => props.onDialog("cancel"),
+    },
+    {
+      // Оплаченный заказ отменяется после возврата денег: сначала просьба (D-305).
+      key: "ask_cancel",
+      label: o.actions.ask_cancel,
+      icon: Ban,
+      danger: true,
+      onPick: () => props.onDialog("ask_cancel"),
+    },
+    {
+      key: "keep",
+      label: o.actions.keep,
+      icon: RotateCcw,
+      hint: o.actionHints.keep,
+      onPick: () => void props.onRun("/ask-cancel", { asked: false }),
+    },
+    {
+      key: "unpay",
+      label: order.refund_asked ? o.actions.unpayBack : o.actions.unpay,
+      icon: order.refund_asked ? Check : Wallet,
+      hint: o.actionHints.unpay,
+      onPick: () => ask(order.refund_asked ? "unpayBack" : "unpay", "/unpaid"),
     },
   ];
   const allowed = windowActions(order);
@@ -1094,7 +1151,10 @@ function OrderActions(props: {
   }
   // Товар уже у клиента: лист сборки больше не первый в ряду.
   if (order.shipped_at) actions.sort((a, b) => +(a.key === "picking") - +(b.key === "picking"));
-  const first = mainAction(order.stage, allowed, order.deferral_days > 0);
+  // Товара не хватает, и решает это сам читатель: сначала строка, потом документы и отправка (D-304).
+  const stuck = allowed.includes("reduce") && supplyOf(order.lines_items, new Set()) === "wait";
+  const next = stuck ? null : mainAction(order.stage, allowed, order.deferral_days > 0);
+  const first = order.refund_asked ? "unpay" : next;
   const main = actions.find((item) => item.key === first);
   const rest = actions.filter((item) => item !== main);
   return <ActionBar main={main} items={rest} busy={props.busy} fault={props.fault} />;
@@ -1113,7 +1173,8 @@ export default function OrderWindow(props: {
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
+  // Строка окна «Товара нет» или «Уменьшить».
+  const [pickedLine, setPickedLine] = useState<OrderLine | null>(null);
   const [notice, setNotice] = useState("");
   // Окно претензии поверх заказа: новая или уже принятая.
   const [claimOpen, setClaimOpen] = useState<number | "new" | null>(null);
@@ -1368,6 +1429,17 @@ export default function OrderWindow(props: {
                   <b>{o.approvalNote}:</b> {order.approval_note}
                 </p>
               )}
+              {order.refund_asked && (
+                <p className="order-note lines" role="status">
+                  <b>{can("unpay") ? o.refund.mine : o.refund.waits}</b>
+                  {"\n"}
+                  {o.refund.why(
+                    t.orderCancel[order.cancel_reason] ?? order.cancel_reason,
+                    order.cancel_note,
+                  )}
+                </p>
+              )}
+              <Changed order={order} />
               <ShipLine
                 order={order}
                 onEdit={can("shipping") ? () => void editShipping() : undefined}
@@ -1395,8 +1467,16 @@ export default function OrderWindow(props: {
                   onMissing={
                     can("missing")
                       ? (line) => {
-                          setMissingLine(line);
+                          setPickedLine(line);
                           ask("missing");
+                        }
+                      : undefined
+                  }
+                  onReduce={
+                    can("reduce")
+                      ? (line) => {
+                          setPickedLine(line);
+                          ask("reduce");
                         }
                       : undefined
                   }
@@ -1420,6 +1500,7 @@ export default function OrderWindow(props: {
                           row.times ?? 1,
                           Number(row.total) > 0 ? money(row.total ?? "") : "",
                         )}
+                        {row.cut && `${DOT}${cutText(row.cut)}`}
                       </span>
                       <small>
                         {row.actor}
@@ -1462,7 +1543,7 @@ export default function OrderWindow(props: {
             <ActionWindow
               kind={dialog}
               order={order}
-              line={missingLine}
+              line={pickedLine}
               busy={busy}
               error={error}
               payInfo={props.me.actions.includes("payments.check")}
@@ -1490,6 +1571,35 @@ export default function OrderWindow(props: {
         </>
       )}
     </Modal>
+  );
+}
+
+// «Соль: было 100 кг, стало 60 кг».
+function cutText(cut: NonNullable<OrderEvent["cut"]>): string {
+  const was = formatQty(cut.was, cut.unit);
+  if (Number(cut.now) === 0) return o.changed.gone(cut.product, was);
+  return o.changed.cut(cut.product, was, formatQty(cut.now, cut.unit));
+}
+
+// Почему заказ снова ждёт документы (D-304): бухгалтер видел «Нужен документ 1С» у заказа, где
+// счёт и накладная уже лежат.
+function Changed({ order }: { order: Order }) {
+  const cuts = order.stage === "cancelled" ? null : cutsOf(order);
+  if (!cuts) return null;
+  return (
+    <div className="order-note" role="status">
+      <b>{o.changed.title}</b>
+      {cuts.map((row) => (
+        <p key={row.at}>
+          {row.cut && cutText(row.cut)}
+          <small className="muted">
+            {row.actor}
+            {DOT}
+            {formatMoment(row.at)}
+          </small>
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -1570,6 +1680,7 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
             <li key={item.id}>
               <span>
                 <b>{fileTitle(item)}</b>
+                {item.outdated && <small className="late-line">{o.fileOld}</small>}
                 <small>
                   {[
                     o.fileLine(item.added_by, formatMoment(item.added_at)),
@@ -1599,7 +1710,10 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
 
 function OnecSaleLine({ sale }: { sale: OnecSale }) {
   const line = (
-    <p className={sale.status === "failed" ? "order-note" : "muted"} role="status">
+    <p
+      className={sale.status === "failed" || sale.old || sale.left ? "order-note" : "muted"}
+      role="status"
+    >
       {onecSaleText(sale)}
       {sale.status === "failed" && sale.error_text && <small> {sale.error_text}</small>}
     </p>
@@ -1630,7 +1744,7 @@ function ActionWindow(props: {
   const [reason, setReason] = useState("client_refused");
   const [fileKind, setFileKind] = useState(() => nextFileKind(order));
   const [file, setFile] = useState<File | null>(null);
-  const documents = order.files.filter((item) => item.kind !== "order");
+  const documents = papersOf(order.files);
   const [pick, setPick] = useState(documents.length ? String(documents[0].id) : "");
   // Кому из людей клиента. Пусто — на основной телефон.
   const [person, setPerson] = useState<number | null>(null);
@@ -1638,12 +1752,14 @@ function ActionWindow(props: {
   const titles = {
     decide: o.decideTitle,
     cancel: o.cancelTitle,
+    ask_cancel: o.cancelTitle,
     upload: o.uploadTitle,
     send: o.sendTitle,
     ship: o.shipTitle,
     shipping: o.shipping.title,
     pay: o.actions.pay,
     missing: o.missingTitle,
+    reduce: o.reduce.title,
   };
   const failed = props.error && <ErrorLine text={props.error} />;
   return (
@@ -1700,8 +1816,12 @@ function ActionWindow(props: {
             </div>
           </>
         )}
-        {kind === "cancel" && (
+        {(kind === "cancel" || kind === "ask_cancel") && (
           <>
+            {kind === "ask_cancel" && <p>{o.askCancelHint}</p>}
+            {order.onec_sale?.status === "done" && !order.onec_sale.gone && (
+              <p className="muted">{o.cancelWaybill}</p>
+            )}
             <label className="field">
               <span>{o.cancelReason}</span>
               <select value={reason} onChange={(event) => setReason(event.target.value)}>
@@ -1726,10 +1846,12 @@ function ActionWindow(props: {
                 className="primary compact danger"
                 type="button"
                 disabled={props.busy}
-                onClick={() => void props.onRun("/cancel", { reason, note })}
+                onClick={() =>
+                  void props.onRun(kind === "cancel" ? "/cancel" : "/ask-cancel", { reason, note })
+                }
               >
                 <Ban aria-hidden="true" />
-                {o.actions.cancel}
+                {kind === "cancel" ? o.actions.cancel : o.actions.ask}
               </button>
             </div>
           </>
@@ -1846,6 +1968,15 @@ function ActionWindow(props: {
               </button>
             </div>
           </>
+        )}
+        {kind === "reduce" && props.line && (
+          <ReduceForm
+            order={order}
+            line={props.line}
+            busy={props.busy}
+            failed={failed}
+            onSave={(body) => props.onRun("/reduce", body)}
+          />
         )}
         {kind === "shipping" && (
           <ShipForm
