@@ -342,3 +342,23 @@ def test_message_that_did_not_go_is_not_counted_as_sent(client, people, line, no
     assert counts["order_reserved"] == (0, 1, 0)
     assert counts["back_in_stock"] == (1, 1, 0)
     assert counts["order_packed"] == (0, 0, 0)
+
+
+def test_messages_about_payment_and_stock_wait_for_the_exchange(people, line, noon, tick):
+    """Обмен с 1С стоит: клиент мог уже заплатить, а CRM писала «оплата просрочена» (T62)."""
+    from apps.onec.models import SyncRun
+
+    late, soon, buyer = (person(line, f"Кафе {n}", consent=False) for n in range(3))
+    enable("order_reserved", "payment_before", "payment_overdue", "back_in_stock")
+    day = timezone.localdate(noon)
+    shipped = {"stage": "payment", "shipped_at": noon - timedelta(days=5)}
+    order(late, people["manager"], noon, **shipped, due_on=day - timedelta(days=1))
+    order(soon, people["manager"], noon, **shipped, due_on=day + timedelta(days=1))
+    order(buyer, people["manager"], noon)
+    waiting(buyer, people["manager"], "Глазурь", noon)
+    run = SyncRun.objects.create(run="r1")
+    SyncRun.objects.filter(pk=run.pk).update(finished_at=noon - timedelta(minutes=16))
+    assert tick(noon) == ["sent"]  # заказ в резерве — дело CRM, 1С тут ни при чём
+    assert AutoSent.objects.get().kind == "order_reserved"
+    SyncRun.objects.filter(pk=run.pk).update(finished_at=noon - timedelta(minutes=1))
+    assert tick(noon) == ["sent"] * 3

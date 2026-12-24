@@ -42,6 +42,9 @@ class Version(models.Model):
 
     number = models.PositiveIntegerField(unique=True)
     content = models.JSONField()
+    # Цены, которые ушли на сайт: товар сайта → цена (T62). Цена 1С меняется, а на сайте стоит
+    # эта. None — версия вышла раньше, чем CRM стала их запоминать.
+    prices = models.JSONField(null=True, blank=True)
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

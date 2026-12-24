@@ -576,3 +576,23 @@ def test_system_task_goes_to_a_person_who_works(staff):
     staff["head"].is_active = False
     staff["head"].save()
     assert given() == chained() == staff["other"]
+
+
+def test_days_without_a_purchase_stop_with_the_exchange(staff, shop):
+    """Обмен с 1С стоит 35 дней: клиент мог купить, а CRM звала выяснять, почему он ушёл (T62)."""
+    from apps.onec.models import SyncRun
+
+    cafe = Client.objects.create(name="Проба 1С", name_key="проба 1с")
+    for ago in (70, 60, 50, 40):
+        sold_in_1c(cafe, ago, product=shop)
+    run = SyncRun.objects.create(run="r1")
+    SyncRun.objects.filter(pk=run.pk).update(finished_at=timezone.now() - timedelta(days=35))
+    service._rhythm_job({})
+    assert service.refresh_rhythm(cafe.pk).days == 5
+    row = Rhythm.objects.get(client=cafe)
+    assert (row.days, row.status) == (5, "active") and not Deal.objects.exists()
+    # Обмен пошёл, продаж за это время нет: клиент и правда молчит 40 дней.
+    SyncRun.objects.filter(pk=run.pk).update(finished_at=timezone.now())
+    service._rhythm_job({})
+    row = Rhythm.objects.get(client=cafe)
+    assert (row.days, row.status) == (40, "sleeping") and Deal.objects.count() == 1

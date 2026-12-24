@@ -4,7 +4,7 @@ import { problemText, useAgain } from "../hooks";
 import { onecPayText, stateText, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { OrderPay as Found } from "../types";
-import { Reading } from "../ui";
+import { OnecLate, Reading } from "../ui";
 
 const p = t.payments;
 
@@ -31,6 +31,7 @@ export default function OrderPay(props: { orderId: number }) {
   return (
     <div className="order-pay">
       <p className="order-pay-title">{p.orderPay}</p>
+      {check?.state !== "paid" && <OnecLate what="payments" />}
       {check && (
         <p className="pay-state">
           <span className={`badge pay-${check.state}`}>{stateText(check)}</span>

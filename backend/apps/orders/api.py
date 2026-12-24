@@ -189,6 +189,7 @@ class LineOut(Schema):
     manual: bool
     amount: Decimal | None
     gone: bool = False
+    price_now: Decimal | None = None
     missing: bool
     missing_note: str
     missing_at: datetime | None
@@ -296,6 +297,7 @@ class ChangeIn(Schema):
     deferral_days: int | None = None
     note: str | None = None
     lines: list[LineIn] | None = None
+    fresh_prices: bool = False
 
 
 class DecideIn(Schema):

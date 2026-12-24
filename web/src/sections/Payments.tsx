@@ -10,7 +10,7 @@ import { t } from "../strings";
 import type { Me } from "../api";
 import { useKept } from "../place";
 import type { PayCheck, PayChecks } from "../types";
-import { Empty, ErrorLine, FaultLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, OnecLate, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -100,6 +100,7 @@ export default function Payments(props: { me: Me }) {
   return (
     <>
       <SectionHead hint={p.hint} />
+      <OnecLate what="payments" />
       {scope === "day" && (
         <div className="pay-bar">
           <label className="day-field">

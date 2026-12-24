@@ -46,36 +46,38 @@ import {
 } from "../outbox";
 import type { Mark, MarkBody, MarkPath } from "../outbox";
 import {
-  checkText,
+  MANY_LINES,
   addLine,
   baseQuantity,
   checkLevel,
+  checkText,
   draftBody,
   draftFrom,
   fieldsFrom,
   fileTitle,
   isManual,
   isShort,
-  onecSaleText,
+  keepPrices,
   lineAmount,
   loadOrdersSetup,
   mainAction,
-  nextFileKind,
-  payLate,
-  stageHint,
-  MANY_LINES,
   money,
+  movedLines,
+  nextFileKind,
+  onecSaleText,
   orderSum,
+  payLate,
   plainNumber,
   replaceLine,
   sameDraft,
+  stageHint,
+  stepAmount,
   stepState,
   stepsOf,
-  wrongLine,
   stockText,
-  stepAmount,
   supplyOf,
   windowActions,
+  wrongLine,
 } from "../orders";
 import type { DraftBody, DraftFields, DraftLine } from "../orders";
 import { OpenClient } from "../nav";
@@ -102,9 +104,10 @@ import {
   KeptOption,
   Modal,
   MoneyInput,
+  OnecLate,
   Reading,
-  SearchNote,
   SearchCut,
+  SearchNote,
 } from "../ui";
 import { UndoRow } from "../UndoBar";
 import type { Fault } from "../ui";
@@ -172,22 +175,23 @@ function showLine(id: number) {
 function Checks({ order }: { order: Order }) {
   const { checks } = order;
   const draft = order.stage === "draft";
+  const waits = order.stage === "check";
   const found = checkLevel(checks);
   // РОП согласовал — причины остаются записью, а не предупреждением: бухгалтер и склад читали
   // оранжевое «РОП ещё не утвердил» у согласованного заказа (T62, круг 73).
-  const agreed = !draft && found === "approval" && order.approved_at !== null;
+  const agreed = !draft && !waits && found === "approval";
   const level = agreed ? "ok" : found;
-  // Черновик: что будет после отправки. Отправленный заказ: итог проверки при отправке.
+  // Черновик: что будет после отправки. Заказ у РОП: проверка на сейчас, а не на день отправки.
   const summary = draft
     ? level === "block"
       ? o.checksBlock
       : level === "approval"
         ? o.checksApproval
         : o.checksOk
-    : agreed
-      ? o.checksApproved
-      : level === "approval"
-        ? o.checksDoneApproval
+    : waits
+      ? { block: o.checksWaitBlock, approval: o.checksWaitApproval, ok: o.checksWaitOk }[level]
+      : agreed
+        ? o.checksApproved
         : o.checksDoneOk;
   return (
     <section className={`order-checks ${level}`} aria-label={o.checks}>
@@ -317,6 +321,9 @@ function DraftEditor(props: {
   // Лист ожидания клиента (S35): товары, о поступлении которых менеджер уже попросил.
   const [waiting, setWaiting] = useState<WaitingItem[]>([]);
   const [lost, setLost] = useState<OrderLine | null>(null);
+  // «Взять новые цены»: сервер берёт цену 1С заново. Прежние строки — чтобы вернуться.
+  const fresh = useRef(false);
+  const [taken, setTaken] = useState<DraftLine[] | null>(null);
   const [demandBusy, setDemandBusy] = useState(false);
   const [state, setState] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
@@ -368,7 +375,7 @@ function DraftEditor(props: {
     const body = draftBody(latest.current.lines, latest.current.fields);
     for (;;) {
       try {
-        return await postJson<Order>(url, body, base.current);
+        return await postJson<Order>(url, { ...body, fresh_prices: fresh.current }, base.current);
       } catch (problem) {
         if (isNoLink(problem) && !unanswered.current.some((row) => sameDraft(row, body)))
           unanswered.current.push(body);
@@ -399,6 +406,7 @@ function DraftEditor(props: {
         const saved = await write();
         wrote(saved.updated_at);
         unanswered.current = [];
+        fresh.current = false;
         if (mine !== turn.current || gone.current) return true;
         // Ввод человека остаётся. С сервера приходят цены прайса нового типа цен.
         const prices = new Map(saved.lines_items.map((row) => [row.product_id, row.list_price]));
@@ -509,6 +517,7 @@ function DraftEditor(props: {
 
   const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
   // Строка возвращается на своё место. Товар добавили снова — возвращать нечего.
+  const moved = movedLines(lines, order.lines_items);
   const back = removed && !lines.some((row) => row.product_id === removed.row.product_id) && (
     <UndoRow
       text={t.undo.line(removed.row.name)}
@@ -613,6 +622,47 @@ function DraftEditor(props: {
       )}
 
       <LinesNote count={lines.length} stockAt={order.stock_at} />
+      <OnecLate what="stock" />
+      {moved.length > 0 && (
+        <div className="price-moved" role="status">
+          <p>{o.pricesMoved(moved.length)}</p>
+          <button
+            type="button"
+            className="ghost slim"
+            onClick={() => {
+              fresh.current = true;
+              setTaken(moved);
+              change([...lines]);
+            }}
+          >
+            {o.pricesTake}
+          </button>
+          <button
+            type="button"
+            className="ghost slim"
+            onClick={() => change(keepPrices(lines, order.lines_items))}
+          >
+            {o.pricesKeep}
+          </button>
+        </div>
+      )}
+      {taken && moved.length === 0 && (
+        <UndoRow
+          text={o.pricesTaken(taken.length)}
+          busy={false}
+          onBack={() => {
+            const old = new Map(taken.map((row) => [row.product_id, row.list_price]));
+            change(
+              lines.map((row) =>
+                old.get(row.product_id) && !row.price.trim()
+                  ? { ...row, price: plainNumber(old.get(row.product_id)!, false) }
+                  : row,
+              ),
+            );
+            setTaken(null);
+          }}
+        />
+      )}
       {lines.length === 0 ? (
         <>
           {back}
@@ -705,7 +755,12 @@ function DraftEditor(props: {
                       {isManual(row) ? (
                         <span className="badge status-refused">{o.manual}</span>
                       ) : row.list_price ? (
-                        o.listPrice(money(row.list_price))
+                        [
+                          o.listPrice(money(row.list_price)),
+                          item?.price_now && o.priceNow(money(item.price_now)),
+                        ]
+                          .filter(Boolean)
+                          .join(", ")
                       ) : fields.price_type_id === null ? (
                         o.pickPriceType
                       ) : (
@@ -805,6 +860,8 @@ function Lines(props: {
     <section className="card-part">
       <h3>{o.lines}</h3>
       <LinesNote count={order.lines_items.length} stockAt={order.stock_at} />
+      {/* Склад видит товар сам: строка нужна тому, кто решает по числу в CRM. */}
+      {prices && ["check", "reserve"].includes(order.stage) && <OnecLate what="stock" />}
       {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
       {props.onMissing && supply && <p className="muted">{o.supplyHint[supply]}</p>}
       <ul className="order-lines read">
@@ -865,6 +922,7 @@ function Lines(props: {
               >
                 {row.price === null ? o.linePriceNone : money(row.price)}
                 {row.manual && <span className="badge status-refused">{o.manual}</span>}
+                {row.price_now && <small>{o.priceNow(money(row.price_now))}</small>}
               </span>
             )}
             {prices && (
@@ -1521,12 +1579,15 @@ function Files(props: { order: Order; canSend: boolean; onSend: () => void }) {
 }
 
 function OnecSaleLine({ sale }: { sale: OnecSale }) {
-  return (
+  const line = (
     <p className={sale.status === "failed" ? "order-note" : "muted"} role="status">
       {onecSaleText(sale)}
       {sale.status === "failed" && sale.error_text && <small> {sale.error_text}</small>}
     </p>
   );
+  // «Ждёт обмена, до 5 минут» — неправда, пока обмен стоит (T62, круг 81).
+  const waits = sale.status === "queued" || sale.status === "taken";
+  return waits ? <OnecLate what="waybill" otherwise={line} /> : line;
 }
 
 // Окно действия: решение РОП, отмена, документ 1С, отправка, оплата, отгрузка.

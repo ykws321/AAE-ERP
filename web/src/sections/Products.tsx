@@ -10,7 +10,7 @@ import type { Product, ProductPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
 import { StartView, useViews, useStartView } from "../nav";
 import { useKept } from "../place";
-import { Empty, ErrorLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, OnecLate, SectionHead } from "../ui";
 import { PairsView, SubstitutesWindow } from "./Demand";
 
 // Товары и цены приходят из 1С. Экран их показывает и не меняет.
@@ -114,6 +114,7 @@ function ProductList({ canSwap }: { canSwap: boolean }) {
             .join(" ")}
         </p>
       )}
+      <OnecLate what="products" />
       {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
       {list.data && total === 0 && !query && !lack && (
         <Empty title={t.products.empty} hint={t.products.emptyHint} />

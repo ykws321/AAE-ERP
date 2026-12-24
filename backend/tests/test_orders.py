@@ -411,7 +411,8 @@ def test_terms_set_from_the_decision_leave_the_reasons(client, people, kinds, sh
     terms(cafe, kinds["opt"])
     assert codes(client.get(url).json()) == codes(sent)[1:]  # остальные причины на месте
     done = post_json(client, f"{url}/decide", {"approve": True}).json()
-    assert done["stage"] == "reserve" and codes(done) == codes(sent)  # с чем заказ пришёл к РОП
+    # Запись решения — поводы на день решения: условия РОП уже задал.
+    assert done["stage"] == "reserve" and codes(done) == codes(sent)[1:]
 
 
 def test_deal_waits_for_the_terms_and_moves_on_with_them(client, people, kinds, cafe):
@@ -747,6 +748,154 @@ def test_draft_names_the_line_whose_product_left_the_catalog(client, people, kin
     Product.objects.filter(pk=shop["glaze"].pk).update(is_active=False)
     order = client.get(f"{API}/{order['id']}").json()
     assert [line["gone"] for line in order["lines_items"]] == [False]
+
+
+def reprice(product, kind, value):
+    Price.objects.filter(product=product, price_type=kind).update(value=Decimal(value))
+
+
+def draft_of_two(client, cafe, kinds, shop):
+    """Черновик в пределах условий: глазурь 26 кг по 1000 и соль 3 кг по 100,50."""
+    terms(cafe, kinds["opt"])
+    order = new_order(client, cafe)
+    return change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "packs": "2"},
+        {"product_id": shop["salt"].pk, "quantity": "3"},
+    ]}).json()  # fmt: skip
+
+
+def test_old_draft_waits_for_a_choice_when_the_1c_price_moved(client, people, kinds, shop, cafe):
+    """Черновик лежал, цена в 1С выросла: заказ молча уходил по старой цене (круг 81)."""
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    assert codes(order) == ["stock_unknown"] and order["total"] == "26301.50"
+    url = f"{API}/{order['id']}"
+    reprice(shop["glaze"], kinds["opt"], "1100")
+    order = client.get(url).json()
+    assert [(row["price"], row["price_now"]) for row in order["lines_items"]] == [
+        ("1000.00", "1100.00"), ("100.50", None),
+    ]  # fmt: skip
+    assert order["checks"][0] == {"code": "price_changed", "lines": 1, "level": "block"}
+    assert post_json(client, f"{url}/submit").json() == {"error": "order_blocked"}
+    # Правка другой строки цену глазури не трогает: раньше она менялась молча.
+    lines = [{"product_id": shop["glaze"].pk, "packs": "2"},
+             {"product_id": shop["salt"].pk, "quantity": "4"}]  # fmt: skip
+    order = change(client, order["id"], {"lines": lines}).json()
+    assert (order["total"], order["lines_items"][0]["price_now"]) == ("26402.00", "1100.00")
+    assert order["lines_items"][0]["list_price"] == "1000.00"  # экран считает сумму по ней
+    # «Взять новые цены»: экран шлёт черновик целиком, тип цен в нём прежний.
+    order = change(client, order["id"], {"lines": lines, "price_type_id": kinds["opt"].pk,
+                                         "fresh_prices": True}).json()  # fmt: skip
+    assert (order["total"], order["lines_items"][0]["price"]) == ("29002.00", "1100.00")
+    assert order["lines_items"][0]["price_now"] is None and codes(order) == ["stock_unknown"]
+    assert post_json(client, f"{url}/submit").json()["stage"] == "reserve"
+
+
+def test_a_price_that_appeared_is_not_a_changed_one(client, people, kinds, shop, cafe):
+    """Цены не было, и прежней цены у строки нет: выбирать не из чего. Правка берёт новую."""
+    terms(cafe, kinds["opt"])
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    lines = {"lines": [{"product_id": shop["free"].pk, "quantity": "2"}]}
+    assert codes(change(client, order["id"], lines).json())[0] == "no_price"
+    Price.objects.create(product=shop["free"], price_type=kinds["opt"], value=Decimal(500),
+                         currency="KZT", period=date(2026, 12, 1))  # fmt: skip
+    order = client.get(f"{API}/{order['id']}").json()
+    assert codes(order)[0] == "no_price" and "price_changed" not in codes(order)
+    assert order["lines_items"][0]["price_now"] is None
+    assert change(client, order["id"], lines).json()["total"] == "1000.00"
+
+
+def test_the_old_price_stays_only_with_the_sales_head(client, people, kinds, shop, cafe):
+    """«Оставить прежние»: цена становится ценой вне прайса, и её решает РОП."""
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    reprice(shop["glaze"], kinds["opt"], "1100")
+    order = change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "packs": "2", "price": "1000"},
+        {"product_id": shop["salt"].pk, "quantity": "3"},
+    ]}).json()  # fmt: skip
+    first = order["lines_items"][0]
+    assert (first["price"], first["list_price"], first["price_now"]) == ("1000.00", "1100.00", None)
+    assert codes(order) == ["manual_price", "stock_unknown"]
+    assert post_json(client, f"{API}/{order['id']}/submit").json()["stage"] == "check"
+
+
+def test_a_price_that_left_the_price_list_goes_to_the_sales_head(client, people, kinds, shop,
+                                                                cafe):  # fmt: skip
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    Price.objects.filter(product=shop["glaze"]).delete()
+    order = client.get(f"{API}/{order['id']}").json()
+    assert order["checks"][0] == {"code": "manual_price", "lines": 1, "level": "approval"}
+    assert order["lines_items"][0]["price_now"] is None
+    # Правка строк берёт прайс как есть: цены нет — её вводит человек.
+    order = change(client, order["id"], {"lines": [{"product_id": shop["glaze"].pk,
+                                                    "packs": "2"}]}).json()  # fmt: skip
+    assert order["checks"][0] == {"code": "no_price", "lines": 1, "level": "block"}
+
+
+def test_the_sales_head_decides_by_the_checks_of_today(client, people, kinds, shop, cafe):
+    """РОП решал по проверке дня отправки: за это время росли долг и цена, товар снимали."""
+    known = terms(cafe, kinds["opt"], deferral_days=14, credit_limit=Decimal(100000))
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    change(client, order["id"], {"lines": [
+        {"product_id": shop["glaze"].pk, "packs": "2"},
+        {"product_id": shop["salt"].pk, "quantity": "3", "price": "90"},
+    ]})  # fmt: skip
+    url = f"{API}/{order['id']}"
+    sent = post_json(client, f"{url}/submit").json()
+    assert (sent["stage"], codes(sent)) == ("check", ["manual_price", "stock_unknown"])
+
+    reprice(shop["glaze"], kinds["opt"], "1100")
+    Terms.objects.filter(pk=known.pk).update(credit_limit=Decimal(1000))
+    chat.login(client, people["head"])
+    order = client.get(url).json()
+    assert [(item["code"], item["level"]) for item in order["checks"]] == [
+        ("price_changed", "approval"), ("manual_price", "approval"),
+        ("credit_limit", "approval"), ("stock_unknown", "info"),
+    ]  # fmt: skip
+    assert order["lines_items"][0]["price_now"] == "1100.00"
+
+    Product.objects.filter(pk=shop["salt"].pk).update(is_active=False)
+    refused = post_json(client, f"{url}/decide", {"approve": True})
+    assert (refused.status_code, refused.json()) == (422, {"error": "approve_blocked"})
+    assert client.get(url).json()["stage"] == "check"
+    Product.objects.filter(pk=shop["salt"].pk).update(is_active=True)
+    done = post_json(client, f"{url}/decide", {"approve": True}).json()
+    assert done["stage"] == "reserve" and done["lines_items"][0]["price"] == "1000.00"
+    # Запись помнит, что РОП видел, когда согласовал. В резерве цена уже решена.
+    assert codes(done) == ["price_changed", "manual_price", "credit_limit", "stock_unknown"]
+    assert done["lines_items"][0]["price_now"] is None
+    log = AuditLog.objects.get(action="orders.approved")
+    assert log.data["checks"] == codes(done)
+
+
+def test_no_reason_left_and_the_record_keeps_why_the_order_came(client, people, kinds, shop, cafe):
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    row = {"product_id": shop["glaze"].pk, "packs": "1"}
+    change(client, order["id"], {"price_type_id": kinds["opt"].pk, "lines": [row]})
+    url = f"{API}/{order['id']}"
+    sent = post_json(client, f"{url}/submit").json()
+    assert codes(sent) == ["no_terms", "stock_unknown"]
+    chat.login(client, people["head"])
+    terms(cafe, kinds["opt"])
+    assert codes(client.get(url).json()) == ["stock_unknown"]
+    done = post_json(client, f"{url}/decide", {"approve": True}).json()
+    assert done["stage"] == "reserve" and codes(done) == ["no_terms", "stock_unknown"]
+
+
+def test_the_new_price_is_hidden_from_roles_without_prices(client, people, kinds, shop, cafe):
+    chat.login(client, people["manager"])
+    order = Order.objects.get(pk=draft_of_two(client, cafe, kinds, shop)["id"])
+    reprice(shop["glaze"], kinds["opt"], "1100")
+    moved = service.new_prices(order, list(order.lines.all()))
+    assert moved == {shop["glaze"].pk: Decimal(1100)}
+    line = order.lines.first()
+    assert service._line_out(line, moved=moved)["price_now"] == Decimal(1100)
+    assert service._line_out(line, prices=False, moved=moved)["price_now"] is None
 
 
 def test_repeat_order_takes_current_prices_and_skips_gone_products(client, people, kinds, shop,

@@ -518,7 +518,8 @@ describe("окно заказа", () => {
     net.reads["/orders/7"] = order({ checks: asked });
     await open();
     expect(checks().className).toBe("order-checks approval");
-    expect(checks().textContent).toContain(t.orders.checksDoneApproval);
+    // Заказ у РОП: проверка на сейчас, а не на день отправки (круг 81).
+    expect(checks().textContent).toContain(t.orders.checksWaitApproval);
     act(() => root.render(null));
     net.reads["/orders/7"] = order({ stage: "reserve", checks: asked, approved_at: AT });
     await open();

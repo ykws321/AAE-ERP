@@ -382,12 +382,24 @@ export function useFilesDue(has: boolean): number {
   return count;
 }
 
+// Обмен с 1С стоит, а остаток, цена и долг на экране выглядят свежими (T62, круг 81).
+export const ONEC_MS = 5 * 60_000;
+export function useOnecSince(has: boolean): string | null {
+  const [since, setSince] = useState<string | null>(null);
+  const load = useCallback(
+    () => getJson<{ since: string | null }>("/api/v1/exchange/late").then((data) => data.since),
+    [],
+  );
+  useCounter(has, load, ONEC_MS, setSince);
+  return since;
+}
+
 // Число в меню: читается сразу, по часам, при возврате во вкладку и в сеть, по событию.
-function useCounter(
+function useCounter<T>(
   on: boolean,
-  read: () => Promise<number>,
+  read: () => Promise<T>,
   every: number,
-  tell: (count: number) => void,
+  tell: (count: T) => void,
   event = "online",
 ) {
   useEffect(() => {

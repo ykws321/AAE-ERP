@@ -194,13 +194,19 @@ def _refused(operation, user) -> str:
     return "passed"
 
 
+def _opens(role, section) -> bool:
+    """Маршрут нескольких разделов (D-282) открывает любой из них."""
+    sections = {section} if isinstance(section, str) else set(section)
+    return bool(sections & set(MENU[role]))
+
+
 def test_every_route_refuses_every_role_without_its_section(db):
     """Матрица «роль × маршрут»: роль без раздела получает 403 на каждом маршруте раздела."""
     checked = 0
     for role in Role.values:
         user = User(email=f"{role}@example.kz", role=role, totp_on=timezone.now())
         for full, operation, section in _operations():
-            if section in MENU[role]:
+            if _opens(role, section):
                 continue
             assert _refused(operation, user) == "403 forbidden", (role, full)
             checked += 1
@@ -215,7 +221,7 @@ def test_every_route_refuses_every_role_without_its_action(db):
         user = User(email=f"{role}@example.kz", role=role, totp_on=timezone.now())
         for full, operation, section in _operations():
             action = getattr(operation.view_func, "action", None)
-            if section not in MENU[role] or not action or role in ACTIONS[action]:
+            if not _opens(role, section) or not action or role in ACTIONS[action]:
                 continue
             assert _refused(operation, user) == "403 forbidden", (role, full, action)
             checked += 1

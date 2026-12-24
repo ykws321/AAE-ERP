@@ -338,6 +338,27 @@ test("сайт: версия вместо черновика с правками
   expect([ask.mock.calls.length, places()]).toEqual([1, []]);
 });
 
+// Цена в 1С выросла, а на сайте стоит цена дня публикации: CRM об этом молчала (круг 81).
+test("сайт: старые цены названы, 3 товара по имени, остальные числом", async () => {
+  net.reads["/site"] = site;
+  await show(Site, {});
+  expect(document.querySelector(".site-warn")).toBeNull();
+  await act(async () => root.render(null));
+  const move = (id: number) => ({ name: `Мак ${id}`, site: 1390, now: id === 2 ? null : 1500 });
+  net.reads["/site"] = { ...site, prices_moved: [1, 2, 3, 4, 5].map(move) };
+  await show(Site, {});
+  const text = document.querySelector(".site-status")!.textContent!.replace(/\s/g, " ");
+  expect(document.querySelector(".site-warn")!.textContent).toBe(t.site.pricesMoved(5));
+  expect(text).toContain("«Мак 1»: на сайте 1 390 ₸, теперь 1 500 ₸; «Мак 2»");
+  expect(text).toContain("«Мак 3»");
+  expect(text).not.toContain("«Мак 4»");
+  expect(text).toContain("; ещё товаров: 2.");
+  await act(async () => root.render(null));
+  net.reads["/site"] = { ...site, prices_moved: [1, 2, 3].map(move) };
+  await show(Site, {});
+  expect(document.querySelector(".site-status")!.textContent).not.toContain("ещё товаров");
+});
+
 // «0,5 кг» образца — обычный ввод, а сервер понимает только точку: заявка не уходила.
 test("заявка на образцы понимает «0,5» и «1 000»", async () => {
   net.reads["/products"] = { items: [{ id: 9, name: "Проба", unit: "кг" }], total: 1 };

@@ -26,7 +26,7 @@ import {
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine, FaultLine, HeadAction, NoteLine, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, HeadAction, NoteLine, OnecLate, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
@@ -613,6 +613,7 @@ export default function Prices({ me }: { me: Me }) {
     <>
       {/* «Индустрии» и «Экономика клиента» объясняют себя сами: вторая подсказка там лишняя. */}
       <SectionHead hint={tab === "cards" || tab === "industries" ? undefined : pricesHint(setup)} />
+      {(tab === "build" || tab === "lists") && <OnecLate what="prices" />}
       {error && <ErrorLine text={error} onRetry={() => setRound((value) => value + 1)} />}
       {!setup && !error && <p className="muted loading">{t.loading}</p>}
       {/* Нет цен мешает только сборке: у остальных представлений своё «пока нет» (T62). */}

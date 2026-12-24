@@ -1114,13 +1114,17 @@ def join_clients(source_id: int, target_id: int) -> None:
 
 
 def refresh_rhythm(client_id: int, *, today: date | None = None) -> Rhythm | None:
-    """Ритм клиента по истории отгрузок. Нарушение ритма или сигнал — сделка «Возврат клиента»."""
+    """Ритм клиента по истории отгрузок. Нарушение ритма или сигнал — сделка «Возврат клиента».
+
+    Обмен с 1С стоит — дни без покупки считаются по день его остановки: клиент мог купить, а CRM
+    звала менеджера выяснять, почему он ушёл (T62)."""
+    from apps.onec import service as onec  # 1С зовёт клиентов, а они — сделки
     from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
 
     history = orders.purchases(client_id)
     data = rhythm.compute(
         [rhythm.Purchase(item["day"], item["total"], item["groups"]) for item in history],
-        today or timezone.localdate(),
+        today or onec.known_day(),
         rhythm_config(),
     )
     if data is None:
@@ -1203,10 +1207,12 @@ def _signal(row: Rhythm) -> Deal | None:
 @jobs.handler(RHYTHM_JOB, every=6 * 3600)
 def _rhythm_job(payload: dict) -> None:
     """Ритм всех клиентов с заказами: статус меняется с каждым днём без заказа."""
+    from apps.onec import service as onec
     from apps.orders import service as orders
 
+    today = onec.known_day()
     for client_id in orders.purchase_clients():
-        refresh_rhythm(client_id)
+        refresh_rhythm(client_id, today=today)
 
 
 def order_placed(client_id: int, *, by: str = "order") -> Deal | None:

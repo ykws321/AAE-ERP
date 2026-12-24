@@ -32,6 +32,7 @@ import {
   pickLabels,
   goodsPrice,
   linkNote,
+  movesText,
   priceText,
   problemMap,
   textGroups,
@@ -1270,6 +1271,7 @@ export function SettingsPart({
 }
 
 function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; draft: SiteContent }) {
+  const moves = state.prices_moved ?? [];
   return (
     <div className="site-status" role="status">
       <p>
@@ -1282,6 +1284,12 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
         <p className="site-warn">
           {s.unpublished} {state.unpublished.map((part) => s.parts[part] ?? part).join(", ")}
         </p>
+      )}
+      {moves.length > 0 && (
+        <>
+          <p className="site-warn">{s.pricesMoved(moves.length)}</p>
+          <p className="muted">{movesText(moves)}</p>
+        </>
       )}
       {state.draft_by_agent && <p className="muted">{s.byAgent}</p>}
       {state.push_error && (
