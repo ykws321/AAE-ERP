@@ -1222,13 +1222,17 @@ def test_order_views_count_waiting_mine_and_all(client, people, kinds, shop, caf
     new_order(client, cafe)
     new_order(client, cafe)
     # Менеджер видит только свои заказы: 2 черновика ждут его, всего 2.
-    assert client.get(f"{API}/counts").json() == {"attention": 2, "mine": 2, "all": 2}
+    assert client.get(f"{API}/counts").json() == {
+        "attention": 2, "mine": 2, "all": 2, "waiting": 0,
+    }  # fmt: skip
     # Строка списка несёт отсрочку: полоса этапов ставит отгрузку до оплаты.
     rows = client.get(f"{API}/list").json()["items"]
     assert [row["deferral_days"] for row in rows] == [14, 14]
     chat.login(client, people["head"])
     # РОП видит все 3 заказа. Своих нет. Черновики не ждут РОП.
-    assert client.get(f"{API}/counts").json() == {"attention": 0, "mine": 0, "all": 3}
+    assert client.get(f"{API}/counts").json() == {
+        "attention": 0, "mine": 0, "all": 3, "waiting": 0,
+    }  # fmt: skip
     chat.login(client, people["marketer"])
     assert client.get(f"{API}/counts").status_code == 403
 

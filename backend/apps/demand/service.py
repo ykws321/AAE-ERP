@@ -24,6 +24,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.orders import service as orders
 from config.errors import ApiProblem
+from config.text import note_text
 from config.undo import need_undo
 
 from .models import Ask, Docs, Lost, Pair, Waiting
@@ -43,6 +44,7 @@ ARRIVALS_JOB = "demand.arrivals"
 # Срез остатков 1С приходит раз в 5 минут (D-115): проверка прихода идёт так же часто.
 ARRIVALS_EVERY = 300
 OPEN = (Waiting.State.WAITING, Waiting.State.ARRIVED)
+MAX_SUPPLY_NOTE = 200  # как заметка закупа у строки заказа
 
 
 def _need(user) -> None:
@@ -84,6 +86,20 @@ def _amount(data: dict, product) -> Decimal:
 # ---------- Лист ожидания ----------
 
 
+def _open_rows(user):
+    """Открытые записи, которые ведёт сотрудник: свои, а с правом на все заказы — все."""
+    rows = Waiting.objects.filter(state__in=OPEN)
+    return rows if has_action(user, "orders.all") else rows.filter(owner=user)
+
+
+def _lead(user, waiting_id: int) -> Waiting:
+    """Запись под замком. Чужая — «не найдено»: её ведёт свой сотрудник или РОП."""
+    row = Waiting.objects.select_for_update().filter(pk=waiting_id).first()
+    if row is None or (row.owner_id != user.pk and not has_action(user, "orders.all")):
+        raise ApiProblem(404, "not_found")
+    return row
+
+
 def add_waiting(user, data: dict, *, more=False, request=None) -> Waiting:
     """«Сообщить о поступлении». Открытая запись клиента на тот же товар получает новое число.
 
@@ -104,16 +120,33 @@ def add_waiting(user, data: dict, *, more=False, request=None) -> Waiting:
         if row is None:
             row = Waiting.objects.create(client=client, product=product, docs=docs,
                                          quantity=quantity, unit=product.unit, order=order,
-                                         owner=user)  # fmt: skip
+                                         rest=more, owner=user,
+                                         **_supply_of(product.pk, docs))  # fmt: skip
         else:
             if more and not catalog.other_unit(row.unit, product.unit):
                 quantity += row.quantity
             row.quantity, row.unit, row.order = quantity, product.unit, order or row.order
-            row.save(update_fields=["quantity", "unit", "order"])
+            row.rest = more
+            row.save(update_fields=["quantity", "unit", "order", "rest"])
     record("demand.waiting_added", actor=user, request=request, obj=row,
            data={"client": client.pk, "product": product.pk, "quantity": str(quantity),
                  "docs": docs})  # fmt: skip
     return row
+
+
+def _supply_of(product_id: int, docs: str) -> dict:
+    """Ответ закупа о товаре верен и для нового клиента: второй раз закуп не спрашивают."""
+    known = Waiting.objects.filter(product_id=product_id, docs=docs, state=Waiting.State.WAITING)
+    row = known.exclude(supply="").order_by("-supply_at").first()
+    names = ("supply", "supply_note", "supply_at", "supply_by")
+    return {name: getattr(row, name) for name in names} if row else {}
+
+
+def _wait_on(row: Waiting) -> None:
+    """Запись снова ждёт товар. Закуп мог ответить о нём, пока она стояла закрытой."""
+    row.state, row.arrived_at, row.task = Waiting.State.WAITING, None, None
+    for name, value in _supply_of(row.product_id, row.docs).items():
+        setattr(row, name, value)
 
 
 def join_clients(source_id: int, target_id: int) -> list[list[int]]:
@@ -198,48 +231,109 @@ def close_waiting(user, waiting_id: int, *, done: bool, request=None) -> Waiting
     """Клиенту сообщили о приходе (done) или запись снята. Закрывает свой сотрудник или РОП."""
     _need(user)
     with transaction.atomic():
-        row = Waiting.objects.select_for_update().filter(pk=waiting_id).first()
-        if row is None or (row.owner_id != user.pk and not has_action(user, "orders.all")):
-            raise ApiProblem(404, "not_found")
+        row = _lead(user, waiting_id)
         if row.state not in OPEN:
             raise ApiProblem(409, "waiting_closed")
-        row.state = Waiting.State.DONE if done else Waiting.State.CANCELLED
-        row.closed_at, row.closed_by = timezone.now(), user
-        row.save(update_fields=["state", "closed_at", "closed_by"])
+        _finish(row, Waiting.State.DONE if done else Waiting.State.CANCELLED, user)
     record("demand.waiting_closed", actor=user, request=request, obj=row,
            data={"state": row.state})  # fmt: skip
     return row
+
+
+def _finish(row: Waiting, state: str, actor=None) -> None:
+    """Запись закрыта — и её задача в сделке тоже: 1 дело не стоит в 2 списках (D-312)."""
+    row.state, row.closed_at, row.closed_by = state, timezone.now(), actor
+    row.save(update_fields=["state", "closed_at", "closed_by"])
+    if row.task_id:
+        deals.settle_task(row.task_id, done=state == Waiting.State.DONE, actor=actor)
+
+
+def task_finished(task_id: int, actor) -> None:
+    """«Готово» у задачи «Товар пришёл»: клиенту сообщили — запись закрыта."""
+    row = Waiting.objects.select_for_update().filter(task_id=task_id, state__in=OPEN).first()
+    if row is not None:
+        row.state, row.closed_at, row.closed_by = Waiting.State.DONE, timezone.now(), actor
+        row.save(update_fields=["state", "closed_at", "closed_by"])
+        record("demand.waiting_closed", actor=actor, obj=row, data={"state": row.state})
+
+
+def task_reopened(task_id: int, actor) -> None:
+    """«Вернуть» у той же задачи: клиент о товаре ещё не знает. Клиента записали заново —
+    прежняя запись остаётся закрытой."""
+    row = Waiting.objects.select_for_update().filter(
+        task_id=task_id, state=Waiting.State.DONE
+    ).first()  # fmt: skip
+    if row is None or _twin(row):
+        return
+    row.state, row.closed_at, row.closed_by = Waiting.State.ARRIVED, None, None
+    row.save(update_fields=["state", "closed_at", "closed_by"])
+    record("demand.waiting_reopened", actor=actor, obj=row)
+
+
+def _twin(row: Waiting) -> bool:
+    """У клиента уже есть другая открытая запись на этот товар."""
+    same = Waiting.objects.filter(client_id=row.client_id, product_id=row.product_id)
+    return same.filter(docs=row.docs, state__in=OPEN).exists()
 
 
 def reopen_waiting(user, waiting_id: int, *, request=None) -> Waiting:
     """«Вернуть» после «Сообщили» и «Снять»: запись снова ждёт или снова «товар пришёл» (D-237)."""
     _need(user)
     with transaction.atomic():
-        row = Waiting.objects.select_for_update().filter(pk=waiting_id).first()
-        if row is None or (row.owner_id != user.pk and not has_action(user, "orders.all")):
-            raise ApiProblem(404, "not_found")
+        row = _lead(user, waiting_id)
         if row.state in OPEN:
             raise ApiProblem(409, "undo_gone")
         need_undo(user, row.closed_by_id, row.closed_at)
-        same = Waiting.objects.filter(client_id=row.client_id, product_id=row.product_id)
-        if same.filter(docs=row.docs, state__in=OPEN).exists():  # клиента записали заново
+        if _twin(row):  # клиента записали заново
             raise ApiProblem(409, "undo_gone")
-        row.state = Waiting.State.ARRIVED if row.arrived_at else Waiting.State.WAITING
+        if row.arrived_at:
+            row.state = Waiting.State.ARRIVED
+        else:
+            _wait_on(row)
         row.closed_at, row.closed_by = None, None
-        row.save(update_fields=["state", "closed_at", "closed_by"])
+        row.save()
+        if row.task_id:
+            deals.unsettle_task(row.task_id)
     record("demand.waiting_reopened", actor=user, request=request, obj=row)
     return row
 
 
 def waiting(user, *, client_id: int | None = None) -> list[dict]:
-    """Открытые записи: клиента (форма заказа) или свои (экран дня). Пришедшие — выше."""
-    rows = Waiting.objects.filter(state__in=OPEN).select_related("client", "product")
+    """Открытые записи: клиента (форма заказа, карточка) или свои (экран дня). Пришедшие — выше."""
+    rows = Waiting.objects.filter(state__in=OPEN)
     rows = rows.filter(client_id=client_id) if client_id is not None else rows.filter(owner=user)
-    rows = sorted(rows, key=lambda row: (row.state != Waiting.State.ARRIVED, -row.pk))
-    return [waiting_out(row) for row in rows]
+    return _out(user, rows)
 
 
-def waiting_out(row: Waiting) -> dict:
+def waiting_all(user) -> list[dict]:
+    """«Заказы» → «Ждут товар»: кто и чего ждёт (D-312). Менеджер видит свои записи, РОП — все."""
+    _need(user)
+    return _out(user, _open_rows(user))
+
+
+def waiting_count(user) -> int:
+    return _open_rows(user).count() if has_action(user, "orders.work") else 0
+
+
+def _out(user, rows) -> list[dict]:
+    rows = list(rows.select_related("client", "product", "owner", "supply_by", "order"))
+    rows.sort(key=lambda row: (row.state != Waiting.State.ARRIVED, row.pk))
+    free = _free(rows)
+    live = catalog.order_products({row.product_id for row in rows})
+    # Заказ открывает только тот, кто его видит: ссылка в отказ хуже, чем её нет.
+    mine = orders.openable(user, [row.order_id for row in rows if row.order_id])
+    everyone = has_action(user, "orders.all")
+    return [_row_out(row, user.pk, everyone=everyone, free=free.get(row.pk),
+                     gone=row.product_id not in live, seen=row.order_id in mine)
+            for row in rows]  # fmt: skip
+
+
+def waiting_out(user, row: Waiting) -> dict:
+    return _out(user, Waiting.objects.filter(pk=row.pk))[0]
+
+
+def _row_out(row: Waiting, me: int, *, everyone: bool, free: Decimal | None, gone: bool,
+             seen: bool) -> dict:  # fmt: skip
     return {
         "id": row.pk,
         "client_id": row.client_id,
@@ -249,16 +343,208 @@ def waiting_out(row: Waiting) -> dict:
         "unit": row.unit or row.product.unit,
         "quantity": row.quantity,
         "docs": row.docs,
-        "order_id": row.order_id,
+        "order_id": row.order_id if seen else None,
+        "order_stage": row.order.stage if seen else "",
+        "rest": row.rest,
         "state": row.state,
         "created_at": row.created_at,
         "arrived_at": row.arrived_at,
+        "owner": orders.person(row.owner),
+        "mine": row.owner_id == me,
+        "can_close": everyone or row.owner_id == me,
+        # Единицу товара сменила 1С: число остатка с единицей записи было бы неправдой.
+        "free": None if catalog.other_unit(row.unit, row.product.unit) else free,
+        "gone": gone,
+        "supply": row.supply,
+        "supply_note": row.supply_note,
+        "supply_at": row.supply_at,
+        "supply_by": orders.person(row.supply_by),
     }
 
 
+def _free(rows) -> dict[int, Decimal]:
+    """Сколько товара свободно для клиента каждой записи. Его же заказ держит товар для него:
+    раньше такой заказ съедал весь приход, и менеджер о товаре не узнавал (D-312). Остатков 1С
+    нет — пусто."""
+    own = orders.own_reserve({row.order_id for row in rows if row.order_id})
+    out = {}
+    for docs in sorted({row.docs for row in rows}):
+        part = [row for row in rows if row.docs == docs]
+        view = orders.stock_view([SimpleNamespace(product_id=row.product_id) for row in part], docs)
+        for row in part:
+            held = view.get(row.product_id)
+            if held is not None:
+                out[row.pk] = held[1] + own.get((row.order_id, row.product_id), Decimal(0))
+    return out
+
+
 def arrived_count(user) -> int:
-    """Экран дня: товар пришёл, клиенту ещё не сообщили."""
-    return Waiting.objects.filter(owner=user, state=Waiting.State.ARRIVED).count()
+    """Экран дня: товар пришёл или закупа не будет, а клиент об этом ещё не знает."""
+    news = Q(state=Waiting.State.ARRIVED)
+    news |= Q(state=Waiting.State.WAITING, supply=Waiting.Supply.REFUSED)
+    return Waiting.objects.filter(news, owner=user).count()
+
+
+def order_waiting(user, waiting_id: int, *, request=None) -> int:
+    """«Создать заказ» из записи: черновик с этим товаром (D-312). Черновик, в котором клиент
+    просил товар, ещё стоит — открывается он, второго заказа нет. Отдаёт номер заказа."""
+    _need(user)
+    with transaction.atomic():
+        row = _lead(user, waiting_id)
+        if row.state not in OPEN:
+            raise ApiProblem(409, "waiting_closed")
+        if row.owner_id != user.pk:
+            raise ApiProblem(403, "forbidden")  # заказ стал бы заказом РОП, а не менеджера
+        if row.order is not None and row.order.stage == "draft":
+            if orders.openable(user, [row.order_id]):
+                return row.order_id
+        product = _product(row.product_id)
+        if catalog.other_unit(row.unit, product.unit):
+            raise ApiProblem(422, "unit_changed")
+        order, _ = orders.create(user, row.client_id, request=request)
+        orders.update(user, order.pk, {
+            "docs": row.docs,
+            "lines": [{"product_id": row.product_id, "quantity": str(row.quantity)}],
+        }, request=request)  # fmt: skip
+        row.order, row.rest = order, False
+        row.save(update_fields=["order", "rest"])
+    return order.pk
+
+
+def order_took(order, lines, *, shipped=False) -> None:
+    """Клиент заказал то, чего ждал: запись закрывается сама (D-312). Заказали меньше — клиент
+    ждёт остаток. Товара под заказ ещё нет — запись стоит: о приходе скажет она. Отгрузка
+    закрывает её в любом случае."""
+    theirs = Waiting.objects.select_for_update().filter(
+        client_id=order.client_id, docs=order.docs,
+        product_id__in=[line.product_id for line in lines],
+    )  # fmt: skip
+    # О приходе клиенту написала CRM, и он заказал: задача «Товар пришёл» сделана.
+    for row in theirs.filter(state=Waiting.State.DONE, task__state="open"):
+        _finish(row, Waiting.State.DONE, order.owner)
+    rows = theirs.filter(state__in=OPEN)
+    # Остаток уменьшенного заказа клиент ждёт сверх него: сам заказ его не закрывает.
+    rows = [row for row in rows if not (row.rest and row.order_id == order.pk)]
+    if not rows:
+        return
+    asked = {line.product_id: line for line in lines}
+    free = {} if shipped else _free_with(order, rows)
+    for row in rows:
+        line = asked[row.product_id]
+        if catalog.other_unit(row.unit, line.unit):
+            continue
+        took = min(line.quantity, row.quantity)
+        if row.pk in free and free[row.pk] < took:
+            continue
+        left = row.quantity - took
+        if left > 0:
+            row.quantity, row.rest, row.order = left, True, order
+            row.save(update_fields=["quantity", "rest", "order"])
+        else:
+            _finish(row, Waiting.State.DONE, order.owner)
+        record("demand.waiting_ordered", obj=row,
+               data={"order": order.pk, "left": str(left)})  # fmt: skip
+
+
+def _free_with(order, rows) -> dict[int, Decimal]:
+    """Свободный остаток для записей, если товар держит этот заказ."""
+    lines = [SimpleNamespace(product_id=row.product_id) for row in rows]
+    view = orders.stock_view(lines, order.docs, exclude=order.pk)
+    return {row.pk: view[row.product_id][1] for row in rows if row.product_id in view}
+
+
+# ---------- Закуп: чего ждут клиенты (D-312) ----------
+
+
+def _need_supply(user) -> None:
+    if not has_action(user, "orders.purchase"):
+        raise ApiProblem(403, "forbidden")
+
+
+def _supply_rows():
+    """Записи, по которым закуп ещё может помочь. Товар с отметкой склада «Товара нет» уже стоит
+    в задачах закупа строкой заказа: второй раз он не нужен."""
+    listed = orders.purchase_products()
+    rows = Waiting.objects.filter(state=Waiting.State.WAITING).select_related(
+        "product", "client", "supply_by"
+    )
+    return [row for row in rows if (row.order_id, row.product_id) not in listed or row.rest]
+
+
+def waiting_sums() -> dict[int, Decimal]:
+    """Сколько каждого товара ждут клиенты — для отчёта «Что закупить». Запись в прежней единице
+    товара не в счёт: её с остатком не сложить."""
+    out: dict[int, Decimal] = {}
+    rows = Waiting.objects.filter(state=Waiting.State.WAITING).select_related("product")
+    for row in rows:
+        if not catalog.other_unit(row.unit, row.product.unit):
+            out[row.product_id] = out.get(row.product_id, Decimal(0)) + row.quantity
+    return out
+
+
+def supply_count() -> int:
+    """Экран дня закупа: товары, о которых он ещё не ответил."""
+    rows = _supply_rows()
+    known = {(row.product_id, row.docs) for row in rows if row.supply}
+    return len({(row.product_id, row.docs) for row in rows} - known)
+
+
+def supply_list(user) -> list[dict]:
+    """Чего ждут клиенты, по товарам: сколько, сколько клиентов, с какого дня. Без ответа — выше,
+    старые — выше."""
+    _need_supply(user)
+    found: dict[tuple, list[Waiting]] = {}
+    for row in _supply_rows():
+        found.setdefault((row.product_id, row.docs), []).append(row)
+    out = []
+    for (product_id, docs), rows in found.items():
+        last = max(rows, key=lambda row: (bool(row.supply), row.pk))
+        units = {row.unit or row.product.unit for row in rows}
+        # 100 кг и 3 шт не складываются: у товара сменилась единица.
+        same = len(units) == 1
+        out.append({
+            "product_id": product_id,
+            "product": last.product.name,
+            "code": last.product.code,
+            "docs": docs,
+            "unit": units.pop() if same else "",
+            "quantity": sum(row.quantity for row in rows) if same else None,
+            "clients": len({row.client_id for row in rows}),
+            "since": min(row.created_at for row in rows),
+            "supply": last.supply,
+            "note": last.supply_note,
+            "supply_at": last.supply_at,
+            "supply_by": orders.person(last.supply_by),
+        })  # fmt: skip
+    return sorted(out, key=lambda row: (bool(row["supply"]), row["since"]))
+
+
+def set_supply(user, product_id: int, *, docs: str, supply: str, note: str = "",
+               request=None) -> list[dict]:  # fmt: skip
+    """Ответ закупа по товару: «Заказали», «Не закупаем» с причиной или отметка снята. Его видят
+    менеджеры всех клиентов, которые ждут этот товар."""
+    _need_supply(user)
+    _docs(docs)
+    if supply not in ("", *Waiting.Supply.values):
+        raise ApiProblem(422, "bad_supply")
+    note = note_text(note, MAX_SUPPLY_NOTE) if supply else ""
+    if supply == Waiting.Supply.REFUSED and not note:
+        raise ApiProblem(422, "note_required")
+    with transaction.atomic():
+        rows = Waiting.objects.select_for_update().filter(
+            product_id=product_id, docs=docs, state=Waiting.State.WAITING
+        )
+        ids = list(rows.values_list("pk", flat=True))
+        if not ids:
+            raise ApiProblem(409, "waiting_closed")
+        Waiting.objects.filter(pk__in=ids).update(
+            supply=supply, supply_note=note, supply_at=timezone.now() if supply else None,
+            supply_by=user if supply else None,
+        )  # fmt: skip
+        product = catalog.order_products([product_id]).get(product_id)
+    record("demand.supply", actor=user, request=request, obj=product,
+           data={"supply": supply or "off", "count": len(ids)})  # fmt: skip
+    return supply_list(user)
 
 
 def waiting_clients(days: int, product_id: int | None = None) -> set[int]:
@@ -271,31 +557,52 @@ def waiting_clients(days: int, product_id: int | None = None) -> set[int]:
 
 @jobs.handler(ARRIVALS_JOB, every=ARRIVALS_EVERY)
 def _arrivals_job(payload: dict) -> None:
-    """Приход: свободный остаток 1С покрывает запись. Менеджер получает задачу по сделке."""
-    rows = list(Waiting.objects.filter(state=Waiting.State.WAITING).select_related("product"))
-    for docs in sorted({row.docs for row in rows}):
-        part = [row for row in rows if row.docs == docs]
-        view = orders.stock_view([SimpleNamespace(product_id=row.product_id) for row in part], docs)
-        for row in part:
-            held = view.get(row.product_id)
-            # Единица 1С уже другая: 100 кг со штуками не сравнить. Есть остаток — товар пришёл.
-            other = catalog.other_unit(row.unit, row.product.unit)
-            if held is None or held[1] <= 0 or (not other and held[1] < row.quantity):
+    """Приход: свободный остаток 1С покрывает запись. Менеджер получает задачу по сделке. Товар
+    разобрали раньше, чем клиенту сказали, — запись снова ждёт (D-312)."""
+    rows = list(Waiting.objects.filter(state__in=OPEN).select_related("product", "owner"))
+    free = _free(rows)
+    for row in rows:
+        have = free.get(row.pk)
+        if have is None:
+            continue
+        if row.state == Waiting.State.ARRIVED:
+            if have <= 0:
+                _sold_again(row)
+            continue
+        # Единица 1С уже другая: 100 кг со штуками не сравнить. Есть остаток — товар пришёл.
+        other = catalog.other_unit(row.unit, row.product.unit)
+        if have <= 0 or (not other and have < row.quantity):
+            continue
+        with transaction.atomic():
+            # Запись могли снять между выборкой и замком.
+            fresh = _still(row, Waiting.State.WAITING)
+            if fresh is None:
                 continue
-            with transaction.atomic():
-                fresh = (
-                    Waiting.objects.select_for_update()
-                    .filter(pk=row.pk, state=Waiting.State.WAITING)
-                    .first()
-                )
-                # Запись могли снять между выборкой и замком.
-                if fresh is None:
-                    continue
-                fresh.state, fresh.arrived_at = Waiting.State.ARRIVED, timezone.now()
-                fresh.save(update_fields=["state", "arrived_at"])
-            deals.agent_task(row.client_id, f"Товар пришёл, клиент ждёт: {row.product.name}",
-                             minutes=60, fallback=row.owner)  # fmt: skip
-            record("demand.arrived", obj=fresh, data={"free": str(held[1])})
+            task = deals.agent_task(row.client_id, f"Товар пришёл, клиент ждёт: {row.product.name}",
+                                    minutes=60, fallback=row.owner)  # fmt: skip
+            fresh.state, fresh.arrived_at, fresh.task = Waiting.State.ARRIVED, timezone.now(), task
+            # Ответ закупа был об этом приходе: разберут товар — закуп спросят заново.
+            fresh.supply, fresh.supply_note, fresh.supply_at, fresh.supply_by = "", "", None, None
+            fresh.save(update_fields=["state", "arrived_at", "task", "supply", "supply_note",
+                                      "supply_at", "supply_by"])  # fmt: skip
+        record("demand.arrived", obj=fresh, data={"free": str(have)})
+
+
+def _still(row: Waiting, state: str) -> Waiting | None:
+    return Waiting.objects.select_for_update().filter(pk=row.pk, state=state).first()
+
+
+def _sold_again(row: Waiting) -> None:
+    """Менеджер ещё не сказал клиенту, а товара уже нет: звать клиента не на что."""
+    with transaction.atomic():
+        fresh = _still(row, Waiting.State.ARRIVED)
+        if fresh is None:
+            return
+        if fresh.task_id:
+            deals.settle_task(fresh.task_id, done=False)
+        _wait_on(fresh)
+        fresh.save()
+    record("demand.sold_again", obj=fresh)
 
 
 def arrival_facts(since, until) -> list[dict]:
@@ -326,6 +633,7 @@ def mark_told(waiting_id: int) -> bool:
         )
         if row is None:
             return False
+        # Задача остаётся: клиент о товаре знает, а заказ оформляет менеджер (D-186).
         row.state, row.closed_at = Waiting.State.DONE, timezone.now()
         row.save(update_fields=["state", "closed_at"])
     record("demand.told", obj=row, data={"by": "auto_message"})

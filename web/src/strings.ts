@@ -284,6 +284,7 @@ export const t = {
     too_many_substitutes: "У товара может быть не больше 10 замен.",
     bad_substitute: "Замена\u00a0— другой активный товар из каталога, не копия кода\u00a01С.",
     waiting_closed: "Запись листа ожидания уже закрыта.",
+    bad_supply: "Выберите ответ: заказали или не закупаем.",
     lost_name_required: "Введите название товара, как его назвал клиент.",
     purchase_closed: "Закуп по этой строке уже отмечен.",
     warehouse_marks: "Склад работает в CRM: «Отгружен» и «Товара нет» отмечает склад.",
@@ -2577,6 +2578,7 @@ export const t = {
     tabs: {
       attention: "Ждут вас",
       mine: "Мои заказы",
+      waiting: "Ждут товар",
       list: "Все заказы",
       board: "По этапам",
     },
@@ -3733,6 +3735,7 @@ export const t = {
     unit: "Единица",
     // Перенос перед «в 1С»: в таблице на 13 колонок подпись встаёт в 2 строки.
     stock_qty: "Остаток в\u00a01С",
+    waiting_qty: "Ждут клиенты",
     sum_4w: "Прогноз на 4\u00a0недели",
     trend: "Изменение спроса",
     signal: "Признак",
@@ -4755,6 +4758,8 @@ export const t = {
   // Подпись поля в подробностях записи (T62): код поля остаётся в базе, человек читает слово.
   auditFields: {
     fields: "Поля",
+    supply: "Ответ закупа",
+    left: "Ещё ждёт",
     role: "Роль",
     old: "Было",
     new: "Стало",
@@ -5019,6 +5024,9 @@ export const t = {
     "demand.waiting_reopened": "Запись листа ожидания возвращена",
     "demand.ask_dismissed": "Вопрос о товаре закрыт: не спрос",
     "demand.told": "Клиенту сообщили о приходе: запись закрыта",
+    "demand.waiting_ordered": "Клиент заказал то, чего ждал",
+    "demand.sold_again": "Товар разобрали раньше, чем сказали клиенту",
+    "demand.supply": "Ответ закупа о товаре, которого ждут",
     "demand.lost_logged": "Записан отказ клиента",
     "campaigns.approved": "Кампанию утвердил РОП",
     "campaigns.auto_changed": "Автосообщение изменено",
@@ -6172,6 +6180,40 @@ export const t = {
     substitutes: (names: string[]) => `Замены: ${names.join(", ")}`,
   },
   // Замены, лист ожидания, упущенный спрос (S35, D-141).
+  // Лист ожидания (T62, круг 93, D-312): кто и чего ждёт.
+  waits: {
+    news: "Ответьте клиенту о\u00a0товаре",
+    inClient: "Ждёт товар",
+    search: "Клиент, товар, менеджер",
+    count: (count: number) => `Записей:\u00a0${formatCount(count)}`,
+    none: "Товар никто не ждёт.",
+    noneHint:
+      "Клиент встаёт сюда кнопкой «Сообщить о поступлении»: в черновике заказа, где товара не хватает, и в вопросе о товаре на «Моём дне».",
+    notFound: "Ничего не найдено.",
+    notFoundHint: "Измените поиск.",
+    since: "ждёт с",
+    noOwner: "без менеджера",
+    order: "Создать заказ",
+    gone: "Товара больше нет в\u00a01С: предложите замену",
+    part: (free: string, unit: string) =>
+      `Свободно только ${withUnit(free, unit)}: предложите часть`,
+    free: (free: string, unit: string) => `свободно ${withUnit(free, unit)}`,
+    now: (free: string, unit: string) => `Сейчас свободно ${withUnit(free, unit)}`,
+    sold: "Товар пришёл, но его уже разобрали",
+    silent: "Закуп ещё не ответил",
+    hint: "Здесь клиенты, которым не хватило товара. Закупщик видит этот список по товарам и отвечает: заказали или не закупаем. Когда товар придёт, запись встанет на «Мой день» менеджера. Заказ клиента закрывает её сам.",
+    refused: (note: string) => `Закупать не будут: ${note}`,
+    // Журнал действий: чем кончилась запись и что стало с ответом закупа.
+    ends: { done: "Клиенту сообщили", cancelled: "Снята" } as Record<string, string>,
+    answerOff: { off: "Ответ снят" } as Record<string, string>,
+    // Черновики сообщений клиенту: менеджер правит их перед отправкой.
+    draftPart: (product: string, free: string, unit: string) =>
+      `Здравствуйте! Вы ждёте товар ${quoted(product)}. Сейчас есть ${withUnit(free, unit)}. Отложить для вас?`,
+    draftNone: (product: string) =>
+      `Здравствуйте! Вы ждёте товар ${quoted(product)}. Его не будет. Подобрать замену?`,
+    draftSoon: (product: string) =>
+      `Здравствуйте! Вы ждёте товар ${quoted(product)}. Он заказан у поставщика. Напишу, когда придёт.`,
+  },
   demand: {
     substitutes: "Замены:",
     substitute: (name: string, free: string, unit: string) =>
@@ -6193,7 +6235,6 @@ export const t = {
       price: "Цена",
       term: "Срок",
     } as Record<string, string>,
-    arrived: "Товар пришёл",
     arrivedLine: (product: string, quantity: string, unit: string) =>
       `${product}:\u00a0${withUnit(quantity, unit)}`,
     arrivedAt: (moment: string) => `пришёл ${moment}`,
@@ -6273,6 +6314,28 @@ export const t = {
     askHint: "Отказ попадёт в отчёт «Товары» для закупа.",
     askDocs: "Документы",
     askDrop: "Не спрос",
+    // Вопрос о товаре стал записью листа ожидания (T62, круг 93).
+    waitTitle: (name: string) => `Клиент ждёт: ${name}`,
+    waitHint: "Клиент встанет в «Заказы»\u00a0→ «Ждут товар». CRM скажет вам, когда товар придёт.",
+    waitSave: "Записать",
+    // Чего ждут клиенты: экран закупа (D-312).
+    supply: "Ждут клиенты",
+    supplyClients: (count: number) => `клиентов:\u00a0${formatCount(count)}`,
+    supplySince: "ждут с",
+    supplyNo: "Не закупаем",
+    supplyRefused: (moment: string, who: string, note: string) =>
+      [`не закупаем, ответ ${moment}`, who, note].filter(Boolean).join(DOT),
+    supplyTitle: (product: string) => `Клиенты ждут: ${product}`,
+    supplyAnswer: "Ответ",
+    supplyAnswers: {
+      ordered: "Заказали у\u00a0поставщика",
+      refused: "Не закупаем",
+    } as Record<string, string>,
+    supplyHint: "Ответ увидят менеджеры этих клиентов. О приходе товара CRM скажет им сама.",
+    supplyNoHint: "Менеджеры увидят причину на «Моём дне» и ответят клиентам.",
+    supplyNote: "Когда придёт товар",
+    supplyReason: "Причина",
+    supplySave: "Сохранить ответ",
     askMore: (count: number) => `Показать ещё\u00a0${formatCount(count)}`,
     askOpen: "Диалог",
   },

@@ -34,6 +34,45 @@ class WaitingOut(Schema):
     state: str
     created_at: datetime
     arrived_at: datetime | None
+    order_stage: str
+    # Клиент ждёт это сверх заказа order_id: заказ товара не закроет.
+    rest: bool
+    owner: str
+    mine: bool
+    can_close: bool
+    # Свободно в 1С для этого клиента. Пусто — остатков в CRM нет.
+    free: Decimal | None
+    gone: bool
+    supply: str
+    supply_note: str
+    supply_at: datetime | None
+    supply_by: str
+
+
+class WaitingOrderOut(Schema):
+    order_id: int
+
+
+class SupplyIn(Schema):
+    docs: str
+    # ordered — заказали, refused — не закупаем, пусто — отметка снята.
+    supply: str
+    note: str = ""
+
+
+class SupplyOut(Schema):
+    product_id: int
+    product: str
+    code: str
+    docs: str
+    unit: str
+    quantity: Decimal | None
+    clients: int
+    since: datetime
+    supply: str
+    note: str
+    supply_at: datetime | None
+    supply_by: str
 
 
 class LostIn(Schema):
@@ -65,7 +104,40 @@ def waiting(request, client_id: int | None = None):
 @require_section("orders")
 @require_action("orders.work")
 def add_waiting(request, body: WaitingIn):
-    return service.waiting_out(service.add_waiting(request.user, body.dict(), request=request))
+    row = service.add_waiting(request.user, body.dict(), request=request)
+    return service.waiting_out(request.user, row)
+
+
+@router.get("/waiting/all", response=list[WaitingOut])
+@require_section("orders")
+@require_action("orders.work")
+def waiting_all(request):
+    """Кто и чего ждёт: свои записи, у РОП — все."""
+    return service.waiting_all(request.user)
+
+
+@router.post("/waiting/{waiting_id}/order", response=WaitingOrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def waiting_order(request, waiting_id: int):
+    """Черновик заказа с товаром, которого клиент ждал."""
+    return {"order_id": service.order_waiting(request.user, waiting_id, request=request)}
+
+
+@router.get("/supply", response=list[SupplyOut])
+@require_section("orders")
+@require_action("orders.purchase")
+def supply(request):
+    """Чего ждут клиенты, по товарам: список закупа."""
+    return service.supply_list(request.user)
+
+
+@router.post("/supply/{product_id}", response=list[SupplyOut])
+@require_section("orders")
+@require_action("orders.purchase")
+def set_supply(request, product_id: int, body: SupplyIn):
+    return service.set_supply(request.user, product_id, docs=body.docs, supply=body.supply,
+                              note=body.note, request=request)  # fmt: skip
 
 
 @router.post("/waiting/{waiting_id}/done", response=WaitingOut)
@@ -73,18 +145,16 @@ def add_waiting(request, body: WaitingIn):
 @require_action("orders.work")
 def waiting_done(request, waiting_id: int):
     """Клиенту сообщили о приходе."""
-    return service.waiting_out(
-        service.close_waiting(request.user, waiting_id, done=True, request=request)
-    )
+    row = service.close_waiting(request.user, waiting_id, done=True, request=request)
+    return service.waiting_out(request.user, row)
 
 
 @router.post("/waiting/{waiting_id}/cancel", response=WaitingOut)
 @require_section("orders")
 @require_action("orders.work")
 def waiting_cancel(request, waiting_id: int):
-    return service.waiting_out(
-        service.close_waiting(request.user, waiting_id, done=False, request=request)
-    )
+    row = service.close_waiting(request.user, waiting_id, done=False, request=request)
+    return service.waiting_out(request.user, row)
 
 
 @router.post("/waiting/{waiting_id}/reopen", response=WaitingOut)
@@ -92,7 +162,8 @@ def waiting_cancel(request, waiting_id: int):
 @require_action("orders.work")
 def waiting_reopen(request, waiting_id: int):
     """«Вернуть»: свой шаг, в течение часа."""
-    return service.waiting_out(service.reopen_waiting(request.user, waiting_id, request=request))
+    row = service.reopen_waiting(request.user, waiting_id, request=request)
+    return service.waiting_out(request.user, row)
 
 
 # ---------- Подсказки спроса (S80) ----------
@@ -136,6 +207,8 @@ class AskOut(Schema):
 class AskIn(Schema):
     # true — записать отказ в упущенный спрос, false — это не спрос.
     log: bool
+    # true — клиент ждёт товар: запись листа ожидания.
+    wait: bool = False
     quantity: str | None = None
     docs: str | None = None
 

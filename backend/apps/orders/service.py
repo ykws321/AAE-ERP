@@ -681,10 +681,28 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None,
     2 базах резерв «с документами» — только заказы с документами: общий склад не в счёт.
 
     Резерв снят (D-306) — товар свободен. Оплаченный заказ и собранная коробка держат его всегда."""
+    rows = _holding().filter(product_id__in=list(product_ids))
+    if not every_mode and (catalog.two_bases() or not catalog.shared_stock()):
+        rows = rows.filter(order__docs=docs)
+    rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
+    return {row["product_id"]: row["total"] for row in rows}
+
+
+def own_reserve(order_ids) -> dict[tuple[int, int], Decimal]:
+    """Сколько товара держат сами эти заказы: {(заказ, товар): количество}."""
+    if not order_ids:
+        return {}
+    rows = _holding().filter(order_id__in=list(order_ids)).values("order_id", "product_id")
+    rows = rows.annotate(total=Sum("quantity"))
+    return {(row["order_id"], row["product_id"]): row["total"] for row in rows}
+
+
+def _holding():
+    """Строки заказов, которые сейчас держат товар. Правила — в _reserved."""
     rows = Line.objects.filter(
         Q(order__reserve_released_at=None) | Q(order__paid_at__isnull=False)
         | Q(order__packed_at__isnull=False),
-        product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None,
+        order__stage__in=HELD, order__shipped_at=None,
     )  # fmt: skip
     read_at = onec.last_read_at()
     if read_at is not None:
@@ -693,10 +711,7 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None,
         done = ledger.sale_totals(drafts.values())
         posted = posted.exclude(pk__in=[pk for pk, ref in drafts.items() if ref not in done])
         rows = rows.exclude(order_id__in=posted.values("order_id"))
-    if not every_mode and (catalog.two_bases() or not catalog.shared_stock()):
-        rows = rows.filter(order__docs=docs)
-    rows = rows.exclude(order_id=exclude).values("product_id").annotate(total=Sum("quantity"))
-    return {row["product_id"]: row["total"] for row in rows}
+    return rows
 
 
 # Сверка CRM и 1С (A-033): заказы за столько дней; документ без проведения дольше суток — сигнал.
@@ -1096,8 +1111,11 @@ def _taken(order: Order) -> int:
 
 def _confirm(order: Order):
     """Заказ подтверждён: система резервирует товар."""
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     _enter(order, Stage.RESERVE)
     _hold(order)
+    demand.order_took(order, list(order.lines.all()))
 
 
 def submit(user, order_id: int, *, request=None) -> Order:
@@ -1974,6 +1992,8 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки.
 
     Склад не работает в CRM (D-148) — отгрузку отмечает отдел продаж по своему заказу."""
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     _need_ship(user)
     note = note_text(note, MAX_NOTE)
     with transaction.atomic():
@@ -1993,6 +2013,7 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
             order.due_on = timezone.localdate() + timedelta(days=order.deferral_days)
             _enter(order, Stage.PAYMENT)
         order.save()
+        demand.order_took(order, list(order.lines.all()), shipped=True)
     record("orders.shipped", actor=user, request=request, obj=order,
            data={"stage": order.stage, "due_on": str(order.due_on or "")})  # fmt: skip
     if order.stage == Stage.CLOSED:
@@ -2125,6 +2146,11 @@ def _purchase_lines() -> list[Line]:
 
 def purchase_task_count() -> int:
     return len(_purchase_lines())
+
+
+def purchase_products() -> set[tuple[int, int]]:
+    """Что уже стоит в задачах закупа: {(заказ, товар)}."""
+    return {(line.order_id, line.product_id) for line in _purchase_lines()}
 
 
 def purchase_tasks(user) -> list[dict]:
@@ -2399,12 +2425,16 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
 
 
 def counts(user) -> dict:
-    """Числа для представлений раздела: ждут действия, мои заказы, все видимые заказы."""
+    """Числа для представлений раздела: ждут действия, мои заказы, все видимые заказы, клиенты
+    в листе ожидания."""
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     rows = visible(user)
     return {
         "attention": len(attention(user)),
         "mine": rows.filter(owner=user).count(),
         "all": rows.count(),
+        "waiting": demand.waiting_count(user),
     }
 
 

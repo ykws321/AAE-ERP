@@ -71,6 +71,8 @@ def day(user) -> dict:
     # Закуп по отметкам «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
     if has_action(user, "orders.purchase"):
         out["purchases"] = orders.purchase_task_count()
+        # Лист ожидания закуп не видел: клиент ждал, а товар никто не заказывал (D-312).
+        out["supply"] = demand.supply_count()
         # Экран закупщика стоял пустым: что пора заказать, было видно только в «Отчётах» (T62).
         if not sales:
             out["to_buy"] = reports.to_buy(user, TO_BUY)

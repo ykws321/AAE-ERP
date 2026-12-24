@@ -173,6 +173,7 @@ describe("сторож места ошибки", () => {
       "./sections/Sessions.tsx",
       "./sections/Site.tsx",
       "./sections/SummaryBlock.tsx",
+      "./sections/Waits.tsx",
     ]);
     expect(users.flatMap(([file, text]) => silent(text).map((at) => file + at))).toEqual([]);
   });
@@ -496,14 +497,17 @@ test("«Похожие клиенты»: отказ стоит у своей п�
 });
 
 test("«Мой день»: отказ стоит в карточке, где нажали кнопку", async () => {
-  const { ArrivedBlock, AskBlock } = await import("./sections/Demand");
+  const { AskBlock } = await import("./sections/Demand");
+  const { ArrivedBlock } = await import("./sections/Waits");
   const own = () =>
     errors().map((item) => item.closest("article")?.querySelector("b")?.textContent);
-  for (const [Block, name] of [
-    [AskBlock, t.demand.askDrop],
-    [ArrivedBlock, t.demand.done],
+  // Карточка листа ожидания держит свой отказ, пока его не повторят: соседняя его не стирает.
+  for (const [Block, name, both] of [
+    [AskBlock, t.demand.askDrop, ["Клиент 1"]],
+    [ArrivedBlock, t.demand.done, ["Клиент 1", "Клиент 2"]],
   ] as const) {
-    await show(createElement(Block, { key: name, turn: 0, onChanged: () => undefined }));
+    const parts = { key: name, turn: 0, canWrite: true, onOpen: () => {}, onChanged: () => {} };
+    await show(createElement(Block, parts));
     const pressed = [...document.querySelectorAll("button")].filter(
       (item) => item.textContent === name,
     );
@@ -511,7 +515,7 @@ test("«Мой день»: отказ стоит в карточке, где н�
     await act(async () => pressed[1].click());
     expect(own()).toEqual(["Клиент 2"]);
     await act(async () => pressed[0].click());
-    expect(own()).toEqual(["Клиент 1"]);
+    expect(own()).toEqual(both);
   }
 });
 

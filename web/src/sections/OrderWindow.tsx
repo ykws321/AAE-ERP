@@ -532,6 +532,19 @@ function DraftEditor(props: {
     setDemandBusy(false);
   }
 
+  // Клиент передумал ждать: раньше запись снималась только в день прихода.
+  async function unwait(row: WaitingItem) {
+    setDemandBusy(true);
+    setFault(null);
+    try {
+      await postJson(`/api/v1/demand/waiting/${row.id}/cancel`);
+      setWaiting((rows) => rows.filter((other) => other.id !== row.id));
+    } catch (problem) {
+      setFault({ at: String(row.product_id), text: problemText(problem) });
+    }
+    setDemandBusy(false);
+  }
+
   const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
   // Строка возвращается на своё место. Товар добавили снова — возвращать нечего.
   const moved = movedLines(lines, order.lines_items);
@@ -692,7 +705,7 @@ function DraftEditor(props: {
             const amount = lineAmount(row);
             const item = order.lines_items.find((saved) => saved.product_id === row.product_id);
             const stock = stockText(item, row.unit);
-            const asked = waiting.some(
+            const asked = waiting.find(
               (entry) => entry.product_id === row.product_id && entry.docs === order.docs,
             );
             return (
@@ -818,6 +831,7 @@ function DraftEditor(props: {
                         void replace(index, swap, baseQuantity(row) ?? item.quantity)
                       }
                       onWait={() => void wait(item)}
+                      onUnwait={(row) => void unwait(row)}
                       onLost={() => setLost(item)}
                       refused={<FaultLine fault={fault} at={String(item.product_id)} />}
                     />

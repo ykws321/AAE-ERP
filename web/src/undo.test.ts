@@ -219,9 +219,10 @@ test.each([
       ...{ quantity: "5.000", docs: "with", state: "arrived", arrived_at: AT, owner: "" },
     },
   ];
-  const { ArrivedBlock } = await import("./sections/Demand");
+  const { ArrivedBlock } = await import("./sections/Waits");
   const changed = vi.fn();
-  await show(createElement(ArrivedBlock, { turn: 0, onChanged: changed }));
+  const parts = { turn: 0, canWrite: true, onOpen: () => {}, onChanged: changed };
+  await show(createElement(ArrivedBlock, parts));
   await press(name);
   expect(bar()?.textContent).toContain(said("Проба", "Глазурь"));
   await press(t.undo.back);

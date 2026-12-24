@@ -44,7 +44,7 @@ import type { Fault } from "../ui";
 import ActPart from "./ActPart";
 import { ClaimWindow } from "./Claims";
 import DealWindow from "./DealWindow";
-import { ArrivedBlock, AskBlock, BuyBlock, PurchaseBlock } from "./Demand";
+import { AskBlock, BuyBlock, PurchaseBlock, SupplyBlock } from "./Demand";
 import { FreeLeads } from "./FreeLeads";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
@@ -52,6 +52,7 @@ import { OrderCard } from "./Orders";
 import OrderWindow from "./OrderWindow";
 import { DayBlocks, DayTiles } from "./RoleDay";
 import ClientName from "./ClientName";
+import { ArrivedBlock } from "./Waits";
 import WriteButton from "./WriteButton";
 
 // Главный экран роли. Отдел продаж: просроченные задачи, задачи на сегодня, новые лиды,
@@ -388,7 +389,7 @@ export default function MyDay({ me }: { me: Me }) {
         )}
         {all && role && <DayBlocks day={role} onChanged={reload} />}
         {all && sales && (role?.arrived ?? 0) > 0 && (
-          <ArrivedBlock turn={turn} onChanged={reload} />
+          <ArrivedBlock turn={turn} canWrite={canWrite(me)} onOpen={setOrder} onChanged={reload} />
         )}
         {all && role?.answers && role.answers.length > 0 && (
           <section className="day-block">
@@ -479,6 +480,9 @@ export default function MyDay({ me }: { me: Me }) {
         )}
         {all && role?.purchases != null && (role.purchases > 0 || buys) && (
           <PurchaseBlock turn={turn} onChanged={reload} onOpen={setOrder} showEmpty={buys} />
+        )}
+        {all && role?.supply != null && (role.supply > 0 || buys) && (
+          <SupplyBlock turn={turn} onChanged={reload} />
         )}
         {all && role?.to_buy && <BuyBlock buy={role.to_buy} />}
         {shown("orders") && seesOrders && orders.length > 0 && (

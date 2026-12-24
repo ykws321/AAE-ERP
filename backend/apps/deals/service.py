@@ -683,7 +683,24 @@ def agent_task(
     return task
 
 
+def settle_task(task_id: int, *, done: bool, actor=None) -> None:
+    """Дело, ради которого стояла задача, закрыто в своём разделе: задача сделана или снята."""
+    state = Task.State.DONE if done else Task.State.CANCELLED
+    Task.objects.filter(pk=task_id, state=Task.State.OPEN).update(
+        state=state, done_at=timezone.now(), done_by=_worker(actor) if done else None
+    )
+
+
+def unsettle_task(task_id: int) -> None:
+    """Дело вернули: задача снова открыта. Сделку закрыли — задача ей не нужна."""
+    Task.objects.filter(pk=task_id, deal__result=Deal.Result.OPEN).update(
+        state=Task.State.OPEN, done_at=None, done_by=None
+    )
+
+
 def finish_task(user, task_id: int, *, request=None) -> Task:
+    from apps.demand import service as demand  # спрос зовёт сделки: импорт при вызове
+
     with transaction.atomic():
         task = Task.objects.select_for_update().select_related("deal").filter(pk=task_id).first()
         if task is None or not visible(user).filter(pk=task.deal_id).exists():
@@ -699,6 +716,7 @@ def finish_task(user, task_id: int, *, request=None) -> Task:
             raise ApiProblem(422, "sample_required")
         task.state, task.done_at, task.done_by = Task.State.DONE, timezone.now(), user
         task.save(update_fields=["state", "done_at", "done_by"])
+        demand.task_finished(task.pk, user)
     record("deals.task_done", actor=user, request=request, obj=task.deal, data={"task": task.pk})
     return task
 
@@ -720,6 +738,8 @@ def can_reopen(user, task: Task) -> bool:
 
 def reopen_task(user, task_id: int, *, request=None) -> Task:
     """«Вернуть»: задача снова открыта, срок прежний."""
+    from apps.demand import service as demand  # спрос зовёт сделки: импорт при вызове
+
     with transaction.atomic():
         task = Task.objects.select_for_update().filter(pk=task_id).first()
         if task is None or not visible(user).filter(pk=task.deal_id).exists():
@@ -729,6 +749,7 @@ def reopen_task(user, task_id: int, *, request=None) -> Task:
         need_undo(user, task.done_by_id, task.done_at)
         task.state, task.done_at, task.done_by = Task.State.OPEN, None, None
         task.save(update_fields=["state", "done_at", "done_by"])
+        demand.task_reopened(task.pk, user)
     record("deals.task_reopened", actor=user, request=request, obj=task.deal,
            data={"task": task.pk})  # fmt: skip
     return task

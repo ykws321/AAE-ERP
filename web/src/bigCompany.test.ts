@@ -30,6 +30,7 @@ vi.mock("./api", async (load) => ({
       net.asked.push(query);
       return { total: net.orders, counts: {}, items: rows(query.offset ?? 0, 50) };
     }
+    if (path.endsWith("/demand/waiting")) return [];
     if (path.includes("/orders/clients/"))
       return {
         ...{ terms: null, rhythm: null, debt: "0", overdue: "0", overdue_orders: 0 },

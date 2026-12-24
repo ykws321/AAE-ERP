@@ -64,8 +64,8 @@ const SCREENS: [string, string, object, string][] = [
   ["CarePart", "default", { me, clientId: 3, turn: 0 }, "/samples"],
   ["Claims", "ClaimWindow", { me, claimId: 7, onClose: none }, "/claims/7"],
   ["DealWindow", "default", { me, dealId: 5, onClose: none }, "/deals/5"],
-  ["Demand", "ArrivedBlock", { turn: 0, onChanged: none }, "/demand/waiting"],
   ["Demand", "AskBlock", { turn: 0, onChanged: none }, "/demand/asks"],
+  ["Demand", "SupplyBlock", { turn: 0, onChanged: none }, "/demand/supply"],
   ["ForecastAnalysis", "default", {}, "/reports/forecast/analysis"],
   ["Funnel", "default", { me, round: 0 }, "/deals/board"],
   ["FunnelSettings", "default", { onClose: none }, "/deals/settings"],
@@ -118,10 +118,10 @@ test("«Отчёты»: повтор читает упавший отчёт, а 
 });
 
 test("«Пришёл товар»: рядом с ошибкой не стоит «0», удачное чтение убирает ошибку", async () => {
-  const block = (turn: number) => show("Demand", "ArrivedBlock", { turn, onChanged: none });
+  const block = (turn: number) => show("Waits", "ArrivedBlock", { turn, onChanged: none });
   await block(0);
   await drop("/demand/waiting");
-  expect(document.querySelector("h2")!.textContent).toBe(t.demand.arrived);
+  expect(document.querySelector("h2")!.textContent).toBe(t.waits.news);
   await block(1);
   await answer("/demand/waiting", []);
   expect(text()).toBe("");

@@ -9,7 +9,7 @@ import { formatMetric } from "../reports";
 import { t } from "../strings";
 import type { Leave, Moved, RoleDay } from "../types";
 import { nameText } from "../dialogName";
-import { FaultLine, NoteLine, Tiles } from "../ui";
+import { FaultLine, NoteLine, SectionLink, Tiles } from "../ui";
 import type { Fault } from "../ui";
 import { NOBODY, TransferWindow } from "./TransferWindow";
 
@@ -409,7 +409,12 @@ function Missing(props: { rows: NonNullable<RoleDay["missing"]>; days: number; w
         <span className="num">{rows.length}</span>
       </h2>
       <p className="muted">{rows.length === 0 ? r.missingNone : r.missingHint}</p>
-      {waiting > 0 && <p className="day-line num">{r.waitingList(waiting)}</p>}
+      {waiting > 0 && (
+        <p className="day-line num">
+          {r.waitingList(waiting)}{" "}
+          <SectionLink section="orders" view="waiting" name={t.orders.tabs.waiting} />
+        </p>
+      )}
       <ul className="task-list">
         {rows.map((row) => (
           <li key={row.product_id}>

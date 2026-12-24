@@ -23,7 +23,7 @@ from config.errors import ApiProblem
 from config.undo import need_undo
 
 from .models import Ask, Lost, Pair
-from .service import log_lost, open_asks
+from .service import add_waiting, log_lost, open_asks
 
 PAIRS_JOB = "demand.pairs"
 ASKS_JOB = "demand.asks"
@@ -314,12 +314,19 @@ def asks(user, *, limit: int = 500) -> list[dict]:
 
 
 def decide_ask(user, ask_id: int, data: dict, *, request=None) -> None:
-    """«Записать отказ» — строка упущенного спроса. «Не спрос» — подсказка закрыта."""
+    """«Записать отказ» — строка упущенного спроса. «Сообщить о поступлении» — клиент в листе
+    ожидания (D-312). «Не спрос» — подсказка закрыта."""
     with transaction.atomic():
         row = open_asks(user).select_for_update(of=("self",)).filter(pk=ask_id).first()
         if row is None:
             raise ApiProblem(404, "not_found")
-        if data.get("log"):
+        if data.get("wait"):
+            # Ждать можно только товар каталога: без товара add_waiting откажет.
+            body = {"client_id": row.message.dialog.client_id, "product_id": row.product_id,
+                    "docs": data.get("docs"), "quantity": data.get("quantity")}  # fmt: skip
+            add_waiting(user, body, request=request)
+            row.state = Ask.State.WAITS
+        elif data.get("log"):
             reason = Lost.Reason.NO_STOCK if row.product_id else Lost.Reason.NOT_IN_RANGE
             body = {"client_id": row.message.dialog.client_id, "product_id": row.product_id,
                     "name": row.name, "reason": reason, "docs": data.get("docs"),

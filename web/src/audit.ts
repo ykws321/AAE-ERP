@@ -130,7 +130,7 @@ const WORDS: Record<string, Record<string, string>[]> = {
   claims: [t.claims.status, t.claims.decisions],
   clients: [t.clientStatus],
   deals: [t.dealStages, t.dealFunnels, t.dealSources, t.dealReasons, t.dealOutcomes],
-  demand: [t.demand.reasons, t.demand.pairKinds],
+  demand: [t.demand.reasons, t.demand.pairKinds, t.waits.ends],
   library: [t.libraryKinds],
   orders: [t.orderStages, t.orderFileKinds],
   payments: [t.payments.states, t.payments.methods],
@@ -158,6 +158,7 @@ const KEY_WORDS: Record<string, Record<string, string>[]> = {
   review: [t.agentReviews],
   mode: [t.auditModes],
   provider: [t.auditProviders],
+  supply: [t.demand.supplyAnswers, t.waits.answerOff],
   // Задача этапа не имеет своих слов: сервер называет её кодом «воронка_этап».
   task: [t.dealTasks],
 };
@@ -215,7 +216,7 @@ export function detailText(
     if (known) return known;
     if (DAY.test(item)) return key === "month" ? monthName(item) : formatDate(item);
     if (MONEY.has(key) && /^-?\d+(\.\d+)?$/.test(item)) return `${formatMoney(item)}\u00a0₸`;
-    if (key === "free" || key === "quantity") return plainNumber(item);
+    if (["free", "quantity", "left"].includes(key)) return plainNumber(item);
   }
   if (typeof item === "number") {
     if (key === "size") return t.chat.size(item);
