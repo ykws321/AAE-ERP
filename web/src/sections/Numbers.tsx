@@ -357,6 +357,7 @@ function NumberForm(props: {
                 </option>
               ))}
             </select>
+            {rule === "manual" && <small className="form-hint">{t.chat.ruleManual}</small>}
           </label>
         </div>
         {channel && props.canMode && (

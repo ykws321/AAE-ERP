@@ -271,7 +271,7 @@ def test_sending_follows_the_rules_of_the_number(client, people, line, noon, run
     assert client.get(f"{URL}/{tested['id']}").json()["status"] == "draft"
     made = post_json(client, f"{URL}/{tested['id']}", body(line)).json()  # без варианта Б
     assert (made["text_b"], made["status"]) == ("", "draft")
-    assert made["actions"] == ["edit", "launch"]
+    assert made["actions"] == ["edit", "launch", "stop"]
     started = post_json(client, f"{URL}/{made['id']}/launch").json()
     assert (started["status"], started["size"], started["control_size"]) == ("running", 3, 0)
     assert started["actions"] == ["stop"]
@@ -389,7 +389,9 @@ def test_big_campaign_waits_for_the_head_and_keeps_a_control_group(client, peopl
     assert rows.filter(variant="b").count() == 94 and rows.filter(variant="a").count() == 95
     assert run(noon) == []  # ждёт РОП: не идёт
     login(client, people["head"])
-    assert client.get(f"{URL}/{made['id']}").json()["actions"] == ["approve", "stop"]
+    assert client.get(f"{URL}/{made['id']}").json()["actions"] == [
+        *("approve", "return"),
+    ]
     approved = post_json(client, f"{URL}/{made['id']}/approve").json()
     assert approved["status"] == "running" and approved["approved_by"] == "head@example.kz"
     assert approved["actions"] == ["stop"]
@@ -411,6 +413,80 @@ def test_big_campaign_waits_for_the_head_and_keeps_a_control_group(client, peopl
     assert b["conversion"] is None
     assert run(noon + timedelta(minutes=30)) == []
     assert AuditLog.objects.filter(action="campaigns.stopped").count() == 1
+
+
+def test_head_returns_a_campaign_with_a_reason(client, people, line):
+    """РОП мог только остановить: автор не знал почему и собирал кампанию заново (T62, круг 74)."""
+    for number in range(101):
+        person(line, f"Проба {number:03d}")
+    login(client, people["marketer"])
+    made = f"{URL}/{post_json(client, URL, body(line)).json()['id']}"
+    assert post_json(client, f"{made}/launch").json()["status"] == "approval"
+    assert post_json(client, f"{made}/return", {"note": "Нет"}).status_code == 403
+    login(client, people["head"])
+    for note, code in ((" ", "campaign_note_required"), ("а" * 501, "too_long")):
+        assert post_json(client, f"{made}/return", {"note": note}).json() == {"error": code}
+    back = post_json(client, f"{made}/return", {"note": " Скидку не обещаем "}).json()
+    assert (back["status"], back["return_note"]) == ("draft", "Скидку не обещаем")
+    assert (back["size"], back["control_size"], Recipient.objects.count()) == (0, 0, 0)
+    assert post_json(client, f"{made}/return", {"note": "Ещё"}).json() == {
+        "error": "campaign_stage"
+    }
+    # Автор правит текст, и причина ещё на виду. Новый запуск её снимает и собирает получателей.
+    login(client, people["marketer"])
+    assert post_json(client, made, body(line, text="Без скидки")).json()["return_note"]
+    again = post_json(client, f"{made}/launch").json()
+    assert (again["status"], again["size"], again["return_note"]) == ("approval", 101, "")
+    assert AuditLog.objects.filter(action="campaigns.returned").count() == 1
+
+
+def test_a_draft_can_be_removed(client, people, line):
+    """CRM сама готовит черновики каждый месяц, а убрать лишний было нельзя (T62, круг 74)."""
+    login(client, people["marketer"])
+    made = f"{URL}/{post_json(client, URL, body(line)).json()['id']}"
+    gone = post_json(client, f"{made}/stop").json()
+    assert (gone["status"], gone["size"], gone["actions"]) == ("stopped", 0, [])
+    assert client.get(URL, {"status": "draft"}).json()["items"] == []
+    assert post_json(client, f"{made}/stop").json() == {"error": "campaign_stage"}
+
+
+def test_head_decides_on_the_text_he_sees(client, people, line):
+    """Кампанию вернули, исправили и запустили снова: старое окно РОП её не утверждает."""
+    for number in range(101):
+        person(line, f"Проба {number:03d}")
+    login(client, people["marketer"])
+    made = f"{URL}/{post_json(client, URL, body(line)).json()['id']}"
+    old = post_json(client, f"{made}/launch").json()["updated_at"]
+    login(client, people["head"])
+    fresh = post_json(client, f"{made}/return", {"note": "Без скидки"}).json()["updated_at"]
+    assert fresh != old
+    login(client, people["marketer"])
+    post_json(client, made, body(line, text="Другой текст"))
+    now = post_json(client, f"{made}/launch").json()["updated_at"]
+    login(client, people["head"])
+
+    def decide(step, seen):
+        return post_json(client, f"{made}/{step}", {"note": "Нет"}, HTTP_X_SEEN=seen)
+
+    for step in ("approve", "return"):
+        assert decide(step, old).json() == {"error": "changed_elsewhere"}
+    assert Campaign.objects.get().status == "approval"
+    assert decide("approve", now).json()["status"] == "running"
+
+
+def test_unknown_field_never_reaches_a_client(client, people, line):
+    """«Здравствуйте, {имя}!» уходило клиентам со скобками: кампания поле не проверяла."""
+    person(line, "Проба")
+    login(client, people["head"])
+    bad = {"error": "bad_placeholder"}
+    assert post_json(client, URL, body(line, text="Здравствуйте, {имя}!")).json() == bad
+    assert post_json(client, URL, body(line, text_b="Срок {срок}")).json() == bad
+    made = post_json(client, URL, body(line, text="Ваши цены: {прайс}")).json()
+    # Тексты, записанные до проверки: их ловят запуск и решение РОП.
+    Campaign.objects.update(text="Здравствуйте, {имя}!")
+    assert post_json(client, f"{URL}/{made['id']}/launch").json() == bad
+    Campaign.objects.update(status="approval")
+    assert post_json(client, f"{URL}/{made['id']}/approve").json() == bad
 
 
 def test_head_launches_a_big_campaign_himself(client, people, line):

@@ -29,6 +29,7 @@ const deal = {
   stage: "third",
   next_stages: ["first", "second"],
   needs_terms: "",
+  closed_chat: null,
   missing: [],
   result: "open",
   due_at: "2026-12-23T11:36:00Z",

@@ -390,7 +390,11 @@ def test_tasks_and_my_day(client, staff):
     Task.objects.filter(state="open").update(state="done")
     day = client.get(f"{DEALS}/my-day").json()
     assert ([d["id"] for d in day["idle"]], day["overdue"], day["later"]) == ([deal["id"]], [], 0)
-    assert client.get(f"{DEALS}/board").json()["stages"][0]["deals"][0]["has_task"] is False
+    card = client.get(f"{DEALS}/board").json()["stages"][0]["deals"][0]
+    # «Готово» нажал человек: это не «ждём ответа клиента». Без срока сделка из списка не уходит.
+    assert (card["has_task"], card["waits"]) == (False, False)
+    Deal.objects.update(due_at=None, client_turn=True)
+    assert [d["id"] for d in client.get(f"{DEALS}/my-day").json()["idle"]] == [deal["id"]]
 
 
 # --- Слияние клиентов ----------------------------------------------------------------

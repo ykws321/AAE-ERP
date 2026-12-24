@@ -184,6 +184,80 @@ def test_missing_mark_gives_purchasing_a_task(client, people, kinds, shop, cafe)
     assert [row["line_id"] for row in client.get(f"{API}/purchases").json()] == [line]
 
 
+def test_purchaser_changes_the_date_or_takes_the_mark_back(client, people, kinds, shop, cafe):  # noqa: F811
+    """Поставщик перенёс срок, а заметку «придёт 28.12» было не исправить (T62, круг 74)."""
+    order = confirmed(client, people, kinds, shop, cafe)
+    number, line = order["id"], order["lines_items"][0]["id"]
+    change_url = f"{API}/{number}/purchase-change"
+    chat.login(client, people["storekeeper"])
+    post_json(client, f"{API}/{number}/missing", {"line_id": line})
+    chat.login(client, people["purchaser"])
+    early = post_json(client, change_url, {"line_id": line, "note": "5 января"})
+    assert (early.status_code, early.json()) == (404, {"error": "not_found"})  # ещё не заказан
+    post_json(client, f"{API}/{number}/purchase-ordered", {"line_id": line, "note": "28 декабря"})
+    ordered_at = client.get(f"{API}/purchases").json()[0]["ordered_at"]
+    for _ in range(2):  # повтор без изменения журнал не пишет
+        done = post_json(client, change_url, {"line_id": line, "note": " 5  января "}).json()
+        assert done["lines_items"][0]["purchase_note"] == "5 января"
+    assert done["lines_items"][0]["purchase_ordered_at"] == ordered_at
+    assert AuditLog.objects.filter(action="orders.purchase_note").count() == 1
+    # Ошибся строкой: отметка снята, задача снова ждёт заказа.
+    back = {"line_id": line, "note": "не важно", "ordered": False}
+    row = post_json(client, change_url, back).json()["lines_items"][0]
+    assert (row["purchase_ordered_at"], row["purchase_ordered_by"], row["purchase_note"]) == (
+        None, "", "",
+    )  # fmt: skip
+    assert client.get(f"{API}/purchases").json()[0]["ordered_at"] is None
+    assert AuditLog.objects.get(action="orders.purchase_undone").actor == people["purchaser"]
+    # Отметка без заметки снимается так же.
+    post_json(client, f"{API}/{number}/purchase-ordered", {"line_id": line, "note": ""})
+    row = post_json(client, change_url, {"line_id": line, "ordered": False}).json()
+    assert row["lines_items"][0]["purchase_ordered_at"] is None
+    chat.login(client, people["manager"])
+    assert post_json(client, change_url, {"line_id": line}).status_code == 403
+
+
+def test_order_says_what_happens_with_the_missing_goods(client, people, kinds, shop, cafe):  # noqa: F811
+    """Товар пришёл в 1С, а заказ писал «Товара нет на складе» (T62, круг 74)."""
+    from apps.ledger.models import Purchase, PurchaseLine
+    from apps.orders.models import Line
+
+    order = confirmed(client, people, kinds, shop, cafe)
+    number, line = order["id"], Line.objects.get(order_id=order["id"])
+
+    def supply():
+        """Состояние во всех списках: ждут вас, все заказы, карточка клиента, склад, окно."""
+        chat.login(client, people["manager"])
+        rows = [row for row in client.get(f"{API}/attention").json() if row["id"] == number]
+        rows += client.get(f"{API}/list").json()["items"]
+        rows += client.get(f"{API}/clients/{cafe.pk}").json()["orders"]
+        chat.login(client, people["storekeeper"])
+        rows += client.get(f"{STOCK}/orders", {"view": "pick"}).json()["items"]
+        states = {row["supply"] for row in rows if row["id"] == number}
+        assert len(states) == 1 and len(rows) >= 3
+        return states.pop()
+
+    assert supply() == ""
+    Line.objects.filter(pk=line.pk).update(missing=True, missing_at=timezone.now())
+    assert supply() == "wait"
+    Line.objects.filter(pk=line.pk).update(purchase_ordered_at=timezone.now())
+    assert supply() == "ordered"
+    fresh = Purchase.objects.create(onec_ref="p-9", number="0900", day=timezone.localdate(),
+                                    digest="x")  # fmt: skip
+    PurchaseLine.objects.create(purchase=fresh, line=1, product_ref="r", product=line.product,
+                                quantity=5, price=1, amount=5)  # fmt: skip
+    assert supply() == "came"
+    # Вторая строка есть на складе: ждать нечего.
+    line.pk, line.position, line.product = None, 2, shop["salt"]
+    line.missing, line.purchase_ordered_at = False, None
+    line.save()
+    assert supply() == "came"
+    # Её тоже не хватило, и её ещё не заказали: заказ собирать рано.
+    line.missing, line.missing_at = True, timezone.now()
+    line.save()
+    assert supply() == "wait"
+
+
 def test_each_missing_line_waits_for_its_own_receipt(client, people, kinds, shop, cafe):  # noqa: F811
     """2 строки 1 товара, «Заказали» в разные дни: поступление между днями закрывает 1 строку."""
     from apps.ledger.models import Purchase, PurchaseLine

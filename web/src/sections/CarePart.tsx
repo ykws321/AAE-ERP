@@ -1,5 +1,6 @@
 import { DOT } from "../format";
 import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { claimRows, sampleRows } from "../care";
@@ -9,25 +10,39 @@ import { t } from "../strings";
 import type { ClaimPage, SamplePage } from "../types";
 import { Reading } from "../ui";
 
-function Part(props: { title: string; rows: CareRow[]; onOpen: (id: number) => void }) {
-  if (props.rows.length === 0) return null;
+function Part(props: {
+  title: string;
+  rows: CareRow[];
+  onOpen: (id: number) => void;
+  // Кнопка «Новая претензия»: с ней часть стоит и пустой.
+  add?: { label: string; onPick: () => void };
+}) {
+  if (props.rows.length === 0 && !props.add) return null;
   return (
     <section className="card-part">
       <h3>{props.title}</h3>
-      <ul className="merges">
-        {props.rows.map((row) => (
-          <li key={row.id}>
-            <span>
-              <b>{row.title}</b>
-              <small>{row.facts.join(DOT)}</small>
-              {row.late && <span className="badge late">{t.claims.late}</span>}
-            </span>
-            <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
-              {t.open}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {props.rows.length > 0 && (
+        <ul className="merges">
+          {props.rows.map((row) => (
+            <li key={row.id}>
+              <span>
+                <b>{row.title}</b>
+                <small>{row.facts.join(DOT)}</small>
+                {row.late && <span className="badge late">{t.claims.late}</span>}
+              </span>
+              <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
+                {t.open}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {props.add && (
+        <button className="link with-icon" type="button" onClick={props.add.onPick}>
+          <Plus aria-hidden="true" />
+          {props.add.label}
+        </button>
+      )}
     </section>
   );
 }
@@ -40,6 +55,8 @@ export default function CarePart(props: {
   turn: number;
   onSample: (id: number) => void;
   onClaim: (id: number) => void;
+  // Нет у лида и у роли, которая претензии не принимает.
+  onNewClaim?: () => void;
 }) {
   const { clientId, turn } = props;
   const seesSamples = props.me.menu.includes("samples");
@@ -85,7 +102,14 @@ export default function CarePart(props: {
         </section>
       )}
       <Part title={t.samples.inDeal} rows={samples} onOpen={props.onSample} />
-      <Part title={t.claims.inCard} rows={claims} onOpen={props.onClaim} />
+      <Part
+        title={t.claims.inCard}
+        rows={claims}
+        onOpen={props.onClaim}
+        add={
+          ready && props.onNewClaim ? { label: t.claims.add, onPick: props.onNewClaim } : undefined
+        }
+      />
     </>
   );
 }

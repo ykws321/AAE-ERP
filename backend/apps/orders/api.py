@@ -55,6 +55,7 @@ class RowOut(Schema):
     lines: int | None
     # Строки «товара нет» и отметка склада «собран».
     missing: int
+    supply: str  # что с этим товаром: wait, ordered, came; пусто — всё на месте
     packed: bool
     shipped: bool
     created_at: datetime
@@ -323,6 +324,10 @@ class MissingIn(Schema):
 class PurchaseIn(Schema):
     line_id: int
     note: str = ""
+
+
+class PurchaseChangeIn(PurchaseIn):
+    ordered: bool = True
 
 
 class PurchaseOut(Schema):
@@ -653,6 +658,16 @@ def purchase_ordered(request, order_id: int, body: PurchaseIn):
     """Закупщик: «Заказали у поставщика» по строке «товара нет»."""
     order = service.purchase_ordered(request.user, order_id, body.line_id, note=body.note,
                                      request=request)  # fmt: skip
+    return _out(request, order)
+
+
+@router.post("/{order_id}/purchase-change", response=OrderOut)
+@require_section("orders")
+@require_action("orders.purchase")
+def change_purchase(request, order_id: int, body: PurchaseChangeIn):
+    """Закупщик: новая заметка к отметке «Заказали» или снятие отметки."""
+    order = service.change_purchase(request.user, order_id, body.line_id, note=body.note,
+                                    ordered=body.ordered, request=request)  # fmt: skip
     return _out(request, order)
 
 

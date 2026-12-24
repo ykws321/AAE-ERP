@@ -60,6 +60,9 @@ import {
   lineAmount,
   loadOrdersSetup,
   mainAction,
+  nextFileKind,
+  payLate,
+  stageHint,
   MANY_LINES,
   money,
   orderSum,
@@ -71,6 +74,7 @@ import {
   wrongLine,
   stockText,
   stepAmount,
+  supplyOf,
   windowActions,
 } from "../orders";
 import type { DraftBody, DraftFields, DraftLine } from "../orders";
@@ -78,6 +82,8 @@ import { OpenClient } from "../nav";
 import { canWrite } from "../rights";
 import { t } from "../strings";
 import type {
+  Claim,
+  ClaimPage,
   ClientOrders,
   OnecSale,
   Order,
@@ -105,6 +111,7 @@ import type { Fault } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
+import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
 import WriteButton from "./WriteButton";
 
@@ -139,7 +146,8 @@ function Steps({ order }: { order: Order }) {
           const state = stepState(steps, order.stage, step);
           return (
             <li key={step} className={`order-step ${state}`}>
-              <span aria-current={state === "now" ? "step" : undefined}>
+              {/* У закрытого заказа пройдены все шаги: лента встаёт на последнем, а не в начале. */}
+              <span aria-current={step === order.stage ? "step" : undefined}>
                 {state === "done" && <Check aria-hidden="true" />}
                 {t.orderStages[step]}
               </span>
@@ -147,7 +155,7 @@ function Steps({ order }: { order: Order }) {
           );
         })}
       </ol>
-      <p className="muted">{t.orderStageHints[order.stage]}</p>
+      <p className={payLate(order) ? "late-line num" : "muted num"}>{stageHint(order)}</p>
     </>
   );
 }
@@ -791,19 +799,19 @@ function Lines(props: {
 }) {
   const { order } = props;
   const prices = order.total !== null;
+  const supply = supplyOf(order.lines_items, props.waiting);
   return (
     <section className="card-part">
       <h3>{o.lines}</h3>
       <LinesNote count={order.lines_items.length} stockAt={order.stock_at} />
       {/* Вместо «Собран» и «Отгружено»: почему этих кнопок сейчас нет (T62, круг 45). */}
-      {props.onMissing && order.lines_items.some((row) => row.missing) && (
-        <p className="muted">{t.errors.missing_lines}</p>
-      )}
+      {props.onMissing && supply && <p className="muted">{o.supplyHint[supply]}</p>}
       <ul className="order-lines read">
         {order.lines_items.map((row) => (
           <li
             key={row.id}
-            className={row.missing ? "order-line missing" : "order-line"}
+            // Товар уже пришёл в 1С: красная «нет на складе» спорила со строкой «Пришло» (T62).
+            className={row.missing && !row.purchase_received ? "order-line missing" : "order-line"}
             data-line={row.product_id}
             tabIndex={-1}
           >
@@ -815,7 +823,11 @@ function Lines(props: {
               )}
               {row.missing && (
                 <span className="order-line-missing">
-                  <span className="badge status-refused">{o.missingMark}</span>
+                  <span
+                    className={`badge ${row.purchase_received ? "status-active" : "status-refused"}`}
+                  >
+                    {row.purchase_received ? o.missingCame : o.missingMark}
+                  </span>
                   {row.missing_note && <small>{row.missing_note}</small>}
                   <small>
                     {props.waiting.has(row.id)
@@ -891,6 +903,8 @@ function OrderActions(props: {
   onDialog: (kind: Dialog) => void;
   onSubmit: () => Promise<void>;
   onRepeat: () => Promise<void>;
+  // Товар у клиента: на него жалуются. Нет права принимать претензии — нет и пункта.
+  onClaim?: () => void;
 }) {
   const { order } = props;
   const ask = async (step: keyof typeof o.asks, path: string) => {
@@ -991,7 +1005,17 @@ function OrderActions(props: {
   ];
   const allowed = windowActions(order);
   const actions = every.filter((item) => allowed.includes(item.key));
-  const first = mainAction(order.stage, allowed);
+  if (props.onClaim) {
+    actions.push({
+      key: "claim",
+      label: t.claims.add,
+      icon: Plus,
+      onPick: props.onClaim,
+    });
+  }
+  // Товар уже у клиента: лист сборки больше не первый в ряду.
+  if (order.shipped_at) actions.sort((a, b) => +(a.key === "picking") - +(b.key === "picking"));
+  const first = mainAction(order.stage, allowed, order.deferral_days > 0);
   const main = actions.find((item) => item.key === first);
   const rest = actions.filter((item) => item !== main);
   return <ActionBar main={main} items={rest} busy={props.busy} fault={props.fault} />;
@@ -1012,6 +1036,9 @@ export default function OrderWindow(props: {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [missingLine, setMissingLine] = useState<OrderLine | null>(null);
   const [notice, setNotice] = useState("");
+  // Окно претензии поверх заказа: новая или уже принятая.
+  const [claimOpen, setClaimOpen] = useState<number | "new" | null>(null);
+  const [claimTurn, setClaimTurn] = useState(0);
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
   // Правка черновика не сохранилась. Полоса действий всегда на экране: отказ виден и у «+»
   // первой строки, и у «Отправить заказ» (T62, круг 44).
@@ -1166,6 +1193,11 @@ export default function OrderWindow(props: {
     ? `${o.title(order.id)}\u00a0· ${nameText(order.client_name)}`
     : o.title(props.orderId);
   const can = (action: string) => order?.actions.includes(action) ?? false;
+  const claims = Boolean(order?.shipped_at) && props.me.menu.includes("claims");
+  const closeClaim = () => {
+    setClaimOpen(null);
+    setClaimTurn((value) => value + 1);
+  };
   const marked = order && withMarks(order, pending);
   return (
     <Modal title={title} onClose={props.onClose} beforeClose={beforeClose} wide xl sticky>
@@ -1230,6 +1262,13 @@ export default function OrderWindow(props: {
             </aside>
             <div className="order-work">
               <Steps order={order} />
+              {payLate(order) && canWrite(props.me) && (
+                <WriteButton
+                  clientId={order.client_id}
+                  label={o.payRemind}
+                  text={o.payDraft(order.id, money(order.total ?? ""), formatDate(order.due_on))}
+                />
+              )}
               {notice && <p className="muted">{notice}</p>}
               {pending.length > 0 && (
                 <p className="order-note outbox-here" role="status">
@@ -1277,6 +1316,7 @@ export default function OrderWindow(props: {
                   }
                 />
               )}
+              {claims && <OrderClaims order={order} turn={claimTurn} onOpen={setClaimOpen} />}
               {order.stage !== "cancelled" && order.total !== null && <Checks order={order} />}
               <details className="card-part">
                 <summary>{o.history}</summary>
@@ -1310,7 +1350,23 @@ export default function OrderWindow(props: {
             onDialog={ask}
             onSubmit={submit}
             onRepeat={repeat}
+            onClaim={
+              claims && props.me.actions.includes("claims.create")
+                ? () => setClaimOpen("new")
+                : undefined
+            }
           />
+          {claimOpen === "new" && (
+            <ClaimStart
+              me={props.me}
+              client={{ id: order.client_id, name: order.client_name }}
+              orderId={order.id}
+              onClose={closeClaim}
+            />
+          )}
+          {typeof claimOpen === "number" && (
+            <ClaimWindow me={props.me} claimId={claimOpen} onClose={closeClaim} />
+          )}
           {dialog && (
             <ActionWindow
               kind={dialog}
@@ -1365,6 +1421,45 @@ function Facts({ order }: { order: Order }) {
         <li key={row}>{row}</li>
       ))}
     </ul>
+  );
+}
+
+// Претензии по этому заказу: претензия знала свой заказ, а заказ о ней молчал (T62, круг 74).
+function OrderClaims(props: { order: Order; turn: number; onOpen: (id: number) => void }) {
+  const { id, client_id: client } = props.order;
+  const [rows, setRows] = useState<Claim[]>([]);
+  useEffect(() => {
+    let active = true;
+    getJson<ClaimPage>("/api/v1/claims", { client_id: client, view: "all" })
+      .then((page) => active && setRows(page.items.filter((row) => row.order_id === id)))
+      // Подсказка у заказа: её ошибка не закрывает заказ, раздел «Претензии» скажет сам.
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [id, client, props.turn]);
+  if (rows.length === 0) return null;
+  return (
+    <section className="card-part">
+      <h3>{t.claims.inCard}</h3>
+      <ul className="merges">
+        {rows.map((row) => (
+          <li key={row.id}>
+            <span>
+              <b>{t.claims.title(row.id)}</b>
+              <small>
+                {[row.decision && t.claims.decisions[row.decision], t.claims.status[row.status]]
+                  .filter(Boolean)
+                  .join(DOT)}
+              </small>
+            </span>
+            <button className="link" type="button" onClick={() => props.onOpen(row.id)}>
+              {t.open}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -1439,7 +1534,7 @@ function ActionWindow(props: {
   const openClient = useContext(OpenClient);
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("client_refused");
-  const [fileKind, setFileKind] = useState("invoice");
+  const [fileKind, setFileKind] = useState(() => nextFileKind(order));
   const [file, setFile] = useState<File | null>(null);
   const documents = order.files.filter((item) => item.kind !== "order");
   const [pick, setPick] = useState(documents.length ? String(documents[0].id) : "");

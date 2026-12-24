@@ -286,6 +286,7 @@ def test_manager_answers_a_letter_with_reply_subject(client, staff, box, talk):
     row = Message.objects.get(pk=data["id"])
     assert (row.status, row.subject, row.remote_id) == (
         "sent", "Re: Прайс на глазурь", str(sent["Message-ID"]))  # fmt: skip
+    assert Deal.objects.get().stage == "qualify"  # ответ письмом ведёт лид так же (D-259)
     item = client.get(f"{CHAT}/dialogs/{talk.pk}/messages").json()["items"][-1]
     assert item["subject"] == "Re: Прайс на глазурь"
     dialogs = client.get(f"{CHAT}/dialogs").json()["items"]

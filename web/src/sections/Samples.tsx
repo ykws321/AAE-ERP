@@ -186,6 +186,8 @@ export function SampleWindow(props: {
                 .join(DOT)}
             </p>
           </section>
+          {/* Перед шагом: под полосой кнопок у края окна строку не видно (T62, круг 74). */}
+          <NoteLine note={note} />
           {props.issuePath && item.status === "requested" && (
             <>
               <FaultLine fault={fault} at="issue" />
@@ -288,7 +290,6 @@ export function SampleWindow(props: {
               </div>
             </>
           )}
-          <NoteLine note={note} />
         </>
       )}
     </Modal>

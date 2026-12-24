@@ -1,9 +1,17 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
-import { cleanNumber, formatMoney } from "./format";
+import { cleanNumber, formatDate, formatMoney, today } from "./format";
 import { t } from "./strings";
-import type { OnecSale, Order, OrderCheck, OrderLine, OrderProduct, OrdersSetup } from "./types";
+import type {
+  OnecSale,
+  Order,
+  OrderCheck,
+  OrderLine,
+  OrderProduct,
+  OrdersSetup,
+  Supply,
+} from "./types";
 
 let setupCache: Promise<OrdersSetup> | null = null;
 
@@ -363,10 +371,31 @@ export function windowActions(order: Pick<Order, "stage" | "actions" | "files">)
   return ready && order.actions.includes("send") ? ["deliver", ...order.actions] : order.actions;
 }
 
-export function mainAction(stage: string, actions: string[]): string | null {
-  const steps = [...(STAGE_STEPS[stage] ?? []), ...ANY_STEPS];
+// credit — заказ с отсрочкой: деньги придут после отгрузки, и до неё «Оплата получена» главной не
+// бывает. Бухгалтер видел её зелёной в день сборки (T62, круг 74).
+export function mainAction(stage: string, actions: string[], credit = false): string | null {
+  const later = ANY_STEPS.filter((step) => !credit || step !== "pay");
+  const steps = [...(STAGE_STEPS[stage] ?? []), ...later];
   return steps.find((step) => actions.includes(step)) ?? null;
 }
+
+// Клиент обещал платить до due_on, а деньги не пришли.
+export const payLate = (order: Pick<Order, "stage" | "due_on">): boolean =>
+  order.stage === "payment" && order.due_on !== null && order.due_on < today();
+
+// Подсказка под лентой шагов. У отсрочки срок оплаты стоял внизу окна, в свойствах заказа.
+export function stageHint(order: Pick<Order, "stage" | "due_on">): string {
+  if (order.stage !== "payment" || !order.due_on) return t.orderStageHints[order.stage];
+  const day = formatDate(order.due_on);
+  return payLate(order) ? t.orders.payLate(day) : t.orders.payTill(day);
+}
+
+// Вид документа 1С, который кладут в заказ первым. Счёт нужен предоплате; у отсрочки и после счёта
+// это накладная.
+export const nextFileKind = (order: Pick<Order, "deferral_days" | "files">): string =>
+  order.deferral_days > 0 || order.files.some((item) => item.kind === "invoice")
+    ? "waybill"
+    : "invoice";
 
 // Имя документа заказа с его видом. Имя из 1С уже начинается с вида: «Накладная 0004767.pdf».
 export function fileTitle(file: { kind: string; name: string }): string {
@@ -380,4 +409,20 @@ export function fileTitle(file: { kind: string; name: string }): string {
 export function emptyOrders(filtered: boolean, canAdd: boolean): { title: string; hint?: string } {
   if (filtered) return { title: t.orders.nothingFound };
   return { title: t.orders.empty, hint: canAdd ? t.orders.emptyHint : undefined };
+}
+
+// Что с товаром заказа, которого не было (T62, круг 74): худшее состояние строк «товара нет».
+// Правило то же, что на сервере (orders._mark_supply): ждёт закупщика → едет → пришёл.
+// waiting — строки, отметка которых ждёт связи: сервер о них ещё не знает.
+export function supplyOf(
+  lines: Pick<OrderLine, "id" | "missing" | "purchase_ordered_at" | "purchase_received">[],
+  waiting: Set<number | undefined>,
+): Supply {
+  const short = lines.filter((line) => line.missing);
+  if (short.length === 0) return "";
+  if (short.some((line) => waiting.has(line.id))) return "wait";
+  if (short.every((line) => line.purchase_received)) return "came";
+  return short.every((line) => line.purchase_received || line.purchase_ordered_at)
+    ? "ordered"
+    : "wait";
 }

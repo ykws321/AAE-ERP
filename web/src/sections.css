@@ -369,6 +369,31 @@ p.muted.hint {
   align-items: center;
   justify-content: space-between;
 }
+/* «Назначить» у лида без менеджера: выбор стоит в строке, открывать сделку не нужно. */
+.give-to {
+  flex: 0 0 auto;
+  width: 150px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: var(--t-m);
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-m);
+}
+.give-to:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.free-leads > .ghost {
+  justify-self: start;
+}
+/* Число справа не рвётся: «36» и «кг» стояли в 2 строки (T62, круг 74). */
+.task-list li > b.num {
+  flex: none;
+  white-space: nowrap;
+}
 .task-list li.closed b {
   font-weight: 400;
   color: var(--ink-2);
@@ -2215,6 +2240,10 @@ p.alert-line {
   color: var(--danger);
   background: var(--danger-soft);
   border-radius: var(--r-m);
+}
+/* В части карточки и в форме строка стоит под полем, к которому относится. */
+:is(.card-part, .form, .free-leads) > p.alert-line {
+  margin: 8px 0 0;
 }
 .checks {
   display: grid;
@@ -5447,6 +5476,10 @@ dl.props dd > .link.with-icon {
 .order-work .order-steps {
   margin-top: 0;
 }
+/* «Написать в WhatsApp» под сроком оплаты: воздух, как у самой подсказки. */
+.order-work > .link.with-icon {
+  margin: 6px 0 14px;
+}
 .order-work > .card-part:last-child {
   margin: 0;
 }
@@ -7144,6 +7177,7 @@ select:not([multiple]):not([size]) {
   grid-column: 2;
   gap: 4px 8px;
   align-items: center;
+  margin-top: 6px;
 }
 /* Узкая карточка: телефон и 2 столбца «Моего дня» на ноутбуке. «Написать» — своя строка, под ней
    кнопки равной ширины. Мера — ширина карточки, а не экрана (T62, круг 25). */
@@ -7154,6 +7188,9 @@ select:not([multiple]):not([size]) {
   .arrived-actions,
   .arrived-card > p.error {
     grid-column: 1 / -1;
+  }
+  .arrived-actions .badge {
+    margin-right: auto;
   }
   .arrived-actions .link {
     flex: 1 0 100%;

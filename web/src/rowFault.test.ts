@@ -54,9 +54,9 @@ const answers: Record<string, unknown> = {
     counts: { new: 2, due: 0, waiting: 0, unpaid: 0, paid: 0 },
   },
   "/deals/my-day": {
-    ...{ open: 2, later: 0, overdue: [], today: two.map(task), leads: [], idle: [] },
+    ...{ open: 2, later: 0, free: [], overdue: [], today: two.map(task), leads: [], idle: [] },
     ...{ risk: [], due: [] },
-    totals: { overdue: 0, today: 2, leads: 0, idle: 0, due: 0, risk: 0 },
+    totals: { free: 0, overdue: 0, today: 2, leads: 0, idle: 0, due: 0, risk: 0 },
   },
   "/today": { sales: true, dialogs: null, load: null, approvals: null, agent: null },
   "/products/groups": {

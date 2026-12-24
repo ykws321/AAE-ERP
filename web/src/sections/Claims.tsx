@@ -6,20 +6,24 @@ import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
 import {
   afterMove,
+  claimsMoved,
   freshText,
   problemText,
   useAgain,
+  useClaimsMoved,
   usePulse,
   useSearch,
   useSize,
   PICK,
 } from "../hooks";
-import { CLAIM_STEPS, claimStart } from "../care";
+import { claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
-import type { Claim, ClaimPage, OrderList, Product, ProductPage } from "../types";
+import type { Claim, ClaimPage, Order, OrderList, Product, ProductPage } from "../types";
 import { nameText } from "../dialogName";
+import { canWrite } from "../rights";
 import { onlyChanged, same, windowSaved } from "../typed";
+import { offerUndo } from "../undo";
 import {
   Empty,
   ErrorLine,
@@ -36,13 +40,14 @@ import {
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import type { Fault, Note } from "../ui";
-import { ClientPick } from "./Orders";
+import ClientPick from "./ClientPick";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
+import WriteButton from "./WriteButton";
 
 const API = "/api/v1/claims";
 const c = t.claims;
-const VIEWS = ["accepted", "check", "decision", "execution", "closed"] as const;
+const VIEWS = ["accepted", "check", "decision", "execution", "tell", "closed"] as const;
 type View = (typeof VIEWS)[number];
 
 // До решения — срок решения, после — когда решили.
@@ -50,7 +55,7 @@ const decisionMoment = (row: Claim) =>
   momentFact(c.decided, row.decided_at) ||
   (row.status === "closed" ? "" : momentFact(c.due, row.due_at));
 
-function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
+function ClaimCard({ row, view, onOpen }: { row: Claim; view: View; onOpen: () => void }) {
   return (
     <button className="deal-card order-card" type="button" onClick={onOpen}>
       <span className="order-card-top">
@@ -59,14 +64,56 @@ function ClaimCard({ row, onOpen }: { row: Claim; onOpen: () => void }) {
       </span>
       <span className="badge">{c.status[row.status]}</span>
       {row.late && <span className="badge late">{c.late}</span>}
+      {row.to_tell && view !== "tell" && <span className="badge status-active">{c.untold}</span>}
       <small>{[row.product?.name, row.batch, row.problem].filter(Boolean).join(DOT)}</small>
       <small>{[row.owner, decisionMoment(row)].filter(Boolean).join(DOT)}</small>
     </button>
   );
 }
 
-// Поиск товара для претензии: 1 товар, выбор из каталога.
-function ProductChoice(props: { value: Claim["product"]; onPick: (row: Product | null) => void }) {
+type Goods = NonNullable<Claim["product"]>;
+
+// Товар претензии: 1 из товаров заказа, а без заказа — поиск по каталогу. Каталог на 3 000 строк
+// открывали и тому, кто назвал заказ с 1 товаром (T62, круг 74).
+function ProductChoice(props: {
+  value: Claim["product"];
+  among: Goods[];
+  onPick: (row: Goods | null) => void;
+}) {
+  const { value, among } = props;
+  const [other, setOther] = useState(false);
+  if (among.length === 0) return <ProductSearch value={value} onPick={props.onPick} />;
+  const inside = among.some((row) => row.id === value?.id);
+  const free = other || (value !== null && !inside);
+  return (
+    <>
+      <label className="field">
+        {c.product}
+        <select
+          value={free ? OTHER : (value?.id ?? "")}
+          onChange={(event) => {
+            const picked = event.target.value;
+            setOther(picked === OTHER);
+            props.onPick(among.find((row) => String(row.id) === picked) ?? null);
+          }}
+        >
+          <option value="">{c.noProduct}</option>
+          {among.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.name}
+            </option>
+          ))}
+          <option value={OTHER}>{c.otherProduct}</option>
+        </select>
+      </label>
+      {free && <ProductSearch value={value} onPick={props.onPick} />}
+    </>
+  );
+}
+
+const OTHER = "other";
+
+function ProductSearch(props: { value: Claim["product"]; onPick: (row: Goods | null) => void }) {
   const [text, setText] = useState("");
   const search = useSearch<Product>(text, (q) =>
     getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
@@ -120,17 +167,20 @@ const FACTS = "claim-facts";
 function ClaimFacts(props: {
   clientId: number;
   claim: Claim | null;
+  // Претензию начали из заказа: он уже выбран.
+  orderId?: number;
   busy: boolean;
   // hand — нажали «Передать на проверку»: правки формы пишутся до шага. null — правок нет.
   onSave: (body: Record<string, unknown> | null, hand: boolean) => void;
   // Сервер отказал: строка стоит над кнопкой формы.
   refused: ReactNode;
 }) {
-  const kept = props.claim?.order_id ?? null;
+  const kept = props.claim?.order_id ?? props.orderId ?? null;
   const [orders, setOrders] = useState<OrderList | null>(null);
   const [lost, setLost] = useState("");
   const [again, retry] = useAgain(setLost);
-  const [order, setOrder] = useState<string>(String(props.claim?.order_id ?? ""));
+  const [order, setOrder] = useState<string>(String(props.claim?.order_id ?? props.orderId ?? ""));
+  const [goods, setGoods] = useState<{ order: string; rows: Goods[] } | null>(null);
   const [product, setProduct] = useState<Claim["product"]>(props.claim?.product ?? null);
   const [batch, setBatch] = useState(props.claim?.batch ?? "");
   const [problem, setProblem] = useState(props.claim?.problem ?? "");
@@ -144,6 +194,30 @@ function ClaimFacts(props: {
       active = false;
     };
   }, [props.clientId, again]);
+
+  useEffect(() => {
+    if (!order) return;
+    let active = true;
+    getJson<Order>(`/api/v1/orders/${order}`)
+      .then((data) => {
+        if (!active) return;
+        const rows = new Map(data.lines_items.map((line) => [line.product_id, line.name]));
+        const list = [...rows].map(([id, name]) => ({ id, name }));
+        setGoods({ order, rows: list });
+        if (list.length === 1) setProduct((now) => now ?? list[0]);
+      })
+      // Заказ у другого менеджера не откроется: остаётся поиск по каталогу.
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [order]);
+
+  // Другой заказ — другие товары: товар прошлого заказа в нём не остаётся.
+  function pickOrder(next: string) {
+    if (goods?.rows.some((row) => row.id === product?.id)) setProduct(null);
+    setOrder(next);
+  }
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -166,29 +240,28 @@ function ClaimFacts(props: {
 
   return (
     <form id={FACTS} className="form" onSubmit={save}>
-      <div className="pair">
-        <label className="field">
-          {c.order}
-          <select value={order} onChange={(event) => setOrder(event.target.value)}>
-            <option value="">{c.noOrder}</option>
-            {/* Заказ претензии бывает у другого менеджера: в списке его нет, а в поле он стоит. */}
-            {kept !== null && !orders?.items.some((row) => row.id === kept) && (
-              <option value={kept}>{`№\u00a0${kept}`}</option>
-            )}
-            {(orders?.items ?? []).map((row) => (
-              <option key={row.id} value={row.id}>
-                {c.orderOption(row.id, formatDate(row.created_at))}
-              </option>
-            ))}
-          </select>
-        </label>
-        <TextField label={c.batch} value={batch} onChange={setBatch} />
-      </div>
+      <label className="field">
+        {c.order}
+        <select value={order} onChange={(event) => pickOrder(event.target.value)}>
+          <option value="">{c.noOrder}</option>
+          {/* Заказ претензии бывает у другого менеджера: в списке его нет, а в поле он стоит. */}
+          {kept !== null && !orders?.items.some((row) => row.id === kept) && (
+            <option value={kept}>{`№\u00a0${kept}`}</option>
+          )}
+          {(orders?.items ?? []).map((row) => (
+            <option key={row.id} value={row.id}>
+              {c.orderOption(row.id, formatDate(row.created_at))}
+            </option>
+          ))}
+        </select>
+      </label>
       {lost && <ErrorLine text={c.ordersLost(lost)} onRetry={retry} />}
       <ProductChoice
         value={product}
+        among={goods?.order === order ? goods.rows : []}
         onPick={(row) => setProduct(row && { id: row.id, name: row.name })}
       />
+      <TextField label={c.batch} value={batch} onChange={setBatch} />
       <label className="field">
         {c.problem}
         <textarea rows={3} value={problem} onChange={(event) => setProblem(event.target.value)} />
@@ -234,17 +307,19 @@ export function ClaimWindow(props: {
     };
   }, [props.claimId, again]);
 
-  async function run(at: string, work: () => Promise<Claim>, done: string) {
+  async function run(at: string, work: () => Promise<Claim>, done: string, after?: () => void) {
     setBusy(true);
     setFault(null);
     setNote(null);
     try {
       setItem(await work());
       setChanged(true);
+      claimsMoved();
       if (at === "") windowSaved();
       // Фото не стирает набранный итог проверки: его пишет своя кнопка (D-210).
       if (at !== "/photos") setText("");
-      setNote({ ok: true, text: done });
+      if (after) after();
+      else setNote({ ok: true, text: done });
     } catch (problem) {
       const fresh = await afterMove(problem, () => getJson<Claim>(path()));
       if (fresh) {
@@ -297,6 +372,23 @@ export function ClaimWindow(props: {
     can("claims.create");
   const step = (end: string, body: object, done: string) =>
     void run(end, () => postJson<Claim>(path(end), body), done);
+  // Нажали мимо — «Вернуть» снимает отметку, и клиент снова ждёт ответа (D-237).
+  async function tell(claim: Claim) {
+    await run(
+      "/told",
+      () => postJson<Claim>(path("/told"), {}),
+      t.saved,
+      () =>
+        offerUndo(
+          t.undo.answered(nameText(claim.client.name)),
+          () => postJson(path("/told"), { done: false }),
+          () => {
+            retry();
+            claimsMoved();
+          },
+        ),
+    );
+  }
   const toCheck = (facts: object | null) =>
     void run(
       "/to-check",
@@ -329,6 +421,7 @@ export function ClaimWindow(props: {
                 `${c.owner}: ${item.owner}`,
                 momentFact(c.created, item.created_at),
                 decisionMoment(item),
+                momentFact(c.told, item.told_at),
               ]
                 .filter(Boolean)
                 .join(DOT)}
@@ -414,6 +507,32 @@ export function ClaimWindow(props: {
               )}
             </section>
           )}
+          {item.check_note && (
+            <section className="card-part">
+              <h3>{c.check}</h3>
+              <p className="lines">{item.check_note}</p>
+            </section>
+          )}
+          {item.decision && (
+            <section className="card-part">
+              <h3>{c.decision}</h3>
+              <p>
+                <b>{c.decisions[item.decision]}</b>
+                {DOT}
+                {c.sources[item.source]}
+              </p>
+              {item.decision_note && <p className="lines">{item.decision_note}</p>}
+            </section>
+          )}
+          {item.execution_note && (
+            <section className="card-part">
+              <h3>{c.execution}</h3>
+              <p className="lines">{item.execution_note}</p>
+            </section>
+          )}
+          {/* Шаг стоит последним, у края окна: текст под ним — «Сохранено.» и номер документа
+              1С — закрывала его полоса (T62, круг 74). */}
+          <NoteLine note={note} />
           {item.status === "accepted" && can("claims.create") && (
             <>
               <FaultLine fault={fault} at="/to-check" />
@@ -423,12 +542,6 @@ export function ClaimWindow(props: {
                 </button>
               </div>
             </>
-          )}
-          {item.check_note && (
-            <section className="card-part">
-              <h3>{c.check}</h3>
-              <p className="lines">{item.check_note}</p>
-            </section>
           )}
           {item.status === "check" && can("claims.check") && (
             <section className="card-part step">
@@ -454,17 +567,6 @@ export function ClaimWindow(props: {
                   </button>
                 </div>
               </form>
-            </section>
-          )}
-          {item.decision && (
-            <section className="card-part">
-              <h3>{c.decision}</h3>
-              <p>
-                <b>{c.decisions[item.decision]}</b>
-                {DOT}
-                {c.sources[item.source]}
-              </p>
-              {item.decision_note && <p className="lines">{item.decision_note}</p>}
             </section>
           )}
           {item.status === "decision" && can("claims.decide") && (
@@ -516,12 +618,6 @@ export function ClaimWindow(props: {
               </form>
             </section>
           )}
-          {item.execution_note && (
-            <section className="card-part">
-              <h3>{c.execution}</h3>
-              <p className="lines">{item.execution_note}</p>
-            </section>
-          )}
           {item.status === "execution" && can("claims.execute") && (
             <section className="card-part step">
               <form
@@ -541,41 +637,109 @@ export function ClaimWindow(props: {
               </form>
             </section>
           )}
-          <NoteLine note={note} />
+          {item.to_tell && (
+            <section
+              className={
+                item.status === "execution" && can("claims.execute")
+                  ? "card-part"
+                  : "card-part step"
+              }
+            >
+              <h3>{c.tell}</h3>
+              <p className="muted">
+                {item.to_tell === "me" ? c.tellHint : c.tellWait(nameText(item.owner))}
+              </p>
+              <FaultLine fault={fault} at="/told" />
+              <div className="actions">
+                {canWrite(props.me) && (
+                  <WriteButton
+                    clientId={item.client.id}
+                    text={c.answerDraft(item.product?.name ?? "", item.decision)}
+                  />
+                )}
+                <button
+                  className={item.to_tell === "me" ? "primary" : "ghost"}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void tell(item)}
+                >
+                  {c.told}
+                </button>
+              </div>
+            </section>
+          )}
         </>
       )}
     </Modal>
   );
 }
 
+type ClaimClient = { id: number; name: string };
+
 // Новая претензия: клиент, затем данные. После приёма окно претензии открывается для фото.
-function NewClaim(props: { onDone: (claim: Claim | null) => void }) {
-  const [clientId, setClientId] = useState<number | null>(null);
+function NewClaim(props: {
+  client?: ClaimClient;
+  orderId?: number;
+  onDone: (claim: Claim | null) => void;
+}) {
+  const [picked, setPicked] = useState<ClaimClient | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const client = props.client ?? picked;
 
-  if (clientId === null) {
+  if (!client) {
     return (
-      <ClientPick title={c.pickClient} onPick={setClientId} onClose={() => props.onDone(null)} />
+      <ClientPick
+        title={c.pickClient}
+        onPick={(id, name) => setPicked({ id, name })}
+        onClose={() => props.onDone(null)}
+      />
     );
   }
   return (
-    <Modal title={c.add} onClose={() => props.onDone(null)} wide sticky>
+    <Modal
+      title={`${c.add}\u00a0· ${nameText(client.name)}`}
+      onClose={() => props.onDone(null)}
+      wide
+      sticky
+    >
       <ClaimFacts
-        clientId={clientId}
+        clientId={client.id}
         claim={null}
+        orderId={props.orderId}
         busy={busy}
         onSave={(body) => {
           setBusy(true);
           setError("");
-          postJson<Claim>(API, { client_id: clientId, ...body })
-            .then(props.onDone)
+          postJson<Claim>(API, { client_id: client.id, ...body })
+            .then((claim) => {
+              claimsMoved();
+              props.onDone(claim);
+            })
             .catch((problem) => setError(problemText(problem)))
             .finally(() => setBusy(false));
         }}
         refused={error && <ErrorLine text={error} />}
       />
     </Modal>
+  );
+}
+
+// Претензия из заказа или карточки клиента: данные, затем её окно для фото (T62, круг 74).
+export function ClaimStart(props: {
+  me: Me;
+  client: ClaimClient;
+  orderId?: number;
+  onClose: () => void;
+}) {
+  const [made, setMade] = useState<number | null>(null);
+  if (made !== null) return <ClaimWindow me={props.me} claimId={made} onClose={props.onClose} />;
+  return (
+    <NewClaim
+      client={props.client}
+      orderId={props.orderId}
+      onDone={(claim) => (claim ? setMade(claim.id) : props.onClose())}
+    />
   );
 }
 
@@ -592,14 +756,17 @@ export default function Claims({ me }: { me: Me }) {
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
   usePulse(() => setTurn((value) => value + 1));
+  useClaimsMoved(() => setTurn((value) => value + 1));
   const ask = useRef(0);
 
+  // Кто с клиентами не говорит, ответа клиенту не ждёт: представления у него нет.
+  const views = VIEWS.filter((key) => key !== "tell" || me.actions.includes("claims.create"));
   useViews(
-    VIEWS.map((key) => ({
+    views.map((key) => ({
       key,
       label: c.views[key],
       count: data ? data.counts[key] : null,
-      alarm: Boolean(CLAIM_STEPS[key] && me.actions.includes(CLAIM_STEPS[key])),
+      alarm: Boolean(data?.waits[key]),
     })),
     view,
     (key) => {
@@ -617,7 +784,7 @@ export default function Claims({ me }: { me: Me }) {
     load()
       .then((page) => {
         if (mine !== ask.current) return;
-        const first = picked.current ? view : (claimStart(me.actions, page.counts) as View);
+        const first = picked.current ? view : (claimStart(page.waits) as View);
         picked.current = true;
         if (first !== view) {
           setView(first);
@@ -627,7 +794,7 @@ export default function Claims({ me }: { me: Me }) {
         setError("");
       })
       .catch((problem) => mine === ask.current && setError(problemText(problem)));
-  }, [load, turn, view, me.actions, setView]);
+  }, [load, turn, view, setView]);
 
   return (
     <>
@@ -645,7 +812,7 @@ export default function Claims({ me }: { me: Me }) {
       {shown && shown.items.length > 0 && (
         <div className="order-attention">
           {shown.items.map((row) => (
-            <ClaimCard key={row.id} row={row} onOpen={() => setOpen(row.id)} />
+            <ClaimCard key={row.id} row={row} view={view} onOpen={() => setOpen(row.id)} />
           ))}
         </div>
       )}

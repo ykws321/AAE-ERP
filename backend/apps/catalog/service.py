@@ -680,6 +680,11 @@ def new_products(since, until) -> list[dict]:
     ]
 
 
+def units_of(ids) -> dict[int, str]:
+    """Единица учёта товаров: кг, шт. Пусто — в 1С её нет."""
+    return dict(Product.objects.filter(pk__in=ids).values_list("pk", "unit"))
+
+
 def groups_of(ids) -> dict[int, str]:
     """Рубрика 1С каждого товара из списка. Нет рубрики — пустая строка."""
     rows = Product.objects.filter(pk__in=list(ids)).values_list("pk", "group_name")

@@ -2,9 +2,9 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, cleanNumber, formatMoment } from "../format";
+import { DOT, cleanNumber, formatCount, formatMoment } from "../format";
 import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
-import { OpenDialog } from "../nav";
+import { OpenDialog, OpenSection } from "../nav";
 import { plainNumber } from "../orders";
 import { t } from "../strings";
 import type {
@@ -16,6 +16,7 @@ import type {
   ProductPair,
   ProductRef,
   PurchaseTask,
+  RoleDay,
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
@@ -763,7 +764,12 @@ export function PurchaseBlock(props: {
           </div>
           <span className="arrived-actions">
             {row.ordered_at ? (
-              <span className="badge">{d.purchaseWaitReceipt}</span>
+              <>
+                <span className="badge">{d.purchaseWaitReceipt}</span>
+                <button className="ghost compact" type="button" onClick={() => setClosing(row)}>
+                  {d.purchaseEdit}
+                </button>
+              </>
             ) : (
               <button className="primary compact" type="button" onClick={() => setClosing(row)}>
                 {d.purchaseDone}
@@ -793,31 +799,39 @@ export function PurchaseBlock(props: {
   );
 }
 
+// «Заказали у поставщика» и правка этой отметки: новый срок или снятие, если ошиблись строкой.
 function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone: () => void }) {
-  const [note, setNote] = useState("");
+  const { row, onDone } = props;
+  const made = row.ordered_at !== null;
+  const [note, setNote] = useState(row.note);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<Fault>(null);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function send(ordered: boolean) {
     setBusy(true);
     setFault(null);
+    const path = `/api/v1/orders/${row.order_id}/purchase-${made ? "change" : "ordered"}`;
     try {
-      await postJson(`/api/v1/orders/${props.row.order_id}/purchase-ordered`, {
-        line_id: props.row.line_id,
-        note,
-      });
-      props.onDone();
+      await postJson(path, { line_id: row.line_id, note, ...(made && { ordered }) });
+      onDone();
     } catch (problem) {
       setFault(refusal("save", problem));
       setBusy(false);
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void send(true);
+  }
+
   return (
-    <Modal title={d.purchaseTitle(props.row.product)} onClose={props.onClose}>
-      <form className="form card-form" onSubmit={(event) => void submit(event)}>
-        <p className="form-hint">{d.purchaseHint}</p>
+    <Modal
+      title={made ? d.purchaseEditTitle(row.product) : d.purchaseTitle(row.product)}
+      onClose={props.onClose}
+    >
+      <form className="form card-form" onSubmit={submit}>
+        <p className="form-hint">{made ? d.purchaseEditHint : d.purchaseHint}</p>
         <label className="field">
           <span>{d.purchaseNote}</span>
           <textarea
@@ -827,13 +841,59 @@ function PurchaseWindow(props: { row: PurchaseTask; onClose: () => void; onDone:
             onChange={(event) => setNote(event.target.value)}
           />
         </label>
-        <FaultLine fault={fault} at="save" onFresh={props.onDone} />
+        <FaultLine fault={fault} at="save" onFresh={onDone} />
         <div className="actions">
+          {made && (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void send(false)}
+            >
+              {d.purchaseUndo}
+            </button>
+          )}
           <button className="primary compact" type="submit" disabled={busy}>
-            {d.purchaseDone}
+            {made ? d.purchaseSave : d.purchaseDone}
           </button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+// Что закупить (T62, круг 74): экран закупщика показывал только ссылку на отчёт.
+export function BuyBlock({ buy }: { buy: NonNullable<RoleDay["to_buy"]> }) {
+  const open = useContext(OpenSection);
+  return (
+    <section className="day-block">
+      <h2>
+        {t.reportPanels.purchase}
+        <span className="num">{formatCount(buy.count)}</span>
+      </h2>
+      {buy.count === 0 && <p className="muted">{d.buyNone}</p>}
+      <ul className="task-list">
+        {buy.rows.map((row) => (
+          <li key={row.product_id}>
+            <span>
+              <b>{row.product}</b>
+              <small className="num">
+                {d.buyWhy(
+                  row.stock_qty === null ? null : plainNumber(row.stock_qty),
+                  plainNumber(row.week_qty),
+                  row.unit,
+                )}
+              </small>
+            </span>
+            <b className="num">{d.buyLine(plainNumber(row.order_qty), row.unit)}</b>
+          </li>
+        ))}
+      </ul>
+      <p className="day-line">
+        <button className="ghost compact" type="button" onClick={() => open("reports", "purchase")}>
+          {buy.count > buy.rows.length ? d.buyAll(buy.count) : t.day.openPurchase}
+        </button>
+      </p>
+    </section>
   );
 }

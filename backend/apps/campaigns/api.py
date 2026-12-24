@@ -36,6 +36,10 @@ class CampaignIn(Schema):
     subject: str = ""
 
 
+class ReturnIn(Schema):
+    note: str = ""
+
+
 class PreviewOut(Schema):
     segment: int
     no_consent: int
@@ -101,6 +105,7 @@ class CampaignOut(Schema):
     created_at: datetime
     updated_at: datetime
     approved_by: str
+    return_note: str = ""  # РОП вернул кампанию автору
     started_at: datetime | None
     finished_at: datetime | None
     actions: list[str]
@@ -294,6 +299,14 @@ def launch(request, campaign_id: int):
 def approve(request, campaign_id: int):
     return service.out(service.approve(request.user, campaign_id, request=request), request.user,
                        full=True)  # fmt: skip
+
+
+@router.post("/{campaign_id}/return", response=CampaignOut)
+@require_section("campaigns")
+@require_action("campaigns.approve")
+def give_back(request, campaign_id: int, body: ReturnIn):
+    campaign = service.give_back(request.user, campaign_id, body.note, request=request)
+    return service.out(campaign, request.user, full=True)
 
 
 @router.post("/{campaign_id}/stop", response=CampaignOut)

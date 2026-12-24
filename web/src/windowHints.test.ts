@@ -35,6 +35,7 @@ const deal = () => ({
   stage: "signal",
   next_stages: [],
   needs_terms: "",
+  closed_chat: null,
   missing: [],
   result: "open",
   source: "",

@@ -133,6 +133,7 @@ ORDER_ACTIONS = {
     # Закуп по отметке «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
     ("/orders/purchases", "GET"): "orders.purchase",
     ("/orders/{order_id}/purchase-ordered", "POST"): "orders.purchase",
+    ("/orders/{order_id}/purchase-change", "POST"): "orders.purchase",
 }
 
 

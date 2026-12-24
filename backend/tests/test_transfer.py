@@ -10,7 +10,9 @@ from django.utils import timezone
 from apps.accounts.models import Role, User
 from apps.audit.models import AuditLog
 from apps.catalog.models import Product
+from apps.channels.models import Channel, Dialog, Member
 from apps.clients.models import Client
+from apps.deals import service as deals
 from apps.deals.models import Deal, Rhythm, Task
 from apps.demand.models import Waiting
 from apps.orders import service as orders
@@ -95,7 +97,7 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     url = f"{DEALS}/work/{staff['m1'].pk}/transfer"
     body = {"to_id": staff["m2"].pk}
     moved = post_json(client, url, body)
-    assert (moved.status_code, moved.json()) == (200, expected)
+    assert (moved.status_code, moved.json()) == (200, {**expected, "closed": 0})
 
     def owner(item):
         item.refresh_from_db()
@@ -119,7 +121,7 @@ def test_lead_transfers_work_of_a_manager(client, staff, work):
     ]
     # Повтор ничего не переносит: работы у сотрудника нет.
     again = post_json(client, url, body).json()
-    assert set(again) == set(expected) and not any(again.values())
+    assert set(again) == {*expected, "closed"} and not any(again.values())
 
 
 def test_transfer_checks_people_and_rights(client, staff, work):
@@ -150,6 +152,88 @@ def test_load_shows_disabled_people_who_still_have_work(client, staff, work):
     assert post_json(client, url, {"to_id": staff["lead"].pk}).json()["deals"] == 2
     rows = {row["name"] for row in client.get(TODAY).json()["load"]}
     assert rows == {"Алия", "Ерлан"}
+
+
+def test_leads_without_a_manager_are_seen_and_handed_over(client, staff, work):
+    """Лид из WhatsApp стоял без менеджера, и РОП его не видел (T62, круг 74)."""
+    old, new = (
+        deals.open_lead(Client.objects.create(name=name, name_key=name), source="whatsapp")
+        for name in ("аврора", "берёзка")
+    )
+    old.tasks.update(state="done")  # на лид без менеджера и без задачи смотрит тот же блок
+    Rhythm.objects.update(owner=None)
+    login(client, staff["m2"])
+    assert client.get(f"{DEALS}/my-day").json()["free"] == []  # менеджер чужих сделок не видит
+    login(client, staff["head"])
+    for scope in ("mine", "all"):
+        day = client.get(f"{DEALS}/my-day", {"scope": scope}).json()
+        assert [row["id"] for row in day["free"]] == [new.pk, old.pk], scope
+        assert day["totals"]["free"] == 2
+        # Лид стоит 1 раз: ни в новых лидах, ни в задачах, ни в сделках без задачи.
+        shown = {row["deal_id"] for name in ("overdue", "today") for row in day[name]}
+        shown |= {row["id"] for name in ("leads", "idle") for row in day[name]}
+        assert not {old.pk, new.pk} & shown, scope
+        assert day["totals"]["idle"] == len(day["idle"])
+    first = client.get(TODAY).json()["load"][0]
+    assert (first["user_id"], first["name"], first["open"]) == (0, "", 2)
+    assert first["overdue"] + first["today"] == 1
+    url = f"{DEALS}/work/0"
+    expected = {"deals": 2, "tasks": 1, "rhythm": 0, "orders": 0, "waiting": 0, "samples": 0}
+    assert client.get(url).json() == {"user_id": 0, "name": "", **expected}
+    moved = post_json(client, f"{url}/transfer", {"to_id": staff["m2"].pk}).json()
+    assert moved == {**expected, "closed": 0}
+    assert set(Deal.objects.filter(pk__in=(old.pk, new.pk)).values_list("owner", flat=True)) == {
+        staff["m2"].pk
+    }
+    # Чужую работу и клиентов 1С без менеджера передача не трогает.
+    work["first"].refresh_from_db()
+    assert work["first"].owner == staff["m1"]
+    assert not Rhythm.objects.exclude(owner=None).exists()
+    entry = AuditLog.objects.get(action="deals.transferred")
+    assert entry.data == {"from": None, "to": staff["m2"].pk, **expected}
+    assert all(row["user_id"] for row in client.get(TODAY).json()["load"])
+    assert client.get(f"{DEALS}/my-day").json()["free"] == []
+
+
+def test_head_learns_that_the_new_manager_cannot_read_the_chat(client, staff, work):
+    """Чат видят сотрудники номера: сделку отдавали тому, кого на номере нет (T62, круг 74)."""
+    line, other = (Channel.objects.create(title=name, code=name) for name in ("Офис", "Склад"))
+    buyer, now = work["first"].client, timezone.now()
+    Dialog.objects.create(channel=line, chat_id="1@s", client=buyer, last_at=now)
+    old = {"last_at": now - timedelta(days=9), "client": buyer}
+    Dialog.objects.create(channel=other, chat_id="2@s", **old)
+    url = f"{DEALS}/{work['first'].pk}"
+
+    def closed(who):
+        login(client, staff[who])
+        return client.get(url).json()["closed_chat"]
+
+    # Номер — тот, где писали последним. Менеджеру чужой номер не называем.
+    assert (closed("head"), closed("m1")) == ("Офис", "")
+    login(client, staff["head"])
+    given = post_json(client, f"{url}/owner", {"owner_id": staff["m2"].pk}).json()
+    assert (given["owner"], given["closed_chat"]) == ("Алия", "Офис")
+    # Все сделки сразу: число клиентов, а не диалогов.
+    hand = f"{DEALS}/work/{staff['m2'].pk}/transfer"
+    assert post_json(client, hand, {"to_id": staff["m1"].pk}).json()["closed"] == 1
+    assert "closed" not in AuditLog.objects.get(action="deals.transferred").data
+    # РОП видит все номера, менеджеру хватает 1 из них.
+    given = post_json(client, f"{url}/owner", {"owner_id": staff["head"].pk}).json()
+    assert given["closed_chat"] is None
+    post_json(client, f"{url}/owner", {"owner_id": staff["m1"].pk})
+    Member.objects.create(channel=other, user=staff["m1"])
+    assert (closed("head"), closed("m1")) == (None, None)
+    # Личный и служебный диалог — не переписка с клиентом. Закрытой сделке чат не нужен.
+    Member.objects.all().delete()
+    assert closed("head") == "Офис"
+    Deal.objects.filter(pk=work["first"].pk).update(result="won")
+    assert closed("head") is None
+    Deal.objects.filter(pk=work["first"].pk).update(result="open", owner=None)
+    assert closed("head") is None
+    Deal.objects.filter(pk=work["first"].pk).update(owner=staff["m1"])
+    Dialog.objects.filter(channel=line).update(is_personal=True)
+    Dialog.objects.filter(channel=other).update(is_staff=True)
+    assert closed("head") is None
 
 
 def test_people_with_the_same_first_name_are_told_apart(client, staff, work):

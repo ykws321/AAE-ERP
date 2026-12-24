@@ -34,8 +34,18 @@ const routes: Record<string, (query: Query) => unknown> = {
     ...{ funnels: { new_client: net.total }, won: 0, lost: 0 },
   }),
   "/deals/my-day": () => ({
-    ...{ open: 1, later: 0, overdue: [], today: [], idle: [], due: [], risk: [], leads: named() },
-    totals: { terms: 0, overdue: 0, today: 0, idle: 0, due: 0, risk: 0, leads: net.total },
+    ...{
+      open: 1,
+      later: 0,
+      free: [],
+      overdue: [],
+      today: [],
+      idle: [],
+      due: [],
+      risk: [],
+      leads: named(),
+    },
+    totals: { free: 0, terms: 0, overdue: 0, today: 0, idle: 0, due: 0, risk: 0, leads: net.total },
   }),
   "/today": () => ({ sales: true }),
   "/orders/setup": () => ({ can_work: false, views: ["board"], price_types: [] }),
@@ -46,6 +56,7 @@ const routes: Record<string, (query: Query) => unknown> = {
   "/stock/samples": () => ({ items: whole(), counts: { requested: 1 }, total: net.total }),
   "/samples": () => ({ items: whole(), counts: { requested: 1 }, total: net.total }),
   "/claims": () => ({
+    waits: {},
     items: whole().map((one) => ({ ...one, status: "check" })),
     ...{ counts: { check: net.total }, total: net.total },
   }),

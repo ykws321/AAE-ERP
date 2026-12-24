@@ -75,16 +75,16 @@ describe("образцы и претензии в карточке клиент�
 });
 
 describe("с какого этапа открываются «Претензии»", () => {
-  const counts = { accepted: 2, check: 1, decision: 1, execution: 1, closed: 4 };
-
   it("с этапа, где ждут этого сотрудника", () => {
-    expect(claimStart(["claims.check"], counts)).toBe("check");
-    expect(claimStart(["claims.execute"], counts)).toBe("execution");
-    expect(claimStart(["claims.create", "claims.decide"], counts)).toBe("decision");
+    expect(claimStart({ check: 1 })).toBe("check");
+    expect(claimStart({ execution: 2 })).toBe("execution");
+    // Решение важнее ответа клиенту, ответ важнее приёма.
+    expect(claimStart({ accepted: 3, tell: 1, decision: 1 })).toBe("decision");
+    expect(claimStart({ accepted: 3, tell: 1 })).toBe("tell");
   });
 
   it("с «Принята», когда работы нет", () => {
-    expect(claimStart(["claims.check"], { ...counts, check: 0 })).toBe("accepted");
-    expect(claimStart([], counts)).toBe("accepted");
+    expect(claimStart({ check: 0 })).toBe("accepted");
+    expect(claimStart({})).toBe("accepted");
   });
 });

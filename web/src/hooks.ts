@@ -1,5 +1,5 @@
 import type { Room } from "./actions";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, getJson, isChanged } from "./api";
 import { today } from "./format";
 import { CardTurn } from "./nav";
@@ -326,28 +326,72 @@ export function useDayTurn(refresh: () => void) {
 export const UNREAD_MS = 30_000;
 export function useUnread(on: boolean, has: boolean): [number, (count: number) => void] {
   const [count, setCount] = useState(0);
+  const load = useCallback(
+    () => getJson<{ dialogs: number }>("/api/v1/chat/unread").then((data) => data.dialogs),
+    [],
+  );
+  useCounter(on && has, load, UNREAD_MS, setCount);
+  return [count, setCount];
+}
+
+// Претензии ждут шага сотрудника. Технолог, склад и бухгалтер узнавали о них, только открыв раздел
+// (T62, круг 74). Шаг сделан — окно претензии сообщает событием, и число меняется сразу.
+export const CLAIMS_MS = 60_000;
+const CLAIMS_EVENT = "aae-claims";
+export const claimsMoved = () => void window.dispatchEvent(new Event(CLAIMS_EVENT));
+// Списки с претензиями под окном: шаг сделали или вернули — они читают себя заново.
+export function useClaimsMoved(reload: () => void) {
+  const run = useRef(reload);
   useEffect(() => {
-    if (!on || !has) return;
+    run.current = reload;
+  });
+  useEffect(() => {
+    const moved = () => run.current();
+    window.addEventListener(CLAIMS_EVENT, moved);
+    return () => window.removeEventListener(CLAIMS_EVENT, moved);
+  }, []);
+}
+export function useClaimsWait(has: boolean): number {
+  const [count, setCount] = useState(0);
+  const load = useCallback(
+    () => getJson<{ count: number }>("/api/v1/claims/waiting").then((data) => data.count),
+    [],
+  );
+  useCounter(has, load, CLAIMS_MS, setCount, CLAIMS_EVENT);
+  return count;
+}
+
+// Число в меню: читается сразу, по часам, при возврате во вкладку и в сеть, по событию.
+function useCounter(
+  on: boolean,
+  read: () => Promise<number>,
+  every: number,
+  tell: (count: number) => void,
+  event = "online",
+) {
+  useEffect(() => {
+    if (!on) return;
     let active = true;
     const load = () => {
       if (!navigator.onLine) return;
-      getJson<{ dialogs: number }>("/api/v1/chat/unread")
-        .then((data) => active && setCount(data.dialogs))
+      read()
+        .then((count) => active && tell(count))
         .catch(() => undefined); // нет связи — стоит последнее число, раздел скажет об ошибке сам
     };
     const shown = () => document.hidden || load();
     load();
-    const timer = window.setInterval(load, UNREAD_MS);
+    const timer = window.setInterval(load, every);
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("online", load);
+    window.addEventListener(event, load);
     return () => {
       active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("online", load);
+      window.removeEventListener(event, load);
     };
-  }, [on, has]);
-  return [count, setCount];
+  }, [on, read, every, tell, event]);
 }
 
 // Поле поиска и дата отбора не в счёт: запрос тот же, строки обновятся под ним. Курсор остаётся в

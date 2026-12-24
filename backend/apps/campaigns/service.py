@@ -56,6 +56,7 @@ RESULT_DAYS = 14
 EARLIEST, LATEST = time(9, 0), time(20, 0)
 PAGE = 50  # кампаний в списке этапа сразу; больше — по «Показать ещё»
 MAX_NAME, MAX_TEXT = 120, 1000
+MAX_NOTE = 500
 MAX_SUBJECT = 160  # тема письма кампании с почтового ящика (S75)
 STOP_LINE = "\n\nНе хотите получать рассылку — ответьте «стоп»."
 SEND_JOB = "campaigns.send"
@@ -294,6 +295,12 @@ def _able() -> set[int]:
     }
 
 
+def _known_fields(*texts: str) -> None:
+    """Поле в тексте кампании одно: {прайс}. «Здравствуйте, {имя}!» ушло бы клиенту со скобками."""
+    if any(PLACEHOLDER.search(text.replace(PRICE_FIELD, "")) for text in texts):
+        raise ApiProblem(422, "bad_placeholder")
+
+
 def _fields(data: dict) -> dict:
     name = " ".join(str(data.get("name") or "").split())[:MAX_NAME]
     text = str(data.get("text") or "").strip()
@@ -304,6 +311,7 @@ def _fields(data: dict) -> dict:
         raise ApiProblem(422, "text_required")
     if len(text) > MAX_TEXT or len(text_b) > MAX_TEXT:
         raise ApiProblem(422, "too_long")
+    _known_fields(text, text_b)
     target = _target(data)
     channel = _channel(data.get("channel_id"))
     subject = " ".join(str(data.get("subject") or "").split())[:MAX_SUBJECT]
@@ -343,6 +351,7 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
         if campaign.status != Campaign.Status.DRAFT:
             raise ApiProblem(409, "campaign_stage")
         need_seen(request, campaign.updated_at)
+        _known_fields(campaign.text, campaign.text_b)
         # Черновик мог лежать долго: его город, товар и группы проверяем заново.
         found = audience(_target(_target_of(campaign)), campaign.channel_id)["dialogs"]
         if not found:
@@ -367,6 +376,7 @@ def launch(user, campaign_id: int, *, request=None) -> Campaign:
             )  # fmt: skip
         Recipient.objects.bulk_create(rows)
         campaign.size, campaign.control_size = len(people) - len(control), len(control)
+        campaign.return_note = ""
         if campaign.size > APPROVAL_FROM and not has_action(user, "campaigns.approve"):
             campaign.status = Campaign.Status.APPROVAL
         else:
@@ -387,6 +397,9 @@ def approve(user, campaign_id: int, *, request=None) -> Campaign:
         campaign = _get(campaign_id, lock=True)
         if campaign.status != Campaign.Status.APPROVAL:
             raise ApiProblem(409, "campaign_stage")
+        # Кампанию вернули, исправили и запустили снова: решают по тому тексту, который видят.
+        need_seen(request, campaign.updated_at)
+        _known_fields(campaign.text, campaign.text_b)
         now = timezone.now()
         campaign.status, campaign.started_at = Campaign.Status.RUNNING, now
         campaign.approved_by, campaign.approved_at = user, now
@@ -395,12 +408,36 @@ def approve(user, campaign_id: int, *, request=None) -> Campaign:
     return campaign
 
 
+def give_back(user, campaign_id: int, note: str, *, request=None) -> Campaign:
+    """РОП не согласен: кампания снова черновик, автор видит причину. Получателей соберёт запуск."""
+    _need(user, "campaigns.approve")
+    note = note.strip()
+    if not note:
+        raise ApiProblem(422, "campaign_note_required")
+    if len(note) > MAX_NOTE:
+        raise ApiProblem(422, "too_long")
+    with transaction.atomic():
+        campaign = _get(campaign_id, lock=True)
+        if campaign.status != Campaign.Status.APPROVAL:
+            raise ApiProblem(409, "campaign_stage")
+        need_seen(request, campaign.updated_at)
+        campaign.recipients.all().delete()
+        campaign.size = campaign.control_size = 0
+        campaign.status, campaign.return_note = Campaign.Status.DRAFT, note
+        campaign.save()
+    record("campaigns.returned", actor=user, request=request, obj=campaign)
+    return campaign
+
+
 def stop(user, campaign_id: int, *, request=None) -> Campaign:
-    """Стоп: несланные сообщения не уйдут. Уже отправленные остаются в диалогах."""
+    """Стоп: несланные сообщения не уйдут. Уже отправленные остаются в диалогах.
+
+    Черновик уходит в «Остановлены» так же: CRM готовит их сама каждый месяц, а убрать лишний было
+    нельзя. «Повторить кампанию» возвращает его."""
     _need(user, "campaigns.work")
     with transaction.atomic():
         campaign = _get(campaign_id, lock=True)
-        if campaign.status not in (Campaign.Status.APPROVAL, Campaign.Status.RUNNING):
+        if campaign.status in (Campaign.Status.DONE, Campaign.Status.STOPPED):
             raise ApiProblem(409, "campaign_stage")
         campaign.status, campaign.finished_at = Campaign.Status.STOPPED, timezone.now()
         campaign.save()
@@ -649,6 +686,7 @@ def out(campaign: Campaign, user, *, full=False, able: set | None = None) -> dic
         "created_at": campaign.created_at,
         "updated_at": campaign.updated_at,
         "approved_by": _person(campaign.approved_by),
+        "return_note": campaign.return_note,
         "started_at": campaign.started_at,
         "finished_at": campaign.finished_at,
         "actions": _actions(user, campaign),
@@ -670,15 +708,15 @@ def _person(user) -> str:
 
 
 def _actions(user, campaign: Campaign) -> list[str]:
-    can = []
     work = has_action(user, "campaigns.work")
-    if work and campaign.status == Campaign.Status.DRAFT:
-        can += ["edit", "launch"]
-    if has_action(user, "campaigns.approve") and campaign.status == Campaign.Status.APPROVAL:
-        can.append("approve")
-    if work and campaign.status in (Campaign.Status.APPROVAL, Campaign.Status.RUNNING):
-        can.append("stop")
-    return can
+    if campaign.status == Campaign.Status.DRAFT:
+        return ["edit", "launch", "stop"] if work else []
+    if campaign.status == Campaign.Status.APPROVAL:
+        # РОП утверждает или возвращает с причиной. «Остановить» — для автора: он передумал.
+        if has_action(user, "campaigns.approve"):
+            return ["approve", "return"]
+        return ["stop"] if work else []
+    return ["stop"] if work and campaign.status == Campaign.Status.RUNNING else []
 
 
 def waiting_approval() -> int:

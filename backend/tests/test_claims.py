@@ -14,6 +14,7 @@ from apps.catalog.models import Product
 from apps.claims import service
 from apps.claims.models import Claim
 from apps.clients.models import Client
+from apps.deals import service as deals
 from apps.deals.models import Deal, Task
 from apps.orders import service as orders
 
@@ -160,12 +161,11 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
     assert AuditLog.objects.get(action="claims.edited").data == {"fields": ["batch"]}
     moves = AuditLog.objects.filter(action="deals.stage_changed", data__by="claims")
     assert [row.data["to"] for row in moves.order_by("id")] == ["check", "decision", "execution"]
-    # Каждый шаг закрывает задачу своего этапа. В отчёт отдела продаж идут менеджер и РОП, а
-    # технолог и бухгалтер — нет (D-255).
-    steps = Task.objects.filter(deal=deal, state="done").order_by("done_at")
-    assert [(task.kind, task.done_by) for task in steps] == [
-        ("accepted", staff["manager"]), ("check", None), ("decision", staff["head"]),
-        ("execution", None),
+    # Задача у менеджера одна — принять и передать. Проверка, решение и исполнение — шаги других
+    # ролей: они стояли в его списке с кнопкой «Готово» (D-257).
+    steps = Task.objects.filter(deal=deal)
+    assert [(task.kind, task.state, task.done_by) for task in steps] == [
+        ("accepted", "done", staff["manager"]),
     ]  # fmt: skip
 
     # Отказ закрывает претензию сразу: исполнять нечего.
@@ -178,8 +178,6 @@ def test_claim_goes_through_check_decision_and_execution(client, staff, world):
                         {"decision": "refuse", "source": "none"}).json()  # fmt: skip
     assert refused["status"] == "closed"
     assert Deal.objects.get(pk=second["deal_id"]).result == "won"
-    last = Task.objects.get(deal_id=second["deal_id"], kind="decision")
-    assert (last.state, last.done_by) == ("done", staff["head"])
 
 
 def test_claim_rules_rights_and_views(client, staff, world):
@@ -310,3 +308,168 @@ def test_the_longest_waiting_claim_stands_first(client, staff, world):
     assert ids(view="accepted") == [first, second]
     Deal.objects.filter(funnel="complaint").update(result="won", closed_at=timezone.now())
     assert ids(view="closed") == [second, first]  # история — от новых к старым
+    Claim.objects.update(decided_at=timezone.now())
+    assert ids(view="tell") == [first, second]  # ответа клиент ждёт: первым — кто дольше
+
+
+def step(client, claim, path, **body):
+    answer = post_json(client, f"{CLAIMS}/{claim}/{path}", body)
+    assert answer.status_code == 200, answer.content
+    return answer.json()
+
+
+def waits(client, user):
+    login(client, user)
+    return client.get(f"{CLAIMS}/waiting").json()["count"]
+
+
+def test_menu_counts_the_claims_that_wait_for_this_person(client, staff, world, make_user):
+    """Технолог, склад и бухгалтер узнавали о претензии, только открыв раздел (T62, круг 74)."""
+    lead = make_user(email="lead@example.kz", role=Role.TEAM_LEAD)
+    names = ("manager", "other", "head", "tech", "store", "acc")
+
+    def table():
+        return {name: waits(client, staff[name]) for name in names}
+
+    login(client, staff["manager"])
+    claim = new_claim(client, world).json()["id"]
+    # Принимает менеджер. РОП видит чужую претензию в разделе, но ждёт она не его.
+    assert table() == {"manager": 1, "other": 0, "head": 0, "tech": 0, "store": 0, "acc": 0}
+    login(client, staff["manager"])
+    step(client, claim, "to-check")
+    assert table() == {"manager": 0, "other": 0, "head": 0, "tech": 1, "store": 1, "acc": 0}
+    login(client, staff["tech"])
+    step(client, claim, "checked", note="Партия влажная")
+    assert table() == {"manager": 0, "other": 0, "head": 1, "tech": 0, "store": 0, "acc": 0}
+    login(client, staff["head"])
+    step(client, claim, "decide", decision="replace", source="supplier")
+    # Решение есть: бухгалтер исполняет, менеджер в это же время говорит клиенту.
+    assert table() == {"manager": 1, "other": 0, "head": 0, "tech": 0, "store": 0, "acc": 1}
+    assert waits(client, lead) == 0
+    login(client, staff["acc"])
+    step(client, claim, "executed", note="Замена № 3")
+    # Закрытая претензия всё ещё ждёт ответа клиенту.
+    assert table() == {"manager": 1, "other": 0, "head": 0, "tech": 0, "store": 0, "acc": 0}
+    # Менеджер ушёл: с клиентом говорит тот, кто видит все сделки.
+    staff["manager"].is_active = False
+    staff["manager"].save()
+    assert (waits(client, staff["head"]), waits(client, lead)) == (1, 1)
+    assert waits(client, staff["other"]) == 0
+    # Директор видит все сделки, но с клиентом о претензии не говорит: отметить он не может.
+    assert waits(client, make_user(email="dir@example.kz", role=Role.DIRECTOR)) == 0
+    led = {
+        name: Deal.objects.filter(deals.led_by(staff[name])).count() for name in ("head", "other")
+    }
+    assert led == {"head": 1, "other": 0}
+    Deal.objects.filter(claim=claim).update(owner=None)
+    assert (waits(client, staff["head"]), waits(client, staff["other"])) == (1, 0)
+    login(client, staff["marketer"])
+    assert client.get(f"{CLAIMS}/waiting").status_code == 403
+
+
+def test_the_client_is_told_the_decision(client, staff, world):
+    """РОП решил, а клиент ждал: менеджеру об этом никто не говорил (T62, круг 74)."""
+    login(client, staff["manager"])
+    claim = new_claim(client, world).json()["id"]
+    assert post_json(client, f"{CLAIMS}/{claim}/told", {}).json() == {"error": "claim_stage"}
+    step(client, claim, "to-check")
+    login(client, staff["store"])
+    step(client, claim, "checked", note="В норме")
+    login(client, staff["head"])
+    refused = step(client, claim, "decide", decision="refuse", source="none")
+    # РОП видит, что клиент ещё не знает, и кто ему скажет. Склад вопроса не видит.
+    assert (refused["status"], refused["to_tell"], refused["told_at"]) == (
+        "closed",
+        "manager",
+        None,
+    )
+    assert client.get("/api/v1/today").json()["answers"] == []
+    login(client, staff["store"])
+    assert client.get(f"{CLAIMS}/{claim}").json()["to_tell"] == ""
+    assert post_json(client, f"{CLAIMS}/{claim}/told", {}).json() == {"error": "forbidden"}
+    login(client, staff["other"])
+    assert post_json(client, f"{CLAIMS}/{claim}/told", {}).json() == {"error": "not_found"}
+    assert client.get("/api/v1/today").json()["answers"] == []
+
+    login(client, staff["manager"])
+    assert client.get("/api/v1/today").json()["answers"] == [
+        {"id": claim, "decision": "refuse",
+         "client": {"id": world["cafe"].pk, "name": "Пекарня Колос"},
+         "product": {"id": world["glaze"].pk, "name": "Глазурь белая"}}
+    ]  # fmt: skip
+    page = client.get(CLAIMS, {"view": "tell"}).json()
+    assert ([row["to_tell"] for row in page["items"]], page["counts"]["tell"]) == (["me"], 1)
+    told = step(client, claim, "told")
+    assert told["to_tell"] == "" and told["told_at"]
+    # Второе нажатие и вторая вкладка: отметка и журнал прежние.
+    assert step(client, claim, "told")["told_at"] == told["told_at"]
+    assert client.get(CLAIMS, {"view": "tell"}).json()["total"] == 0
+    assert client.get("/api/v1/today").json()["answers"] == []
+    # «Вернуть»: свою отметку снимают в течение часа, чужую — нет.
+    login(client, staff["head"])
+    assert post_json(client, f"{CLAIMS}/{claim}/told", {"done": False}).json() == {
+        "error": "undo_late"
+    }
+    login(client, staff["manager"])
+    assert step(client, claim, "told", done=False)["to_tell"] == "me"
+    step(client, claim, "told")
+    Claim.objects.filter(pk=claim).update(told_at=timezone.now() - timedelta(minutes=61))
+    assert post_json(client, f"{CLAIMS}/{claim}/told", {"done": False}).json() == {
+        "error": "undo_late"
+    }
+    marks = AuditLog.objects.filter(action__in=("claims.told", "claims.untold")).order_by("id")
+    assert [row.action for row in marks] == ["claims.told", "claims.untold", "claims.told"]
+
+
+def test_a_manager_has_no_tasks_for_the_steps_of_others(client, staff, world):
+    login(client, staff["manager"])
+    claim = new_claim(client, world).json()
+    day = client.get(f"{DEALS}/my-day").json()
+    assert [(row["kind"], row["claim_id"]) for row in day["today"] + day["overdue"]] in (
+        [("accepted", claim["id"])], [],  # срок 24 часа: под вечер он уже завтра
+    )  # fmt: skip
+    card = client.get(f"{DEALS}/{claim['deal_id']}").json()
+    assert (card["claim_id"], [row["claim_id"] for row in card["tasks"]]) == (
+        claim["id"], [claim["id"]],
+    )  # fmt: skip
+    # Приём ещё у менеджера: без задачи такая сделка забыта.
+    Task.objects.filter(deal_id=claim["deal_id"]).update(state="cancelled")
+    assert [row["id"] for row in client.get(f"{DEALS}/my-day").json()["idle"]] == [claim["deal_id"]]
+    step(client, claim["id"], "to-check")
+    day = client.get(f"{DEALS}/my-day").json()
+    assert (day["overdue"], day["today"], day["idle"], day["later"]) == ([], [], [], 0)
+    board = client.get(f"{DEALS}/board", {"funnel": "complaint"}).json()["stages"]
+    assert [row["has_task"] for stage in board for row in stage["deals"]] == [True]
+    # Обычная сделка претензией не становится.
+    plain = Deal.objects.create(client=world["shop"], funnel="growth", stage="idea",
+                                owner=staff["manager"], stage_at=timezone.now())  # fmt: skip
+    assert client.get(f"{DEALS}/{plain.pk}").json()["claim_id"] is None
+    assert [row["id"] for row in client.get(f"{DEALS}/my-day").json()["idle"]] == [plain.pk]
+
+
+def test_old_tasks_and_old_decisions_do_not_ask_anyone(staff, world):
+    """Обновление: чужие задачи сняты, ответы по давно закрытым претензиям не ждут."""
+    now = timezone.now()
+
+    def deal(stage, result="open", funnel="complaint"):
+        return Deal.objects.create(client=world["cafe"], funnel=funnel, stage=stage, stage_at=now,
+                                   owner=staff["manager"], result=result)  # fmt: skip
+
+    closed, live, fresh = deal("execution", "won"), deal("execution"), deal("accepted")
+    other = deal("trial", funnel="growth")
+    for one, kind in ((live, "execution"), (fresh, "accepted"), (other, "check")):
+        Task.objects.create(deal=one, assignee=staff["manager"], kind=kind, due_at=now)
+    made = [Claim.objects.create(deal=one, problem="Проба", decided_at=when)
+            for one, when in ((closed, now), (live, now), (fresh, None))]  # fmt: skip
+
+    lift = importlib.import_module("apps.deals.migrations.0005_claim_steps_of_others")
+    lift.lift(registry, None)
+    assert {task.kind: task.state for task in Task.objects.all()} == {
+        "execution": "cancelled", "accepted": "open", "check": "open",
+    }  # fmt: skip
+    importlib.import_module("apps.claims.migrations.0004_told_before").mark(registry, None)
+    for row in made:
+        row.refresh_from_db()
+    assert [row.told_at for row in made] == [now, None, None]
+    # Отметку поставила CRM, а не человек: экран о ней не пишет.
+    assert service.out(made[0])["told_at"] is None

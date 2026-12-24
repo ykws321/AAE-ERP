@@ -31,7 +31,7 @@ const whole = (id: number, status: string) => ({
 });
 const some = <Row>(query: Query, row: (id: number) => Row) =>
   Array.from({ length: Math.min(net.total, Number(query.limit ?? 50)) }, (_, id) => row(id));
-const none = { terms: 0, overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 };
+const none = { free: 0, terms: 0, overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 };
 
 const routes: Record<string, (query: Query) => unknown> = {
   "/deals/board": (query) => ({
@@ -39,7 +39,7 @@ const routes: Record<string, (query: Query) => unknown> = {
     ...{ funnels: { new_client: net.total }, won: 0, lost: 0 },
   }),
   "/deals/my-day": (query) => ({
-    ...{ open: 1, later: 0, overdue: [], today: [], idle: [], due: [], risk: [] },
+    ...{ open: 1, later: 0, free: [], overdue: [], today: [], idle: [], due: [], risk: [] },
     leads: some(query, named),
     totals: { ...none, leads: net.total },
   }),
@@ -65,6 +65,7 @@ const routes: Record<string, (query: Query) => unknown> = {
     ...{ counts: { requested: net.total }, total: net.total },
   }),
   "/claims": (query) => ({
+    waits: {},
     items: some(query, (id) => whole(id, "closed")),
     ...{ counts: { closed: net.total }, total: net.total },
   }),

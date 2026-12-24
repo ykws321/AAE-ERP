@@ -104,6 +104,20 @@ it("saves the number without the employee who is gone", async () => {
   expect(posts[0].body).toMatchObject({ owner_id: null, member_ids: [1] });
 });
 
+it("explains the manual rule for new leads (T62, round 74)", async () => {
+  await openNumber();
+  await click(button(t.chat.edit));
+  expect(text()).not.toContain(t.chat.ruleManual);
+  const rule = [...document.querySelectorAll("select")].find((item) =>
+    [...item.options].some((option) => option.value === "manual"),
+  )!;
+  await act(async () => {
+    rule.value = "manual";
+    rule.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(text()).toContain(t.chat.ruleManual);
+});
+
 async function openGrid() {
   reads["/api/v1/plans/grids"] = {
     grids: [
@@ -259,7 +273,7 @@ it("a site choice never shows the first line for an empty or a removed value", a
 });
 
 it("a closed deal without an owner says so instead of an empty heading", async () => {
-  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "lost", owner: "", owner_id: null, facts: {}, tasks: [], events: [], next_stages: [], needs_terms: "", missing: [] }; // prettier-ignore
+  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "lost", owner: "", owner_id: null, facts: {}, tasks: [], events: [], next_stages: [], needs_terms: "", closed_chat: null, missing: [] }; // prettier-ignore
   reads["/api/v1/deals/5"] = deal;
   reads["/api/v1/deals/meta"] = { funnels: [], system_funnels: [], facts: [], reasons: [], sources: [], people: [] }; // prettier-ignore
   const { default: DealWindow } = await import("./sections/DealWindow");
@@ -269,4 +283,20 @@ it("a closed deal without an owner says so instead of an empty heading", async (
     (item) => item.querySelector("h3")?.textContent === t.deals.owner,
   );
   expect(part?.querySelector("p")?.textContent).toBe(t.deals.noOwner);
+});
+
+it("an owner who cannot read the chat is named in the deal, to the head and to himself", async () => {
+  const deal = { id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "new", result: "open", owner: "Алия", owner_id: 1, facts: {}, tasks: [], events: [], next_stages: [], needs_terms: "", missing: [] }; // prettier-ignore
+  reads["/api/v1/deals/meta"] = { funnels: [], system_funnels: [], facts: [], reasons: [], sources: [], people: [] }; // prettier-ignore
+  const { default: DealWindow } = await import("./sections/DealWindow");
+  const line = async (actions: string[], closed: string | null) => {
+    act(() => root.render(createElement("div")));
+    reads["/api/v1/deals/5"] = { ...deal, closed_chat: closed };
+    const me = { id: 1, menu: [], actions } as unknown as Me;
+    await show(createElement(DealWindow, { me, dealId: 5, onClose: () => undefined }));
+    return document.querySelector(".alert-line")?.textContent?.trim();
+  };
+  expect(await line(["deals.all"], "Офис")).toBe(t.deals.closedChat("Алия", "Офис"));
+  expect(await line([], "")).toBe(t.deals.closedChatMine);
+  expect(await line(["deals.all"], null)).toBeUndefined();
 });

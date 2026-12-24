@@ -3,12 +3,12 @@ import { dayViews, nothingToday, quietLists, tilePlace } from "./dayViews";
 import { t } from "./strings";
 import type { Day, RoleDay } from "./types";
 
-const empty = { overdue: [], today: [], risk: [], due: [], leads: [], idle: [], terms: [], open: 0, later: 0 }; // prettier-ignore
+const empty = { free: [], overdue: [], today: [], risk: [], due: [], leads: [], idle: [], terms: [], open: 0, later: 0 }; // prettier-ignore
 // Число вида — из «totals»: строк приходит не больше 50 (T62, круг 51).
 const day = (part: Record<string, unknown[]>, totals: object = {}) => {
   const lists = { ...empty, ...part };
-  const { overdue, today, risk, due, leads, idle, terms } = lists;
-  const sizes = Object.entries({ overdue, today, risk, due, leads, idle, terms });
+  const { free, overdue, today, risk, due, leads, idle, terms } = lists;
+  const sizes = Object.entries({ free, overdue, today, risk, due, leads, idle, terms });
   const own = Object.fromEntries(sizes.map(([name, rows]) => [name, rows.length]));
   return { ...lists, totals: { ...own, ...totals } } as unknown as Day;
 };
@@ -41,6 +41,9 @@ test("задачи тревожны, когда есть просрочка", ()
   expect(dayViews(day({ idle: [1] }), 0)[1].alarm).toBe(false);
   const terms = dayViews(day({ terms: [1], leads: [2] }), 0)[1];
   expect([terms.key, terms.count, terms.alarm]).toEqual(["deals", 2, true]);
+  // Клиент без менеджера ждёт решения РОП так же.
+  const free = dayViews(day({ free: [1, 3], leads: [2] }), 0)[1];
+  expect([free.key, free.count, free.alarm]).toEqual(["deals", 3, true]);
 });
 
 test("пустые списки дня названы 1 строкой, список с делами в неё не входит", () => {

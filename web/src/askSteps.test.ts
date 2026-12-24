@@ -161,26 +161,26 @@ test("номера: отключение называет, что отключа
   await asks(pauseLift, pauseLiftAsk, "/chat/channels/4/pause");
 });
 
-test("кампания: «Запустить» называет свежее число получателей, «Остановить» спрашивает", async () => {
+test("кампания: «Запустить» называет свежее число получателей, «Убрать черновик» спрашивает", async () => {
   const { default: Campaigns } = await import("./sections/Campaigns");
   await show(Campaigns, {}, "draft");
   await act(async () => document.querySelector<HTMLElement>(".campaign-card")!.click());
-  const { launch: go, launchAsk, stop, stopAsk } = t.campaigns;
+  const { launch: go, launchAsk, drop, dropAsk } = t.campaigns;
   await asks(go, launchAsk(87), "/campaigns/3/launch");
   // Некому отправлять: CRM говорит это сразу, а не спрашивает и отказывает после «да».
   [posts, asked, recipients] = [[], [], 0];
   await act(async () => button(go).click());
   expect([asked, posts.filter((path) => path.endsWith("/launch"))]).toEqual([[], []]);
   expect(document.querySelector("dialog .error")!.textContent).toContain(t.errors.no_recipients);
-  // «Остановить» стоит в меню редких действий: меню открывается перед каждым нажатием.
+  // «Убрать черновик» стоит в меню редких действий: меню открывается перед каждым нажатием.
   [posts, asked] = [[], []];
   for (agrees of [false, true]) {
-    if (!button(stop))
+    if (!button(drop))
       await act(async () =>
         document.querySelector<HTMLElement>("dialog [aria-haspopup=true]")!.click(),
       );
-    await act(async () => button(stop).click());
+    await act(async () => button(drop).click());
     expect(posts.includes("/campaigns/3/stop")).toBe(agrees);
   }
-  expect(asked).toEqual([stopAsk, stopAsk]);
+  expect(asked).toEqual([dropAsk, dropAsk]);
 });

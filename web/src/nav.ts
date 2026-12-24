@@ -32,6 +32,9 @@ export const OpenOrder = createContext<((orderId: number) => void) | null>(null)
 export const Unread = createContext(0);
 export const TellUnread = createContext<(count: number) => void>(() => {});
 
+// Претензии, которые ждут шага этого сотрудника: число у «Претензий» в меню (T62, круг 74).
+export const ClaimsWait = createContext(0);
+
 // Представление, с которого раздел открывается: его назвали адрес страницы, «Назад» или плитка
 // дня (D-201). null — раздел начинает со своего первого.
 export const StartView = createContext<string | null>(null);

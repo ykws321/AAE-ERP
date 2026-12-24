@@ -10,7 +10,7 @@ import type { Fault } from "../ui";
 import { UndoRow } from "../UndoBar";
 import { money } from "../orders";
 import ClientForm from "./ClientForm";
-import { ClientPick } from "./Orders";
+import ClientPick from "./ClientPick";
 
 const BUYERS = "/api/v1/clients/buyers";
 const b = t.buyers;

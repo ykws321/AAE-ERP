@@ -29,9 +29,10 @@ import { canWrite } from "../rights";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { DealFull, RhythmSignal, TaskItem } from "../types";
-import { FaultLine, KeptOption, Modal, Reading, TextField } from "../ui";
+import { FaultLine, KeptOption, Modal, Reading, SectionLink, TextField } from "../ui";
 import type { Fault } from "../ui";
 import OrderWindow from "./OrderWindow";
+import { ClaimWindow } from "./Claims";
 import { DealOrders, DealTerms } from "./OrdersPart";
 import { DealSamples } from "./Samples";
 import WriteButton from "./WriteButton";
@@ -58,6 +59,7 @@ export default function DealWindow(props: {
   const [due, setDue] = useState(() => toLocalInput(nextDue(new Date())));
   const [losing, setLosing] = useState(false);
   const [orderOpen, setOrderOpen] = useState<number | null>(null);
+  const [claimOpen, setClaimOpen] = useState<number | null>(null);
   // Растёт, когда закрыли окно поверх сделки: заказы и образцы сделки читаются заново.
   const [turn, setTurn] = useState(0);
   const [reason, setReason] = useState("");
@@ -276,7 +278,16 @@ export default function DealWindow(props: {
           onSend={send}
         />
       )}
-      {deal.funnel === "complaint" && <p className="form-hint">{t.claims.inDeal}</p>}
+      {deal.funnel === "complaint" && (
+        <p className="form-hint">
+          {t.claims.inDeal}{" "}
+          {deal.claim_id !== null && me.menu.includes("claims") && (
+            <button className="link num" type="button" onClick={() => setClaimOpen(deal.claim_id)}>
+              {t.claims.title(deal.claim_id)}
+            </button>
+          )}
+        </p>
+      )}
       <section className="card-part">
         <h3>{t.deals.stage}</h3>
         <ol className="stage-steps" ref={strip}>
@@ -303,9 +314,9 @@ export default function DealWindow(props: {
               deal.due_at
                 ? deal.overdue
                   ? t.deals.overdueLine
-                  : t.deals.dueLine(formatMoment(deal.due_at))
+                  : (deal.waits ? t.deals.waitsLine : t.deals.dueLine)(formatMoment(deal.due_at))
                 : "",
-              deal.needs_terms ? awaits : nextHint,
+              deal.needs_terms ? awaits : deal.waits ? "" : nextHint,
             ]
               .filter(Boolean)
               .join(". ")}
@@ -446,6 +457,18 @@ export default function DealWindow(props: {
         ) : (
           <p>{deal.owner || t.deals.noOwner}</p>
         )}
+        {deal.closed_chat !== null && (
+          <p className="alert-line" role="status">
+            {canAssign ? (
+              <>
+                {t.deals.closedChat(deal.owner, deal.closed_chat)}{" "}
+                <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+              </>
+            ) : (
+              t.deals.closedChatMine
+            )}
+          </p>
+        )}
         <FaultLine fault={fault} at="/owner" />
       </section>
 
@@ -508,6 +531,17 @@ export default function DealWindow(props: {
             })}
           </ul>
         </section>
+      )}
+      {claimOpen !== null && (
+        <ClaimWindow
+          me={me}
+          claimId={claimOpen}
+          onClose={(moved) => {
+            setClaimOpen(null);
+            if (moved) setChanged(true);
+            reread();
+          }}
+        />
       )}
       {orderOpen !== null && (
         <OrderWindow

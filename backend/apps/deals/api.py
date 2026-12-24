@@ -42,6 +42,8 @@ class MetaOut(Schema):
 class TaskOut(Schema):
     id: int
     deal_id: int
+    # Задача претензии открывает претензию, а не её сделку.
+    claim_id: int | None
     client: str
     # Воронка сделки: подпись задачи этапа зависит от воронки (S46).
     funnel: str
@@ -71,6 +73,8 @@ class DealOut(Schema):
     due_at: datetime | None
     overdue: bool
     has_task: bool | None = None
+    # Компания написала первой и ждёт ответа клиента: дело не за нами (D-259).
+    waits: bool = False
     created_at: datetime
     closed_at: datetime | None
     lost_reason: str
@@ -88,10 +92,14 @@ class DealFull(DealOut):
     next_stages: list[str]
     # Этап, который откроют условия клиента: их утверждает РОП. Пусто — ждать нечего.
     needs_terms: str
+    # Претензия этой сделки: этапы меняются в ней.
+    claim_id: int | None
     # Чего не хватает для следующего этапа: поля квалификации и «city».
     missing: list[str]
     facts: dict
     lost_note: str
+    # Ответственный не видит переписку с клиентом: название номера или пустая строка.
+    closed_chat: str | None
     tasks: list[TaskOut]
     events: list[EventOut]
 
@@ -113,6 +121,7 @@ class RhythmOut(Schema):
 
 
 class DayOut(Schema):
+    free: list[DealOut]  # без менеджера: тому, кто видит все сделки
     terms: list[DealOut]
     overdue: list[TaskOut]
     today: list[TaskOut]
@@ -214,10 +223,16 @@ def _name(user) -> str:
     return f"{user.first_name} {user.last_name}".strip() or user.email
 
 
-def _task(task: Task, user) -> dict:
+def _tasks(tasks, user) -> list[dict]:
+    claims = service.claim_ids([task.deal for task in tasks])
+    return [_task(task, user, claims) for task in tasks]
+
+
+def _task(task: Task, user, claims: dict[int, int]) -> dict:
     return {
         "id": task.id,
         "deal_id": task.deal_id,
+        "claim_id": claims.get(task.deal_id),
         "client": task.deal.client.name,
         "funnel": task.deal.funnel,
         "kind": task.kind,
@@ -247,6 +262,7 @@ def _deal(deal) -> dict:
         "due_at": deal.due_at,
         "overdue": deal.due_at is not None and deal.due_at < timezone.now(),
         "has_task": getattr(deal, "has_task", None),
+        "waits": getattr(deal, "waits", False),
         "created_at": deal.created_at,
         "closed_at": deal.closed_at,
         "lost_reason": deal.lost_reason,
@@ -255,12 +271,15 @@ def _deal(deal) -> dict:
 
 def _full(deal, user) -> dict:
     return {
+        "claim_id": service.claim_ids([deal]).get(deal.pk),
         **_deal(deal),
+        "waits": service.waits(deal),
         **service.next_stages(user, deal),
         "missing": service.missing(deal),
         "facts": deal.facts,
         "lost_note": deal.lost_note,
-        "tasks": [_task(task, user) for task in service.tasks_of(deal)],
+        "closed_chat": service.closed_chat(user, deal),
+        "tasks": _tasks(service.tasks_of(deal), user),
         "events": [
             {"action": row.action, "at": row.created_at, "by": _name(row.actor), "data": row.data}
             for row in service.timeline(deal)
@@ -307,9 +326,10 @@ def my_day(
         **day,
         **rhythm,
         "totals": {**day["totals"], **rhythm["totals"]},
+        "free": [_deal(deal) for deal in day["free"]],
         "terms": [_deal(deal) for deal in day["terms"]],
-        "overdue": [_task(task, request.user) for task in day["overdue"]],
-        "today": [_task(task, request.user) for task in day["today"]],
+        "overdue": _tasks(day["overdue"], request.user),
+        "today": _tasks(day["today"], request.user),
         "leads": [_deal(deal) for deal in day["leads"]],
         "idle": [_deal(deal) for deal in day["idle"]],
     }
@@ -371,7 +391,8 @@ def create_deal(request, body: DealIn):
 @require_section("clients")
 @require_action("deals.work")
 def finish_task(request, task_id: int):
-    return _task(service.finish_task(request.user, task_id, request=request), request.user)
+    task = service.finish_task(request.user, task_id, request=request)
+    return _tasks([task], request.user)[0]
 
 
 @router.post("/tasks/{task_id}/reopen", response=TaskOut)
@@ -379,7 +400,8 @@ def finish_task(request, task_id: int):
 @require_action("deals.work")
 def reopen_task(request, task_id: int):
     """«Вернуть» после «Готово»: свой шаг, в течение часа."""
-    return _task(service.reopen_task(request.user, task_id, request=request), request.user)
+    task = service.reopen_task(request.user, task_id, request=request)
+    return _tasks([task], request.user)[0]
 
 
 @router.get("/{deal_id}", response=DealFull)
@@ -452,6 +474,7 @@ class MovedOut(Schema):
     orders: int
     waiting: int
     samples: int
+    closed: int  # клиентов, чью переписку новый сотрудник не видит
 
 
 @router.get("/work/{owner_id}", response=WorkOut)

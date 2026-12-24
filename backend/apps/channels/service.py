@@ -166,6 +166,18 @@ def visible_dialogs(user):
     return Dialog.objects.filter(channel__in=visible_channels(user))
 
 
+def closed_chats(user, client_ids) -> dict[int, str]:
+    """Клиенты, чью переписку человек не видит: его нет ни на 1 номере, где она идёт.
+
+    Сделку отдавали менеджеру, а чат оставался у сотрудников номера: менеджер узнавал об этом
+    отказом, РОП — никак (T62, круг 74). Значение — название номера с последним сообщением.
+    """
+    rows = Dialog.objects.filter(client__in=client_ids, is_personal=False, is_staff=False)
+    seen = set(rows.filter(channel__in=visible_channels(user)).values_list("client_id", flat=True))
+    rows = rows.exclude(client__in=seen).order_by(F("last_at").asc(nulls_first=True), "id")
+    return dict(rows.values_list("client_id", "channel__title"))
+
+
 def get_channel(user, channel_id: int) -> Channel:
     channel = visible_channels(user).filter(pk=channel_id).first()
     if channel is None:
@@ -1156,8 +1168,29 @@ def _store(channel: Channel, event: dict) -> str:
         return "stored"  # агент не отвечает на историю, расшифровки нет: файл не забран
     _ask_transcript(message)
     if not from_me:
+        if dialog.client_id is not None and not dialog.is_staff:
+            deals.asked(dialog.client_id)
         message_received.send(sender=Message, message=message)
+    elif not dialog.messages.filter(status=Message.Status.PENDING).exists():
+        # Иначе это копия сообщения, которое CRM отправляет в эту секунду: о нём скажет отправка.
+        _answered(message)
     return "stored"
+
+
+def _answered(message: Message) -> None:
+    """Компания написала клиенту: сделка «Новый клиент» узнаёт об этом сама (D-259).
+
+    Рассылка и уведомления CRM — не ответ: автора у них нет. Ответ с телефона автора не знает:
+    отвечает ответственный за номер, как в отчётах (S51).
+    """
+    dialog, sender = message.dialog, message.author
+    if message.origin == Message.Origin.SYSTEM and sender is None:
+        return
+    if message.origin == Message.Origin.PHONE:
+        sender = dialog.channel.owner
+    if dialog.client_id is not None and not dialog.is_staff:
+        agent = message.origin == Message.Origin.AGENT
+        deals.answered(dialog.client_id, by=sender, first=message.opener, agent=agent)
 
 
 def _stop(dialog: Dialog, *, by=None, request=None) -> None:
@@ -2481,6 +2514,7 @@ def _send_mail(message: Message, dialog: Dialog, channel: Channel, data: bytes) 
         )  # fmt: skip
         Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
         Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
+    _answered(message)
 
 
 def _send_instagram(message: Message, dialog: Dialog, channel: Channel) -> None:
@@ -2533,6 +2567,7 @@ def _send_instagram(message: Message, dialog: Dialog, channel: Channel) -> None:
         ).update(status=Message.Status.READ)
         Channel.objects.filter(pk=channel.pk).update(last_sent_at=sent_at)
         Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
+    _answered(message)
 
 
 @jobs.handler(SEND, attempts=3, failed=_send_failed)
@@ -2641,6 +2676,7 @@ def _send_job(payload: dict) -> None:
         Dialog.objects.filter(pk=dialog.pk, last_at__lt=sent_at).update(last_at=sent_at)
     for copy in copies:
         _drop_file(copy.media_path)  # файл копии из шлюза больше не нужен
+    _answered(message)
 
 
 def media_file(user, message_id: int) -> tuple[Path, Message]:
