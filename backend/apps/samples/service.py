@@ -5,6 +5,7 @@
 отзыв клиента. Технолог пишет заметку о тесте. Цен в заявке нет: её видит склад.
 """
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
@@ -14,6 +15,7 @@ from apps.accounts.permissions import has_action
 from apps.accounts.service import person_name
 from apps.audit.service import named, record
 from apps.catalog import service as catalog
+from apps.deals import funnels
 from apps.deals import service as deals
 from config.errors import ApiProblem
 from config.text import note_text
@@ -94,6 +96,8 @@ def _lines(rows) -> tuple[list[tuple[int, Decimal]], dict]:
     found = catalog.order_products(clean)
     if set(found) != set(clean):
         raise ApiProblem(422, "bad_product")
+    if any(catalog.by_piece(found[pk].unit) and count % 1 for pk, count in clean.items()):
+        raise ApiProblem(422, "whole_pieces")
     return list(clean.items()), found
 
 
@@ -131,24 +135,89 @@ def _status(item: SampleRequest, *allowed: str):
         raise ApiProblem(409, "sample_status")
 
 
+def _tell_missing(item: SampleRequest, *, actor, request=None) -> None:
+    """Задача менеджера «образца нет» — по всем заявкам сделки, которые ждут выдачи."""
+    if item.deal_id is None:
+        return
+    rows = SampleLine.objects.filter(
+        request__deal_id=item.deal_id, request__status=Status.REQUESTED, missing=True
+    )
+    deals.samples_missing(item.deal_id, rows.exists(), actor=actor, request=request)
+
+
+def mark_missing(user, request_id: int, product_id: int, *, missing: bool = True,
+                 request=None) -> SampleRequest:  # fmt: skip
+    """Склад: этого образца нет (D-309). Менеджер получает задачу решить. missing=False — нашёлся.
+
+    Право samples.issue проверяет маршрут склада."""
+    with transaction.atomic():
+        item = get_request(user, request_id, lock=True)
+        _status(item, Status.REQUESTED)
+        line = item.lines.select_related("product").filter(product_id=product_id).first()
+        if line is None:
+            raise ApiProblem(404, "not_found")
+        if line.missing == missing:
+            return item
+        line.missing = missing
+        line.save(update_fields=["missing"])
+        _tell_missing(item, actor=user, request=request)
+    record("samples.missing" if missing else "samples.found", actor=user, request=request,
+           obj=item, data={"product": line.product.name})  # fmt: skip
+    return item
+
+
 def issue(user, request_id: int, *, request=None) -> SampleRequest:
     """Склад выдал образцы. Сделка идёт в тест, менеджер получает задачу «получить отзыв».
 
     Право samples.issue проверяет маршрут склада: другого пути к выдаче нет.
+    Чего на складе нет, клиент не получил: такие строки остаются с отметкой.
     """
     with transaction.atomic():
         item = get_request(user, request_id, lock=True)
         _status(item, Status.REQUESTED)
+        if not item.lines.filter(missing=False).exists():
+            raise ApiProblem(409, "sample_nothing")
         item.status, item.issued_at, item.issued_by = Status.ISSUED, timezone.now(), user
         item.save(update_fields=["status", "issued_at", "issued_by"])
         if item.deal_id:
             deals.samples_issued(item.deal_id, actor=user, request=request)
+        _tell_missing(item, actor=user, request=request)
     record("samples.issued", actor=user, request=request, obj=item)
     return item
 
 
+def take_back(user, request_id: int, *, request=None) -> SampleRequest:
+    """«Выдано» отметили по ошибке: заявка снова ждёт выдачи (D-309). После отзыва — поздно."""
+    with transaction.atomic():
+        item = get_request(user, request_id, lock=True)
+        _status(item, Status.ISSUED)
+        item.status, item.issued_at, item.issued_by = Status.REQUESTED, None, None
+        item.save(update_fields=["status", "issued_at", "issued_by"])
+        if item.deal_id:
+            given = SampleRequest.objects.filter(
+                deal_id=item.deal_id, status__in=(Status.ISSUED, Status.DONE)
+            )
+            deals.samples_back(item.deal_id, first=not given.exists(), actor=user,
+                               request=request)  # fmt: skip
+        _tell_missing(item, actor=user, request=request)
+    record("samples.taken_back", actor=user, request=request, obj=item)
+    return item
+
+
+def deal_lost(deal_id: int, *, actor, request=None) -> None:
+    """Клиент отказался: склад не готовит для него образцы (D-309). Выданные ждут отзыв."""
+    rows = SampleRequest.objects.select_for_update().filter(
+        deal_id=deal_id, status=Status.REQUESTED
+    )
+    for item in rows:
+        item.status, item.cancelled_at = Status.CANCELLED, timezone.now()
+        item.save(update_fields=["status", "cancelled_at"])
+        record("samples.cancelled", actor=actor, request=request, obj=item, data={"by": "deal"})
+
+
 def answer(user, request_id: int, result: str, note: str = "", *, request=None) -> SampleRequest:
-    """Отзыв клиента об образцах. Задача «получить отзыв» закрывается."""
+    """Отзыв клиента об образцах. Задача «получить отзыв» закрывается. Записанный отзыв можно
+    исправить: клиент передумал или менеджер ошибся (D-309)."""
     if not has_action(user, "samples.result"):
         raise ApiProblem(403, "forbidden")
     if result not in SampleRequest.Result.values:
@@ -156,12 +225,13 @@ def answer(user, request_id: int, result: str, note: str = "", *, request=None) 
     note = note_text(note, 1000)
     with transaction.atomic():
         item = get_request(user, request_id, lock=True)
-        _status(item, Status.ISSUED)
+        _status(item, Status.ISSUED, Status.DONE)
         item.status, item.result, item.result_note = Status.DONE, result, note
         item.done_at, item.done_by = timezone.now(), user
         item.save(update_fields=["status", "result", "result_note", "done_at", "done_by"])
         if item.deal_id:
-            deals.samples_answered(item.deal_id, actor=user)
+            waiting = SampleRequest.objects.filter(deal_id=item.deal_id, status=Status.ISSUED)
+            deals.samples_answered(item.deal_id, waiting=waiting.count(), actor=user)
     # Текст отзыва в журнал не идёт: в нём бывают имена людей.
     record("samples.answered", actor=user, request=request, obj=item, data={"result": result})
     return item
@@ -190,6 +260,7 @@ def cancel(user, request_id: int, *, request=None) -> SampleRequest:
         _status(item, Status.REQUESTED)
         item.status, item.cancelled_at = Status.CANCELLED, timezone.now()
         item.save(update_fields=["status", "cancelled_at"])
+        _tell_missing(item, actor=user, request=request)
     record("samples.cancelled", actor=user, request=request, obj=item)
     return item
 
@@ -217,11 +288,16 @@ def listing(user, *, view: str = "requested", deal_id: int | None = None,
 
 def out(item: SampleRequest) -> dict:
     """Заявка для экрана. Цен нет: заявку видит склад."""
+    due = None
+    if item.status == Status.ISSUED and item.issued_at:
+        due = item.issued_at + timedelta(days=funnels.SAMPLE_FEEDBACK_DAYS)
     return {
         "id": item.pk,
         "status": item.status,
         "client": {"id": item.client_id, "name": item.client.name},
         "deal_id": item.deal_id,
+        # Сделка закрыта: отзыв ещё можно записать, но ждать его не обязательно.
+        "deal_closed": item.deal is not None and item.deal.closed_at is not None,
         "owner": person_name(item.owner),
         "note": item.note,
         "tech_note": item.tech_note,
@@ -230,12 +306,14 @@ def out(item: SampleRequest) -> dict:
         "created_at": item.created_at,
         "issued_at": item.issued_at,
         "done_at": item.done_at,
+        "feedback_due": due,
         "lines": [
             {
                 "product_id": line.product_id,
                 "name": line.product.name,
                 "quantity": line.quantity,
                 "unit": line.unit,
+                "missing": line.missing,
             }  # fmt: skip
             for line in item.lines.all()
         ],

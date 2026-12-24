@@ -211,9 +211,10 @@ def test_deal_codes_have_labels():
     stages = {f"{name}_{code}" for name, order in funnels.FUNNELS.items() for code, _ in order}
     assert keys_of("dealFunnels") == set(funnels.FUNNELS)
     assert keys_of("dealStages") == stages
-    # Задача этапа носит код этапа; задача «получить отзыв об образцах» — код SAMPLE_FEEDBACK.
-    feedback = {f"{name}_{funnels.SAMPLE_FEEDBACK}" for name in funnels.SAMPLE_STAGES}
-    assert keys_of("dealTasks") == stages | feedback
+    # Задача этапа носит код этапа, задача об образцах — свой код (S44, D-309).
+    kinds = (funnels.SAMPLE_FEEDBACK, funnels.SAMPLE_MISSING)
+    samples = {f"{name}_{kind}" for name in funnels.SAMPLE_STAGES for kind in kinds}
+    assert keys_of("dealTasks") == stages | samples
     assert keys_of("dealReasons") == set(funnels.LOST_REASONS)
     assert keys_of("dealSources") == set(funnels.SOURCES)
     assert keys_of("dealFacts") == set(funnels.FACTS)

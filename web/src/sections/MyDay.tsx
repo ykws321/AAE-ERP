@@ -5,7 +5,14 @@ import type { Me } from "../api";
 import { actStatus } from "../acts";
 import { troublePlace, troubleText } from "../backups";
 import { DOT, formatCount, formatMoment } from "../format";
-import { agreedText, expectedText, needsOutcome, talkedText, taskText } from "../deals";
+import {
+  agreedText,
+  expectedText,
+  needsOutcome,
+  needsSample,
+  talkedText,
+  taskText,
+} from "../deals";
 import {
   problemText,
   refusal,
@@ -271,9 +278,9 @@ export default function MyDay({ me }: { me: Me }) {
                     .join(DOT)}
                 </small>
               </button>
-              {needsOutcome(task) ? (
+              {needsOutcome(task) || needsSample(task) ? (
                 <button className="ghost" type="button" onClick={() => setOpen(task.deal_id)}>
-                  {t.rhythm.record}
+                  {needsSample(task) ? t.samples.taskOpen : t.rhythm.record}
                 </button>
               ) : (
                 <button

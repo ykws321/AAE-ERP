@@ -4,7 +4,7 @@ import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { agreedText, needsOutcome, stageName, taskText, useDealsMeta } from "../deals";
+import { agreedText, needsOutcome, needsSample, stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import {
   DOT,
@@ -71,6 +71,7 @@ export default function DealWindow(props: {
   // (D-210): before — сделка, с которой человек начал правку.
   const shown = useRef<DealFull | undefined>(undefined);
   const factsPart = useRef<HTMLElement>(null);
+  const samplesPart = useRef<HTMLDivElement>(null);
   function show(next: DealFull, written = false) {
     const before = written ? undefined : shown.current;
     shown.current = next;
@@ -218,7 +219,17 @@ export default function DealWindow(props: {
         </small>
       </span>
       {/* Сигнал закрывает результат: форма «Сигналы» стоит выше (D-262). */}
-      {task.state === "open" && !needsOutcome(task) && (
+      {/* Задачу об образцах закрывает заявка ниже: «Готово» оставляло её без отзыва (D-309). */}
+      {task.state === "open" && needsSample(task) && (
+        <button
+          className="ghost"
+          type="button"
+          onClick={() => samplesPart.current?.scrollIntoView({ block: "start" })}
+        >
+          {t.samples.taskOpen}
+        </button>
+      )}
+      {task.state === "open" && !needsOutcome(task) && !needsSample(task) && (
         <button
           className="ghost"
           type="button"
@@ -507,7 +518,9 @@ export default function DealWindow(props: {
 
       {(deal.funnel === "new_client" || deal.funnel === "growth") &&
         me.menu.includes("samples") && (
-          <DealSamples me={me} dealId={deal.id} turn={turn} open={open} onChanged={reread} />
+          <div ref={samplesPart}>
+            <DealSamples me={me} dealId={deal.id} turn={turn} open={open} onChanged={reread} />
+          </div>
         )}
 
       {deal.events.length > 0 && (

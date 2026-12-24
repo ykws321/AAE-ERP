@@ -420,11 +420,56 @@ def samples_issued(deal_id: int, *, actor, request=None) -> None:
            data={"task": task.pk, "by": "samples"})  # fmt: skip
 
 
-def samples_answered(deal_id: int, *, actor) -> None:
-    """Отзыв об образцах записан: задача «получить отзыв» закрыта."""
-    Task.objects.filter(
+def samples_back(deal_id: int, *, first: bool, actor, request=None) -> None:
+    """Склад снял отметку «Выдано» (D-309): отзыв ждать не о чем. first — других выданных образцов
+    в сделке нет: она возвращается с теста на этап образцов."""
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().get(pk=deal_id)
+        if deal.result != Deal.Result.OPEN:
+            return
+        sample, trial = funnels.SAMPLE_STAGES.get(deal.funnel, ("", ""))
+        waits = deal.tasks.filter(kind=funnels.SAMPLE_FEEDBACK, state=Task.State.OPEN)
+        last = waits.order_by("-pk").values_list("pk", flat=True)[:1]
+        deal.tasks.filter(pk__in=list(last)).update(state=Task.State.CANCELLED,
+                                                    done_at=timezone.now())  # fmt: skip
+        if not first or deal.stage != trial:
+            return
+        _enter(deal, sample, actor=None)
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
+    record("deals.stage_changed", actor=actor, request=request, obj=deal,
+           data={"from": trial, "to": sample, "by": "samples"})  # fmt: skip
+
+
+def samples_missing(deal_id: int, missing: bool, *, actor, request=None) -> None:
+    """Склад не нашёл образец: у менеджера задача решить — ждать, отменить или заказать другое
+    (D-309). Образец нашёлся, выдан или заявку отменили — задача закрыта."""
+    with transaction.atomic():
+        deal = Deal.objects.select_for_update().get(pk=deal_id)
+        rows = deal.tasks.filter(kind=funnels.SAMPLE_MISSING, state=Task.State.OPEN)
+        if not missing:
+            rows.update(state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor))
+            return
+        if deal.result != Deal.Result.OPEN or rows.exists():
+            return
+        due = timezone.now() + timedelta(hours=funnels.SAMPLE_MISSING_HOURS)
+        task = Task.objects.create(
+            deal=deal, assignee=deal.owner, kind=funnels.SAMPLE_MISSING, due_at=due
+        )
+    record("deals.task_added", actor=actor, request=request, obj=deal,
+           data={"task": task.pk, "by": "samples"})  # fmt: skip
+
+
+def samples_answered(deal_id: int, *, waiting: int, actor) -> None:
+    """Отзыв об образцах записан: его задача «получить отзыв» закрыта. waiting — сколько выданных
+    заявок сделки ещё ждут отзыв: их задачи остаются. Раньше отзыв об одной закрывал все (D-309)."""
+    rows = Task.objects.filter(
         deal_id=deal_id, kind=funnels.SAMPLE_FEEDBACK, state=Task.State.OPEN
-    ).update(state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor))
+    ).order_by("due_at", "pk")
+    done = list(rows.values_list("pk", flat=True))
+    done = done[: max(len(done) - waiting, 0)]
+    Task.objects.filter(pk__in=done).update(
+        state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor)
+    )
 
 
 def _close(deal: Deal, result: str, by=None):
@@ -442,7 +487,9 @@ def _not_claim(deal: Deal):
 
 
 def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None) -> Deal:
-    """Отказ. Система требует причину из списка."""
+    """Отказ. Система требует причину из списка. Образцы, которые склад ещё не выдал, отменяются."""
+    from apps.samples import service as samples
+
     if reason not in funnels.LOST_REASONS:
         raise ApiProblem(422, "bad_reason")
     note = " ".join(str(note or "").split())
@@ -455,6 +502,7 @@ def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None)
         deal.lost_reason, deal.lost_note = reason, note
         _close(deal, Deal.Result.LOST)
         deal.save()
+        samples.deal_lost(deal.pk, actor=user, request=request)
     record("deals.lost", actor=user, request=request, obj=deal,
            data={"stage": deal.stage, "reason": reason})  # fmt: skip
     return deal
@@ -646,6 +694,9 @@ def finish_task(user, task_id: int, *, request=None) -> Task:
             # Сигнал закрывает только результат: «Готово» прятало клиента, а почему он не
             # заказывает, не узнавал никто (D-262).
             raise ApiProblem(422, "outcome_required")
+        if task.kind in (funnels.SAMPLE_FEEDBACK, funnels.SAMPLE_MISSING):
+            # «Готово» закрывало задачу, а отзыва в заявке не было: она ждала его вечно (D-309).
+            raise ApiProblem(422, "sample_required")
         task.state, task.done_at, task.done_by = Task.State.DONE, timezone.now(), user
         task.save(update_fields=["state", "done_at", "done_by"])
     record("deals.task_done", actor=user, request=request, obj=task.deal, data={"task": task.pk})

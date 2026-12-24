@@ -61,6 +61,8 @@ class SampleLine(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
     quantity = models.DecimalField(max_digits=10, decimal_places=3)
     unit = models.CharField(max_length=20, blank=True)
+    # Склад: этого образца нет (D-309). Заявка ждёт решения менеджера.
+    missing = models.BooleanField("на складе нет", default=False)
 
     class Meta:
         ordering = ["id"]

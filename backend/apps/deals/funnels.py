@@ -53,6 +53,9 @@ SAMPLE_STAGES = {"new_client": ("samples", "trial"), "growth": ("sample", "trial
 # Задача «получить отзыв об образцах»: через 5 дней после выдачи (вкладка, «Автоматика»).
 SAMPLE_FEEDBACK = "sample_feedback"
 SAMPLE_FEEDBACK_DAYS = 5
+# Задача менеджеру: склад не нашёл образец, решите, что делать (D-309).
+SAMPLE_MISSING = "sample_missing"
+SAMPLE_MISSING_HOURS = 2  # клиенту образцы уже обещали: задача стоит в сегодняшнем дне
 
 # Этап, с которого менеджер идёт вперёд через этапы: клиенту не нужны образцы.
 SKIPS = {("new_client", "offer"): "terms"}

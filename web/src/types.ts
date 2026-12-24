@@ -1907,7 +1907,14 @@ export type LoginAlert = {
 export type LoginAlerts = { items: LoginAlert[]; limit: number; window: number; hours: number };
 
 // Заявка на образцы (S44). Цен нет: заявку видит склад.
-export type SampleLine = { product_id: number; name: string; quantity: string; unit: string };
+export type SampleLine = {
+  product_id: number;
+  name: string;
+  quantity: string;
+  unit: string;
+  // Склад: этого образца нет.
+  missing?: boolean;
+};
 
 export type SampleRequest = {
   id: number;
@@ -1922,6 +1929,9 @@ export type SampleRequest = {
   created_at: string;
   issued_at: string | null;
   done_at: string | null;
+  // До этого дня менеджер узнаёт отзыв. Есть у заявки, которую склад выдал.
+  feedback_due?: string | null;
+  deal_closed?: boolean;
   lines: SampleLine[];
 };
 

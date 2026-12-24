@@ -22,6 +22,7 @@ class LineOut(Schema):
     name: str
     quantity: Decimal
     unit: str
+    missing: bool = False  # склад: этого образца нет
 
 
 class SampleOut(Schema):
@@ -37,6 +38,8 @@ class SampleOut(Schema):
     created_at: datetime
     issued_at: datetime | None
     done_at: datetime | None
+    feedback_due: datetime | None = None  # до этого дня менеджер узнаёт отзыв
+    deal_closed: bool = False
     lines: list[LineOut]
 
 

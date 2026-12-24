@@ -4618,7 +4618,7 @@ fieldset.plain {
 }
 /* Подсказка не касается ни фото над ней, ни кнопки под ней (T62, круг 28). */
 .claim-photos + .form-hint,
-.modal .card-part:not(.step) > :is(.form-hint, .form-hint + input[hidden]) + .actions {
+.modal .card-part:not(.step) > :is(p, .form-hint + input[hidden]) + .actions {
   margin-top: 8px;
 }
 /* Товары заявки на образцы (S44): название слева, количество справа. */
@@ -4647,6 +4647,12 @@ fieldset.plain {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* Отметка склада и её кнопка стоят под названием, а не продолжают его. */
+.sample-lines li > span:first-child > small,
+.sample-lines li > span:first-child > button {
+  display: block;
+  margin-top: 4px;
 }
 .sample-lines .sample-qty {
   flex: 0 0 90px;

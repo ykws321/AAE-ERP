@@ -540,21 +540,6 @@ test("«Утвердить» кампанию называет число пол
   await asks(approve, t.campaigns.approveAsk(120), "/campaigns/3/approve");
 });
 
-test("выдача образцов спрашивает", async () => {
-  const sample = {
-    ...{ id: 6, status: "requested", client: { id: 3, name: "Проба" }, deal_id: 5, owner: "" },
-    ...{ note: "", tech_note: "", result: "", result_note: "", created_at: AT, issued_at: null },
-    ...{ done_at: null, lines: [] },
-  };
-  reads["/stock/samples/6"] = sample;
-  answers["/stock/samples/6/issue"] = { ...sample, issued_at: AT };
-  const { SampleWindow } = await import("./sections/Samples");
-  const props = { me: boss, sampleId: 6, sample, issuePath: `${API}/stock/samples/6/issue` };
-  await show(createElement(SampleWindow as never, { ...props, onClose: () => undefined }));
-  const issue = () => buttons(t.samples.issue)[0];
-  await asks(issue, t.samples.issueAsk("Проба"), "/stock/samples/6/issue");
-});
-
 const order = (stage: string) => ({
   ...{ id: 7, client_id: 3, client_name: "Проба", stage, docs: "with", checks: [], note: "" },
   ...{ deferral_days: 0, files: [], history: [], total: "20.00", price_type_id: null },

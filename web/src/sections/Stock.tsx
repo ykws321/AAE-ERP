@@ -118,7 +118,7 @@ export default function Stock({ me }: { me: Me }) {
       {wanted && shownSamples && shownSamples.items.length > 0 && (
         <div className="order-attention">
           {shownSamples.items.map((row) => (
-            <SampleCard key={row.id} row={row} onOpen={() => setOpenSample(row.id)} />
+            <SampleCard key={row.id} row={row} store onOpen={() => setOpenSample(row.id)} />
           ))}
         </div>
       )}
@@ -136,7 +136,7 @@ export default function Stock({ me }: { me: Me }) {
           me={me}
           sampleId={openSample}
           sample={samples.items.find((row) => row.id === openSample)}
-          issuePath={`${API}/samples/${openSample}/issue`}
+          store
           onClose={(changed) => {
             setOpenSample(null);
             if (changed) setTurn((value) => value + 1);

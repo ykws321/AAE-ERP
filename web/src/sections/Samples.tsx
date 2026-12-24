@@ -4,7 +4,7 @@ import { Plus, Search, X } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, cleanNumber, formatPack, momentFact } from "../format";
+import { DOT, cleanNumber, formatDate, formatPack, momentFact } from "../format";
 import {
   afterMove,
   freshText,
@@ -36,18 +36,40 @@ import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
 import type { Fault, Note } from "../ui";
 import ClientName from "./ClientName";
+import DealWindow from "./DealWindow";
 import { nameText } from "../dialogName";
 
 const API = "/api/v1/samples";
+// Раздела «Образцы» у склада нет: он читает и выдаёт заявки по своим адресам.
+const STORE = "/api/v1/stock/samples";
 const s = t.samples;
 const VIEWS = ["requested", "issued", "done", "cancelled"] as const;
 type View = (typeof VIEWS)[number];
 // Виды, где заявка ждёт человека: число цветное.
 const WAITING = ["requested", "issued"];
 
+const feedbackLate = (row: SampleRequest) =>
+  !row.deal_closed && !!row.feedback_due && new Date(row.feedback_due) < new Date();
+
+// До какого дня менеджер узнаёт отзыв. День прошёл — красным.
+function Feedback({ row }: { row: SampleRequest }) {
+  if (!row.feedback_due) return null;
+  return (
+    <small className={feedbackLate(row) ? "late num" : "num"}>
+      {row.deal_closed ? s.dealClosed : s.feedbackDue(formatDate(row.feedback_due))}
+    </small>
+  );
+}
+
 // Карточка заявки в списке: клиент, номер, состояние, товары. Цен нет.
 // В окне сделки клиент один и тот же: карточка называет только заявку.
-export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDeal?: boolean }) {
+// Отзыв узнаёт менеджер: складу его срок не показываем.
+export function SampleCard(props: {
+  row: SampleRequest;
+  onOpen: () => void;
+  inDeal?: boolean;
+  store?: boolean;
+}) {
   const { row } = props;
   return (
     <button className="deal-card order-card" type="button" onClick={props.onOpen}>
@@ -60,6 +82,10 @@ export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDe
         {!props.inDeal && <span className="num">{s.short(row.id)}</span>}
       </span>
       <span className="badge">{s.status[row.status]}</span>
+      {row.status === "requested" && row.lines.some((line) => line.missing) && (
+        <span className="badge status-refused">{s.missingMark}</span>
+      )}
+      {!props.store && <Feedback row={row} />}
       <small>
         {row.lines
           .map((line) => `${line.name}\u00a0—\u00a0${formatPack(line.quantity, line.unit)}`)
@@ -78,13 +104,18 @@ export function SampleCard(props: { row: SampleRequest; onOpen: () => void; inDe
 export function SampleWindow(props: {
   me: Me;
   sampleId: number;
-  // Склад не видит раздел «Образцы»: окно склада получает заявку из своей очереди
-  // и выдаёт образцы по своему адресу /api/v1/stock/samples/{id}/issue.
+  // Склад не видит раздел «Образцы»: окно получает заявку из своей очереди и работает по адресам
+  // склада.
   sample?: SampleRequest;
-  issuePath?: string;
+  store?: boolean;
+  // Открыть сделку заявки. В окне самой сделки не нужно.
+  onDeal?: (dealId: number) => void;
   onClose: (changed: boolean) => void;
 }) {
   const can = (action: string) => props.me.actions.includes(action);
+  const store = props.store === true;
+  const home = `${store ? STORE : API}/${props.sampleId}`;
+  const [fixing, setFixing] = useState(false);
   const [item, setItem] = useState<SampleRequest | null>(props.sample ?? null);
   // Отменённую заявку технолог не дополняет: без заметки части «Заметка технолога» нет.
   const writesTech = can("samples.tech") && item?.status !== "cancelled";
@@ -101,7 +132,7 @@ export function SampleWindow(props: {
   useEffect(() => {
     if (props.sample) return;
     let active = true;
-    getJson<SampleRequest>(`${API}/${props.sampleId}`)
+    getJson<SampleRequest>(home)
       .then((data) => {
         if (!active) return;
         setItem(data);
@@ -111,7 +142,7 @@ export function SampleWindow(props: {
     return () => {
       active = false;
     };
-  }, [props.sampleId, props.sample, again]);
+  }, [home, props.sample, again]);
 
   async function run(at: string, path: string, body: object, done: string, form?: Element) {
     setBusy(true);
@@ -125,31 +156,35 @@ export function SampleWindow(props: {
       if (form) windowSaved(form);
       setChanged(true);
       setNote({ ok: true, text: done });
+      return true;
     } catch (problem) {
-      const fresh = await afterMove(problem, () =>
-        getJson<SampleRequest>(`${API}/${props.sampleId}`),
-      );
+      const fresh = await afterMove(problem, () => getJson<SampleRequest>(home));
       if (fresh) {
         setItem(fresh);
         setTech(fresh.tech_note);
         setChanged(true);
         setNote({ ok: false, text: freshText(problem) });
       } else setFault({ at, text: problemText(problem) });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  function saveResult(event: FormEvent) {
+  async function saveResult(event: FormEvent) {
     event.preventDefault();
     if (!result) {
       setNote(null);
       setFault({ at: "result", text: t.errors.bad_result });
       return;
     }
-    void run("result", `${API}/${props.sampleId}/answer`, { result, note: answer }, t.saved);
+    // Отказ: форма остаётся открытой, строка ошибки стоит в ней.
+    if (await run("result", `${home}/answer`, { result, note: answer }, t.saved)) setFixing(false);
   }
 
+  const gone = item?.lines.filter((line) => line.missing) ?? [];
+  const asks = !store && can("samples.result");
+  const writes = asks && (item?.status === "issued" || (item?.status === "done" && fixing));
   return (
     <Modal title={s.title(props.sampleId)} onClose={() => props.onClose(changed)} wide>
       {!item && <Reading error={error} onRetry={retry} />}
@@ -161,11 +196,44 @@ export function SampleWindow(props: {
                 <ClientName id={item.client.id} name={item.client.name} />
               </b>
               <span className="badge">{s.status[item.status]}</span>
+              {props.onDeal && item.deal_id !== null && (
+                <button
+                  className="link"
+                  type="button"
+                  onClick={() => props.onDeal?.(item.deal_id as number)}
+                >
+                  {s.openDeal}
+                </button>
+              )}
             </p>
             <ul className="sample-lines">
               {item.lines.map((line) => (
                 <li key={line.product_id}>
-                  <span>{line.name}</span>
+                  <span>
+                    {line.name}
+                    {line.missing && (
+                      <small className="late">
+                        {item.status === "requested" ? s.missingLine : s.notIssued}
+                      </small>
+                    )}
+                    {store && item.status === "requested" && (
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(
+                            "issue",
+                            `${home}/missing`,
+                            { product_id: line.product_id, missing: !line.missing },
+                            line.missing ? s.foundDone : s.missingDone,
+                          )
+                        }
+                      >
+                        {line.missing ? s.found : s.missing}
+                      </button>
+                    )}
+                  </span>
                   <b className="num">{formatPack(line.quantity, line.unit)}</b>
                 </li>
               ))}
@@ -175,6 +243,7 @@ export function SampleWindow(props: {
                 {s.note}: {item.note}
               </p>
             )}
+            {!store && <Feedback row={item} />}
             <p className="muted num">
               {[
                 `${s.owner}: ${item.owner}`,
@@ -188,34 +257,68 @@ export function SampleWindow(props: {
           </section>
           {/* Перед шагом: под полосой кнопок у края окна строку не видно (T62, круг 74). */}
           <NoteLine note={note} />
-          {props.issuePath && item.status === "requested" && (
+          {!store && item.status === "requested" && gone.length > 0 && (
+            <p className="form-hint">{s.missingHint}</p>
+          )}
+          {store && (
             <>
               <FaultLine fault={fault} at="issue" />
+              {item.status === "requested" && gone.length === item.lines.length && (
+                <p className="form-hint">{s.nothing}</p>
+              )}
               <div className="actions">
-                <button
-                  className="primary"
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (!(await askFirst(s.issueAsk(nameText(item.client.name))))) return;
-                    void run("issue", props.issuePath ?? "", {}, s.status.issued);
-                  }}
-                >
-                  {s.issue}
-                </button>
+                {item.status === "issued" && (
+                  <button
+                    className="ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run("issue", `${home}/back`, {}, s.backDone)}
+                  >
+                    {s.back}
+                  </button>
+                )}
+                {item.status === "requested" && gone.length < item.lines.length && (
+                  <button
+                    className="primary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run("issue", `${home}/issue`, {}, s.issueDone)}
+                  >
+                    {s.issue}
+                  </button>
+                )}
               </div>
             </>
           )}
-          {item.status === "done" && (
+          {/* Склад выдаёт образцы, отзыв клиента — не его дело. При правке отзыв стоит в форме. */}
+          {item.status === "done" && !store && !fixing && (
             <section className="card-part">
               <h3>{s.result}</h3>
               <p>
                 <b>{s.results[item.result]}</b>
               </p>
               {item.result_note && <p className="lines">{item.result_note}</p>}
+              {!item.deal_closed && s.next[item.result] && (
+                <p className="form-hint">{s.next[item.result]}</p>
+              )}
+              {asks && (
+                <div className="actions">
+                  <button
+                    className="ghost"
+                    type="button"
+                    onClick={() => {
+                      setResult(item.result);
+                      setAnswer(item.result_note);
+                      setFixing(true);
+                    }}
+                  >
+                    {s.fixResult}
+                  </button>
+                </div>
+              )}
             </section>
           )}
-          {!props.issuePath && (item.tech_note || writesTech) && (
+          {!store && (item.tech_note || writesTech) && (
             <section className="card-part">
               <h3>{s.techNote}</h3>
               {writesTech ? (
@@ -243,7 +346,7 @@ export function SampleWindow(props: {
               )}
             </section>
           )}
-          {!props.issuePath && item.status === "issued" && can("samples.result") && (
+          {writes && (
             <section className="card-part step">
               <form className="form" onSubmit={saveResult}>
                 <fieldset className="checks">
@@ -271,7 +374,7 @@ export function SampleWindow(props: {
               </form>
             </section>
           )}
-          {!props.issuePath && item.status === "requested" && can("samples.request") && (
+          {!store && item.status === "requested" && can("samples.request") && (
             <>
               <FaultLine fault={fault} at="cancel" />
               <div className="actions">
@@ -417,6 +520,7 @@ export default function Samples({ me }: { me: Me }) {
   const shown = ofView(data, view);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  const [deal, setDeal] = useState<number | null>(null);
   const [turn, setTurn] = useState(0);
   usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
@@ -468,9 +572,27 @@ export default function Samples({ me }: { me: Me }) {
           key={open}
           me={me}
           sampleId={open}
+          onDeal={
+            me.menu.includes("clients")
+              ? (id) => {
+                  setOpen(null);
+                  setDeal(id);
+                }
+              : undefined
+          }
           onClose={(changed) => {
             setOpen(null);
             if (changed) setTurn((value) => value + 1);
+          }}
+        />
+      )}
+      {deal !== null && (
+        <DealWindow
+          me={me}
+          dealId={deal}
+          onClose={() => {
+            setDeal(null);
+            setTurn((value) => value + 1);
           }}
         />
       )}

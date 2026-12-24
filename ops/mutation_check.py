@@ -610,8 +610,8 @@ MUTATIONS = [
     ),
     (
         "apps/samples/service.py",
-        "        _status(item, Status.REQUESTED)\n        item.status, item.issued_at",
-        "        item.status, item.issued_at",
+        "        _status(item, Status.REQUESTED)\n        if not item.lines",
+        "        if not item.lines",
     ),
     ("apps/samples/service.py", "        _status(item, Status.ISSUED)\n", ""),
     (
@@ -633,8 +633,8 @@ MUTATIONS = [
     ("apps/deals/service.py", "timedelta(days=funnels.SAMPLE_FEEDBACK_DAYS)", "timedelta(days=7)"),
     (
         "apps/deals/service.py",
-        "    ).update(state=Task.State.DONE, done_at=timezone.now(), done_by=_worker(actor))",
-        "    ).update(state=Task.State.CANCELLED, done_at=timezone.now())",
+        "    Task.objects.filter(pk__in=done).update(\n        state=Task.State.DONE,",
+        "    Task.objects.filter(pk__in=done).update(\n        state=Task.State.CANCELLED,",
     ),
     ("apps/deals/service.py", '        raise ApiProblem(422, "sample_funnel")', "        pass"),
     # S45 претензии.
@@ -1735,6 +1735,22 @@ MUTATIONS = [
         "apps/orders/service.py",
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
+    ),
+    # Образцы (D-309): отказ снимает заявку, «Готово» не закрывает отзыв, отзыв не для склада.
+    (
+        "apps/samples/service.py",
+        "        if not item.lines.filter(missing=False).exists():",
+        "        if False:",
+    ),
+    (
+        "apps/deals/service.py",
+        "    done = done[: max(len(done) - waiting, 0)]\n",
+        "",
+    ),
+    (
+        "apps/stock/service.py",
+        "    if item.status not in SAMPLE_VIEWS:",
+        "    if False:",
     ),
     # Резерв и коробка (D-306, D-307): снятый резерв свободен, отметка — на свой состав.
     (
