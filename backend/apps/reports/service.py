@@ -1478,7 +1478,8 @@ def _analysis_prompt(data: dict, buy: dict, sold: list[dict]) -> str:
         lines += [f"- {row['product']} ({row['group']}): {row['trend']} %, {row['signal']}"
                   for row in tables[key][:15]]  # fmt: skip
     lines.append("К закупу на срок поставки и 4 недели запаса (товар: количество):")
-    lines += [f"- {row['product']}: {row['order_qty']}" for row in tables["purchase"][:20]]
+    lines += [f"- {row['product']}: {row['order_qty']} {row['unit']}".rstrip()
+              for row in tables["purchase"][:20]]  # fmt: skip
     if sold:
         lines.append("Маржа 1С за 12 недель по группам (выручка без НДС, маржа, доля маржи %):")
         lines += [f"- {row['group'] or 'без группы'}: {row['revenue_1c']}, {row['margin_1c']}, "

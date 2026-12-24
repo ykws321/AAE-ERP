@@ -115,11 +115,28 @@ export function formatCount(value: number): string {
   return formatMoney(String(Math.round(value)));
 }
 
-// «25.000» и «кг» → «25 кг». «0.500» → «0,5».
+// Количество 1С: «2.000» → «2», «1250.500» → «1 250,5». group = false — число для поля ввода.
+export function plainNumber(value: string, group = true): string {
+  const text = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+  const [whole, part] = text.split(".");
+  const shown = group ? formatMoney(whole) : whole;
+  return part ? `${shown},${part}` : shown;
+}
+
+// Число и единица стоят на 1 строке: между ними неразрывный пробел. Без единицы — только число.
+export function withUnit(quantity: string, unit: string): string {
+  return unit ? `${quantity}\u00a0${unit}` : quantity;
+}
+
+// Количество с единицей. 1 вид на всех экранах: «1500 кг» в карточке клиента и «1 500 кг» в
+// заказе читались как разные числа (T62, круг 86).
+export function formatQty(value: string, unit = ""): string {
+  return withUnit(plainNumber(value), unit);
+}
+
+// Фасовка: «25.000» и «кг» → «25 кг». Нет веса — пусто.
 export function formatPack(size: string | null, unit: string): string {
-  if (!size) return "";
-  const text = size.includes(".") ? size.replace(/0+$/, "").replace(/\.$/, "") : size;
-  return `${text.replace(".", ",")} ${unit}`;
+  return size ? formatQty(size, unit) : "";
 }
 
 // Колонка файла → поле клиента. Сервер ждёт обратный вид: поле → колонка.

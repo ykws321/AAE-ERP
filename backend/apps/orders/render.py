@@ -19,11 +19,22 @@ def pack_label(size: Decimal | None, unit: str) -> str:
 
 
 def _quantity(line: dict) -> str:
-    """«4 уп. × 13 кг = 52 кг» или «52 кг»."""
-    base = f"{printing.number(line['quantity'])} {line['unit']}".strip()
+    """«4 × 13 кг = 52 кг» или «52 кг». Число и единица стоят на 1 строке."""
+    base = f"{printing.number(line['quantity'])}{printing.NBSP}{line['unit']}".strip()
     if line["packs"] is None:
         return base
-    return f"{printing.number(line['packs'])} × {line['pack_label']} = {base}"
+    label = line["pack_label"].replace(" ", printing.NBSP)
+    return f"{printing.number(line['packs'])} × {label} = {base}"
+
+
+def _price(line: dict, currency: str) -> str:
+    """«1 000 ₸ за кг»: у ведра 13 кг цена без единицы читалась как цена ведра (T62)."""
+    if line["price"] is None:
+        return "—"
+    price = printing.money(line["price"], currency)
+    if not line["unit"]:
+        return price
+    return f"{price} за{printing.NBSP}{line['unit']}"
 
 
 def _terms(paper: dict) -> str:
@@ -50,13 +61,12 @@ def order_pdf(paper: dict) -> bytes:
     currency = paper["currency"]
     rows = [["№", "Товар", "Количество", "Цена", "Сумма"]]
     for line in paper["lines"]:
-        price = printing.money(line["price"], currency) if line["price"] is not None else "—"
         rows.append(
             [
                 str(line["position"]),
                 line["name"],
                 _quantity(line),
-                price,
+                _price(line, currency),
                 # Цены нет — нет и суммы: «0» читался как «бесплатно» (T62, круг 67).
                 printing.money(line["amount"], currency) if line["price"] is not None else "—",
             ]

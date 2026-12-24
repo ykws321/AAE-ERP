@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addLine, cardBody, cardDraft, cardFigures, emptyDraft, plainNumber } from "./pricecards";
+import { addLine, cardBody, cardDraft, cardFigures, emptyDraft } from "./pricecards";
 import type { PriceCard } from "./types";
 
 const card: PriceCard = {
@@ -40,13 +40,6 @@ const card: PriceCard = {
 };
 
 describe("техкарта клиента", () => {
-  it("показывает число без лишних нулей и с запятой", () => {
-    expect(plainNumber("1500.00")).toBe("1500");
-    expect(plainNumber("0.500")).toBe("0,5");
-    expect(plainNumber("12.30")).toBe("12,3");
-    expect(plainNumber("100")).toBe("100");
-  });
-
   it("переносит техкарту в поля окна и обратно", () => {
     const draft = cardDraft(card);
     expect(draft.sale_price).toBe("1500");
@@ -59,8 +52,17 @@ describe("техкарта клиента", () => {
       other_share: "20",
       extra_cost: "0",
       price_type_id: 3,
-      lines: [{ product_id: 5, qty: "0.5" }],
+      lines: [{ product_id: 5, qty: "0.5", unit: "кг" }],
     });
+  });
+
+  it("единица 1С сменилась: поле пустое, рядом прежнее число (круг 86)", () => {
+    const moved = {
+      ...card,
+      lines: [{ ...card.lines[0], qty: "0.020", unit: "шт", unit_now: "кг" }],
+    };
+    const [line] = cardDraft(moved).lines;
+    expect([line.unit, line.qty, line.was]).toEqual(["кг", "", "0,02\u00a0шт"]);
   });
 
   it("добавляет товар 1 раз", () => {

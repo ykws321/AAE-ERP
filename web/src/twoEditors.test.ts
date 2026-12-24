@@ -415,7 +415,17 @@ const template = (version: string, title: string) => ({
 const card = (version: string, name: string) => ({
   ...{ id: 4, name, industry_id: null, industry: "", sale_price: "500.00", units_per_day: "100" },
   ...{ other_share: "0", extra_cost: "0", price_type_id: null, missing: 0, updated_at: version },
-  lines: [{ product_id: 1, name: "Соль", unit: "кг", qty: "0.1", price: "9.00", gone: false }],
+  lines: [
+    {
+      product_id: 1,
+      name: "Соль",
+      unit: "кг",
+      qty: "0.1",
+      month_qty: "1",
+      price: "9.00",
+      gone: false,
+    },
+  ],
 });
 async function openPrices(view: string) {
   reads["/prices/lists"] ??= [];

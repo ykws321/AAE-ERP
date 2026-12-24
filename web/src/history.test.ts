@@ -1,20 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { linesText, quantityText, yearText } from "./history";
+import { linesText, yearText } from "./history";
 
 describe("продажи 1С клиента", () => {
-  it("пишет количество без лишних нулей", () => {
-    expect(quantityText("2.000")).toBe("2");
-    expect(quantityText("0.500")).toBe("0,5");
-    expect(quantityText("10")).toBe("10");
-  });
-
   it("собирает товары в 1 строку, товар без связи называет словами", () => {
     expect(
       linesText([
-        { product: "Глазурь", quantity: "2.000", unit: "кг" },
+        { product: "Глазурь", quantity: "1500.500", unit: "кг" },
         { product: "", quantity: "1.000", unit: "" },
       ]),
-    ).toBe("Глазурь 2 кг, товар\u00a01С 1");
+    ).toBe("Глазурь 1\u00a0500,5\u00a0кг, товар\u00a01С 1");
   });
 
   it("пишет итог года с возвратами", () => {

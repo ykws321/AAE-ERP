@@ -1,5 +1,4 @@
-import { formatMoment } from "./format";
-import { plainNumber } from "./orders";
+import { formatMoment, formatQty } from "./format";
 import { t } from "./strings";
 import type { ProductPage } from "./types";
 
@@ -18,7 +17,7 @@ export function stockColumns(page: StockPage): string[] {
 export function freeText(value: string | null, unit: string): string {
   if (value === null) return t.products.noPrice;
   const shown = value.startsWith("-") ? "0" : value;
-  return `${plainNumber(shown)} ${unit}`.trim();
+  return formatQty(shown, unit);
 }
 
 // Строка под поиском: время среза или причина, почему остатка нет.

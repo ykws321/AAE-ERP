@@ -982,6 +982,8 @@ export interface PriceCardLine {
   month_sum: string | null;
   // Товара больше нет в каталоге: карта с такой строкой не сохранится.
   gone?: boolean;
+  // Единица 1С уже другая: расход введён в прежней и в расчёт не входит (T62).
+  unit_now?: string | null;
 }
 
 export interface PriceCard {
@@ -1024,7 +1026,7 @@ export interface CardDraft {
   other_share: string;
   extra_cost: string;
   price_type_id: number | null;
-  lines: { product_id: number; name: string; unit: string; qty: string }[];
+  lines: { product_id: number; name: string; unit: string; qty: string; was?: string }[];
 }
 
 export interface PriceSpec {
@@ -1206,6 +1208,8 @@ export interface OrderLine {
   gone?: boolean;
   // Цена 1С, если она изменилась, пока заказ не ушёл в резерв (T62).
   price_now?: string | null;
+  // Единица 1С уже другая: количество строки введено в прежней (T62).
+  unit_now?: string | null;
   missing: boolean;
   missing_note: string;
   missing_at: string | null;

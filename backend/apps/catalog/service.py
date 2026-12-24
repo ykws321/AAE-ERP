@@ -742,13 +742,28 @@ MEASURES = {"кг", "г", "л", "мл", "т"}
 MANY = re.compile(r"\d\s*шт|\d\s*[^\W\d]*\.?\s*[xх×*]\s*\d", re.I)
 
 
+def unit_key(unit: str) -> str:
+    """Единица для сравнения: «шт», «шт.» и «Шт» — 1 единица."""
+    return unit.strip().lower().rstrip(".")
+
+
+def by_piece(unit: str) -> bool:
+    """Товар считают штуками: 1,5 шт в накладной не бывает."""
+    return unit_key(unit) == "шт"
+
+
+def other_unit(was: str, now: str) -> bool:
+    """1С сменила единицу товара: «100 кг» и «100 шт» — разное количество. Пустая единица
+    ничего не говорит."""
+    return bool(unit_key(was) and unit_key(now)) and unit_key(was) != unit_key(now)
+
+
 def measure(product) -> tuple[Decimal, str]:
     """Делитель цены 1С и мера, за которую выходит цена. 1С даёт цену за единицу товара. Единица —
     мешок, штука или упаковка, а фасовка известна («25 кг»): цену делят на 25 и пишут за кг.
     Единица — мера (кг, л), единицы нет, фасовка не в мере («100 шт») или тар несколько:
     цена остаётся за единицу товара."""
-    unit = product.unit.strip().lower().rstrip(".")
-    pack = product.pack_unit.strip().lower().rstrip(".")
+    unit, pack = unit_key(product.unit), unit_key(product.pack_unit)
     if not unit or unit in MEASURES or not product.pack_size or pack not in MEASURES:
         return Decimal(1), product.unit
     if MANY.search(product.name):

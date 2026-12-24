@@ -976,13 +976,18 @@ def clean_card(data: dict) -> dict:
         if not isinstance(item, dict) or not _whole(item.get("product_id")):
             raise ApiProblem(422, "bad_card_number")
         qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=QTY)
-        lines.append({"product_id": item["product_id"], "qty": str(qty)})
+        lines.append({"product_id": item["product_id"], "qty": str(qty),
+                      "unit": str(item.get("unit") or "")[:20]})  # fmt: skip
     ids = [line["product_id"] for line in lines]
     if len(set(ids)) != len(ids):
         raise ApiProblem(422, "card_line_twice")
     # Товар не в продаже (архив, копия, услуга) не даёт цену: такую строку не принимаем.
-    if set(ids) - set(catalog.order_products(ids)):
+    products = catalog.order_products(ids)
+    if set(ids) - set(products):
         raise ApiProblem(422, "product_not_found")
+    for line in lines:
+        # Мера, в которой человек вводил расход: окно прислало её, иначе — нынешняя.
+        line["unit"] = line["unit"] or catalog.measure(products[line["product_id"]])[1]
     clean["lines"] = lines
     return clean
 
@@ -1013,8 +1018,10 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
             divisor, unit = catalog.measure(product)
             if kind is not None:
                 price, _ = catalog.price_of(product, kind.pk)
-        if price is not None:
-            price = price / divisor
+        # 1С сменила единицу или фасовка стала известна: «0,02 шт» не равно «0,02 кг» (T62).
+        was = line.get("unit") or ""
+        moved = product is not None and catalog.other_unit(was, unit)
+        price = None if price is None or moved else price / divisor
         line_cost = None if price is None else (qty * price).quantize(CENT, ROUND_HALF_UP)
         month_sum = None
         if line_cost is None:
@@ -1029,7 +1036,8 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
                 "name": product.name if product is not None else "",
                 # Товара больше нет в каталоге: карту с такой строкой не сохранить (clean_card).
                 "gone": product is None,
-                "unit": unit,
+                "unit": was if moved else unit,
+                "unit_now": unit if moved else None,
                 "qty": qty,
                 "price": None if price is None else price.quantize(CENT, ROUND_HALF_UP),
                 "cost": line_cost,

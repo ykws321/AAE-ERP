@@ -1,5 +1,5 @@
 // Раздел «Отчёты» (S39): период панели и вид числа метрики.
-import { formatCount, formatMoney, formatStamp } from "./format";
+import { formatCount, formatMoney, formatStamp, plainNumber } from "./format";
 import { money } from "./orders";
 import { t } from "./strings";
 import type { ReportPanel } from "./types";
@@ -76,7 +76,7 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "state") return t.exchangeStates[text] ?? text;
   if (kind === "plan") return t.reports.planStatus[text] ?? text;
   if (kind === "reason") return t.reports.lostReasons[text] ?? text;
-  if (kind === "qty") return quantity(text);
+  if (kind === "qty") return plainNumber(text);
   return text;
 }
 
@@ -96,14 +96,6 @@ export function nothingIn(panel: ReportPanel): boolean {
     panel.bars.every((bar) => bar.items.every((item) => idle(item.value) && !item.count)) &&
     panel.tables.every((table) => table.rows.length === 0)
   );
-}
-
-// Количество товара: «18.250» → «18,25», «20.000» → «20». Разряды — как у счёта.
-function quantity(text: string): string {
-  const [whole, part = ""] = text.split(".");
-  const tail = part.replace(/0+$/, "");
-  const grouped = formatCount(Number(whole));
-  return tail ? `${grouped},${tail}` : grouped;
 }
 
 // Подпись столбца или плитки: сначала подпись столбца, затем подпись метрики каталога.

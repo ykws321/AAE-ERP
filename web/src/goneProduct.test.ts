@@ -61,8 +61,24 @@ const card = {
   price_type_id: null,
   missing: 1,
   lines: [
-    { product_id: 1, name: "Глазурь", unit: "кг", qty: "0.1", price: "900.00", gone: false },
-    { product_id: 2, name: "Соль", unit: "кг", qty: "0.2", price: null, gone: true },
+    {
+      product_id: 1,
+      name: "Глазурь",
+      unit: "кг",
+      qty: "0.1",
+      month_qty: "1",
+      price: "900.00",
+      gone: false,
+    },
+    {
+      product_id: 2,
+      name: "Соль",
+      unit: "кг",
+      qty: "0.2",
+      month_qty: "1",
+      price: null,
+      gone: true,
+    },
   ],
 };
 let gone = false;

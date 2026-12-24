@@ -1,5 +1,4 @@
-import { DOT } from "../format";
-import { quantityText } from "../history";
+import { DOT, formatQty } from "../format";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { problemText, useList } from "../hooks";
@@ -98,7 +97,7 @@ function Codes() {
                     {item.stock !== null && group.items.some((row) => Number(row.stock) > 0) && (
                       <small className="num">
                         {Number(item.stock) > 0
-                          ? t.queue.stock(quantityText(item.stock))
+                          ? t.queue.stock(formatQty(item.stock, group.unit))
                           : t.queue.noStock}
                       </small>
                     )}

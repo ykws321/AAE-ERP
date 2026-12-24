@@ -2,10 +2,9 @@ import { useContext, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { MessageCircleQuestion, PackageCheck, PackageX, Plus, Search, X } from "lucide-react";
 import { getJson, postJson } from "../api";
-import { DOT, cleanNumber, formatCount, formatMoment } from "../format";
+import { DOT, cleanNumber, formatCount, formatMoment, plainNumber } from "../format";
 import { problemText, refusal, useAgain, useSearch, PICK } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
-import { plainNumber } from "../orders";
 import { t } from "../strings";
 import type {
   OrderLine,

@@ -1,7 +1,7 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
-import { cleanNumber, formatDate, formatMoney, today } from "./format";
+import { cleanNumber, formatDate, formatMoney, plainNumber, today } from "./format";
 import { t } from "./strings";
 import type {
   OnecSale,
@@ -53,6 +53,9 @@ export type DraftLine = {
   // Ввод цены. Пусто — цена прайса.
   price: string;
   list_price: string | null;
+  // Количество введено в другой единице: 1С сменила её или товар заменили. Экран говорит, сколько
+  // было. saved — так строка стоит на сервере, и пока человек не ввёл число, она такой и остаётся.
+  was?: { quantity: string; unit: string; saved: boolean };
 };
 
 // Десятичная строка как целое число с places знаками после точки. Плохой ввод — null.
@@ -121,12 +124,25 @@ export function isManual(line: DraftLine): boolean {
 
 // Строка для сервера. Пустое количество тоже уходит: сервер отвечает, что не так.
 export function lineBody(line: DraftLine) {
-  const body: { product_id: number; packs?: string; quantity?: string; price?: string } = {
+  const kept = line.was?.saved ? line.was : undefined;
+  const body: Record<"packs" | "quantity" | "price", string | undefined> & {
+    product_id: number;
+    unit: string;
+  } = {
     product_id: line.product_id,
+    // Единица, в которой человек видел число: сервер не даст ей смениться молча (T62, круг 86).
+    unit: kept?.unit ?? line.unit,
+    packs: undefined,
+    quantity: undefined,
+    price: undefined,
   };
   const amount = cleanNumber(line.amount) || "0";
-  if (line.mode === "packs") body.packs = amount;
-  else body.quantity = amount;
+  if (kept) body.quantity = kept.quantity;
+  else if (line.mode === "packs") {
+    body.packs = amount;
+    // Вес упаковки могли исправить, пока заказ открыт: верно количество, которое видно на экране.
+    body.quantity = baseQuantity(line) ?? undefined;
+  } else body.quantity = amount;
   if (line.price.trim()) body.price = cleanNumber(line.price);
   return body;
 }
@@ -190,15 +206,6 @@ export function sameDraft(left: DraftBody, right: DraftBody): boolean {
   return text(left) === text(right);
 }
 
-// Число без лишних нулей: «52.000» → «52», «1250.500» → «1 250,5».
-// group: false — для поля ввода, без пробелов между разрядами.
-export function plainNumber(value: string, group = true): string {
-  const text = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
-  const [whole, part] = text.split(".");
-  const grouped = group ? whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0") : whole;
-  return part ? `${grouped},${part}` : grouped;
-}
-
 // Строка остатка 1С под товаром (S35). Свободно меньше нуля — показывается 0. Нет среза — null.
 // 2 базы 1С (S69, D-169): «На складе … · с документами …» — менеджер не спрашивает бухгалтерию.
 export function stockText(
@@ -225,13 +232,24 @@ export function draftFrom(order: Order): DraftLine[] {
     product_id: line.product_id,
     code: line.code,
     name: line.name,
-    unit: line.unit,
-    pack_base: line.pack_base,
-    pack_label: line.pack_label,
-    mode: line.packs !== null ? "packs" : "quantity",
-    amount: plainNumber(line.packs ?? line.quantity, false),
     price: line.manual && line.price !== null ? plainNumber(line.price, false) : "",
     list_price: line.list_price,
+    ...(line.unit_now
+      ? {
+          unit: line.unit_now,
+          pack_base: null,
+          pack_label: "",
+          mode: "quantity" as const,
+          amount: "",
+          was: { quantity: line.quantity, unit: line.unit, saved: true },
+        }
+      : {
+          unit: line.unit,
+          pack_base: line.pack_base,
+          pack_label: line.pack_label,
+          mode: line.packs !== null ? ("packs" as const) : ("quantity" as const),
+          amount: plainNumber(line.packs ?? line.quantity, false),
+        }),
   }));
 }
 
@@ -283,12 +301,16 @@ export function isShort(line: Pick<OrderLine, "free" | "quantity"> | undefined):
 // Длинный заказ (T62, круг 67): 120 товаров — 25 экранов. Число товаров и сумма стоят на виду,
 // а к строке, на которую ругается проверка, ведёт кнопка.
 export const MANY_LINES = 5;
+// «шт», «шт.» и «Шт» — 1 единица.
+const unitKey = (unit: string) => unit.trim().toLowerCase().replace(/\.$/, "");
 const WRONG: Record<string, (row: OrderLine) => boolean> = {
   product_gone: (row) => row.gone === true,
   no_price: (row) => row.price === null,
   no_price_type: (row) => row.price === null,
   manual_price: (row) => row.manual && row.price !== null,
   price_changed: (row) => row.price_now != null,
+  unit_changed: (row) => row.unit_now != null,
+  whole_pieces: (row) => unitKey(row.unit) === "шт" && !Number.isInteger(Number(row.quantity)),
   stock_short: isShort,
 };
 // Первая строка, о которой говорит проверка. Заказ короткий — строка и так на экране.
@@ -298,6 +320,7 @@ export function wrongLine(code: string, rows: OrderLine[]): OrderLine | undefine
 
 // Замена (S35): товар строки меняется на замену, количество в базовой единице то же.
 // Замена уже есть в заказе: строка уходит, её количество прибавляется к строке замены.
+// Замену считают в другой единице: 100 кг не равно 100 шт (T62, круг 86). Число вводит человек.
 export function replaceLine(
   lines: DraftLine[],
   index: number,
@@ -306,6 +329,15 @@ export function replaceLine(
 ): DraftLine[] {
   const need = scaled(quantity, 3) ?? 0n;
   const at = lines.findIndex((line, place) => place !== index && line.product_id === product.id);
+  const from = lines[index].unit;
+  if (unitKey(from) !== unitKey(product.unit)) {
+    const was = { quantity, unit: from, saved: false };
+    return lines.flatMap((line, place) => {
+      if (place === index)
+        return at < 0 ? [{ ...lineFrom(product), mode: "quantity", amount: "", was }] : [];
+      return [place === at ? { ...line, was } : line];
+    });
+  }
   if (at < 0) {
     return lines.map((line, place) =>
       place === index

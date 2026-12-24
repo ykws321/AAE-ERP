@@ -12,6 +12,8 @@ import {
   formatStamp,
   fromLocalInput,
   formatPack,
+  formatQty,
+  plainNumber,
   formatPhone,
   fromMapping,
   groupSum,
@@ -80,6 +82,18 @@ describe("formatMoney", () => {
   it("keeps real cents", () => {
     expect(formatMoney("3500.50")).toBe("3 500,50");
     expect(formatMoney("0.05")).toBe("0,05");
+  });
+});
+
+describe("количество", () => {
+  it("1 вид на всех экранах: разряды, запятая, без лишних нулей", () => {
+    const shown = ["52.000", "0.500", "100", "1250.500", "-1500.000"].map((row) =>
+      plainNumber(row),
+    );
+    expect(shown).toEqual(["52", "0,5", "100", "1\u00a0250,5", "−1\u00a0500"]);
+    expect(plainNumber("1250.500", false)).toBe("1250,5"); // поле ввода
+    expect(formatQty("1500.000", "кг")).toBe("1\u00a0500\u00a0кг");
+    expect(formatQty("3.000")).toBe("3");
   });
 });
 

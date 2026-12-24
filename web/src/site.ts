@@ -1,6 +1,6 @@
 // Раздел «Сайт» (W05): типы ответа сервера и чистые функции экрана.
 
-import { cleanNumber, formatPack } from "./format";
+import { cleanNumber, formatPack, formatQty } from "./format";
 import { t } from "./strings";
 
 export type SiteProduct = {
@@ -120,7 +120,7 @@ export type SiteLead = {
   phone: string;
   company: string;
   comment: string;
-  items: { id: string; name: string; qty: number }[];
+  items: { id: string; name: string; qty: number; pack?: string; kg?: number | null }[];
   client_id: number | null;
   client: string;
   deal_id: number | null;
@@ -279,6 +279,12 @@ export function movesText(rows: SitePriceMove[]): string {
 export function goodsPrice(item: SiteCatalogItem): string {
   if (item.price) return s.perKg(priceText(item.price));
   return item.own ? s.perUnit(priceText(item.own), item.unit) : s.noCost;
+}
+
+// Товар заявки: «Глазурь × 2 (мешок 25 кг)». Без тары не видно, 2 чего просит клиент.
+export function leadItem(item: SiteLead["items"][number]): string {
+  const tare = [item.pack, item.kg && formatQty(String(item.kg), "кг")].filter(Boolean).join(" ");
+  return `${item.name}\u00a0×\u00a0${item.qty}${tare && ` (${tare})`}`;
 }
 
 // Откуда цена связанного товара и что уйдёт на сайт: пояснение под полем цены.

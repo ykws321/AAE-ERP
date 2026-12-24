@@ -340,10 +340,13 @@ def test_report_names_the_sales_without_cost(client, key, staff, monkeypatch):  
     # Разбор ИИ и бонус берут ту же маржу.
     ahead = [{"key": name, "rows": []} for name in
              ("horizons", "groups_ahead", "rising", "falling")]  # fmt: skip
-    buy = {"tiles": [], "tables": [{"key": "purchase", "rows": []}]}
+    need = [{"product": "Мука", "order_qty": 36, "unit": "шт"},
+            {"product": "Соль", "order_qty": 5, "unit": ""}]  # fmt: skip
+    buy = {"tiles": [], "tables": [{"key": "purchase", "rows": need}]}
     lines = ledger.sales_lines(date(2026, 11, 1), date(2026, 11, 30))
     text = report_service._analysis_prompt({"tiles": [], "tables": ahead}, buy, lines)
     assert f"маржа по ней неизвестна: {line.revenue}" in text
+    assert "- Мука: 36 шт\n- Соль: 5\n" in text  # без единицы ИИ гадал: 36 кг или 36 мешков
     # Группа совсем без себестоимости: ИИ не получает слово None вместо маржи.
     bare = [{**row, "cost": Decimal(0)} for row in lines]
     assert "None" not in report_service._analysis_prompt({"tiles": [], "tables": ahead}, buy, bare)
