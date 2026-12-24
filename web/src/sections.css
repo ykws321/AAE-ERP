@@ -6569,6 +6569,12 @@ button.stat-tile > span:first-child::after {
   background: var(--qr-bg);
   border-radius: var(--r-m);
 }
+.code-open {
+  justify-content: center;
+}
+.code-setup .form > .link {
+  justify-self: start;
+}
 .code-secret {
   font-family: ui-monospace, monospace;
   letter-spacing: 0.04em;
@@ -7610,15 +7616,27 @@ select:not([multiple]):not([size]) {
 }
 .site-crm-found {
   display: grid;
-  gap: 6px;
   padding: 0;
   margin: 10px 0 0;
   list-style: none;
 }
+.site-crm-found li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+/* Имя товара 1С бывает в 2 строки: ссылка переносится, а не уходит за край телефона. */
+.site-crm-found .link.with-icon {
+  flex: 0 1 auto;
+  text-align: left;
+  white-space: normal;
+}
 .site-crm-found svg {
-  width: 14px;
-  height: 14px;
-  vertical-align: -2px;
+  flex: none;
 }
 .site-crm-linked {
   display: flex;

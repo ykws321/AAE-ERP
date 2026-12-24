@@ -237,12 +237,23 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
     formatMetric("money", card.sale_price),
     card.price_type ? c.priceTypeText(card.price_type) : "",
   ].filter(Boolean);
+  const costs = [
+    Number(card.other_share) > 0
+      ? c.otherText(
+          formatMetric("money", card.unit_other),
+          formatMetric("percent", card.other_share),
+        )
+      : "",
+    Number(card.extra_cost) > 0 ? c.extraText(formatMetric("money", card.extra_cost)) : "",
+  ].filter(Boolean);
   return (
     <li className="price-card">
       <div className="price-card-head">
         <div>
           <h2>{card.name}</h2>
           <small className="muted">{meta.join(DOT)}</small>
+          {/* Цена минус себестоимость не равна марже: в ней ещё прочие расходы (T62, круг 76). */}
+          {costs.length > 0 && <p className="form-hint">{costs.join(" ")}</p>}
         </div>
         {props.canEdit && (
           <button className="ghost" type="button" onClick={props.onEdit}>

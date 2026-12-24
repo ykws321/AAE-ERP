@@ -195,6 +195,20 @@ test("другой заказ — другие товары: товар прош
   expect(net.posts[0][1]).toMatchObject({ order_id: 8, product_id: 6 });
 });
 
+test("«Другой товар» не повторяет подпись «Товар» над поиском", async () => {
+  const start = { me: me(), client: { id: 3, name: "Проба" }, orderId: 8, onClose: none };
+  await show(createElement(ClaimStart, start));
+  await pick(t.claims.product, "other");
+  const captions = [...document.querySelectorAll(".field")].filter(
+    (item) => item.firstChild?.textContent === t.claims.product,
+  );
+  expect(captions).toHaveLength(1);
+  expect(document.querySelector('input[type="search"]')).not.toBeNull();
+  // Без заказа список не стоит: подпись даёт сам поиск.
+  await pick(t.claims.order, "");
+  expect(text()).toContain(t.claims.product);
+});
+
 test("карточка клиента: «Новая претензия» стоит и без прежних претензий", async () => {
   net.reads["/samples"] = { items: [] };
   const opened = vi.fn();

@@ -152,7 +152,7 @@ def test_every_route_needs_a_session_or_a_service_key():
 # клиента маршрут отдаёт только тому, кто видит все сделки (test_client_facts).
 SHARED = {
     "GET /clients/{client_id}/merges": "база клиентов общая",
-    "GET /clients/{client_id}/acts": "база клиентов общая; право clients.act",
+    "GET /clients/{client_id}/act-state": "база клиентов общая; право clients.act",
     "GET /clients/{client_id}/acts/{act_id}/file": "база клиентов общая; право clients.act",
     "GET /agent/clients/{client_id}/profile": "профиль — часть общей карточки клиента",
     "GET /prospects/criteria/{criteria_id}": "поиск компаний общий для отдела",

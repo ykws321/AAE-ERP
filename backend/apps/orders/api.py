@@ -488,6 +488,7 @@ class SalesHistoryOut(Schema):
     count: int
     rows: list[HistorySaleOut]
     more: bool
+    linked: bool  # у карточки есть покупатель 1С: без него продаж не видно
 
 
 @router.get("/clients/{client_id}/sales", response=SalesHistoryOut)

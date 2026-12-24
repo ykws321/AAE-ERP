@@ -369,7 +369,7 @@ def find_products(query: str) -> list[dict]:
             "code": row.code,
             "name": row.name,
             "group": row.group_name,
-            "measure": measure(row)[1],
+            "measure": catalog.measure(row)[1],
         }
         for row in rows
     ]
@@ -888,20 +888,6 @@ MAX_CARD_NAME = 120
 MAX_CARD_MONEY = Decimal("100000000")
 MAX_CARD_UNITS = Decimal("1000000")
 QTY = Decimal("0.001")
-# Единицы меры: цена 1С за такую единицу — цена за кг, литр или грамм, без пересчёта.
-MEASURES = {"кг", "г", "л", "мл", "т"}
-
-
-def measure(product) -> tuple[Decimal, str]:
-    """Единица расхода в техкарте и делитель цены. 1С даёт цену за единицу товара. Единица —
-    мешок, штука или упаковка, а фасовка известна («25 кг»): расход пишут в кг, цену делят на 25.
-    Единица — мера (кг, л), единицы нет или фасовка не в мере («100 шт»): расход и цена в
-    единице товара."""
-    unit = product.unit.strip().lower().rstrip(".")
-    pack = product.pack_unit.strip().lower().rstrip(".")
-    if not unit or unit in MEASURES or not product.pack_size or pack not in MEASURES:
-        return Decimal(1), product.unit
-    return product.pack_size, product.pack_unit
 
 
 def _card_number(value, *, high: Decimal, positive: bool, step: Decimal = CENT) -> Decimal:
@@ -998,7 +984,7 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
         product = products.get(line["product_id"])
         price, (divisor, unit) = None, (Decimal(1), "")
         if product is not None:
-            divisor, unit = measure(product)
+            divisor, unit = catalog.measure(product)
             if kind is not None:
                 price, _ = catalog.price_of(product, kind.pk)
         if price is not None:

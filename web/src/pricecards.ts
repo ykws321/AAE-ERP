@@ -60,7 +60,8 @@ export function cardBody(draft: CardDraft) {
   };
 }
 
-// Числа карточки: вид числа и значение. Ёмкость сегмента — только у техкарты с индустрией.
+// Числа карточки: вид числа и значение. Ёмкость сегмента — у техкарты с индустрией, где есть
+// клиенты: «0 ₸» читался как «рынка нет».
 export function cardFigures(card: PriceCard): { key: string; kind: string; value: string }[] {
   const keys: [string, string][] = [
     ["unit_cost", "money"],
@@ -70,7 +71,7 @@ export function cardFigures(card: PriceCard): { key: string; kind: string; value
     ["month_profit", "money"],
     ["month_ours", "money"],
   ];
-  if (card.industry_id !== null) keys.push(["segment_month", "money"]);
+  if (card.industry_id !== null && card.clients > 0) keys.push(["segment_month", "money"]);
   return keys.map(([key, kind]) => ({
     key,
     kind,

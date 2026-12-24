@@ -11,6 +11,7 @@ import io
 import json
 import re
 import secrets
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import Max
@@ -134,6 +135,7 @@ def state(user) -> dict:
         "can_publish": has_action(user, "site.publish"),
         "can_settings": has_action(user, "site.settings"),
         "photos": list(Photo.objects.values_list("sha", flat=True)),
+        "crm": _links(draft, site),
         "schema": schema(),
     }
 
@@ -178,6 +180,24 @@ def _ready(site: Site) -> dict:
     return draft
 
 
+# Сколько единиц меры в 1 кг: цену за грамм и за тонну сайт тоже показывает за кг.
+IN_KG = {"кг": 1, "г": 1000, "т": Decimal("0.001")}
+
+
+def _price_per_kg(product, site: Site) -> tuple[Decimal | None, Decimal | None]:
+    """Цена за кг для сайта и цена 1С за её единицу (D-264).
+
+    Сайт показывает цену за кг и сам умножает её на вес тары. У 1С цена стоит за свою единицу:
+    «23 000 за шт» ушло бы на сайт как «23 000 за кг». Вес единицы неясен — цены за кг нет.
+    """
+    price, _ = catalog.price_of(product, site.price_type_id)
+    divisor, unit = catalog.measure(product)
+    in_kg = IN_KG.get(unit.strip().lower().rstrip("."))
+    if price is None or in_kg is None:
+        return None, price
+    return (price / divisor * in_kg).quantize(Decimal("0.01"), ROUND_HALF_UP), price
+
+
 def _outgoing(draft: dict, site: Site) -> dict:
     """Содержание для сайта. Товар со связью с 1С берёт цену CRM выбранного типа цен."""
     out = copy.deepcopy(draft)
@@ -189,7 +209,7 @@ def _outgoing(draft: dict, site: Site) -> dict:
         product = found.get(row.get("crm"))
         if product is None:
             continue
-        price, _ = catalog.price_of(product, site.price_type_id)
+        price, _ = _price_per_kg(product, site)
         if price is not None:
             row["price"] = int(price) if price == int(price) else float(price)
     return out
@@ -269,16 +289,30 @@ def set_settings(user, data: dict, *, request=None) -> dict:
     return state(user)
 
 
+def _goods(product, site: Site) -> dict:
+    """Товар 1С для формы сайта: цена за кг и цена 1С за её единицу. Цены за кг нет — на сайт
+    пойдёт цена из формы."""
+    price, own = _price_per_kg(product, site)
+    size = product.pack_size
+    return {"id": product.pk, "name": product.name, "unit": product.unit,
+            "pack_size": str(size) if size else None, "pack_unit": product.pack_unit,
+            "price": str(price) if price is not None else None,
+            "own": str(own) if own is not None else None}  # fmt: skip
+
+
+def _links(draft: dict, site: Site) -> dict[int, dict]:
+    """Товары 1С, с которыми связаны товары сайта: форма показывала только их номер (T62)."""
+    ids = {row["crm"] for row in draft["products"] if row.get("crm")}
+    if not ids:
+        return {}
+    return {pk: _goods(row, site) for pk, row in catalog.order_products(ids).items()}
+
+
 def catalog_search(query: str) -> list[dict]:
     """Товары 1С для связи с товаром сайта: цена сайта идёт из выбранного типа цен CRM."""
     site = get_site()
     rows, _ = catalog.search_products(query[:80], limit=20)
-    found = []
-    for product in rows:
-        price, _ = catalog.price_of(product, site.price_type_id)
-        found.append({"id": product.pk, "name": product.name, "code": product.code,
-                      "price": str(price) if price is not None else None})  # fmt: skip
-    return found
+    return [_goods(product, site) for product in rows]
 
 
 # --- Фото товара -----------------------------------------------------------------

@@ -7,6 +7,7 @@ import pytest
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
+from apps.catalog import service as catalog
 from apps.catalog.models import Product
 from apps.clients.models import Client
 from apps.pricelists import service
@@ -69,6 +70,24 @@ def test_card_economics_with_a_chosen_and_a_switched_off_type(shop, kinds):  # n
     assert (loss["unit_margin"], loss["margin_share"]) == (D("-100.00"), D("-25.0"))
 
 
+@pytest.mark.parametrize(
+    ("name", "size", "pack", "found"),
+    [
+        ("Сливки 500гр*24шт", "500", "г", (1, "шт")),  # цена за пачку или за коробку — не понять
+        ("Пудра 6х1кг", "1", "кг", (1, "шт")),
+        ("Пудра 6 x 1 кг", "1", "кг", (1, "шт")),
+        ("Пудра 1кг (коробка 6шт)", "1", "кг", (1, "шт")),
+        ("Сливки 500гр*24", "500", "г", (1, "шт")),
+        ("Мука 10кг хлебная", "10", "кг", (10, "кг")),  # «х» после веса — слово, а не «умножить»
+        ("Сахар экстра 25кг", "25", "кг", (25, "кг")),
+        ("Пудра Х5 10кг", "10", "кг", (10, "кг")),
+    ],
+)
+def test_price_of_a_box_with_several_packs_is_not_divided(name, size, pack, found):
+    row = Product(name=name, unit="шт", pack_size=D(size), pack_unit=pack)
+    assert catalog.measure(row) == found
+
+
 def test_bag_price_is_divided_by_the_pack(kinds):  # noqa: F811
     opt = kinds["opt"]
     day = date(2026, 11, 20)
@@ -84,7 +103,7 @@ def test_bag_price_is_divided_by_the_pack(kinds):  # noqa: F811
                 pack_size=D("100"), pack_unit="шт")  # fmt: skip
     jar = item("Проба ароматизатор (70г)", "Проба Специи", "P-26", unit="шт",
                pack_size=D("70"), pack_unit="г")  # fmt: skip
-    assert [service.measure(row) for row in (bag, kilo, piece, plain, cups, jar)] == [
+    assert [catalog.measure(row) for row in (bag, kilo, piece, plain, cups, jar)] == [
         (D("25"), "кг"), (D(1), "кг."), (D(1), "шт"), (D(1), ""), (D(1), "шт"),
         (D("70"), "г")]  # fmt: skip
     card = TechCard.objects.create(

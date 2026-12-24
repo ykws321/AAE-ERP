@@ -106,14 +106,19 @@ function ProductChoice(props: {
           <option value={OTHER}>{c.otherProduct}</option>
         </select>
       </label>
-      {free && <ProductSearch value={value} onPick={props.onPick} />}
+      {/* Подпись «Товар» уже стоит над списком. */}
+      {free && <ProductSearch nested value={value} onPick={props.onPick} />}
     </>
   );
 }
 
 const OTHER = "other";
 
-function ProductSearch(props: { value: Claim["product"]; onPick: (row: Goods | null) => void }) {
+function ProductSearch(props: {
+  nested?: boolean;
+  value: Claim["product"];
+  onPick: (row: Goods | null) => void;
+}) {
   const [text, setText] = useState("");
   const search = useSearch<Product>(text, (q) =>
     getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
@@ -121,7 +126,7 @@ function ProductSearch(props: { value: Claim["product"]; onPick: (row: Goods | n
 
   return (
     <div className="field">
-      {c.product}
+      {!props.nested && c.product}
       <b>{props.value?.name ?? c.noProduct}</b>
       <label className="search">
         <Search aria-hidden="true" />

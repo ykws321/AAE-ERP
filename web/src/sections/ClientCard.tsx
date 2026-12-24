@@ -350,7 +350,8 @@ export default function ClientCard(props: {
         </section>
       )}
       {seesOrders && <OrdersPart clientId={client.id} turn={turn} onOpen={setOrderOpen} />}
-      {seesOrders && <SalesPart clientId={client.id} />}
+      {/* Внесли БИН — карточка связалась с покупателем 1С: оба блока 1С читаются заново. */}
+      {seesOrders && <SalesPart key={`sales-${client.bin}`} clientId={client.id} />}
       <CarePart
         me={props.me}
         clientId={client.id}
@@ -365,7 +366,7 @@ export default function ClientCard(props: {
       />
       {/* Лид без БИН: заказов и покупателя 1С у него нет, сверять нечего (T62, круг 73). */}
       {props.me.actions.includes("clients.act") && !(client.lead && !client.bin) && (
-        <ActPart clientId={client.id} />
+        <ActPart key={`act-${client.bin}`} clientId={client.id} />
       )}
       {/* Сначала работа с клиентом, потом то, что меняют редко: профиль и согласие (T62). */}
       <ProfilePart clientId={client.id} canEdit={props.canEdit} />

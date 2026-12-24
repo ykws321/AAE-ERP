@@ -72,7 +72,7 @@ describe("техкарта клиента", () => {
 
   it("показывает ёмкость сегмента только у техкарты с индустрией", () => {
     expect(cardFigures(card).map((figure) => figure.key)).not.toContain("segment_month");
-    const keys = cardFigures({ ...card, industry_id: 2 }).map((figure) => figure.key);
+    const keys = cardFigures({ ...card, industry_id: 2, clients: 3 }).map((figure) => figure.key);
     expect(keys).toContain("segment_month");
     expect(cardFigures(card)[2]).toEqual({ key: "margin_share", kind: "percent", value: "50.0" });
   });

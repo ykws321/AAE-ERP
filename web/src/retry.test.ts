@@ -57,7 +57,7 @@ const show = async (file: string, name: string, props: object) => {
 };
 
 const SCREENS: [string, string, object, string][] = [
-  ["ActPart", "default", { clientId: 3 }, "/clients/3/acts"],
+  ["ActPart", "default", { clientId: 3 }, "/clients/3/act-state"],
   ["AgentSkills", "default", {}, "/agent/skills"],
   ["Audit", "default", { me }, "/audit"],
   ["BonusGrids", "default", { today: "2026-12-23", onClose: none }, "/plans/grids"],
@@ -125,12 +125,12 @@ test("«Пришёл товар»: рядом с ошибкой не стоит 
 test("акты: ошибка чтения по таймеру уходит со следующим ответом", async () => {
   vi.useFakeTimers();
   await show("ActPart", "default", { clientId: 3 });
-  await answer("/clients/3/acts", []);
+  await answer("/clients/3/act-state", { in_onec: true, items: [] });
   await act(async () => vi.advanceTimersByTime(60_000));
-  await drop("/clients/3/acts");
+  await drop("/clients/3/act-state");
   expect(text()).toContain(t.errors.server_error);
   await act(async () => vi.advanceTimersByTime(60_000));
-  await answer("/clients/3/acts", []);
+  await answer("/clients/3/act-state", { in_onec: true, items: [] });
   expect(text()).not.toContain(t.errors.server_error);
 });
 

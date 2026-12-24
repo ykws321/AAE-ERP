@@ -68,3 +68,24 @@ def test_storekeeper_does_not_read_sums_of_the_client(client, people, cafe):  # 
         assert [answer.status_code for answer in answers] == [code, code], role
     chat.login(client, people["storekeeper"])
     assert client.get(summary).json() == {"error": "forbidden"}
+
+
+def test_history_tells_no_sales_from_no_link_to_1c(client, people, cafe):  # noqa: F811
+    """«Продаж нет» и «карточка не связана с покупателем 1С» — разные ответы (T62, круг 76)."""
+    chat.login(client, people["manager"])
+    empty = client.get(URL.format(cafe.pk)).json()
+    assert (empty["count"], empty["linked"]) == (0, False)
+    party = Counterparty.objects.create(onec_ref="p1", name="Проба", client=cafe)
+    assert client.get(URL.format(cafe.pk)).json()["linked"] is True
+    party.delete()
+    # Покупателя создала сама CRM: обмен его ещё не принёс, а ссылка в карточке уже есть.
+    cafe.onec_ref = "p2"
+    cafe.save()
+    assert client.get(URL.format(cafe.pk)).json()["linked"] is True
+    # Покупателя пометили на удаление, а продажи остались: связь видна по ним.
+    cafe.onec_ref = ""
+    cafe.save()
+    old = Counterparty.objects.create(onec_ref="p3", name="Старый", client=cafe, is_active=False)
+    assert client.get(URL.format(cafe.pk)).json()["linked"] is False
+    sale(old, 1, date(2026, 5, 2), Decimal("700"))
+    assert client.get(URL.format(cafe.pk)).json()["linked"] is True

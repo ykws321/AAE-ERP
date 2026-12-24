@@ -19,7 +19,10 @@ const ACTS_SHOWN = 5;
 // Акт сверки в карточке клиента (A-031): период, запрос в 1С, готовые файлы.
 export default function ActPart(props: { clientId: number }) {
   const url = `/api/v1/clients/${props.clientId}/acts`;
+  const state = `/api/v1/clients/${props.clientId}/act-state`;
   const [acts, setActs] = useState<ClientAct[] | null>(null);
+  // Покупателя 1С у карточки нет — форма отказывала бы после нажатия (T62, круг 76).
+  const [inOnec, setInOnec] = useState(true);
   const [period, setPeriod] = useState(() => defaultPeriod(today()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -30,10 +33,11 @@ export default function ActPart(props: { clientId: number }) {
   useEffect(() => {
     let active = true;
     const load = () =>
-      getJson<ClientAct[]>(url)
-        .then((rows) => {
+      getJson<{ in_onec: boolean; items: ClientAct[] }>(state)
+        .then((data) => {
           if (!active) return;
-          setActs(rows);
+          setActs(data.items);
+          setInOnec(data.in_onec);
           setLost("");
         })
         .catch((problem) => active && setLost(problemText(problem)));
@@ -45,7 +49,7 @@ export default function ActPart(props: { clientId: number }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [url, again]);
+  }, [state, again]);
 
   async function ask(event: FormEvent) {
     event.preventDefault();
@@ -67,37 +71,40 @@ export default function ActPart(props: { clientId: number }) {
   return (
     <section className="card-part act-part">
       <h3>{a.title}</h3>
-      <form className="act-form" onSubmit={ask}>
-        <label className="day-field">
-          <span>{a.start}</span>
-          <input
-            type="date"
-            required
-            value={period.start}
-            max={period.end}
-            onChange={(event) => setPeriod({ ...period, start: event.target.value })}
-          />
-        </label>
-        <label className="day-field">
-          <span>{a.end}</span>
-          <input
-            type="date"
-            required
-            value={period.end}
-            min={period.start}
-            max={today()}
-            onChange={(event) => setPeriod({ ...period, end: event.target.value })}
-          />
-        </label>
-        <button type="submit" className="ghost with-icon" disabled={busy || waiting}>
-          <FileText aria-hidden="true" />
-          {a.ask}
-        </button>
-      </form>
-      <p className="muted">{a.hint}</p>
+      {!inOnec && <p className="muted">{a.notInOnec}</p>}
+      {inOnec && (
+        <form className="act-form" onSubmit={ask}>
+          <label className="day-field">
+            <span>{a.start}</span>
+            <input
+              type="date"
+              required
+              value={period.start}
+              max={period.end}
+              onChange={(event) => setPeriod({ ...period, start: event.target.value })}
+            />
+          </label>
+          <label className="day-field">
+            <span>{a.end}</span>
+            <input
+              type="date"
+              required
+              value={period.end}
+              min={period.start}
+              max={today()}
+              onChange={(event) => setPeriod({ ...period, end: event.target.value })}
+            />
+          </label>
+          <button type="submit" className="ghost with-icon" disabled={busy || waiting}>
+            <FileText aria-hidden="true" />
+            {a.ask}
+          </button>
+        </form>
+      )}
+      {inOnec && <p className="muted">{a.hint}</p>}
       {error && <ErrorLine text={error} />}
       {(lost || !acts) && <Reading error={lost} onRetry={retry} />}
-      {acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
+      {inOnec && acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
       {acts && acts.length > 0 && (
         <ul className="act-list">
           {acts.map((act) => (

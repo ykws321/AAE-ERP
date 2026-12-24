@@ -171,7 +171,7 @@ const PARTS = [
   [t.deals.inCard, "/deals/client/3"],
   [t.orders.inCard, "/orders/clients/3"],
   [t.orders.sales1c.title, "/orders/clients/3/sales"],
-  [t.clients.acts.title, "/clients/3/acts"],
+  [t.clients.acts.title, "/clients/3/act-state"],
 ];
 
 async function openCard(menu = ["orders", "samples"]) {
