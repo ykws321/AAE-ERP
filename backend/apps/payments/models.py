@@ -54,6 +54,8 @@ class Check(models.Model):
     note = models.CharField(max_length=255, blank=True)
     # Оплачено в 1С по этой отгрузке и оплата 1С на ту же сумму без связи (подсказка).
     onec_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    # Возвраты товара по накладной этой отгрузки (T78): клиент за них не платит.
+    returned = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     hint = models.CharField(max_length=40, blank=True)
     # Оплаты 1С, которые CRM уже применила: отменённую человеком оплату CRM не ставит снова.
     seen = models.JSONField(default=list, blank=True)

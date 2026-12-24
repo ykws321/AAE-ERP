@@ -52,6 +52,8 @@ class RowOut(Schema):
     docs: str
     deferral_days: int
     total: Decimal | None
+    paid_sum: Decimal | None = None
+    left_sum: Decimal | None = None
     lines: int | None
     # Строки «товара нет» и отметка склада «собран».
     missing: int

@@ -102,6 +102,10 @@ class Order(models.Model):
     docs_ready_at = models.DateTimeField(null=True, blank=True)
     docs_handed_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    # Заказ не оплачен целиком, а в 1С уже есть часть оплаты, возврат или скидка (T78). Пишет
+    # проверка оплат: сколько оплачено и сколько клиент ещё должен. Пусто — должен всю сумму.
+    paid_sum = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    left_sum = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
     paid_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

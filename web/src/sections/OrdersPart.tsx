@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import { expectedText } from "../deals";
 import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
-import { loadOrdersSetup, money } from "../orders";
+import { loadOrdersSetup, money, payLeft } from "../orders";
 import { t } from "../strings";
 import type { ClientOrders, Order, OrderList, OrderRow, OrdersSetup } from "../types";
 import { ErrorLine, KeptOption, MoneyInput, Reading } from "../ui";
@@ -23,7 +23,12 @@ function OrderLines({ rows, onOpen }: { rows: OrderRow[]; onOpen: (id: number) =
             <b>{o.title(row.id)}</b>
             <StageMark stage={row.stage} deferral={row.deferral_days} />
             <small>
-              {[money(row.total), row.owner, formatMoment(row.created_at)]
+              {[
+                money(row.total),
+                payLeft(row) && o.payLeft(payLeft(row)),
+                row.owner,
+                formatMoment(row.created_at),
+              ]
                 .filter(Boolean)
                 .join(DOT)}
             </small>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, formatCount, formatDate, formatMoment, today } from "../format";
+import { DOT, formatCount, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useDebounced, useList, usePulse, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
@@ -11,6 +11,9 @@ import {
   loadOrdersSetup,
   money,
   OPEN_STAGES,
+  payLate,
+  payLeft,
+  payNothing,
   resetOrdersSetup,
   seesSums,
   stepsOf,
@@ -48,7 +51,7 @@ export function OrderMarks({ row }: { row: OrderRow }) {
   const { reasons } = row;
   // Товар едет или уже пришёл: красная «Товара нет на складе» говорила о вчерашнем (T62, круг 74).
   const moving = row.supply === "ordered" || row.supply === "came" ? row.supply : null;
-  const late = row.due_on !== null && row.stage === "payment" && row.due_on < today();
+  const late = payLate(row);
   return (
     <span className="deal-marks">
       {reasons.map((reason) => (
@@ -71,7 +74,8 @@ export function OrderMarks({ row }: { row: OrderRow }) {
       {row.reserve_released && !reasons.includes("reserve_released") && (
         <span className="badge status-refused">{o.reserveReleased}</span>
       )}
-      {row.due_on && row.stage === "payment" && (
+      {payLeft(row) && <span className="badge num">{o.payLeft(payLeft(row))}</span>}
+      {row.due_on && row.stage === "payment" && !payNothing(row) && (
         <span className={late ? "badge status-refused num" : "badge num"}>
           {o.dueOn(formatDate(row.due_on))}
         </span>

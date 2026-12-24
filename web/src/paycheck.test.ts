@@ -60,8 +60,28 @@ describe("проверка оплат", () => {
 
   it("показывает частичную оплату 1С", () => {
     expect(onecText(row())).toBe("");
-    expect(onecText(row({ onec_paid: "1000.00" }))).toBe("В 1С оплачено 1 000 ₸");
-    expect(onecText(row({ onec_paid: "62000.00", state: "paid" }))).toBe("");
+    expect(onecText(row({ total: "62000.00", onec_paid: "1000.00" }))).toBe(
+      "В\u00a01С оплачено\u00a01\u00a0000\u00a0₸, осталось\u00a061\u00a0000\u00a0₸",
+    );
+    const text = (extra: object) =>
+      onecText(row({ total: "62000.00", ...extra })).replaceAll("\u00a0", " ");
+    // Вся сумма есть, а отметку сняли.
+    expect(text({ onec_paid: "62000.00", state: "unpaid" })).toBe(
+      "В 1С оплачено 62 000 ₸, осталось 0 ₸",
+    );
+    expect(text({ returned: "2000.00" })).toBe("В 1С возврат 2 000 ₸, осталось 60 000 ₸");
+    expect(text({ onec_paid: "10000.00", returned: "2000.00" })).toBe(
+      "В 1С оплачено 10 000 ₸, возврат 2 000 ₸, осталось 50 000 ₸",
+    );
+    // Клиент заплатил больше: деньги вернут или зачтут, отметка «Оплачено» этого не прячет.
+    expect(text({ onec_paid: "65000.00", state: "paid" })).toBe(
+      "В 1С оплачено 65 000 ₸, переплата 3 000 ₸",
+    );
+    expect(text({ onec_paid: "62000.00", returned: "2000.00", state: "unpaid" })).toBe(
+      "В 1С оплачено 62 000 ₸, возврат 2 000 ₸, переплата 2 000 ₸",
+    );
+    expect(text({ state: "paid" })).toBe(""); // наличные: в 1С их ещё нет
+    expect(onecText(row({ total: "62000.00", onec_paid: "62000.00", state: "paid" }))).toBe("");
   });
 
   it("напоминает снова через час после «Скрыть»", () => {

@@ -27,6 +27,7 @@ class CheckOut(Schema):
     wait_until: date | None
     note: str
     onec_paid: Decimal
+    returned: Decimal
     hint: str
     owner: str
     checked_by: str

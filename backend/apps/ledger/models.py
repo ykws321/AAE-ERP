@@ -64,6 +64,8 @@ class Sale(models.Model):
         Counterparty, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales"
     )
     total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    # Реализация, по которой этот возврат (T78). У реализации и возврата без неё — пусто.
+    sale_ref = models.CharField(max_length=36, blank=True, db_index=True)
     # Отпечаток шапки и строк: тот же отпечаток при обмене — строки не пишутся заново.
     digest = models.CharField(max_length=64)
 

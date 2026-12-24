@@ -168,11 +168,20 @@ def test_payment_reminders_come_the_day_before_and_after_the_due_date(people, li
     order(buyer, people["manager"], noon, due_on=day + timedelta(days=1), paid_at=noon,
           **shipped)  # fmt: skip
     order(buyer, people["manager"], noon, due_on=day + timedelta(days=1), stage="reserve")
-    assert sorted(tick(noon)) == ["sent", "sent"]
+    # Часть клиент уже заплатил (T78): напоминание называет остаток.
+    part = order(buyer, people["manager"], noon, due_on=day + timedelta(days=1),
+                 paid_sum=50000, left_sum=70000, **shipped)  # fmt: skip
+    # Клиент вернул весь товар: он ничего не должен, напоминаний нет.
+    for days in (1, -1):
+        order(buyer, people["manager"], noon, due_on=day + timedelta(days=days), left_sum=0,
+              **shipped)  # fmt: skip
+    assert sorted(tick(noon)) == ["sent", "sent", "sent"]
     when = (day + timedelta(days=1)).strftime("%d.%m.%Y")
     texts = sent_texts(buyer)
     assert f"Напоминаем: срок оплаты заказа № {tomorrow.pk} на 120 000 ₸ — завтра, {when}." in texts
     assert any(text.startswith(f"Срок оплаты заказа № {late.pk}") for text in texts)
+    rest = f"№ {part.pk} на остаток 70\u00a0000\u00a0₸ — завтра, {when}."
+    assert f"Напоминаем: срок оплаты заказа {rest}" in texts
 
 
 def test_overdue_reminder_waits_while_the_client_waits_for_an_answer(people, line, noon, tick):

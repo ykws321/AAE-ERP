@@ -1146,6 +1146,9 @@ export interface OrderRow {
   deferral_days: number;
   // Складу цены не приходят: null.
   total: string | null;
+  // Часть оплаты и остаток долга из 1С (T78). Клиент должен всю сумму или ничего — null.
+  paid_sum?: string | null;
+  left_sum?: string | null;
   lines: number | null;
   // Строки «товара нет», что с этим товаром и отметка склада «собран».
   missing: number;
@@ -2024,6 +2027,8 @@ export type PayCheck = {
   wait_until: string | null;
   note: string;
   onec_paid: string;
+  // Возврат товара по накладной (T78): клиент за него не платит.
+  returned?: string;
   hint: string;
   owner: string;
   checked_by: string;

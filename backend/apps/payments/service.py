@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Min, Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -43,6 +43,8 @@ CENT = Decimal("0.01")
 SYNC_JOB = "payments.sync"
 SYNC_EVERY = 600
 SYNC_DAYS = 62
+# Строка без оплаты ждёт её год: клиент с отсрочкой платит и через 3 месяца после отгрузки.
+OPEN_DAYS = 365
 START = "start"
 # Вид оплаты 1С → способ оплаты строки.
 METHOD_OF = {"bank": Check.Method.BANK, "cash": Check.Method.CASH, "card": Check.Method.CARD}
@@ -59,15 +61,18 @@ MARKS = ("state", "method", "source", "wait_until", "note", "seen", "checked_by_
 def link(pays: list[dict], targets: list[dict]) -> None:
     """Пишет в каждую оплату match и part — сумму оплаты на каждую цель (ключ цели → сумма).
 
-    Цель: key, client_id, total, day, open, sale_refs, order_id.
+    Цель: key, client_id, party (покупатель 1С без карточки), total, returned (возврат товара),
+    day, open, sale_refs, order_id.
     1. sale — реализация 1С из расшифровки: сумма строк расшифровки по этой реализации.
     2. number — «CRM №N» в назначении: заказ N того же клиента. 1 номер — вся сумма оплаты,
-       2 номера и больше — сумма на каждый неизвестна (0).
-    3. amount — клиент и сумма: ровно 1 открытая цель клиента на ту же сумму в тенге, не позже
-       дня оплаты, другая оплата её не взяла. 2 такие цели — не найдена."""
+       2 номера и больше — сумма на каждый неизвестна (0), и когда нашёлся только 1 из них.
+    3. amount — клиент и сумма: ровно 1 открытая цель клиента, по которой он должен столько же
+       тенге, не позже дня оплаты; другая оплата по сумме её не взяла. 2 такие цели — не найдена.
+       Нет ни одной — долг по всем открытым целям клиента: он заплатил сразу за всё (T78)."""
     by_sale = {ref: target["key"] for target in targets for ref in target["sale_refs"]}
     by_order = {target["order_id"]: target for target in targets if target["order_id"]}
     taken: set = set()
+    got: dict = defaultdict(lambda: ZERO)
     for pay in pays:
         part: dict = {}
         for ref in pay["sales"]:
@@ -81,20 +86,36 @@ def link(pays: list[dict], targets: list[dict]) -> None:
             named = sorted({int(n) for n in CRM_NUMBER.findall(pay["purpose"])})
             found = [by_order[n] for n in named
                      if n in by_order and by_order[n]["client_id"] == pay["client_id"]]  # fmt: skip
-            part = {target["key"]: pay["total"] if len(found) == 1 else ZERO for target in found}
+            part = {target["key"]: pay["total"] if len(named) == 1 else ZERO for target in found}
             how = "number" if part else ""
         pay["part"], pay["match"] = part, how
-        taken |= set(part)
+        for key, amount in part.items():
+            if amount and pay["currency"] in TENGE:
+                got[key] += amount
+            else:
+                taken.add(key)  # сколько пришло тенге, неизвестно: остаток не угадать
+    # Открытые цели — по покупателю: за год их тысячи, а перебор всех на каждую оплату стоит минуты.
+    open_of: dict = defaultdict(list)
+    for target in targets:
+        if target["open"]:
+            open_of[target["client_id"] or target["party"]].append(target)
     for pay in pays:
-        if pay["match"] or pay["currency"] not in TENGE:
+        payer = pay["client_id"] or pay["client"]
+        if pay["match"] or pay["currency"] not in TENGE or not payer:
             continue
-        fits = [target for target in targets
-                if target["open"] and target["client_id"] == pay["client_id"]
-                and target["total"] == pay["total"] and target["key"] not in taken
-                and target["day"] <= pay["day"]]  # fmt: skip
-        if len(fits) == 1:
-            pay["part"], pay["match"] = {fits[0]["key"]: pay["total"]}, "amount"
-            taken.add(fits[0]["key"])
+        owes = {}
+        for target in open_of.get(payer, ()):
+            left = target["total"] - target["returned"] - got[target["key"]]
+            if target["key"] not in taken and target["day"] <= pay["day"] and left > ZERO:
+                owes[target["key"]] = left
+        fits = {key: left for key, left in owes.items() if left == pay["total"]}
+        if len(owes) > 1 and sum(owes.values()) == pay["total"]:
+            fits = owes
+        elif len(fits) != 1:
+            continue
+        pay["part"] = fits
+        pay["match"] = "amount"
+        taken |= set(pay["part"])
 
 
 # ---------- Панель «Оплаты из 1С» (T10) ----------
@@ -111,11 +132,17 @@ def _order_targets(pays: list[dict]) -> tuple[list[dict], dict[int, dict], set[i
     refs: dict[int, set] = defaultdict(set)
     for ref, order_id in by_sale.items():
         refs[order_id].add(ref)
-    targets = [{"key": order_id, "client_id": row["client_id"], "total": row["total"],
+    targets = [{"key": order_id, "client_id": row["client_id"], "party": "",
+                "total": row["total"], "returned": _cut(row),
                 "day": row["created_on"], "open": order_id in waiting,
                 "sale_refs": refs[order_id], "order_id": order_id}
                for order_id, row in found.items()]  # fmt: skip
     return targets, found, set(waiting)
+
+
+def _cut(row: dict) -> Decimal:
+    """На сколько возврат и цена накладной 1С уменьшили долг заказа (T78)."""
+    return ZERO if row["left_sum"] is None else row["total"] - row["paid_sum"] - row["left_sum"]
 
 
 def view(start, end, *, owner_id: int | None = None) -> dict:
@@ -166,6 +193,7 @@ def view(start, end, *, owner_id: int | None = None) -> dict:
         pay = by_order.get(order_id)
         wait.append({"order": order_id, "client_name": row["client"],
                      "client_id": row["client_id"], "crm_sum": row["total"],
+                     "left_sum": row["total"] if row["left_sum"] is None else row["left_sum"],
                      "due_on": row["due_on"], "pay_number": pay["number"] if pay else "",
                      "pay_day": pay["day"] if pay else None})  # fmt: skip
     return {"payments": rows, "waiting": wait}
@@ -266,9 +294,10 @@ def _fields(item: dict, owners: dict[int, int]) -> dict:
     }
 
 
-def _target(row: Check, created: dict[int, date]) -> dict:
+def _target(row: Check, created: dict[int, date], returned: dict[str, Decimal]) -> dict:
     """Строка как цель поиска оплаты: день — создание заказа (предоплата раньше отгрузки)."""
-    return {"key": row.key, "client_id": row.client_id, "total": row.total,
+    return {"key": row.key, "client_id": row.client_id, "party": row.party, "total": row.total,
+            "returned": returned.get(row.sale_ref, ZERO),
             "day": created.get(row.order_id, row.day), "open": row.state != Check.State.PAID,
             "sale_refs": {row.sale_ref} if row.sale_ref else set(),
             "order_id": row.order_id}  # fmt: skip
@@ -289,7 +318,12 @@ def sync(today: date | None = None) -> dict:
         {item["sale"]["client_id"] for item in items if item["sale"] and not item["order"]} - {None}
     )
     orders_of = {item["order"]["id"]: item["order"] for item in items if item["order"]}
-    pays = ledger.payments_between(since - timedelta(days=PAY_DAYS), today)
+    # Отгрузки старше SYNC_DAYS без оплаты: сама строка прежняя, а оплата 1С пришла поздно (T78).
+    late = Check.objects.filter(
+        day__lt=since, day__gte=today - timedelta(days=OPEN_DAYS), gone=False
+    )
+    first = late.exclude(state=Check.State.PAID).aggregate(day=Min("day"))["day"] or since
+    pays = ledger.payments_between(first - timedelta(days=PAY_DAYS), today)
     stats = {"rows": len(found), "new": 0, "auto_paid": 0, "gone": 0}
     with transaction.atomic():
         known = {row.key: row for row in Check.objects.select_for_update().filter(
@@ -319,8 +353,17 @@ def sync(today: date | None = None) -> dict:
                 if row.order_id:
                     orders.set_paid(row.order_id, paid=row.state == Check.State.PAID,
                                     actor=old.checked_by, source="person")  # fmt: skip
+        old = [row for row in late.select_for_update() if row.key not in found]
+        orders_of |= orders.pay_rows(row.order_id for row in old if row.order_id)
         created = {order_id: row["created_on"] for order_id, row in orders_of.items()}
-        link(pays, [_target(row, created) for row in live])
+        # Оплаченная и отменённая старая отгрузка держит свою оплату: та не уйдёт к чужой строке.
+        still = [row for row in old if row.state != Check.State.PAID
+                 and not (row.order_id and orders_of[row.order_id]["cancelled"])]  # fmt: skip
+        closed = {row.key for row in old} - {row.key for row in still}
+        returned = ledger.returned_totals(row.sale_ref for row in [*live, *old])
+        targets = [_target(row, created, returned) for row in [*live, *old]]
+        link(pays, [{**row, "open": row["open"] and row["key"] not in closed} for row in targets])
+        live += still
         paid: dict[str, Decimal] = defaultdict(lambda: ZERO)
         strong: dict[str, list[dict]] = defaultdict(list)
         hints: dict[str, str] = {}
@@ -329,23 +372,27 @@ def sync(today: date | None = None) -> dict:
                 if pay["match"] == "amount":
                     hints[key] = pay["number"]
                 else:
-                    paid[key] += amount
+                    # Сумма в другой валюте тенге не закрывает: заказ отмечает человек.
+                    paid[key] += amount if pay["currency"] in TENGE else ZERO
                     strong[key].append(pay)
         for row in live:
             stats["auto_paid"] += _apply(row, orders_of.get(row.order_id), paid[row.key],
-                                         strong[row.key], hints.get(row.key, ""))  # fmt: skip
+                                         strong[row.key], hints.get(row.key, ""),
+                                         returned.get(row.sale_ref, ZERO))  # fmt: skip
     return stats
 
 
-def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hint: str) -> int:
+def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hint: str,
+           returned: Decimal) -> int:  # fmt: skip
     """Отметка CRM у 1 строки. Отдаёт 1, если CRM поставила «Оплачено» по оплате 1С."""
     now = timezone.now()
+    due = max(row.total - returned, ZERO)
     new = [pay for pay in strong if pay["ref"] not in row.seen]
-    # Подсказка по сумме приходит только к открытой строке без сильной оплаты (link).
-    changed = {"onec_paid": paid, "hint": hint,
+    # Подсказка по сумме приходит только к открытой строке: её остаток равен оплате (link).
+    changed = {"onec_paid": paid, "returned": returned, "hint": hint,
                "seen": sorted(set(row.seen) | {pay["ref"] for pay in strong})}  # fmt: skip
     auto = 0
-    if row.state != Check.State.PAID and new and paid >= row.total - CENT:
+    if row.state != Check.State.PAID and new and paid >= due - CENT:
         changed.update(state=Check.State.PAID, method=METHOD_OF[new[0]["kind"]],
                        source=Check.Source.ONEC, wait_until=None, checked_by=None,
                        checked_at=now)  # fmt: skip
@@ -357,17 +404,30 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
     elif row.state == Check.State.NEW and order and order["deferral_days"] and order["due_on"]:
         changed.update(state=Check.State.WAITING, wait_until=order["due_on"],
                        source=Check.Source.TERMS)  # fmt: skip
-    if all(getattr(row, name) == value for name, value in changed.items()):
-        return 0
+    same = all(getattr(row, name) == value for name, value in changed.items())
     for name, value in changed.items():
         setattr(row, name, value)
-    row.save()
+    if not same:
+        row.save()
+    if order:
+        _tell_left(row, order, due)
     if auto:
         refs = [pay["ref"] for pay in new]
         record("payments.auto_paid", obj=row, data={"payments": refs, "sum": str(paid)})
         if row.order_id:
             orders.set_paid(row.order_id, paid=True, source="onec")
     return auto
+
+
+def _tell_left(row: Check, order: dict, due: Decimal) -> None:
+    """Остаток долга — в заказ (T78): часть оплаты, возврат и цена накладной 1С меньше заказа.
+    Клиенту не называют больше суммы заказа. Оплата на всю сумму, которую человек снял, — не часть.
+    """
+    part = row.onec_paid if row.onec_paid < due - CENT else ZERO
+    left = max(min(due, order["total"]) - part, ZERO)
+    left = None if left == order["total"] else left
+    if (order["paid_sum"], order["left_sum"]) != (part, left):
+        orders.set_left(row.order_id, paid=part, left=left)
 
 
 @jobs.handler(SYNC_JOB, every=SYNC_EVERY)
@@ -484,6 +544,7 @@ def _out(row: Check, known: set[int], *, carried: bool = False) -> dict:
         "client_id": row.client_id, "client": row.client.name if row.client else row.party,
         "total": row.total, "state": row.state, "method": row.method, "source": row.source,
         "wait_until": row.wait_until, "note": row.note, "onec_paid": row.onec_paid,
+        "returned": row.returned,
         "hint": row.hint, "owner": _person(row.owner), "checked_by": _person(row.checked_by),
         "checked_at": row.checked_at, "carried": carried,
     }  # fmt: skip

@@ -35,10 +35,22 @@ export function whoText(row: PayCheck): string {
   return p.checked(row.checked_by, formatMoment(row.checked_at));
 }
 
-// Оплата 1С: сколько оплачено в 1С, если не вся сумма отмечена.
+// Что знает 1С (T78): часть оплаты, возврат товара, остаток. У оплаченной строки — переплата.
 export function onecText(row: PayCheck): string {
-  if (Number(row.onec_paid) <= 0 || row.state === "paid") return "";
-  return p.onecPaid(money(row.onec_paid));
+  const [paid, back] = [Number(row.onec_paid), Number(row.returned ?? 0)];
+  const left = Number(row.total) - back - paid;
+  const sum = (value: number) => money(String(value));
+  if (row.state === "paid")
+    return left < 0 ? p.onecParts([p.onecPaid(sum(paid)), p.onecOver(sum(-left))]) : "";
+  const parts = [
+    paid > 0 ? p.onecPaid(sum(paid)) : "",
+    back > 0 ? p.onecBack(sum(back)) : "",
+  ].filter(Boolean);
+  if (parts.length === 0) return "";
+  return p.onecParts([
+    ...parts,
+    ...(left >= 0 ? [p.onecLeft(sum(left))] : [p.onecOver(sum(-left))]),
+  ]);
 }
 
 // Оплата 1С в окне заказа (T35): «№ 00000000001 от 07.12.2026 · 62 000 ₸ · Банк».

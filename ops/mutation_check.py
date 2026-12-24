@@ -368,8 +368,8 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        "unpaid = rows.filter(shipped_at__isnull=False, paid_at=None)",
-        "unpaid = rows.filter(paid_at=None)",
+        "unpaid = rows.filter(OWES, shipped_at__isnull=False, paid_at=None)",
+        "unpaid = rows.filter(OWES, paid_at=None)",
     ),
     (
         "apps/orders/service.py",
@@ -1339,7 +1339,7 @@ MUTATIONS = [
         'new = [pay for pay in strong if pay["ref"] not in row.seen]',
         "new = list(strong)",
     ),
-    ("apps/payments/service.py", "paid >= row.total - CENT", "paid > ZERO"),
+    ("apps/payments/service.py", "paid >= due - CENT", "paid > ZERO"),
     (
         "apps/audit/api.py",
         "ALL = (Role.DIRECTOR, Role.PLATFORM_OWNER)",
@@ -1696,6 +1696,17 @@ MUTATIONS = [
     ),
     # Заказы в карточке клиента (T62, круг 66): число — только тех, что видит сотрудник.
     ("apps/orders/service.py", '"orders_total": own.count(),', '"orders_total": len(last),'),
+    # Долг — остаток (D-296): часть оплаты и возврат вычтены. Оплата за 2 заказа — человеку (D-297).
+    (
+        "apps/orders/service.py",
+        "return order.total if order.left_sum is None else order.left_sum",
+        "return order.total",
+    ),
+    (
+        "apps/payments/service.py",
+        'pay["total"] if len(named) == 1 else ZERO',
+        'pay["total"] if len(found) == 1 else ZERO',
+    ),
     # Заявка с сайта с негодным номером (D-294): карточка и сделка есть, номер — в заметке.
     (
         "apps/website/service.py",
