@@ -5345,6 +5345,9 @@ p.order-cancelled {
 .order-line-qty small,
 .order-line-price small {
   font-size: var(--t-s);
+}
+/* Предупреждение «Было 10 кг» сохраняет свой цвет: серым его принимали за справку. */
+:is(.order-line-name, .order-line-qty, .order-line-price) small:not(.late-line) {
   color: var(--ink-2);
 }
 .order-line-qty,

@@ -1,6 +1,6 @@
 // Все тексты экрана лежат в этом файле. Компонент не содержит текст на русском языке.
 
-import { DOT, formatCount, formatMoney, quoted } from "./format";
+import { DOT, formatCount, formatMoney, quoted, withUnit } from "./format";
 
 // Канал без связи: что потеряло связь и что из-за этого не приходит (T62).
 const lostName = (title: string, kind: string) =>
@@ -336,7 +336,10 @@ export const t = {
     bad_result: "Выберите отзыв клиента.",
     // Раздел «Заказы» (S09).
     approve_blocked:
-      "Согласовать нельзя: в\u00a0заказе есть товар, которого больше нет в\u00a0каталоге. Верните заказ менеджеру.",
+      "Согласовать нельзя: товара больше нет в\u00a0каталоге или 1С сменила его единицу. Верните заказ менеджеру.",
+    unit_changed:
+      "1С сменила единицу товара, пока заказ ждал. Верните заказ в\u00a0черновик и введите количество заново.",
+    whole_pieces: "Этот товар считают штуками. Введите целое число.",
     order_blocked: "Заказ не уходит: в проверке есть запрет. Исправьте строки заказа.",
     bad_quantity:
       "Количество\u00a0— число больше 0, до 3\u00a0знаков после запятой. Упаковки\u00a0— только у товара с упаковкой.",
@@ -2566,22 +2569,27 @@ export const t = {
     packLabel: (label: string) => `упаковка ${label}`,
     // Остаток 1С и свободный остаток: остаток минус резерв других заказов (S35).
     stock: (stock: string, free: string, unit: string) =>
-      `Остаток 1С: ${amount(stock, unit)}, свободно\u00a0${amount(free, unit)}`,
+      `Остаток 1С: ${withUnit(stock, unit)}, свободно\u00a0${withUnit(free, unit)}`,
     // 2 базы 1С (S69, D-169): свободно на складе и сколько из этого можно продать с документами.
     stockBoth: (shelf: string, docs: string, unit: string) =>
-      `На складе ${amount(shelf, unit)}\u00a0· с\u00a0документами\u00a0${amount(docs, unit)}`,
+      `На складе ${withUnit(shelf, unit)}\u00a0· с\u00a0документами\u00a0${withUnit(docs, unit)}`,
     stockAt: (moment: string) => `Остатки 1С на ${moment}`,
     showLine: "Показать",
     showLineHint: (name: string) => `Показать строку ${quoted(name)}`,
-    equals: (quantity: string, unit: string) => `= ${amount(quantity, unit)}`,
+    equals: (quantity: string, unit: string) => `= ${withUnit(quantity, unit)}`,
     packsLine: (packs: string, label: string, quantity: string, unit: string) =>
-      `${packs} × ${label} = ${amount(quantity, unit)}`,
-    baseLine: (quantity: string, unit: string) => amount(quantity, unit),
+      `${packs} × ${label} = ${withUnit(quantity, unit)}`,
+    baseLine: (quantity: string, unit: string) => withUnit(quantity, unit),
     less: "Меньше на 1",
     more: "Больше на 1",
     priceLabel: (name: string) => `Цена товара ${name}`,
     quantityLabel: (name: string) => `Количество товара ${name}`,
     listPrice: (price: string) => `по прайсу ${price}`,
+    // У ведра 13 кг цена без единицы читалась как цена ведра.
+    pricePer: (price: string, unit: string) => (unit ? `${price} за\u00a0${unit}` : price),
+    wasUnit: (was: string, unit: string) =>
+      `Было ${was}, а\u00a0теперь 1С считает этот товар в\u00a0единицах ${quoted(unit)}. Проверьте количество.`,
+    unitNow: (unit: string) => `в\u00a01С теперь ${quoted(unit)}`,
     priceNow: (price: string) => `теперь\u00a0${price}`,
     pricesMoved: (count: number) =>
       `Цена в\u00a01С изменилась, строк:\u00a0${formatCount(count)}. Заказ стоит по прежней. Возьмите новую или оставьте прежнюю: прежнюю решает РОП.`,
@@ -2869,6 +2877,10 @@ export const t = {
     empty: () => "В заказе нет товаров.",
     product_gone: (item: { lines?: number }) =>
       `Товара больше нет в каталоге, строк:\u00a0${item.lines ?? 0}. Уберите их или добавьте другой товар.`,
+    unit_changed: (item: { lines?: number }) =>
+      `1С сменила единицу товара, строк:\u00a0${item.lines ?? 0}. Введите их количество заново.`,
+    whole_pieces: (item: { lines?: number }) =>
+      `Штучный товар стоит дробным числом, строк:\u00a0${item.lines ?? 0}. Введите целое число.`,
     price_changed: (item: { lines?: number; level?: string }) =>
       item.level === "block"
         ? `Цена в\u00a01С изменилась, строк:\u00a0${item.lines ?? 0}. Решите над товарами, какую брать.`
@@ -4373,6 +4385,8 @@ export const t = {
   auditChecks: {
     empty: "нет товаров",
     product_gone: "товара больше нет в\u00a0каталоге",
+    unit_changed: "единица товара в\u00a01С сменилась",
+    whole_pieces: "штучный товар дробным числом",
     price_changed: "цена в\u00a01С изменилась",
     no_price: "нет цены",
     no_price_type: "не выбран тип цены",
@@ -5181,6 +5195,10 @@ export const t = {
     missing: (count: number) =>
       `Нет цены 1С у товаров:\u00a0${formatCount(count)}. Себестоимость и закуп у нас неполные.`,
     noPrice: "нет цены",
+    moved: (count: number) =>
+      `1С сменила единицу у товаров:\u00a0${formatCount(count)}. Введите их расход заново: пока они в\u00a0расчёт не входят.`,
+    was: (qty: string) => `Было ${qty}, введите заново.`,
+    unitNow: (unit: string) => `теперь ${quoted(unit)}`,
     remove: "Убрать товар",
   },
   // Почему товар в прайсе (S34).
@@ -5863,7 +5881,7 @@ export const t = {
   demand: {
     substitutes: "Замены:",
     substitute: (name: string, free: string, unit: string) =>
-      `${name}\u00a0· свободно ${amount(free, unit)}`,
+      `${name}\u00a0· свободно ${withUnit(free, unit)}`,
     replace: (name: string) => `Заменить на ${quoted(name)}`,
     wait: "Сообщить о\u00a0поступлении",
     waiting: "В\u00a0листе ожидания",
@@ -5883,11 +5901,11 @@ export const t = {
     } as Record<string, string>,
     arrived: "Товар пришёл",
     arrivedLine: (product: string, quantity: string, unit: string) =>
-      `${product}:\u00a0${amount(quantity, unit)}`,
+      `${product}:\u00a0${withUnit(quantity, unit)}`,
     arrivedAt: (moment: string) => `пришёл ${moment}`,
     // Черновик сообщения клиенту о приходе: менеджер правит его перед отправкой.
     draft: (product: string, quantity: string, unit: string) =>
-      `Здравствуйте! Пришёл товар ${quoted(product)}. Отложить для вас ${`${quantity} ${unit}`.trim()}?`,
+      `Здравствуйте! Пришёл товар ${quoted(product)}. Отложить для вас ${withUnit(quantity, unit)}?`,
     done: "Сообщили",
     cancel: "Снять",
     edit: "Замены",
@@ -5902,7 +5920,7 @@ export const t = {
     purchases: "Закуп: товара нет",
     purchasesNone: "Задач закупа нет. Отметка «Товара нет» в заказе даст задачу здесь.",
     purchaseLine: (product: string, quantity: string, unit: string) =>
-      `${product}:\u00a0${amount(quantity, unit)}`,
+      `${product}:\u00a0${withUnit(quantity, unit)}`,
     purchaseFrom: (order: number) => `Заказ №\u00a0${order}`,
     purchaseMark: (moment: string, who: string, note: string) =>
       [`товара нет с ${moment}`, who, note].filter(Boolean).join(DOT),
@@ -5921,11 +5939,11 @@ export const t = {
     purchaseSave: "Сохранить заметку",
     purchaseUndo: "Снять отметку",
     // Что закупить: первые товары на экране закупщика.
-    buyLine: (quantity: string, unit: string) => amount(quantity, unit),
+    buyLine: (quantity: string, unit: string) => withUnit(quantity, unit),
     buyWhy: (stock: string | null, week: string, unit: string) =>
       [
-        stock === null ? "" : `остаток в\u00a01С ${amount(stock, unit)}`,
-        `спрос ${amount(week, unit)} в\u00a0неделю`,
+        stock === null ? "" : `остаток в\u00a01С ${withUnit(stock, unit)}`,
+        `спрос ${withUnit(week, unit)} в\u00a0неделю`,
       ]
         .filter(Boolean)
         .join(DOT),
@@ -5965,11 +5983,6 @@ export const t = {
     askOpen: "Диалог",
   },
 };
-
-// Число и единица стоят на 1 строке: между ними неразрывный пробел. Без единицы — только число.
-function amount(quantity: string, unit: string): string {
-  return unit ? `${quantity}\u00a0${unit}` : quantity;
-}
 
 export function errorText(code: string): string {
   return t.errors[code] ?? t.errors.server_error;

@@ -24,7 +24,7 @@ import { askFirst } from "../ask";
 import { browserStore as storage } from "../browser";
 import { ApiError, getJson, isChanged, postJson, upload } from "../api";
 import type { Me } from "../api";
-import { DOT, formatDate, formatMoment, formatMoney } from "../format";
+import { DOT, formatDate, formatMoment, formatMoney, formatQty, plainNumber } from "../format";
 import {
   afterMove,
   problemText,
@@ -69,7 +69,6 @@ import {
   payDraft,
   payLate,
   payParts,
-  plainNumber,
   replaceLine,
   sameDraft,
   stageHint,
@@ -482,7 +481,9 @@ function DraftEditor(props: {
   }
 
   function patch(index: number, values: Partial<DraftLine>) {
-    change(lines.map((row, at) => (at === index ? { ...row, ...values } : row)));
+    // Человек ввёл число: строка «Было …» своё сказала.
+    const told = "amount" in values ? { was: undefined } : {};
+    change(lines.map((row, at) => (at === index ? { ...row, ...values, ...told } : row)));
   }
 
   // Замена (S35): товар строки меняется, количество в базовой единице остаётся.
@@ -693,6 +694,11 @@ function DraftEditor(props: {
                         .join(DOT)}
                     </small>
                     {stock && <small className="order-line-stock num">{stock}</small>}
+                    {row.was && (
+                      <small className="late-line">
+                        {o.wasUnit(formatQty(row.was.quantity, row.was.unit), row.unit)}
+                      </small>
+                    )}
                     {item?.gone && <GoneProduct />}
                   </span>
                   <span className="order-line-qty">
@@ -759,7 +765,11 @@ function DraftEditor(props: {
                         <span className="badge status-refused">{o.manual}</span>
                       ) : row.list_price ? (
                         [
-                          o.listPrice(money(row.list_price)),
+                          o.listPrice(
+                            row.pack_base
+                              ? o.pricePer(money(row.list_price), row.unit)
+                              : money(row.list_price),
+                          ),
                           item?.price_now && o.priceNow(money(item.price_now)),
                         ]
                           .filter(Boolean)
@@ -918,12 +928,17 @@ function Lines(props: {
                     row.unit,
                   )
                 : o.baseLine(plainNumber(row.quantity), row.unit)}
+              {row.unit_now && <small className="late-line">{o.unitNow(row.unit_now)}</small>}
             </span>
             {prices && (
               <span
                 className={row.price === null ? "order-line-price none" : "num order-line-price"}
               >
-                {row.price === null ? o.linePriceNone : money(row.price)}
+                {row.price === null
+                  ? o.linePriceNone
+                  : row.packs === null
+                    ? money(row.price)
+                    : o.pricePer(money(row.price), row.unit)}
                 {row.manual && <span className="badge status-refused">{o.manual}</span>}
                 {row.price_now && <small>{o.priceNow(money(row.price_now))}</small>}
               </span>

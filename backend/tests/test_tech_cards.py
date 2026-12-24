@@ -118,6 +118,32 @@ def test_bag_price_is_divided_by_the_pack(kinds):  # noqa: F811
     assert found["lines"][0]["month_sum"] == D("608000.00")  # 0,4 × 500 × 3040 буханок
 
 
+def test_card_stops_counting_when_the_measure_changed(shop, kinds):  # noqa: F811
+    """Расход 0,02 введён в «шт», затем фасовка стала известна: себестоимость молча считалась
+    как за 0,02 кг — в 25 раз меньше (круг 86)."""
+    price = {kinds["opt"]: ("12500", date(2026, 11, 28))}
+    bag = item("Проба мука", "Проба Бакалея", "P-31", price, unit="шт")
+    raw = {"product_id": bag.pk, "qty": "0.02"}
+    lines = service.clean_card(good(shop, lines=[raw]))["lines"]
+    assert lines == [{"product_id": bag.pk, "qty": "0.020", "unit": "шт"}]
+    card = make_card(shop, lines=lines)
+    row = economics(card)["lines"][0]
+    assert (row["cost"], row["unit"], row["unit_now"]) == (D("250.00"), "шт", None)
+    Product.objects.filter(pk=bag.pk).update(pack_size=D("25"), pack_unit="кг")
+    found = economics(card)
+    row = found["lines"][0]
+    assert (row["cost"], row["price"], row["unit"], row["unit_now"]) == (None, None, "шт", "кг")
+    assert found["missing"] == 1
+    # Окно открыто с прежней мерой: число остаётся в ней. Ввели заново — считаем за кг.
+    assert service.clean_card(good(shop, lines=[{**raw, "unit": "шт"}]))["lines"] == lines
+    card.lines = service.clean_card(good(shop, lines=[{**raw, "qty": "0.5"}]))["lines"]
+    row = economics(card)["lines"][0]
+    assert (row["cost"], row["unit"], row["unit_now"]) == (D("250.00"), "кг", None)
+    # Карта, записанная до круга 86, меры не знает: считается по нынешней.
+    card.lines = [{"product_id": bag.pk, "qty": "0.5"}]
+    assert economics(card)["lines"][0]["cost"] == D("250.00")
+
+
 def good(shop, **values):  # noqa: F811
     data = {"name": "  Проба   торт ", "sale_price": "1 500,5", "units_per_day": "10",
             "other_share": "20", "extra_cost": "",
@@ -136,7 +162,7 @@ def test_clean_card_reads_numbers_and_refuses_bad_input(shop, kinds):  # noqa: F
     clean = service.clean_card(good(shop))
     assert (clean["name"], clean["sale_price"], clean["extra_cost"], clean["lines"]) == (
         "Проба торт", D("1500.50"), D("0.00"),
-        [{"product_id": shop["glaze"].pk, "qty": "0.500"}])  # fmt: skip
+        [{"product_id": shop["glaze"].pk, "qty": "0.500", "unit": ""}])  # fmt: skip
     glaze, copy = shop["glaze"].pk, shop["copy"].pk
     bakery = Industry.objects.create(name="Проба пекарни", archived_at="2026-01-01T00:00:00Z")
     cases = {

@@ -99,6 +99,10 @@ CHECKS = {
     "no_price_type": "block",
     # Товара больше нет в каталоге: такую строку не принимает и правка (_set_lines).
     "product_gone": "block",
+    # Единица товара в 1С уже другая: в накладную ушло бы «100 шт» вместо «100 кг» (T62).
+    "unit_changed": "block",
+    # Штучный товар заказан дробно: 1,5 шт (T62).
+    "whole_pieces": "block",
     # Цена в 1С изменилась, пока черновик лежал: какую брать, решает человек (T62). У заказа на
     # решении РОП это повод, а не запрет: run_checks.
     "price_changed": "block",
@@ -399,7 +403,7 @@ def pack_base(product) -> Decimal | None:
     """
     if not product.pack_size:
         return None
-    unit = (product.unit or "").strip().lower().rstrip(".")
+    unit = catalog.unit_key(product.unit)
     if product.pack_unit == unit:
         return product.pack_size
     factor = UNIT_FACTORS.get((product.pack_unit, unit))
@@ -417,13 +421,19 @@ def line_amount(quantity: Decimal, price: Decimal | None) -> Decimal:
 
 
 def _quantity(item: dict, base: Decimal | None) -> tuple[Decimal | None, Decimal]:
-    """Количество строки: в упаковках или в базовой единице. Экран показывает оба числа."""
+    """Количество строки: в упаковках или в базовой единице. Экран показывает оба числа.
+
+    Окно шлёт с упаковками и количество, которое видел человек. Фасовку сменили, пока черновик
+    лежал, — верно увиденное число, а не «4 упаковки» нового веса (T62)."""
     if item.get("packs") is not None:
-        if base is None:
+        shown = item.get("quantity")
+        if base is None and shown is None:
             raise ApiProblem(422, "bad_quantity")
         packs = _decimal(item["packs"], places=GRAM, low=GRAM, high=MAX_QUANTITY,
                          code="bad_quantity")  # fmt: skip
-        quantity = (packs * base).quantize(GRAM, rounding=ROUND_HALF_UP)
+        quantity = (packs * base).quantize(GRAM, rounding=ROUND_HALF_UP) if base else None
+        if shown is not None and parse_quantity(shown) != quantity:
+            return None, parse_quantity(shown)
         if quantity < GRAM or quantity > MAX_QUANTITY:
             raise ApiProblem(422, "bad_quantity")
         return packs, quantity
@@ -433,11 +443,14 @@ def _quantity(item: dict, base: Decimal | None) -> tuple[Decimal | None, Decimal
     return None, quantity
 
 
-def _set_lines(order: Order, items, *, skip_missing=False, kept=None) -> int:
+def _set_lines(order: Order, items, *, skip_missing=False, kept=None, units=None) -> int:
     """Строки заказа заново. Цена строки — цена прайса для типа цен заказа или цена человека.
 
     kept: товар → цена прайса, с которой строка уже стояла. Она остаётся: иначе правка 1 строки
     меняла цену всех остальных, и никто этого не видел (T62). Цену человека сравнивают с новой.
+
+    units: товар → единица, в которой строка уже стояла. Человек вводил количество в ней: пока он
+    не увидел новую единицу 1С, строка держит прежнюю, и проверка заказа её останавливает (T62).
 
     skip_missing: товар пропал из каталога — строку пропустить (повтор заказа).
     Отдаёт число пропущенных строк.
@@ -472,6 +485,7 @@ def _set_lines(order: Order, items, *, skip_missing=False, kept=None) -> int:
             manual = price != list_price
         elif list_price is not None and (kept or {}).get(product.pk) is not None:
             price = list_price = kept[product.pk]
+        shown = item.get("unit")
         rows.append(
             Line(
                 order=order,
@@ -479,7 +493,7 @@ def _set_lines(order: Order, items, *, skip_missing=False, kept=None) -> int:
                 product=product,
                 code=product.code,
                 name=product.name,
-                unit=product.unit,
+                unit=shown if shown and shown == (units or {}).get(product.pk) else product.unit,
                 pack_base=base,
                 pack_label=render.pack_label(product.pack_size, product.pack_unit) if base else "",
                 packs=packs,
@@ -554,6 +568,13 @@ def new_prices(order: Order, lines) -> dict[int, Decimal | None]:
     return found
 
 
+def new_units(lines) -> dict[int, str]:
+    """Товар → единица 1С, если она уже не та, в которой стоит количество строки (T62)."""
+    now = catalog.units_of({line.product_id for line in lines})
+    return {line.product_id: now[line.product_id] for line in lines
+            if catalog.other_unit(line.unit, now.get(line.product_id, ""))}  # fmt: skip
+
+
 def run_checks(order: Order) -> list[dict]:
     """Проверка заказа перед отправкой: что блокирует заказ и что ждёт решения РОП."""
     lines = list(order.lines.all())
@@ -564,6 +585,12 @@ def run_checks(order: Order) -> list[dict]:
     lost = len(gone_products(lines))
     if lost:
         found.append({"code": "product_gone", "lines": lost})
+    other = len(new_units(lines))
+    if other:
+        found.append({"code": "unit_changed", "lines": other})
+    parts = sum(1 for line in lines if catalog.by_piece(line.unit) and line.quantity % 1)
+    if parts:
+        found.append({"code": "whole_pieces", "lines": parts})
     fresh = new_prices(order, lines)
     moved = sum(1 for price in fresh.values() if price is not None)
     if moved:
@@ -893,7 +920,9 @@ def create(user, client_id: int, *, repeat_of: int | None = None,
         )
         skipped = 0
         if source is not None:
-            skipped = _set_lines(order, _repeatable(list(source.lines.all())), skip_missing=True)
+            old = list(source.lines.all())
+            units = {line.product_id: line.unit for line in old}
+            skipped = _set_lines(order, _repeatable(old), skip_missing=True, units=units)
             _total(order)
             order.save(update_fields=["total"])
     record("orders.created", actor=user, request=request, obj=order,
@@ -971,9 +1000,10 @@ def _repeatable(lines: list[Line]) -> list[dict]:
     for line in lines:
         product = products.get(line.product_id)
         if line.packs is not None and product is not None and pack_base(product) is not None:
-            result.append({"product_id": line.product_id, "packs": line.packs})
+            row = {"packs": line.packs}
         else:
-            result.append({"product_id": line.product_id, "quantity": line.quantity})
+            row = {"quantity": line.quantity}
+        result.append({"product_id": line.product_id, "unit": line.unit, **row})
     return result
 
 
@@ -1000,7 +1030,8 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
             order.note = note_text(data["note"], MAX_NOTE)
         if "lines" in data:
             kept = {} if reprice else dict(order.lines.values_list("product_id", "list_price"))
-            _set_lines(order, data["lines"], kept=kept)
+            units = dict(order.lines.values_list("product_id", "unit"))
+            _set_lines(order, data["lines"], kept=kept, units=units)
         elif reprice:
             _reprice(order)
         _total(order)
@@ -1325,6 +1356,9 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         raise ApiProblem(422, "empty_order")
     if any(line.price is None for line in lines):
         raise ApiProblem(422, "line_without_price")
+    # Документ 1С берёт её нынешнюю единицу: «100 кг» стало бы «100 шт» (T62).
+    if new_units(lines):
+        raise ApiProblem(422, "unit_changed")
     wanted = [(base, print_form, _sale_payload(order, lines, base))
               for base, print_form in _sales_to_queue(order)]  # fmt: skip
     with transaction.atomic():
@@ -2164,8 +2198,8 @@ def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
     return out
 
 
-def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
-              received=None, both=None, gone=frozenset(), moved=None) -> dict:  # fmt: skip
+def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None, received=None,
+              both=None, gone=frozenset(), moved=None, units=None) -> dict:  # fmt: skip
     held = (stock or {}).get(line.product_id)
     pair = (both or {}).get(line.product_id)
     return {
@@ -2187,6 +2221,8 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
         "gone": line.product_id in gone,
         # Цена 1С изменилась, пока заказ не ушёл в резерв: экран показывает обе (T62).
         "price_now": (moved or {}).get(line.product_id) if prices else None,
+        # Единица 1С уже другая: количество строки введено в прежней (T62).
+        "unit_now": (units or {}).get(line.product_id),
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
@@ -2249,6 +2285,9 @@ def view(user, order: Order) -> dict:
     received = _receipts(lines)
     gone = gone_products(lines) if order.stage == Stage.DRAFT else frozenset()
     moved = new_prices(order, lines) if order.stage in (Stage.DRAFT, Stage.CHECK) else {}
+    # И в резерве: накладной ещё нет, заказ можно вернуть в черновик.
+    early = order.stage in (Stage.DRAFT, Stage.CHECK, Stage.RESERVE)
+    units = new_units(lines) if early else {}
     both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
     actions = allowed(user, order)
     return {
@@ -2289,6 +2328,7 @@ def view(user, order: Order) -> dict:
                 both=both,
                 gone=gone,
                 moved=moved,
+                units=units,
             )  # fmt: skip
             for line in lines
         ],

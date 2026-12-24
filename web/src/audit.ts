@@ -5,7 +5,7 @@ import {
   formatDate,
   formatDecimal,
   formatMoney,
-  formatPack,
+  plainNumber,
   formatPhone,
   monthName,
 } from "./format";
@@ -215,7 +215,7 @@ export function detailText(
     if (known) return known;
     if (DAY.test(item)) return key === "month" ? monthName(item) : formatDate(item);
     if (MONEY.has(key) && /^-?\d+(\.\d+)?$/.test(item)) return `${formatMoney(item)}\u00a0₸`;
-    if (key === "free" || key === "quantity") return formatPack(item, "").trim();
+    if (key === "free" || key === "quantity") return plainNumber(item);
   }
   if (typeof item === "number") {
     if (key === "size") return t.chat.size(item);

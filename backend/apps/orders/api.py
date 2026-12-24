@@ -192,6 +192,7 @@ class LineOut(Schema):
     amount: Decimal | None
     gone: bool = False
     price_now: Decimal | None = None
+    unit_now: str | None = None
     missing: bool
     missing_note: str
     missing_at: datetime | None
@@ -291,6 +292,7 @@ class LineIn(Schema):
     packs: str | None = None
     quantity: str | None = None
     price: str | None = None
+    unit: str | None = None  # единица, в которой человек видел количество
 
 
 class ChangeIn(Schema):

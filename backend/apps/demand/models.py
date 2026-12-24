@@ -26,6 +26,8 @@ class Waiting(models.Model):
     client = models.ForeignKey("clients.Client", on_delete=models.CASCADE, related_name="+")
     product = models.ForeignKey("catalog.Product", on_delete=models.PROTECT, related_name="+")
     quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    # Единица на день записи: 1С сменила «кг» на «шт» — клиент ждёт те же 100 кг (T62).
+    unit = models.CharField(max_length=20, blank=True)
     docs = models.CharField(max_length=10, choices=Docs.choices)
     # Заказ, в котором товара не хватило. Пусто — запись не из заказа.
     order = models.ForeignKey(

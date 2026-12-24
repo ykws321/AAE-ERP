@@ -1,5 +1,5 @@
 import { askFirst } from "../ask";
-import { DOT } from "../format";
+import { DOT, formatQty } from "../format";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
@@ -159,6 +159,7 @@ function CardEditor(props: {
                 <span className="price-card-name">
                   {line.name || `№\u00a0${line.product_id}`}
                   {lost.has(line.product_id) && <GoneProduct />}
+                  {line.was && <small className="late-line">{c.was(line.was)}</small>}
                 </span>
                 <input
                   inputMode="decimal"
@@ -170,7 +171,7 @@ function CardEditor(props: {
                     change({
                       lines: draft.lines.map((item) =>
                         item.product_id === line.product_id
-                          ? { ...item, qty: event.target.value }
+                          ? { ...item, qty: event.target.value, was: undefined }
                           : item,
                       ),
                     })
@@ -237,6 +238,7 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
     formatMetric("money", card.sale_price),
     card.price_type ? c.priceTypeText(card.price_type) : "",
   ].filter(Boolean);
+  const moved = card.lines.filter((line) => line.unit_now).length;
   const costs = [
     Number(card.other_share) > 0
       ? c.otherText(
@@ -261,7 +263,8 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
           </button>
         )}
       </div>
-      {card.missing > 0 && <p className="notice-warn">{c.missing(card.missing)}</p>}
+      {card.missing > moved && <p className="notice-warn">{c.missing(card.missing - moved)}</p>}
+      {moved > 0 && <p className="notice-warn">{c.moved(moved)}</p>}
       <Tiles>
         {cardFigures(card).map((figure) => (
           <div className="stat-tile" key={figure.key}>
@@ -287,16 +290,20 @@ function CardBlock(props: { card: PriceCard; canEdit: boolean; onEdit: () => voi
               <tr key={line.product_id}>
                 <td>{line.name || `№\u00a0${line.product_id}`}</td>
                 <td className="num" data-label={cols.qty}>
-                  {`${formatMetric("qty", line.qty)} ${line.unit}`.trim()}
+                  {formatQty(line.qty, line.unit)}
                 </td>
                 <td className="num" data-label={cols.price}>
-                  {line.price === null ? c.noPrice : formatMetric("money", line.price)}
+                  {line.unit_now
+                    ? c.unitNow(line.unit_now)
+                    : line.price === null
+                      ? c.noPrice
+                      : formatMetric("money", line.price)}
                 </td>
                 <td className="num" data-label={cols.cost}>
                   {formatMetric("money", line.cost)}
                 </td>
                 <td className="num" data-label={cols.monthQty}>
-                  {`${formatMetric("qty", line.month_qty)} ${line.unit}`.trim()}
+                  {formatQty(line.month_qty, line.unit)}
                 </td>
                 <td className="num" data-label={cols.monthSum}>
                   {formatMetric("money", line.month_sum)}

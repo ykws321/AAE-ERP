@@ -28,6 +28,7 @@ from apps.clients import service as clients
 from apps.clients.models import Client
 from apps.deals import service as deals
 from apps.jobs import service as jobs
+from apps.printing import service as printing
 from apps.vault import service as vault
 from config import net
 from config.edits import need_seen
@@ -558,6 +559,16 @@ def asks() -> list[dict]:
 # --- Заявки с сайта ----------------------------------------------------------------
 
 
+def _item_text(item: dict) -> str:
+    """«Глазурь × 2 (мешок 25 кг)»: без тары менеджер не знал, 2 чего просит клиент (T62)."""
+    size = [str(item.get("pack") or "")]
+    if item.get("kg"):
+        size.append(printing.pack_text(Decimal(str(item["kg"])), "кг"))
+    text = f"{item.get('name', '')} × {item.get('qty', 1)}"
+    tare = " ".join(filter(None, size))
+    return f"{text} ({tare})" if tare else text
+
+
 def _lead_note(lead: Lead) -> str:
     parts = [f"Заявка с сайта {timezone.localtime(lead.sent_at or lead.created_at):%d.%m.%Y %H:%M}"]
     if lead.problem:
@@ -566,9 +577,8 @@ def _lead_note(lead: Lead) -> str:
         parts.append(lead.name)
     if lead.company:
         parts.append(lead.company)
-    items = "; ".join(f"{item.get('name', '')} × {item.get('qty', 1)}" for item in lead.items)
-    if items:
-        parts.append(f"Товары: {items}")
+    if lead.items:
+        parts.append("Товары: " + "; ".join(map(_item_text, lead.items)))
     if lead.comment:
         parts.append(f"Комментарий: {lead.comment}")
     return ". ".join(parts)
@@ -580,8 +590,12 @@ def _clean_items(raw) -> list[dict]:
         if isinstance(item, dict):
             qty = item.get("qty")
             qty = qty if isinstance(qty, int) and 0 < qty <= 10000 else 1
+            kg = item.get("kg")
+            known = isinstance(kg, int | float) and not isinstance(kg, bool) and 0 < kg <= 10000
             rows.append({"id": str(item.get("id") or "")[:40],
-                         "name": str(item.get("name") or "")[:120], "qty": qty})  # fmt: skip
+                         "name": str(item.get("name") or "")[:120], "qty": qty,
+                         "pack": str(item.get("pack") or "")[:40],
+                         "kg": kg if known else None})  # fmt: skip
     return rows[:60]
 
 

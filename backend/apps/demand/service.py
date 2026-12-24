@@ -8,6 +8,7 @@
 """
 
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 
 from django.db import transaction
@@ -72,6 +73,14 @@ def _product(product_id):
     return product
 
 
+def _amount(data: dict, product) -> Decimal:
+    """Количество записи. Штучный товар клиент ждёт целыми штуками."""
+    quantity = orders.parse_quantity(data.get("quantity"))
+    if product is not None and catalog.by_piece(product.unit) and quantity % 1:
+        raise ApiProblem(422, "whole_pieces")
+    return quantity
+
+
 # ---------- Лист ожидания ----------
 
 
@@ -81,7 +90,7 @@ def add_waiting(user, data: dict, *, request=None) -> Waiting:
     client, order = _source(user, data)
     product = _product(data.get("product_id"))
     docs = _docs(order.docs if order else data.get("docs"))
-    quantity = orders.parse_quantity(data.get("quantity"))
+    quantity = _amount(data, product)
     with transaction.atomic():
         # Замок товара: 2 нажатия подряд не создают 2 открытые записи.
         catalog.lock_products([product.pk])
@@ -92,10 +101,11 @@ def add_waiting(user, data: dict, *, request=None) -> Waiting:
         )
         if row is None:
             row = Waiting.objects.create(client=client, product=product, docs=docs,
-                                         quantity=quantity, order=order, owner=user)  # fmt: skip
+                                         quantity=quantity, unit=product.unit, order=order,
+                                         owner=user)  # fmt: skip
         else:
-            row.quantity, row.order = quantity, order or row.order
-            row.save(update_fields=["quantity", "order"])
+            row.quantity, row.unit, row.order = quantity, product.unit, order or row.order
+            row.save(update_fields=["quantity", "unit", "order"])
     record("demand.waiting_added", actor=user, request=request, obj=row,
            data={"client": client.pk, "product": product.pk, "quantity": str(quantity),
                  "docs": docs})  # fmt: skip
@@ -130,7 +140,7 @@ def split_clients(client_id: int, data: list[list[int]]) -> None:
 
 
 def _join(row: Waiting, kept: Waiting) -> None:
-    if row.quantity > kept.quantity:
+    if row.quantity > kept.quantity and not catalog.other_unit(row.unit, kept.unit):
         Waiting.objects.filter(pk=kept.pk).update(quantity=row.quantity)
     Waiting.objects.filter(pk=row.pk).update(
         state=Waiting.State.CANCELLED, closed_at=timezone.now()
@@ -226,7 +236,7 @@ def waiting_out(row: Waiting) -> dict:
         "client": row.client.name,
         "product_id": row.product_id,
         "product": row.product.name,
-        "unit": row.product.unit,
+        "unit": row.unit or row.product.unit,
         "quantity": row.quantity,
         "docs": row.docs,
         "order_id": row.order_id,
@@ -258,7 +268,9 @@ def _arrivals_job(payload: dict) -> None:
         view = orders.stock_view([SimpleNamespace(product_id=row.product_id) for row in part], docs)
         for row in part:
             held = view.get(row.product_id)
-            if held is None or held[1] < row.quantity:
+            # Единица 1С уже другая: 100 кг со штуками не сравнить. Есть остаток — товар пришёл.
+            other = catalog.other_unit(row.unit, row.product.unit)
+            if held is None or held[1] <= 0 or (not other and held[1] < row.quantity):
                 continue
             with transaction.atomic():
                 fresh = (
@@ -337,7 +349,6 @@ def log_lost(user, data: dict, *, request=None) -> Lost:
     if reason not in Lost.Reason.values:
         raise ApiProblem(422, "bad_reason")
     docs = _docs(order.docs if order else data.get("docs"))
-    quantity = orders.parse_quantity(data.get("quantity"))
     product, price = None, None
     if data.get("product_id") is not None:
         product = _product(data["product_id"])
@@ -351,6 +362,7 @@ def log_lost(user, data: dict, *, request=None) -> Lost:
             raise ApiProblem(422, "bad_product")
         if not name:
             raise ApiProblem(422, "lost_name_required")
+    quantity = _amount(data, product)
     row = Lost.objects.create(client=client, product=product, name=name, quantity=quantity,
                               price=price, reason=reason, docs=docs, order=order,
                               created_by=user)  # fmt: skip

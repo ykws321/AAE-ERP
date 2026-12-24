@@ -317,6 +317,7 @@ def archive_industry(request, industry_id: int):
 class CardLineIn(Schema):
     product_id: int
     qty: str
+    unit: str = ""
 
 
 class CardIn(Schema):
@@ -340,6 +341,7 @@ class CardLineOut(Schema):
     month_qty: Decimal
     month_sum: Decimal | None
     gone: bool = False
+    unit_now: str | None = None
 
 
 class CardOut(Schema):

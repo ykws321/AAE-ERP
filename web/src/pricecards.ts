@@ -1,12 +1,9 @@
 // Техкарта клиента (S61): поля окна, тело для сервера и числа карточки.
-import { cleanNumber } from "./format";
+import { cleanNumber, formatQty, plainNumber } from "./format";
 import type { CardDraft, PriceCard, PriceProduct } from "./types";
 
 // Число с сервера для поля окна: без лишних нулей, дробь через запятую. «0.500» → «0,5».
-export function plainNumber(value: string): string {
-  const text = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
-  return text.replace(".", ",");
-}
+const field = (value: string) => plainNumber(value, false);
 
 export function emptyDraft(): CardDraft {
   return {
@@ -25,16 +22,18 @@ export function cardDraft(card: PriceCard): CardDraft {
   return {
     name: card.name,
     industry_id: card.industry_id,
-    sale_price: plainNumber(card.sale_price),
-    units_per_day: plainNumber(card.units_per_day),
-    other_share: plainNumber(card.other_share),
-    extra_cost: plainNumber(card.extra_cost),
+    sale_price: field(card.sale_price),
+    units_per_day: field(card.units_per_day),
+    other_share: field(card.other_share),
+    extra_cost: field(card.extra_cost),
     price_type_id: card.price_type_id,
     lines: card.lines.map((line) => ({
       product_id: line.product_id,
       name: line.name,
-      unit: line.unit,
-      qty: plainNumber(line.qty),
+      // Единица 1С уже другая: прежнее число в новой единице — чужой расход. Поле ждёт ввода.
+      unit: line.unit_now ?? line.unit,
+      qty: line.unit_now ? "" : field(line.qty),
+      was: line.unit_now ? formatQty(line.qty, line.unit) : undefined,
     })),
   };
 }
@@ -46,7 +45,7 @@ export function addLine(draft: CardDraft, product: PriceProduct): CardDraft {
   return { ...draft, lines: [...draft.lines, line] };
 }
 
-// Тело для сервера: числа без пробелов, у строки только товар и расход.
+// Тело для сервера: числа без пробелов, у строки товар, расход и единица, в которой его ввели.
 export function cardBody(draft: CardDraft) {
   return {
     name: draft.name.trim(),
@@ -56,7 +55,11 @@ export function cardBody(draft: CardDraft) {
     other_share: cleanNumber(draft.other_share) || "0",
     extra_cost: cleanNumber(draft.extra_cost) || "0",
     price_type_id: draft.price_type_id,
-    lines: draft.lines.map((line) => ({ product_id: line.product_id, qty: cleanNumber(line.qty) })),
+    lines: draft.lines.map((line) => ({
+      product_id: line.product_id,
+      qty: cleanNumber(line.qty),
+      unit: line.unit,
+    })),
   };
 }
 

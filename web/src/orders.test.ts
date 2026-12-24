@@ -14,7 +14,6 @@ import {
   mainAction,
   onecSaleText,
   orderSum,
-  plainNumber,
   replaceLine,
   seesSums,
   stepState,
@@ -118,11 +117,14 @@ describe("ввод количества и цены", () => {
   it("собирает строку для сервера", () => {
     expect(lineBody(line({ price: "950,5" }))).toEqual({
       product_id: 1,
+      unit: "кг",
       packs: "4",
+      quantity: "52.000",
       price: "950.5",
     });
     expect(lineBody(line({ mode: "quantity", amount: "" }))).toEqual({
       product_id: 1,
+      unit: "кг",
       quantity: "0",
     });
   });
@@ -174,12 +176,6 @@ describe("строки заказа", () => {
     expect(twice[0].amount).toBe("2");
     const packed = addLine([], { ...product, id: 3, pack_base: "25.000" });
     expect(packed[0].mode).toBe("packs");
-  });
-
-  it("показывает число без лишних нулей", () => {
-    expect(plainNumber("52.000")).toBe("52");
-    expect(plainNumber("1250.500")).toBe(`1${NBSP}250,5`);
-    expect(plainNumber("1250.500", false)).toBe("1250,5");
   });
 });
 
@@ -260,6 +256,23 @@ describe("замены и нехватка (S35)", () => {
     const [swapped] = replaceLine([line()], 0, product, "52.000");
     expect([swapped.product_id, swapped.mode, swapped.amount]).toEqual([2, "quantity", "52"]);
     expect(swapped.list_price).toBe("100.50");
+  });
+
+  it("замену в другой единице не считает: 100 кг не равно 100 шт (круг 86)", () => {
+    const piece = { ...product, unit: "шт", pack_base: null };
+    const [swapped] = replaceLine([line()], 0, piece, "52.000");
+    expect([swapped.product_id, swapped.unit, swapped.amount]).toEqual([2, "шт", ""]);
+    expect(swapped.was).toEqual({ quantity: "52.000", unit: "кг", saved: false });
+    // Пустое число сервер не примет: 52 шт сами не появятся.
+    expect(lineBody(swapped).quantity).toBe("0");
+    const known = line({ product_id: 2, unit: "шт", mode: "quantity", amount: "3" });
+    const rows = replaceLine([line(), known, line({ product_id: 7 })], 0, piece, "52.000");
+    expect(rows.map((row) => [row.product_id, row.amount, row.was?.quantity])).toEqual([
+      [2, "3", "52.000"],
+      [7, line().amount, undefined],
+    ]);
+    // «Кг.» и «кг» — 1 единица.
+    expect(replaceLine([line()], 0, { ...product, unit: "Кг." }, "52.000")[0].amount).toBe("52");
   });
 
   it("складывает количество, когда замена уже есть в заказе", () => {

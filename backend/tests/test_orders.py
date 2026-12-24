@@ -788,6 +788,94 @@ def test_old_draft_waits_for_a_choice_when_the_1c_price_moved(client, people, ki
     assert post_json(client, f"{url}/submit").json()["stage"] == "reserve"
 
 
+def unit(product, name):
+    Product.objects.filter(pk=product.pk).update(unit=name, pack_size=None, pack_unit="")
+
+
+def test_new_1c_unit_stops_the_order_until_a_person_counts_again(client, people, kinds, shop,
+                                                                 cafe):  # fmt: skip
+    """1С сменила «кг» на «шт»: 26 кг молча становились 26 шт (круг 86)."""
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    url = f"{API}/{order['id']}"
+    unit(shop["salt"], "КГ.")  # то же самое другими буквами — не смена
+    assert codes(client.get(url).json()) == ["stock_unknown"]
+    unit(shop["glaze"], "шт")
+    order = client.get(url).json()
+    assert [(row["unit"], row["unit_now"]) for row in order["lines_items"]] == [
+        ("кг", "шт"), ("кг", None),
+    ]  # fmt: skip
+    assert order["checks"][0] == {"code": "unit_changed", "lines": 1, "level": "block"}
+    assert post_json(client, f"{url}/submit").json() == {"error": "order_blocked"}
+    # Окно открыто с прежней единицей: правка заметки не превращает 26 кг в 26 шт.
+    glaze = {"product_id": shop["glaze"].pk, "packs": "2", "quantity": "26", "unit": "кг"}
+    order = change(client, order["id"], {"note": "к 10:00", "lines": [glaze]}).json()
+    line = order["lines_items"][0]
+    assert (line["unit"], line["unit_now"], line["packs"], line["quantity"]) == (
+        "кг", "шт", None, "26.000"
+    )  # fmt: skip
+    # Человек увидел «шт» и ввёл число заново. Чужую единицу окно не навяжет.
+    for sent in ("шт", "ведро", None):
+        lines = [{"product_id": shop["glaze"].pk, "quantity": "2", "unit": sent}]
+        order = change(client, order["id"], {"lines": lines}).json()
+        assert [(row["unit"], row["unit_now"]) for row in order["lines_items"]] == [("шт", None)]
+    assert codes(order) == ["stock_unknown"]
+    # Штуки дробными не бывают.
+    lines = [{"product_id": shop["glaze"].pk, "quantity": "1.5"},
+             {"product_id": shop["salt"].pk, "quantity": "1.5"}]  # fmt: skip
+    order = change(client, order["id"], {"lines": lines}).json()
+    assert order["checks"][0] == {"code": "whole_pieces", "lines": 1, "level": "block"}
+
+
+def test_new_1c_unit_after_the_submit_stops_the_approval_and_the_waybill(client, people, kinds,
+                                                                         shop, cafe):  # fmt: skip
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    url = f"{API}/{order['id']}"
+    assert post_json(client, f"{url}/submit").json()["stage"] == "reserve"
+    cafe.onec_ref = "d6ebc096-ee57-11f1-9c1a-b047e9c3b29c"
+    cafe.save()
+    unit(shop["glaze"], "шт")
+    assert client.get(url).json()["lines_items"][0]["unit_now"] == "шт"
+    assert post_json(client, f"{url}/onec-sale").json() == {"error": "unit_changed"}
+    Order.objects.filter(pk=order["id"]).update(stage="check")
+    chat.login(client, people["head"])
+    assert post_json(client, f"{url}/decide", {"approve": True}).json() == {
+        "error": "approve_blocked"
+    }
+    # Документ уже есть: единицу строки больше никто не сверяет.
+    Order.objects.filter(pk=order["id"]).update(stage="documents")
+    assert client.get(url).json()["lines_items"][0]["unit_now"] is None
+
+
+def test_repeat_of_an_old_order_remembers_its_unit(client, people, kinds, shop, cafe):
+    chat.login(client, people["manager"])
+    first = draft_of_two(client, cafe, kinds, shop)
+    unit(shop["glaze"], "шт")
+    again = new_order(client, cafe, repeat_of=first["id"])
+    assert [(row["quantity"], row["unit"], row["unit_now"]) for row in again["lines_items"]] == [
+        ("26.000", "кг", "шт"), ("3.000", "кг", None),
+    ]  # fmt: skip
+
+
+def test_new_pack_size_keeps_the_amount_the_person_saw(client, people, kinds, shop, cafe):
+    """Черновик «2 × 13 кг = 26 кг», фасовку в 1С исправили на 10 кг: правка заметки давала
+    20 кг, а на экране стояло 26."""
+    chat.login(client, people["manager"])
+    order = draft_of_two(client, cafe, kinds, shop)
+    glaze = {"product_id": shop["glaze"].pk, "packs": "2", "quantity": "26", "unit": "кг"}
+
+    def saved(body):
+        line = change(client, order["id"], {"lines": [body]}).json()["lines_items"][0]
+        return line["packs"], line["quantity"]
+
+    assert saved(glaze) == ("2.000", "26.000")
+    Product.objects.filter(pk=shop["glaze"].pk).update(pack_size=Decimal("10"))
+    assert saved(glaze) == (None, "26.000")
+    assert saved({**glaze, "quantity": "20"}) == ("2.000", "20.000")
+    assert saved({**glaze, "quantity": None}) == ("2.000", "20.000")
+
+
 def test_a_price_that_appeared_is_not_a_changed_one(client, people, kinds, shop, cafe):
     """Цены не было, и прежней цены у строки нет: выбирать не из чего. Правка берёт новую."""
     terms(cafe, kinds["opt"])
@@ -1109,8 +1197,13 @@ def test_manager_ships_own_order_while_the_warehouse_is_off(client, people, kind
 def test_render_text_helpers():
     line = {"quantity": Decimal("52.000"), "unit": "кг", "packs": Decimal("4"),
             "pack_label": "13 кг"}  # fmt: skip
-    assert render._quantity(line) == "4 × 13 кг = 52 кг"
-    assert render._quantity({**line, "packs": None}) == "52 кг"
+    # Число и единица не рвутся по строкам: «52» и «кг» врозь читались как 2 числа.
+    assert render._quantity(line) == "4 × 13\u00a0кг = 52\u00a0кг"
+    assert render._quantity({**line, "packs": None}) == "52\u00a0кг"
+    price = {"price": Decimal("1000"), "unit": "кг"}
+    assert render._price(price, "") == "1\u00a0000 за\u00a0кг"
+    assert render._price({**price, "unit": ""}, "") == "1\u00a0000"
+    assert render._price({**price, "price": None}, "") == "—"
     assert render._terms({"deferral_days": 0}) == "Оплата: предоплата"
     assert render._terms({"deferral_days": 7}) == "Оплата: отсрочка 7 дн. от отгрузки"
     assert File.Kind.ORDER == "order" and Line.__name__ == "Line"

@@ -31,6 +31,7 @@ import {
   photoSrc,
   pickLabels,
   goodsPrice,
+  leadItem,
   linkNote,
   movesText,
   priceText,
@@ -1192,9 +1193,7 @@ function LeadsPart({ state }: { state: SiteState }) {
                 <PhoneLink phone={row.phone} />
               </p>
             )}
-            {row.items.length > 0 && (
-              <p>{row.items.map((item) => `${item.name}\u00a0×\u00a0${item.qty}`).join("; ")}</p>
-            )}
+            {row.items.length > 0 && <p>{row.items.map(leadItem).join("; ")}</p>}
             {row.comment && (
               <p className="muted">
                 <LinkedText text={row.comment} />

@@ -4,7 +4,8 @@
 Тесты должны упасть на каждой порче. Порча, которую тесты не заметили, — дыра в тестах.
 
 Запуск из корня репозитория: python ops/mutation_check.py
-Нужны uv и PostgreSQL, как для обычных тестов. Время: около 1 минуты.
+Нужны uv и PostgreSQL, как для обычных тестов. На каждую порчу идёт прогон всех тестов: это часы.
+Пока сценарий работает, файлы backend меняются: другие тесты в это время не запускайте.
 Новое защитное условие в коде = новая строка в списке MUTATIONS.
 """
 
@@ -1141,8 +1142,8 @@ MUTATIONS = [
     # Экономика клиента (S61): цена мешка на кг, прочие расходы, сегмент, право на правку.
     (
         "apps/pricelists/service.py",
-        "            price = price / divisor",
-        "            price = price",
+        "price = None if price is None or moved else price / divisor",
+        "price = None if price is None or moved else price",
     ),
     (
         "apps/pricelists/service.py",
@@ -1156,7 +1157,7 @@ MUTATIONS = [
     ),
     (
         "apps/pricelists/service.py",
-        "    if set(ids) - set(catalog.order_products(ids)):",
+        "    if set(ids) - set(products):",
         "    if set(ids) - catalog.known_ids(ids):",
     ),
     (
@@ -1242,8 +1243,8 @@ MUTATIONS = [
     ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
     (
         "apps/demand/service.py",
-        "            if held is None or held[1] < row.quantity:",
-        "            if held is None:",
+        "if held is None or held[1] <= 0 or (not other and held[1] < row.quantity):",
+        "if held is None:",
     ),
     (
         "apps/demand/service.py",
@@ -1707,6 +1708,17 @@ MUTATIONS = [
         'pay["total"] if len(named) == 1 else ZERO',
         'pay["total"] if len(found) == 1 else ZERO',
     ),
+    # Количество помнит свою единицу (D-298). Штучный товар — целым числом (D-299).
+    (
+        "apps/orders/service.py",
+        "shown if shown and shown == (units or {}).get(product.pk) else product.unit",
+        "product.unit",
+    ),
+    (
+        "apps/orders/service.py",
+        "if catalog.by_piece(line.unit) and line.quantity % 1)",
+        "if False)",
+    ),
     # Заявка с сайта с негодным номером (D-294): карточка и сделка есть, номер — в заметке.
     (
         "apps/website/service.py",
@@ -1737,7 +1749,11 @@ def run_tests() -> bool:
     return result.returncode == 0
 
 
-def main() -> int:
+def main(args: list[str]) -> int:
+    # Ключей нет. «--help» раньше запускал порчи поверх чужого прогона (уроки 141 и 406).
+    if args:
+        print(__doc__)
+        return 0 if args[0] in ("-h", "--help") else 2
     if not run_tests():
         print("STOP: tests fail before any mutation. Fix the tests first.")
         return 2
@@ -1761,4 +1777,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

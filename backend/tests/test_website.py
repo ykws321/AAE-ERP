@@ -601,6 +601,24 @@ def test_lead_from_the_site_gives_a_client_a_deal_and_a_note(site):
     assert Deal.objects.count() == 1
 
 
+def test_lead_names_the_pack_the_client_asked_for(site):
+    """Сайт присылает тару и вес, а CRM их теряла: «Глазурь × 2» — 2 чего (круг 86)."""
+    from apps.website import service
+
+    goods = [{"id": "a", "name": "Глазурь", "qty": 2, "pack": "мешок", "kg": 25},
+             {"id": "b", "name": "Крем", "qty": 1, "pack": "ведро", "kg": 0.5},
+             {"id": "c", "name": "Соль", "qty": 4, "pack": "короб", "kg": "много"},
+             {"id": "d", "name": "Мёд", "qty": 5, "kg": True}]  # fmt: skip
+    site.leads = [{**LEAD, "items": goods}]
+    assert service.take_leads() == 1
+    lead = Lead.objects.get()
+    assert [(row["pack"], row["kg"]) for row in lead.items] == [
+        ("мешок", 25), ("ведро", 0.5), ("короб", None), ("", None)]  # fmt: skip
+    note = Client.objects.get(pk=lead.client_id).note
+    assert ("Товары: Глазурь × 2 (мешок 25 кг); Крем × 1 (ведро 0,5 кг); Соль × 4 (короб); "
+            "Мёд × 5.") in note  # fmt: skip
+
+
 def test_one_broken_lead_does_not_stop_the_others(site):
     """Время «30 февраля» роняло опрос: заявка первая в списке, и за ней не шёл никто (T62)."""
     from apps.website import service

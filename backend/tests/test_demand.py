@@ -71,6 +71,40 @@ def test_short_line_shows_substitutes_with_free_stock(client, people, kinds, sto
     assert line["substitutes"] == []
 
 
+def test_waiting_keeps_the_unit_the_client_asked_in(client, people, kinds, stock, cafe):  # noqa: F811
+    """Клиент ждёт 100 кг, 1С сменила единицу на «шт»: CRM предлагала клиенту 100 шт (круг 86)."""
+    glaze = stock["glaze"]
+    chat.login(client, people["manager"])
+    order = new_order(client, cafe)
+    body = {"order_id": order["id"], "product_id": glaze.pk, "quantity": "100"}
+    assert post_json(client, f"{DEMAND}/waiting", {**body, "quantity": "1.5"}).status_code == 200
+    assert post_json(client, f"{DEMAND}/waiting", body).json()["unit"] == "кг"
+    type(glaze).objects.filter(pk=glaze.pk).update(unit="шт")
+    row = client.get(f"{DEMAND}/waiting").json()[0]
+    assert (row["quantity"], row["unit"]) == ("100.000", "кг")
+    # 100 кг и 5 шт не сравнить: остаток есть — товар пришёл. Остатка нет — ждём.
+    StockLine.objects.filter(product=glaze).update(quantity=Decimal(0))
+    demand._arrivals_job({})
+    assert Waiting.objects.get().state == "waiting"
+    StockLine.objects.filter(product=glaze).update(quantity=Decimal(50))
+    demand._arrivals_job({})
+    assert Waiting.objects.get().state == "arrived"
+    # Штуки — целые: и ожидание, и отказ клиента.
+    half = {**body, "quantity": "1.5"}
+    lost = {**half, "reason": "price"}
+    assert post_json(client, f"{DEMAND}/waiting", half).json() == {"error": "whole_pieces"}
+    assert post_json(client, f"{DEMAND}/lost", lost).json() == {"error": "whole_pieces"}
+    again = post_json(client, f"{DEMAND}/waiting", {**body, "quantity": "4"}).json()
+    assert (again["quantity"], again["unit"]) == ("4.000", "шт")
+    # Слияние карточек: 100 кг не больше 4 шт. В 1 единице остаётся большее число.
+    twin = type(cafe).objects.create(name="Проба двойник", name_key="проба двойник")
+    for count, was, left in (("100", "кг", "4.000"), ("9", "шт", "9.000")):
+        Waiting.objects.create(client=twin, product=glaze, docs="with", quantity=Decimal(count),
+                               unit=was)  # fmt: skip
+        assert len(demand.join_clients(twin.pk, cafe.pk)) == 1
+        assert client.get(f"{DEMAND}/waiting").json()[0]["quantity"] == left
+
+
 def test_waiting_arrival_gives_a_task(client, people, kinds, stock, cafe,  # noqa: F811
                                        monkeypatch):  # fmt: skip
     glaze = stock["glaze"]
