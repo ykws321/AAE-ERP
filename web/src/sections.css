@@ -538,6 +538,20 @@ p.muted.hint {
   gap: 8px;
   align-items: end;
 }
+.phone-row .phone-main {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+/* 1 строка — 1 человек: между людьми отступ больше, чем внутри строки. */
+.phone-row + .phone-row {
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.recipient {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .icon-button {
   display: grid;
   flex-shrink: 0;
@@ -1418,6 +1432,16 @@ p.card-line {
   flex-wrap: wrap;
   gap: 4px 12px;
   align-items: baseline;
+}
+/* Кнопка у каждого телефона с новой строки: у телефона без подписи она стояла справа от номера. */
+.phones li::after {
+  flex-basis: 100%;
+  order: 1;
+  content: "";
+}
+.phones li > button,
+.phones li > button ~ * {
+  order: 2;
 }
 .phones .num {
   font-size: var(--t-l);

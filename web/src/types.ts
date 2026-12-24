@@ -478,6 +478,9 @@ export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: 
 // С чего открыть «Сообщения»: диалог, черновик ответа и вид списка рядом.
 export type ChatStart = { id: number | null; text: string; kind: string };
 
+// Человек клиента, которому можно отправить файл.
+export type Recipient = { id: number; phone: string; name: string; is_primary: boolean };
+
 export type ChatDialog = {
   id: number;
   channel_id: number;
@@ -490,6 +493,8 @@ export type ChatDialog = {
   phone: string;
   client_id: number | null;
   client: string;
+  // Подпись телефона в карточке клиента: «Айгуль, бухгалтер».
+  contact?: string;
   is_personal: boolean;
   is_staff: boolean;
   // «Ведёт человек»: агент не отвечает в диалоге.

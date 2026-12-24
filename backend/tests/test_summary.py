@@ -277,18 +277,22 @@ def test_known_dialog_becomes_staff(staff, line, gw, monkeypatch):  # noqa: F811
     # Сотрудник писал на номер раньше: система завела ему карточку. Номер из карточки убрали,
     # диалог остался с карточкой.
     card = Client.objects.create(name="Тимур", name_key="тимур")
+    phone = Contact.objects.create(client=card, phone=HEAD_PHONE)
     old = Dialog.objects.create(channel=line, chat_id="77015550101@s.whatsapp.net",
                                 phone=HEAD_PHONE, title="Тимур", client=card)  # fmt: skip
     Message.objects.create(dialog=old, remote_id="R0", direction="in", origin="client",
                            text="Привет", sent_at=at(date(2026, 11, 1)))  # fmt: skip
     assert channels.client_dialog(card.pk) == old.pk
+    phone.delete()
     recipient(staff, "head", HEAD_PHONE, ["leads"])
     turn_on(line)
     clock(monkeypatch, {"now": timezone.make_aware(datetime(2026, 12, 2, 8, 5))})
     service.morning({})
     old.refresh_from_db()
     assert old.is_staff and old.human_only and old.messages.count() == 2
-    # Служебный диалог не идёт в рассылку, автосообщения и ленту клиента.
+    # Служебный диалог не идёт в рассылку, автосообщения и ленту клиента. Даже если номер снова
+    # встал в карточку.
+    phone.save(force_insert=True)
     assert channels.client_dialog(card.pk) is None
     assert channels.mailing_dialogs(line.pk, [card.pk]) == {}
     assert channels.client_messages(card.pk, 10) == []

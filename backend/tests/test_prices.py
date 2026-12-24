@@ -521,6 +521,14 @@ def test_manager_sends_a_price_to_a_client_and_sees_the_history(client, people, 
     chat.login(client, people["marketer"])
     assert post_json(client, f"{API}/send", body).status_code == 403
 
+    # У клиента 2 человека: прайс уходит тому, кого выбрали в окне (T62).
+    chat.login(client, people["manager"])
+    buyer = Contact.objects.create(client=cafe, phone="+77011112244", kind="mobile")
+    talk = Dialog.objects.create(channel=line, chat_id="77011112244@s.whatsapp.net",
+                                 phone=buyer.phone, client=cafe)  # fmt: skip
+    chosen = post_json(client, f"{API}/send", {**body, "contact_id": buyer.pk}).json()
+    assert chosen["dialog_id"] == talk.pk
+
 
 def test_failed_send_keeps_no_file_and_no_history(client, people, kinds, shop, trade, gw,
                                                   settings):  # fmt: skip

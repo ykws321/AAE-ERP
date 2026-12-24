@@ -11,7 +11,7 @@ from apps.audit.models import AuditLog
 from apps.campaigns import service
 from apps.campaigns.models import Campaign, Recipient
 from apps.channels.models import Channel, Dialog, Message, Stop
-from apps.clients.models import Client
+from apps.clients.models import Client, Contact
 from apps.orders.models import Order
 
 from .conftest import do_login, post_json
@@ -56,8 +56,9 @@ def person(line, name, *, consent=True, wrote=True, city="Алматы", channel
                                    mailing_consent=consent)  # fmt: skip
     month = timezone.now() - timedelta(days=30)
     dialog = Dialog.objects.create(channel=channel or line, chat_id=f"{client.pk}@s.whatsapp.net",
-                                   phone=f"7701{client.pk:07d}", client=client,
+                                   phone=f"+7701{client.pk:07d}", client=client,
                                    last_at=month)  # fmt: skip
+    Contact.objects.create(client=client, phone=dialog.phone, is_primary=True)
     if wrote:
         Message.objects.create(dialog=dialog, remote_id=f"in-{client.pk}", direction="in",
                                origin="client", text="Здравствуйте", sent_at=month)  # fmt: skip

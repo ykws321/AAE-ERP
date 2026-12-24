@@ -185,6 +185,8 @@ class DialogOut(Schema):
     phone: str
     client_id: int | None
     client: str
+    # Подпись телефона в карточке: «Айгуль, бухгалтер». Имя в WhatsApp человек пишет сам (T62).
+    contact: str = ""
     is_personal: bool
     # Служебный диалог: утренняя сводка сотруднику (D-100). Агента, лида и черновиков нет.
     is_staff: bool
@@ -415,6 +417,7 @@ def _dialog(dialog, leads: set[int] | None = None) -> dict:
         "phone": dialog.phone,
         "client_id": dialog.client_id,
         "client": dialog.client.name if dialog.client else "",
+        "contact": service.contact_label(dialog),
         "is_personal": dialog.is_personal,
         "is_staff": dialog.is_staff,
         "human_only": dialog.human_only,
@@ -622,6 +625,21 @@ def dialogs(request, filters: Query[DialogFilter]):
 def unread(request):
     """Число у «Сообщений» в меню (T66): то же, что у «Диалогов» в разделе."""
     return {"dialogs": service.waiting_dialogs(request.user)}
+
+
+class RecipientOut(Schema):
+    id: int
+    phone: str
+    name: str
+    is_primary: bool
+
+
+@router.get("/recipients", response=list[RecipientOut])
+@require_section("chat")
+@require_action("chat.work")
+def recipients(request, client_id: int):
+    """Люди клиента, которым можно отправить файл. Окно отправки называет получателя."""
+    return service.recipients(client_id)
 
 
 @router.post("/dialogs", response=ReachOut)

@@ -253,6 +253,20 @@ def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Clien
     return client, mobile[0]
 
 
+def on_card(**extra) -> Exists:
+    """Телефон записи (`phone`) стоит в карточке её клиента (`client_id`). Человек ушёл, его телефон
+    убрали из карточки — CRM сама ему больше не пишет (T62)."""
+    return Exists(
+        Contact.objects.filter(client_id=OuterRef("client_id"), phone=OuterRef("phone"), **extra)
+    )
+
+
+def recipients(client_id: int) -> list[Contact]:
+    """Кому можно написать: мобильные телефоны карточки, основной — первый."""
+    rows = get_client(client_id).contacts.all()
+    return [contact for contact in rows if contact.kind == Contact.Kind.MOBILE]
+
+
 def mobile_number(text: str) -> str:
     """Мобильный номер из текста человека: «8 701 000 00 01» → «+77010000001». Иначе bad_phone."""
     raw = importer.open_whatsapp(str(text or "")).strip()
@@ -398,6 +412,13 @@ def _check_free(clean: dict, phones: list[dict] | None, own_id: int | None):
         raise ApiProblem(409, "phone_taken")
 
 
+def _follow(client: Client, phones: list[str]) -> None:
+    """Телефон встал в карточку: переписка с этим человеком теперь принадлежит ей."""
+    from apps.channels import service as channels  # каналы зовут клиентов: импорт при вызове
+
+    channels.follow_phones(client.pk, phones)
+
+
 def _after_change(client_id: int, *, actor, request) -> Client:
     """Новый поиск похожих клиентов. Поиск мог слить карточку: тогда отдаём ту, что осталась."""
     dedup.scan(actor=actor, request=request)
@@ -414,6 +435,7 @@ def create_client(data: dict, *, actor, request=None) -> Client:
         client = Client.objects.create(**clean, name_key=importer.name_key(clean["name"]))
         for index, item in enumerate(phones):
             Contact.objects.create(client=client, is_primary=index == 0, **item)
+        _follow(client, [item["phone"] for item in phones])
     record(
         "clients.created",
         actor=actor,
@@ -459,6 +481,7 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
                     contact.name, contact.is_primary = item["name"], index == 0
                     contact.save(update_fields=["name", "is_primary"])
                     relabeled += 1
+            _follow(client, [phone for phone in wanted if phone not in have])
         if not (changed or added or removed or relabeled):
             return get_client(client_id)
         # Журнал хранит имена полей, а не значения: в полях стоят имена и телефоны людей.
@@ -791,6 +814,7 @@ def _add_contacts(client: Client, phones: list[dict]) -> bool:
     """Добавляет новые телефоны. Подпись пишет только в пустое поле."""
     changed = False
     known = {contact.phone: contact for contact in client.contacts.all()}
+    fresh = [phone["number"] for phone in phones if phone["number"] not in known]
     for phone in phones:
         contact = known.get(phone["number"])
         if contact is None:
@@ -806,6 +830,8 @@ def _add_contacts(client: Client, phones: list[dict]) -> bool:
             contact.name = phone["label"]
             contact.save(update_fields=["name"])
             changed = True
+    if fresh:
+        _follow(client, fresh)
     return changed
 
 

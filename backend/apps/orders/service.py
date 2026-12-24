@@ -1369,8 +1369,10 @@ def onec_sale(user, order_id: int, request=None) -> Order:
 
 
 def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
-         request=None) -> File:  # fmt: skip
+         contact_id: int | None = None, request=None) -> File:  # fmt: skip
     """Файл заказа клиенту в его диалог: копия заказа или документ 1С.
+
+    contact_id — кому из людей клиента. Пусто — на основной телефон карточки.
 
     Документ 1С на этапе «Документы» переводит заказ дальше: документы у клиента.
     """
@@ -1392,7 +1394,8 @@ def send(user, order_id: int, *, file_id: int | None = None, caption: str = "",
                 raise ApiProblem(404, "not_found")
             data = _read(item)
         try:
-            dialog, _ = channels.reach(user, order.client_id, request=request)
+            dialog, _ = channels.reach(user, order.client_id, contact_id=contact_id,
+                                       request=request)  # fmt: skip
             message = channels.send_file(user, dialog.pk, name=item.name, data=data,
                                          caption=caption, request=request)  # fmt: skip
         except Exception:

@@ -1719,6 +1719,17 @@ MUTATIONS = [
         "if catalog.by_piece(line.unit) and line.quantity % 1)",
         "if False)",
     ),
+    # CRM пишет сама только людям карточки (D-300). Переписка идёт за телефоном (D-301).
+    (
+        "apps/channels/service.py",
+        'known = Q(phone="") | clients.on_card()',
+        "known = Q()",
+    ),
+    (
+        "apps/channels/service.py",
+        "return rows.exclude(client_id=client_id).update(client_id=client_id)",
+        "return rows.filter(client_id=None).update(client_id=client_id)",
+    ),
     # Заявка с сайта с негодным номером (D-294): карточка и сделка есть, номер — в заметке.
     (
         "apps/website/service.py",

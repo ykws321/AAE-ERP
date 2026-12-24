@@ -101,6 +101,7 @@ class FileIn(Schema):
 class SendIn(FileIn):
     client_id: int | None = None
     dialog_id: int | None = None
+    contact_id: int | None = None
     caption: str = ""
 
 
@@ -455,6 +456,7 @@ def send(request, body: SendIn):
         fmt=body.format,
         client_id=body.client_id,
         dialog_id=body.dialog_id,
+        contact_id=body.contact_id,
         caption=body.caption,
         list_id=body.list_id,
         request=request,

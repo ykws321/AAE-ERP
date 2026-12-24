@@ -49,6 +49,7 @@ test("номер клиента не стоит простым текстом", 
     "Numbers.tsx",
     "Pairs.tsx",
     "PhoneLink.tsx",
+    "RecipientField.tsx",
     "SummaryBlock.tsx",
   ]);
 });

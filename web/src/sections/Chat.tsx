@@ -749,6 +749,7 @@ function Feed(props: {
                       : dialog.client_id
                         ? dialog.client
                         : t.chat.noCard,
+                    dialog.contact ?? "",
                     dialog.channel,
                     feed?.stopped ? t.chat.stopBadge : "",
                     dialog.human_only && !dialog.is_staff ? t.chat.humanBadge : "",
@@ -1315,7 +1316,10 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                           )}
                           aria-hidden="true"
                         />
-                        {[...freshFacts(dialogName(dialog), [dialog.client]), dialog.channel]
+                        {[
+                          ...freshFacts(dialogName(dialog), [dialog.client, dialog.contact ?? ""]),
+                          dialog.channel,
+                        ]
                           .map(nameText)
                           .join(DOT)}
                       </small>
