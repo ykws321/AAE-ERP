@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Case, Exists, OuterRef, Q, When
 from django.utils import timezone
 
+from apps.accounts import service as accounts
 from apps.accounts.permissions import has_action
 from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
@@ -80,13 +81,36 @@ def crm_managers(rows) -> dict[int, int]:
     return {**deals.client_owners(ids), **orders.client_owners(ids)}
 
 
+def _same_person(text: str, names: dict[int, str]) -> int | None:
+    """Сотрудник с таким именем: «Тимур» и «Тимур Ахметов» — 1 человек. Подходит не 1 — никто."""
+    words = set(importer.clean(text).split())
+    same = [
+        pk for pk, name in names.items() if words and words <= set(importer.clean(name).split())
+    ]
+    return same[0] if len(same) == 1 else None
+
+
+def managed_ids(owner: int | None) -> list[int]:
+    """Клиенты 1 менеджера — так, как менеджер стоит в списке: имя в карточке, а пустое поле —
+    по работе в CRM. None — менеджера нет ни там, ни там (T62, круг 77)."""
+    rows = list(Client.objects.only("pk", "manager_name"))
+    empty = [client for client in rows if not client.manager_name]
+    working = crm_managers(empty)
+    if owner is None:
+        return [client.pk for client in empty if client.pk not in working]
+    names = accounts.person_names()
+    texts = {client.manager_name for client in rows if client.manager_name}
+    mine = {text for text in texts if _same_person(text, names) == owner}
+    return [client.pk for client in rows
+            if client.manager_name in mine or working.get(client.pk) == owner]  # fmt: skip
+
+
 def card_managers(rows) -> dict[int, set]:
     """Все менеджеры карточки: кто вёл её сделки и заказы и кто записан в поле (T62, D-204).
 
     Имя в поле пишут по-разному: «Тимур» и «Тимур Ахметов» — 1 человек. Имя подходит ровно
     1 сотруднику — это он, иначе имя считаем отдельным человеком. Прежний менеджер, которого
     заменил не руководитель, тоже идёт в счёт: поле правит и менеджер."""
-    from apps.accounts.service import person_names
     from apps.deals import service as deals
     from apps.orders import service as orders
 
@@ -94,12 +118,12 @@ def card_managers(rows) -> dict[int, set]:
     found: dict[int, set] = {pk: set() for pk in ids}
     for client, person in (*deals.client_people(ids), *orders.client_people(ids)):
         found[client].add(person)
-    words = {pk: set(importer.clean(name).split()) for pk, name in person_names().items()}
+    names = accounts.person_names()
+    people = {text: _same_person(text, names) for text in {row.manager_name for row in rows}}
     for client in rows:
         text = importer.clean(client.manager_name)
         if text:
-            same = [pk for pk, name in words.items() if set(text.split()) <= name]
-            found[client.pk].add(same[0] if len(same) == 1 else text)
+            found[client.pk].add(people[client.manager_name] or text)
     for pk in replaced_managers(ids):
         found[pk].add(f"прежний менеджер карточки {pk}")
     return found
@@ -149,7 +173,8 @@ def search_clients(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Client], int]:
-    """Клиенты по названию, контакту, городу, БИН или телефону. Отдаёт страницу и общее число.
+    """Клиенты по названию, контакту, городу, менеджеру карточки, БИН или телефону. Отдаёт
+    страницу и общее число.
 
     leads — подзапрос id лидов (модуль сделок). only_leads: True — только лиды, False — без лидов.
     only_ids — список из этих клиентов. order — порядок до названия: худший ритм первым.
@@ -168,6 +193,7 @@ def search_clients(
     if text:
         digits = ascii_digits(text)
         condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
+        condition |= all_words("manager_name", text)
         phone = phone_like("contacts__phone", text)
         if phone is not None:
             condition |= phone | Q(bin__startswith=digits)
@@ -589,7 +615,9 @@ def commit_import(batch: ImportBatch, *, user, request=None) -> ImportBatch:
         data={"file": batch.file_name, **result},
     )
     # После загрузки система ищет похожих клиентов и ставит вопросы руководителю.
-    dedup.scan(actor=user, request=request)
+    found = dedup.scan(actor=user, request=request)
+    batch.stats["result"] |= {"merged": found["merged"], "pairs": found["new_questions"]}
+    batch.save(update_fields=["stats"])
     return batch
 
 
@@ -694,6 +722,15 @@ def _replan(batch: ImportBatch) -> list[ImportRow]:
         if kind == "db":
             return db_names.get(int(value), "")
         return str(by_position[int(value)]) if value else ""
+
+    # Менеджер файла — сотрудник CRM: в карточку идёт полное имя. Не нашли — говорим до загрузки.
+    names = {person["id"]: person["name"] for person in accounts.staff()}
+    people = {text: _same_person(text, names) for text in {item.manager for _, item in parsed}}
+    for _, item in parsed:
+        if person := people[item.manager]:
+            item.manager = names[person][:120]
+        elif item.manager:
+            item.problems.append("unknown_manager")
 
     stats = {"rows": len(rows), "new": 0, "merge_existing": 0, "merge_file": 0, "skip": 0}
     problems: dict[str, int] = {}

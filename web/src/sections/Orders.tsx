@@ -20,7 +20,16 @@ import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
 import { useKept } from "../place";
-import { Empty, ErrorLine, ListMore, Modal, Reading, SectionHead, StageBoard } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  ListMore,
+  Modal,
+  NoteLine,
+  Reading,
+  SectionHead,
+  StageBoard,
+} from "../ui";
 import ClientPick from "./ClientPick";
 import OrderWindow from "./OrderWindow";
 
@@ -357,11 +366,7 @@ function OrderSettings(props: { setup: OrdersSetup; onClose: () => void; onChang
           </>
         )}
         {error && <ErrorLine text={error} />}
-        {note && (
-          <p className="muted" role="status">
-            {note}
-          </p>
-        )}
+        <NoteLine note={note ? { ok: true, text: note } : null} />
       </div>
     </Modal>
   );

@@ -198,3 +198,14 @@ def test_bad_files_and_rights(client, goods, make_user, keeper):
     do_login(client, "mgr@example.kz")
     assert client.get(URL).json() == {"error": "forbidden"}
     assert upload(client, book(ROWS)).json() == {"error": "forbidden"}
+
+
+def test_pack_reads_the_russian_way_on_every_screen(client, keeper):
+    """«фасовка 0.9 кг» с точкой стояла в сверке и уходила агенту (T62, круг 77)."""
+    halva = product("Халва подсолнечная 0,9кг", "7")
+    row = rows_of(upload(client, book([*ROWS, [1, "Халва подсолнечная (0,9кг)", 900]])).json())[
+        "Халва подсолнечная (0,9кг)"
+    ]
+    assert (row["pack"], row["product"]["id"], row["product"]["pack"]) == (
+        "0,9 кг", halva.pk, "0,9 кг")  # fmt: skip
+    assert service.match_products("халва")[0]["фасовка"] == "0,9 кг"

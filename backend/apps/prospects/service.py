@@ -255,6 +255,18 @@ def reject(user, prospect_id: int, *, request=None) -> Prospect:
     return row
 
 
+def restore(user, prospect_id: int, *, request=None) -> Prospect:
+    """«Вернуть»: компания снова в списке для первого касания (T62, круг 77)."""
+    _need(user, "prospects.manage")
+    row = Prospect.objects.filter(pk=prospect_id, state=Prospect.State.REJECTED).first()
+    if row is None:
+        raise ApiProblem(409, "prospect_state")
+    row.state = Prospect.State.NEW
+    row.save(update_fields=["state"])
+    record("prospects.restored", actor=user, request=request, obj=row)
+    return row
+
+
 def touch_channels(user) -> list[dict]:
     """Номера WhatsApp для первого касания: свои номера сотрудника, лимит и остаток на сегодня."""
     mine = set(channels.visible_channels(user).values_list("pk", flat=True))
@@ -329,6 +341,29 @@ def touch(user, ids: list[int], channel_id: int, text: str, *, request=None) -> 
 # ---------- Аналитика «критерий → клиент» ----------
 
 
+def _after_touch(sent) -> tuple[set[int], set[int]]:
+    """Кто ответил (диалоги) и кто заказал (клиенты) после касания.
+
+    sent — тройки (диалог, клиент, время касания)."""
+    if not sent:
+        return set(), set()
+    answered = channels.replied_after([(dialog, moment) for dialog, _, moment in sent])
+    # Карточку создаёт первое касание: заказ клиента не может быть раньше касания.
+    first = min(moment for _, _, moment in sent)
+    ids = [client for _, client, _ in sent]
+    return answered, {row[0] for row in orders.orders_between(ids, first, timezone.now())}
+
+
+def outcomes(rows) -> dict[int, str]:
+    """Чем кончилось первое касание: «ordered», «answered» или «silent» (T62, круг 77)."""
+    sent = [row for row in rows if row.dialog_id]
+    answered, bought = _after_touch(
+        [(row.dialog_id, row.client_id, row.touched_at) for row in sent]
+    )
+    return {row.pk: "ordered" if row.client_id in bought
+            else "answered" if row.dialog_id in answered else "silent" for row in sent}  # fmt: skip
+
+
 def analytics(criteria_id: int) -> list[dict]:
     """По каждой версии критериев: найдено, подходит, в базе, первое касание, ответ, заказ."""
     criteria = get_criteria(criteria_id)
@@ -341,13 +376,7 @@ def analytics(criteria_id: int) -> list[dict]:
         )  # fmt: skip
         sent = list(rows.filter(state=Prospect.State.SENT, dialog__isnull=False)
                     .values_list("dialog_id", "client_id", "touched_at"))  # fmt: skip
-        answered = channels.replied_after([(dialog, moment) for dialog, _, moment in sent])
-        # Карточку создаёт первое касание: заказ клиента не может быть раньше касания.
-        bought = set()
-        if sent:
-            first = min(moment for _, _, moment in sent)
-            ids = [client for _, client, _ in sent]
-            bought = {row[0] for row in orders.orders_between(ids, first, timezone.now())}
+        answered, bought = _after_touch(sent)
         out.append({"version": version.number, "created_at": version.created_at,
                     "rules": version_rules(version), **counts, "sent": len(sent),
                     "answered": len(answered), "ordered": len(bought)})  # fmt: skip

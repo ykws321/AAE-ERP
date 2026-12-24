@@ -42,6 +42,8 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   sent: ["agent", "journal"],
   handoffs: ["agent", "journal"],
   drafts: ["agent", "journal"],
+  agent_paused: ["agent", "launches"],
+  agent_lessons: ["agent", "learning"],
   // «Качество данных» (T62, круг 70): число проблем ведёт к самим записям. «pairs» и «buyers» —
   // окна «Клиентов», «no_…» — отбор «Товаров».
   pairs_open: ["clients", "pairs"],
@@ -51,6 +53,13 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   no_group: ["products", "no_group"],
   no_price: ["products", "no_price"],
 };
+
+// Окно плана открывается сразу на месяце, который ждёт шага: «plan_2027_01» (T62, круг 77).
+export const planView = (month: string) => `plan_${month.slice(0, 7).replace("-", "_")}`;
+export function planMonth(view: string | null): string | null {
+  const found = /^plan_(\d{4})_(\d\d)$/.exec(view ?? "");
+  return found && `${found[1]}-${found[2]}-01`;
+}
 
 // Раздела нет в меню сотрудника (S97) — плитка только показывает число.
 export function tilePlace(key: string, menu: string[]): [string, string] | null {

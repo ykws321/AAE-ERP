@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { MessageCircle, Pencil, Plus, Search, Send, Upload, X } from "lucide-react";
-import { askFirst } from "../ask";
+import { MessageCircle, Pencil, Plus, RotateCcw, Search, Send, Upload, X } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, cleanNumber, formatMoment } from "../format";
 import { problemText, refusal, useAgain, useDebounced, useList } from "../hooks";
@@ -10,6 +9,7 @@ import { useKept } from "../place";
 import { emptyProspects } from "../prospects";
 import { errorText, t } from "../strings";
 import { windowSaved } from "../typed";
+import { offerUndo } from "../undo";
 import type {
   Prospect,
   ProspectCriteria,
@@ -17,7 +17,16 @@ import type {
   ProspectRules,
   ProspectSetup,
 } from "../types";
-import { ActionMenu, Empty, ErrorLine, FaultLine, HeadAction, Modal, Reading } from "../ui";
+import {
+  ActionMenu,
+  Empty,
+  ErrorLine,
+  FaultLine,
+  HeadAction,
+  Modal,
+  NoteLine,
+  Reading,
+} from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import PhoneLink from "./PhoneLink";
@@ -78,11 +87,14 @@ export default function Prospects() {
             q: query,
             offset,
           }),
-    `${criteria}|${state}|${fit}|${query}|${turn}`,
+    `${criteria}|${state}|${fit}|${query}`,
+    // Шаг с карточкой перечитывает список на том же месте: с turn в ключе он прыгал вверх (T62).
+    turn,
   );
 
   if (!setup) return <Reading error={error} onRetry={retry} />;
   const current = setup.criteria.find((row) => row.id === criteria) ?? null;
+  const canPick = setup.can_touch && list.items.some((row) => row.state === "new" && row.fit);
   const refresh = () => {
     setPicked([]);
     setTurn((value) => value + 1);
@@ -122,17 +134,6 @@ export default function Prospects() {
               {p.newCriteria}
             </button>
           </HeadAction>
-        )}
-        {setup.can_touch && current && (
-          <button
-            className="primary with-icon"
-            type="button"
-            disabled={picked.length === 0}
-            onClick={() => setShown("touch")}
-          >
-            <Send aria-hidden="true" />
-            {p.touch(picked.length)}
-          </button>
         )}
         {setup.can_manage && current && (
           <ActionMenu
@@ -180,7 +181,13 @@ export default function Prospects() {
           </div>
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
           {!list.data && !list.error && <p className="muted loading">{t.loading}</p>}
-          {list.data && <p className="muted num">{p.count(list.data.total)}</p>}
+          {list.data && (
+            <p className="muted num">
+              {[p.count(list.data.total), canPick && picked.length === 0 && p.pickHint]
+                .filter(Boolean)
+                .join(DOT)}
+            </p>
+          )}
           {list.data && list.data.total === 0 && (
             <Empty title={emptyProspects(Boolean(state || fit || query), setup.can_manage)} />
           )}
@@ -193,7 +200,10 @@ export default function Prospects() {
                 canPick={setup.can_touch}
                 canReject={setup.can_manage}
                 onPick={() => toggle(row.id)}
-                onChange={refresh}
+                onChange={(gone) => {
+                  setPicked((value) => value.filter((id) => id !== gone));
+                  setTurn((value) => value + 1);
+                }}
               />
             ))}
           </ul>
@@ -201,6 +211,19 @@ export default function Prospects() {
             <button className="ghost more" type="button" disabled={list.busy} onClick={list.more}>
               {list.busy ? t.loading : t.more}
             </button>
+          )}
+          {/* Главный шаг стоит у края экрана, пока выбор есть: список длинный, кнопка вверху
+              уезжала с глаз (T62, круг 77). */}
+          {picked.length > 0 && (
+            <div className="pick-bar" role="status">
+              <button className="link" type="button" onClick={() => setPicked([])}>
+                {p.unpick}
+              </button>
+              <button className="primary with-icon" type="button" onClick={() => setShown("touch")}>
+                <Send aria-hidden="true" />
+                {p.touch(picked.length)}
+              </button>
+            </div>
           )}
         </>
       )}
@@ -238,9 +261,10 @@ function ProspectCard(props: {
   canPick: boolean;
   canReject: boolean;
   onPick: () => void;
-  onChange: () => void;
+  onChange: (id: number) => void;
 }) {
   const { row } = props;
+  const changed = () => props.onChange(row.id);
   const openDialog = useContext(OpenDialog);
   const [fault, setFault] = useState<Fault>(null);
   const [busy, setBusy] = useState(false);
@@ -252,13 +276,19 @@ function ProspectCard(props: {
     row.branches !== null ? p.facts.branches(row.branches) : "",
   ].filter(Boolean);
 
-  async function reject() {
-    if (!(await askFirst(p.rejectAsk))) return;
+  // «Не подходит» и «Вернуть в список»: шаг в 1 нажатие с путём назад (D-237).
+  async function move(step: "reject" | "restore") {
     setBusy(true);
     setFault(null);
     try {
-      await postJson(`${API}/${row.id}/reject`, {});
-      props.onChange();
+      await postJson(`${API}/${row.id}/${step}`, {});
+      if (step === "reject")
+        offerUndo(
+          t.undo.prospect(row.name),
+          () => postJson(`${API}/${row.id}/restore`, {}),
+          changed,
+        );
+      changed();
     } catch (problem) {
       setFault(refusal("reject", problem));
     }
@@ -297,6 +327,11 @@ function ProspectCard(props: {
       <p className="badges">
         <span className={`badge${row.fit ? " state-working" : ""}`}>{p.score(row.score)}</span>
         <span className="badge">{p.states[row.state] ?? row.state}</span>
+        {row.outcome && (
+          <span className={`badge${row.outcome === "silent" ? "" : " state-working"}`}>
+            {p.outcomes[row.outcome]}
+          </span>
+        )}
       </p>
       {row.state === "in_base" && row.client && (
         <p className="muted">
@@ -304,10 +339,18 @@ function ProspectCard(props: {
         </p>
       )}
       {row.state === "sent" && row.touched_at && (
-        <p className="muted">{p.touched(row.touched_by, formatMoment(row.touched_at))}</p>
+        <p className="muted">
+          {p.touched(row.touched_by, formatMoment(row.touched_at))}
+          {row.client_id && (
+            <>
+              <br />
+              {p.leadCard} <ClientName id={row.client_id} name={row.client} />
+            </>
+          )}
+        </p>
       )}
-      <FaultLine fault={fault} at="reject" onFresh={props.onChange} />
-      {(row.dialog_id || (props.canReject && row.state === "new")) && (
+      <FaultLine fault={fault} at="reject" onFresh={changed} />
+      {(row.dialog_id || (props.canReject && ["new", "rejected"].includes(row.state))) && (
         <div className="version-actions">
           {row.dialog_id && (
             <button
@@ -324,10 +367,21 @@ function ProspectCard(props: {
               className="ghost compact"
               type="button"
               disabled={busy}
-              onClick={() => void reject()}
+              onClick={() => void move("reject")}
             >
               <X aria-hidden="true" />
               {p.reject}
+            </button>
+          )}
+          {props.canReject && row.state === "rejected" && (
+            <button
+              className="ghost compact"
+              type="button"
+              disabled={busy}
+              onClick={() => void move("restore")}
+            >
+              <RotateCcw aria-hidden="true" />
+              {p.restore}
             </button>
           )}
         </div>
@@ -562,7 +616,7 @@ function UploadWindow(props: { criteria: ProspectCriteria; onClose: () => void }
           <input maxLength={80} value={city} onChange={(e) => setCity(e.target.value)} />
           <small className="form-hint">{p.fileCityHint}</small>
         </label>
-        {result && <p role="status">{result}</p>}
+        <NoteLine note={result ? { ok: true, text: result } : null} />
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !file}>
@@ -640,12 +694,14 @@ function TouchWindow(props: {
         )}
         {error && <ErrorLine text={error} />}
         <div className="actions">
+          {/* Сообщения ушли: та же кнопка закрывает окно. */}
           <button
             className="primary"
-            type="submit"
-            disabled={busy || result !== null || props.channels.length === 0}
+            type={result ? "button" : "submit"}
+            disabled={busy || props.channels.length === 0}
+            onClick={result ? () => props.onClose(true) : undefined}
           >
-            {p.send}
+            {result ? t.close : p.send(props.ids.length)}
           </button>
         </div>
       </form>

@@ -1,6 +1,6 @@
 """Блоки экрана дня по роли: раздел «Мой день»."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -58,12 +58,15 @@ class Approvals(Schema):
     campaigns: int | None = None
     claims: ClaimsWaiting | None = None
     site: int | None = None  # разделов сайта в черновике
+    plan: date | None = None  # месяц, чей план ждёт утверждения
 
 
 class AgentDay(Schema):
     sent: int
     handoffs: int
     drafts: int
+    paused: int = 0
+    lessons: int = 0
 
 
 class MissingRow(Schema):
@@ -138,6 +141,8 @@ class DayOut(Schema):
     payments: int | None = None
     load: list[LoadRow] | None = None
     approvals: Approvals | None = None
+    # Месяц без плана (T62, круг 77): тому, кто составляет план.
+    plan_missing: date | None = None
     agent: AgentDay | None = None
     missing: list[MissingRow] | None = None
     missing_days: int | None = None

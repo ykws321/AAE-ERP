@@ -472,11 +472,7 @@ function EditPerson(props: {
           <p className="form-hint">
             {t.passwordRules} {t.access.passwordHint}
           </p>
-          {note && (
-            <p className="ok-line" role="status">
-              {note}
-            </p>
-          )}
+          <NoteLine note={note ? { ok: true, text: note } : null} />
           <div className="actions">
             <button className="ghost" type="submit" disabled={busy}>
               {t.access.setPassword}

@@ -129,7 +129,7 @@ class ImportRow(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.sheet} строка {self.number}".strip()
+        return f"{self.sheet}, строка {self.number}" if self.sheet else f"строка {self.number}"
 
 
 class ClientAlias(models.Model):

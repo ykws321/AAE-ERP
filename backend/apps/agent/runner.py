@@ -107,11 +107,11 @@ def calls_today() -> int:
     return drafts + learn + Run.objects.filter(created_at__date=day, tokens_out__gt=0).count()
 
 
-def pause(launch: Launch, reason: str, *, actor=None, request=None) -> bool:
+def pause(launch: Launch, reason: str, *, dialog=None, actor=None, request=None) -> bool:
     if reason not in catalog.PAUSES:
         raise ValueError(reason)  # экран знает текст только для причин из списка
     changed = Launch.objects.filter(pk=launch.pk, state=Launch.State.ON).update(
-        state=Launch.State.PAUSED, reason=reason
+        state=Launch.State.PAUSED, reason=reason, paused_at=timezone.now(), pause_dialog=dialog
     )
     if changed:
         launch.state, launch.reason = Launch.State.PAUSED, reason
@@ -326,7 +326,7 @@ def _stop_conditions(dialog, said: str, policy: Policy) -> None:
         function=Launch.Function.AUTO, stop_on_complaint=True,
     ).distinct()  # fmt: skip
     for launch in spoke:
-        pause(launch, "complaint")
+        pause(launch, "complaint", dialog=dialog)
 
 
 @jobs.handler(ANSWER, attempts=2)

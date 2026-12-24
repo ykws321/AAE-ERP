@@ -70,7 +70,12 @@ const SCREENS: [string, string, object, string][] = [
   ["Funnel", "default", { me, round: 0 }, "/deals/board"],
   ["FunnelSettings", "default", { onClose: none }, "/deals/settings"],
   ["OrderPay", "default", { orderId: 9 }, "/payments/order/9"],
-  ["PlanWindow", "default", { month: "2026-12-01", onClose: none }, "/plans/2026-12-01"],
+  [
+    "PlanWindow",
+    "default",
+    { month: "2026-12-01", today: "2026-12-24", onClose: none },
+    "/plans/2026-12-01",
+  ],
   ["Prospects", "default", { me }, "/prospects/setup"],
   ["Reports", "default", { me }, "/reports/setup"],
   ["SalesPart", "default", { clientId: 3 }, "/orders/clients/3/sales"],

@@ -378,8 +378,10 @@ def set_launch_state(user, launch_id: int, state: str, *, request=None) -> Launc
         if state == Launch.State.ON:
             _conflict(launch)
         launch.state = state
-        launch.reason = "manual" if state == Launch.State.PAUSED else ""
-        launch.save(update_fields=["state", "reason", "updated_at"])
+        paused = state == Launch.State.PAUSED
+        launch.reason = "manual" if paused else ""
+        launch.paused_at, launch.pause_dialog = timezone.now() if paused else None, None
+        launch.save(update_fields=["state", "reason", "paused_at", "pause_dialog", "updated_at"])
     record("agent.launch_state", actor=user, request=request, obj=launch,
            data={"launch": launch.pk, "from": was, "to": state})  # fmt: skip
     return launch
@@ -438,12 +440,12 @@ def launches() -> list[Launch]:
     """Работающие запуски и запуски на паузе по порядку создания, потом 20 последних выключенных."""
     return list(
         Launch.objects.exclude(state=Launch.State.OFF)
-        .select_related("created_by", "probe__skill")
+        .select_related("created_by", "probe__skill", "pause_dialog__client")
         .prefetch_related("channels", "skills")
         .order_by("id")
     ) + list(
         Launch.objects.filter(state=Launch.State.OFF)
-        .select_related("created_by", "probe__skill")
+        .select_related("created_by", "probe__skill", "pause_dialog__client")
         .prefetch_related("channels", "skills")
         .order_by("-updated_at")[:20]
     )
@@ -526,8 +528,11 @@ def ready_drafts(user) -> int:
     ).count()
 
 
-def day_counts() -> dict:
+def day_counts(user) -> dict:
     """Агент сегодня: сам ответил клиенту, передал человеку, дал черновик менеджеру.
+
+    paused — запуски, которые встали на паузу сами: клиентам агент уже не отвечает, а CRM об этом
+    молчала (T62, круг 77). lessons — уроки, которые ждут этого человека.
 
     Запуск «обучение» клиенту не пишет и людям не передаёт: его ответы не в счёт.
     """
@@ -538,6 +543,8 @@ def day_counts() -> dict:
         "sent": runs.filter(status=Run.Status.SENT).count(),
         "handoffs": runs.filter(status__in=HANDED).count(),
         "drafts": runs.filter(status=Run.Status.DRAFT).count(),
+        "paused": Launch.objects.filter(state=Launch.State.PAUSED).exclude(reason="manual").count(),
+        "lessons": learning.held_count() if has_action(user, "agent.lessons") else 0,
     }
 
 
@@ -607,7 +614,7 @@ def review_run(user, run_id: int, verdict: str, note: str = "", *, request=None)
         for launch in Launch.objects.filter(
             skill=run.skill, function=Launch.Function.AUTO, state=Launch.State.ON
         ):
-            runner.pause(launch, "critical", actor=user, request=request)
+            runner.pause(launch, "critical", dialog=run.dialog, actor=user, request=request)
     # Свежая запись: урок мог появиться или уйти.
     return Run.objects.select_related(
         "dialog__client", "message", "launch", "reviewed_by", "sent", "lesson", "probe__skill"

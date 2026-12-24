@@ -17,7 +17,7 @@ import { freshText, problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { same, windowSaved } from "../typed";
 import type { BonusGrid, BonusGrids as Grids, BonusRule, BonusTest } from "../types";
-import { ErrorLine, Modal, Reading } from "../ui";
+import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
 
 const API = "/api/v1/plans";
 const b = t.bonus;
@@ -671,11 +671,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
         </>
       )}
       {data && error && <ErrorLine text={error} />}
-      {note && (
-        <p className="muted" role="status">
-          {note}
-        </p>
-      )}
+      <NoteLine note={note ? { ok: true, text: note } : null} />
       {data && open && edit && (
         <div className="actions">
           <button className="primary compact" type="button" disabled={busy} onClick={save}>

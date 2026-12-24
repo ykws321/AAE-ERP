@@ -614,6 +614,11 @@ def studies(user) -> list[dict]:
     return out
 
 
+def held_count() -> int:
+    """Уроки о деньгах, документах и из истории: они ждут владельца платформы."""
+    return Lesson.objects.filter(state=Lesson.State.HELD).count()
+
+
 def counts() -> dict:
     """Число примеров по виду и уроков по состоянию."""
     examples = Counter(Example.objects.values_list("source", flat=True))

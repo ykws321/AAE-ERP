@@ -46,6 +46,61 @@ def test_elapsed():
 # --- План и правила ---------------------------------------------------------------------------
 
 
+def test_plan_of_the_next_month_waits_on_the_day_screen(client, staff, monkeypatch):  # noqa: F811
+    """План на новый месяц составляют заранее. РОП видит, что плана нет, директор — что план ждёт
+    его (T62, круг 77)."""
+
+    def day(user, on):
+        monkeypatch.setattr(timezone, "localdate", lambda *args: on)
+        chat.login(client, user)
+        return client.get("/api/v1/today").json()
+
+    late, early = date(2026, 12, 25), date(2026, 12, 24)
+    # Планов компания не ведёт: CRM о них молчит.
+    assert day(staff["head"], late)["plan_missing"] is None
+    Plan.objects.create(month=date(2026, 11, 1), status="approved")
+    # Прошлый месяц был с планом, этот — без: напоминание стоит с первого дня.
+    assert day(staff["head"], date(2026, 12, 1))["plan_missing"] == "2026-12-01"
+    Plan.objects.create(month=date(2026, 12, 1), status="approved")
+    assert day(staff["head"], early)["plan_missing"] is None  # до января 8 дней
+    assert day(staff["head"], late)["plan_missing"] == "2027-01-01"  # 7 дней
+    assert day(staff["m1"], late)["plan_missing"] is None
+    monkeypatch.setattr(timezone, "localdate", lambda *args: late)
+    chat.login(client, staff["head"])
+    assert post(client, f"{URL}/2027-01-01", {"lines": people_lines(staff)}).status_code == 200
+    today = day(staff["head"], late)
+    assert (today["plan_missing"], today["approvals"]["plan"]) == (None, None)
+    today = day(staff["director"], late)
+    assert (today["plan_missing"], today["approvals"]["plan"]) == (None, "2027-01-01")
+    # Ждут 2 плана — CRM зовёт к ближайшему.
+    Plan.objects.create(month=date(2027, 2, 1), status="approval")
+    assert day(staff["director"], late)["approvals"]["plan"] == "2027-01-01"
+    Plan.objects.filter(month=date(2027, 2, 1)).delete()
+    assert post(client, f"{URL}/2027-01-01/approve").status_code == 200
+    assert day(staff["director"], late)["approvals"]["plan"] is None
+    # План прошлого месяца утверждать поздно: он не ждёт.
+    Plan.objects.filter(month=date(2026, 11, 1)).update(status="approval")
+    assert day(staff["director"], late)["approvals"]["plan"] is None
+
+
+def test_new_plan_starts_with_goals_of_the_month_before(client, staff):  # noqa: F811
+    product("G", "Глазурь")
+    chat.login(client, staff["head"])
+    lines = [*people_lines(staff), {"owner_id": staff["m2"].pk, "metric": "shipped_sum",
+             "target": "700"}, {"group": "Глазурь", "metric": "shipped_sum",
+             "target": "500"}]  # fmt: skip
+    post(client, f"{URL}/{MONTH}", {"lines": lines})
+    Plan.objects.get().lines.create(group="Старая группа", metric="shipped_sum", target=9)
+    staff["m2"].is_active = False
+    staff["m2"].save()
+    before = client.get(f"{URL}/2026-12-01").json()["before"]
+    # Кто ушёл и какой группы больше нет, в новый план не идёт.
+    assert [(row["owner_id"], row["group"], row["metric"], row["target"]) for row in before] == [
+        (staff["m1"].pk, "", "shipped_sum", "1000.00"), (staff["m1"].pk, "", "new_clients", "2.00"),
+        (None, "Глазурь", "shipped_sum", "500.00")]  # fmt: skip
+    assert client.get(f"{URL}/{MONTH}").json()["before"] == []
+
+
 def test_head_sets_plan_and_director_approves(client, staff):  # noqa: F811
     product("G", "Глазурь")
     chat.login(client, staff["head"])

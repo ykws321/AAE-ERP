@@ -26,7 +26,7 @@ import {
 import { t } from "../strings";
 import { toggleId } from "../messages";
 import type { PricePreview, PriceSetup, PriceSpec, PriceTemplate } from "../types";
-import { Empty, ErrorLine, FaultLine, HeadAction, SectionHead } from "../ui";
+import { Empty, ErrorLine, FaultLine, HeadAction, NoteLine, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import PriceSendWindow from "./PriceSendWindow";
 import PriceHistory from "./PriceHistory";
@@ -392,11 +392,7 @@ function Builder(props: {
             </button>
           )}
         </div>
-        {notice && (
-          <p className="ok-line" role="status">
-            {notice}
-          </p>
-        )}
+        <NoteLine note={notice ? { ok: true, text: notice } : null} />
         {error && <ErrorLine text={error} />}
         {lost && <ErrorLine text={lost} onRetry={retry} />}
         {!doc && !lost && <p className="muted">{p.loading}</p>}

@@ -21,6 +21,7 @@ from apps.jobs import service as jobs
 from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.payments import service as payments
+from apps.plans import service as plans
 from apps.reports import service as reports
 from apps.website import service as website
 from config import certificate
@@ -70,10 +71,15 @@ def day(user) -> dict:
     # Маркетолог сохраняет черновик сайта, а публикует директор: CRM ему об этом не говорила (T62).
     if has_action(user, "site.publish"):
         approvals["site"] = website.waiting()
+    # РОП сохраняет план, а утверждает директор: CRM ему об этом не говорила (T62, круг 77).
+    if has_action(user, "plans.approve"):
+        approvals["plan"] = plans.waiting()
     if approvals:
         out["approvals"] = approvals
+    if has_action(user, "plans.edit"):
+        out["plan_missing"] = plans.missing()
     if has_action(user, "agent.review"):
-        out["agent"] = agent.day_counts()
+        out["agent"] = agent.day_counts(user)
     if has_action(user, "deals.approve"):
         out["funnel"] = deals.funnel_summary()
         out["risk"] = deals.risk_count()

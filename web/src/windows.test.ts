@@ -27,6 +27,10 @@ function mainNotLast(text: string): string[] {
   return found;
 }
 
+// Строка итога шага, собранная в экране: note, notice, result или «Сохранено».
+const ownNotes = (text: string): number =>
+  text.match(/<p[^>]*role="status"[^>]*>\s*\{(?:note|notice|result|\w+\.saved)\}/g)?.length ?? 0;
+
 // Главная кнопка формы вне полосы .actions: «Сохранить» вставала слева и раньше «Отмены» (круг 42).
 function loose(text: string): number {
   const bars = [...text.matchAll(/^( *)<div className="actions">\n[\s\S]*?^\1<\/div>/gm)];
@@ -80,6 +84,17 @@ describe("окна CRM", () => {
     expect(all.flatMap(([name, text]) => grayAlerts(text).map((tag) => `${name}: ${tag}`))).toEqual(
       [],
     );
+  });
+
+  // Ответ на «Сохранить» стоял ниже края длинного окна плана: человек нажимал ещё раз (круг 77).
+  // NoteLine сама показывает строку над полосой кнопок.
+  it("итог шага показывает NoteLine, а не своя строка", () => {
+    expect(ownNotes('<p className="muted" role="status">\n  {note}\n</p>')).toBe(1);
+    expect(ownNotes('<p role="status">{s.saved}</p>')).toBe(1);
+    expect(ownNotes('<p className="alert-line" role="status">\n  {t.off}\n</p>')).toBe(0);
+    // Объявление над лентой чата; итог поиска пар и загрузки файла стоит сразу под своей кнопкой.
+    const near = ["./sections/Chat.tsx", "./sections/Pairs.tsx", "./sections/PriceCheck.tsx"];
+    expect(all.filter(([, text]) => ownNotes(text) > 0).map(([name]) => name)).toEqual(near);
   });
 
   // Экран входа и первого запуска — 1 столбец; код из приложения, чат пробы и срок оплаты — 1 строка

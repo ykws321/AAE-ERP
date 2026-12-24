@@ -1,17 +1,55 @@
 import { useEffect, useState } from "react";
+import { Copy } from "lucide-react";
+import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { cleanNumber, formatStamp, monthName } from "../format";
 import { afterMove, freshText, problemText, useAgain } from "../hooks";
+import { formatMetric, planMonths } from "../reports";
 import { t } from "../strings";
-import { same, windowSaved } from "../typed";
+import { same, typedNow, windowSaved } from "../typed";
 import type { PlanLine, PlanView } from "../types";
-import { ErrorLine, Modal, MoneyInput, Reading } from "../ui";
+import { ErrorLine, Modal, MoneyInput, NoteLine, Reading } from "../ui";
 
 const API = "/api/v1/plans";
 const p = t.plans;
 
 // План месяца (S53): РОП ставит цели по сотрудникам и группам товара, директор утверждает.
-export default function PlanWindow(props: { month: string; onClose: (changed: boolean) => void }) {
+// Месяц выбирают в окне: план на январь составляют в декабре (T62, круг 77).
+export default function PlanWindow(props: {
+  month: string;
+  today: string;
+  onClose: (changed: boolean) => void;
+}) {
+  const [month, setMonth] = useState(props.month);
+  const [changed, setChanged] = useState(false);
+
+  async function move(next: string) {
+    if (typedNow() && !(await askFirst(p.leaveMonth))) return;
+    windowSaved();
+    setMonth(next);
+  }
+
+  return (
+    <Modal title={p.title(monthName(month))} onClose={() => props.onClose(changed)} wide sticky>
+      <p className="muted">{p.hint}</p>
+      <div className="toolbar fields">
+        <label className="field compact-field">
+          {p.month}
+          <select value={month} onChange={(event) => void move(event.target.value)}>
+            {planMonths(props.today, props.month).map((item) => (
+              <option key={item} value={item}>
+                {monthName(item)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <PlanForm key={month} month={month} onChanged={() => setChanged(true)} />
+    </Modal>
+  );
+}
+
+function PlanForm(props: { month: string; onChanged: () => void }) {
   const [data, setData] = useState<PlanView | null>(null);
   const [sums, setSums] = useState<Record<string, string>>({});
   const [news, setNews] = useState<Record<string, string>>({});
@@ -20,19 +58,22 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
   const [note, setNote] = useState("");
-  const [changed, setChanged] = useState(false);
 
-  function show(next: PlanView) {
+  function fill(lines: PlanLine[]) {
     const pick = (metric: string, group: boolean) =>
       Object.fromEntries(
-        next.lines
+        lines
           .filter((line) => line.metric === metric && Boolean(line.group) === group)
           .map((line) => [group ? line.group : String(line.owner_id), String(Number(line.target))]),
       );
-    setData(next);
     setSums(pick("shipped_sum", false));
     setNews(pick("new_clients", false));
     setGroups(pick("shipped_sum", true));
+  }
+
+  function show(next: PlanView) {
+    setData(next);
+    fill(next.lines);
   }
 
   useEffect(() => {
@@ -54,7 +95,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
       show(await work());
       windowSaved();
       setNote(done);
-      setChanged(true);
+      props.onChanged();
     } catch (problem) {
       // План изменил другой человек, а здесь ничего не набрано: окно показывает свежий план.
       const fresh = await afterMove(problem, () => getJson<PlanView>(url));
@@ -113,22 +154,48 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
 
   const edit = data?.can_edit ?? false;
   const free = data ? data.groups.filter((group) => !(group in groups)) : [];
+  const lines = typedLines();
+  const sum = (metric: string) =>
+    lines
+      .filter((line) => line.metric === metric && !line.group)
+      .reduce((total, line) => total + Number(line.target), 0);
+  const steps = edit || (data?.can_approve ?? false);
+  // Итог стоит у кнопок: список людей длинный, а директор утверждает сумму (T62, круг 77).
+  const total = lines.some((line) => !line.group) && (
+    <p className="plan-total num">
+      {p.total(
+        formatMetric("money", sum("shipped_sum")),
+        formatMetric("count", sum("new_clients")),
+      )}
+    </p>
+  );
   return (
-    <Modal
-      title={p.title(monthName(props.month))}
-      onClose={() => props.onClose(changed)}
-      wide
-      sticky
-    >
-      <p className="muted">{p.hint}</p>
+    <>
       {!data && <Reading error={error} onRetry={retry} />}
       {data && (
-        <p className="muted">
-          {p.status(t.reports.planStatus[data.status] ?? data.status)}
-          {data.updated_by && `\u00a0· ${p.updated(data.updated_by, formatStamp(data.updated_at))}`}
-          {data.approved_by &&
-            `\u00a0· ${p.approved(data.approved_by, formatStamp(data.approved_at))}`}
-        </p>
+        <div className="toolbar">
+          <p className="muted">
+            {p.status(t.reports.planStatus[data.status] ?? data.status)}
+            {data.updated_by &&
+              `\u00a0· ${p.updated(data.updated_by, formatStamp(data.updated_at))}`}
+            {data.approved_by &&
+              `\u00a0· ${p.approved(data.approved_by, formatStamp(data.approved_at))}`}
+          </p>
+          {/* Плана ещё нет: его начинают с целей прошлого месяца, а не с пустых полей. */}
+          {edit && lines.length === 0 && data.before.length > 0 && (
+            <button
+              className="ghost compact"
+              type="button"
+              onClick={() => {
+                fill(data.before);
+                setNote(p.tookBefore);
+              }}
+            >
+              <Copy aria-hidden="true" />
+              {p.takeBefore}
+            </button>
+          )}
+        </div>
       )}
       {data && !edit && <p className="muted">{p.readOnly}</p>}
       {data && (
@@ -161,6 +228,7 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
                 />
               </div>
             ))}
+            {!steps && total}
           </section>
           <section className="card-part">
             <h3>{p.groups}</h3>
@@ -200,13 +268,10 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
         </div>
       )}
       {data && error && <ErrorLine text={error} />}
-      {note && (
-        <p className="muted" role="status">
-          {note}
-        </p>
-      )}
-      {data && (edit || data.can_approve) && (
+      <NoteLine note={note ? { ok: true, text: note } : null} />
+      {data && steps && (
         <div className="actions">
+          {total}
           {/* План ждёт решения: главный шаг — «Утвердить», сохранение второе. */}
           {edit && (
             <button
@@ -225,6 +290,6 @@ export default function PlanWindow(props: { month: string; onClose: (changed: bo
           )}
         </div>
       )}
-    </Modal>
+    </>
   );
 }

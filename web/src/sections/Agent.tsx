@@ -6,6 +6,7 @@ import type { Question } from "../ask";
 import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
+import { nameText } from "../dialogName";
 import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
 import { OpenDialog } from "../nav";
@@ -123,7 +124,7 @@ export default function Agent({ me }: { me: Me }) {
       {error && <ErrorLine text={error} />}
       {(lost || !state) && <Reading error={lost} onRetry={refresh} />}
       {state && tab === "launches" && (
-        <Launches turn={turn} canStop={state.can_stop} onChange={refresh} />
+        <Launches turn={turn} canStop={state.can_stop} canChat={canChat} onChange={refresh} />
       )}
       {state && tab === "skills" && <AgentSkillsTab />}
       {state && tab === "review" && <Runs todo canChat={canChat} />}
@@ -150,7 +151,12 @@ function StateLine({ state }: { state: AgentState }) {
 
 // --- Запуски --------------------------------------------------------------------------
 
-function Launches(props: { turn: number; canStop: boolean; onChange: () => void }) {
+function Launches(props: {
+  turn: number;
+  canStop: boolean;
+  canChat: boolean;
+  onChange: () => void;
+}) {
   const [data, setData] = useState<AgentLaunches | null>(null);
   const [error, setError] = useState("");
   const [fault, setFault] = useState<Fault>(null);
@@ -204,7 +210,7 @@ function Launches(props: { turn: number; canStop: boolean; onChange: () => void 
       <ul className="numbers agent-cards">
         {data.items.map((launch) => (
           <li key={launch.id} className="number-card">
-            <LaunchCard launch={launch} />
+            <LaunchCard launch={launch} canEdit={data.can_edit} canChat={props.canChat} />
             <div className="actions">
               {props.canStop && launch.state === "on" && (
                 <button
@@ -273,7 +279,10 @@ const STATE_BADGE: Record<string, string> = {
   off: "",
 };
 
-function LaunchCard({ launch }: { launch: AgentLaunch }) {
+function LaunchCard(props: { launch: AgentLaunch; canEdit: boolean; canChat: boolean }) {
+  const { launch } = props;
+  const openDialog = useContext(OpenDialog);
+  const dialog = launch.pause_dialog_id;
   const limit = (value: number | null) => (value === null ? p.noLimit : String(value));
   const stats = launch.stats;
   return (
@@ -290,6 +299,22 @@ function LaunchCard({ launch }: { launch: AgentLaunch }) {
       {launch.state === "paused" && launch.reason && (
         <p className="pause-note" role="status">
           {t.agentPauses[launch.reason] ?? launch.reason}
+          {launch.paused_at && ` ${formatMoment(launch.paused_at)}.`}
+          {dialog !== null && (
+            <>
+              {" "}
+              {p.pauseWho}{" "}
+              {props.canChat ? (
+                <button className="link" type="button" onClick={() => openDialog(dialog)}>
+                  {nameText(launch.pause_who)}
+                </button>
+              ) : (
+                nameText(launch.pause_who)
+              )}
+              .
+            </>
+          )}
+          {!props.canEdit && ` ${p.pauseOwner}`}
         </p>
       )}
       <dl>
@@ -814,10 +839,10 @@ function RunCard(props: { run: AgentRun; canChat: boolean; onReviewed: (run: Age
       <header>
         {props.canChat ? (
           <button className="link" type="button" onClick={() => openDialog(run.dialog_id)}>
-            {run.who}
+            {nameText(run.who)}
           </button>
         ) : (
-          <b>{run.who}</b>
+          <b>{nameText(run.who)}</b>
         )}
         <span className="muted num">{formatMoment(run.created_at)}</span>
         <span className="badges">

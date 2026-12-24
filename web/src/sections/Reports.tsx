@@ -11,7 +11,7 @@ import {
   useSize,
   useToday,
 } from "../hooks";
-import { tilePlace } from "../dayViews";
+import { planMonth, tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { useKept } from "../place";
 import { saveFile } from "../prices";
@@ -158,7 +158,10 @@ export default function Reports({ me }: { me: Me }) {
   const openSection = useContext(OpenSection);
   const [setup, setSetup] = useState<ReportSetup | null>(null);
   // Панель, которую назвали адрес страницы или плитка дня.
-  const wanted = useRef(useContext(StartView));
+  const start = useContext(StartView);
+  // Плитка дня открывает план сразу на его месяце.
+  const [planned, setPlanned] = useState(() => planMonth(start));
+  const wanted = useRef(planned ? "plan" : start);
   const [panel, setPanel] = useState("");
   const [preset, setPreset] = useKept<Preset>("reports.preset", "month");
   const [from, setFrom] = useKept("reports.from", "");
@@ -171,7 +174,7 @@ export default function Reports({ me }: { me: Me }) {
   const [readAgain, retryPanel] = useAgain(setLost);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [dialog, setDialog] = useState<"" | "plan" | "rules">("");
+  const [dialog, setDialog] = useState<"" | "plan" | "rules">(planned ? "plan" : "");
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
   // Период, который выбран сейчас: новый день сдвигает «Этот месяц», а свой период стоит.
@@ -220,6 +223,7 @@ export default function Reports({ me }: { me: Me }) {
 
   function closed(changed: boolean) {
     setDialog("");
+    setPlanned(null);
     if (changed) setTurn((value) => value + 1);
   }
 
@@ -334,8 +338,12 @@ export default function Reports({ me }: { me: Me }) {
           )}
         </div>
       )}
-      {dialog === "plan" && shown && (
-        <PlanWindow month={`${shown.end.slice(0, 8)}01`} onClose={closed} />
+      {dialog === "plan" && setup && (planned || shown) && (
+        <PlanWindow
+          month={planned ?? `${shown?.end.slice(0, 8)}01`}
+          today={setup.today}
+          onClose={closed}
+        />
       )}
       {dialog === "rules" && setup && <BonusGrids today={setup.today} onClose={closed} />}
       {error && <ErrorLine text={error} />}

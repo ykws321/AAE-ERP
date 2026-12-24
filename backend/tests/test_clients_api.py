@@ -1,12 +1,17 @@
 """Раздел «Клиенты»: права, поиск, карточка и 3 шага загрузки из файла."""
 
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.clients import service
 from apps.clients.models import Client, Contact, ImportBatch
+from apps.deals.models import Deal, Rhythm
 
 from .conftest import do_login, post_json
 from .test_clients_importer import HEADER, xlsx
@@ -162,7 +167,7 @@ def test_upload_reads_every_sheet_and_plans_rows(client, head):
     }
     assert body["stats"] == {
         "rows": 5, "new": 4, "merge_existing": 0, "merge_file": 1, "skip": 0, "phones": 6,
-        "problems": {"no_phone": 2, "bad_phone": 1, "possible_duplicate": 1},
+        "problems": {"unknown_manager": 2, "no_phone": 2, "bad_phone": 1, "possible_duplicate": 1},
     }  # fmt: skip
     rows = body["rows"]
     assert [(row["sheet"], row["number"], row["action"]) for row in rows] == [
@@ -172,10 +177,13 @@ def test_upload_reads_every_sheet_and_plans_rows(client, head):
         ("Алматы", 6, "new"),
         ("Астана", 2, "new"),
     ]
-    assert (rows[1]["matched_by"], rows[1]["parsed"]["target_text"]) == ("phone", "Алматы строка 2")
+    assert (rows[1]["matched_by"], rows[1]["parsed"]["target_text"]) == (
+        "phone",
+        "Алматы, строка 2",
+    )
     assert (rows[3]["problems"], rows[3]["parsed"]["target_text"]) == (
         ["bad_phone", "no_phone", "possible_duplicate"],
-        "Алматы строка 4",
+        "Алматы, строка 4",
     )
     assert rows[4]["parsed"]["city"] == "Астана"
     assert Client.objects.count() == 0  # проверка не пишет клиентов
@@ -184,7 +192,9 @@ def test_upload_reads_every_sheet_and_plans_rows(client, head):
 def test_commit_creates_clients_and_keeps_every_text(client, head):
     body = commit(client, upload(client).json()["id"]).json()
     assert body["status"] == "committed"
-    assert body["stats"]["result"] == {"created": 4, "updated": 0, "unchanged": 0, "skipped": 0}
+    assert body["stats"]["result"] == {
+        "created": 4, "updated": 0, "unchanged": 0, "skipped": 0, "merged": 0, "pairs": 1,
+    }  # fmt: skip
     daisy = Client.objects.get(name='ТОО "Ромашка"')
     assert (daisy.city, daisy.status, daisy.status_text) == ("Алматы", "active", "Работаем")
     assert (daisy.contact_person, daisy.address) == ("Айгуль - технолог", "ул. Абая 5")
@@ -199,7 +209,7 @@ def test_commit_creates_clients_and_keeps_every_text(client, head):
     assert daisy.note.split("\n") == [
         "дозвон",
         "второй номер",
-        "Из файла (Алматы строка 3): название «Ромашка (склад)»; деятельность «склад»; "
+        "Из файла (Алматы, строка 3): название «Ромашка (склад)»; деятельность «склад»; "
         "статус «Отказ»; контакт «Олег»; менеджер «Тимур»",
     ]
     lily = Client.objects.get(name="Лютик")
@@ -224,7 +234,10 @@ def test_second_upload_of_the_same_file_changes_nothing(client, head):
     second = upload(client).json()
     assert (second["stats"]["new"], second["stats"]["merge_existing"]) == (0, 5)
     result = commit(client, second["id"]).json()["stats"]["result"]
-    assert result == {"created": 0, "updated": 0, "unchanged": 4, "skipped": 0}
+    # Вопрос о похожих уже стоит с первой загрузки: вторая его не повторяет.
+    assert result == {
+        "created": 0, "updated": 0, "unchanged": 4, "skipped": 0, "merged": 0, "pairs": 0,
+    }  # fmt: skip
     assert (Client.objects.count(), Contact.objects.count()) == before
     assert list(Client.objects.order_by("id").values_list("note", flat=True)) == notes
 
@@ -239,7 +252,9 @@ def test_commit_fills_empty_fields_and_keeps_filled_ones(client, head):
     assert body["stats"]["merge_existing"] == 2
     assert body["rows"][0]["parsed"]["target_text"] == "Ромашка"
     result = commit(client, body["id"]).json()["stats"]["result"]
-    assert result == {"created": 3, "updated": 1, "unchanged": 0, "skipped": 0}
+    assert result == {
+        "created": 3, "updated": 1, "unchanged": 0, "skipped": 0, "merged": 0, "pairs": 1,
+    }  # fmt: skip
     old.refresh_from_db()
     assert (old.name, old.city, old.status) == ("Ромашка", "Астана", "waiting")  # не меняем
     assert (old.activity, old.address) == ("кондитерский цех", "ул. Абая 5")  # заполняем
@@ -361,7 +376,108 @@ def test_large_file_is_refused(client, head, monkeypatch):
 def test_only_problem_rows_can_be_read(client, head):
     batch_id = upload(client).json()["id"]
     rows = client.get(f"{IMPORTS}/{batch_id}", {"only_problems": "true"}).json()["rows"]
-    assert [(row["sheet"], row["number"]) for row in rows] == [("Алматы", 4), ("Алматы", 6)]
+    # Строки 2 и 3: менеджера из файла среди сотрудников нет.
+    places = [("Алматы", number) for number in (2, 3, 4, 6)]
+    assert [(row["sheet"], row["number"]) for row in rows] == places
+
+
+def test_manager_of_the_file_is_a_person_of_the_crm(client, head, make_user):
+    """«Дана» в файле — Дана Ким в CRM: в карточке её полное имя. Кого CRM не нашла, она называет
+    до загрузки (T62, круг 77)."""
+    make_user("dana@aae.kz", role=Role.MANAGER, first_name="Дана", last_name="Ким")
+    make_user("off@aae.kz", role=Role.MANAGER, first_name="Асхат", last_name="Юсупов",
+              is_active=False)  # fmt: skip
+    for number in (1, 2):
+        make_user(
+            f"r{number}@aae.kz", role=Role.MANAGER, first_name="Руслан", last_name=f"Р{number}"
+        )
+    titles = ["Название", "Телефон", "Менеджер", "Дата последнего контакта",
+              "Дата следующего контакта"]  # fmt: skip
+    book = {"Алматы": [
+        titles,
+        ["Первая", "87010000011", "дана", "12.11.2026", "05.01.2027 позвонить"],
+        ["Вторая", "87010000012", "Ким Дана", "31.02.2026", None],
+        ["Третья", "87010000013", "Асхат", "не берёт трубку", None],
+        ["Четвёртая", "87010000014", "Руслан", None, "30.02.2027 позвонить"],
+        ["Пятая", "87010000015", None, None, "позвонить"],
+    ]}  # fmt: skip
+    body = upload(client, book).json()
+    found = {row["parsed"]["name"]: (row["parsed"]["manager"], row["problems"])
+             for row in body["rows"]}  # fmt: skip
+    assert found == {
+        "Первая": ("Дана Ким", []),
+        "Вторая": ("Дана Ким", ["bad_date"]),  # такой даты нет: текст ушёл в заметку
+        "Третья": ("Асхат", ["unknown_manager"]),  # отключён
+        "Четвёртая": ("Руслан", ["bad_date", "unknown_manager"]),  # Русланов двое
+        "Пятая": ("", []),
+    }
+    commit(client, body["id"])
+    saved = Client.objects.get(name="Вторая")
+    assert (saved.manager_name, saved.last_contact_on, saved.note) == (
+        "Дана Ким", None, "Последний контакт: 31.02.2026")  # fmt: skip
+
+
+def test_import_says_what_it_merged(client, head):
+    """Загрузка ищет одинаковых и сливает их: окно молчало, и клиент «пропадал» (T62, круг 77)."""
+    for name in ("Астра", "Астра Плюс"):
+        Client.objects.create(name=name, name_key=name.lower(), email="astra@example.kz")
+    body = upload(client).json()
+    result = commit(client, body["id"]).json()["stats"]["result"]
+    assert (result["merged"], result["pairs"]) == (1, 1)
+    # Окно открыли заново: итог тот же.
+    assert client.get(f"{URL}/imports/{body['id']}").json()["stats"]["result"] == result
+
+
+def test_empty_name_is_nobody():
+    assert service._same_person("", {1: "Дана Ким"}) is None
+
+
+def test_list_is_picked_by_manager(client, head, make_user):
+    """Клиенты 1 менеджера, свои и без менеджера: так, как менеджер стоит в колонке (круг 77)."""
+    dana = make_user("dana@aae.kz", role=Role.MANAGER, first_name="Дана", last_name="Ким")
+    timur = make_user("timur@aae.kz", role=Role.MANAGER, first_name="Тимур", last_name="Ли")
+    rows = {}
+    for name, text, owner in (
+        ("По имени", "Дана", None), ("По сделке", "", dana), ("Чужая", "Тимур Ли", dana),
+        ("Ничья", "", None), ("Бывший", "Асхат", None), ("Тимура", "", timur),
+    ):  # fmt: skip
+        rows[name] = Client.objects.create(name=name, name_key=name.lower(), manager_name=text)
+        if owner:
+            Deal.objects.create(client=rows[name], funnel="new_client", stage="offer", owner=owner,
+                                stage_at=timezone.now())  # fmt: skip
+
+    def picked(**query):
+        page = client.get(URL, query).json()
+        assert page["total"] == len(page["items"])
+        return {row["name"] for row in page["items"]}
+
+    page = client.get(URL).json()
+    assert page["managers"] == [{"id": dana.pk, "name": "Дана Ким"},
+                                {"id": timur.pk, "name": "Тимур Ли"}]  # fmt: skip
+    assert picked(owner=dana.pk) == {"По имени", "По сделке"}
+    assert picked(owner=timur.pk) == {"Чужая", "Тимура"}
+    assert picked(owner="none") == {"Ничья"}
+    assert picked(owner=dana.pk, q="сделке") == {"По сделке"}
+    assert picked(q="асхат") == {"Бывший"}  # имя в колонке ищется
+    # «Под риском» и менеджер вместе: оба отбора, а не последний.
+    for name in ("По сделке", "Тимура"):
+        Rhythm.objects.create(client=rows[name], orders=3, last_order_on=date(2026, 1, 5),
+                              threshold_days=15, expected_on=date(2026, 2, 5), days=40,
+                              ratio=Decimal("2.5"), status="risk")  # fmt: skip
+    assert picked(kind="risk") == {"По сделке", "Тимура"}
+    assert picked(kind="risk", owner=dana.pk) == {"По сделке"}
+    assert client.get(URL, {"owner": head.pk + 1000}).status_code == 403
+    # Менеджер выбирает только своих и чужих имён от списка не узнаёт.
+    do_login(client, "dana@aae.kz")
+    assert client.get(URL).json()["managers"] == [{"id": dana.pk, "name": "Дана Ким"}]
+    assert picked(owner=dana.pk) == {"По имени", "По сделке"}
+    for other in (timur.pk, "none", "abc"):
+        assert client.get(URL, {"owner": other}).status_code == 403
+    # Кто сделок не ведёт, выбора не видит.
+    make_user("mark@aae.kz", role=Role.MARKETER)
+    do_login(client, "mark@aae.kz")
+    assert client.get(URL).json()["managers"] == []
+    assert client.get(URL, {"owner": dana.pk}).status_code == 403
 
 
 def test_search_filters_and_paging(client, head):
@@ -405,7 +521,6 @@ def test_import_rows_older_than_30_days_are_deleted(client, head, django_assert_
     from datetime import timedelta
 
     from django.core.management import call_command
-    from django.utils import timezone
 
     from apps.clients.models import ClientAlias, ImportRow
     from apps.jobs import service as jobs
@@ -450,7 +565,6 @@ def test_import_rows_older_than_30_days_are_deleted(client, head, django_assert_
 def test_clients_and_leads_are_split(client, head):
     """S70: вкладка «Лиды» — клиенты с открытой сделкой лида; «Клиенты» — остальные."""
     from apps.deals import service as deals
-    from apps.deals.models import Deal
 
     lead = Client.objects.create(name="Проба лид", name_key="проба лид")
     Client.objects.create(name="Проба клиент", name_key="проба клиент")
@@ -473,11 +587,6 @@ def test_clients_and_leads_are_split(client, head):
 
 def test_risk_view_lists_clients_out_of_rhythm_worst_first(client, head, make_user):
     """T62: плитка «Клиенты под риском» ведёт в список этих клиентов: худший ритм сверху."""
-    from datetime import date
-    from decimal import Decimal
-
-    from apps.deals.models import Rhythm
-
     for name, status, ratio, days in (
         ("Проба риск", "risk", "1.2", 18),
         ("Проба уснул", "sleeping", "3.1", 47),

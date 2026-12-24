@@ -37,7 +37,13 @@ export type Client = {
   rhythm: { days: number; threshold: number; status: string; agreed: Agreed | null } | null;
 };
 
-export type ClientPage = { total: number; cities: string[]; items: Client[] };
+export type ClientPage = {
+  total: number;
+  cities: string[];
+  // Чьих клиентов можно выбрать: менеджеру — своих, отделу — любого продавца (T62, круг 77).
+  managers: { id: number; name: string }[];
+  items: Client[];
+};
 
 export type ImportRow = {
   position: number;
@@ -50,6 +56,7 @@ export type ImportRow = {
     name: string;
     city: string;
     contact: string;
+    manager: string;
     phones: { number: string; kind: string; label: string }[];
     target_text: string;
   };
@@ -63,7 +70,15 @@ export type ImportStats = {
   skip: number;
   phones: number;
   problems: Record<string, number>;
-  result?: { created: number; updated: number; unchanged: number; skipped: number };
+  // merged — одинаковых слила CRM, pairs — новые вопросы о похожих клиентах.
+  result?: {
+    created: number;
+    updated: number;
+    unchanged: number;
+    skipped: number;
+    merged?: number;
+    pairs?: number;
+  };
 };
 
 export type ImportData = {
@@ -323,8 +338,19 @@ export type RoleDay = {
     claims: { count: number; late: number } | null;
     // Разделов сайта в черновике: их публикует этот человек (T62, круг 75).
     site: number | null;
+    // Месяц, чей план ждёт утверждения (T62, круг 77).
+    plan: string | null;
   } | null;
-  agent: { sent: number; handoffs: number; drafts: number } | null;
+  // Месяц без плана: тому, кто составляет план.
+  plan_missing: string | null;
+  // paused — запуски, которые встали на паузу сами; lessons — уроки ждут этого человека.
+  agent: {
+    sent: number;
+    handoffs: number;
+    drafts: number;
+    paused: number;
+    lessons: number;
+  } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;
   // Лист ожидания и воронка отдела: блоки РОП (S49).
@@ -608,6 +634,10 @@ export type AgentLaunch = {
   stop_on_complaint: boolean;
   state: "on" | "paused" | "off";
   reason: string;
+  // Пауза: когда и диалог, из-за которого она встала (T62, круг 77).
+  paused_at: string | null;
+  pause_dialog_id: number | null;
+  pause_who: string;
   created_by: string;
   started_at: string | null;
   updated_at: string;
@@ -1398,6 +1428,8 @@ export interface PlanView {
   month: string;
   status: string;
   lines: PlanLine[];
+  // Цели прошлого месяца: ими начинают новый план (T62, круг 77).
+  before: PlanLine[];
   people: { id: number; name: string; active?: boolean }[];
   groups: string[];
   updated_by: string;
@@ -1896,6 +1928,8 @@ export type Prospect = {
   dialog_id: number | null;
   touched_by: string;
   touched_at: string | null;
+  // Чем кончилось первое касание (T62, круг 77). Касания не было — пусто.
+  outcome: "" | "silent" | "answered" | "ordered";
 };
 
 export type ProspectPage = { items: Prospect[]; total: number };

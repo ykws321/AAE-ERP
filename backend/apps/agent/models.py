@@ -198,6 +198,11 @@ class Launch(models.Model):
     stop_on_complaint = models.BooleanField(default=True)
     state = models.CharField(max_length=10, choices=State.choices, default=State.ON)
     reason = models.CharField("причина паузы", max_length=30, blank=True)
+    # Когда запуск встал на паузу и диалог, из-за которого: жалоба, критичная ошибка (T62).
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_dialog = models.ForeignKey(
+        Dialog, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
     )

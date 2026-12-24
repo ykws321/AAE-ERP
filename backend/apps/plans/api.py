@@ -85,6 +85,8 @@ class PlanOut(Schema):
     month: date
     status: str
     lines: list[LineIO]
+    # Цели прошлого месяца: ими начинают новый план (T62, круг 77).
+    before: list[LineIO]
     people: list[dict[str, Any]]
     groups: list[str]
     updated_by: str
