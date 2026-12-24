@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Bot,
@@ -32,7 +32,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { formatCount } from "./format";
+import { formatCount, fullName } from "./format";
 import { browserStore } from "./browser";
 import {
   ApiError,
@@ -56,7 +56,7 @@ import type { ChatStart } from "./types";
 import {
   MenuCodes,
   CardTurn,
-  ClaimsWait,
+  Waits,
   OpenClient,
   OpenDialog,
   OpenOrder,
@@ -76,6 +76,7 @@ import {
   useCurrentInView,
   usePickedInView,
   useClaimsWait,
+  useFilesDue,
   useReveal,
   useUnread,
 } from "./hooks";
@@ -573,16 +574,22 @@ function ViewList({ views, kind }: { views: SectionViews; kind: "column" | "chip
   );
 }
 
-// Что ждёт сотрудника: непрочитанные диалоги у «Сообщений» (T66), претензии у «Претензий». Раздел
-// стоит в «Ещё» или в свёрнутой группе — число видно на ней.
+// Что ждёт сотрудника: непрочитанные диалоги у «Сообщений» (T66), претензии у «Претензий»,
+// документы с истекающим сроком у «Документов». Раздел стоит в «Ещё» или в свёрнутой группе —
+// число видно на ней.
 function NavCount({ codes }: { codes: string[] }) {
   const unread = useContext(Unread);
-  const waiting = useContext(ClaimsWait);
+  const waits = useContext(Waits);
   const chat = codes.includes("chat") ? unread : 0;
-  const claims = codes.includes("claims") ? waiting : 0;
-  const count = chat + claims;
+  const claims = codes.includes("claims") ? waits.claims : 0;
+  const files = codes.includes("documents") ? waits.files : 0;
+  const count = chat + claims + files;
   if (!count) return null;
-  const label = [chat && t.chat.unreadDialogs(chat), claims && t.claims.waitYou(claims)]
+  const label = [
+    chat && t.chat.unreadDialogs(chat),
+    claims && t.claims.waitYou(claims),
+    files && t.library.dueCount(files),
+  ]
     .filter(Boolean)
     .join(". ");
   return (
@@ -632,14 +639,14 @@ function Account(props: {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   const letter = (props.me.first_name || props.me.email).slice(0, 1).toUpperCase();
-  const name = [props.me.first_name, props.me.last_name].filter(Boolean).join(" ");
+  const name = fullName(props.me);
   return (
     <div className={props.className}>
       <button
         className={props.wide ? "who-line" : "avatar"}
         type="button"
-        aria-label={`${t.shell.account}: ${props.me.email}, ${props.role}`}
-        title={`${props.me.email}\n${props.role}`}
+        aria-label={`${t.shell.account}: ${name || props.me.email}, ${props.role}`}
+        title={`${name || props.me.email}\n${props.role}`}
         aria-haspopup="true"
         aria-expanded={anchor !== null}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
@@ -659,7 +666,8 @@ function Account(props: {
       {anchor && (
         <Flyout anchor={anchor} label={t.shell.account} onClose={close}>
           <p className="flyout-who">
-            <b>{props.me.email}</b>
+            <b>{name || props.me.email}</b>
+            {name && <span>{props.me.email}</span>}
             <span>{props.role}</span>
           </p>
           <button
@@ -970,6 +978,9 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const canChat = me.menu.includes("chat") && me.actions.includes("chat.work");
   const [unread, tellUnread] = useUnread(section !== "chat", canChat);
   const claims = useClaimsWait(!me.viewed && me.menu.includes("claims"));
+  const keepsFiles = me.menu.includes("documents") && me.actions.includes("library.edit");
+  const files = useFilesDue(!me.viewed && keepsFiles);
+  const waits = useMemo(() => ({ claims, files }), [claims, files]);
   const tab = t.shell.tabName(sectionName(section, me.role), title, unread);
   useEffect(() => {
     const before = document.title;
@@ -1000,7 +1011,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
 
   return (
     <Unread.Provider value={unread}>
-      <ClaimsWait.Provider value={claims}>
+      <Waits.Provider value={waits}>
         {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
           там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя.
           Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
@@ -1214,7 +1225,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
             />
           )}
         </div>
-      </ClaimsWait.Provider>
+      </Waits.Provider>
     </Unread.Provider>
   );
 }

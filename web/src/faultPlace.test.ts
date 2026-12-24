@@ -111,6 +111,8 @@ describe("сторож места ошибки", () => {
       "ClientCard.tsx ClientCard",
       "ClientCard.tsx ClientCard",
       "Documents.tsx Documents",
+      // «Новый файл стоит на месте прежнего»: строка вверху нового окна, а не у строки списка.
+      "Documents.tsx FileEditor",
       "OrderWindow.tsx ActionWindow",
       "PriceIndustries.tsx Hints",
       "Site.tsx ProductForm",

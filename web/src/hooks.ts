@@ -361,6 +361,21 @@ export function useClaimsWait(has: boolean): number {
   return count;
 }
 
+// Срок документа выходил молча: агент переставал его предлагать, а клиент просил сертификат, которого
+// уже нет (T62, круг 79). Файл заменили — число меняется сразу.
+export const FILES_MS = 30 * 60_000;
+const FILES_EVENT = "aae-files";
+export const filesMoved = () => void window.dispatchEvent(new Event(FILES_EVENT));
+export function useFilesDue(has: boolean): number {
+  const [count, setCount] = useState(0);
+  const load = useCallback(
+    () => getJson<{ count: number }>("/api/v1/library/due").then((data) => data.count),
+    [],
+  );
+  useCounter(has, load, FILES_MS, setCount, FILES_EVENT);
+  return count;
+}
+
 // Число в меню: читается сразу, по часам, при возврате во вкладку и в сеть, по событию.
 function useCounter(
   on: boolean,

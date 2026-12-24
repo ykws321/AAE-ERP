@@ -1,4 +1,5 @@
-import { DOT } from "../format";
+import { askFirst } from "../ask";
+import { DOT, quoted } from "../format";
 import { useEffect, useState } from "react";
 import { FileText, Search } from "lucide-react";
 import { getJson } from "../api";
@@ -47,6 +48,12 @@ export default function LibraryWindow(props: {
     } else if (picked.length < MAX_FILES) {
       setPicked([...picked, file]);
     }
+  }
+
+  async function send() {
+    const old = picked.filter((file) => file.expired).map((file) => quoted(file.title));
+    if (old.length > 0 && !(await askFirst(t.chat.expiredAsk(old.join(", "))))) return;
+    props.onSend(picked);
   }
 
   const rows = [
@@ -104,9 +111,15 @@ export default function LibraryWindow(props: {
                 <span className="price-name">
                   {file.title}
                   <small>
-                    {[t.libraryKinds[file.kind], validLine(file), t.chat.size(file.size)]
-                      .filter(Boolean)
-                      .join(DOT)}
+                    {[t.libraryKinds[file.kind], t.chat.size(file.size)].join(DOT)}
+                    {file.valid_until && (
+                      <>
+                        {DOT}
+                        <span className={file.expired ? "late-line" : undefined}>
+                          {validLine(file)}
+                        </span>
+                      </>
+                    )}
                   </small>
                 </span>
               </label>
@@ -121,7 +134,7 @@ export default function LibraryWindow(props: {
             className="primary"
             type="button"
             disabled={picked.length === 0}
-            onClick={() => props.onSend(picked)}
+            onClick={() => void send()}
           >
             {t.chat.librarySend(picked.length)}
           </button>

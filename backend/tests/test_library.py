@@ -133,6 +133,72 @@ def test_documents_section_uploads_edits_and_archives(client, people, settings, 
     assert {"library.uploaded", "library.archived"} <= actions
 
 
+def test_document_asks_for_a_new_one_before_it_expires(client, people):
+    """Срок сертификата выходил молча: агент переставал его предлагать, а человек, который ведёт
+    базу, узнавал об этом от клиента (T62)."""
+    keeper = people["keeper"]
+    chat.login(client, keeper)
+    today = timezone.localdate()
+    goods = [product(), product("Сахар", "П-2")]
+    left = {"вышел": -1, "сегодня": 0, "скоро": 30, "нескоро": 31}
+    ids = {}
+    for number, (title, days) in enumerate(left.items()):
+        made = put(client, f"{number}.pdf", PDF + bytes([number]), title=title, kind="quality")
+        ids[title] = made.json()["id"]
+        post_json(client, f"{LIB}/{ids[title]}", {
+            "valid_until": str(today + timedelta(days=days)), "note": "партии 2026 года",
+            "product_ids": [row.pk for row in goods]})  # fmt: skip
+    ids["без срока"] = put(client, "p.png", PNG, title="без срока").json()["id"]
+
+    def due(**query):
+        page = client.get(LIB, {"due": "true", **query}).json()
+        return page["total"], [row["title"] for row in page["items"]]
+
+    assert due() == (3, ["вышел", "сегодня", "скоро"])  # ближайший срок сверху
+    assert due(q="вышел") == (1, ["вышел"])
+    assert client.get(f"{LIB}/due").json() == {"count": 3}
+    marks = {row["title"]: (row["expired"], row["soon"]) for row in client.get(LIB).json()["items"]}
+    assert marks == {
+        "вышел": (True, False),
+        "сегодня": (False, True),
+        "скоро": (False, True),
+        "нескоро": (False, False),
+        "без срока": (False, False),
+    }
+
+    # Новый файл встаёт на место прежнего: заново вносить товары не нужно.
+    file = SimpleUploadedFile("новый.pdf", PDF + b"next")
+    answer = client.post(f"{LIB}/{ids['вышел']}/replace", {"file": file})
+    assert answer.status_code == 200, answer.content
+    made = answer.json()
+    assert made["id"] not in ids.values()
+    assert (made["title"], made["kind"], made["note"], made["valid_until"], made["name"]) == (
+        "вышел", "quality", "партии 2026 года", None, "новый.pdf")  # fmt: skip
+    assert {row["name"] for row in made["products"]} == {row.name for row in goods}
+    assert LibraryFile.objects.get(pk=ids["вышел"]).archived_at is not None
+    assert due() == (2, ["сегодня", "скоро"])
+    log = AuditLog.objects.filter(action__startswith="library.").order_by("-id")[:2]
+    assert {(row.action, row.object_id) for row in log} == {
+        ("library.uploaded", str(made["id"])), ("library.archived", str(ids["вышел"]))}  # fmt: skip
+
+    # Отказ ничего не меняет: такой файл уже есть, прежний в архиве, файла нет.
+    def swap(file_id, data=PDF + b"other"):
+        file = SimpleUploadedFile("a.pdf", data)
+        reply = client.post(f"{LIB}/{file_id}/replace", {"file": file})
+        return reply.status_code, reply.json()["error"]
+
+    count = LibraryFile.objects.count()
+    assert swap(ids["сегодня"], PDF + b"next") == (409, "file_exists")
+    assert swap(ids["вышел"]) == (409, "file_archived")
+    assert swap(999999) == (404, "not_found")
+    assert LibraryFile.objects.count() == count and due()[0] == 2
+
+    # Базу ведёт не каждый: менеджер числа и замены не получает.
+    chat.login(client, people["manager"])
+    assert client.get(f"{LIB}/due").status_code == 403
+    assert swap(ids["сегодня"]) == (403, "forbidden")
+
+
 def test_manager_sends_a_file_from_the_library(client, people, gw, settings):
     item = service.upload(name="Фото муки.png", data=PNG, kind="photo", actor=people["tech"])
     archived = service.upload(name="Старый прайс.pdf", data=PDF, kind="price",

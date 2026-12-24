@@ -254,12 +254,24 @@ def test_wrong_password_stops_reading_and_says_why(client, staff, box):
         service._mail_job({})
     channel = Channel.objects.get()
     assert (channel.state, channel.link_error) == ("failed", "mail_login")
+    assert channel.lost_at is not None  # «Мой день» скажет: письма не приходят (T62)
     # Сервер не ответил: чтение остаётся, следующий проход попробует снова.
-    Channel.objects.update(state="working")
+    Channel.objects.update(state="working", lost_at=None)
     box.error = mail.MailError("mail_unreachable", retry=True)
     with pytest.raises(jobs.Failed):
         service._mail_job({})
-    assert Channel.objects.get().state == "working"
+    lost = Channel.objects.get().lost_at
+    assert Channel.objects.get().state == "working" and lost is not None
+    with pytest.raises(jobs.Failed):
+        service._mail_job({})
+    assert Channel.objects.get().lost_at == lost  # время первой потери
+    box.error = None
+    service._mail_job({})
+    assert Channel.objects.get().lost_at is None
+    # Ящик отключил человек.
+    post_json(client, f"{CHAT}/channels/{channel_id}/logout")
+    channel = Channel.objects.get()
+    assert (channel.state, channel.lost_at) == ("stopped", None)
 
 
 @pytest.fixture

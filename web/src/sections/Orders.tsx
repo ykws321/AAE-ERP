@@ -40,7 +40,7 @@ const API = "/api/v1/orders";
 const o = t.orders;
 type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
-const ALARMS = ["overdue", "ship_late", "reserve_released", "returned", "missing"];
+const ALARMS = ["overdue", "ship_late", "reserve_released", "returned", "missing", "onec_failed"];
 
 // Отметки заказа: поводы, резерв, срок оплаты, возврат от РОП.
 // Повод уже назвал беду — отметка о ней же второй раз не нужна.

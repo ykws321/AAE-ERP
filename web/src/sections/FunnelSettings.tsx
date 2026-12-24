@@ -46,7 +46,32 @@ const shown = (value: number | string) => String(value).replace(".", ",");
 const rhythmOf = (data: Settings): Record<string, string> =>
   Object.fromEntries(Object.entries(data.rhythm).map(([key, value]) => [key, shown(value)]));
 
+function rhythmHint(data: Settings, key: string): string {
+  const [usual, limit] = [shown(data.rhythm_default[key]), data.limits?.[key]];
+  return limit ? s.defaultRange(usual, shown(limit[0]), shown(limit[1])) : s.defaultValue(usual);
+}
+
 type Row = { funnel: string; stage: string; default: number | null; value: string; unit: string };
+
+const STAGE_MAX = 90 * 1440; // предел сервера: deals.MAX_STAGE_MINUTES
+
+// Что не так и в каком поле. «Проверьте поле» не помогало: полей в окне больше 30 (T62).
+function fault(rows: Row[], rhythm: Record<string, string>, limits: Settings["limits"]): string {
+  for (const row of rows) {
+    const minutes = join(row.value, row.unit);
+    const bad = minutes === null ? row.value !== "" : minutes < 1 || minutes > STAGE_MAX;
+    if (bad) return s.badStage(stageName(row.funnel, row.stage));
+  }
+  for (const [key, [low, high]] of Object.entries(limits ?? {})) {
+    const value = Number(cleanNumber(rhythm[key]) || NaN);
+    const whole = key === "factor" ? Number((value * 10).toFixed(6)) : value;
+    if (!Number.isInteger(whole) || value < low || value > high)
+      return s.badRhythm(t.rhythmFields[key] ?? key, shown(low), shown(high));
+  }
+  if (Number(rhythm.min_days) > Number(rhythm.max_days))
+    return s.badOrder(t.rhythmFields.min_days, t.rhythmFields.max_days);
+  return "";
+}
 
 // Настройки воронок без программиста: сроки этапов и параметры ритма (S24).
 export default function FunnelSettings({ onClose }: { onClose: () => void }) {
@@ -56,7 +81,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState("");
 
   function show(next: Settings) {
     setData(next);
@@ -76,9 +101,11 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
 
   async function save() {
     if (!data) return;
+    const wrong = fault(rows, rhythm, data.limits);
+    setError(wrong);
+    if (wrong) return setDone("");
     setBusy(true);
-    setError("");
-    setDone(false);
+    setDone("");
     try {
       // Уходят только изменённые строки: срок, который в это время сменил другой, цел (D-236).
       const was = data.stages.map((row) => join(split(row.minutes).value, split(row.minutes).unit));
@@ -98,7 +125,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
       };
       show(await postJson<Settings>(API, body));
       windowSaved();
-      setDone(true);
+      setDone(Object.keys(body.rhythm).length > 0 ? s.savedRhythm : s.saved);
     } catch (problem) {
       setError(problemText(problem));
     } finally {
@@ -174,7 +201,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
               <label className="settings-row rhythm-row" key={key}>
                 <span>
                   {t.rhythmFields[key] ?? key}
-                  <small>{s.defaultValue(shown(data.rhythm_default[key]))}</small>
+                  <small>{rhythmHint(data, key)}</small>
                 </span>
                 <input
                   className="num"
@@ -189,7 +216,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {data && error && <ErrorLine text={error} />}
-      <NoteLine note={done ? { ok: true, text: s.saved } : null} />
+      <NoteLine note={done ? { ok: true, text: done } : null} />
       {edit && (
         <div className="actions">
           <button className="primary compact" type="button" disabled={busy} onClick={save}>

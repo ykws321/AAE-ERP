@@ -949,8 +949,19 @@ MUTATIONS = [
         "    weeks = week_sums(days, today - timedelta(days=1), BASE_WEEKS)",
         "    weeks = week_sums(days, today, BASE_WEEKS)",
     ),
-    # Прогноз и закуп (S57, D-102): сезон от года, закуп вверх до целого, окно ритма, права.
-    ("apps/reports/forecast.py", "    if len(per_month) < 12:\n        return {}\n", ""),
+    # Прогноз и закуп (S57, D-102): сезон от 24 полных месяцев, рост — не сезон, ошибка — к
+    # выручке (D-272); закуп вверх до целого, окно ритма, права.
+    (
+        "apps/reports/forecast.py",
+        "        if month < first:\n            return {}\n",
+        "",
+    ),
+    (
+        "apps/reports/forecast.py",
+        "around = sum(rate for _, rate in months[place - 6 : place + 6]) / 12",
+        "around = sum(rate for _, rate in months) / 24",
+    ),
+    ("apps/reports/forecast.py", "    fact = sum(weeks[BASE_WEEKS:])", "    fact = sum(weeks)"),
     (
         "apps/reports/forecast.py",
         "quantize(Decimal(1), rounding=ROUND_CEILING)",

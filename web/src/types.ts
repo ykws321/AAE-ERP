@@ -383,6 +383,7 @@ export type FunnelSettings = {
   stages: { funnel: string; stage: string; default: number | null; minutes: number | null }[];
   rhythm: Record<string, string | number>;
   rhythm_default: Record<string, string | number>;
+  limits?: Record<string, [number, number]>; // от и до; прежний сервер их не отдаёт
   can_edit: boolean;
 };
 
@@ -434,6 +435,8 @@ export type ChatChannel = {
   mail_login: string;
   mail_password_set: boolean;
   link_error: string;
+  // Связи нет с этого времени, и отключил номер не человек: сообщения клиентов не приходят (T62).
+  lost_at?: string | null;
   ig_username: string;
   // Сколько раз номер написал первым: сегодня и за 7 дней (S76).
   first_today: number;
@@ -442,9 +445,11 @@ export type ChatChannel = {
   label: number;
 };
 
-// Номер на паузе: строка для экрана «Мой день».
+// Номер на паузе и номер без связи: строки экрана «Мой день».
 export type ChatAlerts = {
   items: { channel_id: number; title: string; reason: string; paused_at: string }[];
+  // Поле новее открытой вкладки сервера: на время обновления его может не быть (D-218).
+  lost?: { channel_id: number; title: string; kind: string; lost_at: string }[];
 };
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };
@@ -523,6 +528,7 @@ export type LibraryFile = {
   note: string;
   valid_until: string | null;
   expired: boolean;
+  soon?: boolean; // срок выйдет за 30 дней: пора менять документ (T62)
   products: { id: number; name: string }[];
   name: string;
   mime: string;

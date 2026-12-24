@@ -118,6 +118,7 @@ DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
 ATTENTION = (
     "returned",
     "missing",
+    "onec_failed",
     "draft",
     "approve",
     "make_documents",
@@ -1780,7 +1781,14 @@ def attention(user) -> list[dict]:
         mine = rows.filter(owner=user)
         add("returned", mine.filter(stage=Stage.DRAFT).exclude(approval_note=""))
         add("missing", mine.filter(_has_missing(), stage__in=HELD, shipped_at=None))
-        add("draft", mine.filter(stage=Stage.DRAFT, approval_note=""))
+    # 1С отказала через минуты после нажатия: человек уже ушёл из заказа и ждал накладную (T62).
+    if has_action(user, "orders.onec_sale"):
+        refused = rows.filter(pk__in=onec.refused_sales(), stage__in=HELD, shipped_at=None)
+        if not has_action(user, "orders.documents"):
+            refused = refused.filter(owner=user)
+        add("onec_failed", refused)
+    if has_action(user, "orders.work"):
+        add("draft", rows.filter(owner=user, stage=Stage.DRAFT, approval_note=""))
     if has_action(user, "orders.approve"):
         add("approve", rows.filter(stage=Stage.CHECK))
     if has_action(user, "orders.documents"):

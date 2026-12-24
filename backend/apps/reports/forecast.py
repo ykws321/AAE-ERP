@@ -18,8 +18,11 @@ BASE_WEEKS = 8
 TEST_WEEKS = 8
 # Коридор прогноза: 80 % недель попадают в него при нормальном разбросе.
 Z80 = 1.2816
-# Сезон: месячный индекс считается, только когда история не короче года.
-SEASON_DAYS = 365
+# Сезон: месячный индекс считается, только когда есть 24 полных месяца истории. В 1 годе сезон
+# не отличить от роста: зима до запуска CRM и лето после него дали «сезон» 1,9 и 0,1 (T62).
+SEASON_MONTHS = 24
+# Столько дней истории хватает на 24 полных месяца при любом сегодняшнем числе.
+HISTORY_DAYS = 2 * 366 + 31
 # Спрос по товару: 12 недель истории, из них 4 последние — «сейчас».
 DEMAND_WEEKS = 12
 RECENT_WEEKS = 4
@@ -70,28 +73,30 @@ def _spread(values: list[Decimal]) -> float:
 
 
 def season(days: dict[date, Decimal], end: date, first: date | None) -> dict[int, float]:
-    """Индекс месяца: средняя дневная выручка месяца ÷ средняя дневная выручка года.
+    """Индекс месяца: его дневная выручка ÷ средняя за 12 месяцев вокруг него. Рост компании
+    входит в обе части и сокращается: в индексе остаётся только сезон.
 
-    Нужна история от года: иначе индекса нет и сезон не меняет прогноз. Берутся полные
-    месяцы последних 2 лет до end."""
-    if first is None or (end - first).days < SEASON_DAYS:
+    Нужны 24 последних полных месяца: иначе индекса нет и сезон не меняет прогноз."""
+    if first is None:
         return {}
-    start = max(first, end - timedelta(days=2 * SEASON_DAYS))
-    per_month: dict[int, list[float]] = defaultdict(list)
-    month = date(start.year, start.month, 1)
-    if month < start:
-        month = _next_month(month)
-    while _next_month(month) - timedelta(days=1) <= end:
-        upto = _next_month(month)
+    months: list[tuple[int, float]] = []
+    upto = date(end.year, end.month, 1)
+    if _next_month(upto) - timedelta(days=1) <= end:
+        upto = _next_month(upto)
+    for _ in range(SEASON_MONTHS):
+        month = (upto - timedelta(days=1)).replace(day=1)
+        if month < first:
+            return {}
         total = sum((days.get(month + timedelta(days=step), Decimal(0))
                      for step in range((upto - month).days)), Decimal(0))  # fmt: skip
-        per_month[month.month].append(float(total) / (upto - month).days)
-        month = upto
-    if len(per_month) < 12:
-        return {}
-    rates = {number: sum(values) / len(values) for number, values in per_month.items()}
-    mean = sum(rates.values()) / 12
-    return {number: (rate / mean if mean else 1.0) for number, rate in rates.items()}
+        months.insert(0, (month.month, float(total) / (upto - month).days))
+        upto = month
+    index = {}
+    for place in range(6, SEASON_MONTHS - 6):  # у этих 12 месяцев есть полный год вокруг
+        around = sum(rate for _, rate in months[place - 6 : place + 6]) / 12
+        number, rate = months[place]
+        index[number] = rate / around if around else 1.0
+    return index
 
 
 def _next_month(day: date) -> date:
@@ -144,19 +149,19 @@ def outlook_start(today: date) -> date:
 
 
 def error(days: dict[date, Decimal], end: date) -> Decimal | None:
-    """Средняя ошибка прогноза недели, %: 8 прошлых недель против средней из 8 недель перед
-    каждой. Неделя без выручки не входит. Нет ни 1 такой недели — нет числа."""
+    """Ошибка прогноза недели, %: 8 прошлых недель против средней из 8 недель перед каждой.
+    Сумма промахов ÷ сумма выручки этих недель.
+
+    Среднее из процентов каждой недели не годится: 1 праздничная неделя с малой выручкой давала
+    «681 %» при обычной ошибке 20–30 % (T62). Выручки за 8 недель нет — нет числа."""
     weeks = week_sums(days, end, TEST_WEEKS + BASE_WEEKS)
-    errors = []
+    missed = Decimal(0)
     for place in range(BASE_WEEKS, len(weeks)):
-        fact = weeks[place]
-        if fact <= 0:
-            continue
-        base = sum(weeks[place - BASE_WEEKS : place]) / BASE_WEEKS
-        errors.append(abs(fact - base) / fact)
-    if not errors:
+        missed += abs(weeks[place] - sum(weeks[place - BASE_WEEKS : place]) / BASE_WEEKS)
+    fact = sum(weeks[BASE_WEEKS:])
+    if fact <= 0:
         return None
-    return (sum(errors) / len(errors) * 100).quantize(TENTH, rounding=ROUND_HALF_UP)
+    return (missed / fact * 100).quantize(TENTH, rounding=ROUND_HALF_UP)
 
 
 def demand(lines, end: date, stock: dict | None = None) -> list[dict]:

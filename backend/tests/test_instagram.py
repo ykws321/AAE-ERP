@@ -501,11 +501,16 @@ def test_rejected_token_stops_reading_and_busy_meta_does_not(client, staff, meta
         service._instagram_job({})
     channel = Channel.objects.get()
     assert (channel.state, channel.link_error) == ("failed", "ig_token")
-    Channel.objects.update(state="working")
+    assert channel.lost_at is not None
+    Channel.objects.update(state="working", lost_at=None)
     meta.error = ("conversations", lambda: failure(400, {"code": 4}))
     with pytest.raises(jobs.Failed):
         service._instagram_job({})
-    assert Channel.objects.get().state == "working"
+    channel = Channel.objects.get()
+    assert channel.state == "working" and channel.lost_at is not None  # сообщения не приходят (T62)
+    meta.error = None
+    service._instagram_job({})
+    assert Channel.objects.get().lost_at is None
     # Токен другого аккаунта: старые диалоги принадлежат прежнему аккаунту.
     meta.error = None
     Channel.objects.update(ig_account_id="999")

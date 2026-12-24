@@ -26,6 +26,7 @@ class FileOut(Schema):
     note: str
     valid_until: date | None
     expired: bool
+    soon: bool
     products: list[ProductRef]
     name: str
     mime: str
@@ -41,6 +42,10 @@ class FileOut(Schema):
 class FilePage(Schema):
     total: int
     items: list[FileOut]
+
+
+class DueOut(Schema):
+    count: int
 
 
 class FileIn(Schema):
@@ -63,6 +68,7 @@ def file_out(item) -> dict:
         "note": item.note,
         "valid_until": item.valid_until,
         "expired": service.expired(item),
+        "soon": service.soon(item),
         "products": [{"id": row.pk, "name": row.name} for row in item.products.all()],
         "name": item.name,
         "mime": item.mime,
@@ -77,9 +83,18 @@ def file_out(item) -> dict:
 
 @router.get("", response=FilePage)
 @require_section("documents")
-def list_files(request, q: str = "", kind: str = "", archived: bool = False, offset: int = 0):
-    rows, total = service.search(q, kind, archived=archived, offset=max(offset, 0))
+def list_files(request, q: str = "", kind: str = "", archived: bool = False,
+               due: bool = False, offset: int = 0):  # fmt: skip
+    rows, total = service.search(q, kind, archived=archived, due=due, offset=max(offset, 0))
     return {"total": total, "items": [file_out(row) for row in rows]}
+
+
+@router.get("/due", response=DueOut)
+@require_section("documents")
+@require_action("library.edit")
+def due(request):
+    """Скольким документам нужна замена: число в меню у того, кто ведёт базу файлов."""
+    return {"count": service.due_count()}
 
 
 @router.post("", response=FileOut)
@@ -99,6 +114,17 @@ def upload(request, file: File[UploadedFile], title: Form[str] = "", kind: Form[
 def update(request, file_id: int, body: FileIn):
     changes = body.model_dump(exclude_unset=True)
     return file_out(service.update(file_id, changes, actor=request.user, request=request))
+
+
+@router.post("/{file_id}/replace", response=FileOut)
+@require_section("documents")
+@require_action("library.edit")
+def replace(request, file_id: int, file: File[UploadedFile]):
+    """Новый документ вместо прежнего. Предел размера — тот же, что у загрузки."""
+    data = file.read(channels.MAX_UPLOAD + 1)
+    item = service.replace(file_id, name=file.name or "", data=data, actor=request.user,
+                           request=request)  # fmt: skip
+    return file_out(item)
 
 
 @router.post("/{file_id}/archive", response=FileOut)

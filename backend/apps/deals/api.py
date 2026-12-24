@@ -151,6 +151,8 @@ class SettingsOut(Schema):
     stages: list[StageSettingOut]
     rhythm: dict
     rhythm_default: dict
+    # Пределы параметров ритма: экран называет поле, которое в них не попало (T62).
+    limits: dict[str, tuple[float, float]]
     can_edit: bool
 
 

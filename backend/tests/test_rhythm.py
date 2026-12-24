@@ -12,6 +12,7 @@ from apps.catalog.models import Product
 from apps.clients.models import Client
 from apps.deals import funnels, rhythm, service
 from apps.deals.models import Deal, Rhythm, Setting, Task
+from apps.jobs.models import Job
 from apps.orders.models import Line, Order
 
 from .conftest import do_login, post_json
@@ -350,6 +351,8 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     login(client, staff["manager"])
     view = client.get(f"{DEALS}/settings").json()
     assert view["can_edit"] is False
+    assert view["limits"]["min_days"] == [1, 60] and view["limits"]["factor"] == [1.0, 3.0]
+    assert set(view["limits"]) == set(view["rhythm"])
     first = next(
         row for row in view["stages"] if (row["funnel"], row["stage"]) == ("new_client", "new")
     )
@@ -370,6 +373,12 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
         {"rhythm": {"color": 1}},
     ):
         assert post_json(client, f"{DEALS}/settings", body).json() == {"error": "bad_setting"}, body
+    # Срок этапа ритма не касается: пересчитывать клиентов незачем.
+    queued = Job.objects.filter(kind=service.RHYTHM_JOB, state="queued")
+    queued.delete()
+    post_json(client, f"{DEALS}/settings",
+              {"stages": [{"funnel": "new_client", "stage": "new", "minutes": 20}]})  # fmt: skip
+    assert not queued.exists()
     body = {"stages": [{"funnel": "new_client", "stage": "new", "minutes": 30},
                        {"funnel": "new_client", "stage": "terms", "minutes": None}],
             "rhythm": {"factor": "2.0", "new_days": 45}}  # fmt: skip
@@ -379,8 +388,13 @@ def test_sales_head_changes_a_stage_deadline_and_the_rhythm(client, staff, at_no
     )
     assert first["minutes"] == 30 and view["rhythm"]["factor"] == "2.0"
     assert view["rhythm"]["new_days"] == 45
-    log = AuditLog.objects.get(action="deals.settings_changed")
-    assert log.data["stage:new_client:new"] == {"before": 15, "after": 30}
+    log = AuditLog.objects.filter(action="deals.settings_changed").latest("id")
+    assert log.data["stage:new_client:new"] == {"before": 20, "after": 30}
+    # Новый порог действует сразу, а не через 6 часов (T62). 2 правки подряд — 1 пересчёт.
+    assert queued.count() == 1
+    post_json(client, f"{DEALS}/settings", {"rhythm": {"new_days": 46}})
+    post_json(client, f"{DEALS}/settings", {"rhythm": {"new_days": 45}})
+    assert queued.count() == 1
     assert service.stage_minutes("new_client", "terms") is None  # этап без срока
     meta = client.get(f"{DEALS}/meta").json()
     stage = meta["funnels"][0]["stages"][0]

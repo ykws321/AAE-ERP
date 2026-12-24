@@ -67,24 +67,74 @@ def test_band_widens_with_spread_and_error_follows_the_fact():
     row = fc.revenue(days, end, end - timedelta(days=111))[0]
     assert row["forecast_sum"] == Decimal("7000.00")
     assert row["forecast_low"] < Decimal(7000) < row["forecast_high"]
-    assert fc.error(days, end) == Decimal("14.6")  # (1/8 + 1/6) ÷ 2 = 14,58 → 14,6 %
+    assert fc.error(days, end) == Decimal("14.3")  # промах 1 000 из 7 000 каждую неделю
 
 
-def test_season_needs_a_year_and_lifts_the_strong_months():
-    end = date(2026, 11, 30)
-    days = {}
-    day = date(2024, 12, 1)
-    while day <= end:  # декабрь в 2 раза сильнее остальных месяцев
-        days[day] = Decimal(2000 if day.month == 12 else 1000)
-        day += timedelta(days=1)
-    index = fc.season(days, end, date(2024, 12, 1))
+def test_one_weak_week_does_not_blow_up_the_error():
+    """Неделя праздников: выручка в 100 раз меньше обычной. Прогноз ошибся в ней на 6 930, а
+    среднее из процентов показывало больше 1 000 %."""
+    end = date(2026, 12, 1)
+
+    def weeks(last):
+        return {
+            end - timedelta(days=7 * back): Decimal(last if back == 0 else 7000)
+            for back in range(16)
+        }
+
+    assert fc.error(weeks(7000), end) == Decimal("0.0")
+    assert fc.error(weeks(70), end) == Decimal("14.1")  # 6 930 ÷ 49 070
+    assert fc.error(weeks(0), end) == Decimal("14.3")  # пустая неделя — тоже промах
+    # Раньше компания продавала, а за 8 недель выручки нет: процента от нуля не бывает.
+    assert fc.error({end - timedelta(days=70): Decimal(7000)}, end) is None
+
+
+def by_month(rate, first, end) -> dict:
+    """Выручка дня = rate(день) с first по end."""
+    span = (end - first).days + 1
+    return {(day := first + timedelta(days=step)): Decimal(rate(day)) for step in range(span)}
+
+
+def test_season_needs_two_years_and_lifts_the_strong_months():
+    end, first = date(2026, 11, 30), date(2024, 12, 1)
+    # Декабрь в 2 раза сильнее остальных месяцев.
+    days = by_month(lambda day: 2000 if day.month == 12 else 1000, first, end)
+    index = fc.season(days, end, first)
     assert len(index) == 12 and index[12] > 1.8 and index[6] < 1
-    assert fc.season(days, end, date(2026, 6, 1)) == {}  # меньше года — сезона нет
-    assert fc.season(days, end, date(2025, 12, 1)) == {}  # 364 дня — ещё не год
-    # Год есть, но полных месяцев 11: сезона нет, иначе ноября не было бы в индексе.
-    assert fc.season(days, date(2026, 11, 15), date(2025, 11, 15)) == {}
-    december = fc.revenue(days, end, date(2024, 12, 1))[1]  # 30 дней: весь декабрь
+    december = fc.revenue(days, end, first)[1]  # 30 дней: весь декабрь
     assert december["forecast_sum"] > Decimal(55000)  # без сезона было бы 30 000
+    # 24 полных месяца — от 1-го числа: дня не хватает — сезона нет.
+    assert fc.season(days, end, first + timedelta(days=1)) == {}
+    assert fc.season(days, end, None) == {}
+    # Ноябрь ещё идёт: полных месяцев 23, а с ноября 2024 года — снова 24.
+    middle = date(2026, 11, 15)
+    assert fc.season(days, middle, first) == {}
+    assert len(fc.season(days, middle, date(2024, 11, 1))) == 12
+
+
+def test_growth_is_not_a_season():
+    """Компания росла каждый месяц. Среднее по месяцам года называло это сезоном: слабый январь
+    и сильный декабрь, и прогноз на январь падал. Рост сокращается."""
+    end, first = date(2026, 12, 31), date(2025, 1, 1)
+    grown = by_month(lambda day: 1000 + 50 * ((day.year - 2025) * 12 + day.month), first, end)
+    index = fc.season(grown, end, first)
+    assert len(index) == 12
+    assert all(0.97 < value < 1.05 for value in index.values())
+
+
+def test_one_year_of_history_does_not_make_a_season():
+    """1С отдала продажи за 1 год: сезон по нему — это рост, спад или случай. Прогноз ровный."""
+    end, first = date(2026, 12, 23), date(2025, 12, 1)
+    days = by_month(lambda day: 100 if 6 <= day.month <= 11 else 1000, first, end)
+    assert fc.season(days, end, first) == {}
+    week, month = fc.revenue(days, end, first)[:2]
+    assert abs(month["forecast_sum"] - week["forecast_sum"] / 7 * 30) <= 5
+
+
+def test_history_is_long_enough_for_a_season_on_any_day():
+    """Отчёт читает HISTORY_DAYS дней: 24 полных месяца в них есть при любом числе месяца."""
+    for step in range(0, 1500):
+        end = date(2026, 1, 1) + timedelta(days=step)
+        assert fc.season({}, end, end - timedelta(days=fc.HISTORY_DAYS)), end
 
 
 def test_money_forecast_has_no_tiyn():

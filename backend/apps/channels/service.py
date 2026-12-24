@@ -82,6 +82,7 @@ INSTAGRAM_OVERLAP = 120
 MAIL_FIELDS = ("mail_address", "imap_host", "imap_port", "smtp_host", "smtp_port", "mail_login")
 # Номер есть в шлюзе: система держит его вебхук в порядке.
 IN_GATEWAY = (Channel.State.QR, Channel.State.WORKING)
+LOST_AFTER = timedelta(minutes=10)  # 2 чтения состояния подряд: дольше номер сам не вернётся
 # Код канала = приставка вида + номер записи. Код номера WhatsApp — имя сессии в шлюзе.
 CODE_PREFIX = {
     Channel.Kind.WHATSAPP: "wa",
@@ -227,12 +228,24 @@ def _set_members(channel: Channel, members: list):
     )
 
 
+def _lose(rows) -> None:
+    """Связи с этими номерами нет. Время первой потери не сдвигается."""
+    rows.filter(lost_at=None).update(lost_at=timezone.now())
+
+
 def _set_state(channel: Channel, state: str) -> bool:
-    """Новое состояние номера. Система помнит время первого подключения номера."""
+    """Новое состояние номера. Система помнит время первого подключения и потерю связи."""
     now, fields = timezone.now(), []
     if state == Channel.State.WORKING and channel.linked_at is None:
         channel.linked_at = now
         fields.append("linked_at")
+    if state == Channel.State.WORKING:
+        lost_at = None
+    else:
+        lost_at = channel.lost_at or (now if channel.state == Channel.State.WORKING else None)
+    if lost_at != channel.lost_at:
+        channel.lost_at = lost_at
+        fields.append("lost_at")
     if channel.state != state:
         channel.state, channel.state_at = state, now
         fields += ["state", "state_at"]
@@ -491,6 +504,7 @@ def _state_job(payload: dict) -> None:
         except gateway.GatewayError as problem:
             if not problem.status:
                 # Шлюз не отвечает: система не ждёт его по каждому номеру.
+                _lose(started.filter(state=Channel.State.WORKING))
                 raise jobs.Failed("gateway_down") from None
             refused = True
     if refused:
@@ -528,7 +542,7 @@ def _read_mailbox(channel: Channel) -> int:
                 )  # fmt: skip
             stored += _store(channel, event) == "stored"
     Channel.objects.filter(pk=channel.pk).update(
-        mail_uid=found["uid"], mail_uidvalidity=found["uidvalidity"], link_error=""
+        mail_uid=found["uid"], mail_uidvalidity=found["uidvalidity"], link_error="", lost_at=None
     )
     return stored
 
@@ -544,6 +558,7 @@ def _mail_job(payload: dict) -> None:
         except mail.MailError as problem:
             failed = True
             Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
+            _lose(Channel.objects.filter(pk=channel.pk))
             if not problem.retry and _set_state(channel, Channel.State.FAILED):
                 # Пароль сменили или ящик закрыт: чтение остановлено до нового подключения.
                 record("chat.channel_state", obj=channel,
@@ -650,7 +665,7 @@ def _read_instagram(channel: Channel) -> int:
                 )  # fmt: skip
             stored += _store(channel, event) == "stored"
     read_at = datetime.fromtimestamp(max(found["until"], since), tz=UTC)
-    Channel.objects.filter(pk=channel.pk).update(ig_read_at=read_at, link_error="")
+    Channel.objects.filter(pk=channel.pk).update(ig_read_at=read_at, link_error="", lost_at=None)
     return stored
 
 
@@ -665,6 +680,7 @@ def _instagram_job(payload: dict) -> None:
         except instagram.InstagramError as problem:
             failed = True
             Channel.objects.filter(pk=channel.pk).update(link_error=problem.code)
+            _lose(Channel.objects.filter(pk=channel.pk))
             if not problem.retry and _set_state(channel, Channel.State.FAILED):
                 # Токен отозван или аккаунт сменился: чтение остановлено до нового подключения.
                 record("chat.channel_state", obj=channel,
@@ -695,14 +711,15 @@ def disconnect(channel: Channel, *, actor, request=None) -> Channel:
     was = channel.state
     # Состояние меняем до запроса: событие шлюза о выходе не станет сигналом риска.
     _set_state(channel, Channel.State.STOPPED)
-    if channel.kind != Channel.Kind.WHATSAPP:
-        record("chat.channel_stopped", actor=actor, request=request, obj=channel)
-        return channel  # ящик и Instagram: система просто перестаёт читать сообщения
-    try:
-        gateway.logout(channel.code)
-    except gateway.GatewayError:
-        _set_state(channel, was)
-        raise ApiProblem(502, "gateway_down") from None
+    if channel.kind == Channel.Kind.WHATSAPP:  # ящик и Instagram система просто не читает
+        try:
+            gateway.logout(channel.code)
+        except gateway.GatewayError:
+            _set_state(channel, was)
+            raise ApiProblem(502, "gateway_down") from None
+    # Номер отключил человек: это не потеря связи.
+    Channel.objects.filter(pk=channel.pk).update(lost_at=None)
+    channel.lost_at = None
     record("chat.channel_stopped", actor=actor, request=request, obj=channel)
     return channel
 
@@ -745,9 +762,16 @@ def set_pause(user, channel_id: int, paused: bool, reason: str = "", *, request=
     return get_channel(user, channel_id)
 
 
+def lost_since(channel: Channel):
+    """С какого времени номер без связи. Короткий обрыв не в счёт: номер переподключается сам."""
+    lost = channel.lost_at
+    return lost if lost and lost <= timezone.now() - LOST_AFTER else None
+
+
 def alerts(user) -> list[Channel]:
-    """Номера на паузе, которые видит человек: строка для экрана «Мой день»."""
-    return list(visible_channels(user).exclude(paused_at=None))
+    """Номера на паузе и без связи, которые видит человек: строки экрана «Мой день»."""
+    rows = visible_channels(user).exclude(paused_at=None, lost_at=None)
+    return [row for row in rows if row.paused_at or lost_since(row)]
 
 
 def _lead_owner(channel: Channel):

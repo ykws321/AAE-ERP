@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
@@ -18,10 +18,27 @@ import { PairsView, SubstitutesWindow } from "./Demand";
 export default function Products({ me }: { me: Me }) {
   const canSwap = me.actions.includes("catalog.substitutes");
   const [view, setView] = useStartView("list");
+  // Вопросы о парах CRM задаёт раз в сутки. Без числа о них узнавали, только открыв вкладку (T62).
+  const [pairs, setPairs] = useState(0);
+  useEffect(() => {
+    if (!canSwap) return;
+    let active = true;
+    getJson<{ total: number }>("/api/v1/demand/pairs")
+      .then((page) => active && setPairs(page.total))
+      .catch(() => undefined); // число — подсказка: об ошибке скажет сам список пар
+    return () => {
+      active = false;
+    };
+  }, [canSwap]);
   // «Пары товаров» (S80) видит тот, кто задаёт замены. У остальных 1 представление: колонка
   // раздела не пустая (T62).
   useViews(
-    ["list", ...(canSwap ? ["pairs"] : [])].map((key) => ({ key, label: t.demand.views[key] })),
+    [
+      { key: "list", label: t.demand.views.list },
+      ...(canSwap
+        ? [{ key: "pairs", label: t.demand.views.pairs, count: pairs, alarm: pairs > 0 }]
+        : []),
+    ],
     view,
     setView,
   );
@@ -29,7 +46,7 @@ export default function Products({ me }: { me: Me }) {
     return (
       <>
         <SectionHead />
-        <PairsView />
+        <PairsView onTotal={setPairs} />
       </>
     );
   }
