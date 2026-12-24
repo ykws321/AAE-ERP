@@ -526,6 +526,11 @@ def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -
     return found or ""
 
 
+def buyer_ref(client) -> str:
+    """Покупатель официальной 1С у карточки клиента. Пусто — карточка с 1С не связана."""
+    return client.onec_ref or client_onec_ref(client.pk)
+
+
 def sale_client_ids() -> set[int]:
     """Клиенты CRM, у которых есть реализация 1С."""
     rows = Sale.objects.filter(base=book(), kind=Sale.Kind.SALE, counterparty__client__isnull=False)

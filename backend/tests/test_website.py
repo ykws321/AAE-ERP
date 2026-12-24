@@ -207,9 +207,69 @@ def test_preview_sends_the_draft_with_a_fresh_link(client, make_user, site):
     assert token not in json.dumps(list(AuditLog.objects.values_list("data", flat=True)))
 
 
+def goods(product, price, own):
+    return {"id": product.pk, "name": product.name, "unit": product.unit,
+            "pack_size": None, "pack_unit": "", "price": price, "own": own}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "unit", "size", "pack", "per_kg"),
+    [
+        ("Мак", "кг", None, "", 23000),
+        ("Мак 10кг", " Кг. ", "10", "кг", 23000),  # цена уже за кг: вес мешка её не делит
+        ("Паприка 6*6мм 20кг", "кг", "20", "кг", 23000),
+        ("Повидло 10кг", "шт", "10", "кг", 2300),
+        ("Мак 500 гр", "шт", "500", "г", 46000),
+        ("Повидло 7кг", "шт", "7", "кг", 3285.71),
+        ("Повидло", "шт", None, "", 77),  # вес тары неизвестен: остаётся цена формы
+        ("Масло 5л", "шт", "5", "л", 77),
+        ("Соль", "т", None, "", 23),
+        ("Мак", "", None, "", 77),
+        ("Сливки 500гр*24шт", "шт", "500", "г", 77),  # цена за пачку или за коробку — не понять
+        ("Пудра 6х1кг", "шт", "1", "кг", 77),
+        ("Пудра 1кг (коробка 6шт)", "шт", "1", "кг", 77),
+    ],
+)
+def test_site_gets_the_price_per_kg_not_per_1c_unit(client, make_user, site, name, unit, size,
+                                                    pack, per_kg):  # fmt: skip
+    """Сайт показывает цену за кг, а 1С держит её за «шт»: ведро ушло бы на сайт в 10 раз дороже
+    (T62, круг 76)."""
+    product = Product.objects.create(onec_ref="p1", name=name, name_key="проба", unit=unit,
+                                     pack_size=size and Decimal(size), pack_unit=pack,
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    Price.objects.create(product=product, price_type=kind, value=Decimal("23000.00"),
+                         period=timezone.localdate())  # fmt: skip
+    Site.objects.filter(pk=1).update(price_type_id=kind.pk)
+    login(client, make_user, Role.DIRECTOR)
+    draft = client.get(URL).json()["draft"]
+    draft["products"][0].update(crm=product.pk, price=77)
+    link = post_json(client, f"{URL}/draft", {"draft": draft}).json()["crm"][str(product.pk)]
+    assert (link["own"], link["pack_unit"]) == ("23000.00", pack)
+    assert (link["pack_size"] and Decimal(link["pack_size"])) == (size and Decimal(size))
+    assert (link["price"] is None) == (per_kg == 77)
+    post_json(client, f"{URL}/publish", {"note": ""})
+    assert site.calls[-1]["body"]["content"]["products"][0]["price"] == per_kg
+
+
+def test_product_without_a_1c_price_keeps_the_price_of_the_form(client, make_user, site):
+    """Цены выбранного типа у товара нет: связь стоит, на сайт идёт цена формы (T62, круг 76)."""
+    product = Product.objects.create(onec_ref="p1", name="Мак", name_key="мак", unit="кг",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    Site.objects.filter(pk=1).update(price_type_id=kind.pk)
+    login(client, make_user, Role.DIRECTOR)
+    draft = client.get(URL).json()["draft"]
+    draft["products"][0].update(crm=product.pk, price=77)
+    link = post_json(client, f"{URL}/draft", {"draft": draft}).json()["crm"][str(product.pk)]
+    assert (link["price"], link["own"]) == (None, None)
+    post_json(client, f"{URL}/publish", {"note": ""})
+    assert site.calls[-1]["body"]["content"]["products"][0]["price"] == 77
+
+
 def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
     product = Product.objects.create(onec_ref="p1", name="Начинка яблоко (10кг)",
-                                     name_key="начинка яблоко 10кг",
+                                     name_key="начинка яблоко 10кг", unit="кг",
                                      synced_at=timezone.now())  # fmt: skip
     kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
     Price.objects.create(product=product, price_type=kind, value=Decimal("1390.00"),
@@ -218,7 +278,16 @@ def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
     login(client, make_user, Role.DIRECTOR)
     draft = client.get(URL).json()["draft"]
     draft["products"][0]["crm"] = product.pk
-    post_json(client, f"{URL}/draft", {"draft": draft})
+    bare = Product.objects.create(onec_ref="p2", name="Без цены", name_key="без цены",
+                                  synced_at=timezone.now())  # fmt: skip
+    draft["products"][1]["crm"] = bare.pk
+    assert client.get(URL).json()["crm"] == {}
+    saved = post_json(client, f"{URL}/draft", {"draft": draft}).json()
+    # Форма называет связанный товар и цену, которая уйдёт на сайт, а не номер (T62, круг 76).
+    assert saved["crm"] == {
+        str(product.pk): goods(product, "1390.00", "1390.00"),
+        str(bare.pk): goods(bare, None, None),
+    }
     state = post_json(client, f"{URL}/publish", {"note": "Цены из 1С"}).json()
     assert state["version"]["number"] == 1
     assert state["unpublished"] == []
@@ -226,7 +295,7 @@ def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
     assert (sent["path"], sent["body"]["version"]) == ("/api/crm/publish", 1)
     assert sent["body"]["content"]["products"][0]["price"] == 1390
     found = client.get(f"{URL}/catalog", {"q": "яблоко"}).json()
-    assert found == [{"id": product.pk, "name": product.name, "code": "", "price": "1390.00"}]
+    assert found == [goods(product, "1390.00", "1390.00")]
     # В версии — черновик, а не цена из 1С: откат вернёт связь с товаром, цену даст 1С снова.
     assert Version.objects.get().content["products"][0]["crm"] == product.pk
     assert AuditLog.objects.filter(action="site.published").count() == 1

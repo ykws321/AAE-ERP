@@ -55,7 +55,7 @@ export default function SalesPart(props: { clientId: number }) {
     <section className="card-part sales-part">
       <h3>{h.title}</h3>
       {data.count === 0 ? (
-        <p className="muted">{h.empty}</p>
+        <p className="muted">{data.linked ? h.empty : h.notLinked}</p>
       ) : (
         <>
           <ul className="sales-years">

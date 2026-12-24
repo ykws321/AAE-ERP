@@ -1916,6 +1916,7 @@ export type ClientAct = {
 export type HistoryLine = { product: string; quantity: string; unit: string };
 export type HistoryYear = { year: number; sales: number; returns: number; sum: string };
 export type ClientHistory = {
+  linked: boolean; // у карточки есть покупатель 1С
   years: HistoryYear[];
   count: number;
   rows: {

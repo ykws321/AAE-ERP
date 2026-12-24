@@ -7,6 +7,7 @@ import pytest
 from django.utils import timezone
 
 from apps.audit.models import AuditLog
+from apps.ledger.models import Counterparty
 from apps.onec.models import ActTask
 
 from . import test_channels as chat
@@ -20,6 +21,10 @@ PDF = b"%PDF-1.4 act of reconciliation"
 
 def acts(client_row):
     return f"/api/v1/clients/{client_row.pk}/acts"
+
+
+def act_state(client_row):
+    return f"/api/v1/clients/{client_row.pk}/act-state"
 
 
 @pytest.fixture
@@ -57,7 +62,8 @@ def test_manager_asks_for_the_act_and_downloads_the_pdf_from_1c(client, key, peo
     done = answer_pdf(client, key, act["id"])
     assert done.status_code == 200, done.content
     assert answer_pdf(client, key, act["id"]).status_code == 200  # повтор ответа
-    listed = client.get(acts(linked)).json()
+    assert client.get(act_state(linked)).json()["in_onec"] is True
+    listed = client.get(act_state(linked)).json()["items"]
     assert [(row["status"], row["number"]) for row in listed] == [("done", "00000000001")]
     pdf = client.get(f"{acts(linked)}/{act['id']}/file")
     assert pdf.status_code == 200
@@ -68,7 +74,13 @@ def test_manager_asks_for_the_act_and_downloads_the_pdf_from_1c(client, key, peo
 
 def test_act_needs_a_1c_client_and_a_real_period(client, people, cafe):  # noqa: F811
     chat.login(client, people["manager"])
+    # Экран знает это до нажатия: форма акта у карточки без покупателя 1С не показывается.
+    assert client.get(act_state(cafe)).json() == {"in_onec": False, "items": []}
     assert post_json(client, acts(cafe), period()).json() == {"error": "client_not_in_onec"}
+    # Покупателя нашёл обмен по БИН: ссылка в самой карточке ещё пустая.
+    party = Counterparty.objects.create(onec_ref="p1", name="Проба", client=cafe)
+    assert client.get(act_state(cafe)).json()["in_onec"] is True
+    party.delete()
     cafe.onec_ref = REF
     cafe.save()
     today = timezone.localdate()
@@ -86,6 +98,7 @@ def test_act_is_for_the_sales_team_and_the_file_only_for_its_client(client, key,
 
     chat.login(client, people["marketer"])  # раздел «Клиенты» есть, акта нет
     assert post_json(client, acts(linked), period()).status_code == 403
+    assert client.get(act_state(linked)).status_code == 403
     chat.login(client, people["manager"])
     act = post_json(client, acts(linked), period()).json()
     connector(client, key, TASKS)
@@ -105,7 +118,7 @@ def test_connector_failure_shows_the_reason_and_a_new_act_can_be_asked(client, k
     failed = connector(client, key, f"/api/v1/onec/acts/{act['id']}",
                        {"error": "closed_period", "text": "Период закрыт"})  # fmt: skip
     assert failed.status_code == 200
-    assert client.get(acts(linked)).json()[0]["error"] == "closed_period"
+    assert client.get(act_state(linked)).json()["items"][0]["error"] == "closed_period"
     again = post_json(client, acts(linked), period()).json()
     assert again["id"] != act["id"] and again["status"] == "queued"
 

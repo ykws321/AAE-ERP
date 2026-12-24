@@ -540,13 +540,21 @@ def _act(act) -> dict:
             "done_at": act.done_at}  # fmt: skip
 
 
-@router.get("/{client_id}/acts", response=list[ActOut])
+class ActsOut(Schema):
+    in_onec: bool  # покупатель 1С у карточки есть: без него 1С акт не сделает
+    items: list[ActOut]
+
+
+@router.get("/{client_id}/act-state", response=ActsOut)
 @require_section("clients")
 @require_action("clients.act")
 def list_acts(request, client_id: int):
-    """Последние акты сверки клиента (A-031)."""
-    service.get_client(client_id)
-    return [_act(act) for act in onec.acts_of(client_id)]
+    """Последние акты сверки клиента (A-031) и связь карточки с покупателем 1С."""
+    client = service.get_client(client_id)
+    return {
+        "in_onec": bool(ledger.buyer_ref(client)),
+        "items": [_act(act) for act in onec.acts_of(client_id)],
+    }
 
 
 @router.post("/{client_id}/acts", response=ActOut)
@@ -555,7 +563,7 @@ def list_acts(request, client_id: int):
 def request_act(request, client_id: int, body: ActIn):
     """Акт сверки за период: коннектор 1С печатает форму 1С и кладёт PDF в карточку."""
     client = service.get_client(client_id)
-    ref = client.onec_ref or ledger.client_onec_ref(client_id)
+    ref = ledger.buyer_ref(client)
     act = onec.request_act(client_id, ref, body.start, body.end, user=request.user,
                            request=request)  # fmt: skip
     return _act(act)

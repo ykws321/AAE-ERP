@@ -1138,7 +1138,7 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
     клиента или с той же ссылкой (копия базы). Нет — коннектор найдёт контрагента по
     проверенному БИН или создаст его (S92, A-027)."""
     client = order.client
-    main_ref = client.onec_ref or ledger.client_onec_ref(client.pk)
+    main_ref = ledger.buyer_ref(client)
     ref = main_ref if base == Base.MAIN else ledger.client_onec_ref(client.pk, base, main_ref)
     if not ref and not client.bin:
         raise ApiProblem(422, "client_not_in_onec")
@@ -2632,5 +2632,6 @@ def orders_between(client_ids, since, until) -> list[tuple[int, datetime, Decima
 def client_history(user, client_id: int, offset: int = 0) -> dict:
     """Продажи 1С клиента за всё время в карточке (S06). Нет клиента — 404."""
     _need_prices(user)
-    clients.get_client(client_id)
-    return ledger.client_history(client_id, offset=max(offset, 0))
+    client = clients.get_client(client_id)
+    history = ledger.client_history(client_id, offset=max(offset, 0))
+    return {**history, "linked": history["count"] > 0 or bool(ledger.buyer_ref(client))}

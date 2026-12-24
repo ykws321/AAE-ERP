@@ -1,6 +1,6 @@
 // Раздел «Сайт» (W05): типы ответа сервера и чистые функции экрана.
 
-import { cleanNumber } from "./format";
+import { cleanNumber, formatPack } from "./format";
 import { t } from "./strings";
 
 export type SiteProduct = {
@@ -89,6 +89,8 @@ export type SiteState = {
   can_publish: boolean;
   can_settings: boolean;
   photos: string[];
+  // Товары 1С, с которыми связаны товары черновика: имя и цена по номеру.
+  crm: Record<string, SiteCatalogItem>;
   schema: SiteSchema;
 };
 
@@ -120,7 +122,16 @@ export type SiteLead = {
   problem: string;
 };
 
-export type SiteCatalogItem = { id: number; name: string; code: string; price: string | null };
+// Товар 1С: price — цена за кг для сайта, own — цена 1С за её единицу unit.
+export type SiteCatalogItem = {
+  id: number;
+  name: string;
+  unit: string;
+  pack_size: string | null;
+  pack_unit: string;
+  price: string | null;
+  own: string | null;
+};
 
 export type SitePreview = Record<string, string>;
 
@@ -247,6 +258,22 @@ export function priceText(price: number | string | null): string {
   if (price === null || price === "") return s.noPrice;
   const value = Number(price);
   return Number.isFinite(value) ? `${value.toLocaleString("ru-RU")} ₸` : String(price);
+}
+
+// Цена товара 1С в списке поиска: за кг, как на сайте. Веса тары нет — цена 1С за её единицу.
+export function goodsPrice(item: SiteCatalogItem): string {
+  if (item.price) return s.perKg(priceText(item.price));
+  return item.own ? s.perUnit(priceText(item.own), item.unit) : s.noCost;
+}
+
+// Откуда цена связанного товара и что уйдёт на сайт: пояснение под полем цены.
+export function linkNote(item: SiteCatalogItem): string {
+  if (!item.own) return s.crmNoPrice;
+  const own = s.perUnit(priceText(item.own), item.unit);
+  if (!item.price) return s.crmNotKg(own);
+  return item.price === item.own
+    ? s.crmPrice
+    : s.crmPerKg(own, formatPack(item.pack_size, item.pack_unit));
 }
 
 // Значение правки агента словами: текст, число или запись товара.

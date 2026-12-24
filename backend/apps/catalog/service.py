@@ -661,6 +661,26 @@ def product_names(ids) -> dict[int, str]:
     return dict(Product.objects.filter(pk__in=list(ids)).values_list("pk", "name"))
 
 
+# Единицы меры: цена 1С за такую единицу — цена за кг, литр или грамм, без пересчёта.
+MEASURES = {"кг", "г", "л", "мл", "т"}
+# В названии несколько тар: «500гр*24шт», «6х1кг», «коробка 6шт». Сколько кг в «шт», не понять.
+MANY = re.compile(r"\d\s*шт|\d\s*[^\W\d]*\.?\s*[xх×*]\s*\d", re.I)
+
+
+def measure(product) -> tuple[Decimal, str]:
+    """Делитель цены 1С и мера, за которую выходит цена. 1С даёт цену за единицу товара. Единица —
+    мешок, штука или упаковка, а фасовка известна («25 кг»): цену делят на 25 и пишут за кг.
+    Единица — мера (кг, л), единицы нет, фасовка не в мере («100 шт») или тар несколько:
+    цена остаётся за единицу товара."""
+    unit = product.unit.strip().lower().rstrip(".")
+    pack = product.pack_unit.strip().lower().rstrip(".")
+    if not unit or unit in MEASURES or not product.pack_size or pack not in MEASURES:
+        return Decimal(1), product.unit
+    if MANY.search(product.name):
+        return Decimal(1), product.unit
+    return product.pack_size, product.pack_unit
+
+
 def price_of(product: Product, price_type_id: int | None) -> tuple[Decimal | None, date | None]:
     """Цена товара для типа цен и дата цены из 1С. Нет цены или тип выключен — (None, None).
 

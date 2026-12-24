@@ -30,6 +30,8 @@ import {
   pathLabel,
   photoSrc,
   pickLabels,
+  goodsPrice,
+  linkNote,
   priceText,
   problemMap,
   textGroups,
@@ -341,14 +343,17 @@ function TextsPart({
 
 function CrmLink({
   product,
+  link,
+  typed,
   onPick,
 }: {
+  typed: boolean; // тип цен сайта выбран: без него цены 1С на сайт не идут
   product: SiteProduct;
-  onPick: (id: number | null) => void;
+  link: SiteCatalogItem | undefined;
+  onPick: (item: SiteCatalogItem | null) => void;
 }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<SiteCatalogItem[] | null>(null);
-  const [picked, setPicked] = useState<SiteCatalogItem | null>(null);
   const [error, setError] = useState("");
   const search = () => {
     setError("");
@@ -359,13 +364,10 @@ function CrmLink({
   return (
     <div className="site-crm">
       <b>{s.crmHead}</b>
-      <p className="muted hint">{s.crmHint}</p>
+      <p className="muted hint">{typed ? s.crmHint : s.crmNoType}</p>
       {product.crm ? (
         <p className="site-crm-linked">
-          {s.crmLinked}{" "}
-          {picked?.id === product.crm
-            ? `${picked.name}\u00a0· ${priceText(picked.price)}`
-            : `№\u00a0${product.crm}`}{" "}
+          {s.crmLinked} {link ? link.name : s.crmGone(product.crm)}{" "}
           <button className="ghost compact with-icon" type="button" onClick={() => onPick(null)}>
             <Unlink aria-hidden="true" />
             {s.crmUnlink}
@@ -397,17 +399,11 @@ function CrmLink({
           {found.length === 0 && <li className="muted">{t.lookup.noProduct}</li>}
           {found.map((item) => (
             <li key={item.id}>
-              <button
-                className="link"
-                type="button"
-                onClick={() => {
-                  setPicked(item);
-                  onPick(item.id);
-                }}
-              >
-                <Link2 aria-hidden="true" /> {item.name}
-              </button>{" "}
-              <small className="num">{priceText(item.price)}</small>
+              <button className="link with-icon" type="button" onClick={() => onPick(item)}>
+                <Link2 aria-hidden="true" />
+                {item.name}
+              </button>
+              {typed && <small className="num">{goodsPrice(item)}</small>}
             </li>
           ))}
         </ul>
@@ -418,6 +414,9 @@ function CrmLink({
 
 function ProductForm(props: {
   product: SiteProduct;
+  link: SiteCatalogItem | undefined;
+  typed: boolean;
+  onPick: (item: SiteCatalogItem) => void;
   index: number;
   isNew: boolean;
   draft: SiteContent;
@@ -504,14 +503,23 @@ function ProductForm(props: {
           problem={at("kg")}
           onChange={(value) => set("kg", numberField(value))}
         />
-        <Line
-          label={s.fields.price}
-          value={product.price === null ? "" : String(product.price)}
-          inputMode="decimal"
-          problem={at("price")}
-          hint={product.crm ? s.crmHint : undefined}
-          onChange={(value) => set("price", numberField(value))}
-        />
+        {/* Цена есть в 1С — на сайт идёт она, и править здесь нечего. */}
+        {props.link?.price ? (
+          <div className="field">
+            {s.fields.price}
+            <b className="num site-onec-price">{priceText(props.link.price)}</b>
+            <small>{linkNote(props.link)}</small>
+          </div>
+        ) : (
+          <Line
+            label={s.fields.price}
+            value={product.price === null ? "" : String(product.price)}
+            inputMode="decimal"
+            problem={at("price")}
+            hint={props.link && props.typed ? linkNote(props.link) : undefined}
+            onChange={(value) => set("price", numberField(value))}
+          />
+        )}
         <Choice
           label={s.fields.cat}
           value={product.cat}
@@ -544,7 +552,15 @@ function ProductForm(props: {
           {s.fields.hidden}
         </label>
       </div>
-      <CrmLink product={product} onPick={(id) => set("crm", id)} />
+      <CrmLink
+        product={product}
+        link={props.link}
+        typed={props.typed}
+        onPick={(item) => {
+          if (item) props.onPick(item);
+          set("crm", item?.id ?? null);
+        }}
+      />
       <div className="actions">
         <button className="ghost danger with-icon" type="button" onClick={props.onRemove}>
           <Trash2 aria-hidden="true" />
@@ -629,6 +645,8 @@ function CatsPart({
 }
 
 function ProductsPart(props: {
+  crm: Record<string, SiteCatalogItem>;
+  typed: boolean;
   draft: SiteContent;
   saved: SiteContent;
   schema: SiteSchema;
@@ -637,6 +655,9 @@ function ProductsPart(props: {
 }) {
   const { draft, schema, change, problems } = props;
   const [open, setOpen] = useState<number | null>(null);
+  // Товары 1С, выбранные сейчас: сервер назовёт их после записи черновика.
+  const [picked, setPicked] = useState<Record<string, SiteCatalogItem>>({});
+  const linkOf = ({ crm }: SiteProduct) => (crm ? (picked[crm] ?? props.crm[crm]) : undefined);
   const shown = useReveal<HTMLLIElement>(open);
   const savedIds = new Set(props.saved.products.map((row) => row.id));
   const catName = new Map(draft.cats.map((cat) => [cat.id, cat.name]));
@@ -683,13 +704,16 @@ function ProductsPart(props: {
                     <b>{product.name || s.noName}</b>
                     <small>{catName.get(product.cat) || product.cat}</small>
                   </span>
-                  <span className="num">{priceText(product.price)}</span>
+                  <span className="num">{priceText(linkOf(product)?.price ?? product.price)}</span>
                   {product.hidden && <span className="badge">{s.hiddenMark}</span>}
                   {bad && <span className="badge site-bad">!</span>}
                 </button>
                 {open === index && (
                   <ProductForm
                     product={product}
+                    link={linkOf(product)}
+                    typed={props.typed}
+                    onPick={(item) => setPicked({ ...picked, [item.id]: item })}
                     index={index}
                     isNew={!savedIds.has(product.id) || problems.has(`products.${index}.id`)}
                     draft={draft}
@@ -1467,7 +1491,14 @@ export default function Site() {
       )}
       {view === "main" && <MainPart {...formProps} />}
       {view === "texts" && <TextsPart {...formProps} />}
-      {view === "products" && <ProductsPart {...formProps} saved={state.draft} />}
+      {view === "products" && (
+        <ProductsPart
+          {...formProps}
+          crm={state.crm}
+          typed={state.price_type_id !== null}
+          saved={state.draft}
+        />
+      )}
       {view === "tasks" && <TasksPart {...formProps} />}
       {view === "agent" && (
         <AgentPart
