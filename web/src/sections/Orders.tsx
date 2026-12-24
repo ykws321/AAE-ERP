@@ -3,16 +3,7 @@ import { Plus, Search, Settings } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatCount, formatDate, formatMoment, today } from "../format";
-import {
-  problemText,
-  useAgain,
-  useDebounced,
-  useList,
-  usePulse,
-  useSearch,
-  useSize,
-  PICK,
-} from "../hooks";
+import { problemText, useAgain, useDebounced, useList, usePulse, useSize } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import type { ViewItem } from "../nav";
 import {
@@ -29,17 +20,8 @@ import { t } from "../strings";
 import type { Order, OrderCounts, OrderList, OrderRow, OrdersSetup } from "../types";
 import { nameText } from "../dialogName";
 import { useKept } from "../place";
-import {
-  Empty,
-  ErrorLine,
-  ListMore,
-  Modal,
-  Reading,
-  SearchNote,
-  SectionHead,
-  StageBoard,
-  SearchCut,
-} from "../ui";
+import { Empty, ErrorLine, ListMore, Modal, Reading, SectionHead, StageBoard } from "../ui";
+import ClientPick from "./ClientPick";
 import OrderWindow from "./OrderWindow";
 
 const API = "/api/v1/orders";
@@ -52,22 +34,26 @@ const ALARMS = ["overdue", "reserve_released", "returned", "missing"];
 // Повод уже назвал беду — отметка о ней же второй раз не нужна.
 export function OrderMarks({ row }: { row: OrderRow }) {
   const { reasons } = row;
+  // Товар едет или уже пришёл: красная «Товара нет на складе» говорила о вчерашнем (T62, круг 74).
+  const moving = row.supply === "ordered" || row.supply === "came" ? row.supply : null;
   const late = row.due_on !== null && row.stage === "payment" && row.due_on < today();
   return (
     <span className="deal-marks">
       {reasons.map((reason) => (
         <span
           key={reason}
-          className={`badge ${ALARMS.includes(reason) ? "status-refused" : "status-active"}`}
+          className={`badge ${ALARMS.includes(reason) && !(moving && reason === "missing") ? "status-refused" : "status-active"}`}
         >
-          {t.orderAttention[reason]}
+          {moving && reason === "missing" ? o.supply[moving] : t.orderAttention[reason]}
         </span>
       ))}
       {row.returned && !reasons.includes("returned") && (
         <span className="badge status-refused">{o.returned}</span>
       )}
       {row.missing > 0 && !reasons.includes("missing") && (
-        <span className="badge status-refused">{o.missingCount(row.missing)}</span>
+        <span className={`badge ${moving ? "status-active" : "status-refused"}`}>
+          {moving ? o.supply[moving] : o.missingCount(row.missing)}
+        </span>
       )}
       {row.packed && !row.shipped && <span className="badge stage-closed">{o.packedMark}</span>}
       {row.reserve_released && !reasons.includes("reserve_released") && (
@@ -121,49 +107,6 @@ export function OrderCard(props: { row: OrderRow; onOpen: () => void; staged?: b
       </small>
       <OrderMarks row={row} />
     </button>
-  );
-}
-
-// Выбор клиента для нового заказа или новой претензии (S45).
-export function ClientPick(props: {
-  title?: string;
-  onPick: (clientId: number, name: string) => void;
-  onClose: () => void;
-}) {
-  const [text, setText] = useState("");
-  const search = useSearch(text, (q) =>
-    getJson<{ id: number; name: string; city: string }[]>(`${API}/clients`, { q }),
-  );
-  return (
-    <Modal title={props.title ?? o.pickClient} onClose={props.onClose}>
-      <label className="search wide-search">
-        <Search aria-hidden="true" />
-        <input
-          type="search"
-          value={text}
-          placeholder={o.pickClientHint}
-          aria-label={o.pickClient}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </label>
-      <SearchNote search={search} none={t.lookup.noClient} />
-      {search.rows.length > 0 && (
-        <ul className="order-found">
-          {search.rows.map((row) => (
-            <li key={row.id}>
-              <button type="button" onClick={() => props.onPick(row.id, row.name)}>
-                <Plus aria-hidden="true" />
-                <span>
-                  <b>{nameText(row.name)}</b>
-                  <small>{row.city}</small>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <SearchCut search={search} limit={PICK.clients} />
-    </Modal>
   );
 }
 

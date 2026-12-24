@@ -1374,9 +1374,12 @@ def _purchase(*, stock: bool) -> dict:
     правило то же, что в «Товарах» (sees_stock)."""
     rows = _demand(timezone.localdate(), stock=stock)
     bought = ledger.last_purchases()
+    units = catalog.units_of([row["product_id"] for row in rows])
     for row in rows:
         last = bought.get(row["product_id"], {})
-        row.update(last_price=last.get("price"), supplier=last.get("supplier", ""),
+        # Без единицы «Закупить 36» не говорило, 36 кг это или 36 мешков (T62, круг 74).
+        row.update(unit=units.get(row["product_id"], ""), last_price=last.get("price"),
+                   supplier=last.get("supplier", ""),
                    last_day=last.get("day"))  # fmt: skip
     count = defaultdict(int)
     for row in rows:
@@ -1399,6 +1402,7 @@ def _purchase(*, stock: bool) -> dict:
                 "columns": _columns(
                     "product",
                     "order_qty",
+                    "unit",
                     "stock_qty",
                     "signal",
                     "trend",
@@ -1418,6 +1422,16 @@ def _purchase(*, stock: bool) -> dict:
         ],
         "bars": [],
     }
+
+
+def to_buy(user, limit: int) -> dict | None:
+    """Что закупить — для экрана дня закупщика: сколько товаров и первые из них (T62, круг 74).
+    Порядок и числа — как в панели «Что закупить». Нет панели у роли — None."""
+    if "purchase" not in panels_of(user):
+        return None
+    rows = _purchase(stock=sees_stock(user))["tables"][0]["rows"]
+    rows = [row for row in rows if row["order_qty"]]
+    return {"count": len(rows), "rows": rows[:limit]}
 
 
 def _need_forecast(user) -> None:

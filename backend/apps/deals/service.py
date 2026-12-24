@@ -5,7 +5,17 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef, Q, Value
+from django.db.models import (
+    BooleanField,
+    Case,
+    Count,
+    Exists,
+    ExpressionWrapper,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
 from django.db.models.functions import Concat
 from django.utils import timezone
 
@@ -36,6 +46,8 @@ User = get_user_model()
 # Роли, за которыми закрепляют сделку.
 OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
 LIST_LIMIT = 50
+# Компания написала первой: столько дней ждём ответа клиента, потом решает менеджер (D-259).
+CLIENT_DAYS = 3
 
 
 def people() -> list:
@@ -90,14 +102,19 @@ def _forward(deal: Deal, stage: str) -> bool:
 
 
 def _enter(deal: Deal, stage: str, *, actor):
-    """Вход в этап: срок этапа и задача этапа. Старую задачу этапа система снимает."""
+    """Вход в этап: срок этапа и задача этапа. Старую задачу этапа система снимает.
+
+    Шаг претензии делает не менеджер — задачи ему нет: «Проверить партию» и «Оформить решение»
+    стояли в его списке с кнопкой «Готово», а делали их склад и бухгалтерия (D-257)."""
     now = timezone.now()
     span = stage_minutes(deal.funnel, stage)
-    deal.stage, deal.stage_at = stage, now
+    deal.stage, deal.stage_at, deal.client_turn = stage, now, False
     deal.due_at = now + timedelta(minutes=span) if span else None
     deal.tasks.filter(state=Task.State.OPEN).exclude(kind="").update(
         state=Task.State.CANCELLED, done_at=now
     )
+    if deal.funnel == funnels.CLAIM_FUNNEL and stage != funnels.CLAIM_OWN:
+        return
     Task.objects.create(
         deal=deal,
         assignee=deal.owner,
@@ -189,7 +206,7 @@ def _enter_new(deal: Deal, actor):
     except IntegrityError:
         raise ApiProblem(409, "deal_exists") from None
     _enter(deal, first, actor=actor)
-    deal.save(update_fields=["stage", "stage_at", "due_at"])
+    deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at"])
 
 
 def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
@@ -258,7 +275,7 @@ def terms_approved(client_id: int, *, actor, request=None) -> None:
         before, stage = deal.stage, funnels.APPROVAL_WAIT[(deal.funnel, deal.stage)]
         _stage_done(deal, actor)
         _enter(deal, stage, actor=actor)
-        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
         record("deals.stage_changed", actor=actor, request=request, obj=deal,
                data={"from": before, "to": stage, "by": "terms"})  # fmt: skip
 
@@ -280,10 +297,55 @@ def move(user, deal_id: int, stage: str, *, request=None) -> Deal:
         if forward:
             _stage_done(deal, user)
         _enter(deal, stage, actor=user)
-        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
     record("deals.stage_changed", actor=user, request=request, obj=deal,
            data={"from": before, "to": stage})  # fmt: skip
     return deal
+
+
+def answered(client_id: int, *, by=None, first: bool = False, agent: bool = False) -> None:
+    """Клиенту написали: задача «Ответить клиенту» сделана (D-259).
+
+    Клиент писал сам — контакт состоялся, сделка идёт на «Квалификацию»: так этап назван в
+    документе проекта. first — компания пишет первой: контакта ещё нет, сделка ждёт клиента
+    CLIENT_DAYS. Он молчит — сделка встаёт в «Без задачи», и решает менеджер.
+    Ответ агента — не работа менеджера: в отчёт отдела продаж он не идёт.
+    Менеджер отвечал в чате, а CRM держала задачу открытой и писала «просрочено» (T62, круг 74).
+    """
+    start, after = funnels.stages("new_client")[:2]
+    with transaction.atomic():
+        leads = _open_leads().filter(client_id=client_id, stage=start)
+        deal = leads.select_for_update().select_related(None).first()
+        if deal is None:
+            return
+        by = None if agent else by or deal.owner
+        if first:
+            task = deal.tasks.filter(state=Task.State.OPEN, kind=start).first()
+            if task is None:
+                return
+            what = ("deals.task_done", {"task": task.pk})
+            _stage_done(deal, by)
+            deal.client_turn, deal.due_at = True, timezone.now() + timedelta(days=CLIENT_DAYS)
+            deal.save(update_fields=["client_turn", "due_at", "updated_at"])
+        else:
+            what = ("deals.stage_changed", {"from": start, "to": after})
+            _stage_done(deal, by)
+            _enter(deal, after, actor=by)
+            deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
+    record(what[0], actor=by, obj=deal, data=what[1])
+
+
+def asked(client_id: int) -> None:
+    """Клиент написал, а «Ответить клиенту» уже сделана: он ответил на наше первое сообщение.
+    Сделка снова ждёт нас: новая задача и срок этапа (D-259)."""
+    start = funnels.stages("new_client")[0]
+    with transaction.atomic():
+        leads = _open_leads().filter(client_id=client_id, stage=start)
+        deal = leads.select_for_update().select_related(None).first()
+        if deal is None or deal.tasks.filter(state=Task.State.OPEN, kind=start).exists():
+            return
+        _enter(deal, start, actor=None)
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
 
 
 def sample_deal(user, deal_id: int) -> Deal:
@@ -308,7 +370,7 @@ def samples_requested(deal_id: int, *, actor, request=None) -> None:
             return
         _stage_done(deal, actor)
         _enter(deal, sample, actor=actor)
-        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
     record("deals.stage_changed", actor=actor, request=request, obj=deal,
            data={"from": before, "to": sample, "by": "samples"})  # fmt: skip
 
@@ -327,7 +389,7 @@ def samples_issued(deal_id: int, *, actor, request=None) -> None:
         if sample and deal.stage == sample:
             _stage_done(deal, actor)
             _enter(deal, trial, actor=actor)
-            deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+            deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
         task = Task.objects.create(
             deal=deal,
             assignee=deal.owner,
@@ -413,7 +475,7 @@ def claim_stage(deal_id: int, stage: str, *, actor, request=None) -> Deal:
         if _forward(deal, stage):
             _stage_done(deal, actor)
         _enter(deal, stage, actor=actor)
-        deal.save(update_fields=["stage", "stage_at", "due_at", "updated_at"])
+        deal.save(update_fields=["stage", "stage_at", "client_turn", "due_at", "updated_at"])
     record("deals.stage_changed", actor=actor, request=request, obj=deal,
            data={"from": before, "to": stage, "by": "claims"})  # fmt: skip
     return deal
@@ -467,6 +529,17 @@ def reassign(user, deal_id: int, owner_id: int, *, request=None) -> Deal:
     record("deals.reassigned", actor=user, request=request, obj=deal,
            data={"from": before, "to": owner.pk})  # fmt: skip
     return deal
+
+
+def closed_chat(user, deal: Deal) -> str | None:
+    """Номер, чью переписку с клиентом не видит ответственный за открытую сделку. Видит — None.
+    Название номера — тому, кто видит все номера; остальным пустая строка."""
+    from apps.channels import service as channels  # каналы зовут сделки: импорт при вызове
+
+    if deal.owner is None or deal.result != Deal.Result.OPEN:
+        return None
+    title = channels.closed_chats(deal.owner, [deal.client_id]).get(deal.client_id)
+    return title if title is None or has_action(user, "chat.all") else ""
 
 
 def _parse_due(value) -> datetime:
@@ -590,7 +663,41 @@ def _scope(user, scope: str):
 
 
 def _with_task():
-    return Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
+    """У сделки есть следующее дело. Претензию после приёма ведут другие роли: задачи у менеджера
+    нет, но и забытой она не считается (D-257)."""
+    task = Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
+    others = Q(funnel=funnels.CLAIM_FUNNEL) & ~Q(stage=funnels.CLAIM_OWN)
+    return ExpressionWrapper(task | others, output_field=BooleanField())
+
+
+def _waits():
+    """Компания написала первой, клиент ещё не ответил, и срок ожидания идёт: дело за клиентом."""
+    task = Exists(Task.objects.filter(deal=OuterRef("pk"), state=Task.State.OPEN))
+    # Срока нет — сравнение в SQL даёт «пусто», а не «нет»: сделка пропала бы из всех списков.
+    timed = Q(due_at__isnull=False, due_at__gt=timezone.now())
+    return ExpressionWrapper(Q(client_turn=True) & timed & ~task, output_field=BooleanField())
+
+
+def waits(deal: Deal) -> bool:
+    return Deal.objects.annotate(waits=_waits()).filter(pk=deal.pk, waits=True).exists()
+
+
+def led_by(user, prefix: str = "") -> Q:
+    """Сделки, по которым с клиентом говорит этот сотрудник: свои. Тому, кто видит все сделки, —
+    ещё и те, чей менеджер ушёл или сменил роль: иначе с клиентом не говорит никто."""
+    mine = Q(**{f"{prefix}owner": user})
+    if has_action(user, "deals.all"):
+        working = User.objects.filter(is_active=True, role__in=OWNER_ROLES)
+        mine |= ~Q(**{f"{prefix}owner__in": working})  # сделка без менеджера сюда тоже входит
+    return mine
+
+
+def claim_ids(deals) -> dict[int, int]:
+    """Претензии этих сделок: задача и сделка воронки «Рекламация» открывают саму претензию."""
+    from apps.claims import service as claims  # претензии зовут сделки: импорт при вызове
+
+    ids = {deal.pk for deal in deals if deal.funnel == funnels.CLAIM_FUNNEL}
+    return claims.of_deals(ids) if ids else {}
 
 
 def _wait_terms(user):
@@ -606,12 +713,16 @@ def _wait_terms(user):
 
 def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     """Списки дня: сделки, которые ждут условий РОП, просроченные задачи, задачи на сегодня,
-    новые лиды, сделки без задачи.
+    новые лиды, сделки без менеджера, сделки без задачи.
+
+    Без менеджера — тому, кто видит все сделки: лид номера с правилом «назначает руководитель»
+    стоял только под «Все», и новому клиенту не отвечал никто (T62, круг 74).
 
     totals — сколько в каждом списке всего: список короче, а число раздела полное (T62)."""
     deals = _scope(user, scope).filter(result=Deal.Result.OPEN)
     tasks = (
         Task.objects.filter(state=Task.State.OPEN, deal__in=deals)
+        .exclude(deal__owner=None, assignee=None)  # их сделка уже стоит в «Без менеджера»
         .select_related("deal__client", "assignee")
         .order_by("due_at", "id")
     )
@@ -619,14 +730,24 @@ def my_day(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
     end = clock.day_end()
     first = {name: order[0][0] for name, order in funnels.FUNNELS.items()}
     leads = deals.filter(funnel="new_client", stage=first["new_client"])
-    idle = deals.annotate(has_task=_with_task()).filter(has_task=False)
+    leads = leads.annotate(waits=_waits()).filter(waits=False).values("pk")
+    idle = deals.annotate(has_task=_with_task(), waits=_waits())
+    idle = idle.filter(has_task=False, waits=False)
     rows = deals.select_related("client", "owner")
+    boss = has_action(user, "deals.all")
+    free = Deal.objects.filter(result=Deal.Result.OPEN, owner=None) if boss else deals.none()
     lists = {
+        # Сначала те, кому ещё не ответили, потом новые.
+        "free": free.select_related("client", "owner")
+        .annotate(waits=_waits())
+        .order_by(
+            Case(When(funnel="new_client", stage="new", waits=False, then=0), default=1), "-id"
+        ),
         "terms": _wait_terms(user).select_related("client", "owner").order_by("stage_at", "id"),
         "overdue": tasks.filter(due_at__lt=now),
         "today": tasks.filter(due_at__gte=now, due_at__lt=end),
-        "leads": rows.filter(pk__in=leads).order_by("stage_at"),
-        "idle": rows.filter(pk__in=idle.values("pk")).order_by("stage_at"),
+        "leads": rows.filter(pk__in=leads).exclude(owner=None).order_by("stage_at"),
+        "idle": rows.filter(pk__in=idle.values("pk")).exclude(owner=None).order_by("stage_at"),
     }
     return {
         **{name: list(query[:limit]) for name, query in lists.items()},
@@ -663,14 +784,28 @@ def load() -> list[dict]:
             "overdue": mine.filter(due_at__lt=now).count(),
             "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
         })  # fmt: skip
+    # Сделки без менеджера — первой строкой: их передают так же, как работу сотрудника.
+    deals, mine, _ = _work(NOBODY)
+    if free := deals.count():
+        out.insert(0, {
+            "user_id": NOBODY, "name": "", "active": True, "open": free,
+            "overdue": mine.filter(due_at__lt=now).count(),
+            "today": mine.filter(due_at__gte=now, due_at__lt=end).count(),
+        })  # fmt: skip
     return out
 
 
+# Вместо сотрудника: сделки, у которых менеджера нет.
+NOBODY = 0
+
+
 def _work(owner_id: int):
-    deals = Deal.objects.filter(owner_id=owner_id, result=Deal.Result.OPEN)
-    tasks = Task.objects.filter(state=Task.State.OPEN, deal__result=Deal.Result.OPEN).filter(
-        Q(assignee_id=owner_id) | Q(deal__in=deals)
-    )
+    deals = Deal.objects.filter(owner_id=owner_id or None, result=Deal.Result.OPEN)
+    tasks = Task.objects.filter(state=Task.State.OPEN, deal__result=Deal.Result.OPEN)
+    if owner_id == NOBODY:
+        # Ритм без менеджера — покупатели 1С: их раздаёт сверка, а не эта передача.
+        return deals, tasks.filter(deal__in=deals), Rhythm.objects.none()
+    tasks = tasks.filter(Q(assignee_id=owner_id) | Q(deal__in=deals))
     return deals, tasks, Rhythm.objects.filter(owner_id=owner_id)
 
 
@@ -685,9 +820,12 @@ def work_of(user, owner_id: int) -> dict:
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
     source = User.objects.filter(pk=owner_id).first()
-    if source is None:
+    if source is None and owner_id != NOBODY:
         raise ApiProblem(404, "not_found")
     deals, tasks, rhythms = _work(owner_id)
+    if source is None:
+        return {"user_id": NOBODY, "name": "", "deals": deals.count(), "tasks": tasks.count(),
+                "rhythm": 0, "orders": 0, "waiting": 0, "samples": 0}  # fmt: skip
     return {"user_id": source.pk, "name": source.get_full_name() or source.email,
             "deals": deals.count(), "tasks": tasks.count(), "rhythm": rhythms.count(),
             "orders": orders.open_of(owner_id).count(),
@@ -700,6 +838,7 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
     (сделка «Возврат клиента» пойдёт новому сотруднику), открытые заказы (S48), лист ожидания
     и образцы: их видит только свой сотрудник, и после ухода их не видел никто (T62, круг 60)."""
     # Эти модули зовут сделки: импорт при вызове.
+    from apps.channels import service as channels
     from apps.demand import service as demand
     from apps.orders import service as orders
     from apps.samples import service as samples
@@ -707,7 +846,8 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
     if not has_action(user, "deals.all"):
         raise ApiProblem(403, "forbidden")
     target = User.objects.filter(pk=to_id, is_active=True, role__in=OWNER_ROLES).first()
-    if target is None or not User.objects.filter(pk=owner_id).exists():
+    known = owner_id == NOBODY or User.objects.filter(pk=owner_id).exists()
+    if target is None or not known:
         raise ApiProblem(422, "bad_owner")
     if target.pk == owner_id:
         raise ApiProblem(422, "same_owner")
@@ -723,12 +863,12 @@ def transfer_work(user, owner_id: int, to_id: int, *, request=None) -> dict:
             "samples": samples.transfer_open(owner_id, target.pk),
         }
     # История каждой сделки показывает передачу, как при передаче 1 сделки.
+    pair = {"from": owner_id or None, "to": target.pk}
     for deal in Deal.objects.filter(pk__in=locked):
-        record("deals.reassigned", actor=user, request=request, obj=deal,
-               data={"from": owner_id, "to": target.pk})  # fmt: skip
-    record("deals.transferred", actor=user, request=request,
-           data={"from": owner_id, "to": target.pk, **moved})  # fmt: skip
-    return moved
+        record("deals.reassigned", actor=user, request=request, obj=deal, data=pair)
+    record("deals.transferred", actor=user, request=request, data={**pair, **moved})
+    buyers = Deal.objects.filter(pk__in=locked).values_list("client_id", flat=True)
+    return {**moved, "closed": len(channels.closed_chats(target, set(buyers)))}
 
 
 def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
@@ -748,7 +888,7 @@ def board(user, funnel: str, scope: str = "mine", limit: int = LIST_LIMIT) -> di
                 "total": counts.get(code, 0),
                 "deals": list(
                     live.filter(stage=code)
-                    .annotate(has_task=_with_task())
+                    .annotate(has_task=_with_task(), waits=_waits())
                     .order_by("due_at", "stage_at")[:limit]
                 ),
             }
@@ -1089,7 +1229,9 @@ def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "
         deal.tasks.filter(state=Task.State.OPEN, kind=stage).update(due_at=due)
         deal.due_at = due
         deal.facts = {**deal.facts, "outcome": outcome, "on": day.isoformat()}
-        deal.save(update_fields=["stage", "stage_at", "due_at", "facts", "updated_at"])
+        deal.save(
+            update_fields=["stage", "stage_at", "client_turn", "due_at", "facts", "updated_at"]
+        )
     record("deals.outcome", actor=user, request=request, obj=deal,
            data={"outcome": outcome, "on": day.isoformat()})  # fmt: skip
     return deal

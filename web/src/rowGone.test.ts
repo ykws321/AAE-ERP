@@ -51,22 +51,32 @@ const rows: Record<string, unknown> = {
     items: [{ id: 1, reasons: [], score: 1, low: card(3), high: card(4), needs_head: false }],
   },
   "/deals/my-day": {
-    ...{ open: 1, later: 0, overdue: [], leads: [], idle: [], risk: [], due: [] },
+    ...{ open: 1, later: 0, free: [], overdue: [], leads: [], idle: [], risk: [], due: [] },
     today: [
       {
         ...{ id: 1, deal_id: 1, client: "Строка 1", funnel: "new_client", kind: "call" },
         ...{ title: "", due_at: AT, state: "open", overdue: false, assignee: "" },
       },
     ],
-    totals: { overdue: 0, today: 1, leads: 0, idle: 0, due: 0, risk: 0 },
+    totals: { free: 0, overdue: 0, today: 1, leads: 0, idle: 0, due: 0, risk: 0 },
   },
 };
 const empty: Record<string, unknown> = {
   "/demand/pairs": { total: 0, items: [] },
   "/clients/pairs": { total: 0, items: [] },
   "/deals/my-day": {
-    ...{ open: 0, later: 0, overdue: [], today: [], leads: [], idle: [], risk: [], due: [] },
-    totals: { overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 },
+    ...{
+      open: 0,
+      later: 0,
+      free: [],
+      overdue: [],
+      today: [],
+      leads: [],
+      idle: [],
+      risk: [],
+      due: [],
+    },
+    totals: { free: 0, overdue: 0, today: 0, leads: 0, idle: 0, due: 0, risk: 0 },
   },
 };
 let closed = false;

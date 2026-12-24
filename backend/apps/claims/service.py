@@ -6,6 +6,8 @@
 4. Исполнение. Бухгалтерия оформляет решение в 1С.
 5. Закрыта. Система записывает источник проблемы: поставщик, склад или доставка.
 
+Решение принято — менеджер сообщает его клиенту и отмечает это (D-257). Исполнения не ждёт.
+
 Цель воронки — решение за 3 рабочих дня. Этап претензии — этап её сделки.
 """
 
@@ -25,14 +27,23 @@ from apps.orders import service as orders
 from config import files
 from config.errors import ApiProblem
 from config.text import note_text
+from config.undo import need_undo
 
 from .models import Claim, ClaimPhoto
 
 # Чем журнал действий называет записи модуля (D-238).
 named(Claim, "deal__client__name", seen="claims", rows=lambda user: visible(user))
 
-STAGES = ("accepted", "check", "decision", "execution")
-VIEWS = (*STAGES, "closed")
+# Этап и право того, кто делает его шаг.
+STEPS = {
+    "accepted": "claims.create",
+    "check": "claims.check",
+    "decision": "claims.decide",
+    "execution": "claims.execute",
+}
+STAGES = tuple(STEPS)
+# tell — решение принято, а клиент о нём не знает: на этапе «Исполнение» и у закрытых.
+VIEWS = (*STAGES, "tell", "closed")
 WORK_DAYS = 3
 MAX_PHOTOS = 10
 PAGE = 50
@@ -239,6 +250,64 @@ def executed(user, claim_id: int, note: str, *, request=None) -> Claim:
     return item
 
 
+def _untold(rows):
+    return rows.filter(decided_at__isnull=False, told_at__isnull=True)
+
+
+def told(user, claim_id: int, *, done: bool = True, request=None) -> Claim:
+    """Клиенту сообщили решение. done=False — «Вернуть»: свою отметку снимают в течение часа."""
+    _need(user, "claims.create")
+    with transaction.atomic():
+        item = get_claim(user, claim_id, lock=True)
+        if item.decided_at is None:
+            raise ApiProblem(409, "claim_stage")
+        if done == (item.told_at is not None):
+            return item  # второе нажатие или вторая вкладка: отметка уже такая
+        if not done:
+            need_undo(user, item.told_by_id, item.told_at)
+        item.told_by, item.told_at = (user, timezone.now()) if done else (None, None)
+        item.save(update_fields=["told_by", "told_at"])
+    record("claims.told" if done else "claims.untold", actor=user, request=request, obj=item)
+    return item
+
+
+def _my_answers(user):
+    """Решения, которые клиенту сообщает этот сотрудник."""
+    if not has_action(user, "claims.create"):
+        return Claim.objects.none()
+    return _untold(visible(user)).filter(deals.led_by(user, "deal__")).order_by("decided_at", "id")
+
+
+def answers(user) -> list[dict]:
+    """Экран дня менеджера: решение принято, клиент его ждёт."""
+    return [
+        {"id": item.pk, "client": item.deal.client, "product": item.product,
+         "decision": item.decision}
+        for item in _my_answers(user)[:PAGE]
+    ]  # fmt: skip
+
+
+def waits(user) -> dict[str, int]:
+    """Сколько претензий ждут шага этого сотрудника, по представлениям раздела (D-257).
+
+    Приём и ответ клиенту — у своих претензий, остальные шаги — у всех: их делает роль."""
+    live = visible(user).filter(deal__result="open")
+    out = {}
+    for stage, action in STEPS.items():
+        if has_action(user, action):
+            rows = live.filter(deal__stage=stage)
+            if stage == "accepted":
+                rows = rows.filter(deals.led_by(user, "deal__"))
+            out[stage] = rows.count()
+    out["tell"] = _my_answers(user).count()
+    return {view: count for view, count in out.items() if count}
+
+
+def of_deals(deal_ids) -> dict[int, int]:
+    """Сделка → её претензия."""
+    return dict(Claim.objects.filter(deal_id__in=deal_ids).values_list("deal_id", "pk"))
+
+
 def due_at(start: datetime) -> datetime:
     """Срок решения: 3 рабочих дня от приёма. Суббота и воскресенье не считаются."""
     moment, left = start, WORK_DAYS
@@ -260,6 +329,8 @@ def waiting_decision() -> dict:
 def _view(rows, view: str):
     if view == "all":
         return rows
+    if view == "tell":
+        return _untold(rows)
     if view == "closed":
         return rows.exclude(deal__result="open")
     return rows.filter(deal__result="open", deal__stage=view)
@@ -277,8 +348,8 @@ def listing(user, *, view: str = "accepted", client_id: int | None = None, offse
     counts = {key: _view(rows, key).count() for key in VIEWS}
     # Очередь работы: первой стоит претензия, которая ждёт дольше. История — от новых к старым.
     page = _view(rows, view).prefetch_related("photos")
-    page = page.order_by("id" if view in STAGES else "-id")
-    return {"items": list(page[offset : offset + limit]), "counts": counts,
+    page = page.order_by("id" if view in (*STAGES, "tell") else "-id")
+    return {"items": list(page[offset : offset + limit]), "counts": counts, "waits": waits(user),
             "total": counts[view] if view in counts else page.count()}  # fmt: skip
 
 
@@ -286,6 +357,16 @@ def open_orders(user, items) -> set[int]:
     """Заказы претензий, которые сотрудник откроет. После передачи работы закрытый заказ
     остаётся у прежнего менеджера: ссылка на него вела бы в «не найдено» (T62)."""
     return orders.openable(user, {item.order_id for item in items if item.order_id})
+
+
+def tellers(user, items) -> dict[int, str]:
+    """Кто сообщает клиенту решение: me — тот, кто смотрит, manager — менеджер претензии.
+    Кто с клиентами не говорит, вопроса не видит."""
+    ids = [item.pk for item in items if item.decided_at and not item.told_at]
+    if not ids or not has_action(user, "claims.create"):
+        return {}
+    mine = set(_my_answers(user).filter(pk__in=ids).values_list("pk", flat=True))
+    return {pk: "me" if pk in mine else "manager" for pk in ids}
 
 
 def out(item: Claim) -> dict:
@@ -312,6 +393,8 @@ def out(item: Claim) -> dict:
         "decided_at": item.decided_at,
         "execution_note": item.execution_note,
         "executed_at": item.executed_at,
+        # Отметку поставил человек. Старые закрытые претензии отметила сама CRM: её не показываем.
+        "told_at": item.told_at if item.told_by_id else None,
         "created_at": item.created_at,
         "due_at": due,
         # Срок — на решение РОП. Решение записано — срок позади, хотя претензия ещё открыта.

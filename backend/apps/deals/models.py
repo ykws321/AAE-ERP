@@ -32,6 +32,8 @@ class Deal(models.Model):
     lost_note = models.CharField("пояснение к отказу", max_length=255, blank=True)
     stage_at = models.DateTimeField("вход в этап")
     due_at = models.DateTimeField("срок этапа", null=True, blank=True)
+    # Компания написала первой: до due_at ход за клиентом. Вход в этап отметку снимает (D-259).
+    client_turn = models.BooleanField("ход за клиентом", default=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

@@ -167,6 +167,8 @@ export type DealsMeta = {
 export type TaskItem = {
   id: number;
   deal_id: number;
+  // Задача претензии открывает претензию, а не её сделку.
+  claim_id: number | null;
   client: string;
   funnel: string;
   kind: string;
@@ -195,6 +197,8 @@ export type Deal = {
   due_at: string | null;
   overdue: boolean;
   has_task: boolean | null;
+  // Компания написала первой и ждёт ответа клиента (T62, круг 74).
+  waits?: boolean;
   created_at: string;
   closed_at: string | null;
   lost_reason: string;
@@ -207,9 +211,13 @@ export type DealFull = Deal & {
   next_stages: string[];
   // Этап, который откроют условия клиента. Пусто — ждать нечего.
   needs_terms: string;
+  // Претензия этой сделки: этапы меняются в ней.
+  claim_id: number | null;
   missing: string[];
   facts: Record<string, string>;
   lost_note: string;
+  // Ответственный не видит переписку с клиентом: название номера или пустая строка.
+  closed_chat: string | null;
   tasks: TaskItem[];
   events: DealEvent[];
 };
@@ -242,6 +250,8 @@ export type RhythmRow = {
 };
 
 export type Day = {
+  // Сделки без менеджера: список приходит тому, кто видит все сделки.
+  free: Deal[];
   // Сделки ждут условий клиента: список приходит тому, кто их утверждает.
   terms: Deal[];
   overdue: TaskItem[];
@@ -253,7 +263,10 @@ export type Day = {
   due: RhythmRow[];
   risk: RhythmRow[];
   // Сколько в каждом списке всего: строк приходит меньше.
-  totals: Record<"terms" | "overdue" | "today" | "leads" | "idle" | "due" | "risk", number>;
+  totals: Record<
+    "free" | "terms" | "overdue" | "today" | "leads" | "idle" | "due" | "risk",
+    number
+  >;
 };
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
@@ -275,8 +288,12 @@ export type RoleDay = {
   arrived?: number | null;
   // Вопросы клиентов о товаре, которого нет (S80).
   asks?: number | null;
+  // Решение по претензии принято, а клиент о нём не знает (T62, круг 74).
+  answers?: Pick<Claim, "id" | "client" | "product" | "decision">[] | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
+  // Что закупить (T62, круг 74): сколько товаров и первые из них. Закупщику.
+  to_buy?: { count: number; rows: BuyRow[] } | null;
   // Проверка оплат (T32): строки без отметки и обещания на сегодня.
   payments?: number | null;
   load:
@@ -314,6 +331,8 @@ export type WorkOf = {
   waiting: number;
   samples: number;
 };
+// Итог передачи: «closed» — клиенты, чью переписку новый сотрудник не видит.
+export type Moved = WorkOf & { closed: number };
 
 export type FunnelSettings = {
   stages: { funnel: string; stage: string; default: number | null; minutes: number | null }[];
@@ -1036,6 +1055,9 @@ export interface PriceHints {
 }
 
 // Раздел «Заказы» (S09, D-072).
+// Товар, которого не было: закупщик не заказал, едет от поставщика, пришёл в 1С.
+export type Supply = "" | "wait" | "ordered" | "came";
+
 export interface OrderRow {
   id: number;
   client_id: number;
@@ -1048,8 +1070,9 @@ export interface OrderRow {
   // Складу цены не приходят: null.
   total: string | null;
   lines: number | null;
-  // Строки «товара нет» и отметка склада «собран».
+  // Строки «товара нет», что с этим товаром и отметка склада «собран».
   missing: number;
+  supply?: Supply;
   packed: boolean;
   shipped: boolean;
   created_at: string;
@@ -1116,6 +1139,17 @@ export interface OrderLine {
 }
 
 // Задача закупа: строка «товара нет», поступления 1С ещё нет (S65, D-147).
+// Товар к закупу на экране дня: строка отчёта «Что закупить».
+export type BuyRow = {
+  product_id: number;
+  product: string;
+  unit: string;
+  order_qty: string;
+  stock_qty: string | null;
+  week_qty: string;
+  signal: string;
+};
+
 export interface PurchaseTask {
   order_id: number;
   line_id: number;
@@ -1644,6 +1678,8 @@ export type Campaign = {
   created_at: string;
   updated_at: string;
   approved_by: string;
+  // РОП вернул кампанию автору: причина стоит до нового запуска (D-258).
+  return_note?: string;
   started_at: string | null;
   finished_at: string | null;
   actions: string[];
@@ -1759,12 +1795,22 @@ export type Claim = {
   decided_at: string | null;
   execution_note: string;
   executed_at: string | null;
+  // Менеджер сообщил клиенту решение. to_tell — клиент его ещё не знает: сообщает тот, кто
+  // смотрит (me), или менеджер претензии (manager).
+  told_at: string | null;
+  to_tell: "" | "me" | "manager";
   created_at: string;
   due_at: string;
   late: boolean;
 };
 
-export type ClaimPage = { items: Claim[]; counts: Record<string, number>; total: number };
+export type ClaimPage = {
+  items: Claim[];
+  counts: Record<string, number>;
+  // Сколько претензий ждут шага того, кто смотрит: только представления, где такие есть.
+  waits: Record<string, number>;
+  total: number;
+};
 
 // Поиск компаний (S78).
 export type ProspectRules = {

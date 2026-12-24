@@ -17,6 +17,8 @@ export default function WriteButton(props: {
   clientId: number;
   contactId?: number;
   text?: string;
+  // Кнопка с готовым текстом называет, о чём он: рядом стоит и простое «Написать в WhatsApp».
+  label?: string;
 }) {
   const openDialog = useContext(OpenDialog);
   const [busy, setBusy] = useState(false);
@@ -66,7 +68,7 @@ export default function WriteButton(props: {
     <>
       <button className="link with-icon" type="button" disabled={busy} onClick={() => void start()}>
         <MessageCircle aria-hidden="true" />
-        {t.chat.write}
+        {props.label ?? t.chat.write}
       </button>
       {error && !numbers && <ErrorLine text={error} />}
       {numbers && (

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from django.apps import apps
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -22,7 +23,7 @@ from apps.channels import gateway, service
 from apps.channels.models import Channel, Dialog, Member, Message, Stop
 from apps.clients.models import Client, Contact
 from apps.deals import service as deals
-from apps.deals.models import Deal, Task
+from apps.deals.models import Deal, Setting, Task
 from apps.jobs import service as jobs
 from apps.jobs.models import Job
 from config.errors import ApiProblem
@@ -609,6 +610,233 @@ def test_known_client_and_strange_names(client, staff, gw):
     hook(client, upsert(channel.code, "IN-3", "123456789012345@lid", name="Гость"))
     hidden = Dialog.objects.get(chat_id="123456789012345@lid")
     assert hidden.client is None and hidden.phone == "" and Client.objects.count() == 2
+
+
+def lead_state():
+    """Этап лида, его задачи по порядку и кто их сделал."""
+    deal = Deal.objects.get()
+    tasks = Task.objects.filter(deal=deal).order_by("id").values_list("kind", "state", "done_by")
+    return deal.stage, list(tasks)
+
+
+def test_reply_from_the_phone_moves_the_lead(client, staff, gw):
+    """Менеджер ответил с телефона, а CRM писала «Ответить клиенту: просрочено» (D-259)."""
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    m1 = staff["m1"].pk
+    assert lead_state() == ("new", [("new", "open", None)])
+    hook(client, upsert(channel.code, "OUT-1", from_me=True, stamp=1764500100))
+    assert lead_state() == ("qualify", [("new", "done", m1), ("qualify", "open", None)])
+    task, deal = Task.objects.get(kind="qualify"), Deal.objects.get()
+    assert task.assignee == staff["m1"]
+    assert task.due_at == deal.due_at and deal.due_at > timezone.now() + timedelta(hours=23)
+    log = AuditLog.objects.get(action="deals.stage_changed")
+    assert (log.actor, log.data) == (staff["m1"], {"from": "new", "to": "qualify"})
+    # Дальше сделку ведёт менеджер: второй ответ этап не меняет.
+    hook(client, upsert(channel.code, "OUT-2", from_me=True, stamp=1764500200))
+    assert lead_state()[0] == "qualify" and Task.objects.count() == 2
+
+
+def test_phone_reply_without_a_person_goes_to_the_deal_owner(client, staff, gw):
+    """У общего номера нет ответственного: работа — менеджера сделки. Нет и его — имени нет."""
+    channel = make_channel(staff, owner=None, members=("m1", "m2"))
+    hook(client, upsert(channel.code, "IN-1"))
+    hook(client, upsert(channel.code, "OUT-1", from_me=True, stamp=1764500100))
+    assert lead_state() == ("qualify", [("new", "done", None), ("qualify", "open", None)])
+    jid = "77012223344@s.whatsapp.net"
+    hook(client, upsert(channel.code, "IN-2", jid))
+    deal = Deal.objects.latest("id")
+    Deal.objects.filter(pk=deal.pk).update(owner=staff["m2"])
+    hook(client, upsert(channel.code, "OUT-2", jid, from_me=True, stamp=1764500100))
+    assert Task.objects.get(deal=deal, kind="new").done_by == staff["m2"]
+    # Ответственный за номер есть: с телефона отвечал он, чья бы ни была сделка.
+    Channel.objects.update(owner=staff["m1"])
+    jid = "77013334455@s.whatsapp.net"
+    hook(client, upsert(channel.code, "IN-3", jid))
+    deal = Deal.objects.latest("id")
+    Deal.objects.filter(pk=deal.pk).update(owner=staff["m2"])
+    hook(client, upsert(channel.code, "OUT-3", jid, from_me=True, stamp=1764500100))
+    assert Task.objects.get(deal=deal, kind="new").done_by == staff["m1"]
+
+
+def test_reply_from_the_system_moves_the_lead_when_it_is_sent(client, staff, gw, monkeypatch):
+    channel, _, url = open_dialog(client, staff)
+    Channel.objects.update(owner=staff["m2"])
+    post_json(client, url, {"text": "Добрый день"})
+    assert lead_state()[0] == "new"  # сообщение в очереди: клиент его ещё не видит
+
+    def early_echo(code, chat_id, text, *, typing_ms=0, quoted=None):
+        hook(client, upsert(channel.code, "OUT-1", from_me=True))
+        return "OUT-1"
+
+    # Копия из шлюза пришла раньше ответа: отвечал тот, кто писал, а не ответственный за номер.
+    monkeypatch.setattr(gateway, "send_text", early_echo)
+    assert jobs.work_once() is True
+    assert lead_state() == (
+        "qualify", [("new", "done", staff["m1"].pk), ("qualify", "open", None)],
+    )  # fmt: skip
+
+
+def test_failed_reply_and_personal_dialog_do_not_move_the_lead(client, staff, gw, monkeypatch):
+    channel, dialog, url = open_dialog(client, staff)
+
+    def refuse(*args, **kwargs):
+        raise gateway.GatewayError("нет", status=400)
+
+    monkeypatch.setattr(gateway, "send_text", refuse)
+    post_json(client, url, {"text": "Добрый день"})
+    jobs.work_once()
+    assert Message.objects.get(direction="out").status == "failed" and lead_state()[0] == "new"
+    # Служебный диалог (сводка сотруднику) — не разговор с клиентом.
+    Dialog.objects.filter(pk=dialog.pk).update(is_staff=True)
+    hook(client, upsert(channel.code, "OUT-5", from_me=True, stamp=1764500100))
+    assert lead_state()[0] == "new"
+    # И входящее в нём задачу «Ответить клиенту» не ставит.
+    Task.objects.update(state="done")
+    hook(client, upsert(channel.code, "IN-5", stamp=1764500200))
+    assert not Task.objects.filter(state="open").exists()
+
+
+def test_first_message_of_the_company_waits_for_the_client(client, staff, gw):
+    """Компания пишет первой: задача «Ответить клиенту» сделана, но контакта ещё нет."""
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "PH-1", from_me=True))
+    assert lead_state() == ("new", [("new", "done", staff["m1"].pk)])
+    assert AuditLog.objects.get(action="deals.task_done").actor == staff["m1"]
+    hook(client, upsert(channel.code, "PH-2", from_me=True, stamp=1764500010))
+    assert AuditLog.objects.filter(action="deals.task_done").count() == 1
+
+    def shown():
+        """Где сделка стоит у менеджера и что говорит её карточка в воронке."""
+        login(client, staff["m1"])
+        day = client.get("/api/v1/deals/my-day").json()
+        board = client.get("/api/v1/deals/board", {"funnel": "new_client"}).json()
+        card = board["stages"][0]["deals"][0]
+        full = client.get(f"/api/v1/deals/{card['id']}").json()
+        lists = [name for name in ("leads", "idle", "overdue", "today") if day[name]]
+        return lists, card["waits"], card["overdue"], full["waits"]
+
+    # Дело за клиентом: 3 дня сделка не горит и не стоит в делах менеджера.
+    days = Deal.objects.get().due_at - timezone.now()
+    assert timedelta(days=2, hours=23) < days < timedelta(days=3)
+    assert shown() == ([], True, False, True)
+    # Менеджер поставил себе дело: сделка ждёт его, а не клиента.
+    call = Task.objects.create(deal=Deal.objects.get(), assignee=staff["m1"], title="Позвонить",
+                               due_at=timezone.now() + timedelta(days=9))  # fmt: skip
+    assert shown() == (["leads"], False, False, False)
+    call.delete()
+    # Клиент молчит дольше: решает менеджер.
+    Deal.objects.update(due_at=timezone.now() - timedelta(minutes=1))
+    assert shown() == (["leads", "idle"], False, True, False)
+    # Клиент ответил: CRM снова ставит «Ответить клиенту» со сроком этапа. 2-е сообщение — нет.
+    for number in (1, 2):
+        hook(client, upsert(channel.code, f"IN-{number}", stamp=1764500100 + number))
+        assert lead_state() == ("new", [("new", "done", staff["m1"].pk), ("new", "open", None)])
+    assert Deal.objects.get().due_at - timezone.now() < timedelta(minutes=16)
+    lists, *marks = shown()
+    assert "leads" in lists and "idle" not in lists and marks == [False, False, False]
+    # «Готово» нажал человек, а этап прежний: это не ожидание клиента, сделка стоит без задачи.
+    answer = Task.objects.get(kind="new", state="open")
+    post_json(client, f"/api/v1/deals/tasks/{answer.pk}/done")
+    lists, *marks = shown()
+    assert "idle" in lists and marks == [False, False, False]
+    post_json(client, f"/api/v1/deals/tasks/{answer.pk}/reopen")
+    hook(client, upsert(channel.code, "PH-3", from_me=True, stamp=1764500200))
+    assert lead_state()[0] == "qualify"
+    # Дальше сделку ведёт менеджер: новое сообщение клиента задач не добавляет.
+    hook(client, upsert(channel.code, "IN-3", stamp=1764500300))
+    assert Task.objects.count() == 3
+
+
+def test_free_leads_without_an_answer_stand_above_the_waiting_ones(client, staff, gw):
+    channel = make_channel(staff, owner=None, members=("m1",))
+    hook(client, upsert(channel.code, "IN-1", "77010000001@s.whatsapp.net"))
+    hook(client, upsert(channel.code, "PH-1", "77010000002@s.whatsapp.net", from_me=True))
+    hook(client, upsert(channel.code, "IN-2", "77010000003@s.whatsapp.net"))
+    hook(client, upsert(channel.code, "IN-3", "77010000004@s.whatsapp.net"))
+    silent, waiting, fresh, lost = Deal.objects.order_by("id")
+    Deal.objects.filter(pk=lost.pk).update(result="lost")
+    login(client, staff["head"])
+    free = client.get("/api/v1/deals/my-day").json()["free"]
+    # Новые выше старых, ждущие клиента — после них. Закрытую сделку отдавать некому.
+    assert [(row["id"], row["waits"]) for row in free] == [
+        (fresh.id, False), (silent.id, False), (waiting.id, True),
+    ]  # fmt: skip
+
+
+def test_agent_reply_is_a_contact_and_a_mailing_is_not(client, staff, gw):
+    channel, dialog, _ = open_dialog(client, staff)
+    letter = Message(dialog=dialog, direction="out", origin="system", status="sent")
+    service._answered(letter)  # рассылка и уведомление: автора нет
+    assert lead_state()[0] == "new"
+    letter.origin = "agent"
+    service._answered(letter)
+    # Отвечал агент: в работу менеджера ответ не идёт.
+    assert lead_state() == ("qualify", [("new", "done", None), ("qualify", "open", None)])
+    assert AuditLog.objects.get(action="deals.stage_changed").actor is None
+
+
+def test_history_does_not_answer_a_lead(client, staff, gw):
+    channel = make_channel(staff, owner="m1")
+    hook(client, upsert(channel.code, "IN-1"))
+    event = {
+        "chat_id": JID, "phone": "+77011112233", "from_me": True, "name": "", "text": "Давно",
+        "remote_id": "H-1", "sent_at": 1764400000, "kind": "text", "media": None, "history": True,
+    }  # fmt: skip
+    assert service._store(channel, event) == "stored"
+    assert lead_state()[0] == "new"
+
+
+def test_leads_answered_before_leave_the_first_stage(client, staff, gw):
+    """63 из 89 лидов рабочей CRM стояли «без ответа», хотя им ответили с телефона (D-259)."""
+    channel = make_channel(staff, owner="m1")
+    move = importlib.import_module("apps.channels.migrations.0019_answered_leads").move
+    names = ("answered", "silent", "early", "mailing", "opener", "personal", "agent", "asked",
+             "lost")  # fmt: skip
+    made, now = {}, timezone.now()
+    for number, name in enumerate(names):
+        hook(client, upsert(channel.code, f"IN-{name}", f"7701000000{number}@s.whatsapp.net"))
+        made[name] = Deal.objects.latest("id")
+        fields = {"origin": "phone", "sent_at": now, "opener": name in ("opener", "asked")}
+        if name == "early":
+            fields["sent_at"] = now - timedelta(days=3)
+        if name == "mailing":
+            fields["origin"] = "system"
+        if name == "agent":
+            fields["origin"] = "agent"
+        dialog = Dialog.objects.get(client=made[name].client)
+        if name != "silent":
+            Message.objects.create(dialog=dialog, remote_id=f"O-{name}", direction="out",
+                                   status="read", text="Да", **fields)  # fmt: skip
+        if name == "asked":
+            Message.objects.create(dialog=dialog, remote_id="I-asked", direction="in",
+                                   text="Цена?", sent_at=now + timedelta(minutes=1))  # fmt: skip
+        Dialog.objects.filter(pk=dialog.pk).update(is_personal=name == "personal")
+    Deal.objects.update(stage_at=now - timedelta(days=1))
+    Deal.objects.filter(pk=made["lost"].pk).update(result="lost")
+    # Срок «Квалификации» компания задала сама.
+    Setting.objects.create(key="stage:new_client:qualify", value=3 * 24 * 60)
+    move(apps, None)
+    moved = {name for name, deal in made.items() if Deal.objects.get(pk=deal.pk).stage != "new"}
+    assert moved == {"answered", "agent"}
+    deal = Deal.objects.get(pk=made["answered"].pk)
+    assert (deal.stage, deal.stage_at) == ("qualify", now)
+    tasks = deal.tasks.order_by("id").values_list("kind", "state", "done_by", "assignee")
+    m1 = staff["m1"].pk
+    assert list(tasks) == [("new", "done", m1, m1), ("qualify", "open", None, m1)]
+    assert deal.due_at == deal.tasks.get(kind="qualify").due_at > now + timedelta(hours=71)
+    assert made["agent"].tasks.get(kind="new").done_by is None
+    # Компания написала первой: задача сделана, но контакта ещё нет.
+    assert [task.state for task in made["opener"].tasks.all()] == ["done"]
+    patience = Deal.objects.get(pk=made["opener"].pk).due_at - timezone.now()
+    assert timedelta(days=2, hours=23) < patience < timedelta(days=3)
+    # Клиент ответил на первое сообщение и ждёт: задача стоит.
+    assert [task.state for task in made["asked"].tasks.all()] == ["open"]
+    assert [task.state for task in made["silent"].tasks.all()] == ["open"]
+    # Повтор ничего не меняет.
+    count = Task.objects.count()
+    move(apps, None)
+    assert Task.objects.count() == count
 
 
 def test_turn_rule_gives_leads_in_turn(client, staff, gw):

@@ -5,7 +5,7 @@ import type { Me } from "../api";
 import { troubleText } from "../backups";
 import { DOT, formatCount, formatMoment } from "../format";
 import { expectedText, taskText } from "../deals";
-import { problemText, refusal, usePhone, usePulse, useSize } from "../hooks";
+import { problemText, refusal, usePhone, usePulse, useSize, useClaimsMoved } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
@@ -15,8 +15,10 @@ import { useKept } from "../place";
 import { offerUndo } from "../undo";
 import { Empty, ErrorLine, FaultLine, ListMore, SectionHead, SectionLink } from "../ui";
 import type { Fault } from "../ui";
+import { ClaimWindow } from "./Claims";
 import DealWindow from "./DealWindow";
-import { ArrivedBlock, AskBlock, PurchaseBlock } from "./Demand";
+import { ArrivedBlock, AskBlock, BuyBlock, PurchaseBlock } from "./Demand";
+import { FreeLeads } from "./FreeLeads";
 import { DealCard, ScopeSwitch } from "./Funnel";
 import LeadForm from "./LeadForm";
 import { OrderCard } from "./Orders";
@@ -39,12 +41,15 @@ export default function MyDay({ me }: { me: Me }) {
   const [open, setOpen] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
+  // Сделку отдали менеджеру, который не видит переписку: строка стоит и после последней сделки.
+  const [blind, setBlind] = useState("");
   // Задача не закрылась: отказ стоит в её строке. «Повторить» читает день, а не закрывает задачу.
   const [undone, setUndone] = useState<Fault>(null);
   const reload = () => {
     setUndone(null);
     setTurn((value) => value + 1);
   };
+  useClaimsMoved(reload);
   // Сам экран не гасит отказ у задачи: его убирает человек.
   usePulse(() => setTurn((value) => value + 1));
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
@@ -56,6 +61,7 @@ export default function MyDay({ me }: { me: Me }) {
   const [ordersError, setOrdersError] = useState("");
   const orders = waitingOrders ?? [];
   const [order, setOrder] = useState<number | null>(null);
+  const [claim, setClaim] = useState<number | null>(null);
   // Блоки роли (S46): диалоги без ответа, нагрузка, согласования, агент, закуп.
   const [role, setRole] = useState<RoleDay | null>(null);
   const [roleError, setRoleError] = useState("");
@@ -224,7 +230,11 @@ export default function MyDay({ me }: { me: Me }) {
         <ul className="task-list">
           {rows.map((task) => (
             <li key={task.id}>
-              <button className="task-open" type="button" onClick={() => setOpen(task.deal_id)}>
+              <button
+                className="task-open"
+                type="button"
+                onClick={() => (task.claim_id ? setClaim(task.claim_id) : setOpen(task.deal_id))}
+              >
                 <b>{nameText(task.client)}</b>
                 <small className={task.overdue ? "late num" : "num"}>
                   {[taskText(task), formatMoment(task.due_at), scope === "all" ? task.assignee : ""]
@@ -308,9 +318,40 @@ export default function MyDay({ me }: { me: Me }) {
       )}
       {all && role && !phone && <DayTiles day={role} menu={me.menu} />}
       <div className="day-grid">
+        {shown("deals") && sales && day && (day.totals.free > 0 || blind) && (
+          <FreeLeads
+            {...{ day, size, blind }}
+            onMore={more}
+            onOpen={setOpen}
+            onChanged={reload}
+            onBlind={setBlind}
+          />
+        )}
         {all && role && <DayBlocks day={role} onChanged={reload} />}
         {all && sales && (role?.arrived ?? 0) > 0 && (
           <ArrivedBlock turn={turn} onChanged={reload} />
+        )}
+        {all && role?.answers && role.answers.length > 0 && (
+          <section className="day-block">
+            <h2>
+              {t.claims.answers}
+              <span className="num">{formatCount(role.answers.length)}</span>
+            </h2>
+            <ul className="task-list">
+              {role.answers.map((row) => (
+                <li key={row.id}>
+                  <button className="task-open" type="button" onClick={() => setClaim(row.id)}>
+                    <b>{nameText(row.client.name)}</b>
+                    <small className="num">
+                      {[t.claims.decisions[row.decision], row.product?.name]
+                        .filter(Boolean)
+                        .join(DOT)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {all && sales && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
         {all && (role?.payments ?? 0) > 0 && (
@@ -334,21 +375,7 @@ export default function MyDay({ me }: { me: Me }) {
         {all && role?.purchases != null && (role.purchases > 0 || buys) && (
           <PurchaseBlock turn={turn} onChanged={reload} onOpen={setOrder} showEmpty={buys} />
         )}
-        {all && role && buys && me.menu.includes("reports") && (
-          <section className="day-block">
-            <h2>{t.reportPanels.purchase}</h2>
-            <p className="day-line">
-              {t.day.purchaseLine}
-              <button
-                className="ghost compact"
-                type="button"
-                onClick={() => openSection("reports", "purchase")}
-              >
-                {t.day.openPurchase}
-              </button>
-            </p>
-          </section>
-        )}
+        {all && role?.to_buy && <BuyBlock buy={role.to_buy} />}
         {shown("orders") && seesOrders && orders.length > 0 && (
           <section className="day-block">
             <h2>
@@ -386,6 +413,16 @@ export default function MyDay({ me }: { me: Me }) {
         <Empty title={t.day.nothing} hint={t.day.nothingHint} />
       )}
       {all && role && phone && <DayTiles day={role} menu={me.menu} />}
+      {claim !== null && (
+        <ClaimWindow
+          me={me}
+          claimId={claim}
+          onClose={() => {
+            setClaim(null);
+            reload();
+          }}
+        />
+      )}
       {open !== null && (
         <DealWindow
           me={me}

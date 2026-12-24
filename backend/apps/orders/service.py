@@ -1410,6 +1410,24 @@ def _receipts(lines) -> dict[int, dict]:
     return out
 
 
+# Что с товаром, которого нет: закупщик не заказал, едет от поставщика, пришёл в 1С.
+SUPPLY = ("wait", "ordered", "came")
+
+
+def _mark_supply(orders: Iterable[Order]) -> None:
+    """Ставит заказам supply: худшее состояние их строк «товара нет». Таких строк нет — пусто.
+
+    Товар приходил, а заказ и дальше писал «Товара нет на складе»: менеджер не знал, что пора
+    собирать (T62, круг 74)."""
+    short = {order.pk: order for order in orders if getattr(order, "missing_count", 0)}
+    lines = list(Line.objects.filter(order__in=short, missing=True)) if short else []
+    received = _receipts(lines)
+    for line in lines:
+        state = 2 if line.pk in received else 1 if line.purchase_ordered_at else 0
+        order = short[line.order_id]
+        order.supply = min(getattr(order, "supply", state), state)
+
+
 def _purchase_lines() -> list[Line]:
     """Строки «товара нет», закуп по которым не пришёл в 1С. Старые отметки — выше."""
     rows = list(
@@ -1468,6 +1486,29 @@ def purchase_ordered(user, order_id: int, line_id: int, *, note: str = "", reque
         line.save(update_fields=["purchase_ordered_at", "purchase_ordered_by", "purchase_note"])
     record("orders.purchase_ordered", actor=user, request=request, obj=order,
            data={"line": line.position, "code": line.code})  # fmt: skip
+    return order
+
+
+def change_purchase(user, order_id: int, line_id: int, *, note: str = "", ordered: bool = True,
+                    request=None) -> Order:  # fmt: skip
+    """Закупщик меняет заметку (поставщик перенёс срок) или снимает отметку «Заказали»: ошибся
+    строкой. Менеджер читает то и другое в строке заказа."""
+    if not has_action(user, "orders.purchase"):
+        raise ApiProblem(403, "forbidden")
+    note = note_text(note, MAX_MISSING_NOTE) if ordered else ""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        line = order.lines.filter(pk=line_id, missing=True).first()
+        if line is None or line.purchase_ordered_at is None:
+            raise ApiProblem(404, "not_found")
+        if ordered and line.purchase_note == note:
+            return order
+        line.purchase_note = note
+        if not ordered:
+            line.purchase_ordered_at, line.purchase_ordered_by = None, None
+        line.save(update_fields=["purchase_ordered_at", "purchase_ordered_by", "purchase_note"])
+    record("orders.purchase_note" if ordered else "orders.purchase_undone", actor=user,
+           request=request, obj=order, data={"line": line.position, "code": line.code})  # fmt: skip
     return order
 
 
@@ -1559,7 +1600,8 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     }
     counts = {name: query.count() for name, query in sets.items()}
     order = ("-shipped_at", "-id") if view == "done" else ("stage_at", "id")
-    page = _counted(sets[view].select_related("client", "owner")).order_by(*order)[:limit]
+    page = list(_counted(sets[view].select_related("client", "owner")).order_by(*order)[:limit])
+    _mark_supply(page)
     prices = sees_prices(user)
 
     def todo(row: Order) -> list[str]:
@@ -1605,6 +1647,8 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     prices = sees_prices(user)
     if not prices:
         counts = {key: {**value, "sum": None} for key, value in counts.items()}
+    page = list(page)
+    _mark_supply(page)
     items = [row_out(row, prices=prices) for row in page]
     return {"total": total, "counts": counts, "items": items}
 
@@ -1622,6 +1666,7 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "total": order.total if prices else None,
         "lines": getattr(order, "lines_count", None),
         "missing": getattr(order, "missing_count", 0),
+        "supply": SUPPLY[order.supply] if hasattr(order, "supply") else "",
         "packed": order.packed_at is not None,
         "shipped": order.shipped_at is not None,
         "created_at": order.created_at,
@@ -1683,6 +1728,7 @@ def attention(user) -> list[dict]:
         # Склад не работает в CRM: отгрузку своих заказов отмечает отдел продаж (D-148).
         add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     prices = sees_prices(user)
+    _mark_supply(order for order, _ in found.values())
     return [row_out(order, reasons, prices=prices) for order, reasons in found.values()]
 
 
@@ -1697,6 +1743,7 @@ def client_summary(user, client_id: int) -> dict:
     free = max(terms.credit_limit - owed["debt"], Decimal(0)) if terms else None
     own = visible(user).filter(client=client)
     last = list(_counted(own.select_related("client", "owner")).order_by("-id")[:LAST_ORDERS])
+    _mark_supply(last)
     return {
         "client_id": client.pk,
         "client_name": client.name,

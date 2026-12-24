@@ -4,6 +4,7 @@ import type { TaskItem } from "./types";
 
 const base: TaskItem = {
   id: 1,
+  claim_id: null,
   deal_id: 1,
   client: "Проба",
   funnel: "return",

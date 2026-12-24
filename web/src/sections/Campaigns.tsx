@@ -1,6 +1,17 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Check, Copy, Pencil, Plus, Send, Sparkles, Square, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import {
@@ -82,7 +93,8 @@ function HeldNote({ held }: { held?: boolean }) {
 
 function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
   // Прогресс — у кампании, которая отправляет или отправляла. Ждёт РОП — только число получателей.
-  const started = !["draft", "approval"].includes(row.status);
+  // Убранный черновик получателей не имел: «0 из 0» о нём ничего не говорит.
+  const started = !["draft", "approval"].includes(row.status) && row.size > 0;
   return (
     <button className="deal-card campaign-card" type="button" onClick={onOpen}>
       <span className="order-card-top">
@@ -100,6 +112,11 @@ function CampaignCard({ row, onOpen }: { row: Campaign; onOpen: () => void }) {
       )}
       {row.status === "approval" && <small className="num">{c.recipientsCount(row.size)}</small>}
       <HeldNote held={row.held} />
+      {row.return_note && (
+        <small className="campaign-held">
+          {c.returned}: {row.return_note}
+        </small>
+      )}
     </button>
   );
 }
@@ -214,23 +231,29 @@ function CampaignEditor(props: {
   campaign: Campaign | null;
   // Сегмент от ИИ (S77): новая кампания начинается с его фильтра и названия.
   idea?: CampaignSuggestion | null;
+  // Повтор прошлой кампании: новый черновик с её сегментом и текстом (T62, круг 74).
+  copy?: Campaign | null;
   onClose: (saved: Campaign | null) => void;
 }) {
   const saved = props.campaign;
-  const start = saved ?? (props.idea ? { ...props.idea.target, name: props.idea.title } : null);
+  const from = saved ?? props.copy ?? null;
+  const start =
+    saved ??
+    (props.copy ? { ...props.copy, name: c.repeatName(props.copy.name) } : null) ??
+    (props.idea ? { ...props.idea.target, name: props.idea.title } : null);
   const [name, setName] = useState(start?.name ?? "");
   const [segment, setSegment] = useState(start?.segment ?? "all");
   const [city, setCity] = useState(start?.city ?? "");
   const [channel, setChannel] = useState<number>(
-    saved?.channel_id ?? props.setup.channels[0]?.id ?? 0,
+    from?.channel_id ?? props.setup.channels[0]?.id ?? 0,
   );
-  const [text, setText] = useState(saved?.text ?? "");
-  const [textB, setTextB] = useState(saved?.text_b ?? "");
+  const [text, setText] = useState(from?.text ?? "");
+  const [textB, setTextB] = useState(from?.text_b ?? "");
   // Кампания с почтового ящика уходит письмом: у письма есть тема (S75).
-  const [subject, setSubject] = useState(saved?.subject ?? "");
+  const [subject, setSubject] = useState(from?.subject ?? "");
   const mailbox = props.setup.channels.find((row) => row.id === channel)?.kind === "email";
   const [product, setProduct] = useState<Picked | null>(
-    saved?.product_id ? { id: saved.product_id, name: saved.product } : null,
+    from?.product_id ? { id: from.product_id, name: from.product } : null,
   );
   const groups = props.setup.groups;
   const [group, setGroup] = useState(start?.group || groups[0] || "");
@@ -315,7 +338,7 @@ function CampaignEditor(props: {
           <label className="field">
             {c.channel}
             <select value={channel} onChange={(event) => setChannel(Number(event.target.value))}>
-              <KeptOption value={channel} among={props.setup.channels} name={saved?.channel} />
+              <KeptOption value={channel} among={props.setup.channels} name={from?.channel} />
               {props.setup.channels.map((row) => (
                 <option key={row.id} value={row.id}>
                   {c.channelLoad(row.title, row.sent_today, row.limit)}
@@ -378,6 +401,9 @@ function CampaignEditor(props: {
               </dl>
               {shown.control > 0 && <p className="muted">{c.controlHint}</p>}
               {shown.approval && <p className="muted">{c.approvalNote}</p>}
+              {(shown.no_consent > 0 || shown.segment === 0) && (
+                <p className="muted">{c.consentHint}</p>
+              )}
             </>
           )}
           <p className="muted">{c.rules}</p>
@@ -403,6 +429,7 @@ function CampaignEditor(props: {
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
+          <span className="form-hint">{c.textHint}</span>
         </label>
         <label className="field">
           {c.textB}
@@ -441,8 +468,8 @@ function CampaignEditor(props: {
   );
 }
 
-function Results({ results }: { results: CampaignResults }) {
-  if (results.sent === 0) return <p className="muted">{c.noResults}</p>;
+function Results({ results, going }: { results: CampaignResults; going: boolean }) {
+  if (results.sent === 0) return <p className="muted">{going ? c.noResults : c.nothingSent}</p>;
   const shown = METRICS.filter(([key]) => {
     if (key === "control_conversion" || key === "effect") return results.control > 0;
     if (key === "skipped") return results.skipped > 0;
@@ -498,8 +525,10 @@ function CampaignActions(props: {
   busy: boolean;
   fault: string;
   onAct: (action: "approve") => void;
-  onAsk: (action: "launch" | "stop") => void;
+  onAsk: (action: "launch" | "stop" | "return") => void;
   onEdit: (campaign: Campaign) => void;
+  // Повторить может тот, кто готовит кампании.
+  onCopy?: (campaign: Campaign) => void;
 }) {
   const { row } = props;
   const can = (action: string) => row.actions.includes(action);
@@ -514,9 +543,57 @@ function CampaignActions(props: {
       : undefined;
   const items: Action[] = [];
   if (can("edit")) items.push({ label: c.edit, icon: Pencil, onPick: () => props.onEdit(row) });
-  if (can("stop"))
+  if (can("return"))
+    items.push({ label: c.giveBack, icon: RotateCcw, onPick: () => props.onAsk("return") });
+  if (props.onCopy && ["done", "stopped"].includes(row.status))
+    items.push({ label: c.repeat, icon: Copy, onPick: () => props.onCopy?.(row) });
+  if (can("stop") && row.status === "draft")
+    items.push({ label: c.drop, icon: Trash2, onPick: () => props.onAsk("stop") });
+  else if (can("stop"))
     items.push({ label: c.stop, icon: Square, danger: true, onPick: () => props.onAsk("stop") });
   return <ActionBar main={main} items={items} busy={props.busy} fault={props.fault} />;
+}
+
+// Причина возврата: без неё автор не знал бы, что исправить.
+function ReturnWindow(props: {
+  busy: boolean;
+  fault: string;
+  onReturn: (note: string) => void;
+  onClose: () => void;
+}) {
+  const [note, setNote] = useState("");
+  function send(event: FormEvent) {
+    event.preventDefault();
+    props.onReturn(note);
+  }
+  return (
+    <Modal title={c.giveBackTitle} onClose={props.onClose}>
+      <form className="form" onSubmit={send}>
+        <p className="form-hint">{c.giveBackHint}</p>
+        <label className="field">
+          {c.giveBackNote}
+          <textarea
+            rows={3}
+            required
+            maxLength={500}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        {props.fault && <ErrorLine text={props.fault} />}
+        <div className="actions">
+          <button
+            className="primary compact with-icon"
+            type="submit"
+            disabled={props.busy || !note.trim()}
+          >
+            <RotateCcw aria-hidden="true" />
+            {c.giveBack}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 // Окно кампании: свойства слева, сообщение и результат справа, действия внизу.
@@ -524,8 +601,12 @@ function CampaignWindow(props: {
   campaignId: number;
   setup: CampaignSetup;
   onEdit: (campaign: Campaign) => void;
+  onCopy: (campaign: Campaign) => void;
+  // Этап сменился: список под окном показывает этап, где кампания теперь.
+  onMoved: (status: string) => void;
   onClose: () => void;
 }) {
+  const [giving, setGiving] = useState(false);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
@@ -541,13 +622,20 @@ function CampaignWindow(props: {
     };
   }, [props.campaignId, again]);
 
-  async function act(action: "launch" | "approve" | "stop") {
+  async function act(action: "launch" | "approve" | "stop" | "return", note = "") {
     setBusy(true);
     setError("");
     try {
-      // Запускают тот текст, который видят: его мог изменить другой человек (D-236).
-      const seen = action === "launch" ? campaign?.updated_at : undefined;
-      setCampaign(await postJson<Campaign>(`${API}/${props.campaignId}/${action}`, {}, seen));
+      // Запускают и утверждают тот текст, который видят: его мог изменить другой человек (D-236).
+      // «Остановить» от текста не зависит и ждать не должно.
+      const seen = action === "stop" ? undefined : campaign?.updated_at;
+      const body = action === "return" ? { note } : {};
+      const moved = await postJson<Campaign>(`${API}/${props.campaignId}/${action}`, body, seen);
+      setCampaign(moved);
+      setGiving(false);
+      // Черновик убрали: человек остаётся в черновиках, окно закрыто.
+      if (action === "stop" && campaign?.status === "draft") props.onClose();
+      else props.onMoved(moved.status);
     } catch (problem) {
       const read = () => getJson<Campaign>(`${API}/${props.campaignId}`);
       const fresh = await afterMove(problem, read);
@@ -581,14 +669,17 @@ function CampaignWindow(props: {
     else if (await askFirst(c.launchAsk(size))) void act("launch");
   }
 
-  async function askStop() {
-    if (await askFirst(c.stopAsk)) void act("stop");
+  async function askStop(row: Campaign) {
+    if (await askFirst(row.status === "draft" ? c.dropAsk : c.stopAsk)) void act("stop");
   }
 
   const row = campaign;
   const labels = c.props;
-  const ask = (what: "launch" | "stop") =>
-    void (what === "launch" ? row && askLaunch(row) : askStop());
+  const ask = (what: "launch" | "stop" | "return") => {
+    setError("");
+    if (what === "return") setGiving(true);
+    else if (row) void (what === "launch" ? askLaunch(row) : askStop(row));
+  };
   return (
     <Modal title={row?.name ?? c.card} xl onClose={props.onClose}>
       {!row && <Reading error={error} onRetry={retry} />}
@@ -616,10 +707,12 @@ function CampaignWindow(props: {
                   <dd>{row.subject}</dd>
                 </div>
               )}
-              {row.status !== "draft" && (
+              {row.size > 0 && (
                 <div>
                   <dt>{labels.size}</dt>
-                  <dd className="num">{c.size(row.sent, row.size)}</dd>
+                  <dd className="num">
+                    {row.status === "approval" ? formatCount(row.size) : c.size(row.sent, row.size)}
+                  </dd>
                 </div>
               )}
               {row.control_size > 0 && (
@@ -662,6 +755,11 @@ function CampaignWindow(props: {
           <div className="order-work">
             {row.status === "approval" && <p className="muted">{c.hints.approval}</p>}
             {row.held && <p className="notice-warn">{c.heldHint(row.channel)}</p>}
+            {row.return_note && (
+              <p className="order-note lines" role="note">
+                <b>{c.returned}:</b> {row.return_note}
+              </p>
+            )}
             <MessagePreview
               text={row.text}
               stopLine={props.setup.stop_line}
@@ -674,10 +772,11 @@ function CampaignWindow(props: {
                 label={c.variant("b")}
               />
             )}
-            {row.results && row.status !== "draft" && (
+            {/* До решения РОП отправлять нечего: пустой «Результат» только мешал решать. */}
+            {row.results && !["draft", "approval"].includes(row.status) && (
               <section className="report-part campaign-results">
                 <h2>{c.results}</h2>
-                <Results results={row.results} />
+                <Results results={row.results} going={row.status === "running"} />
               </section>
             )}
           </div>
@@ -687,10 +786,19 @@ function CampaignWindow(props: {
         <CampaignActions
           row={row}
           busy={busy}
-          fault={error}
+          fault={giving ? "" : error}
           onAct={act}
           onAsk={ask}
           onEdit={props.onEdit}
+          onCopy={props.setup.can_work ? props.onCopy : undefined}
+        />
+      )}
+      {giving && (
+        <ReturnWindow
+          busy={busy}
+          fault={error}
+          onReturn={(note) => void act("return", note)}
+          onClose={() => setGiving(false)}
         />
       )}
     </Modal>
@@ -1221,6 +1329,7 @@ export default function Campaigns() {
   // Сегменты от ИИ (S77): окно предложений и выбранный сегмент для новой кампании.
   const [ideas, setIdeas] = useState(false);
   const [idea, setIdea] = useState<CampaignSuggestion | null>(null);
+  const [copy, setCopy] = useState<Campaign | null>(null);
   const [turn, setTurn] = useState(0);
   usePulse(() => setTurn((value) => value + 1));
   const ask = useRef(0);
@@ -1310,6 +1419,7 @@ export default function Campaigns() {
               type="button"
               onClick={() => {
                 setIdea(null);
+                setCopy(null);
                 setEditing("new");
               }}
             >
@@ -1357,6 +1467,7 @@ export default function Campaigns() {
           setup={setup}
           campaign={editing === "new" ? null : editing}
           idea={editing === "new" ? idea : null}
+          copy={editing === "new" ? copy : null}
           onClose={(saved) => {
             setEditing(null);
             setIdea(null);
@@ -1374,6 +1485,7 @@ export default function Campaigns() {
           onUse={(row) => {
             setIdeas(false);
             setIdea(row);
+            setCopy(null);
             setEditing("new");
           }}
         />
@@ -1384,6 +1496,11 @@ export default function Campaigns() {
           campaignId={open}
           setup={setup}
           onEdit={(row) => setEditing(row)}
+          onCopy={(row) => {
+            setCopy(row);
+            setEditing("new");
+          }}
+          onMoved={goView}
           onClose={() => {
             setOpen(null);
             setTurn((value) => value + 1);

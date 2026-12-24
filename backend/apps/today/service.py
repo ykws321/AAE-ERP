@@ -26,6 +26,8 @@ from config import certificate
 
 # Упущенный спрос: отметки склада «Товара нет» за 30 дней.
 MISSING_DAYS = 30
+# Сколько товаров к закупу показывает экран дня. Все — в отчёте «Что закупить».
+TO_BUY = 5
 
 
 def day(user) -> dict:
@@ -38,6 +40,9 @@ def day(user) -> dict:
         # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
         out["arrived"] = demand.arrived_count(user)
         out["asks"] = demand.asks_count(user)
+    # Решение по претензии принято, а клиент о нём не знает (D-257).
+    if has_action(user, "claims.create"):
+        out["answers"] = claims.answers(user)
     money = reports.headline(user)
     if money:
         out["money"] = money
@@ -51,6 +56,9 @@ def day(user) -> dict:
     # Закуп по отметкам «Товара нет» (S65, D-147): РОП и менеджеры по закупу.
     if has_action(user, "orders.purchase"):
         out["purchases"] = orders.purchase_task_count()
+        # Экран закупщика стоял пустым: что пора заказать, было видно только в «Отчётах» (T62).
+        if not sales:
+            out["to_buy"] = reports.to_buy(user, TO_BUY)
     if sales and has_action(user, "deals.all"):
         out["load"] = deals.load()
     approvals = {}

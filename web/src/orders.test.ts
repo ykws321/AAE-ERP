@@ -21,7 +21,11 @@ import {
   stepsOf,
   stockText,
   stepAmount,
+  nextFileKind,
+  payLate,
+  stageHint,
 } from "./orders";
+import { today } from "./format";
 import { t } from "./strings";
 import type { DraftLine } from "./orders";
 import type { OnecSale, Order, OrderProduct } from "./types";
@@ -320,6 +324,32 @@ test("главное действие заказа — шаг этапа, а н�
   // Метка «Соберите заказ» и главная кнопка зовут к 1 делу. Собран — остаётся «Отгружено».
   expect(mainAction("shipment", all)).toBe("pack");
   expect(mainAction("shipment", ["ship", "unpack", "pay", "picking"])).toBe("ship");
+});
+
+test("заказ с отсрочкой: до отгрузки «Оплата получена» главной не бывает", () => {
+  const accountant = ["upload", "onec_sale", "pay", "picking"];
+  expect(mainAction("documents", accountant)).toBe("pay"); // предоплата: деньги ждут сейчас
+  expect(mainAction("documents", accountant, true)).toBe(null);
+  expect(mainAction("documents", ["pay", "pack"], true)).toBe("pack");
+  expect(mainAction("payment", accountant, true)).toBe("pay");
+});
+
+test("срок оплаты стоит под лентой шагов", () => {
+  const at = (stage: string, due_on: string | null) => stageHint({ stage, due_on } as Order);
+  expect(at("payment", "2126-01-07")).toBe(t.orders.payTill("07.01.2126"));
+  expect(at("payment", "2026-01-07")).toBe(t.orders.payLate("07.01.2026"));
+  expect(at("payment", null)).toBe(t.orderStageHints.payment);
+  expect(at("closed", "2026-01-07")).toBe(t.orderStageHints.closed);
+  expect(payLate({ stage: "closed", due_on: "2026-01-07" })).toBe(false);
+  expect(payLate({ stage: "payment", due_on: today() })).toBe(false); // платят до конца дня
+});
+
+test("первым кладут счёт, а у отсрочки и после счёта — накладную", () => {
+  const kind = (deferral_days: number, kinds: string[]) =>
+    nextFileKind({ deferral_days, files: kinds.map((item) => ({ kind: item })) } as Order);
+  expect([kind(0, []), kind(0, ["order"]), kind(0, ["invoice"]), kind(14, [])]).toEqual([
+    ...["invoice", "invoice", "waybill", "waybill"],
+  ]);
 });
 
 test("нет права на шаг этапа: склад видит «Собран», чтение — без главного действия", () => {

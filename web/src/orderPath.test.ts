@@ -54,6 +54,7 @@ const deal = (values: object = {}) => ({
     events: [],
     next_stages: ["qualify"],
     needs_terms: "",
+    closed_chat: null,
     missing: [],
   },
   ...{ lost_reason: "", lost_note: "", ...values },
@@ -128,6 +129,14 @@ describe("сделка", () => {
     net.reads["/deals/5"] = deal({ stage: "first_order", next_stages: ["terms"] });
     await open();
     expect(page()).not.toContain("Следующий этап");
+  });
+
+  // Компания написала первой (D-259, круг 74): окно говорит, кого ждём, и дальше не торопит.
+  test.each([true, false])("ждём ответа клиента: %s", async (waits) => {
+    net.reads["/deals/5"] = deal({ waits });
+    await open();
+    expect(page().includes("ждём ответа клиента до")).toBe(waits);
+    expect(page().includes("Следующий этап")).toBe(!waits);
   });
 
   test("заказы клиента стоят в сделке, новый создаётся тут же", async () => {
@@ -337,7 +346,12 @@ test("карточка рядом с диалогом обновляет зак�
 });
 
 describe("сделка ждёт условий клиента", () => {
-  const wait = { stage: "terms", next_stages: ["trial"], needs_terms: "first_order" };
+  const wait = {
+    stage: "terms",
+    next_stages: ["trial"],
+    needs_terms: "first_order",
+    closed_chat: null,
+  };
   const orders = { orders: [], orders_total: 0, can_order: true, frequent: [], terms: null };
   const first = t.dealStages.new_client_first_order;
   const window = (who: Me) =>
@@ -401,9 +415,19 @@ describe("сделка ждёт условий клиента", () => {
     const row = { ...deal(wait), owner: "Дана", city: "", overdue: false, has_task: true, stage_at: AT }; // prettier-ignore
     net.reads["/today"] = { sales: true, role: "sales_head", blocks: [], arrived: 0, asks: 0, payments: 0 }; // prettier-ignore
     net.reads["/deals/my-day"] = {
-      ...{ overdue: [], today: [], leads: [], idle: [], later: 0, open: 0, due: [], risk: [] },
+      ...{
+        free: [],
+        overdue: [],
+        today: [],
+        leads: [],
+        idle: [],
+        later: 0,
+        open: 0,
+        due: [],
+        risk: [],
+      },
       terms: [row],
-      totals: { terms: 1, leads: 0, idle: 0, overdue: 0, today: 0, due: 0, risk: 0 },
+      totals: { free: 0, terms: 1, leads: 0, idle: 0, overdue: 0, today: 0, due: 0, risk: 0 },
     };
     globalThis.window.history.replaceState(null, "", "#/my_day/deals");
     await show(createElement(App));
@@ -418,9 +442,9 @@ test("«Мой день» ведёт от числа сделок к ворон�
   const lead = { ...deal(), city: "", overdue: false, has_task: true, stage_at: AT };
   net.reads["/today"] = { sales: true, role: "manager", blocks: [], arrived: 0, asks: 0, payments: 0 }; // prettier-ignore
   net.reads["/deals/my-day"] = {
-    ...{ overdue: [], today: [], leads: [lead], idle: [], later: 0, open: 4 },
+    ...{ free: [], overdue: [], today: [], leads: [lead], idle: [], later: 0, open: 4 },
     ...{ due: [], risk: [], terms: [] },
-    totals: { terms: 0, leads: 1, idle: 0, overdue: 0, today: 0, due: 0, risk: 0 },
+    totals: { free: 0, terms: 0, leads: 1, idle: 0, overdue: 0, today: 0, due: 0, risk: 0 },
   };
   net.reads["/clients/3"] = { id: 3, name: "Проба", contacts: [], mailing_consent: false };
   window.history.replaceState(null, "", "#/my_day/deals");
@@ -507,6 +531,24 @@ describe("окно заказа", () => {
     net.reads["/orders/7"] = order({ stage: "draft", checks: asked, approved_at: AT });
     await open();
     expect(checks().className).toBe("order-checks approval");
+  });
+
+  // Отсрочка (круг 74): деньги придут после отгрузки, документ заказа — накладная.
+  test("отсрочка: до отгрузки «Оплата получена» не главная, документ — накладная", async () => {
+    const late = { deferral_days: 14, actions: ["pay", "upload"], stage: "documents" };
+    net.reads["/orders/7"] = order(late);
+    await open();
+    const main = () => document.querySelector("button.primary")?.textContent;
+    expect(main()).not.toBe(t.orders.actions.pay);
+    await press(t.orders.actions.upload);
+    const kind = () => document.querySelector<HTMLSelectElement>("dialog dialog select, dialog ~ dialog select")!; // prettier-ignore
+    expect(kind().value).toBe("waybill");
+    act(() => root.render(null));
+    net.reads["/orders/7"] = order({ ...late, deferral_days: 0 });
+    await open();
+    expect(main()).toBe(t.orders.actions.pay);
+    await press(t.orders.actions.upload);
+    expect(kind().value).toBe("invoice");
   });
 
   test("РОП видит, где задать условия клиента", async () => {

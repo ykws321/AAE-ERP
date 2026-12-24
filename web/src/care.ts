@@ -11,22 +11,11 @@ export function cardDeals(deals: Deal[], seesClaims: boolean): Deal[] {
   return seesClaims ? deals.filter((deal) => deal.funnel !== "complaint") : deals;
 }
 
-// Этап претензии → право того, кто её двигает: число этапа цветное, раздел открывается с него.
-export const CLAIM_STEPS: Record<string, string> = {
-  accepted: "claims.create",
-  check: "claims.check",
-  decision: "claims.decide",
-  execution: "claims.execute",
-};
-
-// «Претензии» открываются с этапа, где есть работа сотрудника. Ближний к концу этап важнее:
-// РОП и принимает претензию, и решает её. Работы нет — с «Принята» (T62).
-export function claimStart(actions: string[], counts: Record<string, number>): string {
-  const mine = Object.keys(CLAIM_STEPS).filter(
-    (step) => actions.includes(CLAIM_STEPS[step]) && (counts[step] ?? 0) > 0,
-  );
-  return mine.at(-1) ?? "accepted";
-}
+// «Претензии» открываются там, где претензия ждёт шага сотрудника. Решение важнее ответа клиенту,
+// ответ — важнее приёма: РОП и принимает претензию, и решает её. Работы нет — с «Принята» (T62).
+const CLAIM_ORDER = ["execution", "decision", "check", "tell", "accepted"];
+export const claimStart = (waits: Record<string, number>): string =>
+  CLAIM_ORDER.find((view) => waits[view]) ?? "accepted";
 
 // Отзыв важнее состояния: «Подошло» вместо «Есть отзыв».
 export function sampleRows(items: SampleRequest[]): CareRow[] {

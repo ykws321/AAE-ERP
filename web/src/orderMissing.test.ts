@@ -57,18 +57,44 @@ async function open() {
 test("товар на месте: кнопки стоят, объяснения нет", async () => {
   const text = await open();
   expect(text).toContain(t.orders.actions.ship);
-  expect(text).not.toContain(t.errors.missing_lines);
+  expect(text).not.toContain(t.orders.supplyHint.wait);
+});
+
+test("склад с заказом закончил: подсказки о кнопках «Собран» и «Отгружено» нет", async () => {
+  const [row] = order.lines_items;
+  const was = { actions: order.actions, lines_items: order.lines_items };
+  Object.assign(order, { actions: [], lines_items: [{ ...row, missing: true }] });
+  const text = await open();
+  Object.assign(order, was);
+  expect(text).toContain(t.orders.missingMark);
+  expect(text).not.toContain(t.orders.supplyHint.wait);
 });
 
 test("«Товара нет» ждёт связи: вместо кнопок — причина", async () => {
   const body = { line_id: 1, missing: true };
   queue(localStorage, { order: 7, path: "/missing", body, label: "строка 1" });
   const text = await open();
-  expect(text).toContain(t.errors.missing_lines);
+  expect(text).toContain(t.orders.supplyHint.wait);
   const names = [...document.querySelectorAll("button")].map((button) => button.textContent);
   expect(names).toContain(t.orders.actions.found);
   expect(names).not.toContain(t.orders.actions.ship);
   expect(names).not.toContain(t.orders.actions.pack);
+});
+
+// Товар пришёл в 1С (T62, круг 74): строка зовёт проверить полку, а не пишет «нет на складе».
+test.each([
+  [null, t.orders.missingMark, t.orders.supplyHint.ordered],
+  [{ day: "2026-12-24", number: "5" }, t.orders.missingCame, t.orders.supplyHint.came],
+])("заказанный товар, поступление %j: метка и подсказка", async (received, mark, hint) => {
+  const bought = { purchase_ordered_at: "2026-12-20T05:00:00Z", purchase_ordered_by: "Айдос" };
+  const [good] = order.lines_items;
+  const short = { ...good, ...bought, missing: true, purchase_received: received };
+  order.lines_items = [short];
+  const text = await open();
+  order.lines_items = [good];
+  expect(document.querySelector(".order-line-missing .badge")!.textContent).toBe(mark);
+  expect(document.querySelector(".order-line")!.classList.contains("missing")).toBe(!received);
+  expect(text).toContain(hint);
 });
 
 // Общий телефон склада (T62, круг 62): отметку 1 сотрудника сервер записывал на другого.
@@ -89,7 +115,7 @@ test("чужая отметка в заказе не видна и не уход
     label: "строка 1",
   };
   queue(localStorage, { ...mark, order: 7, who: 6 });
-  expect(await open()).not.toContain(t.errors.missing_lines);
+  expect(await open()).not.toContain(t.orders.supplyHint.wait);
   const { default: StockOutbox } = await import("./sections/StockOutbox");
   const others = t.stock.outbox.others(t.stock.outbox.mark(7, "строка 1"));
   await act(async () => root.render(createElement(StockOutbox, { who: 5 })));

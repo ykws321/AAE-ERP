@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
-from apps.accounts.models import SectionOff
+from apps.accounts.models import Role, SectionOff
 from apps.agent import llm
 from apps.audit.models import AuditLog
 from apps.catalog.models import Base, Product, StockLine, Warehouse
@@ -252,6 +252,29 @@ def test_purchase_panel_lists_what_to_order(client, staff, history, monkeypatch)
     assert (row["product"], row["signal"]) == ("Проба начинка", "flat")
     assert (row["week_qty"], row["order_qty"]) == ("20.0", "106")  # 20 × 37 ÷ 7 = 105,7
     assert row["stock_qty"] is None  # среза остатков нет
+    Product.objects.update(unit="кг")
+    row = client.get(f"{URL}/purchase").json()["tables"][0]["rows"][0]
+    assert row["unit"] == "кг"  # «Закупить 106» — чего
+
+
+def test_purchaser_sees_what_to_order_on_the_day_screen(client, staff, history, make_user,  # noqa: F811
+                                                        monkeypatch):  # fmt: skip
+    """Экран дня закупщика стоял пустым: товары к закупу были только в «Отчётах» (T62, круг 74)."""
+    monkeypatch.setattr(timezone, "now", lambda: at(TODAY, 9))
+    buyer = make_user(email="buyer@example.kz", role=Role.PURCHASER)
+    chat.login(client, buyer)
+    day = client.get("/api/v1/today").json()["to_buy"]
+    panel = client.get(f"{URL}/purchase").json()["tables"][0]["rows"][0]
+    assert day["count"] == 1
+    assert day["rows"] == [{key: panel[key] for key in day["rows"][0]}]
+    assert (day["rows"][0]["product"], day["rows"][0]["order_qty"]) == ("Проба начинка", "106")
+    # Товара хватает — закупать нечего. Отчёты закрыты — блока нет. РОП видит свой экран.
+    Line.objects.update(quantity=0)
+    assert client.get("/api/v1/today").json()["to_buy"] == {"count": 0, "rows": []}
+    SectionOff.objects.create(user=buyer, code="reports")
+    assert client.get("/api/v1/today").json()["to_buy"] is None
+    chat.login(client, staff["head"])
+    assert client.get("/api/v1/today").json()["to_buy"] is None
 
 
 def bought(client):

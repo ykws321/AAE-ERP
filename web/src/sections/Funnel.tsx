@@ -30,12 +30,16 @@ export function DealCard({
         {[deal.city, deal.title, showOwner ? deal.owner : ""].filter(Boolean).join(DOT)}
       </small>
       <span className="deal-marks">
-        {deal.due_at && (
+        {deal.due_at && !deal.waits && (
           <span className={deal.overdue ? "badge status-refused num" : "badge num"}>
             {deal.overdue ? t.deals.overdue : t.deals.due(formatMoment(deal.due_at))}
           </span>
         )}
-        {deal.has_task === false && <span className="badge status-refused">{t.deals.noTask}</span>}
+        {deal.waits ? (
+          <span className="badge">{t.deals.waits}</span>
+        ) : (
+          deal.has_task === false && <span className="badge status-refused">{t.deals.noTask}</span>
+        )}
       </span>
     </button>
   );

@@ -24,7 +24,7 @@ import SalesPart from "./SalesPart";
 import OrderWindow from "./OrderWindow";
 import ProfilePart from "./ProfilePart";
 import CarePart from "./CarePart";
-import { ClaimWindow } from "./Claims";
+import { ClaimStart, ClaimWindow } from "./Claims";
 import { SampleWindow } from "./Samples";
 
 // Карточка клиента: 1 реализация для раздела «Клиенты» (окно) и «Сообщений» (панель справа).
@@ -81,6 +81,7 @@ export default function ClientCard(props: {
   const [dealOpen, setDealOpen] = useState<number | null>(null);
   const [sampleOpen, setSampleOpen] = useState<number | null>(null);
   const [claimOpen, setClaimOpen] = useState<number | null>(null);
+  const [claiming, setClaiming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [turn, setTurn] = useState(0);
   // Окно из карточки закрыли. В «Сообщениях» карточка всё это время стоит рядом и показывала
@@ -210,6 +211,15 @@ export default function ClientCard(props: {
         claimId={claimOpen}
         onClose={() => {
           setClaimOpen(null);
+          setTurn((value) => value + 1);
+        }}
+      />
+    ) : claiming ? (
+      <ClaimStart
+        me={props.me}
+        client={client}
+        onClose={() => {
+          setClaiming(false);
           setTurn((value) => value + 1);
         }}
       />
@@ -347,6 +357,11 @@ export default function ClientCard(props: {
         turn={turn}
         onSample={setSampleOpen}
         onClaim={setClaimOpen}
+        onNewClaim={
+          !client.lead && props.me.actions.includes("claims.create")
+            ? () => setClaiming(true)
+            : undefined
+        }
       />
       {/* Лид без БИН: заказов и покупателя 1С у него нет, сверять нечего (T62, круг 73). */}
       {props.me.actions.includes("clients.act") && !(client.lead && !client.bin) && (

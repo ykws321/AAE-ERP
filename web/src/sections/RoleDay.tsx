@@ -201,10 +201,14 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
                   <td>
                     <div className="day-load-name">
                       <span>
-                        {row.name}
+                        {row.name || t.day.free}
                         {!row.active && <small className="late"> {r.loadOff}</small>}
                       </span>
-                      <button className="link" type="button" onClick={() => setFrom(row)}>
+                      <button
+                        className="link"
+                        type="button"
+                        onClick={() => setFrom({ ...row, name: row.name || t.day.free })}
+                      >
                         {r.transfer}
                       </button>
                     </div>

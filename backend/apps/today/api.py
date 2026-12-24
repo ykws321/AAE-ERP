@@ -1,6 +1,7 @@
 """Блоки экрана дня по роли: раздел «Мой день»."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from ninja import Router, Schema
@@ -41,6 +42,18 @@ class ClaimsWaiting(Schema):
     late: int
 
 
+class Named(Schema):
+    id: int
+    name: str
+
+
+class Answer(Schema):
+    id: int
+    client: Named
+    product: Named | None
+    decision: str
+
+
 class Approvals(Schema):
     campaigns: int | None = None
     claims: ClaimsWaiting | None = None
@@ -64,6 +77,21 @@ class Exchange(Schema):
     at: datetime | None
     # База 1С с худшим состоянием (D-187): main или second.
     base: str | None = None
+
+
+class BuyRow(Schema):
+    product_id: int
+    product: str
+    unit: str
+    order_qty: Decimal
+    stock_qty: Decimal | None
+    week_qty: Decimal
+    signal: str
+
+
+class ToBuy(Schema):
+    count: int
+    rows: list[BuyRow]
 
 
 class Trouble(Schema):
@@ -99,8 +127,12 @@ class DayOut(Schema):
     arrived: int | None = None
     # Вопросы клиентов о товаре, которого нет (S80).
     asks: int | None = None
+    # Решение по претензии принято, а клиент о нём не знает (D-257).
+    answers: list[Answer] | None = None
     # Задачи бухгалтерии на закуп (S65).
     purchases: int | None = None
+    # Что закупить: первые товары панели «Отчётов» — закупщику.
+    to_buy: ToBuy | None = None
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.
     payments: int | None = None
     load: list[LoadRow] | None = None

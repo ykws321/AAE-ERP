@@ -235,7 +235,7 @@ test("претензия: до решения стоит срок, после �
   };
   const done = { ...row, id: 5, status: "execution", decided_at: "2026-12-05T11:00:00Z" };
   answers = {
-    [`${API}/claims`]: { items: [row, done], counts: { decision: 2 }, total: 2 },
+    [`${API}/claims`]: { items: [row, done], counts: { decision: 2 }, waits: {}, total: 2 },
   };
   await open(() => import("./sections/Claims"), "decision");
   const [waits, decided] = [...document.querySelectorAll(".deal-card")].map(
@@ -248,7 +248,7 @@ test("претензия: до решения стоит срок, после �
 
 test("«Закуп» ведёт в отчёт «Что закупить», даже когда задач нет", async () => {
   answers = {
-    [`${API}/today`]: { ...today, purchases: 0 },
+    [`${API}/today`]: { ...today, purchases: 0, to_buy: { count: 0, rows: [] } },
     [`${API}/orders/attention`]: [],
     [`${API}/orders/purchases`]: [],
   };
@@ -259,6 +259,7 @@ test("«Закуп» ведёт в отчёт «Что закупить», да�
   await act(async () => button.click());
   expect(pick).toHaveBeenCalledWith("reports", "purchase");
   expect(empties()).toEqual([]);
+  expect(document.body.textContent).toContain(t.demand.buyNone);
 });
 
 // Маркетолог правит черновик, но не публикует: кнопки «Опубликовать» у него нет (круг 41).

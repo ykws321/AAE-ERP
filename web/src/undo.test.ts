@@ -170,9 +170,27 @@ const task = (id: number) => ({
 
 test("«Мой день»: «Готово» у задачи возвращается", async () => {
   const day = (ids: number[]) => ({
-    ...{ overdue: ids.map(task), today: [], leads: [], idle: [], risk: [], due: [], returns: [] },
+    ...{
+      free: [],
+      overdue: ids.map(task),
+      today: [],
+      leads: [],
+      idle: [],
+      risk: [],
+      due: [],
+      returns: [],
+    },
     ...{ open: 2, later: 0 },
-    totals: { overdue: ids.length, today: 0, leads: 0, idle: 0, risk: 0, due: 0, returns: 0 },
+    totals: {
+      free: 0,
+      overdue: ids.length,
+      today: 0,
+      leads: 0,
+      idle: 0,
+      risk: 0,
+      due: 0,
+      returns: 0,
+    },
   });
   reads["/today"] = { sales: true, role: "manager", blocks: [], arrived: 0, asks: 0, payments: 0 };
   reads["/deals/my-day"] = day([1, 2]);
@@ -389,6 +407,7 @@ const deal = (result = "open") => ({
   ...{ id: 5, client: "Проба", client_id: 3, funnel: "new_client", stage: "second", owner: "" },
   next_stages: ["first"],
   needs_terms: "",
+  closed_chat: null,
   missing: [],
   ...{ owner_id: 1, result, due_at: AT, facts: {}, events: [], lost_reason: "", lost_note: "" },
   tasks: [

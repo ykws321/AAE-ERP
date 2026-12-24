@@ -44,6 +44,9 @@ class ClaimOut(Schema):
     decided_at: datetime | None
     execution_note: str
     executed_at: datetime | None
+    told_at: datetime | None
+    # Клиент ещё не знает решения. Сообщает: me — тот, кто смотрит, manager — менеджер претензии.
+    to_tell: str
     created_at: datetime
     due_at: datetime
     late: bool
@@ -52,6 +55,8 @@ class ClaimOut(Schema):
 class ClaimPage(Schema):
     items: list[ClaimOut]
     counts: dict[str, int]
+    # Сколько из них ждут шага этого сотрудника: только представления, где такие есть.
+    waits: dict[str, int]
     total: int
 
 
@@ -74,6 +79,14 @@ class NoteIn(Schema):
     note: str = ""
 
 
+class ToldIn(Schema):
+    done: bool = True
+
+
+class WaitingOut(Schema):
+    count: int
+
+
 class DecisionIn(Schema):
     decision: str
     source: str
@@ -86,7 +99,15 @@ def one(request, item) -> dict:
 
 def many(request, items) -> list[dict]:
     known = service.open_orders(request.user, items)
-    return [{**service.out(item), "order_open": item.order_id in known} for item in items]
+    tell = service.tellers(request.user, items)
+    return [
+        {
+            **service.out(item),
+            "order_open": item.order_id in known,
+            "to_tell": tell.get(item.pk, ""),
+        }
+        for item in items
+    ]
 
 
 @router.get("", response=ClaimPage)
@@ -94,7 +115,8 @@ def many(request, items) -> list[dict]:
 def listing(request, view: str = "accepted", client_id: int | None = None,
             offset: int = Query(0, ge=0),
             limit: int = Query(service.PAGE, ge=1, le=500)):  # fmt: skip
-    """Виды: accepted, check, decision, execution — этапы; closed — закрытые; all — все."""
+    """Виды: accepted, check, decision, execution — этапы; tell — клиент не знает решения;
+    closed — закрытые; all — все."""
     data = service.listing(request.user, view=view, client_id=client_id, offset=offset,
                            limit=limit)  # fmt: skip
     return {**data, "items": many(request, data["items"])}
@@ -104,6 +126,13 @@ def listing(request, view: str = "accepted", client_id: int | None = None,
 @require_section("claims")
 def create(request, body: ClaimIn):
     return one(request, service.create(request.user, body.dict(), request=request))
+
+
+@router.get("/waiting", response=WaitingOut)
+@require_section("claims")
+def waiting(request):
+    """Сколько претензий ждут шага этого сотрудника: число в меню."""
+    return {"count": sum(service.waits(request.user).values())}
 
 
 @router.get("/{claim_id}", response=ClaimOut)
@@ -159,3 +188,11 @@ def decide(request, claim_id: int, body: DecisionIn):
 @require_section("claims")
 def executed(request, claim_id: int, body: NoteIn):
     return one(request, service.executed(request.user, claim_id, body.note, request=request))
+
+
+@router.post("/{claim_id}/told", response=ClaimOut)
+@require_section("claims")
+def told(request, claim_id: int, body: ToldIn):
+    """Клиенту сообщили решение; done=false снимает свою отметку."""
+    item = service.told(request.user, claim_id, done=body.done, request=request)
+    return one(request, item)
