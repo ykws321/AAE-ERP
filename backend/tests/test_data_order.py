@@ -7,7 +7,7 @@ import pytest
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.catalog import service as catalog
-from apps.catalog.models import Price, PriceType, Product
+from apps.catalog.models import Price, PriceRow, PriceSheet, PriceType, Product, StockLine
 from apps.clients import dedup
 from apps.clients.models import Client, ClientAlias, ClientPair, Contact, MergeRecord
 
@@ -434,8 +434,53 @@ def test_catalog_queue_routes(client, make_user, goods):
         ("003", False, 0),
     ]
     done = post_json(client, f"{GROUPS}/main", {"product_id": goods["a2"].id})
-    assert done.json() == {"id": goods["a2"].id, "code": "001", "is_main": True, "prices": 0}
+    assert done.json() == {
+        "id": goods["a2"].id, "code": "001", "is_main": True, "prices": 0, "stock": None,
+    }  # fmt: skip
     again = client.get(GROUPS).json()["items"][0]
     assert (again["chosen"], [i["code"] for i in again["items"]]) == (True, ["001", "002", "003"])
     assert post_json(client, f"{GROUPS}/main", {"product_id": goods["d1"].id}).status_code == 404
     assert AuditLog.objects.get(action="catalog.main_set").data["code"] == "001"
+
+
+def test_code_stock_helps_to_pick_the_main_code_but_not_every_role_sees_it(
+    client, make_user, goods
+):
+    """Главный код выбирали вслепую (T62, круг 75). Ответственный за справочник остаток не видит:
+    правило то же, что в «Товарах» (D-182)."""
+    catalog.group_duplicates()
+
+    def stock(role):
+        client.logout()
+        make_user(email=f"{role}@example.kz", role=role)
+        do_login(client, email=f"{role}@example.kz")
+        return read()
+
+    def read():
+        rows = client.get(GROUPS).json()["items"][0]["items"]
+        return {row["id"]: row["stock"] and float(row["stock"]) for row in rows}
+
+    assert set(stock(Role.PLATFORM_OWNER).values()) == {None}  # среза остатков нет
+    for name, store, quantity in (("a1", "w1", 5), ("a1", "w2", 2), ("d1", "w1", 9)):
+        StockLine.objects.create(product=goods[name], warehouse_ref=store, quantity=quantity)
+    found = read()
+    # Остаток стоит за каждым кодом отдельно, склады сложены, чужой товар не прибавлен.
+    assert float(found.pop(goods["a1"].id)) == 7
+    assert [float(value) for value in found.values()] == [0, 0]
+    assert set(stock(Role.CATALOG_KEEPER).values()) == {None}
+
+
+def test_queue_tabs_say_how_much_waits(client, make_user, goods):
+    catalog.group_duplicates()
+    url = "/api/v1/products/queue"
+    make_user(role=Role.MANAGER)
+    do_login(client)
+    assert client.get(url).status_code == 403
+    client.logout()
+    make_user(email="keeper@example.kz", role=Role.CATALOG_KEEPER)
+    do_login(client, email="keeper@example.kz")
+    sheet = PriceSheet.objects.create(file_name="прайс.xlsx")
+    for position, status in enumerate(("question", "question", "auto", "absent")):
+        PriceRow.objects.create(sheet=sheet, position=position, name=f"Строка {position}",
+                                name_key=f"строка {position}", status=status)  # fmt: skip
+    assert client.get(url).json() == {"codes": 1, "questions": 2}

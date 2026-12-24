@@ -4,7 +4,7 @@ import { getJson, postJson } from "../api";
 import type { Me } from "../api";
 import { troubleText } from "../backups";
 import { DOT, formatCount, formatMoment } from "../format";
-import { expectedText, taskText } from "../deals";
+import { agreedText, expectedText, needsOutcome, talkedText, taskText } from "../deals";
 import { problemText, refusal, usePhone, usePulse, useSize, useClaimsMoved } from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
 import { OpenSection, useViews, useStartView } from "../nav";
@@ -174,6 +174,7 @@ export default function MyDay({ me }: { me: Me }) {
                 </b>
                 <small className="num">
                   {[
+                    row.agreed?.on ? agreedText(row.agreed) : "",
                     row.status === "active"
                       ? expectedText(row.expected_on)
                       : t.rhythm.days(row.days, row.threshold_days),
@@ -183,9 +184,13 @@ export default function MyDay({ me }: { me: Me }) {
                     .join(DOT)}
                 </small>
               </span>
-              <span className={row.status === "active" ? "badge" : "badge status-refused"}>
-                {t.rhythmStatus[row.status]}
-              </span>
+              {row.agreed ? (
+                <span className="badge">{talkedText(row.agreed)}</span>
+              ) : (
+                <span className={row.status === "active" ? "badge" : "badge status-refused"}>
+                  {t.rhythmStatus[row.status]}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -242,14 +247,20 @@ export default function MyDay({ me }: { me: Me }) {
                     .join(DOT)}
                 </small>
               </button>
-              <button
-                className="ghost"
-                type="button"
-                disabled={busy}
-                onClick={() => void finish(task)}
-              >
-                {t.deals.done}
-              </button>
+              {needsOutcome(task) ? (
+                <button className="ghost" type="button" onClick={() => setOpen(task.deal_id)}>
+                  {t.rhythm.record}
+                </button>
+              ) : (
+                <button
+                  className="ghost"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finish(task)}
+                >
+                  {t.deals.done}
+                </button>
+              )}
               <FaultLine fault={undone} at={String(task.id)} onFresh={reload} />
             </li>
           ))}

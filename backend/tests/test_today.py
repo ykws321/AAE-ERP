@@ -242,7 +242,10 @@ def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods
         "new_client", 1, 0)  # fmt: skip
     # Лист ожидания: 2 клиента ждут товар за 30 дней.
     assert day["waiting"] == 2
-    assert day["approvals"] == {"campaigns": 2, "claims": {"count": 3, "late": 2}}
+    # Сайт публикует директор: РОП о черновике не спрашивают.
+    assert day["approvals"] == {
+        "campaigns": 2, "claims": {"count": 3, "late": 2}, "site": None,
+    }  # fmt: skip
     assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1}
     top = [(row["name"], row["clients"], row["lines"]) for row in day["missing"]]
     assert top == [("Глазурь белая", 2, 2), ("Дрожжи", 1, 3)]
@@ -318,7 +321,7 @@ def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, ma
                           "forecast": "2663", "debt": "1400.00", "overdue": "500.00",
                           "debt_orders": 2}  # fmt: skip
     assert (day["sales"], day["risk"]) == (False, 3)
-    assert day["approvals"] == {"campaigns": None, "claims": {"count": 0, "late": 0}}
+    assert day["approvals"] == {"campaigns": None, "claims": {"count": 0, "late": 0}, "site": 0}
     # Блоки отдела продаж и обмен с 1С директор не получает.
     assert (day["dialogs"], day["drafts"], day["load"], day["exchange"]) == (None,) * 4
 

@@ -132,6 +132,15 @@ def test_every_audit_action_has_a_label():
     assert keys_of("auditActions") == codes
 
 
+def test_every_cause_of_a_step_has_a_label():
+    """Кто или что сделало шаг: «Кто: sale» в журнале ничего не говорит."""
+    found = set()
+    for path in BACKEND.glob("apps/**/service.py"):
+        found |= set(re.findall(r'\bby(?:": |: str = |=)"(\w+)"', path.read_text(encoding="utf-8")))
+    assert {"order", "sale", "samples", "claims"} <= found
+    assert found - keys_of("auditBy") == set()
+
+
 def test_every_audit_field_has_a_label():
     """Подробности записи журнала (T62): код поля из record(data={…}) имеет подпись."""
     fields = set()

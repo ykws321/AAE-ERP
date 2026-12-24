@@ -4,7 +4,7 @@ import { UserRound } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { stageName, taskText, useDealsMeta } from "../deals";
+import { agreedText, needsOutcome, stageName, taskText, useDealsMeta } from "../deals";
 import { nameText } from "../dialogName";
 import {
   DOT,
@@ -217,7 +217,8 @@ export default function DealWindow(props: {
             .join(DOT)}
         </small>
       </span>
-      {task.state === "open" && (
+      {/* Сигнал закрывает результат: форма «Сигналы» стоит выше (D-262). */}
+      {task.state === "open" && !needsOutcome(task) && (
         <button
           className="ghost"
           type="button"
@@ -339,7 +340,7 @@ export default function DealWindow(props: {
             <div className="deal-ends">
               {last && (
                 <button
-                  className="primary compact"
+                  className={deal.funnel === "return" ? "ghost" : "primary compact"}
                   type="button"
                   disabled={busy}
                   onClick={async () => {
@@ -349,7 +350,8 @@ export default function DealWindow(props: {
                   {deal.funnel === "new_client" ? t.deals.won : t.deals.wonOther}
                 </button>
               )}
-              {!losing && (
+              {/* В «Возврате клиента» отказ — это результат «Клиент ушёл», он уже есть выше. */}
+              {!losing && deal.funnel !== "return" && (
                 <button
                   className="ghost"
                   type="button"
@@ -569,7 +571,11 @@ function ReturnPart(props: {
   onSend: (path: string, body: object) => Promise<boolean>;
 }) {
   const { deal } = props;
-  const facts = deal.facts as unknown as { signals?: RhythmSignal[] };
+  const facts = deal.facts as unknown as {
+    signals?: RhythmSignal[];
+    outcome?: string;
+    on?: string | null;
+  };
   // Завтра: самая ранняя дата результата.
   const [tomorrow] = useState(() => shiftDay(today(), 1));
   const [outcome, setOutcome] = useState("will_order");
@@ -599,7 +605,13 @@ function ReturnPart(props: {
       </ul>
       {open && (
         <div className="form outcome-form">
-          <p className="muted">{r.outcomeHint}</p>
+          {/* Записанный результат окно не показывало и снова просило «закрыть сигнал». */}
+          {facts.outcome && (
+            <p className="outcome-now num">
+              <b>{agreedText({ outcome: facts.outcome, on: facts.on ?? null })}</b>
+            </p>
+          )}
+          <p className="muted">{facts.outcome ? r.again : r.outcomeHint}</p>
           <span className="switch" role="group">
             {Object.entries(t.dealOutcomes).map(([code, label]) => (
               <button

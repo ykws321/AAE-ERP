@@ -3,7 +3,8 @@ import { StartView, useViews, useStartView } from "../nav";
 import { CopyCheck, Link2, Plus, Search, Upload } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { formatDate, formatPhone } from "../format";
+import { DOT, formatDate, formatPhone } from "../format";
+import { agreedText, talkedText } from "../deals";
 import { t } from "../strings";
 import type { BuyerPage, Client, ClientPage, PairPage } from "../types";
 import { useDebounced, useList, usePulse } from "../hooks";
@@ -265,7 +266,12 @@ export default function Clients({ me }: { me: Me }) {
                       {/* Под риском: сколько дней клиент молчит и какой у него порог. */}
                       <small className={client.rhythm ? "num" : undefined}>
                         {client.rhythm
-                          ? t.rhythm.days(client.rhythm.days, client.rhythm.threshold)
+                          ? [
+                              client.rhythm.agreed?.on ? agreedText(client.rhythm.agreed) : "",
+                              t.rhythm.days(client.rhythm.days, client.rhythm.threshold),
+                            ]
+                              .filter(Boolean)
+                              .join(DOT)
                           : client.activity || client.contact_person}
                       </small>
                     </span>
@@ -277,7 +283,9 @@ export default function Clients({ me }: { me: Me }) {
                       )}
                     </span>
                     <span className="cell-status">
-                      {client.rhythm ? (
+                      {client.rhythm?.agreed ? (
+                        <span className="badge">{talkedText(client.rhythm.agreed)}</span>
+                      ) : client.rhythm ? (
                         <span className="badge status-refused">
                           {t.rhythmStatus[client.rhythm.status]}
                         </span>

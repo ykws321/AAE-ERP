@@ -144,6 +144,7 @@ def search_clients(
     leads=None,
     only_leads: bool | None = None,
     only_ids=None,
+    last_ids=(),
     order: tuple[str, ...] = (),
     limit: int = 50,
     offset: int = 0,
@@ -152,6 +153,7 @@ def search_clients(
 
     leads — подзапрос id лидов (модуль сделок). only_leads: True — только лиды, False — без лидов.
     only_ids — список из этих клиентов. order — порядок до названия: худший ритм первым.
+    last_ids — эти клиенты стоят в конце: с ними уже договорились.
     """
     rows = Client.objects.all()
     if only_leads is not None:
@@ -172,9 +174,10 @@ def search_clients(
         rows = rows.filter(condition).distinct()
     total = rows.count()
     # Названия с буквы идут первыми. Названия из цифр и знаков идут в конце списка.
+    later = [Case(When(id__in=list(last_ids), then=1), default=0)] if last_ids else []
     ordered = rows.annotate(
         no_letter=Case(When(name_key__regex=r"^[a-zа-яәғқңөұүһі]", then=0), default=1)
-    ).order_by(*order, "no_letter", "name_key", "id")
+    ).order_by(*later, *order, "no_letter", "name_key", "id")
     page = list(ordered.prefetch_related("contacts")[offset : offset + limit])
     return page, total
 

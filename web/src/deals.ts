@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getJson } from "./api";
 import { formatDate, today } from "./format";
 import { t } from "./strings";
-import type { DealsMeta, TaskItem, WorkOf } from "./types";
+import type { Agreed, DealsMeta, TaskItem, WorkOf } from "./types";
 
 let cache: Promise<DealsMeta> | null = null;
 // Справочник не пришёл: следующая попытка через 3 с.
@@ -53,6 +53,17 @@ export function filledFunnels(
 // День заказа по ритму клиента: впереди и сегодня — «ждём», позади — «ждали».
 export const expectedText = (day: string, now = today()) =>
   t.rhythm.expected(formatDate(day), day < now);
+
+// О чём договорились с клиентом под риском. День прошёл — пора спросить снова.
+export const agreedText = ({ outcome, on }: Agreed, now = today()) =>
+  t.rhythm.agreed[outcome]?.(formatDate(on), on !== null && on < now) ?? outcome;
+
+// Метка клиента под риском, с которым дело уже идёт.
+export const talkedText = (agreed: Agreed) =>
+  agreed.outcome === "ordered" ? agreedText(agreed) : t.rhythm.talked;
+
+// Сигнал «Возврат клиента» закрывает результат, а не «Готово» (D-262).
+export const needsOutcome = (task: TaskItem) => task.funnel === "return" && task.kind !== "";
 
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
 export function taskText(task: TaskItem): string {

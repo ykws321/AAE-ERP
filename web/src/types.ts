@@ -34,7 +34,7 @@ export type Client = {
   // Лид: открытая сделка в воронке «Новый клиент» (S70).
   lead: boolean;
   // Дни без заказа и порог: только в списке «Под риском» (T62).
-  rhythm: { days: number; threshold: number; status: string } | null;
+  rhythm: { days: number; threshold: number; status: string; agreed: Agreed | null } | null;
 };
 
 export type ClientPage = { total: number; cities: string[]; items: Client[] };
@@ -139,7 +139,14 @@ export type Buyer = {
 export type BuyerPage = { total: number; items: Buyer[] };
 export type PairPage = { total: number; items: Pair[] };
 
-export type GroupItem = { id: number; code: string; is_main: boolean; prices: number };
+export type GroupItem = {
+  id: number;
+  code: string;
+  is_main: boolean;
+  prices: number;
+  // Остаток за этим кодом. null — среза нет или роль остатков не видит (D-182).
+  stock: string | null;
+};
 export type Group = { id: number; name: string; unit: string; chosen: boolean; items: GroupItem[] };
 export type GroupPage = { total: number; copies: number; items: Group[] };
 
@@ -232,6 +239,10 @@ export type RhythmSignal = {
   groups?: string[];
 };
 
+// Клиент под риском, с которым дело уже идёт: заказ ждёт отгрузки («ordered», дня нет) или
+// менеджер записал результат и день (D-262).
+export type Agreed = { outcome: string; on: string | null };
+
 // Ритм заказов клиента (S24).
 export type RhythmRow = {
   client_id: number;
@@ -247,6 +258,7 @@ export type RhythmRow = {
   status: string;
   signals: RhythmSignal[];
   owner: string;
+  agreed?: Agreed | null;
 };
 
 export type Day = {
@@ -306,7 +318,12 @@ export type RoleDay = {
         today: number;
       }[]
     | null;
-  approvals: { campaigns: number | null; claims: { count: number; late: number } | null } | null;
+  approvals: {
+    campaigns: number | null;
+    claims: { count: number; late: number } | null;
+    // Разделов сайта в черновике: их публикует этот человек (T62, круг 75).
+    site: number | null;
+  } | null;
   agent: { sent: number; handoffs: number; drafts: number } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;

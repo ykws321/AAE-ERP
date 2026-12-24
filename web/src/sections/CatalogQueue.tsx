@@ -1,5 +1,6 @@
 import { DOT } from "../format";
-import { useState } from "react";
+import { quantityText } from "../history";
+import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { problemText, useList } from "../hooks";
 import { useViews, useStartView } from "../nav";
@@ -14,15 +15,33 @@ const GROUPS = "/api/v1/products/groups";
 // Раздел «Справочник»: лишние коды 1С и сверка с прайсом Excel (T16).
 export default function CatalogQueue() {
   const [view, setView] = useStartView("codes");
+  // Сколько ждёт решения в каждом представлении. Решение меняет число, поэтому читаем снова.
+  const [waits, setWaits] = useState<{ codes: number; questions: number } | null>(null);
+  const [turn, setTurn] = useState(0);
+  const changed = useCallback(() => setTurn((value) => value + 1), []);
+  useEffect(() => {
+    let active = true;
+    getJson<{ codes: number; questions: number }>("/api/v1/products/queue")
+      .then((data) => active && setWaits(data))
+      .catch(() => {
+        // Число на вкладке — подсказка: ошибку чтения показывает само представление.
+      });
+    return () => {
+      active = false;
+    };
+  }, [turn]);
   useViews(
-    ["codes", "price"].map((key) => ({ key, label: t.queue.views[key] })),
+    [
+      { key: "codes", label: t.queue.views.codes, count: waits?.codes || null },
+      { key: "price", label: t.queue.views.price, count: waits?.questions || null },
+    ],
     view,
     setView,
   );
   return (
     <>
       <SectionHead />
-      {view === "codes" ? <Codes /> : <PriceCheck />}
+      {view === "codes" ? <Codes /> : <PriceCheck onChanged={changed} />}
     </>
   );
 }
@@ -75,6 +94,14 @@ function Codes() {
                   <span className={item.is_main ? "code main" : "code"} key={item.id}>
                     <span className="num">{item.code}</span>
                     {item.prices > 0 && <small>{t.queue.withPrice}</small>}
+                    {/* Остатка нет ни у одного кода — строка ничего не подсказывает. */}
+                    {item.stock !== null && group.items.some((row) => Number(row.stock) > 0) && (
+                      <small className="num">
+                        {Number(item.stock) > 0
+                          ? t.queue.stock(quantityText(item.stock))
+                          : t.queue.noStock}
+                      </small>
+                    )}
                     {item.is_main ? (
                       <span className="badge status-active">{t.queue.main}</span>
                     ) : (

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
 import { DOT, formatMoney, formatStamp } from "../format";
-import { problemText, useAgain, useSearch, PICK } from "../hooks";
+import { problemText, useAgain, usePhone, useSearch, PICK } from "../hooks";
 import { useKept } from "../place";
 import { countText, priceText } from "../pricecheck";
 import { formatMetric } from "../reports";
@@ -25,19 +25,10 @@ import type { Fault } from "../ui";
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
 const STATUSES = ["question", "auto", "linked", "absent"] as const;
-const COUNTS = [
-  "rows",
-  "question",
-  "auto",
-  "linked",
-  "absent",
-  "no_price",
-  "two_prices",
-  "packs_from_price",
-  "pack_share",
-] as const;
+// Число строк каждого состояния стоит в самом отборе: 4 плитки повторяли его.
+const COUNTS = ["rows", "no_price", "two_prices", "packs_from_price", "pack_share"] as const;
 // Остальные счётчики видны, когда больше 0: плитка с нулём отодвигала вопросы за край экрана.
-const ALWAYS: readonly string[] = ["rows", "question"];
+const ALWAYS: readonly string[] = ["rows"];
 
 function ProductLine({ product }: { product: CheckProduct }) {
   const parts = [c.code(product.code)];
@@ -156,7 +147,8 @@ function RowCard(props: {
 }
 
 // Сверка товаров с прайсом Excel (T16, D-106): строки прайса и их товары 1С.
-export default function PriceCheck() {
+export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
+  const phone = usePhone();
   const [data, setData] = useState<Check | null>(null);
   const [status, setStatus] = useKept<string>("check.status", "question");
   const [busy, setBusy] = useState(false);
@@ -190,6 +182,7 @@ export default function PriceCheck() {
     try {
       await upload<Check>(API, file);
       setTurn((value) => value + 1);
+      onChanged();
     } catch (problem) {
       setFault({ at: "file", text: problemText(problem) });
     } finally {
@@ -206,12 +199,18 @@ export default function PriceCheck() {
       await postJson(`${API}/${row.id}`, { product_id: productId });
       setTurn((value) => value + 1);
       setNote(c.done);
+      onChanged();
     } catch (problem) {
       setFault({ at: String(row.id), text: problemText(problem) });
     } finally {
       setBusy(false);
     }
   }
+
+  const counts = data?.counts ?? {};
+  const shown = COUNTS.filter((key) => ALWAYS.includes(key) || (counts[key] ?? 0) > 0);
+  const value = (key: (typeof COUNTS)[number]) =>
+    key === "pack_share" ? formatMetric("percent", String(counts[key])) : countText(counts[key]);
 
   return (
     <>
@@ -246,7 +245,7 @@ export default function PriceCheck() {
               <option value="">{c.all}</option>
               {STATUSES.map((item) => (
                 <option key={item} value={item}>
-                  {c.status[item]}
+                  {c.option(c.counts[item], data.counts[item] ?? 0)}
                 </option>
               ))}
             </select>
@@ -264,20 +263,20 @@ export default function PriceCheck() {
       )}
       {!data && <Reading error={error} onRetry={retry} />}
       {data && !data.sheet && <Empty title={c.none} hint={c.noneHint} />}
-      {data?.sheet && (
+      {/* Телефон: числа 1 строкой. 6 плиток занимали весь первый экран, вопросы были под ними. */}
+      {data?.sheet && phone && (
+        <p className="muted num">
+          {shown.map((key) => `${c.counts[key]}:\u00a0${value(key)}`).join(DOT)}
+        </p>
+      )}
+      {data?.sheet && !phone && (
         <Tiles>
-          {COUNTS.filter((key) => ALWAYS.includes(key) || (data.counts[key] ?? 0) > 0).map(
-            (key) => (
-              <div className="stat-tile" key={key}>
-                <span>{c.counts[key]}</span>
-                <b className="num">
-                  {key === "pack_share"
-                    ? formatMetric("percent", String(data.counts[key]))
-                    : countText(data.counts[key])}
-                </b>
-              </div>
-            ),
-          )}
+          {shown.map((key) => (
+            <div className="stat-tile" key={key}>
+              <span>{c.counts[key]}</span>
+              <b className="num">{value(key)}</b>
+            </div>
+          ))}
         </Tiles>
       )}
       {data && error && <ErrorLine text={error} onRetry={retry} />}

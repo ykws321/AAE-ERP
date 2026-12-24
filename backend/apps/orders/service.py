@@ -1855,6 +1855,13 @@ def purchases(client_id: int) -> list[dict]:
     return sorted(found, key=lambda item: item["day"])
 
 
+def on_the_way(client_ids) -> set[int]:
+    """Клиенты с подтверждённым заказом, который ещё не отгружен: они купили, товар в пути."""
+    rows = Order.objects.filter(client_id__in=list(client_ids), shipped_at=None)
+    rows = rows.exclude(stage__in=(Stage.DRAFT, Stage.CHECK, Stage.CLOSED, Stage.CANCELLED))
+    return set(rows.values_list("client_id", flat=True))
+
+
 def purchase_clients() -> list[int]:
     """Клиенты с отгруженным заказом CRM или реализацией 1С."""
     rows = Order.objects.filter(shipped_at__isnull=False).exclude(stage=Stage.CANCELLED)

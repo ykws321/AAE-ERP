@@ -390,6 +390,10 @@ p.muted.hint {
   justify-self: start;
 }
 /* Число справа не рвётся: «36» и «кг» стояли в 2 строки (T62, круг 74). */
+/* Метка не сжимается: длинное слово обрезалось посередине, место уступает текст строки (T62). */
+.task-list li > .badge {
+  flex: none;
+}
 .task-list li > b.num {
   flex: none;
   white-space: nowrap;
@@ -779,7 +783,7 @@ p.muted.pair-note {
   font-size: var(--t-s);
   color: var(--ink-2);
 }
-.code.main .num {
+.code.main > span.num {
   font-weight: 700;
 }
 

@@ -20,6 +20,7 @@ import {
   PasswordField,
   Reading,
   SectionHead,
+  SectionLink,
   TextField,
 } from "../ui";
 import type { Fault, Note } from "../ui";
@@ -50,7 +51,9 @@ function RoleSelect(props: {
   onChange: (role: string) => void;
 }) {
   // Роль, которую этот человек выдать не может, видна в списке, но выбрать другую такую нельзя.
-  const options = props.roles.includes(props.value) ? props.roles : [props.value, ...props.roles];
+  // «Агент» — роль программы: человек с ней не войдёт, поэтому выбрать её здесь нельзя.
+  const people = props.roles.filter((role) => role !== "agent");
+  const options = people.includes(props.value) ? people : [props.value, ...people];
   return (
     <label className="field">
       {t.access.role}
@@ -169,6 +172,9 @@ function Staff() {
   );
 }
 
+// Кто пишет клиентам: чаты видит сотрудник номера.
+const CHAT_ROLES = ["manager", "team_lead"];
+
 function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boolean) => void }) {
   const [email, setEmail] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -177,28 +183,66 @@ function AddPerson({ roles, onClose }: { roles: string[]; onClose: (changed: boo
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Добавленный сотрудник: окно говорит, что передать ему и что сделать дальше (T62, круг 75).
+  const [made, setMade] = useState<Person | null>(null);
+  const [added, setAdded] = useState(false);
+
+  function another() {
+    setMade(null);
+    setEmail("");
+    setFirstName("");
+    setLastName("");
+    setPassword("");
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await postJson("/api/v1/users", {
+      const person = await postJson<Person>("/api/v1/users", {
         email,
         password,
         role,
         first_name: firstName,
         last_name: lastName,
       });
-      onClose(true);
+      setMade(person);
+      setAdded(true);
     } catch (problem) {
       setError(problemText(problem));
+    } finally {
       setBusy(false);
     }
   }
 
+  if (made)
+    return (
+      <Modal title={t.access.madeTitle} onClose={() => onClose(true)}>
+        <div className="form">
+          <p>
+            <b>{t.access.made(fullName(made) || made.email, t.roles[made.role] ?? made.role)}</b>
+          </p>
+          <p>{t.access.madeLogin(made.email)}</p>
+          {CHAT_ROLES.includes(made.role) && (
+            <p>
+              {t.access.madeChat}{" "}
+              <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+            </p>
+          )}
+          <div className="actions">
+            <button className="ghost compact" type="button" onClick={another}>
+              {t.access.another}
+            </button>
+            <button className="primary compact" type="button" onClick={() => onClose(true)}>
+              {t.close}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    );
   return (
-    <Modal title={t.access.addTitle} sticky onClose={() => onClose(false)}>
+    <Modal title={t.access.addTitle} sticky onClose={() => onClose(added)}>
       <form className="form" onSubmit={submit}>
         <TextField label={t.access.email} type="email" required value={email} onChange={setEmail} />
         <div className="pair">

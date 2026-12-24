@@ -36,6 +36,7 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   exchange: ["reports", "reconcile"],
   campaigns: ["campaigns", "approval"],
   claims: ["claims", "decision"],
+  site: ["site", "main"],
   risk: ["clients", "risk"],
   risk_clients: ["clients", "risk"],
   sent: ["agent", "journal"],

@@ -613,6 +613,10 @@ def finish_task(user, task_id: int, *, request=None) -> Task:
             raise ApiProblem(404, "not_found")
         if task.state != Task.State.OPEN:
             raise ApiProblem(409, "task_closed")
+        if task.kind and task.deal.funnel == "return":
+            # Сигнал закрывает только результат: «Готово» прятало клиента, а почему он не
+            # заказывает, не узнавал никто (D-262).
+            raise ApiProblem(422, "outcome_required")
         task.state, task.done_at, task.done_by = Task.State.DONE, timezone.now(), user
         task.save(update_fields=["state", "done_at", "done_by"])
     record("deals.task_done", actor=user, request=request, obj=task.deal, data={"task": task.pk})
@@ -1135,21 +1139,39 @@ def handed_clients(client_ids) -> dict[int, tuple[int, datetime]]:
     return {client: (owner, at) for client, owner, at in rows}
 
 
+def _bought(row: Rhythm, deal: Deal, *, quiet: bool) -> bool:
+    """После сигнала была покупка: цель сделки «Возврат клиента» достигнута.
+
+    Продажа прошла через 1С без заказа CRM — сделка стояла открытой, и CRM просила «выяснить
+    причину» у того, кто уже купил (D-262). У сделок до D-262 дня прошлой покупки нет: им хватает
+    того, что сигнал погас (quiet), или покупки позже самой сделки.
+    """
+    since = deal.facts.get("since")
+    if since:
+        return row.last_order_on > date.fromisoformat(since)
+    return quiet or row.last_order_on > timezone.localdate(deal.created_at)
+
+
 def _signal(row: Rhythm) -> Deal | None:
     """Сигнал → 1 открытая сделка «Возврат клиента». Повтор обновляет сигналы сделки.
 
     Сделка, закрытая после последнего заказа, новую сделку не даёт до следующего заказа:
     «клиент ушёл» не возвращается каждые 6 часов.
     """
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
     found = []
     if row.status in SIGNAL_STATUSES:
         found.append({"code": "rhythm", "status": row.status, "days": row.days,
                       "threshold": row.threshold_days})  # fmt: skip
     found += row.signals
-    if not found:
-        return None
     open_deal = Deal.objects.filter(client_id=row.client_id, funnel="return",
                                     result=Deal.Result.OPEN).first()  # fmt: skip
+    if open_deal is not None and _bought(row, open_deal, quiet=not found):
+        order_placed(row.client_id, by="sale")
+        return None
+    if not found:
+        return None
     if open_deal is not None:
         if open_deal.facts.get("signals") != found:
             open_deal.facts = {**open_deal.facts, "signals": found}
@@ -1159,8 +1181,10 @@ def _signal(row: Rhythm) -> Deal | None:
                                  closed_at__date__gte=row.last_order_on)  # fmt: skip
     if closed.exists():
         return None
+    if orders.on_the_way([row.client_id]):
+        return None  # заказ есть, его ещё не отгрузили: спрашивать «почему не берёте» не о чем
     deal = Deal(client_id=row.client_id, funnel="return", owner_id=row.owner_id,
-                facts={"signals": found})  # fmt: skip
+                facts={"signals": found, "since": row.last_order_on.isoformat()})  # fmt: skip
     try:
         with transaction.atomic():
             _enter_new(deal, None)
@@ -1181,8 +1205,9 @@ def _rhythm_job(payload: dict) -> None:
         refresh_rhythm(client_id)
 
 
-def order_placed(client_id: int) -> Deal | None:
-    """Клиент сделал заказ: сделка «Возврат клиента» получает успех. Цель воронки достигнута."""
+def order_placed(client_id: int, *, by: str = "order") -> Deal | None:
+    """Клиент сделал заказ (order) или купил через 1С (sale): сделка «Возврат клиента» получает
+    успех. Цель воронки достигнута."""
     with transaction.atomic():
         deal = (
             Deal.objects.select_for_update()
@@ -1193,7 +1218,7 @@ def order_placed(client_id: int) -> Deal | None:
             return None
         _close(deal, Deal.Result.WON)
         deal.save()
-    record("deals.won", obj=deal, data={"funnel": "return", "by": "order"})
+    record("deals.won", obj=deal, data={"funnel": "return", "by": by})
     return deal
 
 
@@ -1235,6 +1260,21 @@ def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "
     record("deals.outcome", actor=user, request=request, obj=deal,
            data={"outcome": outcome, "on": day.isoformat()})  # fmt: skip
     return deal
+
+
+def agreed(client_ids) -> dict[int, dict]:
+    """Клиенты под риском, с которыми дело идёт (D-262): заказ ждёт отгрузки (ordered) или менеджер
+    записал результат — «заказ будет», «отложить» — и день. День прошёл — спросить пора снова."""
+    from apps.orders import service as orders  # заказы зовут сделки: импорт при вызове
+
+    ids = list(client_ids)
+    rows = Deal.objects.filter(client_id__in=ids, funnel="return", result=Deal.Result.OPEN,
+                               facts__on__gte=timezone.localdate().isoformat())  # fmt: skip
+    out = {
+        client: {"outcome": facts["outcome"], "on": facts["on"]}
+        for client, facts in rows.values_list("client_id", "facts")
+    }
+    return out | dict.fromkeys(orders.on_the_way(ids), {"outcome": "ordered", "on": None})
 
 
 def rhythm_view(client_id: int) -> dict | None:
@@ -1281,10 +1321,13 @@ def risk_rhythms(user) -> dict[int, dict]:
     rows = Rhythm.objects.filter(status__in=SIGNAL_STATUSES)
     if not has_action(user, "deals.all"):
         rows = rows.filter(owner=user)
+    rows = list(rows)
+    deals = agreed(row.client_id for row in rows)
     return {
-        row.client_id: {"days": row.days, "threshold": row.threshold_days, "status": row.status}
+        row.client_id: {"days": row.days, "threshold": row.threshold_days, "status": row.status,
+                        "agreed": deals.get(row.client_id)}
         for row in rows
-    }
+    }  # fmt: skip
 
 
 def rhythm_lists(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
@@ -1297,10 +1340,15 @@ def rhythm_lists(user, scope: str = "mine", limit: int = LIST_LIMIT) -> dict:
         rows = rows.filter(owner=user)
     today = timezone.localdate()
     due = rows.filter(status="active", expected_on__lte=today).order_by("expected_on", "id")
-    risk = rows.filter(status__in=SIGNAL_STATUSES).order_by("-ratio", "id")
+    risk = rows.filter(status__in=SIGNAL_STATUSES)
+    # Сначала те, с кем ещё не говорили: договорились — дело стоит в задачах на свой день.
+    talked = agreed(risk.values_list("client_id", flat=True))
+    risk = risk.annotate(talked=Case(When(client_id__in=list(talked), then=1), default=0)).order_by(
+        "talked", "-ratio", "id"
+    )
     return {
         "due": [rhythm_out(row) for row in due[:limit]],
-        "risk": [rhythm_out(row) for row in risk[:limit]],
+        "risk": [{**rhythm_out(row), "agreed": talked.get(row.client_id)} for row in risk[:limit]],
         "totals": {"due": due.count(), "risk": risk.count()},
     }
 
