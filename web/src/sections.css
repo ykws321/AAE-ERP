@@ -5181,6 +5181,7 @@ a.ghost.with-icon {
 }
 p.order-cancelled {
   padding: 10px 12px;
+  margin: 0 0 12px;
   color: var(--danger);
   background: var(--danger-soft);
   border-radius: var(--r-s);
@@ -5521,6 +5522,9 @@ div.order-note p {
 div.order-note small {
   display: block;
   margin: 0;
+}
+div.order-note > button {
+  margin-top: 8px;
 }
 /* Подсказки этапа нет: запись не прилипает к ленте шагов. */
 .order-steps + .order-note {

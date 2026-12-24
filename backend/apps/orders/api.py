@@ -59,6 +59,8 @@ class RowOut(Schema):
     missing: int
     supply: str  # что с этим товаром: wait, ordered, came; пусто — всё на месте
     packed: bool
+    # Коробка собрана на прежний состав (D-307).
+    old_box: bool = False
     shipped: bool
     created_at: datetime
     due_on: date | None
@@ -256,6 +258,20 @@ class OnecSaleOut(Schema):
     gone: bool = False  # накладную удалили в 1С
 
 
+class BoxMoveOut(Schema):
+    code: str
+    name: str
+    unit: str
+    quantity: Decimal  # больше нуля — доложить, меньше — выложить
+    pack: str = ""  # размер упаковки; пусто — товар без упаковки
+
+
+class OldBoxOut(Schema):
+    at: datetime
+    apart_at: datetime | None
+    moves: list[BoxMoveOut]
+
+
 class OrderOut(RowOut):
     updated_at: datetime
     client_city: str
@@ -278,6 +294,9 @@ class OrderOut(RowOut):
     shipped_by: str
     packed_at: datetime | None
     packed_by: str
+    # Когда сменили состав подтверждённого заказа (D-304) и прежняя коробка склада (D-307).
+    changed_at: datetime | None = None
+    box: OldBoxOut | None = None
     ship_note: str
     closed_at: datetime | None
     cancel_reason: str
@@ -341,6 +360,12 @@ class ShipIn(Schema):
 
 class PackIn(Schema):
     packed: bool = True
+    # Время состава, который видел кладовщик. Старая вкладка его не шлёт.
+    seen: str | None = Field(None, max_length=40)
+
+
+class ApartIn(Schema):
+    done: bool = True
 
 
 class ShippingIn(Schema):
@@ -711,8 +736,18 @@ def shipped(request, order_id: int, body: ShipIn):
 @require_section("orders")
 @require_action("orders.ship")
 def packed(request, order_id: int, body: PackIn):
-    order = service.pack(request.user, order_id, packed=body.packed, request=request)
+    order = service.pack(request.user, order_id, packed=body.packed, seen=body.seen,
+                         request=request)  # fmt: skip
     return _out(request, order)
+
+
+@router.post("/{order_id}/apart", response=OrderOut)
+@require_section("orders")
+@require_action("orders.ship")
+def apart(request, order_id: int, body: ApartIn):
+    """Коробку отменённого заказа разложили по полкам (D-307)."""
+    return _out(request, service.take_apart(request.user, order_id, done=body.done,
+                                            request=request))  # fmt: skip
 
 
 @router.post("/{order_id}/missing", response=OrderOut)

@@ -10,6 +10,7 @@ import {
   FileUp,
   Minus,
   PackageCheck,
+  PackageOpen,
   PackageX,
   Plus,
   RotateCcw,
@@ -74,6 +75,8 @@ import {
   payParts,
   replaceLine,
   sameDraft,
+  boxNote,
+  holdNote,
   stageHint,
   stepAmount,
   stepState,
@@ -1069,7 +1072,21 @@ function OrderActions(props: {
       label: o.actions.pack,
       icon: PackageCheck,
       hint: o.actionHints.pack,
-      onPick: () => void props.onRun("/packed", { packed: true }),
+      // Состав мог смениться, пока он собирал или ждал связи: отметка помнит, какой он видел (D-307).
+      onPick: () => void props.onRun("/packed", { packed: true, seen: order.changed_at ?? "none" }),
+    },
+    {
+      key: "apart",
+      label: o.actions.apart,
+      icon: PackageOpen,
+      hint: o.actionHints.apart,
+      onPick: () => void props.onRun("/apart", { done: true }),
+    },
+    {
+      key: "apart_back",
+      label: o.actions.apart_back,
+      icon: RotateCcw,
+      onPick: () => void props.onRun("/apart", { done: false }),
     },
     {
       key: "ship",
@@ -1140,7 +1157,9 @@ function OrderActions(props: {
     },
   ];
   const allowed = windowActions(order);
-  const actions = every.filter((item) => allowed.includes(item.key));
+  // «Продлить резерв» уже стоит в записи о снятом резерве (D-306).
+  const shown = holdNote(order) ? allowed.filter((key) => key !== "extend") : allowed;
+  const actions = every.filter((item) => shown.includes(item.key));
   if (props.onClaim) {
     actions.push({
       key: "claim",
@@ -1289,9 +1308,10 @@ export default function OrderWindow(props: {
       } else {
         const read = () => getJson<Order>(`${API}/${props.orderId}`);
         // Черновик изменили в другом окне: отправку человек решает по свежему составу.
-        const changed = isChanged(problem) ? await read().catch(() => null) : null;
+        const recut = problem instanceof ApiError && problem.code === "lines_changed";
+        const changed = recut || isChanged(problem) ? await read().catch(() => null) : null;
         const fresh = changed ?? (await afterMove(problem, read));
-        if (changed) onChanged(changed, o.changedElsewhere);
+        if (changed) onChanged(changed, recut ? t.errors.lines_changed : o.changedElsewhere);
         else if (fresh) onChanged(fresh, t.stepGone);
         else setError(problemText(problem));
       }
@@ -1439,7 +1459,24 @@ export default function OrderWindow(props: {
                   )}
                 </p>
               )}
-              <Changed order={order} />
+              {/* Документы склад не делает: ему говорит запись о коробке. */}
+              {order.total !== null && <Changed order={order} />}
+              {props.me.actions.includes("orders.ship") && <BoxNote order={marked} />}
+              {holdNote(order) && (
+                <div className="order-note" role="status">
+                  <p>
+                    <b>{holdNote(order)}</b>
+                  </p>
+                  <button
+                    className="ghost compact"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run("/reserve")}
+                  >
+                    {o.actions.extend}
+                  </button>
+                </div>
+              )}
               <ShipLine
                 order={order}
                 onEdit={can("shipping") ? () => void editShipping() : undefined}
@@ -1598,6 +1635,20 @@ function Changed({ order }: { order: Order }) {
             {formatMoment(row.at)}
           </small>
         </p>
+      ))}
+    </div>
+  );
+}
+
+// Кладовщику: коробка собрана на прежний состав, что из неё выложить и что доложить (D-307).
+function BoxNote({ order }: { order: Order }) {
+  const note = boxNote(order);
+  if (!note) return null;
+  return (
+    <div className="order-note" role="status">
+      <b>{note.title}</b>
+      {note.moves.map((text) => (
+        <p key={text}>{text}</p>
       ))}
     </div>
   );

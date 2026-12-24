@@ -128,6 +128,7 @@ ORDER_ACTIONS = {
     ("/orders/{order_id}/unpaid", "POST"): "orders.pay",
     ("/orders/{order_id}/shipped", "POST"): "orders.ship_mark",
     ("/orders/{order_id}/packed", "POST"): "orders.ship",
+    ("/orders/{order_id}/apart", "POST"): "orders.ship",
     ("/orders/{order_id}/missing", "POST"): "orders.ship_mark",
     # «Склад работает в CRM» (S65, D-148): РОП, директор, владелец платформы.
     ("/orders/settings/warehouse", "POST"): "orders.settings",

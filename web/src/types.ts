@@ -1192,6 +1192,8 @@ export interface OrderRow {
   returned: boolean;
   // Клиент отказался от оплаченного заказа: ждём возврата денег (D-305).
   refund_asked?: boolean;
+  // Склад собрал коробку на прежний состав (D-307).
+  old_box?: boolean;
   // Поводы из «Ждут вас». В остальных списках пусто.
   // Когда и куда везти (T75). Способ не назван — пустая строка.
   ship_on: string | null;
@@ -1368,6 +1370,14 @@ export interface OrderTerms {
   updated_at: string;
 }
 
+// Коробка собрана, а заказ потом изменили или отменили (D-307). quantity больше нуля — доложить.
+export interface OldBox {
+  at: string;
+  apart_at: string | null;
+  // pack — размер упаковки: кладовщик считает мешками и вёдрами.
+  moves: { code: string; name: string; unit: string; quantity: string; pack: string }[];
+}
+
 export interface Order extends OrderRow {
   // Время правки: с ним уходят запись и отправка черновика (D-236).
   updated_at: string;
@@ -1391,6 +1401,9 @@ export interface Order extends OrderRow {
   shipped_by: string;
   packed_at: string | null;
   packed_by: string;
+  // Когда сменили состав подтверждённого заказа.
+  changed_at?: string | null;
+  box?: OldBox | null;
   ship_note: string;
   closed_at: string | null;
   cancel_reason: string;

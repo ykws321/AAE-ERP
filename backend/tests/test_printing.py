@@ -5,7 +5,7 @@
 """
 
 import io
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -31,6 +31,7 @@ def paper(count: int, **changes) -> dict:
     return {
         **{"number": 318, "docs": "with", "client": "Проба", "city": "Алматы", "note": ""},
         **{"made_on": date(2026, 12, 23), "created_on": date(2026, 12, 23), "manager": ""},
+        "made_at": datetime(2026, 12, 23, 9, 5),
         **{"deferral_days": 0, "currency": "KZT", "total": Decimal(1890000)},
         **{"ship_on": None, "ship_way": "", "ship_to": ""},
         "lines": [{**line, "position": at, "name": f"Товар {at}"} for at in range(1, count + 1)],

@@ -1,7 +1,15 @@
 // Заказ (S09, D-072): ввод менеджера в строки для сервера и сумма строки до ответа сервера.
 // Сервер считает сумму сам. Расчёт здесь только показывает число сразу при вводе.
 import { getJson } from "./api";
-import { cleanNumber, formatDate, formatMoney, plainNumber, today } from "./format";
+import {
+  cleanNumber,
+  formatDate,
+  formatMoment,
+  formatMoney,
+  formatQty,
+  plainNumber,
+  today,
+} from "./format";
 import { t } from "./strings";
 import type {
   OnecSale,
@@ -417,6 +425,7 @@ const STAGE_STEPS: Record<string, string[]> = {
   payment: ["pay"],
   // Не собран — сначала «Собран»: метка заказа зовёт собрать, и кнопка та же (T62, круг 49).
   shipment: ["pack", "ship"],
+  cancelled: ["apart"],
 };
 const ANY_STEPS = ["pack", "ship", "pay"];
 
@@ -436,6 +445,50 @@ export function cutsOf(order: Pick<Order, "files" | "history" | "onec_sale">): O
   if (stale.length === 0 && !order.onec_sale?.old) return null;
   const since = stale.map((item) => item.added_at).sort()[0] ?? "";
   return order.history.filter((row) => row.cut && row.at > since).reverse();
+}
+
+// Что сказать кладовщику о коробке, собранной до изменения или отмены заказа (D-307), и о листе
+// сборки, который он мог скачать раньше. null — говорить не о чем.
+export function boxNote(
+  order: Pick<Order, "stage" | "actions" | "box" | "changed_at">,
+): { title: string; moves: string[] } | null {
+  const b = t.orders.box;
+  const { box, stage } = order;
+  if (!box) {
+    if (!order.changed_at || !order.actions.includes("pack")) return null;
+    return { title: b.sheet(formatMoment(order.changed_at)), moves: [] };
+  }
+  if (stage === "cancelled")
+    return { title: box.apart_at ? b.apart(formatMoment(box.apart_at)) : b.cancelled, moves: [] };
+  if (stage === "draft" || stage === "check") return { title: b.waits, moves: [] };
+  // «Собран» уже отмечен и ждёт связи: просить о нём ещё раз не нужно.
+  if (order.actions.includes("unpack")) return null;
+  const moves = box.moves.map((row) => {
+    const less = row.quantity.startsWith("-");
+    const amount = less ? row.quantity.slice(1) : row.quantity;
+    const [all, pack] = [scaled(amount, 3) ?? 0n, scaled(row.pack || "0", 3) ?? 0n];
+    const quantity =
+      pack > 0n && all % pack === 0n
+        ? t.orders.packsLine(
+            String(all / pack),
+            formatQty(row.pack, row.unit),
+            plainNumber(amount),
+            row.unit,
+          )
+        : formatQty(amount, row.unit);
+    return less ? b.take(row.name, quantity) : b.put(row.name, quantity);
+  });
+  return { title: moves.length > 0 ? b.repack : b.same, moves };
+}
+
+// Товар заказа больше не держат, или коробка стоит дольше срока (D-306): тому, кто продлевает.
+export function holdNote(
+  order: Pick<Order, "actions" | "reserve_released" | "reserved_until" | "packed_at" | "paid_at">,
+): string {
+  if (!order.actions.includes("extend")) return "";
+  if (order.reserve_released) return t.orders.hold.released;
+  const late = order.reserved_until !== null && new Date(order.reserved_until) < new Date();
+  return late && order.packed_at && !order.paid_at ? t.orders.hold.box : "";
 }
 
 // Документы 1С, которые можно отправить клиенту: на прежний состав заказа не годятся (D-304).
@@ -524,7 +577,17 @@ export function payParts(order: Pick<OrderRow, "total" | "paid_sum" | "left_sum"
 }
 
 // Подсказка под лентой шагов. У отсрочки срок оплаты стоял внизу окна, в свойствах заказа.
-export function stageHint(order: Pick<Order, "stage" | "due_on" | "left_sum">): string {
+// Кладовщику (он не видит сумм) — его дело: «Накладную в 1С формирует кнопка» он не нажимает.
+export function stageHint(
+  order: Pick<Order, "stage" | "due_on" | "left_sum"> &
+    Partial<Pick<Order, "total" | "packed_at" | "shipped" | "reserve_released">>,
+): string {
+  if (order.total === null && ["reserve", "documents", "payment"].includes(order.stage)) {
+    if (order.shipped) return t.orders.storeHint.shipped;
+    return t.orders.storeHint[order.packed_at ? "packed" : "pick"];
+  }
+  // «Товар в резерве» спорило бы с записью «Резерв снят» (D-306).
+  if (order.stage === "reserve" && order.reserve_released) return t.orders.hold.papers;
   if (order.stage === "payment" && payNothing(order)) return t.orders.payNothing;
   if (order.stage !== "payment" || !order.due_on) return t.orderStageHints[order.stage];
   const day = formatDate(order.due_on);
