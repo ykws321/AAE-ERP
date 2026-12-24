@@ -32,7 +32,7 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     page = client.get(f"{STOCK}/orders", {"view": "pick"}).json()
     assert [row["id"] for row in page["items"]] == [number]
     assert page["items"][0]["total"] is None  # склад не видит цены
-    assert page["counts"] == {"pick": 1, "packed": 0, "ship": 0, "done": 0}
+    assert page["counts"] == {"pick": 1, "packed": 0, "ship": 0, "apart": 0, "done": 0}
     rows = client.get(f"{API}/attention").json()
     assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["pack"])]
     seen = client.get(f"{API}/{number}").json()
@@ -81,12 +81,12 @@ def test_storekeeper_packs_marks_missing_and_ships(client, people, kinds, shop, 
     # Заказ стоит в 1 очереди: в «Отгрузить», с меткой «Соберите заказ», пока он не собран.
     page = client.get(f"{STOCK}/orders", {"view": "ship"}).json()
     assert [(row["id"], row["reasons"]) for row in page["items"]] == [(number, ["pack"])]
-    assert page["counts"] == {"pick": 0, "packed": 0, "ship": 1, "done": 0}
+    assert page["counts"] == {"pick": 0, "packed": 0, "ship": 1, "apart": 0, "done": 0}
     assert (ids(client, "pick"), ids(client, "packed")) == ([], [])
     post_json(client, f"{API}/{number}/packed")
     page = client.get(f"{STOCK}/orders", {"view": "ship"}).json()
     assert [(row["packed"], row["reasons"]) for row in page["items"]] == [(True, [])]
-    assert page["counts"] == {"pick": 0, "packed": 0, "ship": 1, "done": 0}
+    assert page["counts"] == {"pick": 0, "packed": 0, "ship": 1, "apart": 0, "done": 0}
     post_json(client, f"{API}/{number}/packed", {"packed": False})
     ready = client.get(f"{API}/{number}").json()["actions"]
     assert ready == ["pack", "missing", "ship", "picking"]

@@ -7,6 +7,8 @@ export type MarkPath = "/packed" | "/missing";
 
 export interface MarkBody {
   packed?: boolean;
+  // Состав заказа, который видел кладовщик: отметка из очереди не ляжет на другой (D-307).
+  seen?: string;
   line_id?: number;
   missing?: boolean;
   note?: string;

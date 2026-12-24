@@ -18,7 +18,7 @@
 import hashlib
 from collections import Counter
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,7 +40,7 @@ from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
 from config.bases import Base
-from config.edits import need_seen
+from config.edits import need_seen, stamp
 from config.errors import ApiProblem
 from config.text import note_text, one_line, record_number
 
@@ -76,7 +76,7 @@ SHIP_AHEAD_DAYS = 180  # отгрузку обещают не дальше че�
 PLACES = 8  # сколько прежних адресов клиента подсказывает форма
 MAX_MISSING_NOTE = 200
 # Раздел «Склад»: очереди и срок списка «Отгружено».
-STOCK_VIEWS = ("pick", "packed", "ship", "done")
+STOCK_VIEWS = ("pick", "packed", "ship", "apart", "done")
 DONE_DAYS = 30
 MAX_DEFERRAL = 180
 MAX_QUANTITY = Decimal("1000000")
@@ -134,9 +134,11 @@ ATTENTION = (
     "make_documents",
     "send_documents",
     "reserve_released",
+    "box_waits",
     "mark_paid",
     "overdue",
     "ship_late",
+    "take_apart",
     "pack",
     "ship",
 )
@@ -158,6 +160,8 @@ ACTIONS = (
     "unpay",
     "unpack",
     "pack",
+    "apart",
+    "apart_back",
     "missing",
     "ship",
     "picking",
@@ -233,7 +237,8 @@ def visible(user):
     if has_action(user, "orders.all"):
         return rows
     if has_action(user, "orders.ship"):
-        return rows.filter(stage__in=SHIP_VIEW)
+        # И заказ, чью коробку склад уже собрал: его отменили или меняют (D-307).
+        return rows.filter(Q(stage__in=SHIP_VIEW) | Q(old_box__isnull=False))
     return rows.filter(owner=user)
 
 
@@ -670,10 +675,14 @@ def _reserved(product_ids, docs: str, *, exclude: int | None = None,
     пока срез 1С не знает документ проведённым.
 
     every_mode: заказы обоих режимов — товар на складе второй базы 1С один на всех (D-169). При
-    2 базах резерв «с документами» — только заказы с документами: общий склад не в счёт."""
+    2 базах резерв «с документами» — только заказы с документами: общий склад не в счёт.
+
+    Резерв снят (D-306) — товар свободен. Оплаченный заказ и собранная коробка держат его всегда."""
     rows = Line.objects.filter(
-        product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None
-    )
+        Q(order__reserve_released_at=None) | Q(order__paid_at__isnull=False)
+        | Q(order__packed_at__isnull=False),
+        product_id__in=list(product_ids), order__stage__in=HELD, order__shipped_at=None,
+    )  # fmt: skip
     read_at = onec.last_read_at()
     if read_at is not None:
         posted = File.objects.filter(kind=File.Kind.WAYBILL, added_at__lte=read_at)
@@ -983,7 +992,10 @@ def set_shipping(user, order_id: int, *, ship_on: date | None, way: str, place: 
         ):  # fmt: skip
             raise ApiProblem(422, "bad_ship_date")
         order.ship_on, order.ship_way, order.ship_to = ship_on, way, place
-        order.save(update_fields=["ship_on", "ship_way", "ship_to", "updated_at"])
+        if order.reserved_until:  # обещали другой день — резерв держится до него
+            _hold(order)
+        order.save(update_fields=["ship_on", "ship_way", "ship_to", "reserved_until",
+                                  "updated_at"])  # fmt: skip
     record("orders.shipping_set", actor=user, request=request, obj=order,
            data={"on": ship_on.isoformat() if ship_on else "", "way": way})  # fmt: skip
     return order
@@ -1055,11 +1067,32 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
     return order
 
 
+def _hold(order: Order) -> None:
+    """Резерв на 3 дня. Клиенту назвали день отгрузки позже — до конца этого дня (D-306): иначе
+    обещанный товар ушёл бы другому клиенту."""
+    until = timezone.now() + timedelta(days=RESERVE_DAYS)
+    if order.ship_on:
+        until = max(until, timezone.make_aware(datetime.combine(order.ship_on, time(23, 59))))
+    order.reserved_until, order.reserve_released_at = until, None
+
+
+def _taken(order: Order) -> int:
+    """Сколько товаров заказа уже держат другие заказы. Резерв сняли — их мог взять любой.
+    Нехватку при отправке решил РОП — её не считаем: он о ней знал."""
+    if any(item["code"] == "stock_short" for item in order.checks or []):
+        return 0
+    lines = list(order.lines.all())
+    free = stock_view(lines, order.docs, exclude=order.pk)
+    need = Counter()
+    for line in lines:
+        need[line.product_id] += line.quantity
+    return sum(1 for pid, quantity in need.items() if pid in free and quantity > free[pid][1])
+
+
 def _confirm(order: Order):
-    """Заказ подтверждён: система резервирует товар на 3 дня."""
+    """Заказ подтверждён: система резервирует товар."""
     _enter(order, Stage.RESERVE)
-    order.reserved_until = timezone.now() + timedelta(days=RESERVE_DAYS)
-    order.reserve_released_at = None
+    _hold(order)
 
 
 def submit(user, order_id: int, *, request=None) -> Order:
@@ -1122,6 +1155,64 @@ def decide(user, order_id: int, *, approve: bool, note: str = "", request=None) 
     return order
 
 
+def _leave_box(order: Order, *, without: int | None = None) -> None:
+    """Коробку собрали, а состав сменился или заказ отменили: заказ помнит, что в ней (D-307).
+
+    Звать до правки строк. without — строка, которой в коробке нет: «Товара нет». Прежняя коробка
+    ещё не разобрана — в ней лежит то же, что и лежало."""
+    if order.packed_at:
+        lines = order.lines.exclude(pk=without).order_by("position")
+        order.old_box = {
+            "at": order.packed_at.isoformat(),
+            "lines": [{"code": line.code, "name": line.name, "unit": line.unit,
+                       "quantity": str(line.quantity), "pack": _pack_of(line)} for line in lines],
+        }  # fmt: skip
+        order.apart_at = None
+    order.packed_at, order.packed_by = None, None
+
+
+def _pack_of(line: Line) -> str:
+    """Размер упаковки строки. Пусто — товар без упаковки."""
+    return str(line.pack_base) if line.pack_base else ""
+
+
+def _box_out(order: Order, lines: list[Line]) -> dict | None:
+    """Прежняя коробка для кладовщика: что выложить и что доложить. Меняют или отменили заказ —
+    списка нет: коробку не отдают или разбирают целиком."""
+    if not order.old_box:
+        return None
+    moves = []
+    if order.stage in HELD:
+        goods, was, now = {}, Counter(), Counter()
+        for row in order.old_box["lines"]:
+            key = (row["code"], row["unit"])
+            goods[key] = {"name": row["name"], "pack": row.get("pack", "")}
+            was[key] += Decimal(row["quantity"])
+        for line in lines:
+            key = (line.code, line.unit)
+            goods[key] = {"name": line.name, "pack": _pack_of(line)}
+            now[key] += line.quantity
+        moves = [{**item, "code": key[0], "unit": key[1], "quantity": now[key] - was[key]}
+                 for key, item in goods.items() if now[key] != was[key]]  # fmt: skip
+    return {"at": order.old_box["at"], "apart_at": order.apart_at, "moves": moves}
+
+
+def take_apart(user, order_id: int, *, done: bool = True, request=None) -> Order:
+    """Кладовщик разложил коробку отменённого заказа по полкам (D-307). done=False — ошибся."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _stage(order, Stage.CANCELLED)
+        if not order.old_box:
+            raise ApiProblem(409, "bad_stage")
+        if bool(order.apart_at) == done:
+            return order
+        order.apart_at = timezone.now() if done else None
+        order.save(update_fields=["apart_at"])
+    record("orders.box_apart" if done else "orders.box_back", actor=user, request=request,
+           obj=order)  # fmt: skip
+    return order
+
+
 def to_draft(user, order_id: int, *, request=None) -> Order:
     """Менеджер возвращает заказ в черновик до документов 1С. Резерв снимается."""
     with transaction.atomic():
@@ -1134,7 +1225,8 @@ def to_draft(user, order_id: int, *, request=None) -> Order:
         _enter(order, Stage.DRAFT)
         order.reserved_until = None
         order.approved_by, order.approved_at = None, None
-        order.packed_at, order.packed_by = None, None  # состав изменится: сборка заново
+        order.approval_note = ""  # заметка к согласию: заказ забрал менеджер, РОП его не возвращал
+        _leave_box(order)  # состав изменится: сборка заново
         order.changed_at = timezone.now()  # и документы: прежние — на прежний состав (D-304)
         order.save()
         onec.drop_sales(order.pk, "order_changed")
@@ -1167,6 +1259,7 @@ def _drop(order: Order) -> str:
     _enter(order, Stage.CANCELLED)
     # Просьба исполнена. Иначе заказ пропал бы и из дел: «Удалите накладную в 1С».
     order.reserved_until, order.refund_asked_at = None, None
+    _leave_box(order)
     order.save()
     onec.drop_sales(order.pk, "order_cancelled")
     return before
@@ -1244,10 +1337,10 @@ def reduce_line(user, order_id: int, line_id: int, quantity, *, wait: bool = Fal
             demand.add_waiting(user, rest, more=True, request=request)
         elif short and same:
             demand.log_lost(user, {**rest, "reason": "no_stock"}, request=request)
+        _leave_box(order)  # лишнее надо выложить: сборка заново
         _less(line, left)
         _total(order)
         order.changed_at = timezone.now()
-        order.packed_at, order.packed_by = None, None  # лишнее надо выложить: сборка заново
         if order.paid_sum:  # клиент оплатил часть: остаток долга — от новой суммы
             order.left_sum = max(order.total - order.paid_sum, Decimal(0))
         if order.stage in AFTER_DOCUMENTS:
@@ -1329,7 +1422,9 @@ def _sale_out(order: Order, base: str) -> dict | None:
 
 
 def extend_reserve(user, order_id: int, *, request=None) -> Order:
-    """Резерв ещё на 3 дня: клиент подтвердил заказ, оплата идёт."""
+    """Резерв ещё на 3 дня: клиент подтвердил заказ, оплата идёт.
+
+    Резерв уже снят — товар мог взять другой заказ: тогда отказ, 1 товар не держат двое (D-306)."""
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _need_work(user, order)
@@ -1337,8 +1432,11 @@ def extend_reserve(user, order_id: int, *, request=None) -> Order:
         _moving(order)
         if order.shipped_at:
             raise ApiProblem(409, "bad_stage")
-        order.reserved_until = timezone.now() + timedelta(days=RESERVE_DAYS)
-        order.reserve_released_at = None
+        if order.reserve_released_at:
+            catalog.lock_products(order.lines.values_list("product_id", flat=True))
+            if _taken(order):
+                raise ApiProblem(409, "stock_taken")
+        _hold(order)
         order.save(update_fields=["reserved_until", "reserve_released_at", "updated_at"])
     record("orders.reserve_extended", actor=user, request=request, obj=order)
     return order
@@ -1346,16 +1444,22 @@ def extend_reserve(user, order_id: int, *, request=None) -> Order:
 
 @jobs.handler(RESERVE_JOB, every=3600)
 def _reserve_job(payload: dict) -> None:
-    """Резерв истёк: система снимает резерв и показывает это менеджеру в списке «Ждут вас»."""
+    """Резерв истёк: система снимает резерв и показывает это менеджеру в списке «Ждут вас».
+
+    Собранная коробка и часть оплаты держат товар (D-306): о коробке менеджеру говорит повод
+    «Собран, а срок резерва прошёл»."""
     now = timezone.now()
     due = Order.objects.filter(
-        stage__in=HELD, reserved_until__lt=now, paid_at=None, shipped_at=None
-    ).values_list("pk", flat=True)
+        stage__in=HELD, reserved_until__lt=now, paid_at=None, shipped_at=None, packed_at=None,
+        paid_sum=0,
+    ).values_list("pk", flat=True)  # fmt: skip
     for order_id in list(due):
         with transaction.atomic():
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             # Заказ могли оплатить, отгрузить или продлить между выборкой и замком.
             if order is None or order.stage not in HELD or order.paid_at or order.shipped_at:
+                continue
+            if order.packed_at or order.paid_sum:
                 continue
             if order.reserved_until is None or order.reserved_until >= now:
                 continue
@@ -1616,7 +1720,9 @@ def handed(user, order_id: int, *, request=None) -> Order:
 def _pay(order: Order, user) -> None:
     """Оплата заказа: отгруженный закрывается, предоплата идёт к отгрузке."""
     order.paid_at, order.paid_by = timezone.now(), user
-    order.reserved_until = None if order.shipped_at else order.reserved_until
+    # Деньги держат товар. Его уже взял другой заказ — «Резерв снят» остаётся у менеджера делом.
+    if order.reserve_released_at and not order.shipped_at and not _taken(order):
+        _hold(order)
     if order.shipped_at:
         _close(order)
     elif order.stage == Stage.PAYMENT:
@@ -1740,6 +1846,7 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
         order.shipped_at, order.shipped_by, order.ship_note = timezone.now(), user, note
         if order.packed_at is None:  # отгрузка — заказ собран
             order.packed_at, order.packed_by = order.shipped_at, user
+        order.old_box, order.apart_at = None, None
         order.reserved_until = None
         if order.paid_at:
             _close(order)
@@ -1755,8 +1862,12 @@ def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     return order
 
 
-def pack(user, order_id: int, *, packed: bool = True, request=None) -> Order:
-    """Кладовщик отмечает: заказ собран. «Не собран» возвращает заказ в сборку."""
+def pack(user, order_id: int, *, packed: bool = True, seen: str | None = None,
+         request=None) -> Order:  # fmt: skip
+    """Кладовщик отмечает: заказ собран. «Не собран» возвращает заказ в сборку.
+
+    seen — время состава, который он видел (D-307). Пока он собирал или ждал связи, состав могли
+    сменить: в коробке лежит прежнее количество. Без seen пишет старая вкладка."""
     with transaction.atomic():
         order = get_order(user, order_id, lock=True)
         _stage(order, *HELD)
@@ -1766,14 +1877,17 @@ def pack(user, order_id: int, *, packed: bool = True, request=None) -> Order:
             _moving(order)
             if order.packed_at:
                 raise ApiProblem(409, "already_packed")
+            if seen is not None and seen != stamp(order.changed_at):
+                raise ApiProblem(409, "lines_changed")
             if order.lines.filter(missing=True).exists():
                 raise ApiProblem(409, "missing_lines")
             order.packed_at, order.packed_by = timezone.now(), user
+            order.old_box, order.apart_at = None, None
         elif order.packed_at is None:
             return order  # уже в сборке: менять нечего
         else:
             order.packed_at, order.packed_by = None, None
-        order.save(update_fields=["packed_at", "packed_by"])
+        order.save(update_fields=["packed_at", "packed_by", "old_box", "apart_at"])
     record("orders.packed" if packed else "orders.unpacked", actor=user, request=request,
            obj=order)  # fmt: skip
     return order
@@ -1806,8 +1920,8 @@ def mark_missing(user, order_id: int, line_id: int, *, missing: bool = True, not
                            "purchase_ordered_at", "purchase_ordered_by", "purchase_note"]
         )  # fmt: skip
         if missing and order.packed_at:
-            order.packed_at, order.packed_by = None, None
-            order.save(update_fields=["packed_at", "packed_by"])
+            _leave_box(order, without=line.pk)
+            order.save(update_fields=["packed_at", "packed_by", "old_box", "apart_at"])
     record("orders.line_missing" if missing else "orders.line_found", actor=user, request=request,
            obj=order, data={"line": line.position, "code": line.code})  # fmt: skip
     return order
@@ -1954,6 +2068,7 @@ def picking(user, order_id: int) -> tuple[bytes, str]:
 
 def copy(user, order_id: int) -> tuple[bytes, str]:
     """Копия заказа для клиента: та же, что уходит в диалог."""
+    _need_prices(user)
     order = get_order(user, order_id)
     return render.order_pdf(_paper(order)), f"Заказ {order.pk}.pdf"
 
@@ -1967,7 +2082,7 @@ def _read(item: File) -> bytes:
 
 def file_of(user, order_id: int, file_id: int) -> tuple[Path, str, str]:
     order = get_order(user, order_id)
-    item = order.files.filter(pk=file_id).first()
+    item = _papers(user, order).filter(pk=file_id).first()
     if item is None:
         raise ApiProblem(404, "not_found")
     path = files.path_of(item.path)
@@ -2013,9 +2128,10 @@ SOONEST = (F("ship_on").asc(nulls_last=True), "stage_at", "id")
 
 
 def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMIT) -> dict:
-    """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада.
+    """Очереди склада: собрать, собрано, отгрузить, разобрать, отгружено за 30 дней. Без цен.
 
     Заказ стоит в 1 очереди. Документы и оплата готовы — он в «Отгрузить», даже если не собран.
+    «Собрано» — все коробки, что стоят и ждут: и та, чей заказ меняют или просят отменить (D-307).
     """
     if not has_action(user, "orders.ship"):
         raise ApiProblem(403, "forbidden")
@@ -2029,10 +2145,14 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     live = rows.filter(refund_asked_at=None)
     early = live.filter(stage__in=EARLY, shipped_at=None)
     since = timezone.now() - timedelta(days=DONE_DAYS)
+    box = rows.filter(old_box__isnull=False, apart_at=None)
+    waits = Q(stage__in=EARLY) | Q(stage=Stage.SHIPMENT, refund_asked_at__isnull=False)
     sets = {
         "pick": early.filter(packed_at=None),
-        "packed": early.filter(packed_at__isnull=False),
+        "packed": rows.filter(waits, packed_at__isnull=False, shipped_at=None)
+        | box.filter(stage__in=(Stage.DRAFT, Stage.CHECK)),
         "ship": live.filter(stage=Stage.SHIPMENT, shipped_at=None),
+        "apart": box.filter(stage=Stage.CANCELLED),
         "done": rows.filter(shipped_at__gte=since),
     }
     counts = {name: query.count() for name, query in sets.items()}
@@ -2050,6 +2170,16 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
 def sees_prices(user) -> bool:
     """Цены и суммы видит отдел продаж и бухгалтерия. Складу цены не нужны."""
     return has_action(user, "orders.work") or has_action(user, "orders.all")
+
+
+def _papers(user, order: Order):
+    """Файлы заказа, которые видит сотрудник. Кому цены не нужны, тот не видит счёт и копию заказа:
+    в них суммы (T62, круг 90). Накладная едет с товаром. Заказ отменили или меняют — файлов нет."""
+    if sees_prices(user):
+        return order.files.all()
+    if order.stage not in SHIP_VIEW:
+        return order.files.none()
+    return order.files.exclude(kind__in=(File.Kind.ORDER, File.Kind.INVOICE))
 
 
 def _need_prices(user) -> None:
@@ -2114,6 +2244,7 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "missing": getattr(order, "missing_count", 0),
         "supply": SUPPLY[order.supply] if hasattr(order, "supply") else "",
         "packed": order.packed_at is not None,
+        "old_box": order.old_box is not None and order.apart_at is None,
         "shipped": order.shipped_at is not None,
         "created_at": order.created_at,
         "due_on": order.due_on,
@@ -2194,6 +2325,10 @@ def attention(user) -> list[dict]:
         add("send_documents", mine.filter(stage=Stage.DOCUMENTS))
         add("reserve_released", mine.filter(stage__in=HELD, reserve_released_at__isnull=False,
                                             reserved_until=None, shipped_at=None))  # fmt: skip
+        # Коробка стоит, клиент не платит и не забирает: продлить или отменить решает менеджер.
+        stale = mine.filter(stage__in=HELD, paid_at=None, shipped_at=None,
+                            reserved_until__lt=timezone.now())  # fmt: skip
+        add("box_waits", stale.filter(packed_at__isnull=False))
     if has_action(user, "orders.pay"):
         add("mark_paid", rows.filter(stage=Stage.PAYMENT))
     if has_action(user, "orders.work"):
@@ -2204,6 +2339,8 @@ def attention(user) -> list[dict]:
                                      ship_on__lt=timezone.localdate()))  # fmt: skip
     soon = rows.order_by(*SOONEST)
     if has_action(user, "orders.ship"):
+        # Коробка отменённого заказа стоит, а товар в ней уже свободен для других (D-307).
+        add("take_apart", rows.filter(stage=Stage.CANCELLED, old_box__isnull=False, apart_at=None))
         # Оплаченный, но не собранный заказ ждёт 2 дел: метки те же, что в очереди «Отгрузить».
         add("pack", soon.filter(stage__in=HELD, shipped_at=None, packed_at=None)
             .exclude(_has_missing()))  # fmt: skip
@@ -2454,6 +2591,8 @@ def allowed(user, order: Order) -> list[str]:
                 can.add("pack")
         if whole and stage == Stage.SHIPMENT:
             can.add("ship")
+    if has_action(user, "orders.ship") and stage == Stage.CANCELLED and order.old_box:
+        can.add("apart_back" if order.apart_at else "apart")
     if (ship or has_action(user, "orders.all")) and stage in SHIP_VIEW:
         can.add("picking")
     if has_action(user, "orders.work") and stage != Stage.DRAFT:
@@ -2561,7 +2700,7 @@ def _reasons(order: Order) -> list[dict]:
 
 
 def view(user, order: Order) -> dict:
-    files = list(order.files.select_related("added_by", "sent_by"))
+    files = list(_papers(user, order).select_related("added_by", "sent_by"))
     states = channels.message_states([item.message_id for item in files])
     prices = sees_prices(user)
     lines = list(order.lines.select_related("purchase_ordered_by"))
@@ -2587,8 +2726,9 @@ def view(user, order: Order) -> dict:
         "currency": order.price_type.currency if order.price_type else "",
         "deferral_days": order.deferral_days,
         "note": order.note,
-        "checks": _reasons(order),
-        "approval_note": order.approval_note,
+        # В поводах проверки и в заметках — лимит, долг и скидка словами: склад их не видит.
+        "checks": _reasons(order) if prices else [],
+        "approval_note": order.approval_note if prices else "",
         "approved_by": person(order.approved_by),
         "approved_at": order.approved_at,
         "submitted_at": order.submitted_at,
@@ -2601,9 +2741,11 @@ def view(user, order: Order) -> dict:
         "ship_note": order.ship_note,
         "packed_at": order.packed_at,
         "packed_by": person(order.packed_by),
+        "changed_at": order.changed_at,
+        "box": _box_out(order, lines),
         "closed_at": order.closed_at,
         "cancel_reason": order.cancel_reason,
-        "cancel_note": order.cancel_note,
+        "cancel_note": order.cancel_note if prices else "",
         "repeat_of": order.repeat_of_id,
         "lines_items": [
             _line_out(
@@ -2656,6 +2798,7 @@ def _paper(order: Order) -> dict:
         "client": order.client.name,
         "city": order.client.city,
         "made_on": timezone.localdate(),
+        "made_at": timezone.localtime(),
         "created_on": timezone.localtime(order.created_at).date(),
         "manager": person(order.owner),
         "docs": order.docs,

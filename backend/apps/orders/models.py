@@ -96,7 +96,8 @@ class Order(models.Model):
     )
     approved_at = models.DateTimeField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
-    # Резерв снимается через 3 дня без оплаты или отгрузки.
+    # Резерв снимается через 3 дня без оплаты или отгрузки, а названный день отгрузки его держит
+    # (D-306). reserve_released_at — товар снова свободен для других заказов.
     reserved_until = models.DateTimeField(null=True, blank=True)
     reserve_released_at = models.DateTimeField(null=True, blank=True)
     docs_ready_at = models.DateTimeField(null=True, blank=True)
@@ -121,6 +122,10 @@ class Order(models.Model):
     packed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
+    # Коробку собрали, а заказ потом изменили или отменили (D-307): {"at", "lines"} — что в ней.
+    old_box = models.JSONField(null=True, blank=True)
+    # Кладовщик разложил такую коробку по полкам.
+    apart_at = models.DateTimeField(null=True, blank=True)
     # Срок оплаты по отсрочке: дата отгрузки + дни отсрочки.
     due_on = models.DateField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)

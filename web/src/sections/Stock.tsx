@@ -17,20 +17,20 @@ import { SampleCard, SampleWindow } from "./Samples";
 
 const API = "/api/v1/stock";
 const s = t.stock;
-const VIEWS = ["pick", "packed", "ship", "done"] as const;
+const VIEWS = ["pick", "packed", "ship", "apart", "done"] as const;
 // Образцы (S44): склад выдаёт образцы по заявкам менеджеров.
 const SAMPLE_VIEWS = ["requested", "issued"] as const;
 type SampleView = (typeof SAMPLE_VIEWS)[number];
 const SAMPLE = "samples_";
 // Очереди, где заказ или заявка ждёт кладовщика: число цветное.
-const WAITING = ["pick", "ship", `${SAMPLE}requested`];
+const WAITING = ["pick", "ship", "apart", `${SAMPLE}requested`];
 
 function sampleView(view: string): SampleView | null {
   const key = view.startsWith(SAMPLE) ? view.slice(SAMPLE.length) : "";
   return (SAMPLE_VIEWS as readonly string[]).includes(key) ? (key as SampleView) : null;
 }
 
-// Раздел «Склад» («Сборка и отгрузка»): собрать, собрано, отгрузить, отгружено.
+// Раздел «Склад» («Сборка и отгрузка»): собрать, собрано, отгрузить, разобрать, отгружено.
 export default function Stock({ me }: { me: Me }) {
   const [view, setView] = useStartView<string>("pick");
   const [text, setText] = useKept("stock.text", "");
@@ -48,10 +48,11 @@ export default function Stock({ me }: { me: Me }) {
 
   useViews(
     [
-      ...VIEWS.map((key) => ({
+      // «Разобрать» бывает редко: без таких коробок её в ряду нет (D-307).
+      ...VIEWS.filter((key) => key !== "apart" || view === key || data?.counts[key]).map((key) => ({
         key: key as string,
         label: s.views[key],
-        count: data ? data.counts[key] : null,
+        count: data ? (data.counts[key] ?? 0) : null,
         alarm: WAITING.includes(key),
       })),
       ...(issues

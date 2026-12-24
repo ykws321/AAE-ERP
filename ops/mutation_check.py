@@ -1203,7 +1203,7 @@ MUTATIONS = [
     # Остаток 1С и резерв (S35): замок товаров при отправке, свой резерв, отгрузка снимает резерв.
     ("apps/orders/service.py", "        catalog.lock_products(", "        list("),
     ("apps/orders/service.py", "rows.exclude(order_id=exclude)", "rows"),
-    ("apps/orders/service.py", "HELD, order__shipped_at=None\n", "HELD\n"),
+    ("apps/orders/service.py", "HELD, order__shipped_at=None,\n", "HELD\n"),
     ("apps/orders/service.py", "        rows = rows.filter(order__docs=docs)", "        pass"),
     (
         "apps/orders/service.py",
@@ -1735,6 +1735,29 @@ MUTATIONS = [
         "apps/orders/service.py",
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
+    ),
+    # Резерв и коробка (D-306, D-307): снятый резерв свободен, отметка — на свой состав.
+    (
+        "apps/orders/service.py",
+        "        Q(order__reserve_released_at=None) | Q(order__paid_at__isnull=False)\n"
+        "        | Q(order__packed_at__isnull=False),\n",
+        "",
+    ),
+    (
+        "apps/orders/service.py",
+        "            if seen is not None and seen != stamp(order.changed_at):",
+        "            if False:",
+    ),
+    (
+        "apps/orders/service.py",
+        "        _leave_box(order)  # лишнее надо выложить: сборка заново",
+        "        order.packed_at, order.packed_by = None, None",
+    ),
+    # Склад не видит сумм (D-308).
+    (
+        "apps/orders/service.py",
+        "exclude(kind__in=(File.Kind.ORDER, File.Kind.INVOICE))",
+        "all()",
     ),
     # Отпуск (D-302): лиды идут мимо отпускника, возврат не трогает чужое. Раздача (D-303).
     (

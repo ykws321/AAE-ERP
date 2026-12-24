@@ -45,7 +45,7 @@ type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
 const ALARMS = [
   ...["overdue", "ship_late", "reserve_released", "returned", "missing", "onec_failed"],
-  ...["refund", "drop_waybill", "fix_waybill"],
+  ...["refund", "drop_waybill", "fix_waybill", "box_waits"],
 ];
 
 // Отметки заказа: поводы, резерв, срок оплаты, возврат от РОП.
@@ -75,6 +75,10 @@ export function OrderMarks({ row }: { row: OrderRow }) {
         <span className={`badge ${moving ? "status-active" : "status-refused"}`}>
           {moving ? o.supply[moving] : o.missingCount(row.missing)}
         </span>
+      )}
+      {/* У отменённого заказа о коробке говорит повод «Разберите коробку». */}
+      {row.old_box && row.stage !== "cancelled" && (
+        <span className="badge status-refused">{o.box.mark}</span>
       )}
       {row.packed && !row.shipped && <span className="badge stage-closed">{o.packedMark}</span>}
       {row.reserve_released && !reasons.includes("reserve_released") && (

@@ -104,7 +104,8 @@ def picking_pdf(paper: dict) -> bytes:
         Paragraph(printing.esc(title), look["title"]),
         Paragraph(printing.esc(DOCS.get(paper["docs"], "")), look["head"]),
         Paragraph(printing.esc(f"Клиент: {paper['client']} {paper['city']}".strip()), look["text"]),
-        Paragraph(printing.esc(f"Распечатан {printing.day(paper['made_on'])}"), look["small"]),
+        # Со временем: состав сменили в тот же день — видно, какой из 2 листов свежий (D-307).
+        Paragraph(f"Распечатан {paper['made_at']:%d.%m.%Y в %H:%M}", look["small"]),
     ]
     if _shipping(paper):
         story.append(Paragraph(printing.esc(_shipping(paper)), look["head"]))
