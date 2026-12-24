@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.accounts.models import Role
@@ -302,3 +303,30 @@ def test_console_shows_message_status(client, staff, line, gw, monkeypatch):  # 
     chat.login(client, staff["boss"])
     row = client.get(STATE).json()["recipients"][0]
     assert (row["status"], row["sent_on"]) == ("delivered", "2026-12-02")
+
+
+def test_owner_learns_that_the_summary_did_not_go(staff, line, monkeypatch):  # noqa: F811
+    """Отказ стоял только в консоли: человек не получил сводку, и об этом не знал никто (T62)."""
+    trouble = [{"kind": "summary", "free": None, "at": None}]
+    row = recipient(staff, "head", HEAD_PHONE)
+    recipient(staff, "director", DIRECTOR_PHONE)
+    Recipient.objects.filter(pk=row.pk).update(error="number_paused")
+    assert service.troubles() == []  # сводка выключена
+    turn_on(line)
+    assert service.troubles() == trouble
+    # Человек отключён: сводка ему и не должна идти.
+    get_user_model().objects.filter(pk=staff["head"].pk).update(is_active=False)
+    assert service.troubles() == []
+    get_user_model().objects.filter(pk=staff["head"].pk).update(is_active=True)
+    Recipient.objects.update(error="")
+    assert service.troubles() == []
+    # Номер взял сообщение, а WhatsApp отказал.
+    now = at(date(2026, 12, 2), 9)
+    clock(monkeypatch, {"now": now})
+    service.morning({})
+    assert service.troubles() == []
+    Message.objects.filter(dialog__phone=HEAD_PHONE).update(status="failed")
+    assert service.troubles() == trouble
+    # Вчерашний отказ сегодня уже не новость: утром уйдёт новая сводка.
+    clock(monkeypatch, {"now": now + timedelta(days=1)})
+    assert service.troubles() == []

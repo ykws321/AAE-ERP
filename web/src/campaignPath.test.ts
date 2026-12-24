@@ -190,3 +190,22 @@ test("нет согласий — форма говорит, где их зап�
   await press(c.newButton);
   expect(text()).toContain(c.consentHint);
 });
+
+test("сообщения кампании не ушли: «Результат» это говорит, а не обещает результат", async () => {
+  const none = { delivered: null, read: null, replied: null, conversion: null, revenue: "0" };
+  const results = { ...base.results, ...none, pending: 0, lost: 4 };
+  await open({ status: "running", actions: ["stop"], sent: 4, results });
+  await card();
+  const tile = (name: string) =>
+    [...document.querySelectorAll(".campaign-results .stat-tile")]
+      .find((one) => one.querySelector("span")!.textContent === name)
+      ?.querySelector("b")!.textContent;
+  expect(text()).not.toContain(c.noResults);
+  expect(tile(c.metrics.lost)).toBe("4");
+  // Все ушли: лишней плитки «Не ушло 0» нет.
+  await act(async () => root.unmount());
+  await open({ status: "running", actions: ["stop"], results: { ...results, sent: 4, lost: 0 } });
+  await card();
+  expect(tile(c.metrics.sent)).toBe("4");
+  expect(tile(c.metrics.lost)).toBeUndefined();
+});

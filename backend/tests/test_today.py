@@ -20,6 +20,8 @@ from apps.jobs import service as jobs
 from apps.onec.models import SyncRun
 from apps.orders import service as orders
 from apps.orders.models import Line, Order
+from apps.summary import service as summary
+from apps.website import service as website
 from config import certificate
 
 from .conftest import do_login
@@ -269,7 +271,8 @@ def test_owner_learns_about_server_troubles_without_the_console(client, staff, m
     """D-246: беды сервера видит тот, у кого есть консоль; в здоровый день список пуст."""
     login(client, staff["boss"])
     # Служба заданий в пробах не запущена: это и есть настоящая беда.
-    assert client.get(TODAY).json()["troubles"] == [{"kind": "jobs", "free": None, "at": None}]
+    silent = {"kind": "jobs", "free": None, "at": None, "jobs": None}
+    assert client.get(TODAY).json()["troubles"] == [silent]
     jobs.beat()
     assert client.get(TODAY).json()["troubles"] == []
     places = {"disk": backups, "jobs": jobs, "certificate": certificate}
@@ -376,3 +379,91 @@ def test_accountant_home_shows_debts_and_exchange_with_1c(client, staff, march):
     # Задание идёт каждые 5 минут: 20 минут без обмена — «стоит» (D-187).
     SyncRun.objects.filter(run="r1").update(finished_at=march - timedelta(minutes=20))
     assert client.get(TODAY).json()["exchange"]["state"] == "late"
+
+
+DIALOGS = "/api/v1/chat/dialogs"
+
+
+def test_message_that_did_not_go_waits_on_the_day_screen(client, staff):
+    """Причина отказа приходит через минуты: диалог закрыт, и о ней не знал никто (T62)."""
+    channel = make_channel(staff, owner="m1", members=("m2",))
+    now = timezone.now()
+    number = iter(range(1, 1000))
+
+    def write(row, status, *, author="m1", origin="system", ago=60, notice=False):
+        who = staff[author] if author else None
+        code = f"out-{next(number)}"
+        return Message.objects.create(dialog=row, remote_id=code, direction="out", origin=origin,
+                                      author=who, status=status, text="Цена на муку",
+                                      notice=notice,
+                                      sent_at=now - timedelta(minutes=ago))  # fmt: skip
+
+    names = ("Мой отказ", "Коллега", "Агент", "Рассылка", "Уже ушло", "Старое", "Личный", "Ушло",
+             "Очередь", "Заказ")  # fmt: skip
+    rows = {name: dialog(channel, f"7701555{i:04d}", name=name) for i, name in enumerate(names)}
+    write(rows["Мой отказ"], "read", ago=90)  # ушло раньше отказа: о нём оно не говорит
+    write(rows["Мой отказ"], "unsure", ago=50)
+    write(rows["Мой отказ"], "failed")
+    write(rows["Мой отказ"], "unsure", ago=40)
+    # Следующее ещё в очереди: до клиента не дошло ничего.
+    write(rows["Мой отказ"], "queued", ago=1)
+    write(rows["Коллега"], "unsure", author="m2")
+    write(rows["Агент"], "failed", author=None, origin="agent")
+    # О рекламе говорит кампания, а сообщение о заказе клиент ждёт.
+    write(rows["Рассылка"], "failed", author=None)
+    write(rows["Заказ"], "failed", author=None, notice=True)
+    write(rows["Очередь"], "queued")
+    # Человек написал ещё раз, и сообщение ушло: отказ он видел.
+    write(rows["Уже ушло"], "failed")
+    write(rows["Уже ушло"], "delivered", ago=5)
+    write(rows["Старое"], "failed", ago=31 * 24 * 60)
+    write(rows["Личный"], "failed")
+    Dialog.objects.filter(pk=rows["Личный"].pk).update(is_personal=True)
+    write(rows["Ушло"], "read")
+
+    def stuck(who):
+        login(client, staff[who])
+        count = client.get(TODAY).json()["stuck"]
+        page = client.get(DIALOGS, {"kind": "stuck"}).json()
+        assert page["total"] == count == len(page["items"])
+        return {row["client"]: row["stuck"] for row in page["items"]}
+
+    # Свои сообщения и агент на своём номере. Чужое — у того, кто писал, и у руководителей.
+    mine = {"Мой отказ": "failed", "Агент": "failed", "Заказ": "failed"}
+    assert stuck("m1") == mine
+    assert stuck("m2") == {"Коллега": "unsure"}
+    everyone = {**mine, "Коллега": "unsure"}
+    assert stuck("head") == everyone
+    # Метка стоит и в общем списке, у остальных диалогов её нет.
+    marks = {row["client"]: row["stuck"]
+             for row in client.get(DIALOGS).json()["items"]}  # fmt: skip
+    assert {name for name, mark in marks.items() if mark} == set(everyone)
+    # С телефона ответили сами: клиент сообщение получил.
+    write(rows["Мой отказ"], "sent", author=None, origin="phone", ago=0)
+    mine.pop("Мой отказ")
+    assert stuck("m1") == mine
+    # Рассылка ушла после отказа: ответ человека клиент так и не получил.
+    write(rows["Агент"], "sent", author=None, ago=0)
+    assert stuck("m1") == mine
+    login(client, staff["acc"])
+    assert client.get(TODAY).json()["stuck"] is None
+
+
+def test_silent_site_and_summary_stand_on_the_day_screen(client, staff, monkeypatch):
+    """Заявки с сайта видит и директор, сводку — только владелец платформы (T62)."""
+    jobs.beat()
+    monkeypatch.setattr(backups, "troubles", lambda: [])
+    monkeypatch.setattr(certificate, "troubles", lambda: [])
+    places = {"summary": summary, "site_leads": website}
+    for kind, module in places.items():
+        rows = [{"kind": kind, "free": None, "at": None}]
+        monkeypatch.setattr(module, "troubles", lambda rows=rows: rows)
+
+    def kinds(who):
+        login(client, staff[who])
+        rows = client.get(TODAY).json()["troubles"]
+        return rows and [row["kind"] for row in rows]
+
+    assert kinds("boss") == ["summary", "site_leads"]
+    assert kinds("director") == ["site_leads"]
+    assert kinds("m1") is None

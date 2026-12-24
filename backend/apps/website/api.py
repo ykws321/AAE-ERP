@@ -109,8 +109,7 @@ def asks(request):
 @require_section("site")
 def poll_leads(request):
     """Забрать заявки с сайта сейчас, не ждать опроса раз в 2 минуты."""
-    new = service.take_leads()
-    return {"new": new, "leads": service.leads()}
+    return service.poll_now()
 
 
 @router.get("/leads", response=list[dict])

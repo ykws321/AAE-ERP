@@ -1360,6 +1360,10 @@ export const t = {
     more: (count: number) => `Ещё\u00a0${formatCount(count)}\u00a0— в разделе «Сообщения».`,
     drafts: (count: number) => `Черновики агента ждут проверки:\u00a0${formatCount(count)}.`,
     openChat: "Открыть «Сообщения»",
+    // Причина отказа приходит через минуты, когда диалог уже закрыт (T62).
+    stuck: (count: number) => `Сообщение не\u00a0ушло. Диалогов:\u00a0${formatCount(count)}.`,
+    openStuck: "Показать",
+    acts: "Акты сверки из\u00a01С",
     load: "Нагрузка отдела",
     loadName: "Сотрудник",
     loadOpen: "Сделки",
@@ -1453,6 +1457,11 @@ export const t = {
     backupNever: "Целой копии базы ещё нет.",
     jobsSilent: (moment: string) =>
       `Служба заданий не отвечает${moment ? ` с\u00a0${moment}` : ""}: сообщения из очереди не уходят, голосовые не расшифровываются.`,
+    jobFails: (names: string[], moment: string) =>
+      `Фоновая работа не\u00a0выполняется${moment ? ` с\u00a0${moment}` : ""}: ${names.map(quoted).join(", ")}.`,
+    siteSilent: (moment: string) =>
+      `Заявки с\u00a0сайта не\u00a0приходят${moment ? ` с\u00a0${moment}` : ""}. Клиенты, которые оставили телефон, ждут звонка.`,
+    summaryFailed: "Утренняя сводка сегодня ушла не\u00a0всем.",
     certificateEnds: (day: string) =>
       `Сертификат адреса CRM не продлился и действует до\u00a0${day}. Потом CRM по имени не откроется ни у кого. Что делать: инструкция по обслуживанию, часть\u00a018.`,
   },
@@ -3927,6 +3936,7 @@ export const t = {
     metrics: {
       sent: "Отправлено",
       pending: "Ждут отправки",
+      lost: "Не ушло",
       skipped: "Пропущено",
       delivered: "Доставка",
       read: "Прочтение",
@@ -4009,8 +4019,8 @@ export const t = {
     autoOn: "Включено",
     autoOff: "Выключено",
     autoAds: "Реклама",
-    autoStats: (sent: number, skipped: number, days: number) =>
-      `За ${days}\u00a0дней: отправлено\u00a0${formatCount(sent)}, пропущено\u00a0${formatCount(skipped)}`,
+    autoStats: (sent: number, skipped: number, days: number, lost = 0) =>
+      `За ${days}\u00a0дней: отправлено\u00a0${formatCount(sent)}, ${lost ? `не\u00a0ушло\u00a0${formatCount(lost)}, ` : ""}пропущено\u00a0${formatCount(skipped)}`,
     autoChannelAny: "Где клиент писал последним",
     autoFields: (fields: string) => `Поля текста: ${fields}. CRM подставит данные заказа.`,
     autoFieldsWaiting: (fields: string) =>
@@ -5281,9 +5291,11 @@ export const t = {
     kinds: {
       "": "Все диалоги",
       waiting: "Ждут ответа",
+      stuck: "Не отправлено",
       leads: "Лиды",
       clients: "Клиенты",
     } as Record<string, string>,
+    allSent: "Все сообщения ушли.",
     nothingFound: "По этому запросу диалогов нет.",
     lead: "Лид",
     search: "Имя, телефон, почта",

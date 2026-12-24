@@ -1,20 +1,31 @@
 import { useContext, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, UserRound } from "lucide-react";
 import { getJson, postJson } from "../api";
 import type { Me } from "../api";
-import { troubleText } from "../backups";
+import { actStatus } from "../acts";
+import { troublePlace, troubleText } from "../backups";
 import { DOT, formatCount, formatMoment } from "../format";
 import { agreedText, expectedText, needsOutcome, talkedText, taskText } from "../deals";
-import { problemText, refusal, usePhone, usePulse, useSize, useClaimsMoved } from "../hooks";
+import {
+  problemText,
+  refusal,
+  usePhone,
+  usePulse,
+  useSize,
+  useActsMoved,
+  useClaimsMoved,
+} from "../hooks";
 import { dayViews, nothingToday, quietLists } from "../dayViews";
-import { OpenSection, useViews, useStartView } from "../nav";
+import { OpenClient, OpenSection, useViews, useStartView } from "../nav";
 import { t } from "../strings";
 import type { ChatAlerts, Day, OrderRow, RoleDay, TaskItem } from "../types";
 import { nameText } from "../dialogName";
 import { useKept } from "../place";
+import { canWrite } from "../rights";
 import { offerUndo } from "../undo";
-import { Empty, ErrorLine, FaultLine, ListMore, SectionHead, SectionLink } from "../ui";
+import { Empty, ErrorLine, FaultLine, ListMore, Modal, SectionHead, SectionLink } from "../ui";
 import type { Fault } from "../ui";
+import ActPart from "./ActPart";
 import { ClaimWindow } from "./Claims";
 import DealWindow from "./DealWindow";
 import { ArrivedBlock, AskBlock, BuyBlock, PurchaseBlock } from "./Demand";
@@ -25,6 +36,7 @@ import { OrderCard } from "./Orders";
 import OrderWindow from "./OrderWindow";
 import { DayBlocks, DayTiles } from "./RoleDay";
 import ClientName from "./ClientName";
+import WriteButton from "./WriteButton";
 
 // Главный экран роли. Отдел продаж: просроченные задачи, задачи на сегодня, новые лиды,
 // сделки без задачи. Директор и бухгалтер: деньги, согласования, обмен с 1С (S47).
@@ -50,6 +62,7 @@ export default function MyDay({ me }: { me: Me }) {
     setTurn((value) => value + 1);
   };
   useClaimsMoved(reload);
+  useActsMoved(reload);
   // Сам экран не гасит отказ у задачи: его убирает человек.
   usePulse(() => setTurn((value) => value + 1));
   // Номера на паузе по сигналу риска видит тот, кто ведёт номера.
@@ -61,6 +74,8 @@ export default function MyDay({ me }: { me: Me }) {
   const [ordersError, setOrdersError] = useState("");
   const orders = waitingOrders ?? [];
   const [order, setOrder] = useState<number | null>(null);
+  const [actsOf, setActsOf] = useState<NonNullable<RoleDay["acts"]>[number] | null>(null);
+  const openClient = useContext(OpenClient);
   const [claim, setClaim] = useState<number | null>(null);
   // Блоки роли (S46): диалоги без ответа, нагрузка, согласования, агент, закуп.
   const [role, setRole] = useState<RoleDay | null>(null);
@@ -317,14 +332,15 @@ export default function MyDay({ me }: { me: Me }) {
           <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
         </p>
       ))}
-      {role?.troubles?.map((trouble) => (
-        <p key={trouble.kind} className="alert-line num" role="status">
-          {troubleText(trouble)}{" "}
-          {trouble.kind !== "certificate" && (
-            <SectionLink section="console" view="health" name={t.menu.console} />
-          )}
-        </p>
-      ))}
+      {role?.troubles?.map((trouble) => {
+        const place = troublePlace(trouble.kind);
+        return (
+          <p key={trouble.kind} className="alert-line num" role="status">
+            {troubleText(trouble)}{" "}
+            {place && <SectionLink section={place[0]} view={place[1]} name={place[2]} />}
+          </p>
+        );
+      })}
       {reading && !failed && <p className="muted loading">{t.loading}</p>}
       {/* Сделка ушла с «Нового лида» — и пропадала из «Лидов и сделок»: все открытые сделки стоят в
           воронке, число ведёт туда (T62, круг 73). */}
@@ -364,6 +380,26 @@ export default function MyDay({ me }: { me: Me }) {
                       {[t.claims.decisions[row.decision], row.product?.name]
                         .filter(Boolean)
                         .join(DOT)}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {all && role?.acts && role.acts.length > 0 && (
+          <section className="day-block">
+            <h2>
+              {t.roleDay.acts}
+              <span className="num">{formatCount(role.acts.length)}</span>
+            </h2>
+            <ul className="task-list">
+              {role.acts.map((act) => (
+                <li key={act.id}>
+                  <button className="task-open" type="button" onClick={() => setActsOf(act)}>
+                    <b>{nameText(act.client)}</b>
+                    <small className={act.status === "failed" ? "late num" : "num"}>
+                      {actStatus(act)}
                     </small>
                   </button>
                 </li>
@@ -431,6 +467,26 @@ export default function MyDay({ me }: { me: Me }) {
         <Empty title={t.day.nothing} hint={t.day.nothingHint} />
       )}
       {all && role && phone && <DayTiles day={role} menu={me.menu} />}
+      {/* В карточке клиента акты стоят далеко внизу: здесь они сразу перед глазами. */}
+      {actsOf && (
+        <Modal title={nameText(actsOf.client)} onClose={() => setActsOf(null)}>
+          {/* Клиент ждёт акт: файл скачали — следующий шаг написать ему. */}
+          <p className="card-line">
+            {openClient && (
+              <button
+                className="link with-icon"
+                type="button"
+                onClick={() => openClient(actsOf.client_id)}
+              >
+                <UserRound aria-hidden="true" />
+                {t.clients.openCard}
+              </button>
+            )}
+            {canWrite(me) && <WriteButton clientId={actsOf.client_id} />}
+          </p>
+          <ActPart clientId={actsOf.client_id} />
+        </Modal>
+      )}
       {claim !== null && (
         <ClaimWindow
           me={me}

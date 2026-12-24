@@ -103,6 +103,8 @@ class Trouble(Schema):
     kind: str
     free: int | None = None
     at: datetime | None = None
+    # Какие фоновые задания падают (T62): коды, имена у них на экране.
+    jobs: list[str] | None = None
 
 
 class StageRow(Schema):
@@ -118,16 +120,30 @@ class Funnel(Schema):
     lost: int
 
 
+class ActRow(Schema):
+    id: int
+    client_id: int
+    client: str
+    status: str
+    number: str
+    error: str
+
+
 class DayOut(Schema):
     sales: bool
     # Плитки в виде панели «Отчёты»: key, kind, value (деньги приходят строкой).
     money: list[dict[str, Any]] | None = None
     exchange: Exchange | None = None
-    # Беды сервера (D-246): место на диске, копия базы, служба заданий, сертификат. Владелец.
+    # Беды (D-246): диск, копия базы, служба заданий, сертификат, сводка — владельцу; сайт не
+    # отдаёт заявки — тому, у кого есть раздел «Сайт».
     troubles: list[Trouble] | None = None
     risk: int | None = None
     dialogs: Dialogs | None = None
     drafts: int | None = None
+    # Диалоги, где сообщение человека или агента не ушло (T62).
+    stuck: int | None = None
+    # Ответы 1С по актам сверки, которые человек просил и ещё не видел (T62).
+    acts: list[ActRow] | None = None
     # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
     arrived: int | None = None
     # Вопросы клиентов о товаре, которого нет (S80).

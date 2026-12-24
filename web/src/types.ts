@@ -297,12 +297,20 @@ export type Day = {
 };
 
 // Экран дня по роли (S46). Блок приходит, только если у роли есть право на его данные.
+export type Trouble = {
+  kind: string;
+  free: number | null;
+  at: string | null;
+  jobs?: string[] | null;
+};
+
 export type RoleDay = {
   sales: boolean;
   money: { key: string; kind: string; value: string | number | null }[] | null;
   exchange: { state: string; at: string | null; base?: string | null } | null;
-  // Беды сервера (D-246): место на диске, копия базы, служба заданий, сертификат. Владелец.
-  troubles?: { kind: string; free: number | null; at: string | null }[] | null;
+  // Беды (D-246): диск, копия базы, служба заданий, сертификат, сводка — владельцу, заявки с
+  // сайта — тому, у кого есть «Сайт». jobs — коды фоновых заданий, которые падают.
+  troubles?: Trouble[] | null;
   risk: number | null;
   dialogs: {
     count: number;
@@ -317,6 +325,14 @@ export type RoleDay = {
   asks?: number | null;
   // Решение по претензии принято, а клиент о нём не знает (T62, круг 74).
   answers?: Pick<Claim, "id" | "client" | "product" | "decision">[] | null;
+  stuck?: number | null; // диалоги, где сообщение человека или агента не ушло (T62)
+  // Ответы 1С по актам сверки, которые человек просил и ещё не видел (T62).
+  acts?:
+    | (Pick<ClientAct, "id" | "status" | "number" | "error"> & {
+        client_id: number;
+        client: string;
+      })[]
+    | null;
   // Задачи закупа (S65, D-147): РОП и менеджеры по закупу.
   purchases?: number | null;
   // Что закупить (T62, круг 74): сколько товаров и первые из них. Закупщику.
@@ -475,6 +491,7 @@ export type ChatDialog = {
   human_only: boolean;
   unread: number;
   last_at: string | null;
+  stuck?: string; // сообщение не ушло: failed или unsure (T62)
   last_text: string;
   // Вид последнего сообщения: строка списка называет его, когда текста нет.
   last_kind: string;
@@ -1703,6 +1720,7 @@ export type CampaignResults = {
   control: number;
   pending: number;
   sent: number;
+  lost?: number; // номер принял, а клиент не получил (T62)
   skipped: number;
   delivered: string | null;
   read: string | null;
@@ -1764,6 +1782,7 @@ export type AutoMessage = {
   ads: boolean;
   fields: string[];
   sent: number;
+  lost?: number;
   skipped: number;
   last_sent_at: string | null;
   // Черновики кампаний по событию за 30 дней (S102); у автосообщений — null.
@@ -1960,6 +1979,7 @@ export type ClientAct = {
   error: string;
   created_at: string;
   done_at: string | null;
+  fresh?: boolean; // ответ 1С пришёл, а тот, кто просил акт, его ещё не видел (T62)
 };
 
 // Продажи 1С клиента за всё время (S06).

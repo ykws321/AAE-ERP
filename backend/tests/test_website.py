@@ -3,6 +3,7 @@
 
 import io
 import json
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -583,6 +584,20 @@ def test_marketer_takes_leads_now(client, make_user, site):
     assert answer["new"] == 1
     assert answer["leads"][0]["client"] == "Пекарня Солнце"
     assert client.get(f"{URL}/leads").json()[0]["phone"] == LEAD["phone"]
+    assert answer["error"] == "" and answer["at"] is not None
+
+    # Сайт молчит: ответ называет причину, а не «Новых заявок нет» (T62).
+    def poll():
+        got = post_json(client, f"{URL}/leads/poll").json()
+        return got["new"], len(got["leads"]), got["at"], got["error"]
+
+    site.fail = "site_unreachable"
+    assert poll() == (0, 1, answer["at"], "site_unreachable")
+    Site.objects.update(url="")
+    assert poll()[-1] == "site_url_missing"
+    Site.objects.update(url="https://aae.example.kz")
+    vault.clear("site_key", actor=None)
+    assert poll()[-1] == "site_key_missing"
 
 
 def test_lead_with_a_bad_phone_is_kept_without_a_card(site):
@@ -604,6 +619,39 @@ def test_poll_waits_for_the_site_address_and_key(site):
     site.fail = "site_unreachable"
     assert service.take_leads() == 0
     assert Site.objects.get().leads_error == "site_unreachable"
+
+
+def test_silent_site_becomes_a_trouble_after_half_an_hour(site, make_user, monkeypatch):
+    """«Заявок нет» читалось как тихий день, а сайт их не отдавал (T62)."""
+    from apps.website import service
+
+    now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+
+    def trouble(read):
+        Site.objects.update(leads_at=read)
+        rows = service.troubles()
+        assert rows in ([], [{"kind": "site_leads", "free": None, "at": read}])
+        return len(rows)
+
+    assert service.troubles() == []  # сайт только подключили: опроса ещё не было
+    site.fail = "site_unreachable"
+    service.take_leads()
+    assert trouble(None) == 1  # первый же опрос получил отказ
+    assert trouble(now - timedelta(minutes=29)) == 0
+    assert trouble(now - timedelta(minutes=31)) == 1
+    boss = make_user(email="boss@example.kz", role=Role.PLATFORM_OWNER)
+    # Ключ перестал читаться: CRM сайт не опрашивает и отказа не пишет, а заявки не приходят.
+    Site.objects.update(leads_error="")
+    monkeypatch.setattr(service.vault, "get", lambda name: "")
+    assert service.take_leads() == 0
+    assert trouble(now - timedelta(minutes=31)) == 1
+    assert service.state(boss)["leads_error"] == "site_key_missing"
+    # Сайт отключили: адрес пустой, ждать заявок неоткуда.
+    Site.objects.update(url="")
+    assert trouble(now - timedelta(minutes=31)) == 0
+    Site.objects.all().delete()
+    assert service.troubles() == []
 
 
 def test_worker_sends_the_key_only_in_the_header(db, monkeypatch):

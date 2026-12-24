@@ -5,7 +5,7 @@ import type { ClientAct } from "./types";
 
 const a = t.clients.acts;
 
-export function actStatus(act: ClientAct): string {
+export function actStatus(act: Pick<ClientAct, "status" | "number" | "error">): string {
   if (act.status === "done") return a.status.done(act.number);
   if (act.status === "failed") return a.status.failed(a.reasons[act.error] ?? act.error);
   return a.status[act.status];

@@ -395,3 +395,59 @@ def test_two_workers_never_take_one_lane_together(kinds):
         thread.join(timeout=30)
     assert order == list(range(8)) and max(peak) == 1
     assert Job.objects.filter(state=State.DONE).count() == 8
+
+
+@pytest.mark.django_db
+def test_periodic_job_that_keeps_failing_becomes_a_trouble(kinds):
+    """Служба жива, а задание падает каждый раз: оплаты 1С не читались бы молча (T62)."""
+    kinds("t.fast", every=60)
+    kinds("t.slow", every=6 * 3600)
+    kinds("t.hand", every=60)
+    kinds("t.once")
+    now = timezone.now()
+    service.beat(now)
+
+    def close(kind, state, hours, key=None):
+        key = f"every:{kind}" if key is None else key
+        at = now - timedelta(hours=hours)
+        return Job.objects.create(kind=kind, key=key, state=state, finished_at=at, run_at=at)
+
+    def found():
+        rows = service.troubles(now)
+        return [(row["jobs"], (now - row["at"]) / timedelta(hours=1)) for row in rows]
+
+    close("t.once", State.FAILED, 2, key="")  # разовое задание говорит о себе само
+    close("t.once", State.FAILED, 2)  # раньше шло по сроку, теперь — нет
+    close("t.hand", State.FAILED, 2, key="")  # запуск вручную: отказ видит тот, кто нажал
+    close("t.gone", State.FAILED, 2)  # вида больше нет
+    good = close("t.fast", State.DONE, 0.9)
+    close("t.fast", State.FAILED, 0.5)
+    assert found() == []  # меньше часа: следующий запуск может пройти
+    Job.objects.filter(pk=good.pk).update(finished_at=now - timedelta(hours=1.5))
+    assert found() == [(["t.fast"], 1.5)]
+    # Редкое задание: беда — 2 срока подряд, а не 1.
+    slow = close("t.slow", State.DONE, 11)
+    close("t.slow", State.FAILED, 1)
+    assert found() == [(["t.fast"], 1.5)]
+    Job.objects.filter(pk=slow.pk).update(finished_at=now - timedelta(hours=13))
+    assert found() == [(["t.fast", "t.slow"], 13)]
+    # Ни одного удачного запуска: время — от первого отказа.
+    slow.delete()
+    close("t.slow", State.FAILED, 20)
+    assert found() == [(["t.fast", "t.slow"], 20)]
+    # После отказа задание прошло: беды нет, даже если компьютер потом стоял выключенным.
+    close("t.slow", State.DONE, 0.8)
+    assert found() == [(["t.fast"], 1.5)]
+    close("t.fast", State.DONE, 0.1)
+    assert found() == []
+    # Компьютер стоял выключенным: последний запуск прошёл, новых ещё не было.
+    Job.objects.filter(kind="t.fast", state=State.DONE).delete()
+    Job.objects.filter(kind="t.fast").update(finished_at=now - timedelta(hours=5))
+    close("t.fast", State.DONE, 4)
+    assert found() == []
+    # Служба молчит: 1 строка, а не 2 об одном.
+    Job.objects.filter(kind="t.fast", state=State.DONE).delete()
+    close("t.fast", State.FAILED, 2)
+    assert [row["kind"] for row in service.troubles(now)] == ["job_fails"]
+    late = now + service.BEAT_LIMIT + timedelta(seconds=1)
+    assert [row["kind"] for row in service.troubles(late)] == ["jobs"]

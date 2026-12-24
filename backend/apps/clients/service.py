@@ -214,6 +214,11 @@ def cities() -> list[str]:
     return sorted(set(names))
 
 
+def names(ids) -> dict[int, str]:
+    """Клиент → имя: другому модулю для строк экрана дня."""
+    return dict(Client.objects.filter(pk__in=set(ids)).values_list("pk", "name"))
+
+
 def get_client(client_id: int) -> Client:
     client = Client.objects.prefetch_related("contacts").filter(id=client_id).first()
     if client is None:

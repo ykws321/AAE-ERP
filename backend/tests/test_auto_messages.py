@@ -208,6 +208,8 @@ def test_first_order_message_is_an_ad(people, line, noon, tick):
     assert sorted(tick(noon)) == ["later", "sent", "skipped"]
     assert AutoSent.objects.get(client=silent).reason == "no_consent"
     assert len(sent_texts(agreed)) == 1 and sent_texts(busy) == []
+    # Реклама: о её отказе говорит раздел «Кампании», а не экран дня менеджера.
+    assert not Message.objects.get(dialog__client=agreed, origin="system").notice
     # Знакомство — реклама: кампания этому клиенту ждёт неделю.
     assert service._had_ad(agreed.pk, noon + timedelta(days=6))
     assert not service._had_ad(agreed.pk, noon + timedelta(days=8))
@@ -297,3 +299,46 @@ def test_back_in_stock_waits_while_the_client_waits_for_the_manager(people, line
                            sent_at=noon - timedelta(minutes=10))  # fmt: skip
     assert tick(noon) == ["later"]
     assert not AutoSent.objects.exists() and Waiting.objects.get(pk=row.pk).state == "arrived"
+
+
+def test_message_that_did_not_go_is_not_counted_as_sent(client, people, line, noon, tick):
+    """Номер принял автосообщение, а отправить не смог: список писал «отправлено», запись листа
+    ожидания закрывалась, и о приходе товара клиент не узнавал (T62)."""
+    from apps.demand.models import Waiting
+
+    buyer = person(line, "Кафе Отказ", consent=False)
+    enable("order_reserved", "back_in_stock")
+    order(buyer, people["manager"], noon)
+    glaze = waiting(buyer, people["manager"], "Глазурь", noon)
+    syrup = waiting(buyer, people["manager"], "Сироп", noon)
+    assert tick(noon) == ["sent"] * 3
+    # Сообщение о заказе — не реклама: его отказ виден на экране дня.
+    assert set(Message.objects.filter(origin="system").values_list("notice", flat=True)) == {True}
+
+    def state(row):
+        return Waiting.objects.get(pk=row.pk).state
+
+    def mark(kind, status, **source):
+        row = AutoSent.objects.get(kind=kind, **source)
+        Message.objects.filter(pk=row.message_id).update(status=status)
+
+    mark("back_in_stock", "unsure", waiting=syrup)
+    assert tick(noon + timedelta(minutes=5)) == []
+    assert (state(glaze), state(syrup)) == ("done", "done")  # могло и дойти: решает человек
+    mark("back_in_stock", "failed", waiting=glaze)
+    mark("order_reserved", "failed")
+    assert tick(noon + timedelta(minutes=10)) == []  # второй раз CRM сама не пишет
+    assert (state(glaze), state(syrup)) == ("arrived", "done")
+    row = AuditLog.objects.get(action="demand.waiting_reopened")
+    assert row.data == {"by": "auto_message"}
+    # Менеджер сообщил сам и закрыл запись: следующий обход её не открывает.
+    Waiting.objects.filter(pk=glaze.pk).update(state="done", closed_at=noon)
+    tick(noon + timedelta(minutes=15))
+    assert state(glaze) == "done"
+
+    do_login(client, people["head"].email)
+    counts = {row["kind"]: (row["sent"], row["lost"], row["skipped"])
+              for row in client.get(URL).json()["items"]}  # fmt: skip
+    assert counts["order_reserved"] == (0, 1, 0)
+    assert counts["back_in_stock"] == (1, 1, 0)
+    assert counts["order_packed"] == (0, 0, 0)

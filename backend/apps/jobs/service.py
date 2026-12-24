@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q
 from django.utils import timezone
 
 from .models import Beat, Job
@@ -31,6 +31,8 @@ MAX_WAITS = 200
 BEAT_LIMIT = timedelta(seconds=60)
 KEEP_DONE = timedelta(days=7)
 KEEP_FAILED = timedelta(days=30)
+# Где искать упавшие задания: самый редкий период — сутки, беда — 2 срока подряд.
+FAILING_DAYS = timedelta(days=3)
 
 
 class Later(Exception):
@@ -250,10 +252,34 @@ def alive(now: datetime | None = None) -> bool:
 
 def troubles(now: datetime | None = None) -> list[dict]:
     """Беда для «Моего дня» владельца: служба заданий молчит (D-246). Консоль открывают редко."""
+    now = now or timezone.now()
     if alive(now):
-        return []
+        return _failing(now)
     row = Beat.objects.filter(pk=1).first()
     return [{"kind": "jobs", "free": None, "at": row.seen_at if row else None}]
+
+
+def _failing(now: datetime) -> list[dict]:
+    """Служба жива, а задание с периодом падает 2 срока подряд и не меньше часа (T62): оплаты 1С
+    не читаются, резерв не снимается. Число «Ошибок за сутки» стояло только в консоли."""
+    failed = Job.objects.filter(state=State.FAILED, finished_at__gte=now - FAILING_DAYS)
+    names, since = [], []
+    for kind in failed.order_by("kind").values_list("kind", flat=True).distinct():
+        spec = HANDLERS.get(kind)
+        if spec is None or spec.every is None:
+            continue
+        runs = Job.objects.filter(key=_period_key(kind))
+        good = runs.filter(state=State.DONE).aggregate(last=Max("finished_at"))["last"]
+        bad = runs.filter(state=State.FAILED).aggregate(
+            first=Min("finished_at"), last=Max("finished_at")
+        )
+        if bad["last"] is None or (good and good > bad["last"]):
+            continue
+        start = good or bad["first"]
+        if now - start >= timedelta(seconds=max(3600, 2 * spec.every)):
+            names.append(kind)
+            since.append(start)
+    return [{"kind": "job_fails", "free": None, "at": min(since), "jobs": names}] if names else []
 
 
 def tick(now: datetime | None = None) -> None:

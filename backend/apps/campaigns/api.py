@@ -66,6 +66,8 @@ class ResultsOut(Schema):
     control: int
     pending: int
     sent: int
+    # Номер принял, а клиент не получил (T62).
+    lost: int = 0
     skipped: int
     delivered: Decimal | None
     read: Decimal | None
@@ -122,6 +124,7 @@ class AutoOut(Schema):
     ads: bool
     fields: list[str]
     sent: int
+    lost: int = 0
     skipped: int
     last_sent_at: datetime | None
     # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.

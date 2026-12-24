@@ -192,9 +192,11 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
 function Dialogs({
   dialogs,
   drafts,
+  stuck,
 }: {
   dialogs: NonNullable<RoleDay["dialogs"]>;
   drafts: number;
+  stuck: number;
 }) {
   const openDialog = useContext(OpenDialog);
   const openSection = useContext(OpenSection);
@@ -205,6 +207,18 @@ function Dialogs({
         {r.dialogs}
         <span className="num">{formatCount(dialogs.count)}</span>
       </h2>
+      {stuck > 0 && (
+        <p className="day-line num">
+          <span className="late-line">{r.stuck(stuck)}</span>
+          <button
+            className="ghost compact"
+            type="button"
+            onClick={() => openSection("chat", "stuck")}
+          >
+            {r.openStuck}
+          </button>
+        </p>
+      )}
       {dialogs.count === 0 && <p className="muted">{r.dialogsNone}</p>}
       {dialogs.late > 0 && (
         <p className="late-line num">{r.dialogsLate(dialogs.late, dialogs.norm_minutes)}</p>
@@ -365,7 +379,9 @@ function FunnelBlock({ funnel }: { funnel: NonNullable<RoleDay["funnel"]> }) {
 export function DayBlocks({ day, onChanged }: { day: RoleDay; onChanged: () => void }) {
   return (
     <>
-      {day.dialogs && <Dialogs dialogs={day.dialogs} drafts={day.drafts ?? 0} />}
+      {day.dialogs && (
+        <Dialogs dialogs={day.dialogs} drafts={day.drafts ?? 0} stuck={day.stuck ?? 0} />
+      )}
       {day.load && <Load rows={day.load} onChanged={onChanged} />}
       {day.funnel && <FunnelBlock funnel={day.funnel} />}
       {day.missing && (

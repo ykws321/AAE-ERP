@@ -14,6 +14,7 @@
 
 import random
 import re
+from collections import Counter
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
@@ -71,7 +72,7 @@ def _rows():
     """Кампании с числом отправленных сообщений: 1 запрос на список."""
     return Campaign.objects.select_related(
         "channel", "product", "created_by", "approved_by"
-    ).annotate(sent_count=Count("recipients", filter=Q(recipients__state=Recipient.State.SENT)))
+    ).annotate(sent_count=Count("recipients", filter=_went("recipients__")))
 
 
 def _get(campaign_id: int, *, lock=False) -> Campaign:
@@ -620,8 +621,10 @@ def _bought(since: dict) -> dict[int, Decimal]:
 def results(campaign: Campaign) -> dict:
     """Метрики кампании: доставка, прочтение, ответ, заказы за 14 дней, отписка, чистый эффект."""
     rows = list(campaign.recipients.all())
-    sent = [row for row in rows if row.state == Recipient.State.SENT]
-    states = channels.message_states([row.message_id for row in sent])
+    taken = [row for row in rows if row.state == Recipient.State.SENT]
+    states = channels.message_states([row.message_id for row in taken])
+    # Номер принял сообщение, а клиент его не получил: в метрики оно не входит (T62).
+    sent = [row for row in taken if states.get(row.message_id) != "failed"]
     pairs = [(row.dialog_id, row.sent_at) for row in sent]
     replied = channels.replied_after(pairs)
     stopped = channels.stopped_since(pairs)
@@ -650,6 +653,7 @@ def results(campaign: Campaign) -> dict:
             1 for row in rows if row.state == Recipient.State.PENDING and not row.control
         ),
         "skipped": sum(1 for row in rows if row.state == Recipient.State.SKIPPED),
+        "lost": len(taken) - len(sent),
         **total,
         "unsubscribed": _share(sum(1 for row in sent if row.dialog_id in stopped), base),
         "control_conversion": control_conversion,
@@ -700,7 +704,13 @@ def _sent(campaign: Campaign) -> int:
     counted = getattr(campaign, "sent_count", None)
     if counted is not None:
         return counted
-    return campaign.recipients.filter(state=Recipient.State.SENT).count()
+    return campaign.recipients.filter(_went()).count()
+
+
+def _went(path: str = "") -> Q:
+    """Получатель, которому сообщение ушло. Номер принял, а отправить не смог — не ушло (T62)."""
+    lost = Q(**{f"{path}message_id__in": channels.failed_messages()})
+    return Q(**{f"{path}state": Recipient.State.SENT}) & ~lost
 
 
 def _person(user) -> str:
@@ -864,6 +874,7 @@ def auto_list(user) -> dict:
         Campaign.objects.filter(created_at__gte=since).exclude(origin="")
         .values("origin").annotate(total=Count("id")).values_list("origin", "total").order_by()
     )  # fmt: skip
+    lost = Counter(row.kind for row in _auto_lost(AutoSent.objects.filter(created_at__gte=since)))
     items = []
     able = _able()
     for kind, spec in AUTO_KINDS.items():
@@ -877,7 +888,8 @@ def auto_list(user) -> dict:
             "held": row.enabled and row.channel_id is not None and row.channel_id not in able,
             "ads": spec["ads"],
             "fields": _fields_of(kind),
-            "sent": stats.get((kind, AutoSent.State.SENT), 0),
+            "sent": stats.get((kind, AutoSent.State.SENT), 0) - lost[kind],
+            "lost": lost[kind],
             "skipped": stats.get((kind, AutoSent.State.SKIPPED), 0),
             "last_sent_at": last.get(kind),
             # Черновики кампаний по событию за 30 дней (S102); у автосообщений — None.
@@ -970,7 +982,8 @@ def _auto_one(row: AutoMessage, fact: dict, now: datetime, rules: dict) -> str:
         return "taken"
     try:
         message_id = channels.send_mailing(dialog_id, _render(row.kind, row.text, fact),
-                                           wait_answer=spec["wait"])  # fmt: skip
+                                           wait_answer=spec["wait"],
+                                           notice=not spec["ads"])  # fmt: skip
     except ApiProblem as problem:
         if problem.code in ("client_waiting", "number_paused"):
             claim.delete()  # попробовать в следующий обход
@@ -992,10 +1005,27 @@ def _auto_job(payload: dict) -> None:
     chain_round()
 
 
+def _auto_lost(rows) -> list[AutoSent]:
+    """Автосообщения, которые номер принял, а отправить не смог (T62)."""
+    rows = list(rows.filter(state=AutoSent.State.SENT).exclude(message_id=None))
+    states = channels.message_states([row.message_id for row in rows])
+    return [row for row in rows if states.get(row.message_id) == "failed"]
+
+
+def _return_untold(now: datetime) -> None:
+    """«Снова в наличии» не ушло: запись листа ожидания снова ждёт менеджера, 1 раз."""
+    fresh = AutoSent.objects.filter(kind="back_in_stock", reason="",
+                                    created_at__gte=now - timedelta(days=AUTO_DAYS))  # fmt: skip
+    for row in _auto_lost(fresh):
+        AutoSent.objects.filter(pk=row.pk).update(reason="not_sent")
+        demand.not_told(row.waiting_id)
+
+
 def auto_round(now: datetime | None = None) -> list[str]:
     """Раз в 5 минут: включённые автосообщения находят новые события заказов и приходы листа
     ожидания (S43) и пишут клиентам."""
     now = now or timezone.now()
+    _return_untold(now)
     rules = {row["id"]: row for row in channels.mailing_channels()}
     done = []
     for row in AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False).order_by("id"):
@@ -1217,14 +1247,28 @@ def _chain_task(run: ChainRun, title: str, *, to_head: bool = False) -> str:
     return "task" if deals.chain_task(run.deal_id, title, to_head=to_head) else "skip"
 
 
-def _chain_message(run: ChainRun, text: str, now: datetime, rules: dict) -> tuple[str, str]:
+# Почему сообщение шага не пишет CRM: начало задачи менеджеру. Раньше в скобках стоял код (T62).
+CHAIN_WHY = {
+    "no_dialog": "Напишите клиенту сами: он ещё не писал компании",
+    "no_consent": "Напишите клиенту сами: согласия на рассылку нет",
+    "no_price": "Напишите клиенту сами: его цен в 1С нет",
+    "client_stopped": "Позвоните клиенту: он просил не писать ему",
+}
+CHAIN_WHY_ELSE = "Напишите клиенту сами: номер сообщение не взял"
+
+
+def _chain_message(
+    run: ChainRun, text: str, now: datetime, rules: dict
+) -> tuple[str, str, int | None]:
     """Сообщение шага. Нельзя написать — задача ответственному: менеджер решает сам.
 
     Нет диалога, где клиент писал сам, — система не пишет первой второй раз (limits.md, п. 3).
-    Ответ: (что сделано, причина)."""
+    Ответ: (что сделано, причина, номер сообщения)."""
     reason = ""
     dialog_id = channels.client_dialog(run.client_id, run.chain.channel_id)
-    if dialog_id is None:
+    if channels.client_stopped(run.client_id):
+        reason = "client_stopped"
+    elif dialog_id is None:
         reason = "no_dialog"
     elif not clients.consenting({run.client_id}):
         reason = "no_consent"
@@ -1238,21 +1282,39 @@ def _chain_message(run: ChainRun, text: str, now: datetime, rules: dict) -> tupl
         channel = channels.dialog_channel(dialog_id)
         rule = rules.get(channel)
         if rule is None or not _in_hours(rule, now) or rule["paused"] or not rule["working"]:
-            return "later", ""
+            return "later", "", None
         if _had_ad(run.client_id, now):
-            return "later", ""
+            return "later", "", None
         try:
-            channels.send_mailing(dialog_id, text + STOP_LINE, wait_answer=True)
+            message_id = channels.send_mailing(dialog_id, text + STOP_LINE, wait_answer=True)
         except ApiProblem as problem:
             if problem.code in ("client_waiting", "number_paused"):
-                return "later", ""
+                return "later", "", None
             reason = problem.code
         else:
             # Запись сразу: следующий шаг этого же обхода видит рекламу в счёте 7 дней.
             run.last_message_at = now
             run.save(update_fields=["last_message_at"])
-            return "message", ""
-    return _chain_task(run, f"Напишите клиенту сами ({reason}): {text}"), reason
+            return "message", "", message_id
+    why = CHAIN_WHY.get(reason, CHAIN_WHY_ELSE)
+    return _chain_task(run, f"{why}. {text.replace(PRICE_FIELD, 'прайс')}"), reason, None
+
+
+def _chain_lost(now: datetime) -> None:
+    """Номер принял сообщение шага, а отправить не смог (T62): менеджер получает задачу, 1 раз."""
+    fresh = ChainRun.objects.filter(last_message_at__gte=now - timedelta(days=7))
+    for run in fresh.select_related("chain"):
+        sent = [item for item in run.log if item.get("message") and not item["reason"]]
+        states = channels.message_states([item["message"] for item in sent])
+        lost = [item for item in sent if states.get(item["message"]) == "failed"]
+        # «Стоп» мог прийти, пока сообщение стояло в очереди: писать такому клиенту не зовём.
+        stopped = bool(lost) and channels.client_stopped(run.client_id)
+        why = CHAIN_WHY["client_stopped"] if stopped else "Напишите клиенту сами"
+        for item in lost:
+            item["reason"] = "client_stopped" if stopped else "not_sent"
+            _chain_task(run, f"{why}. Сообщение цепочки «{run.chain.name}» не ушло")
+        if lost:
+            run.save(update_fields=["log"])
 
 
 def _chain_met(condition: str, run: ChainRun, now: datetime) -> bool:
@@ -1284,14 +1346,15 @@ def _chain_advance(run: ChainRun, now: datetime, rules: dict) -> list[str]:
         if now < run.started_at + timedelta(days=step["day"]):
             break
         action = step if _chain_met(step["if"], run, now) else step.get("else")
-        did, reason = "skip", ""
+        did, reason, message_id = "skip", "", None
         if action and action["do"] == "message":
-            did, reason = _chain_message(run, action["text"], now, rules)
+            did, reason, message_id = _chain_message(run, action["text"], now, rules)
         elif action:
             did = _chain_task(run, action["text"], to_head=action.get("to") == "head")
         if did == "later":
             break  # правила номера не пускают: шаг ждёт следующего обхода
-        run.log.append({"step": run.step, "did": did, "at": now.isoformat(), "reason": reason})
+        run.log.append({"step": run.step, "did": did, "at": now.isoformat(), "reason": reason,
+                        "message": message_id})  # fmt: skip
         run.step += 1
         done.append(did)
     if run.step >= len(steps):
@@ -1304,6 +1367,7 @@ def chain_round(now: datetime | None = None) -> list[str]:
     """Раз в 5 минут: новые сделки воронки запускают включённые цепочки, проходы делают шаги,
     срок которых пришёл. Выключенная цепочка ждёт: проходы стоят."""
     now = now or timezone.now()
+    _chain_lost(now)
     rules = {row["id"]: row for row in channels.mailing_channels()}
     for chain in Chain.objects.filter(enabled=True, enabled_at__isnull=False):
         known = set(chain.runs.values_list("deal_id", flat=True))

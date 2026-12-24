@@ -12,6 +12,7 @@ export const chooseHint = (dialogs: unknown[] | null): string =>
 export function whyEmpty(kind: string, searched: boolean): string {
   if (searched) return t.chat.nothingFound;
   if (kind === "waiting") return t.roleDay.dialogsNone;
+  if (kind === "stuck") return t.chat.allSent;
   return kind ? t.chat.nothingFound : t.chat.noDialogs;
 }
 

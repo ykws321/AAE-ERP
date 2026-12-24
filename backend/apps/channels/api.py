@@ -190,6 +190,8 @@ class DialogOut(Schema):
     last_kind: str
     # Лид: диалог без карточки клиента или клиент с открытой сделкой лида (S70).
     lead: bool = False
+    # Сообщение человека или агента не ушло: failed или unsure (T62). Считает список.
+    stuck: str = ""
 
 
 class DialogsOut(Schema):
@@ -295,7 +297,7 @@ class DoneOut(Schema):
 class DialogFilter(Schema):
     channel_id: int | None = None
     q: str = Field("", max_length=100)
-    kind: Literal["", "clients", "leads", "waiting"] = ""
+    kind: Literal["", "clients", "leads", "stuck", "waiting"] = ""
     offset: int = Field(0, ge=0)
     limit: int = Field(service.PAGE, ge=1, le=500)
 
@@ -600,7 +602,9 @@ def dialogs(request, filters: Query[DialogFilter]):
         limit=filters.limit,
     )
     leads = service.lead_dialogs(rows)
-    return {"items": [_dialog(row, leads) for row in rows], "total": total,
+    stuck = service.stuck_states(rows)
+    items = [_dialog(row, leads) | {"stuck": stuck.get(row.pk, "")} for row in rows]
+    return {"items": items, "total": total,
             "waiting": service.waiting_dialogs(request.user)}  # fmt: skip
 
 

@@ -8,6 +8,7 @@ Telegram (S55, D-098) берёт текст сводки отсюда."""
 from datetime import time, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts import service as accounts
@@ -196,6 +197,15 @@ def remove_recipient(user, recipient_id: int, *, request=None) -> dict:
     record("summary.recipient_removed", actor=user, request=request,
            data={"recipient": recipient_id})  # fmt: skip
     return state()
+
+
+def troubles() -> list[dict]:
+    """Беда для экрана дня владельца (T62): сводка включена, а человеку сегодня не ушла."""
+    if not _switch().on:
+        return []
+    failed = Q(sent_on=timezone.localdate(), message__status="failed")
+    rows = Recipient.objects.filter(user__is_active=True).filter(~Q(error="") | failed)
+    return [{"kind": "summary", "free": None, "at": None}] if rows.exists() else []
 
 
 @jobs.handler(SEND, every=300)

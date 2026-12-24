@@ -554,17 +554,25 @@ class ActOut(Schema):
     error: str
     created_at: datetime
     done_at: datetime | None
+    # Ответ 1С пришёл, а тот, кто просил акт, его ещё не видел (T62).
+    fresh: bool = False
 
 
-def _act(act) -> dict:
+def _act(act, user) -> dict:
     return {"id": act.pk, "start": act.start, "end": act.end, "status": act.status,
             "number": act.onec_number, "error": act.error, "created_at": act.created_at,
-            "done_at": act.done_at}  # fmt: skip
+            "done_at": act.done_at,
+            "fresh": bool(act.done_at) and act.seen_at is None and act.created_by_id == user.pk
+            }  # fmt: skip
 
 
 class ActsOut(Schema):
     in_onec: bool  # покупатель 1С у карточки есть: без него 1С акт не сделает
     items: list[ActOut]
+
+
+class ActsSeen(Schema):
+    seen: bool
 
 
 @router.get("/{client_id}/act-state", response=ActsOut)
@@ -575,7 +583,7 @@ def list_acts(request, client_id: int):
     client = service.get_client(client_id)
     return {
         "in_onec": bool(ledger.buyer_ref(client)),
-        "items": [_act(act) for act in onec.acts_of(client_id)],
+        "items": [_act(act, request.user) for act in onec.acts_of(client_id)],
     }
 
 
@@ -588,7 +596,16 @@ def request_act(request, client_id: int, body: ActIn):
     ref = ledger.buyer_ref(client)
     act = onec.request_act(client_id, ref, body.start, body.end, user=request.user,
                            request=request)  # fmt: skip
-    return _act(act)
+    return _act(act, request.user)
+
+
+@router.post("/{client_id}/acts/seen", response=ActsSeen)
+@require_section("clients")
+@require_action("clients.act")
+def see_acts(request, client_id: int):
+    """Карточка открыта: ответы 1С по актам этого человека уходят с его экрана дня."""
+    onec.see_acts(request.user, service.get_client(client_id).pk)
+    return {"seen": True}
 
 
 @router.get("/{client_id}/acts/{act_id}/file")
