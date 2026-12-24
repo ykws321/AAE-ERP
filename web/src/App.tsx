@@ -884,13 +884,17 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     },
     [section, views],
   );
+  // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
+  const byHand = useRef(false);
   // Переход человека: «Назад» вернёт его к той же строке (D-252).
   const pick = useCallback(
     (code: string, view?: string) => {
       leaveHere();
+      // Ссылка в другое представление этого же раздела — такой же переход (T62, круг 78).
+      if (code === section && view && views && view !== views.current) byHand.current = true;
       show(code, view);
     },
-    [leaveHere, show],
+    [leaveHere, show, section, views],
   );
 
   // Раздел выбран в меню: прошлый экран всё равно уходит, и новая версия CRM встаёт вместе с ним.
@@ -900,8 +904,6 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     if (code !== section) onRenew();
   };
 
-  // Представление выбрал человек: «Назад» вернёт прошлое. Раздел сменил его сам — не вернёт.
-  const byHand = useRef(false);
   const pickView = (key: string) => {
     if (key === views?.current) return;
     leaveHere();

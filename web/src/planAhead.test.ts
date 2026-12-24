@@ -506,6 +506,89 @@ describe("план на следующий месяц", () => {
     expect(document.querySelector("button.day-tile")).toBeNull();
   });
 
+  // Круг 78: РОП сохранил черновик сетки бонусов, в работу её вводит директор.
+  it("сетка бонусов ждёт ввода: плитка открывает окно сеток", async () => {
+    const { DayTiles } = await import("./sections/RoleDay");
+    const r = t.roleDay;
+    const went = vi.fn();
+    const tiles = (grids: number | null) =>
+      show(
+        createElement(
+          OpenSection,
+          { value: went },
+          createElement(DayTiles, {
+            ...{ day: { sales: false, approvals: { grids } } as unknown as RoleDay },
+            ...{ menu: ["reports"] },
+          }),
+        ),
+      );
+    for (const nothing of [0, null]) {
+      await tiles(nothing);
+      expect(page()).not.toContain(r.grids);
+    }
+    await tiles(2);
+    expect(page()).toContain(clean(`${r.grids}2${r.gridsNote}`));
+    await press(document.querySelector("button.day-tile") as HTMLElement);
+    expect(went).toHaveBeenCalledWith("reports", "grids");
+
+    const { default: Reports } = await import("./sections/Reports");
+    reads["/reports/setup"] = {
+      ...{ today: "2026-12-24", panels: ["sales", "plan"], docs_panels: [], undated_panels: [] },
+      export: false,
+    };
+    reads["/reports/plan"] = {
+      ...{ panel: "plan", start: "2026-12-01", end: "2026-12-24", docs: "" },
+      ...{ tiles: [], tables: [], bars: [] },
+    };
+    reads["/plans/grids"] = { grids: [], people: [], can_edit: true, can_activate: true };
+    const me = { id: 4, menu: ["reports"], actions: [] } as unknown as Me;
+    await show(createElement(Reports, { me }), "grids");
+    await wait(20);
+    expect(document.querySelector("dialog h2")!.textContent).toBe(t.bonus.title);
+    expect(gets.map(([url]) => url)).toContain("/reports/plan"); // за окном — отчёт плана
+    await again();
+    await show(createElement(Reports, { me }), "sales");
+    await wait(20);
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("окно сетки: главная кнопка — шаг того, кто открыл черновик", async () => {
+    const { default: BonusGrids } = await import("./sections/BonusGrids");
+    const b = t.bonus;
+    const grid = {
+      ...{ id: 3, name: "Сетка", status: "draft", rules: [], since: null, until: null },
+      ...{ updated_by: "", updated_at: "v1", activated_by: "", activated_at: null },
+    };
+    const open = async (can_activate: boolean, name: string, can_edit = true) => {
+      await again();
+      reads["/plans/grids"] = { grids: [grid], people: [], can_edit, can_activate };
+      await show(createElement(BonusGrids, { today: "2026-12-24", onClose: () => undefined }));
+      await press(buttons(name)[0]);
+      return [...document.querySelectorAll("dialog button.primary")].map((item) =>
+        clean(item.textContent!),
+      );
+    };
+    const [save, start] = [clean(b.save), clean(b.activate)];
+    expect(await open(true, b.open)).toEqual([start]);
+    expect(buttons(b.save)[0].className).toContain("ghost");
+    expect(await open(true, b.create)).toEqual([save]); // новую сетку сначала сохраняют
+    expect(buttons(b.activate)).toHaveLength(0);
+    // Право ввести без права править: кнопка всё равно на месте.
+    expect(await open(true, b.open, false)).toEqual([start]);
+    expect(buttons(b.save)).toHaveLength(0);
+    // РОП сохраняет и узнаёт, кто сделает следующий шаг.
+    expect(await open(false, b.open)).toEqual([save]);
+    expect(buttons(b.activate)).toHaveLength(0);
+    expect(page()).not.toContain(b.since);
+    reads["/plans/grids/3"] = grid;
+    await press(buttons(b.save)[0]);
+    expect(page()).toContain(clean(b.savedWaits));
+    await open(true, b.open);
+    await press(buttons(b.save)[0]);
+    expect(page()).toContain(b.saved);
+    expect(page()).not.toContain(clean(b.savedWaits));
+  });
+
   it("плитка открывает окно плана сразу на его месяце", async () => {
     const { default: Reports } = await import("./sections/Reports");
     reads["/reports/setup"] = {

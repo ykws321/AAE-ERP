@@ -113,6 +113,7 @@ import { Companions, LineDemand, LostWindow } from "./Demand";
 import OrderPay from "./OrderPay";
 import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
+import { ShipForm, ShipLine } from "./ShipPart";
 import WriteButton from "./WriteButton";
 
 const API = "/api/v1/orders";
@@ -892,7 +893,8 @@ function Lines(props: {
   );
 }
 
-type Dialog = "decide" | "cancel" | "upload" | "send" | "ship" | "pay" | "missing" | null;
+type Dialog =
+  "decide" | "cancel" | "upload" | "send" | "ship" | "shipping" | "pay" | "missing" | null;
 
 // Строка действий заказа (T62).
 function OrderActions(props: {
@@ -1173,6 +1175,14 @@ export default function OrderWindow(props: {
     if (saved) await run("/submit");
   }
 
+  // Ответ на «Отгрузку» — заказ целиком: сначала уходит набранное в черновике.
+  async function editShipping() {
+    setBusy(true);
+    const saved = await flushRef.current();
+    setBusy(false);
+    if (saved) ask("shipping");
+  }
+
   async function repeat() {
     if (!order) return;
     setBusy(true);
@@ -1281,6 +1291,10 @@ export default function OrderWindow(props: {
                   <b>{o.approvalNote}:</b> {order.approval_note}
                 </p>
               )}
+              <ShipLine
+                order={order}
+                onEdit={can("shipping") ? () => void editShipping() : undefined}
+              />
               {/* Заметка менеджера стоит до товаров: склад читает её раньше сборки (T62). */}
               {order.note && order.stage !== "draft" && (
                 <p className="order-note lines" role="note">
@@ -1545,6 +1559,7 @@ function ActionWindow(props: {
     upload: o.uploadTitle,
     send: o.sendTitle,
     ship: o.shipTitle,
+    shipping: o.shipping.title,
     pay: o.actions.pay,
     missing: o.missingTitle,
   };
@@ -1747,6 +1762,14 @@ function ActionWindow(props: {
               </button>
             </div>
           </>
+        )}
+        {kind === "shipping" && (
+          <ShipForm
+            order={order}
+            busy={props.busy}
+            failed={failed}
+            onSave={(body) => props.onRun("/shipping", body)}
+          />
         )}
         {kind === "ship" && (
           <>

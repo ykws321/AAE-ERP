@@ -152,6 +152,7 @@ const KEY_WORDS: Record<string, Record<string, string>[]> = {
   problem: [t.errors],
   lead_rule: [t.chatRules],
   docs: [t.orderDocs, t.termsDocs],
+  way: [t.orderWays],
   topic: [t.lessonTopics],
   skill: [t.agentSkills],
   review: [t.agentReviews],

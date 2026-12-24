@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from django.db import transaction
-from django.db.models import Count, Exists, Max, Min, OuterRef, Q, Subquery, Sum
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
@@ -71,6 +71,9 @@ RESERVE_JOB = "orders.reserve"
 MAX_LINES = 200
 MAX_NOTE = 500
 MAX_CANCEL_NOTE = 255
+MAX_PLACE = 300
+SHIP_AHEAD_DAYS = 180  # отгрузку обещают не дальше чем на полгода
+PLACES = 8  # сколько прежних адресов клиента подсказывает форма
 MAX_MISSING_NOTE = 200
 # Раздел «Склад»: очереди и срок списка «Отгружено».
 STOCK_VIEWS = ("pick", "packed", "ship", "done")
@@ -122,6 +125,7 @@ ATTENTION = (
     "reserve_released",
     "mark_paid",
     "overdue",
+    "ship_late",
     "pack",
     "ship",
 )
@@ -143,6 +147,7 @@ ACTIONS = (
     "ship",
     "picking",
     "repeat",
+    "shipping",
 )
 
 
@@ -819,6 +824,7 @@ def create(user, client_id: int, *, repeat_of: int | None = None,
             deferral_days=terms.deferral_days if terms else 0,
             repeat_of=source,
             created_by=user,
+            **_shipping_before(user, client.pk, source),
         )
         skipped = 0
         if source is not None:
@@ -828,6 +834,69 @@ def create(user, client_id: int, *, repeat_of: int | None = None,
     record("orders.created", actor=user, request=request, obj=order,
            data={"client": client.pk, "repeat_of": repeat_of, "skipped": skipped})  # fmt: skip
     return order, skipped
+
+
+def _shipping_before(user, client_id: int, source: Order | None) -> dict:
+    """Способ и адрес нового заказа — как в повторяемом или в прошлом заказе клиента (T75).
+
+    Дату не берём: её каждый раз называет клиент. Чужой заказ места не выдаёт: менеджер видит
+    только свои, а новый заказ может завести на любого клиента."""
+    if source is None or not source.ship_way:
+        source = (
+            visible(user)
+            .filter(client_id=client_id)
+            .exclude(Q(stage=Stage.CANCELLED) | Q(ship_way=""))
+            .order_by("-id")
+            .first()
+        )
+    return {"ship_way": source.ship_way, "ship_to": source.ship_to} if source else {}
+
+
+def set_shipping(user, order_id: int, *, ship_on: date | None, way: str, place: str = "",
+                 request=None) -> Order:  # fmt: skip
+    """Когда и куда везти заказ (T75). Меняет тот, кто ведёт заказ, пока товар не отгружен."""
+    if way not in Order.Way.values:
+        raise ApiProblem(422, "bad_way")
+    place = one_line(place) if way == Order.Way.DELIVERY else ""
+    if way == Order.Way.DELIVERY and not place:
+        raise ApiProblem(422, "no_place")
+    if len(place) > MAX_PLACE:
+        raise ApiProblem(422, "too_long")
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        _need_work(user, order)
+        _stage(order, *OPEN)
+        if order.shipped_at:
+            raise ApiProblem(409, "bad_stage")
+        today = timezone.localdate()
+        # Прежняя дата могла пройти: правка адреса её не проверяет.
+        if ship_on and ship_on != order.ship_on and not (
+            today <= ship_on <= today + timedelta(days=SHIP_AHEAD_DAYS)
+        ):  # fmt: skip
+            raise ApiProblem(422, "bad_ship_date")
+        order.ship_on, order.ship_way, order.ship_to = ship_on, way, place
+        order.save(update_fields=["ship_on", "ship_way", "ship_to", "updated_at"])
+    record("orders.shipping_set", actor=user, request=request, obj=order,
+           data={"on": ship_on.isoformat() if ship_on else "", "way": way})  # fmt: skip
+    return order
+
+
+def _places(user, order: Order) -> list[str]:
+    """Адреса для подсказки: заказы клиента, которые видит человек, затем адрес из карточки."""
+    rows = (
+        visible(user)
+        .filter(client_id=order.client_id)
+        .exclude(ship_to="")
+        .order_by("-id")
+        .values_list("ship_to", flat=True)[:50]
+    )
+    found = list(dict.fromkeys(rows))
+    card = one_line(order.client.address)
+    if card:
+        city = order.client.city
+        # Склад не знает города клиента: «Абая 5» есть в каждом.
+        found.append(card if city.lower() in card.lower() else f"{city}, {card}")
+    return list(dict.fromkeys(found))[:PLACES]
 
 
 def _repeatable(lines: list[Line]) -> list[dict]:
@@ -1577,6 +1646,10 @@ def _like(text: str, user) -> Q:
     return found if phone is None else found | Q(client__in=phone)
 
 
+# Очередь склада: ближайшая отгрузка сверху, заказы без даты — после них, кто ждёт дольше (T75).
+SOONEST = (F("ship_on").asc(nulls_last=True), "stage_at", "id")
+
+
 def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMIT) -> dict:
     """Очереди склада: собрать, собрано, отгрузить, отгружено за 30 дней. Без цен для склада.
 
@@ -1599,7 +1672,7 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
         "done": rows.filter(shipped_at__gte=since),
     }
     counts = {name: query.count() for name, query in sets.items()}
-    order = ("-shipped_at", "-id") if view == "done" else ("stage_at", "id")
+    order = ("-shipped_at", "-id") if view == "done" else SOONEST
     page = list(_counted(sets[view].select_related("client", "owner")).order_by(*order)[:limit])
     _mark_supply(page)
     prices = sees_prices(user)
@@ -1674,6 +1747,9 @@ def row_out(order: Order, reasons: Iterable[str] = (), *, prices: bool = True) -
         "reserved_until": order.reserved_until,
         "reserve_released": bool(order.reserve_released_at),
         "returned": order.stage == Stage.DRAFT and bool(order.approval_note),
+        "ship_on": order.ship_on,
+        "ship_way": order.ship_way,
+        "ship_to": order.ship_to,
         "reasons": list(reasons),
     }
 
@@ -1719,14 +1795,18 @@ def attention(user) -> list[dict]:
     if has_action(user, "orders.work"):
         add("overdue", rows.filter(owner=user, stage=Stage.PAYMENT,
                                    due_on__lt=timezone.localdate()))  # fmt: skip
+        # Клиенту обещали день, а товар на складе: менеджер торопит или называет другой (T75).
+        add("ship_late", rows.filter(owner=user, stage__in=HELD, shipped_at=None,
+                                     ship_on__lt=timezone.localdate()))  # fmt: skip
+    soon = rows.order_by(*SOONEST)
     if has_action(user, "orders.ship"):
         # Оплаченный, но не собранный заказ ждёт 2 дел: метки те же, что в очереди «Отгрузить».
-        add("pack", rows.filter(stage__in=HELD, shipped_at=None, packed_at=None)
+        add("pack", soon.filter(stage__in=HELD, shipped_at=None, packed_at=None)
             .exclude(_has_missing()))  # fmt: skip
-        add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
+        add("ship", soon.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     elif can_ship(user):
         # Склад не работает в CRM: отгрузку своих заказов отмечает отдел продаж (D-148).
-        add("ship", rows.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
+        add("ship", soon.filter(stage=Stage.SHIPMENT).exclude(_has_missing()))
     prices = sees_prices(user)
     _mark_supply(order for order, _ in found.values())
     return [row_out(order, reasons, prices=prices) for order, reasons in found.values()]
@@ -1927,6 +2007,8 @@ def allowed(user, order: Order) -> list[str]:
     can = set()
     if work and stage == Stage.DRAFT:
         can |= {"edit", "submit"}
+    if work and stage in OPEN and not order.shipped_at:
+        can.add("shipping")
     if has_action(user, "orders.approve") and stage == Stage.CHECK:
         can.add("approve")
     if work and stage in (Stage.CHECK, Stage.RESERVE) and not order.paid_at:
@@ -2073,6 +2155,7 @@ def view(user, order: Order) -> dict:
     received = _receipts(lines)
     gone = gone_products(lines) if order.stage == Stage.DRAFT else frozenset()
     both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
+    actions = allowed(user, order)
     return {
         **row_out(order, prices=prices),
         "updated_at": order.updated_at,
@@ -2139,7 +2222,8 @@ def view(user, order: Order) -> dict:
             if order.docs == Order.Docs.WITH
             else None
         ),  # fmt: skip
-        "actions": allowed(user, order),
+        "places": _places(user, order) if "shipping" in actions else [],
+        "actions": actions,
     }
 
 
@@ -2156,6 +2240,9 @@ def _paper(order: Order) -> dict:
         "deferral_days": order.deferral_days,
         "currency": order.price_type.currency if order.price_type else "",
         "note": order.note,
+        "ship_on": order.ship_on,
+        "ship_way": order.ship_way,
+        "ship_to": order.ship_to,
         "total": order.total,
         "lines": [_line_out(line) for line in order.lines.all()],
     }

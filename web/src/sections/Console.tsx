@@ -375,7 +375,10 @@ function VoiceBlock({ turn }: { turn: number }) {
                 {t.console.voiceEleven}
                 <br />
                 <small>
-                  {state.key_set ? t.console.voiceElevenHint : t.console.voiceElevenNoKey}
+                  {state.key_set ? t.console.voiceElevenHint : t.console.voiceElevenNoKey}{" "}
+                  {!state.key_set && (
+                    <SectionLink section="console" view="keys" name={t.console.keys} />
+                  )}
                 </small>
               </span>
             </label>

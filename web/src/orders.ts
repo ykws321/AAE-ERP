@@ -9,6 +9,7 @@ import type {
   OrderCheck,
   OrderLine,
   OrderProduct,
+  OrderRow,
   OrdersSetup,
   Supply,
 } from "./types";
@@ -382,6 +383,22 @@ export function mainAction(stage: string, actions: string[], credit = false): st
 // Клиент обещал платить до due_on, а деньги не пришли.
 export const payLate = (order: Pick<Order, "stage" | "due_on">): boolean =>
   order.stage === "payment" && order.due_on !== null && order.due_on < today();
+
+// Когда и куда везти заказ (T75). Уехал или отменён — о дне уже не говорим.
+type Shipping = Pick<OrderRow, "stage" | "shipped" | "ship_on" | "ship_way" | "ship_to">;
+const leaves = (order: Shipping): boolean =>
+  !order.shipped && order.stage !== "cancelled" && order.stage !== "closed";
+// mark — метка в списке: метки пишутся с маленькой буквы, как «оплата до».
+export const shipDay = (order: Shipping, mark = false): string =>
+  order.ship_on && leaves(order)
+    ? t.orders.shipping[mark ? "mark" : "on"](formatDate(order.ship_on))
+    : "";
+export const shipLate = (order: Shipping): boolean =>
+  leaves(order) && order.ship_on !== null && order.ship_on < today();
+export function shipPlace(order: Shipping): string {
+  if (order.ship_way === "pickup") return t.orders.shipping.pickup;
+  return order.ship_way === "delivery" ? t.orders.shipping.place(order.ship_to) : "";
+}
 
 // Подсказка под лентой шагов. У отсрочки срок оплаты стоял внизу окна, в свойствах заказа.
 export function stageHint(order: Pick<Order, "stage" | "due_on">): string {

@@ -4,9 +4,9 @@ import { getJson, postJson } from "../api";
 import { DOT, formatPhone } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
-import { recipientLine } from "../summary";
+import { recipientLine, sampleText } from "../summary";
 import type { SummaryState, TelegramState } from "../types";
-import { FaultLine, KeptOption, Reading } from "../ui";
+import { FaultLine, KeptOption, Reading, SectionLink } from "../ui";
 import type { Fault } from "../ui";
 
 const s = t.summary;
@@ -252,6 +252,12 @@ export function SummaryBlock({ turn }: { turn: number }) {
                   disabled={busy}
                   onChange={setPicked}
                 />
+                {state.sample && (
+                  <>
+                    <span>{s.sample}</span>
+                    <p className="summary-sample">{sampleText(state.sample, picked ?? all)}</p>
+                  </>
+                )}
               </div>
               <button
                 className="primary compact"
@@ -274,7 +280,13 @@ export function SummaryBlock({ turn }: { turn: number }) {
             <li>
               <div>
                 <b>{g.morning}</b>
-                <small>{chats.token_set ? g.tokenSet(chats.bot_name) : g.noToken}</small>
+                {chats.token_set ? (
+                  <small>{g.tokenSet(chats.bot_name)}</small>
+                ) : (
+                  <small>
+                    {g.noToken} <SectionLink section="console" view="keys" name={t.console.keys} />
+                  </small>
+                )}
               </div>
               <span className={`badge ${chats.on ? "state-on" : ""}`}>
                 {chats.on ? s.on : s.off}

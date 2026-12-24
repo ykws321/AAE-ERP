@@ -259,8 +259,8 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        'add("pack", rows.filter(stage__in=HELD,',
-        'add("pack", rows.filter(stage__in=EARLY,',
+        'add("pack", soon.filter(stage__in=HELD,',
+        'add("pack", soon.filter(stage__in=EARLY,',
     ),
     ("apps/orders/service.py", "        if missing and order.packed_at:", "        if False:"),
     # Отчёты (S39): границы сроков долга, классы ABC, ожидание ответа, права панелей.

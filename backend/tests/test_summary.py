@@ -1,6 +1,6 @@
 """Утренняя сводка в WhatsApp (S56, D-100): до 5 сотрудников, у каждого свой набор чисел."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -81,6 +81,12 @@ def test_owner_sets_up_recipients(client, staff, line, make_user):  # noqa: F811
     chat.login(client, staff["boss"])
     data = client.get(STATE).json()
     assert (data["on"], data["channel_id"], data["max"], data["recipients"]) == (False, None, 5, [])
+    # Пример в консоли — то же сообщение, что уйдёт людям: числа за вчера.
+    day = timezone.localdate() - timedelta(days=1)
+    sample = data["sample"]
+    assert list(sample["lines"]) == list(METRICS)
+    assert "\n".join([sample["head"], *sample["lines"].values(), sample["foot"]]) == (
+        service.text(day, METRICS))  # fmt: skip
     assert data["metrics"] == list(METRICS)
     assert data["channels"] == [{"id": line.pk, "title": "Проба номер", "working": True}]
     emails = {person["name"] for person in data["people"]}
@@ -186,9 +192,9 @@ def test_plan_line_follows_the_plan(staff, line, monkeypatch):  # noqa: F811
     day = date(2026, 12, 1)
     numbers = {"plan_sum": Decimal("400000"), "plan_fact": Decimal("125000"),
                "plan_completion": Decimal("31.3"), "plan_status": "approved"}  # fmt: skip
-    assert service.LINES["plan"](numbers) == ("План месяца: 31,3% — 125 000 ₸ из 400 000 ₸")
+    assert service.LINES["plan"](numbers) == ("План месяца: 31,3\u00a0% — 125 000 ₸ из 400 000 ₸")
     numbers.update(plan_status="approval", plan_completion=Decimal("50.0"))
-    assert service.LINES["plan"](numbers).startswith("План месяца (не утверждён): 50% — ")
+    assert service.LINES["plan"](numbers).startswith("План месяца (не утверждён): 50\u00a0% — ")
     assert set(service.LINES) == set(METRICS)
 
     plan = Plan.objects.create(month=day.replace(day=1), status="approved")
@@ -197,7 +203,7 @@ def test_plan_line_follows_the_plan(staff, line, monkeypatch):  # noqa: F811
     Order.objects.create(client=cafe, owner=staff["m1"], stage="payment", stage_at=at(day),
                          total=Decimal("125000"), shipped_at=at(day), due_on=day)  # fmt: skip
     clock(monkeypatch, {"now": at(date(2026, 12, 2), 9)})
-    assert "План месяца: 31,3% — 125" in service.text(day, ["plan"])
+    assert "План месяца: 31,3\u00a0% — 125" in service.text(day, ["plan"])
 
 
 def test_staff_reply_is_not_a_lead(client, staff, line, gw, monkeypatch):  # noqa: F811

@@ -368,3 +368,27 @@ def test_simulation_with_1c_margin_goes_to_the_client_manager(client, staff, mon
     assert rows == {("2026-09-01", "Тимур"): "750.00", ("2026-10-01", "Тимур"): "250.00",
                     ("2026-09-01", who(staff["director"])): "700.00",
                     ("2026-10-01", who(staff["director"])): "100.00"}  # fmt: skip
+
+
+def test_director_learns_that_a_grid_waits(client, staff, monkeypatch):  # noqa: F811
+    """Черновик сетки ждёт того, кто вводит её в работу; автор о своём черновике знает сам."""
+    today(monkeypatch)
+
+    def waits(person):
+        chat.login(client, staff[person])
+        return (client.get("/api/v1/today").json()["approvals"] or {}).get("grids")
+
+    assert waits("director") == 0
+    chat.login(client, staff["head"])
+    draft = post(client, f"{URL}/grids", {"name": "Сетка", "rules": [percent_rule()]}).json()
+    empty = post(client, f"{URL}/grids", {"name": "Заготовка", "rules": []}).json()
+    assert (draft["status"], empty["status"]) == ("draft", "draft")
+    assert waits("director") == 1  # пустую заготовку вводить рано
+    assert waits("head") is None  # РОП сетку в работу не вводит
+    # Черновик поправил сам директор: он о нём знает.
+    plans.save_grid(staff["director"], draft["id"], "Сетка", [percent_rule()])
+    assert waits("director") == 0
+    plans.save_grid(staff["head"], draft["id"], "Сетка", [percent_rule()])
+    assert waits("director") == 1
+    plans.activate(staff["director"], draft["id"], date(2026, 12, 1))
+    assert waits("director") == 0

@@ -50,7 +50,7 @@ def _plan_line(numbers: dict) -> str:
     if numbers["plan_sum"] is None:
         return "План месяца: не задан"
     head = "План месяца" if numbers["plan_status"] == "approved" else "План месяца (не утверждён)"
-    return (f"{head}: {_share(numbers['plan_completion'])}% — "
+    return (f"{head}: {_share(numbers['plan_completion'])}\u00a0% — "
             f"{_money(numbers['plan_fact'])} из {_money(numbers['plan_sum'])}")  # fmt: skip
 
 
@@ -76,12 +76,29 @@ def clean_metrics(value) -> list[str]:
     return [key for key in METRICS if key in keys]
 
 
+FOOT = "Подробно — «Отчёты» в CRM."
+
+
+def _head(day) -> str:
+    return f"Сводка за {day:%d.%m.%Y}, {WEEKDAYS[day.weekday()]}"
+
+
 def text(day, metrics, numbers: dict | None = None) -> str:
     """Текст сводки за день: строки выбранных чисел в порядке каталога."""
     numbers = reports.morning(day) if numbers is None else numbers
-    head = f"Сводка за {day:%d.%m.%Y}, {WEEKDAYS[day.weekday()]}"
     rows = [LINES[key](numbers) for key in METRICS if key in metrics]
-    return "\n".join([head, *rows, "Подробно — «Отчёты» в CRM."])
+    return "\n".join([_head(day), *rows, FOOT])
+
+
+def _sample() -> dict:
+    """Сводка за вчера по частям: владелец видит, что придёт людям, до включения (T62)."""
+    day = timezone.localdate() - timedelta(days=1)
+    numbers = reports.morning(day)
+    return {
+        "head": _head(day),
+        "foot": FOOT,
+        "lines": {key: LINES[key](numbers) for key in METRICS},
+    }
 
 
 def _switch() -> Switch:
@@ -121,6 +138,7 @@ def state() -> dict:
         "metrics": list(METRICS),
         "max": MAX_RECIPIENTS,
         "recipients": [_row(row, states) for row in rows],
+        "sample": _sample(),
     }
 
 

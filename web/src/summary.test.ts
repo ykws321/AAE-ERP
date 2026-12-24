@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recipientLine } from "./summary";
+import { recipientLine, sampleText } from "./summary";
 import { t } from "./strings";
 import type { SummaryRecipient } from "./types";
 
@@ -30,5 +30,15 @@ describe("recipientLine", () => {
     );
     expect(recipientLine({ ...sent, error: "summary_full" })).toBe(t.errors.summary_full);
     expect(recipientLine({ ...sent, error: "x", active: false })).toBe(t.summary.inactive);
+  });
+});
+
+describe("sampleText", () => {
+  it("показывает только выбранные числа, порядок — как в сообщении", () => {
+    const lines = { shipped: "Отгружено: 0 ₸", leads: "Новые лиды: 3", plan: "План: не задан" };
+    const sample = { head: "Сводка за 23.12.2026", lines, foot: "Подробно" };
+    expect(sampleText(sample, ["plan", "shipped"])).toBe(
+      "Сводка за 23.12.2026\nОтгружено: 0 ₸\nПлан: не задан\nПодробно",
+    );
   });
 });

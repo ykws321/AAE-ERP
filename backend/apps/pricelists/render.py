@@ -78,7 +78,7 @@ def _lines(doc: dict) -> list[str]:
     if doc["industries"]:
         lines.append("Для: " + ", ".join(doc["industries"]))
     if Decimal(doc["discount"]):
-        lines.append(f"Скидка {money(Decimal(doc['discount']))}% учтена в ценах")
+        lines.append(f"Скидка {money(Decimal(doc['discount']))}\u00a0% учтена в ценах")
     if doc["note"]:
         lines.append(doc["note"])
     return lines

@@ -59,6 +59,7 @@ class Approvals(Schema):
     claims: ClaimsWaiting | None = None
     site: int | None = None  # разделов сайта в черновике
     plan: date | None = None  # месяц, чей план ждёт утверждения
+    grids: int | None = None  # черновиков сетки бонусов, которые ждут ввода в работу
 
 
 class AgentDay(Schema):

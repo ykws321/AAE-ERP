@@ -31,6 +31,15 @@ def _terms(paper: dict) -> str:
     return "Оплата: предоплата" if days == 0 else f"Оплата: отсрочка {days} дн. от отгрузки"
 
 
+def _shipping(paper: dict) -> str:
+    """«Отгрузка: 25.12.2026. Доставка: Алматы, Абая 5». Ничего не указано — пустая строка."""
+    parts = [f"Отгрузка: {printing.day(paper['ship_on'])}"] if paper["ship_on"] else []
+    if paper["ship_way"]:
+        parts.append("Самовывоз" if paper["ship_way"] == "pickup" else
+                     f"Доставка: {paper['ship_to']}")  # fmt: skip
+    return ". ".join(parts)
+
+
 def order_pdf(paper: dict) -> bytes:
     """Копия заказа для клиента: товары, количество, цена, сумма, условия оплаты."""
     from reportlab.lib.units import mm
@@ -61,6 +70,8 @@ def order_pdf(paper: dict) -> bytes:
         Paragraph(printing.esc(f"Клиент: {paper['client']}"), look["text"]),
         Paragraph(printing.esc(_terms(paper)), look["small"]),
     ]
+    if _shipping(paper):
+        story.append(Paragraph(printing.esc(_shipping(paper)), look["small"]))
     if paper["manager"]:
         story.append(Paragraph(printing.esc(f"Менеджер: {paper['manager']}"), look["small"]))
     story += [Spacer(1, 4 * mm), table]
@@ -85,6 +96,8 @@ def picking_pdf(paper: dict) -> bytes:
         Paragraph(printing.esc(f"Клиент: {paper['client']} {paper['city']}".strip()), look["text"]),
         Paragraph(printing.esc(f"Распечатан {printing.day(paper['made_on'])}"), look["small"]),
     ]
+    if _shipping(paper):
+        story.append(Paragraph(printing.esc(_shipping(paper)), look["head"]))
     if paper["note"]:
         story.append(Paragraph(printing.esc(f"Заметка: {paper['note']}"), look["text"]))
     story += [Spacer(1, 4 * mm), table]

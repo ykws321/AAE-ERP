@@ -74,6 +74,8 @@ def day(user) -> dict:
     # РОП сохраняет план, а утверждает директор: CRM ему об этом не говорила (T62, круг 77).
     if has_action(user, "plans.approve"):
         approvals["plan"] = plans.waiting()
+    if has_action(user, "plans.rules"):
+        approvals["grids"] = plans.grids_waiting(user)
     if approvals:
         out["approvals"] = approvals
     if has_action(user, "plans.edit"):
