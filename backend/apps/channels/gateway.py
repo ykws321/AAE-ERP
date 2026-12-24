@@ -17,15 +17,19 @@ import base64
 import binascii
 import hmac
 import json
+import logging
 import re
 import socket
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from django.conf import settings
+from django.utils import timezone
 
+from apps.printing import service as printing
 from config import net
 from config.text import ascii_digits
 
@@ -35,6 +39,7 @@ HOOK_EVENTS = ["MESSAGES_UPSERT", "MESSAGES_UPDATE", "SEND_MESSAGE", "CONNECTION
                "MESSAGES_SET", "MESSAGES_EDITED", "MESSAGES_DELETE"]  # fmt: skip
 # Удаление у всех приходит протокольным сообщением этого вида.
 REVOKE = ("REVOKE", 0, "0")
+log = logging.getLogger(__name__)
 # Контактов в 1 сообщении система берёт не больше.
 MAX_CONTACTS = 10
 # Настройки номера в шлюзе. syncFullHistory: при входе WhatsApp отдаёт всю историю чатов.
@@ -68,17 +73,49 @@ ACKS = {
 PERSON = re.compile(r"^[\w.:-]+@(s\.whatsapp\.net|c\.us|lid)$")
 PHONE_JID = re.compile(r"^(\d{10,15})(:\d+)?@(s\.whatsapp\.net|c\.us)$")
 # Обёртки сообщения: настоящее сообщение лежит внутри.
-WRAPPERS = ("ephemeralMessage", "documentWithCaptionMessage", "editedMessage")
+WRAPPERS = (
+    "ephemeralMessage",
+    "documentWithCaptionMessage",
+    "editedMessage",
+    "associatedChildMessage",
+    "botForwardedMessage",
+    "botInvokeMessage",
+    "commentMessage",
+    "deviceSentMessage",
+    "groupMentionedMessage",
+    "lottieStickerMessage",
+    "pollCreationMessageV4",
+    "questionMessage",
+    "questionReplyMessage",
+)
 # Сообщение «посмотреть 1 раз»: система не хранит его вложение.
 ONCE = ("viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension")
-# Служебные сообщения: реакции, правки, ключи. В ленту не идут.
+# Служебные сообщения: реакции, правки, ключи, пометка «несколько фото» (сами фото идут следом).
+# В ленту не идут.
 SERVICE = {
     "reactionMessage",
     "protocolMessage",
     "senderKeyDistributionMessage",
     "pollUpdateMessage",
     "keepInChatMessage",
+    "albumMessage",
+    "encEventResponseMessage",
+    "encReactionMessage",
+    "fastRatchetKeySenderKeyDistributionMessage",
+    "groupStatusMentionMessage",
+    "limitSharingMessage",
+    "messageHistoryBundle",
+    "messageHistoryNotice",
+    "pinInChatMessage",
+    "statusMentionMessage",
+    "stickerSyncRmrMessage",
 }
+# Второй файл того же фото или видео: копия в высоком качестве, «живое» фото. Само фото WhatsApp
+# шлёт отдельно: копия в ленте — повтор. Вид связи приходит числом или словом.
+COPIES = {
+    "5", "HD_VIDEO_DUAL_UPLOAD", "10", "HD_IMAGE_DUAL_UPLOAD",
+    "12", "MOTION_PHOTO", "19", "HEVC_VIDEO_DUAL_UPLOAD",
+}  # fmt: skip
 MEDIA = {
     "imageMessage": "image",
     "stickerMessage": "image",
@@ -87,6 +124,27 @@ MEDIA = {
     "audioMessage": "audio",
     "documentMessage": "file",
 }
+# Слова сообщения особого вида: где они лежат. Ответ кнопкой, список и письмо с кнопками (T77).
+HYDRATED = ("hydratedTitleText", "hydratedContentText", "hydratedFooterText")
+SPOKEN = {
+    "buttonsResponseMessage": ("selectedDisplayText",),
+    "templateButtonReplyMessage": ("selectedDisplayText",),
+    "listResponseMessage": ("title", "description"),
+    "interactiveResponseMessage": ("body.text",),
+    "buttonsMessage": ("text", "contentText", "footerText"),
+    "listMessage": ("title", "description", "footerText"),
+    "interactiveMessage": ("header.title", "body.text", "footer.text"),
+    "templateMessage": (
+        *(f"hydratedTemplate.{name}" for name in HYDRATED),
+        *(f"hydratedFourRowTemplate.{name}" for name in HYDRATED),
+        "interactiveMessageTemplate.body.text",
+    ),
+    "highlyStructuredMessage": tuple(f"hydratedHsm.hydratedTemplate.{name}" for name in HYDRATED),
+}
+POLLS = ("pollCreationMessage", "pollCreationMessageV2", "pollCreationMessageV3",
+         "pollCreationMessageV5")  # fmt: skip
+# Место на карте по координатам: формат ссылки из документации Google Maps.
+MAP = "https://www.google.com/maps/search/?api=1&query={lat},{lon}"
 
 
 # Шаг звонка в шлюзе → итог звонка в системе. Другой шаг значит: звонок идёт.
@@ -373,8 +431,10 @@ def _phone(jid: str) -> str:
 
 def _size(value) -> int:
     try:
+        if isinstance(value, dict):  # длинное число: 2 половины по 32 бита, младшая — со знаком
+            value = (int(value["high"]) << 32) + (int(value["low"]) & 0xFFFFFFFF)
         return max(int(value), 0)
-    except TypeError, ValueError:
+    except KeyError, TypeError, ValueError, OverflowError:
         return 0
 
 
@@ -418,7 +478,8 @@ def _content(message: dict) -> tuple[str, dict, bool]:
     once = False
     for _ in range(4):
         wrapper = next((name for name in (*WRAPPERS, *ONCE) if name in message), None)
-        inner = (message.get(wrapper) or {}).get("message") if wrapper else None
+        outer = message.get(wrapper) if wrapper else None
+        inner = outer.get("message") if isinstance(outer, dict) else None
         if not isinstance(inner, dict):
             break
         once = once or wrapper in ONCE
@@ -468,11 +529,110 @@ def _reaction(key: dict, body: dict) -> dict | None:
             "from_me": bool(key.get("fromMe")), "emoji": emoji}  # fmt: skip
 
 
-def _text_of(message: dict) -> str:
-    kind, body, _ = _content(message or {})
+def _at(body: dict, path: str) -> str:
+    """Строка по пути «body.text». Нет её — пусто."""
+    for name in path.split("."):
+        body = body.get(name) if isinstance(body, dict) else None
+    return body.strip() if isinstance(body, str) else ""
+
+
+def _lines(*parts: str) -> str:
+    """Строки текста без пустых и повторов: письмо с кнопками шлёт 1 текст в 2 полях."""
+    return "\n".join(dict.fromkeys(part for part in parts if part))
+
+
+def _sum(thousandths, currency: str) -> str:
+    """Сумма из каталога WhatsApp: она приходит в тысячных долях."""
+    value = Decimal(_size(thousandths)) / 1000
+    return printing.money(value, currency) if value else ""
+
+
+def _when(value) -> str:
+    """Начало встречи по часам компании. Времени нет или оно невозможное — пусто."""
+    try:
+        start = timezone.localtime(datetime.fromtimestamp(_size(value), UTC))
+    except ValueError, OverflowError, OSError:
+        return ""
+    return f"Начало: {start:%d.%m.%Y %H:%M}" if _size(value) else ""
+
+
+def _place(body: dict) -> str:
+    """Место на карте: название, адрес и ссылка, которая откроет точку в картах телефона."""
+    try:
+        lat, lon = float(body["degreesLatitude"]), float(body["degreesLongitude"])
+    except KeyError, TypeError, ValueError, OverflowError:
+        return ""
+    if not (abs(lat) <= 90 and abs(lon) <= 180):  # NaN сравнение тоже не проходит
+        return ""
+    name = _at(body, "name") or _at(body, "caption")
+    link = MAP.format(lat=f"{lat:.6f}", lon=f"{lon:.6f}")
+    return _lines(
+        f"Место на карте: {name}" if name else "Место на карте", _at(body, "address"), link
+    )
+
+
+def _spoken(kind: str, body: dict) -> str:
+    """Слова сообщения, которое WhatsApp показывает карточкой: место, заказ, товар, опрос, кнопки.
+
+    Пусто — CRM не знает этого вида: лента просит открыть сообщение в телефоне.
+    """
     if kind in ("conversation", "extendedTextMessage"):
         return str(body.get("text") or "")
-    return str(body.get("caption") or "") if kind in MEDIA else ""
+    if kind in SPOKEN:
+        return _lines(*(_at(body, path) for path in SPOKEN[kind]))
+    if kind in ("locationMessage", "liveLocationMessage"):
+        return _place(body)
+    if kind == "orderMessage":
+        total = _sum(body.get("totalAmount1000"), _at(body, "totalCurrencyCode"))
+        count = _size(body.get("itemCount"))
+        head = [f"товаров: {count}" if count else "", f"сумма {total}" if total else ""]
+        facts = ", ".join(part for part in head if part)
+        return _lines(
+            f"Заказ из каталога WhatsApp{': ' if facts else ''}{facts}. "
+            "Список товаров откройте в телефоне.",
+            _at(body, "message"),
+        )
+    if kind == "productMessage":
+        product = body.get("product") if isinstance(body.get("product"), dict) else {}
+        price = _sum(product.get("priceAmount1000"), _at(product, "currencyCode"))
+        title = ", ".join(part for part in (_at(product, "title"), price) if part)
+        head = f"Товар из каталога WhatsApp: {title}" if title else ""
+        return _lines(head, _at(body, "body"))
+    if kind in POLLS:
+        rows = body.get("options") if isinstance(body.get("options"), list) else []
+        options = [_at(row, "optionName") for row in rows]
+        name = _at(body, "name")
+        return _lines(f"Опрос: {name}" if name else "", *(f"• {row}" for row in options if row))
+    if kind == "eventMessage":
+        name = _at(body, "name")
+        return _lines(f"Встреча: {name}" if name else "", _when(body.get("startTime")),
+                      _at(body, "location.name"), _at(body, "description"),
+                      _at(body, "joinLink"))  # fmt: skip
+    if kind == "stickerMessage":
+        return "Стикер"  # только анимированный: его файл браузер не показывает
+    if kind == "groupInviteMessage":
+        name = _at(body, "groupName")
+        return _lines(f"Приглашение в группу «{name}»" if name else "", _at(body, "caption"))
+    return ""
+
+
+def _is_copy(message: dict) -> bool:
+    """Второй файл того же фото: в ленте уже есть первый."""
+    outer = message.get("associatedChildMessage")
+    inner = outer.get("message") if isinstance(outer, dict) else None
+    if not isinstance(inner, dict):
+        return False
+    for part in (message, inner):
+        info = part.get("messageContextInfo")
+        link = info.get("messageAssociation") if isinstance(info, dict) else None
+        if isinstance(link, dict) and str(link.get("associationType")) in COPIES:
+            return True
+    return False
+
+
+def _text_of(message: dict) -> str:
+    kind, body, _ = _content(message or {})
+    return str(body.get("caption") or "") if kind in MEDIA else _spoken(kind, body)
 
 
 def _changed(row: dict) -> dict | None:
@@ -499,7 +659,7 @@ def _message(data: dict) -> dict | None:
     kind, body, once = _content(data.get("message") or {})
     if kind == "reactionMessage":
         return _reaction(key, body)
-    if not kind or kind in SERVICE:
+    if not kind or kind in SERVICE or _is_copy(data.get("message") or {}):
         return None
     context = data.get("contextInfo") or body.get("contextInfo") or {}
     event = {
@@ -525,7 +685,7 @@ def _message(data: dict) -> dict | None:
         rows = body.get("contacts") if kind == "contactsArrayMessage" else [body]
         cards = [_card(row) for row in (rows if isinstance(rows, list) else [])[:MAX_CONTACTS]]
         event["kind"], event["card"] = "contact", {"contacts": [card for card in cards if card]}
-    elif kind in MEDIA:
+    elif kind in MEDIA and not body.get("isLottie"):
         event["kind"] = "voice" if kind == "audioMessage" and body.get("ptt") else MEDIA[kind]
         event["text"] = str(body.get("caption") or "")
         if not once:
@@ -535,7 +695,47 @@ def _message(data: dict) -> dict | None:
                 "size": _size(body.get("fileLength")),
                 "raw": {"key": key, "message": data.get("message")},
             }
+    elif words := _spoken(kind, body):
+        event["kind"], event["text"] = "text", words
+    else:
+        # Вид, которого CRM не знает: его имя помнит запись — по ней вид добавят сюда.
+        event["card"] = {"type": kind[:60]}
     return event
+
+
+def _events(kind: str, row: dict) -> list[dict]:
+    """События системы из 1 строки запроса шлюза."""
+    if kind == "connection.update":
+        state_name = STATES.get(str(row.get("state")))
+        if not state_name:
+            return []
+        # Шлюз сообщает «close», когда сам номер не переподключает.
+        closed = CLOSED.get(row.get("statusReason"), "") if row.get("state") == "close" else ""
+        return [{"type": "state", "state": state_name, "phone": _phone(str(row.get("wuid") or "")),
+                 "closed": closed}]  # fmt: skip
+    if kind == "messages.update":
+        status = ACKS.get(str(row.get("status")))
+        remote_id = str(row.get("keyId") or (row.get("key") or {}).get("id") or "")
+        found = {"type": "ack", "remote_id": remote_id, "status": status}
+        return [found] if status and remote_id else []
+    if kind == "messages.delete":
+        # Удаление с телефона: поля ключа лежат в строке. Удаление через шлюз: в поле key.
+        target = row["key"] if isinstance(row.get("key"), dict) else row
+        remote_id, chat_id = str(target.get("id") or ""), str(target.get("remoteJid") or "")
+        if not remote_id or not PERSON.match(chat_id):
+            return []
+        return [{"type": "deleted", "chat_id": chat_id, "remote_id": remote_id,
+                 "from_me": bool(target.get("fromMe"))}]  # fmt: skip
+    event = None
+    if kind in ("messages.upsert", "send.message", "messages.set"):
+        event = _message(row)
+        if event and kind == "messages.set":
+            event["history"] = True  # сообщения прошлых дней: агент на них не отвечает
+    elif kind == "call":
+        event = _call_event(row)
+    elif kind == "messages.edited":
+        event = _changed(row)
+    return [event] if event else []
 
 
 def parse(body: dict) -> tuple[str, list[dict]]:
@@ -543,54 +743,16 @@ def parse(body: dict) -> tuple[str, list[dict]]:
     code, kind = str(body.get("instance") or ""), str(body.get("event") or "")
     kind = kind.lower().replace("_", ".")
     data = body.get("data")
-    rows = data if isinstance(data, list) else [data]
     events = []
-    for row in rows:
+    for row in data if isinstance(data, list) else [data]:
         if not isinstance(row, dict):
             continue
-        if kind == "connection.update":
-            state_name = STATES.get(str(row.get("state")))
-            if state_name:
-                phone = _phone(str(row.get("wuid") or ""))
-                reason = row.get("statusReason")
-                events.append(
-                    {
-                        "type": "state",
-                        "state": state_name,
-                        "phone": phone,
-                        # Шлюз сообщает «close», когда сам номер не переподключает.
-                        "closed": CLOSED.get(reason, "") if row.get("state") == "close" else "",
-                    }
-                )
-        elif kind == "messages.update":
-            status = ACKS.get(str(row.get("status")))
-            remote_id = str(row.get("keyId") or (row.get("key") or {}).get("id") or "")
-            if status and remote_id:
-                events.append({"type": "ack", "remote_id": remote_id, "status": status})
-        elif kind in ("messages.upsert", "send.message"):
-            event = _message(row)
-            if event:
-                events.append(event)
-        elif kind == "messages.set":
-            # История чатов: сообщения прошлых дней. Агент на них не отвечает.
-            event = _message(row)
-            if event:
-                events.append({**event, "history": True})
-        elif kind == "call":
-            event = _call_event(row)
-            if event:
-                events.append(event)
-        elif kind == "messages.edited":
-            event = _changed(row)
-            if event:
-                events.append(event)
-        elif kind == "messages.delete":
-            # Удаление с телефона: поля ключа лежат в строке. Удаление через шлюз: в поле key.
-            target = row["key"] if isinstance(row.get("key"), dict) else row
-            remote_id, chat_id = str(target.get("id") or ""), str(target.get("remoteJid") or "")
-            if remote_id and PERSON.match(chat_id):
-                events.append({"type": "deleted", "chat_id": chat_id, "remote_id": remote_id,
-                               "from_me": bool(target.get("fromMe"))})  # fmt: skip
+        try:
+            events.extend(_events(kind, row))
+        except Exception:
+            # 1 испорченное сообщение не теряет соседние: история чатов идёт частями по сотне.
+            # Текста сообщения в журнале сервера нет.
+            log.exception("gateway row was not read: %s", kind[:40])
     if kind == "messages.set":
         # Шлюз шлёт историю частями. Ход загрузки — в процентах, последняя часть — isLatest.
         events.append({"type": "history", "progress": min(_size(body.get("progress")), 100),

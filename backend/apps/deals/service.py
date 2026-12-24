@@ -531,6 +531,15 @@ def reassign(user, deal_id: int, owner_id: int, *, request=None) -> Deal:
     return deal
 
 
+def open_clients() -> dict:
+    """Клиенты открытых сделок по работающему ответственному."""
+    found: dict = {}
+    rows = Deal.objects.filter(result=Deal.Result.OPEN, owner__is_active=True)
+    for deal in rows.select_related("owner").order_by("owner_id"):
+        found.setdefault(deal.owner, set()).add(deal.client_id)
+    return found
+
+
 def closed_chat(user, deal: Deal) -> str | None:
     """Номер, чью переписку с клиентом не видит ответственный за открытую сделку. Видит — None.
     Название номера — тому, кто видит все номера; остальным пустая строка."""

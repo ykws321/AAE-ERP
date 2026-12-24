@@ -388,6 +388,19 @@ def test_letter_with_a_zero_byte_does_not_stop_the_mailbox(client, staff, box):
     assert not any("\0" in row.text + row.subject for row in Message.objects.all())
 
 
+def test_letter_without_text_shows_its_subject_in_the_list(client, staff, box):
+    """Строка диалога была пустой: о чём письмо, видно только внутри (T77)."""
+    channel_id = new_box(client, staff).json()["id"]
+    post_json(client, f"{CHAT}/channels/{channel_id}/connect")
+    box.inbox.append((41, letter(subject="Счёт на оплату", text="")))
+    service._mail_job({})
+    row = client.get(f"{CHAT}/dialogs").json()["items"][0]
+    assert (row["last_text"], row["last_kind"]) == ("Счёт на оплату", "text")
+    box.inbox.append((42, letter(subject="Счёт", text="Оплатите", message_id="<m3@cafe.kz>")))
+    service._mail_job({})
+    assert client.get(f"{CHAT}/dialogs").json()["items"][0]["last_text"] == "Оплатите"
+
+
 def test_letter_with_a_long_number_and_a_file_is_stored(client, staff, box):
     """Номер вложения длиннее номера письма: «<…>#1». База отказывала, и ящик останавливался."""
     channel_id = new_box(client, staff).json()["id"]

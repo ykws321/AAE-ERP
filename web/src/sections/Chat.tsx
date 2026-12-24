@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   ArrowLeft,
   Bot,
@@ -64,6 +65,7 @@ import { ErrorLine, ListMore, PageTitle, Reading } from "../ui";
 import Composer from "./Composer";
 import DraftPanel from "./DraftPanel";
 import ForwardWindow from "./ForwardWindow";
+import LinkedText from "./LinkedText";
 import MessageMenu from "./MessageMenu";
 import PhoneLink from "./PhoneLink";
 import type { MenuAction } from "./MessageMenu";
@@ -417,11 +419,13 @@ function Bubble(props: {
       {message.subject && message.kind === "text" && (
         <p className="msg-subject">{message.subject}</p>
       )}
-      {message.text && <p>{message.text}</p>}
+      {message.text && <p>{props.selecting ? message.text : <LinkedText text={message.text} />}</p>}
       {first && message.original_text && (
         <p className="msg-note">{t.chat.firstText(message.original_text)}</p>
       )}
-      {empty && <p className="msg-note">{t.chat.other}</p>}
+      {empty && (
+        <p className="msg-note">{t.chat.noText[props.dialog?.channel_kind ?? "whatsapp"]}</p>
+      )}
       <small className="num msg-meta">
         {message.pinned && <Pin role="img" aria-label={t.chat.pinnedMark} />}
         {message.starred && <Star role="img" aria-label={t.chat.starredMark} />}
@@ -496,7 +500,7 @@ function Feed(props: {
   canNote: boolean;
   canPrice: boolean;
   canPriceList: boolean;
-  reason: (dialog: ChatDialog) => string;
+  reason: (dialog: ChatDialog) => ReactNode;
   onBack: () => void;
   onChange: () => void;
 }) {
@@ -1146,20 +1150,29 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
     };
   }, []);
 
+  const canConnect = me.actions.includes("chat.numbers");
   // Почему из системы нельзя ответить: личный диалог, режим чтения или номер не подключён.
   const reason = useCallback(
     (dialog: ChatDialog) => {
       if (dialog.is_personal) return t.errors.personal_dialog;
       const number = channels?.items.find((item) => item.id === dialog.channel_id);
-      return number && number.mode !== "send" ? t.errors.mirror_mode : t.errors.channel_offline;
+      if (number && number.mode !== "send") return t.errors.mirror_mode;
+      if (!canConnect) return t.errors.channel_offline;
+      return (
+        <>
+          {t.chat.offline}{" "}
+          <button className="link" type="button" onClick={() => goView("numbers")}>
+            {t.chat.toNumbers}
+          </button>
+        </>
+      );
     },
-    [channels],
+    [channels, canConnect, goView],
   );
 
   // Открытый диалог виден в списке: из «Моего дня» и из карточки открывают и старые (T62).
   const rows = useCurrentInView<HTMLUListElement>(`${open} ${Boolean(dialogs?.length)}`);
   const noNumbers = channels?.items.length === 0;
-  const canConnect = me.actions.includes("chat.numbers");
   const head = (
     <header className="inbox-head">
       <PageTitle />

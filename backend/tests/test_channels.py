@@ -2172,8 +2172,8 @@ def test_parse_reads_the_gateway_shapes():
     rows = [{"key": {"id": "A1"}, "status": "PLAYED"}, {"status": "READ"}, "x"]
     many = {"event": "MESSAGES_UPDATE", "instance": "wa1", "data": rows}
     assert gateway.parse(many)[1] == [{"type": "ack", "remote_id": "A1", "status": "read"}]
-    poll = upsert("wa1", "A2", message={"pollCreationMessage": {"name": "Опрос"}})
-    assert gateway.parse(poll)[1][0]["kind"] == "other"
+    unknown = upsert("wa1", "A2", message={"futureMessage": {"name": "Новый вид"}})
+    assert gateway.parse(unknown)[1][0]["kind"] == "other"
     mine = gateway.parse(upsert("wa1", "A3", from_me=True, name="Тимур"))[1][0]
     assert mine["from_me"] and mine["name"] == ""
     assert gateway.parse({"event": "qrcode.updated", "instance": "wa1", "data": {}}) == ("wa1", [])
@@ -2806,6 +2806,7 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
             }
         ],
         "lost": [],
+        "blind": [],
     }
     # Паузу снимает владелец платформы.
     answer = set_pause(False)
@@ -2821,7 +2822,7 @@ def test_risk_signal_pauses_the_number(client, staff, gw, clock):
     assert (log.data, log.actor) == ({"reason": "reachout_limit"}, staff["boss"])
     assert set_pause(False).status_code == 200  # паузы нет: записи в журнале нет
     assert AuditLog.objects.filter(action="chat.channel_resumed").count() == 1
-    assert client.get(f"{CHAT}/alerts").json() == {"items": [], "lost": []}
+    assert client.get(f"{CHAT}/alerts").json() == {"items": [], "lost": [], "blind": []}
     login(client, staff["m1"])
     assert compose(client, c)["blocked"] == ""
 
@@ -3463,7 +3464,7 @@ def test_lost_number_is_seen_and_a_switched_off_one_is_not(client, staff, gw, cl
     assert lost_at() == began
     clock.step(minutes=9)
     # Короткий обрыв не в счёт: номер переподключается сам.
-    assert day() == {"items": [], "lost": []} and seen("m1") is None
+    assert day() == {"items": [], "lost": [], "blind": []} and seen("m1") is None
     clock.step(minutes=1)
     job.run({})  # время первой потери не сдвигается
     assert lost_at() == began
@@ -3481,7 +3482,7 @@ def test_lost_number_is_seen_and_a_switched_off_one_is_not(client, staff, gw, cl
     assert lost_at() == began and len(day()["lost"]) == 1
     gw.states[number.code] = "working"
     job.run({})
-    assert lost_at() is None and day() == {"items": [], "lost": []}
+    assert lost_at() is None and day() == {"items": [], "lost": [], "blind": []}
 
     # Шлюз не отвечает: по номеру тоже ничего не приходит, хотя состояние прежнее.
     gw.fail = {"state"}

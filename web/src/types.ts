@@ -470,6 +470,7 @@ export type ChatAlerts = {
   items: { channel_id: number; title: string; reason: string; paused_at: string }[];
   // Поле новее открытой вкладки сервера: на время обновления его может не быть (D-218).
   lost?: { channel_id: number; title: string; kind: string; lost_at: string }[];
+  blind?: { owner: string; title: string; clients: number }[];
 };
 
 export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: string[] };

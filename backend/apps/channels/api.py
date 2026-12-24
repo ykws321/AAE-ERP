@@ -106,9 +106,16 @@ class LostOut(Schema):
     lost_at: datetime
 
 
+class BlindOut(Schema):
+    owner: str
+    title: str
+    clients: int
+
+
 class AlertsOut(Schema):
     items: list[AlertOut]
     lost: list[LostOut]
+    blind: list[BlindOut]  # кто не видит переписку с клиентами своих сделок
 
 
 class PauseIn(Schema):
@@ -586,6 +593,7 @@ def alerts(request):
             for row in rows
             if service.lost_since(row)
         ],
+        "blind": service.blind(request.user),
     }
 
 

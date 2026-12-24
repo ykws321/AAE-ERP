@@ -7,7 +7,7 @@ import pytest
 from django.apps import apps
 from django.utils import timezone
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import Role, RoleGrant, User
 from apps.audit.models import AuditLog
 from apps.catalog.models import Product
 from apps.channels.models import Channel, Dialog, Member
@@ -193,6 +193,45 @@ def test_leads_without_a_manager_are_seen_and_handed_over(client, staff, work):
     assert entry.data == {"from": None, "to": staff["m2"].pk, **expected}
     assert all(row["user_id"] for row in client.get(TODAY).json()["load"])
     assert client.get(f"{DEALS}/my-day").json()["free"] == []
+
+
+def test_blind_manager_stands_on_the_day_of_the_head(client, staff, work):
+    """CRM просила менеджера «попросите РОП», а РОП об этом не узнавал (T77)."""
+    line = Channel.objects.create(title="Офис", code="office")
+    first = work["first"]
+
+    def dialog(buyer, number, **more):
+        return Dialog.objects.create(
+            channel=line, chat_id=f"{number}@s", client=buyer, last_at=timezone.now(), **more
+        )
+
+    def blind():
+        login(client, staff["head"])
+        return client.get("/api/v1/chat/alerts").json()["blind"]
+
+    assert blind() == []  # переписки ещё нет: видеть нечего
+    dialog(first.client, 1)
+    row = {"owner": first.owner.first_name, "title": "Офис"}
+    assert blind() == [{**row, "clients": 1}]
+    # 2 сделки 1 клиента — 1 клиент. Закрытая сделка и сделка без менеджера — не его работа.
+    Deal.objects.filter(pk=deal(first.owner, "Б").pk).update(client=first.client, funnel="return")
+    dialog(deal(first.owner, "В", result="lost").client, 2)
+    dialog(deal(None, "Г").client, 3)
+    dialog(deal(staff["head"], "Д").client, 4)  # РОП видит все номера
+    dialog(deal(first.owner, "Е").client, 5, is_personal=True)
+    assert blind() == [{**row, "clients": 1}]
+    dialog(deal(first.owner, "Ж").client, 6)
+    dialog(deal(staff["m2"], "З").client, 7)
+    assert blind() == [{**row, "clients": 2}, {"owner": "Алия", "title": "Офис", "clients": 1}]
+    # Право видеть все номера у роли сняли: чужих номеров строка не называет.
+    off = RoleGrant.objects.create(role="sales_head", kind="action", code="chat.all", allowed=False)
+    assert blind() == []
+    off.delete()
+    # Отключённого сотрудника на номер не добавляют: его работу передают.
+    staff["m2"].is_active = False
+    staff["m2"].save()
+    Member.objects.create(channel=line, user=first.owner)
+    assert blind() == []
 
 
 def test_head_learns_that_the_new_manager_cannot_read_the_chat(client, staff, work):

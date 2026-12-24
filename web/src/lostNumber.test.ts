@@ -89,11 +89,22 @@ test("сервер прежней версии не отдаёт потерян�
   expect(lines()).toHaveLength(1);
 });
 
-test("«Сообщения» объясняют тихий список: РОП подключает, менеджер зовёт РОП", async () => {
+test("«Мой день» называет менеджера, который не видит переписку своих клиентов", async () => {
+  net.alerts = { items: [], blind: [{ owner: "Айгуль", title: "Отдел продаж", clients: 3 }] };
+  await show(MyDay, ["chat.numbers"]);
+  const [line] = lines();
+  expect(line).toContain(
+    "Менеджер Айгуль не видит переписку с клиентами своих сделок: 3. Добавьте его на номер «Отдел продаж».",
+  );
+  document.querySelector<HTMLButtonElement>(".alert-line button")!.click();
+  expect(opened).toHaveBeenLastCalledWith("chat", "numbers");
+});
+
+test("«Сообщения» объясняют тихий список: РОП подключает, менеджер знает, что РОП это видит", async () => {
   await show(Chat, ["chat.work"]);
   const said = (can: boolean) => t.chat.lost("Отдел продаж", "whatsapp", formatMoment(AT), can);
   expect(lines()).toEqual([said(false)]);
-  expect(said(false)).toContain("Скажите РОП");
+  expect(said(false)).toContain("РОП видит это на «Моём дне»");
   await show(Chat, ["chat.work", "chat.numbers"]);
   expect(lines()).toEqual([said(true)]);
   expect(said(true)).toContain("«Номерах»");
