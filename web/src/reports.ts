@@ -75,7 +75,7 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
   if (kind === "plan") return t.reports.planStatus[text] ?? text;
-  if (kind === "reason") return t.reports.lostReasons[text] ?? text;
+  if (kind === "reason") return t.reports.lostReasons[text] ?? t.dealReasons[text] ?? text;
   if (kind === "qty") return plainNumber(text);
   return text;
 }

@@ -35,6 +35,7 @@ import OrderWindow from "./OrderWindow";
 import { ClaimWindow } from "./Claims";
 import { DealOrders, DealTerms } from "./OrdersPart";
 import { DealSamples } from "./Samples";
+import { ClientWaits } from "./Waits";
 import WriteButton from "./WriteButton";
 
 const DEALS = "/api/v1/deals";
@@ -162,6 +163,7 @@ export default function DealWindow(props: {
       </Modal>
     );
   }
+  const wanted = deal.lost_reason === "no_product" && me.actions.includes("orders.work");
   const stages = meta?.funnels.find((item) => item.code === deal.funnel)?.stages ?? [];
   const index = stages.findIndex((item) => item.code === deal.stage);
   const open = deal.result === "open";
@@ -281,6 +283,39 @@ export default function DealWindow(props: {
               )}
         </p>
       )}
+      {!open && deal.can_return && (
+        <div className="deal-ends">
+          <button
+            className="ghost"
+            type="button"
+            disabled={busy}
+            onClick={() => void send("/reopen")}
+          >
+            {t.deals.reopen}
+          </button>
+        </div>
+      )}
+      <FaultLine fault={fault} at="/reopen" />
+      {/* Товара не было — клиента позовут, когда он придёт (D-312). */}
+      {wanted && (
+        <ClientWaits
+          clientId={deal.client_id}
+          client={nameText(deal.client)}
+          turn={turn}
+          onOpen={setOrderOpen}
+        />
+      )}
+      {deal.before && (
+        <p className="form-hint">
+          {t.deals.before(
+            formatMoment(deal.before.at),
+            [t.dealReasons[deal.before.reason] ?? deal.before.reason, deal.before.note]
+              .filter(Boolean)
+              .join(". "),
+            deal.before.owner,
+          )}
+        </p>
+      )}
       {deal.funnel === "return" && (
         <ReturnPart
           deal={deal}
@@ -328,7 +363,7 @@ export default function DealWindow(props: {
                   ? t.deals.overdueLine
                   : (deal.waits ? t.deals.waitsLine : t.deals.dueLine)(formatMoment(deal.due_at))
                 : "",
-              deal.needs_terms ? awaits : deal.waits ? "" : nextHint,
+              deal.placed ? t.deals.placed : deal.needs_terms ? awaits : deal.waits ? "" : nextHint,
             ]
               .filter(Boolean)
               .join(". ")}

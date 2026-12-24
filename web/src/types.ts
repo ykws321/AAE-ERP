@@ -227,9 +227,18 @@ export type Deal = {
   has_task: boolean | null;
   // Компания написала первой и ждёт ответа клиента (T62, круг 74).
   waits?: boolean;
+  // Клиент уже отказывался и вернулся (D-313).
+  back?: boolean;
   created_at: string;
   closed_at: string | null;
   lost_reason: string;
+};
+
+// Отказы воронки за 30 дней.
+export type LostDeals = {
+  total: number;
+  reasons: { code: string; total: number }[];
+  deals: (Deal & { lost_note: string })[];
 };
 
 export type DealEvent = { action: string; at: string; by: string; data: Record<string, unknown> };
@@ -241,6 +250,11 @@ export type DealFull = Deal & {
   needs_terms: string;
   // Претензия этой сделки: этапы меняются в ней.
   claim_id: number | null;
+  // Отказ ещё можно снять. Прошлый отказ этого клиента (D-313).
+  can_return?: boolean;
+  before?: { at: string; reason: string; note: string; owner: string } | null;
+  // Первый заказ подтверждён: сделку закроет его оплата.
+  placed?: boolean;
   missing: string[];
   facts: Record<string, string>;
   lost_note: string;

@@ -2652,6 +2652,12 @@ def on_the_way(client_ids) -> set[int]:
     return set(rows.values_list("client_id", flat=True))
 
 
+def clients_in_work():
+    """Клиенты с подтверждённым заказом, который ещё не закрыт: подзапрос номеров."""
+    done = (Stage.DRAFT, Stage.CHECK, Stage.CLOSED, Stage.CANCELLED)
+    return Order.objects.exclude(stage__in=done).values("client_id")
+
+
 def purchase_clients() -> list[int]:
     """Клиенты с отгруженным заказом CRM или реализацией 1С."""
     rows = Order.objects.filter(shipped_at__isnull=False).exclude(stage=Stage.CANCELLED)

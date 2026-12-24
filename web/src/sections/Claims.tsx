@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { ApiError, getJson, postJson, upload } from "../api";
 import type { Me } from "../api";
 import { DOT, formatDate, momentFact } from "../format";
@@ -12,14 +12,12 @@ import {
   useAgain,
   useClaimsMoved,
   usePulse,
-  useSearch,
   useSize,
-  PICK,
 } from "../hooks";
 import { claimStart } from "../care";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
-import type { Claim, ClaimPage, Order, OrderList, Product, ProductPage } from "../types";
+import type { Claim, ClaimPage, Order, OrderList } from "../types";
 import { nameText } from "../dialogName";
 import { canWrite } from "../rights";
 import { onlyChanged, same, windowSaved } from "../typed";
@@ -32,10 +30,8 @@ import {
   Modal,
   NoteLine,
   Reading,
-  SearchNote,
   SectionHead,
   TextField,
-  SearchCut,
 } from "../ui";
 import { ofView } from "../viewPage";
 import type { OfView } from "../viewPage";
@@ -43,6 +39,7 @@ import type { Fault, Note } from "../ui";
 import ClientPick from "./ClientPick";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
+import ProductSearch from "./ProductSearch";
 import WriteButton from "./WriteButton";
 
 const API = "/api/v1/claims";
@@ -113,54 +110,6 @@ function ProductChoice(props: {
 }
 
 const OTHER = "other";
-
-function ProductSearch(props: {
-  nested?: boolean;
-  value: Claim["product"];
-  onPick: (row: Goods | null) => void;
-}) {
-  const [text, setText] = useState("");
-  const search = useSearch<Product>(text, (q) =>
-    getJson<ProductPage>("/api/v1/products", { q, limit: PICK.few }).then((page) => page.items),
-  );
-
-  return (
-    <div className="field">
-      {!props.nested && c.product}
-      <b>{props.value?.name ?? c.noProduct}</b>
-      <label className="search">
-        <Search aria-hidden="true" />
-        <input
-          type="search"
-          value={text}
-          placeholder={c.findProduct}
-          aria-label={c.findProduct}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </label>
-      <SearchNote search={search} none={t.lookup.noProduct} />
-      {search.rows.length > 0 && (
-        <div className="product-picks">
-          {search.rows.map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              className="ghost with-icon"
-              onClick={() => {
-                props.onPick(row);
-                setText("");
-              }}
-            >
-              <Plus aria-hidden="true" />
-              {row.name}
-            </button>
-          ))}
-        </div>
-      )}
-      <SearchCut search={search} limit={PICK.few} />
-    </div>
-  );
-}
 
 const submitterOf = (event: FormEvent) =>
   (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;

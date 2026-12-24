@@ -171,6 +171,12 @@ def _churned(history, start, end) -> dict[int, dict]:
     return m.churned(history, start, end, deals.rhythm_config()["lost_days"])
 
 
+def _losses(found, start, end) -> dict:
+    """Причины отказов лидов: РОП видел число, а не причину (T62, круг 94)."""
+    return {"key": "lead_losses", "columns": _columns("reason", "lost_leads", "share"),
+            "rows": m.losses(found, start, end)}  # fmt: skip
+
+
 def _sales(start, end, docs) -> dict:
     shipped = orders.shipped_between(start, end, docs=docs)
     window = orders.shipped_between(end - timedelta(days=ACTIVE_DAYS - 1), end, docs=docs)
@@ -241,7 +247,8 @@ def _sales(start, end, docs) -> dict:
                     "first_reply",
                 ),
                 "rows": rows,
-            }
+            },
+            _losses(found, start, end),
         ],  # fmt: skip
         "bars": [],
     }
@@ -448,7 +455,8 @@ def _marketing(start, end) -> dict:
                 "key": "sources",
                 "columns": _columns("source", "leads", "won", "conversion"),
                 "rows": rows,
-            }
+            },
+            _losses(found, start, end),
         ],  # fmt: skip
         "bars": [
             {

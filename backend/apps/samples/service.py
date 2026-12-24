@@ -215,6 +215,18 @@ def deal_lost(deal_id: int, *, actor, request=None) -> None:
         record("samples.cancelled", actor=actor, request=request, obj=item, data={"by": "deal"})
 
 
+def deal_back(deal_id: int, since, *, actor, request=None) -> None:
+    """Отказ сняли (D-313): заявки, которые он отменил, снова ждут склад."""
+    rows = SampleRequest.objects.select_for_update().filter(
+        deal_id=deal_id, status=Status.CANCELLED, cancelled_at__gte=since
+    )
+    for item in rows:
+        item.status, item.cancelled_at = Status.REQUESTED, None
+        item.save(update_fields=["status", "cancelled_at"])
+        record("samples.requested", actor=actor, request=request, obj=item,
+               data={"by": "deal_back"})  # fmt: skip
+
+
 def answer(user, request_id: int, result: str, note: str = "", *, request=None) -> SampleRequest:
     """Отзыв клиента об образцах. Задача «получить отзыв» закрывается. Записанный отзыв можно
     исправить: клиент передумал или менеджер ошибся (D-309)."""

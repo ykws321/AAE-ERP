@@ -5,7 +5,7 @@
 """
 
 import calendar
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median, pstdev
@@ -43,6 +43,7 @@ CATALOG = {
     "discount_lines": "count",
     "lost_sum": "money",
     "lost_lines": "count",
+    "lost_leads": "count",
     "lost_clients": "count",
     "lost_quantity": "qty",
     # Причина отказа (S35): подпись даёт веб.
@@ -250,6 +251,17 @@ def active_base(orders) -> int:
 def leads(deals, start, end) -> list:
     """Лиды периода: сделки «Новый клиент», созданные за период."""
     return [row for row in deals if start <= row["created_on"] <= end]
+
+
+def losses(deals, start, end) -> list[dict]:
+    """Почему лиды отказались: отказы воронки «Новый клиент», закрытые за период, по причинам."""
+    found = Counter(
+        row["reason"] for row in deals
+        if row["result"] == "lost" and row["closed_on"] and start <= row["closed_on"] <= end
+    )  # fmt: skip
+    whole = sum(found.values())
+    return [{"reason": reason, "lost_leads": total, "share": percent(total, whole)}
+            for reason, total in found.most_common()]  # fmt: skip
 
 
 def conversion(deals, start, end):

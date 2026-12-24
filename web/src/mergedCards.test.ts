@@ -50,7 +50,7 @@ beforeEach(() => {
     };
     const answers: Record<string, unknown> = {
       ...{ "/clients/7/merges": merges, "/clients/9": common, "/clients/7": common },
-      "/orders/clients/7": { ...figures, orders: [], orders_total: 0 },
+      "/orders/clients/7": { ...figures, orders: [], orders_total: 0, client_name: "Кафе" },
       "/orders/clients/7/sales": { years: [], count: 0, rows: [], more: false, linked: true },
       "/clients/7/act-state": { in_onec: true, items: [] },
       "/agent/clients/7/profile": { facts: [], state: "" },

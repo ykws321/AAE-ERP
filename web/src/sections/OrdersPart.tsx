@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Pencil, Plus } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { expectedText } from "../deals";
+import { nameText } from "../dialogName";
 import { DOT, cleanNumber, formatDate, formatMoment } from "../format";
 import { problemText, useAgain, useList } from "../hooks";
 import { loadOrdersSetup, money, payLeft } from "../orders";
@@ -352,7 +353,12 @@ export default function OrdersPart(props: {
       {/* Отказ стоит у кнопки: под списком на 50 заказов её уже не видно (T62, круг 71). */}
       {(made.error || error) && <ErrorLine text={made.error || error} />}
       {data.can_order && (
-        <ClientWaits clientId={props.clientId} turn={props.turn} onOpen={props.onOpen} />
+        <ClientWaits
+          clientId={props.clientId}
+          client={nameText(data.client_name)}
+          turn={props.turn}
+          onOpen={props.onOpen}
+        />
       )}
       <ClientOrderList
         clientId={props.clientId}

@@ -1736,6 +1736,23 @@ MUTATIONS = [
         "    order.reserved_until, order.refund_asked_at = None, None\n",
         "    order.reserved_until = None\n",
     ),
+    # Отказ и возвращение клиента (D-313): прежний менеджер, срок, чужая сделка.
+    (
+        "apps/deals/service.py",
+        "        _came_back(client_id, source=source, pick=pick)\n        return\n",
+        "        return\n",
+    ),
+    (
+        "apps/deals/service.py",
+        '"note": old.lost_note if seen else ""',
+        '"note": old.lost_note',
+    ),
+    (
+        "apps/deals/service.py",
+        "        if not can_return(deal):\n"
+        '            raise ApiProblem(409, "deal_stays_closed")\n',
+        "",
+    ),
     # Лист ожидания (D-312): заказ закрывает запись, разобранный товар клиенту не обещают.
     (
         "apps/orders/service.py",

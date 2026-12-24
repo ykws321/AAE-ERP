@@ -34,7 +34,7 @@ vi.mock("./api", async (load) => ({
     if (path.includes("/orders/clients/"))
       return {
         ...{ terms: null, rhythm: null, debt: "0", overdue: "0", overdue_orders: 0 },
-        ...{ free_limit: null, can_terms: false, can_order: true },
+        ...{ free_limit: null, can_terms: false, can_order: true, client_name: "Кафе" },
         ...{ orders: rows(0, 5), orders_total: net.orders },
       };
     if (path.endsWith("/prices/products"))
