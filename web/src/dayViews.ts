@@ -44,6 +44,7 @@ const TILE_PLACES: Record<string, [section: string, view: string]> = {
   drafts: ["agent", "journal"],
   agent_paused: ["agent", "launches"],
   agent_lessons: ["agent", "learning"],
+  grids: ["reports", "grids"],
   // «Качество данных» (T62, круг 70): число проблем ведёт к самим записям. «pairs» и «buyers» —
   // окна «Клиентов», «no_…» — отбор «Товаров».
   pairs_open: ["clients", "pairs"],

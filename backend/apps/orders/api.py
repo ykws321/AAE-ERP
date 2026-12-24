@@ -63,6 +63,10 @@ class RowOut(Schema):
     reserved_until: datetime | None
     reserve_released: bool
     returned: bool
+    # Когда и куда везти (T75).
+    ship_on: date | None = None
+    ship_way: str = ""
+    ship_to: str = ""
     reasons: list[str]
 
 
@@ -268,6 +272,8 @@ class OrderOut(RowOut):
     terms: TermsOut | None
     onec_sale: OnecSaleOut | None = None
     onec_sale_second: OnecSaleOut | None = None
+    # Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
+    places: list[str] = []
     actions: list[str]
     skipped: int = 0
 
@@ -313,6 +319,12 @@ class ShipIn(Schema):
 
 class PackIn(Schema):
     packed: bool = True
+
+
+class ShippingIn(Schema):
+    ship_on: date | None = None
+    way: str
+    place: str = ""
 
 
 class MissingIn(Schema):
@@ -568,6 +580,16 @@ def to_draft(request, order_id: int):
 @require_action("orders.work")
 def cancel(request, order_id: int, body: CancelIn):
     order = service.cancel(request.user, order_id, body.reason, body.note, request=request)
+    return _out(request, order)
+
+
+@router.post("/{order_id}/shipping", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def set_shipping(request, order_id: int, body: ShippingIn):
+    """Дата отгрузки, доставка или самовывоз, адрес (T75)."""
+    order = service.set_shipping(request.user, order_id, ship_on=body.ship_on, way=body.way,
+                                 place=body.place, request=request)  # fmt: skip
     return _out(request, order)
 
 

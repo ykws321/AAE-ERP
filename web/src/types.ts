@@ -340,6 +340,8 @@ export type RoleDay = {
     site: number | null;
     // Месяц, чей план ждёт утверждения (T62, круг 77).
     plan: string | null;
+    // Черновиков сетки бонусов, которые ждут ввода в работу (T62, круг 78).
+    grids: number | null;
   } | null;
   // Месяц без плана: тому, кто составляет план.
   plan_missing: string | null;
@@ -1128,6 +1130,10 @@ export interface OrderRow {
   reserve_released: boolean;
   returned: boolean;
   // Поводы из «Ждут вас». В остальных списках пусто.
+  // Когда и куда везти (T75). Способ не назван — пустая строка.
+  ship_on: string | null;
+  ship_way: "" | "delivery" | "pickup";
+  ship_to: string;
   reasons: string[];
 }
 
@@ -1321,6 +1327,8 @@ export interface Order extends OrderRow {
   // документами при 2 базах — и документ второй базы (T43).
   onec_sale?: OnecSale | null;
   onec_sale_second?: OnecSale | null;
+  // Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
+  places: string[];
   actions: string[];
   skipped: number;
 }
@@ -1408,6 +1416,8 @@ export interface SummaryState {
   metrics: string[];
   max: number;
   recipients: SummaryRecipient[];
+  // Сводка за вчера по частям: пример в форме. Старый ответ сервера его не знает.
+  sample?: { head: string; lines: Record<string, string>; foot: string };
 }
 
 export interface TelegramOwn {

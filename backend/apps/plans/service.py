@@ -350,6 +350,13 @@ def grids(user) -> dict:
     }
 
 
+def grids_waiting(user) -> int:
+    """Черновики сетки, которые сохранил другой человек: РОП проверил сетку, а в работу её вводит
+    директор. Пустой черновик ждать нечего (T62, круг 78)."""
+    rows = Grid.objects.filter(status=Grid.Status.DRAFT).exclude(rules=[])
+    return rows.exclude(updated_by=user).count()
+
+
 def _grid(grid_id: int, *, lock=False) -> Grid:
     rows = Grid.objects.select_for_update() if lock else Grid.objects
     grid = rows.filter(pk=grid_id).first()

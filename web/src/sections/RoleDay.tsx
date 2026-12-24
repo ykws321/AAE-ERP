@@ -115,6 +115,18 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
     tiles.push(
       <Tile key="plan" label={r.plan} value={monthName(plan)} note="" place={planPlace(plan)} />,
     );
+  // РОП сохранил черновик сетки бонусов: в работу его вводит этот человек (T62, круг 78).
+  const grids = day.approvals?.grids;
+  if (grids)
+    tiles.push(
+      <Tile
+        key="grids"
+        label={r.grids}
+        value={grids}
+        note={r.gridsNote}
+        place={tilePlace("grids", menu)}
+      />,
+    );
   const missing = day.plan_missing;
   if (missing) {
     const late = missing <= today();

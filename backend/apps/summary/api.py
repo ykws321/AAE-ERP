@@ -34,6 +34,12 @@ class RecipientOut(Schema):
     error: str
 
 
+class SampleOut(Schema):
+    head: str
+    lines: dict[str, str]
+    foot: str
+
+
 class StateOut(Schema):
     on: bool
     channel_id: int | None
@@ -42,6 +48,7 @@ class StateOut(Schema):
     metrics: list[str]
     max: int
     recipients: list[RecipientOut]
+    sample: SampleOut
 
 
 class ConfigIn(Schema):

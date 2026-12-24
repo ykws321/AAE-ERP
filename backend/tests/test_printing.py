@@ -32,6 +32,7 @@ def paper(count: int, **changes) -> dict:
         **{"number": 318, "docs": "with", "client": "Проба", "city": "Алматы", "note": ""},
         **{"made_on": date(2026, 12, 23), "created_on": date(2026, 12, 23), "manager": ""},
         **{"deferral_days": 0, "currency": "KZT", "total": Decimal(1890000)},
+        **{"ship_on": None, "ship_way": "", "ship_to": ""},
         "lines": [{**line, "position": at, "name": f"Товар {at}"} for at in range(1, count + 1)],
         **changes,
     }

@@ -302,6 +302,7 @@ def test_orders_texts_match_the_server():
     assert keys_of("orderLevels") == set(orders.CHECKS.values())
     assert keys_of("orderAttention") == set(orders.ATTENTION)
     assert keys_of("orderDocs") == set(Order.Docs.values)
+    assert keys_of("orderWays") == set(Order.Way.values)
     assert keys_of("termsDocs") == set(Terms.Docs.values)
     assert keys_of("orderCancel") == set(orders.CANCEL_REASONS)
     assert keys_of("orderFileKinds") == set(File.Kind.values)
@@ -315,7 +316,8 @@ def test_orders_texts_match_the_server():
     assert keys_of("orderEvents") == events
     actions = re.search(r"^    actions: \{\n(.*?)^    \}", STRINGS, re.S | re.M).group(1)
     labels = set(re.findall(r"^      (\w+):", actions, re.M))
-    assert set(orders.ACTIONS) - {"edit"} <= labels | {"approve"}
+    # «edit» и «shipping» — не кнопки полосы: правка черновика и строка «День и место отгрузки».
+    assert set(orders.ACTIONS) - {"edit", "shipping"} <= labels | {"approve"}
 
 
 def test_rhythm_texts_match_the_server():

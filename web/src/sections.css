@@ -2611,6 +2611,17 @@ p.qr-done {
 .summary-add > button {
   justify-self: start;
 }
+.summary-sample {
+  justify-self: start;
+  max-width: min(100%, 520px);
+  padding: 10px 12px;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  white-space: pre-line;
+  background: var(--surface-2);
+  border-radius: var(--r-s);
+}
 
 /* Экран средней ширины: карточка клиента выезжает поверх ленты, лента не сжимается. */
 @media (min-width: 861px) and (max-width: 1279px) {
@@ -5401,6 +5412,31 @@ p.order-note {
   background: var(--field-bg);
   border-left: 3px solid var(--accent);
   border-radius: var(--r-s);
+}
+/* Когда и куда везти (T75): значок, день с местом, «Изменить» у края. */
+p.order-note.ship-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ship-line > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.ship-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ship-line > .link {
+  flex: none;
+}
+p.order-note.ship-line.late {
+  color: var(--danger);
+  border-left-color: var(--danger);
+}
+.form > .form {
+  margin-bottom: 0;
 }
 .order-facts:empty {
   display: none;

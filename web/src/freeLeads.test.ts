@@ -111,6 +111,29 @@ test("на экране дня блок стоит первым, а без та�
   }
 });
 
+// Текст зовёт в «Номера» за правилом раздачи: рядом кнопка туда (T62, круг 78).
+test("из блока открывается правило, которое раздаёт лиды само", async () => {
+  const { MenuCodes, OpenSection } = await import("./nav");
+  const { FreeLeads } = await import("./sections/FreeLeads");
+  const went = vi.fn();
+  const block = createElement(FreeLeads, {
+    ...{ day: day(2), size: 50, onMore: () => undefined, onOpen: () => undefined },
+    ...{ onChanged: () => undefined, blind: "", onBlind: () => undefined },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root.render(
+      createElement(
+        MenuCodes,
+        { value: ["chat"] },
+        createElement(OpenSection, { value: went }, block),
+      ),
+    ),
+  );
+  await press(t.shell.openPlace(t.chat.numbers));
+  expect(went).toHaveBeenCalledWith("chat", "numbers");
+});
+
 test("строка говорит, откуда лид и с какого времени, и открывает сделку", async () => {
   await show(day(1));
   expect(rows()[0].querySelector("small")!.textContent).toBe(

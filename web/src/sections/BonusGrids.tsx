@@ -527,8 +527,20 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
       { name, rules: rules.map(ruleBody) },
       grid?.updated_at,
     );
-  const save = () => act(write, b.saved);
+  const save = () => act(write, data?.can_activate ? b.saved : b.savedWaits);
   const edit = Boolean(data?.can_edit) && (open === "new" || grid?.status === "draft");
+  // Черновик открыл тот, кто вводит сетку в работу: это и есть главная кнопка окна (T62, круг 78).
+  const starts = grid?.status === "draft" && Boolean(data?.can_activate);
+  const activate = () =>
+    act(
+      async () => {
+        // Несохранённая правка черновика входит в работу вместе с ним.
+        const seen = edit ? (await write()).updated_at : grid!.updated_at;
+        const body = { since: firstDay(since) };
+        return postJson<BonusGrid>(`${API}/grids/${grid!.id}/activate`, body, seen);
+      },
+      b.activated(monthText(firstDay(since))),
+    );
   return (
     <Modal title={b.title} onClose={() => props.onClose(changed)} wide sticky>
       <p className="muted">{b.hint}</p>
@@ -636,7 +648,8 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
               {b.addRule}
             </button>
           )}
-          {grid?.status === "draft" && data.can_activate && (
+          {data.can_edit && <TestBlock rules={rules} today={props.today} />}
+          {starts && (
             <div className="bonus-actions">
               <label className="field">
                 <span>{b.since}</span>
@@ -647,36 +660,29 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                   onChange={(event) => setSince(event.target.value)}
                 />
               </label>
-              <button
-                className="primary compact"
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    async () => {
-                      // Несохранённая правка черновика входит в работу вместе с ним.
-                      const seen = edit ? (await write()).updated_at : grid.updated_at;
-                      const body = { since: firstDay(since) };
-                      return postJson<BonusGrid>(`${API}/grids/${grid.id}/activate`, body, seen);
-                    },
-                    b.activated(monthText(firstDay(since))),
-                  )
-                }
-              >
-                {b.activate}
-              </button>
             </div>
           )}
-          {data.can_edit && <TestBlock rules={rules} today={props.today} />}
         </>
       )}
       {data && error && <ErrorLine text={error} />}
       <NoteLine note={note ? { ok: true, text: note } : null} />
-      {data && open && edit && (
+      {data && open && (edit || starts) && (
         <div className="actions">
-          <button className="primary compact" type="button" disabled={busy} onClick={save}>
-            {b.save}
-          </button>
+          {edit && (
+            <button
+              className={starts ? "ghost compact" : "primary compact"}
+              type="button"
+              disabled={busy}
+              onClick={save}
+            >
+              {b.save}
+            </button>
+          )}
+          {starts && (
+            <button className="primary compact" type="button" disabled={busy} onClick={activate}>
+              {b.activate}
+            </button>
+          )}
         </div>
       )}
     </Modal>

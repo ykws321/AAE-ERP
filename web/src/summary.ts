@@ -1,6 +1,6 @@
 import { formatDate } from "./format";
 import { errorText, t } from "./strings";
-import type { SummaryRecipient } from "./types";
+import type { SummaryRecipient, SummaryState } from "./types";
 
 const s = t.summary;
 
@@ -11,3 +11,11 @@ export function recipientLine(row: SummaryRecipient): string {
   if (row.sent_on) return s.last(formatDate(row.sent_on), t.chatStatus[row.status] ?? row.status);
   return s.never;
 }
+
+// Пример сообщения с выбранными числами: строки собраны на сервере, как в самой сводке.
+export const sampleText = (sample: NonNullable<SummaryState["sample"]>, picked: string[]): string =>
+  [
+    sample.head,
+    ...Object.entries(sample.lines).flatMap(([key, line]) => (picked.includes(key) ? [line] : [])),
+    sample.foot,
+  ].join("\n");

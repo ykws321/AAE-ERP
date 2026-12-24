@@ -157,7 +157,7 @@ def test_manager_builds_an_order_within_terms_and_it_goes_to_reserve(client, peo
     single = client.get(f"{API}/products?id={shop['glaze'].pk}&price_type_id={kinds['opt'].pk}")
     assert [(row["id"], row["price"]) for row in single.json()] == [(shop["glaze"].pk, "1000.00")]
     assert client.get(f"{API}/products?id={shop['gone'].pk}").json() == []
-    assert order["actions"] == ["edit", "submit", "cancel", "send"]
+    assert order["actions"] == ["edit", "submit", "cancel", "send", "shipping"]
     answer = change(client, order["id"], {"lines": [
         {"product_id": shop["glaze"].pk, "packs": "4"},
         {"product_id": shop["salt"].pk, "quantity": "2,5"},
@@ -235,7 +235,8 @@ def test_order_outside_terms_waits_for_the_sales_head(client, people, kinds, sho
     levels = {item["code"]: item["level"] for item in order["checks"]}
     assert levels["no_terms"] == "approval" and levels["stock_unknown"] == "info"
     order = post_json(client, f"{API}/{order['id']}/submit").json()
-    assert order["stage"] == "check" and order["actions"] == ["draft", "cancel", "send", "repeat"]
+    wanted = ["draft", "cancel", "send", "repeat", "shipping"]
+    assert (order["stage"], order["actions"]) == ("check", wanted)
     # Менеджер не решает сам: право РОП.
     assert post_json(client, f"{API}/{order['id']}/decide", {"approve": True}).status_code == 403
 
@@ -687,7 +688,7 @@ def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop
     chat.login(client, people["manager"])
     paid = client.get(f"{API}/{second['id']}").json()
     assert paid["stage"] == "reserve"
-    assert paid["actions"] == ["extend", "onec_sale", "send", "repeat"]
+    assert paid["actions"] == ["extend", "onec_sale", "send", "repeat", "shipping"]
     assert post_json(client, f"{API}/{second['id']}/cancel", {"reason": "other"}).json() == {
         "error": "bad_stage"
     }  # оплаченный заказ: возврат денег — решение людей, не кнопка отмены
@@ -815,7 +816,7 @@ def test_each_role_sees_and_does_only_its_part(client, people, kinds, shop, cafe
     rows = client.get(f"{API}/list").json()["items"]  # руководитель группы видит все
     assert [row["id"] for row in rows] == [draft["id"], number]  # новые первыми
     lead_view = client.get(f"{API}/{draft['id']}").json()
-    assert lead_view["actions"] == ["edit", "submit", "cancel", "send"]
+    assert lead_view["actions"] == ["edit", "submit", "cancel", "send", "shipping"]
     chat.login(client, people["accountant"])
     seen = client.get(f"{API}/{draft['id']}").json()
     assert seen["total"] == "0.00" and seen["actions"] == []

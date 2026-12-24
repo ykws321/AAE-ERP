@@ -60,6 +60,10 @@ class Order(models.Model):
         WITH = "with", "с документами"
         WITHOUT = "without", "без документов"
 
+    class Way(models.TextChoices):
+        DELIVERY = "delivery", "доставка"
+        PICKUP = "pickup", "самовывоз"
+
     client = models.ForeignKey("clients.Client", on_delete=models.PROTECT, related_name="orders")
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -78,6 +82,10 @@ class Order(models.Model):
     )
     deferral_days = models.PositiveSmallIntegerField(default=0)
     note = models.CharField("заметка для склада и бухгалтерии", max_length=500, blank=True)
+    # Когда и куда везти (T75): что менеджер обещал клиенту. Склад собирает заказы по этой дате.
+    ship_on = models.DateField("дата отгрузки", null=True, blank=True)
+    ship_way = models.CharField(max_length=8, choices=Way.choices, blank=True)
+    ship_to = models.CharField("адрес доставки", max_length=300, blank=True)
     total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     # Итог последней проверки: [{"code": ..., "level": block|approval|info, ...}].
     checks = models.JSONField(default=list, blank=True)

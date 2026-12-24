@@ -58,7 +58,9 @@ export function FreeLeads(props: {
         {t.day.free}
         <span className="num">{formatCount(total)}</span>
       </h2>
-      <p className="muted">{t.day.freeHint}</p>
+      <p className="muted">
+        {t.day.freeHint} <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+      </p>
       {blind && (
         <p className="alert-line" role="status">
           {blind} <SectionLink section="chat" view="numbers" name={t.chat.numbers} />

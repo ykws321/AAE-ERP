@@ -161,7 +161,9 @@ export default function Reports({ me }: { me: Me }) {
   const start = useContext(StartView);
   // Плитка дня открывает план сразу на его месяце.
   const [planned, setPlanned] = useState(() => planMonth(start));
-  const wanted = useRef(planned ? "plan" : start);
+  // «grids» — плитка о сетке бонусов: окно сеток открывается сразу (T62, круг 78).
+  const bonus = start === "grids";
+  const wanted = useRef(planned || bonus ? "plan" : start);
   const [panel, setPanel] = useState("");
   const [preset, setPreset] = useKept<Preset>("reports.preset", "month");
   const [from, setFrom] = useKept("reports.from", "");
@@ -174,7 +176,9 @@ export default function Reports({ me }: { me: Me }) {
   const [readAgain, retryPanel] = useAgain(setLost);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [dialog, setDialog] = useState<"" | "plan" | "rules">(planned ? "plan" : "");
+  const [dialog, setDialog] = useState<"" | "plan" | "rules">(
+    planned ? "plan" : bonus ? "rules" : "",
+  );
   const [turn, setTurn] = useState(0);
   const ask = useRef(0);
   // Период, который выбран сейчас: новый день сдвигает «Этот месяц», а свой период стоит.

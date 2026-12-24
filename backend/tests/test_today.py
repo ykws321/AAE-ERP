@@ -245,6 +245,7 @@ def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods
     # Сайт публикует директор: РОП о черновике не спрашивают.
     assert day["approvals"] == {
         "campaigns": 2, "claims": {"count": 3, "late": 2}, "site": None, "plan": None,
+        "grids": None,
     }  # fmt: skip
     assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1, "paused": 0, "lessons": 0}
     top = [(row["name"], row["clients"], row["lines"]) for row in day["missing"]]
@@ -323,6 +324,7 @@ def test_director_home_shows_money_forecast_risk_and_approvals(client, staff, ma
     assert (day["sales"], day["risk"]) == (False, 3)
     assert day["approvals"] == {
         "campaigns": None, "claims": {"count": 0, "late": 0}, "site": 0, "plan": None,
+        "grids": 0,
     }  # fmt: skip
     # Блоки отдела продаж и обмен с 1С директор не получает.
     assert (day["dialogs"], day["drafts"], day["load"], day["exchange"]) == (None,) * 4
