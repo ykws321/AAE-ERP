@@ -7,6 +7,7 @@ import re
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -177,6 +178,24 @@ def closed_chats(user, client_ids) -> dict[int, str]:
     seen = set(rows.filter(channel__in=visible_channels(user)).values_list("client_id", flat=True))
     rows = rows.exclude(client__in=seen).order_by(F("last_at").asc(nulls_first=True), "id")
     return dict(rows.values_list("client_id", "channel__title"))
+
+
+def blind(user) -> list[dict]:
+    """Кто ведёт сделки, но не видит переписку с этими клиентами: его нет на номере (T77).
+
+    CRM просила менеджера «попросите РОП», а РОП видел это, только открыв ту самую сделку. Строка —
+    1 шаг РОП: добавить сотрудника на номер. Видит её тот, кто видит все номера: в ней их имена."""
+    if not has_action(user, "chat.all"):
+        return []
+    found = Counter(
+        (person, title)
+        for person, client_ids in deals.open_clients().items()
+        for title in closed_chats(person, client_ids).values()
+    )
+    return [
+        {"owner": person.get_full_name() or person.email, "title": title, "clients": count}
+        for (person, title), count in found.most_common()
+    ]
 
 
 def get_channel(user, channel_id: int) -> Channel:
@@ -621,7 +640,9 @@ def _instagram_events(event: dict) -> list[dict]:
             "name": event["name"], "media": {}, "sent_at": event["sent_at"]}  # fmt: skip
     found = []
     if event["text"] or not event["files"]:
-        found.append({**base, "remote_id": event["remote_id"], "kind": "text",
+        # Публикация, ответ на историю, стикер: текста и файла Meta не отдаёт.
+        found.append({**base, "remote_id": event["remote_id"],
+                      "kind": "text" if event["text"] else "other",
                       "text": event["text"]})  # fmt: skip
     for number, item in enumerate(event["files"], start=1):
         found.append({**base, "remote_id": f"{event['remote_id']}#{number}",
@@ -1176,7 +1197,8 @@ def _store(channel: Channel, event: dict) -> str:
                 **media,
             )
             if dialog.last_at is None or sent_at >= dialog.last_at:
-                dialog.last_at, dialog.last_text = sent_at, text[:160]
+                # Письмо без текста: строка диалога показывает его тему.
+                dialog.last_at, dialog.last_text = sent_at, (text or message.subject)[:160]
                 dialog.last_kind = event["kind"]
             # Ответ с телефона значит: сотрудник прочитал диалог. История не входит в непрочитанные.
             if not history:

@@ -26,6 +26,8 @@ const figures = {
   ...{ terms: null, rhythm: null, debt: "0", overdue: "0", overdue_orders: 0 },
   ...{ free_limit: null, can_terms: false, can_order: true },
 };
+// Заметку пишут и из переписки: ссылка в ней открывается так же (T77).
+const NOTE = "Сайт https://aae.kz, склад на Абая";
 let root: Root;
 let sent: string[];
 let read: string[];
@@ -42,7 +44,7 @@ beforeEach(() => {
     else read.push(path.replace("/api/v1", ""));
     // Ссылка помнит номер 9, а карточку слили с карточкой 7: сервер отдаёт общую.
     const url = path.replace("/api/v1", "").split("?")[0];
-    const common = { id: 7, name: "Общая карточка", contacts: [], note: "", bin: "1" };
+    const common = { id: 7, name: "Общая карточка", contacts: [], note: NOTE, bin: "1" };
     const answers: Record<string, unknown> = {
       ...{ "/clients/7/merges": merges, "/clients/9": common, "/clients/7": common },
       "/orders/clients/7": { ...figures, orders: [], orders_total: 0 },
@@ -87,6 +89,8 @@ const rows = () =>
 test("кнопка отмены стоит у слияния, которое можно отменить, у остальных — что сделать раньше", async () => {
   await open(["clients.merge", "clients.act"]);
   expect(document.body.textContent).toContain("Общая карточка");
+  const note = document.querySelector("p.note")!;
+  expect([note.textContent, note.querySelector("a")?.href]).toEqual([NOTE, "https://aae.kz/"]);
   expect(rows()).toEqual([
     ["ИП Колос", t.clients.merges.undo],
     ["Колос цех", t.clients.merges.later("ИП Колос")],

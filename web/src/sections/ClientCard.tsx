@@ -18,6 +18,7 @@ import ClientForm from "./ClientForm";
 import ClientName from "./ClientName";
 import DealWindow from "./DealWindow";
 import WriteButton from "./WriteButton";
+import LinkedText from "./LinkedText";
 import PhoneLink from "./PhoneLink";
 import LeadForm from "./LeadForm";
 import ActPart from "./ActPart";
@@ -306,7 +307,9 @@ export default function ClientCard(props: {
       {client.note && (
         <section className="card-part">
           <h3>{card.note}</h3>
-          <p className="note">{client.note}</p>
+          <p className="note">
+            <LinkedText text={client.note} />
+          </p>
         </section>
       )}
       {canDeal && (

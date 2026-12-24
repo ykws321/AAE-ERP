@@ -341,6 +341,13 @@ export default function MyDay({ me }: { me: Me }) {
           <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
         </p>
       ))}
+      {/* Менеджер ведёт клиента, а его сообщений не видит: добавляет на номер РОП (T77). */}
+      {alerts.blind?.map((row) => (
+        <p key={`${row.owner} ${row.title}`} className="alert-line num" role="status">
+          {t.day.chatBlind(row.owner, row.title, row.clients)}{" "}
+          <SectionLink section="chat" view="numbers" name={t.chat.numbers} />
+        </p>
+      ))}
       {role?.troubles?.map((trouble) => {
         const place = troublePlace(trouble.kind);
         return (
