@@ -302,6 +302,41 @@ def test_director_publishes_a_version_with_crm_prices(client, make_user, site):
     assert AuditLog.objects.filter(action="site.published").count() == 1
 
 
+def test_a_new_1c_price_is_not_on_the_site_until_someone_publishes(client, make_user, site):
+    """На сайте стоит цена дня публикации, а CRM писала, что правок нет (круг 81)."""
+    product = Product.objects.create(onec_ref="p1", name="Мак", name_key="мак", unit="кг",
+                                     synced_at=timezone.now())  # fmt: skip
+    kind = PriceType.objects.create(onec_ref="t1", name="Сайт")
+    price = Price.objects.create(product=product, price_type=kind, value=Decimal(1390),
+                                 period=timezone.localdate())  # fmt: skip
+    Site.objects.filter(pk=1).update(price_type_id=kind.pk)
+    login(client, make_user, Role.DIRECTOR)
+    draft = client.get(URL).json()["draft"]
+    draft["products"][0]["crm"] = product.pk
+    post_json(client, f"{URL}/draft", {"draft": draft})
+    waits = lambda: client.get("/api/v1/today").json()["approvals"]["site"]  # noqa: E731
+    state = post_json(client, f"{URL}/publish", {}).json()
+    assert (state["prices_moved"], state["unpublished"], waits()) == ([], [], 0)
+
+    price.value = Decimal("1500.50")
+    price.save()
+    state = client.get(URL).json()
+    name = draft["products"][0]["name"]
+    assert state["prices_moved"] == [{"name": name, "site": 1390, "now": 1500.5}]
+    assert (state["unpublished"], waits()) == ([], 1)
+    # Правка товара в черновике и новая цена — 1 и тот же раздел «Товары».
+    draft["products"][1]["name"] = "Другое имя"
+    post_json(client, f"{URL}/draft", {"draft": draft})
+    assert (client.get(URL).json()["unpublished"], waits()) == (["products"], 1)
+    state = post_json(client, f"{URL}/publish", {}).json()
+    assert (state["prices_moved"], waits()) == ([], 0)
+    assert site.calls[-1]["body"]["content"]["products"][0]["price"] == 1500.5
+    # Версия до круга 81 цен не помнит: CRM о них не гадает.
+    Version.objects.update(prices=None)
+    price.delete()
+    assert client.get(URL).json()["prices_moved"] == []
+
+
 def test_site_refuses_and_no_version_appears(client, make_user, site):
     login(client, make_user, Role.DIRECTOR)
     site.fail = "site_key_wrong"

@@ -184,7 +184,11 @@ MUTATIONS = [
         "failures",
     ),
     ("apps/accounts/views.py", "data__email=email, ", ""),
-    ("apps/accounts/permissions.py", "        wrapper.section = section\n", ""),
+    (
+        "apps/accounts/permissions.py",
+        "        wrapper.section = sections[0] if len(sections) == 1 else sections\n",
+        "",
+    ),
     ("apps/audit/service.py", "    if settings.TRUST_PROXY_HEADERS:", "    if True:"),
     ("apps/audit/api.py", "rows.filter(id__lt=filters.before)", "rows"),
     ("apps/audit/admin.py", "return False", "return True"),
@@ -1506,7 +1510,7 @@ MUTATIONS = [
     # Права ролей (T37, D-172): поправки руководителя поверх умолчаний и пределы правки.
     (
         "apps/accounts/permissions.py",
-        "            if section not in sections_of(request.user):\n",
+        "            if not sections_of(request.user) & set(sections):\n",
         "            if False:\n",
     ),
     (

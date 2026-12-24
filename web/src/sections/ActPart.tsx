@@ -8,7 +8,7 @@ import { actsMoved, problemText, useAgain, useOnScreen } from "../hooks";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { ClientAct } from "../types";
-import { ErrorLine, Reading } from "../ui";
+import { ErrorLine, OnecLate, Reading } from "../ui";
 
 const a = t.clients.acts;
 // Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
@@ -108,7 +108,7 @@ export default function ActPart(props: { clientId: number }) {
           </button>
         </form>
       )}
-      {inOnec && <p className="muted">{a.hint}</p>}
+      {inOnec && <OnecLate what="act" otherwise={<p className="muted">{a.hint}</p>} />}
       {error && <ErrorLine text={error} />}
       {(lost || !acts) && <Reading error={lost} onRetry={retry} />}
       {inOnec && acts && acts.length === 0 && <p className="muted">{a.empty}</p>}

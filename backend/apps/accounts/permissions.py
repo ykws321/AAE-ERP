@@ -103,22 +103,24 @@ def actions_of(user) -> list[str]:
     return sorted(action for action in ACTIONS if has_action(user, action))
 
 
-def require_section(section: str):
-    """Пускает только роль, у которой есть этот раздел. Иначе ответ 403 forbidden."""
-    if section not in ALL_SECTIONS:
-        raise ValueError(f"Unknown section: {section}")
+def require_section(*sections: str):
+    """Пускает только роль, у которой есть этот раздел. Иначе ответ 403 forbidden.
+
+    Разделов несколько — маршрут нужен экранам их всех, хватает 1 из них."""
+    if not sections or not set(sections) <= set(ALL_SECTIONS):
+        raise ValueError(f"Unknown section: {sections}")
 
     def decorator(view):
         @wraps(view)
         def wrapper(request, *args, **kwargs):
-            if section not in sections_of(request.user):
+            if not sections_of(request.user) & set(sections):
                 raise ApiProblem(403, "forbidden")
             # Директор и владелец платформы работают только с настроенным вторым фактором.
             if totp_setup_needed(request.user):
                 raise ApiProblem(403, "second_factor_setup")
             return view(request, *args, **kwargs)
 
-        wrapper.section = section
+        wrapper.section = sections[0] if len(sections) == 1 else sections
         return wrapper
 
     return decorator

@@ -121,6 +121,7 @@ def state(user) -> dict:
         "draft": draft,
         "problems": problems,
         "unpublished": content.changed_parts(published.content, draft) if published else [],
+        "prices_moved": _prices_moved(site),
         "draft_at": site.draft_at,
         "draft_by": _person(site.draft_by),
         "draft_by_agent": site.draft_by_agent,
@@ -147,7 +148,10 @@ def waiting() -> int:
     if site is None or not site.draft:
         return 0
     now = site.published.content if site.published else content.check(content.defaults())[0]
-    return len(content.changed_parts(now, _draft(site)[0]))
+    parts = set(content.changed_parts(now, _draft(site)[0]))
+    if _prices_moved(site):
+        parts.add("products")
+    return len(parts)
 
 
 def _store(site: Site, draft: dict, user, *, by_agent: bool) -> None:
@@ -216,6 +220,25 @@ def _outgoing(draft: dict, site: Site) -> dict:
     return out
 
 
+def _prices(sent: dict) -> dict:
+    return {row["id"]: row.get("price") for row in sent["products"]}
+
+
+def _prices_moved(site: Site) -> list[dict]:
+    """Товары, цена которых в 1С изменилась после публикации: на сайте стоит прежняя (T62).
+
+    Черновик от этого не меняется, и CRM писала бы, что на сайте всё свежее."""
+    version = site.published
+    if version is None or version.prices is None:
+        return []
+    now = _outgoing(version.content, site)
+    return [
+        {"name": row["name"], "site": version.prices.get(row["id"]), "now": row.get("price")}
+        for row in now["products"]
+        if version.prices.get(row["id"]) != row.get("price")
+    ]
+
+
 def _push(site: Site, method: str, path: str, **kwargs) -> dict:
     """Запрос к сайту. Итог обмена пишется в раздел: время или код ошибки."""
     try:
@@ -246,12 +269,12 @@ def publish(user, note: str = "", *, request=None) -> dict:
     draft = _ready(site)
     number = (Version.objects.aggregate(top=Max("number"))["top"] or 0) + 1
     # Сначала сайт, затем версия: сайт не принял — версии нет, итог обмена виден в разделе.
-    _push(site, "POST", "/api/crm/publish", body={"content": _outgoing(draft, site),
-                                                  "version": number})  # fmt: skip
+    sent = _outgoing(draft, site)
+    _push(site, "POST", "/api/crm/publish", body={"content": sent, "version": number})
     try:
         with transaction.atomic():
             version = Version.objects.create(number=number, content=draft, note=note,
-                                             created_by=user)  # fmt: skip
+                                             prices=_prices(sent), created_by=user)  # fmt: skip
             Site.objects.filter(pk=site.pk).update(published=version)
     except IntegrityError:
         raise ApiProblem(409, "changed_elsewhere") from None  # 2 публикации в одну секунду

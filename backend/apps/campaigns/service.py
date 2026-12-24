@@ -31,6 +31,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.demand import service as demand
 from apps.jobs import service as jobs
+from apps.onec import service as onec
 from apps.orders import service as orders
 from apps.printing import service as printing
 from apps.reports import service as reports
@@ -826,6 +827,8 @@ WAITING_FIELDS = ("товар",)
 CAMPAIGN_FIELDS = {"new_product": ("товары",), "personal_price": ("прайс",)}
 PRICE_FIELD = "{прайс}"
 PAYMENT_KINDS = ("payment_before", "payment_overdue")
+# Обмен с 1С стоит — эти сообщения ждут его: клиент мог уже заплатить, а товар — уйти (T62).
+ONEC_KINDS = (*PAYMENT_KINDS, "back_in_stock")
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 AUTO_JOB = "campaigns.auto"
 AUTO_DAYS = 30
@@ -1027,9 +1030,12 @@ def auto_round(now: datetime | None = None) -> list[str]:
     now = now or timezone.now()
     _return_untold(now)
     rules = {row["id"]: row for row in channels.mailing_channels()}
+    blind = onec.silent_since(now) is not None
     done = []
     for row in AutoMessage.objects.filter(enabled=True, enabled_at__isnull=False).order_by("id"):
         if row.kind not in AUTO_KINDS or AUTO_KINDS[row.kind]["source"] == "campaign":
+            continue
+        if blind and row.kind in ONEC_KINDS:
             continue
         spec = AUTO_KINDS[row.kind]
         if spec["source"] == "waiting":

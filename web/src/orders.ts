@@ -131,6 +131,22 @@ export function lineBody(line: DraftLine) {
   return body;
 }
 
+// Строки черновика, цена которых в 1С уже другая. Цену ввёл человек — решать нечего.
+export function movedLines(lines: DraftLine[], saved: OrderLine[]): DraftLine[] {
+  const now = new Set(saved.filter((row) => row.price_now != null).map((row) => row.product_id));
+  return lines.filter((line) => now.has(line.product_id) && !line.price.trim());
+}
+
+// Прежняя цена остаётся ценой человека: у неё метка «вне прайса», и решает её РОП.
+export function keepPrices(lines: DraftLine[], saved: OrderLine[]): DraftLine[] {
+  const moved = new Set(movedLines(lines, saved));
+  return lines.map((line) =>
+    moved.has(line) && line.list_price !== null
+      ? { ...line, price: plainNumber(line.list_price, false) }
+      : line,
+  );
+}
+
 // Черновик целиком: так его пишет окно заказа и так же читает ответ сервера.
 export type DraftFields = {
   docs: string;
@@ -272,6 +288,7 @@ const WRONG: Record<string, (row: OrderLine) => boolean> = {
   no_price: (row) => row.price === null,
   no_price_type: (row) => row.price === null,
   manual_price: (row) => row.manual && row.price !== null,
+  price_changed: (row) => row.price_now != null,
   stock_short: isShort,
 };
 // Первая строка, о которой говорит проверка. Заказ короткий — строка и так на экране.

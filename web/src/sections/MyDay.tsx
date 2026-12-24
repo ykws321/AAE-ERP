@@ -23,7 +23,16 @@ import { nameText } from "../dialogName";
 import { useKept } from "../place";
 import { canWrite } from "../rights";
 import { offerUndo } from "../undo";
-import { Empty, ErrorLine, FaultLine, ListMore, Modal, SectionHead, SectionLink } from "../ui";
+import {
+  Empty,
+  ErrorLine,
+  FaultLine,
+  ListMore,
+  Modal,
+  OnecLate,
+  SectionHead,
+  SectionLink,
+} from "../ui";
 import type { Fault } from "../ui";
 import ActPart from "./ActPart";
 import { ClaimWindow } from "./Claims";
@@ -341,6 +350,8 @@ export default function MyDay({ me }: { me: Me }) {
           </p>
         );
       })}
+      {/* У кого стоит плитка «Обмен с 1С», тот видит это в ней. */}
+      {role && !role.exchange && <OnecLate what="day" />}
       {reading && !failed && <p className="muted loading">{t.loading}</p>}
       {/* Сделка ушла с «Нового лида» — и пропадала из «Лидов и сделок»: все открытые сделки стоят в
           воронке, число ведёт туда (T62, круг 73). */}

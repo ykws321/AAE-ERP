@@ -61,16 +61,17 @@ import {
   Empty,
   ErrorLine,
   HeadAction,
-  ListMore,
   KeptOption,
+  ListMore,
   Modal,
+  OnecLate,
   Reading,
+  SearchCut,
   SearchNote,
   SectionHead,
+  SectionLink,
   TextField,
   Tiles,
-  SectionLink,
-  SearchCut,
 } from "../ui";
 import type { Action } from "../ui";
 import { ofView } from "../viewPage";
@@ -943,6 +944,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
     <>
       {error && <ErrorLine text={error} onRetry={() => setTurn((value) => value + 1)} />}
       {!data && !error && <p className="muted loading">{t.loading}</p>}
+      <OnecLate what="auto" />
       {data && (
         <div className="order-attention">
           {data.items.map((row) => (

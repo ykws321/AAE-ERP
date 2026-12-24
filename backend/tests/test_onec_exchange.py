@@ -7,6 +7,8 @@ from django.utils import timezone
 from apps.onec import service
 from apps.onec.models import ConnectorToken, SyncRun
 
+from .conftest import do_login
+
 
 def run(name, *, started_min, finished_min=None, token=None):
     """Прогон: начат и закончен столько-то минут назад."""
@@ -57,3 +59,44 @@ def test_a_silent_second_base_makes_the_exchange_late(db):
     SyncRun.objects.filter(run="s2").delete()
     ConnectorToken.objects.filter(pk=second.pk).update(is_active=False)
     assert service.exchange_state()["base"] == "main"
+
+
+def test_stock_time_is_the_time_of_the_base_read_earlier(db):
+    """Остаток второй базы стоял под временем официальной: «Остатки 1С на 12:45» было неправдой."""
+    assert service.last_read_at() is None and service.silent_since() is None
+    main, second = token("office-pc", "main"), token("office-pc-2", "second")
+    fresh = run("m1", started_min=4, finished_min=3, token=main)
+    assert service.last_read_at() == fresh.finished_at  # вторую ещё не читали
+    assert service.silent_since() is None
+    old = run("s1", started_min=42, finished_min=40, token=second)
+    assert service.last_read_at() == service.silent_since() == old.finished_at
+    # Прогон прервался: CRM знает 1С по последнему законченному, а не по началу прерванного.
+    SyncRun.objects.filter(run="s1").delete()
+    done = run("s2", started_min=95, finished_min=94, token=second)
+    run("s3", started_min=80, token=second)
+    assert service.silent_since() == done.finished_at
+
+
+def test_known_day_stops_with_the_exchange(db):
+    today = timezone.localdate()
+    assert service.known_day() == today  # 1С не подключали: дни идут
+    run("r1", started_min=5, finished_min=4)
+    assert service.known_day() == today
+    SyncRun.objects.all().delete()
+    run("r2", started_min=3 * 24 * 60 + 5, finished_min=3 * 24 * 60)
+    assert service.known_day() == today - timedelta(days=3)
+
+
+def test_every_screen_with_1c_data_can_ask_if_the_exchange_stands(client, make_user):
+    url = "/api/v1/exchange/late"
+    old = run("r1", started_min=42, finished_min=40)
+    for role in ("manager", "accountant", "storekeeper", "marketer", "cashier", "purchaser"):
+        do_login(client, make_user(f"{role}@example.kz", role=role).email)
+        answer = client.get(url)
+        assert answer.status_code == 200, role
+        assert answer.json()["since"][:19] == old.finished_at.isoformat()[:19]
+    client.logout()
+    assert client.get(url).status_code == 401
+    run("r2", started_min=5, finished_min=4)
+    do_login(client, "manager@example.kz")
+    assert client.get(url).json() == {"since": None}

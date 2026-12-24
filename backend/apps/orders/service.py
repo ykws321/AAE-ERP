@@ -99,6 +99,9 @@ CHECKS = {
     "no_price_type": "block",
     # Товара больше нет в каталоге: такую строку не принимает и правка (_set_lines).
     "product_gone": "block",
+    # Цена в 1С изменилась, пока черновик лежал: какую брать, решает человек (T62). У заказа на
+    # решении РОП это повод, а не запрет: run_checks.
+    "price_changed": "block",
     "no_terms": "approval",
     "price_type": "approval",
     "manual_price": "approval",
@@ -414,8 +417,11 @@ def _quantity(item: dict, base: Decimal | None) -> tuple[Decimal | None, Decimal
     return None, quantity
 
 
-def _set_lines(order: Order, items, *, skip_missing=False) -> int:
+def _set_lines(order: Order, items, *, skip_missing=False, kept=None) -> int:
     """Строки заказа заново. Цена строки — цена прайса для типа цен заказа или цена человека.
+
+    kept: товар → цена прайса, с которой строка уже стояла. Она остаётся: иначе правка 1 строки
+    меняла цену всех остальных, и никто этого не видел (T62). Цену человека сравнивают с новой.
 
     skip_missing: товар пропал из каталога — строку пропустить (повтор заказа).
     Отдаёт число пропущенных строк.
@@ -448,6 +454,8 @@ def _set_lines(order: Order, items, *, skip_missing=False) -> int:
             price = _decimal(item["price"], places=CENT, low=CENT, high=MAX_PRICE,
                              code="bad_price")  # fmt: skip
             manual = price != list_price
+        elif list_price is not None and (kept or {}).get(product.pk) is not None:
+            price = list_price = kept[product.pk]
         rows.append(
             Line(
                 order=order,
@@ -499,6 +507,21 @@ def gone_products(lines) -> set[int]:
     return ids - set(catalog.order_products(ids))
 
 
+def new_prices(order: Order, lines) -> dict[int, Decimal | None]:
+    """Товар → цена 1С, если она уже не та, с которой стоит строка (T62). Нет в прайсе — None.
+    Цену человека не трогаем: её и так решает РОП."""
+    products = catalog.order_products({line.product_id for line in lines})
+    found = {}
+    for line in lines:
+        product = products.get(line.product_id)
+        if product is None or line.manual or line.price is None:
+            continue
+        now = catalog.price_of(product, order.price_type_id)[0]
+        if now != line.price:
+            found[line.product_id] = now
+    return found
+
+
 def run_checks(order: Order) -> list[dict]:
     """Проверка заказа перед отправкой: что блокирует заказ и что ждёт решения РОП."""
     lines = list(order.lines.all())
@@ -509,6 +532,10 @@ def run_checks(order: Order) -> list[dict]:
     lost = len(gone_products(lines))
     if lost:
         found.append({"code": "product_gone", "lines": lost})
+    fresh = new_prices(order, lines)
+    moved = sum(1 for price in fresh.values() if price is not None)
+    if moved:
+        found.append({"code": "price_changed", "lines": moved})
     no_price = sum(1 for line in lines if line.price is None)
     if no_price:
         why = "no_price" if order.price_type_id else "no_price_type"
@@ -524,6 +551,7 @@ def run_checks(order: Order) -> list[dict]:
         if order.docs == Order.Docs.WITHOUT and terms.docs == Terms.Docs.ALWAYS:
             found.append({"code": "docs_always"})
     manual = sum(1 for line in lines if line.manual and line.price is not None)
+    manual += len(fresh) - moved  # цену убрали из прайса: заказ стоит по цене вне прайса
     if manual:
         found.append({"code": "manual_price", "lines": manual})
     owed = debt(order.client_id, exclude=order.pk)
@@ -552,6 +580,8 @@ def run_checks(order: Order) -> list[dict]:
             found.append({"code": "stock_short", "lines": short})
     for item in found:
         item["level"] = CHECKS[item["code"]]
+        if item["code"] == "price_changed" and order.stage == Stage.CHECK:
+            item["level"] = "approval"  # клиенту уже назвали цену: решает РОП
     return found
 
 
@@ -920,21 +950,23 @@ def update(user, order_id: int, data: dict, *, request=None) -> Order:
         _need_work(user, order)
         _stage(order, Stage.DRAFT)
         need_seen(request, order.updated_at)
-        reprice = False
+        # «Взять новые цены»: строки берут цену 1С на сейчас.
+        reprice = bool(data.get("fresh_prices"))
         if "docs" in data:
             if data["docs"] not in Order.Docs.values:
                 raise ApiProblem(422, "bad_docs")
             order.docs = data["docs"]
         if "price_type_id" in data:
             kind = _price_type(data["price_type_id"])
-            reprice = (kind.pk if kind else None) != order.price_type_id
+            reprice = reprice or (kind.pk if kind else None) != order.price_type_id
             order.price_type = kind
         if "deferral_days" in data:
             order.deferral_days = _deferral(data["deferral_days"])
         if "note" in data:
             order.note = note_text(data["note"], MAX_NOTE)
         if "lines" in data:
-            _set_lines(order, data["lines"])
+            kept = {} if reprice else dict(order.lines.values_list("product_id", "list_price"))
+            _set_lines(order, data["lines"], kept=kept)
         elif reprice:
             _reprice(order)
         _total(order)
@@ -991,6 +1023,13 @@ def decide(user, order_id: int, *, approve: bool, note: str = "", request=None) 
         _stage(order, Stage.CHECK)
         order.approval_note = note
         if approve:
+            # Заказ ждал решения: долг, остаток и цены — на сейчас, а не на день отправки (T62).
+            catalog.lock_products(order.lines.values_list("product_id", flat=True))
+            now = run_checks(order)
+            if "block" in _levels(now):
+                raise ApiProblem(422, "approve_blocked")
+            if "approval" in _levels(now):
+                order.checks = now  # поводов не осталось — в записи стоят поводы отправки
             order.approved_by, order.approved_at = user, timezone.now()
             _confirm(order)
         else:
@@ -2077,7 +2116,7 @@ def _swaps(order: Order, lines, stock) -> dict[int, list[dict]]:
 
 
 def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
-              received=None, both=None, gone=frozenset()) -> dict:  # fmt: skip
+              received=None, both=None, gone=frozenset(), moved=None) -> dict:  # fmt: skip
     held = (stock or {}).get(line.product_id)
     pair = (both or {}).get(line.product_id)
     return {
@@ -2097,6 +2136,8 @@ def _line_out(line: Line, *, prices: bool = True, stock=None, swaps=None,
         "amount": line.amount if prices else None,
         # Товара больше нет в каталоге: черновик с такой строкой не сохранить и не отправить.
         "gone": line.product_id in gone,
+        # Цена 1С изменилась, пока заказ не ушёл в резерв: экран показывает обе (T62).
+        "price_now": (moved or {}).get(line.product_id) if prices else None,
         "missing": line.missing,
         "missing_note": line.missing_note,
         "missing_at": line.missing_at,
@@ -2141,14 +2182,10 @@ def _story(order: Order, prices: bool) -> list[dict]:
 
 
 def _reasons(order: Order) -> list[dict]:
-    """Проверка заказа на экране. Черновик проверяется сейчас, дальше стоят причины отправки.
-
-    РОП задаёт условия клиента прямо из решения: заказ не повторяет, что их нет (T62)."""
-    if order.stage == Stage.DRAFT:
-        return run_checks(order)
-    if order.stage == Stage.CHECK and terms_of(order.client_id):
-        return [item for item in order.checks if item["code"] != "no_terms"]
-    return order.checks
+    """Проверка заказа на экране. Черновик и заказ на решении РОП проверяются сейчас: долг и
+    остаток меняются каждый день, а РОП решал по дню отправки (T62). Дальше стоят поводы решения.
+    """
+    return run_checks(order) if order.stage in (Stage.DRAFT, Stage.CHECK) else order.checks
 
 
 def view(user, order: Order) -> dict:
@@ -2162,6 +2199,7 @@ def view(user, order: Order) -> dict:
     swaps = _swaps(order, lines, stock)
     received = _receipts(lines)
     gone = gone_products(lines) if order.stage == Stage.DRAFT else frozenset()
+    moved = new_prices(order, lines) if order.stage in (Stage.DRAFT, Stage.CHECK) else {}
     both = stock_both({line.product_id for line in lines}, exclude=order.pk) if stock else {}
     actions = allowed(user, order)
     return {
@@ -2201,6 +2239,7 @@ def view(user, order: Order) -> dict:
                 received=received,
                 both=both,
                 gone=gone,
+                moved=moved,
             )  # fmt: skip
             for line in lines
         ],

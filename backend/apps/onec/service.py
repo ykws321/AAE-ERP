@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from statistics import median
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.service import named, record
@@ -67,10 +67,35 @@ WINDOW_FIELDS = {
 }
 
 
+def _base_runs() -> dict:
+    """Прогоны каждой подключённой базы 1С. Прогон без ключа считается прогоном официальной."""
+    bases = set(ConnectorToken.objects.filter(is_active=True).values_list("base", flat=True))
+    found = {base: SyncRun.objects.filter(token__base=base) for base in sorted({*bases, Base.MAIN})}
+    found[Base.MAIN] = SyncRun.objects.filter(Q(token__base=Base.MAIN) | Q(token=None))
+    return found
+
+
 def last_read_at():
-    """Конец последнего прогона коннектора: время среза остатков 1С (S35). Прогонов нет — None."""
-    row = SyncRun.objects.exclude(finished_at=None).order_by("-finished_at").first()
-    return row.finished_at if row else None
+    """Время, на которое CRM знает 1С: конец последнего прогона (S35). Прогонов нет — None.
+
+    2 базы — та, которую читали раньше: остаток стоял бы временем другой базы (T62)."""
+    ends = [
+        runs.exclude(finished_at=None).aggregate(last=Max("finished_at"))["last"]
+        for runs in _base_runs().values()
+    ]
+    return min((at for at in ends if at is not None), default=None)
+
+
+def silent_since(now=None):
+    """Обмен с 1С стоит (D-187): время, после которого CRM 1С не знает. Идёт или ещё не
+    подключали — None. Экраны говорят об этом, а правила по дням без покупки и оплаты ждут."""
+    return last_read_at() if exchange_state(now)["state"] in ("late", "broken") else None
+
+
+def known_day() -> date:
+    """День, по который CRM знает продажи 1С: сегодня, а если обмен стоит — день его остановки."""
+    since = silent_since()
+    return timezone.localdate(since) if since else timezone.localdate()
 
 
 def _hash(text: str) -> str:
@@ -278,15 +303,10 @@ def exchange_state(now=None) -> dict:
     """Состояние чтения 1С: ok, late, broken или never, время и база (D-187).
 
     Каждая база с действующим ключом считается отдельно: стоит вторая база — «стоит», хотя
-    официальная читается. Отдаёт худшую базу. Прогон без ключа считается прогоном официальной."""
+    официальная читается. Отдаёт худшую базу."""
     now = now or timezone.now()
-    bases = set(ConnectorToken.objects.filter(is_active=True).values_list("base", flat=True))
-    bases.add(Base.MAIN)
     found = []
-    for base in sorted(bases):
-        runs = SyncRun.objects.filter(token__base=base)
-        if base == Base.MAIN:
-            runs = SyncRun.objects.filter(Q(token__base=base) | Q(token=None))
+    for base, runs in _base_runs().items():
         state = _base_state(runs, now)
         if state is not None:
             found.append({**state, "base": base})

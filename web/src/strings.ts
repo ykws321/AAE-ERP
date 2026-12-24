@@ -91,6 +91,20 @@ export const t = {
     broken: "Прервался",
     never: "Не было",
   } as Record<string, string>,
+  onecLate: {
+    since: (moment: string) => `Обмен с\u00a01С стоит с\u00a0${moment}.`,
+    now: {
+      day: "Остатки, цены и\u00a0оплаты в\u00a0CRM с\u00a0того времени не\u00a0менялись.",
+      stock: "Остаток мог измениться: уточните на\u00a0складе.",
+      products: "Остатки и\u00a0цены могли измениться: уточните на\u00a0складе и\u00a0в\u00a01С.",
+      prices: "Цены могли измениться: сверьте их с\u00a01С до\u00a0отправки клиенту.",
+      payments: "Новых оплат CRM не\u00a0видит: сверьте с\u00a0банком.",
+      act: "Акт сверки придёт, когда обмен пойдёт.",
+      waybill: "Накладную 1С создаст, когда обмен пойдёт.",
+      reports: "Документы 1С с\u00a0того времени в\u00a0отчёт не\u00a0вошли.",
+      auto: "Напоминания об\u00a0оплате и\u00a0«Снова в\u00a0наличии» ждут, пока он пойдёт.",
+    },
+  },
   homeShort: {
     team_lead: "Группа",
     sales_head: "Отдел",
@@ -321,6 +335,8 @@ export const t = {
     sample_view: "Такого вида заявок нет.",
     bad_result: "Выберите отзыв клиента.",
     // Раздел «Заказы» (S09).
+    approve_blocked:
+      "Согласовать нельзя: в\u00a0заказе есть товар, которого больше нет в\u00a0каталоге. Верните заказ менеджеру.",
     order_blocked: "Заказ не уходит: в проверке есть запрет. Исправьте строки заказа.",
     bad_quantity:
       "Количество\u00a0— число больше 0, до 3\u00a0знаков после запятой. Упаковки\u00a0— только у товара с упаковкой.",
@@ -1407,7 +1423,7 @@ export const t = {
     campaigns: "Кампании ждут утверждения",
     claims: "Претензии ждут решения",
     site: "Сайт ждёт публикации",
-    siteNote: "разделов в\u00a0черновике",
+    siteNote: "разделов изменилось",
     plan: "План ждёт утверждения",
     grids: "Сетка бонусов ждёт ввода",
     gridsNote: "бонус по\u00a0черновику не\u00a0считается",
@@ -2534,6 +2550,12 @@ export const t = {
     priceLabel: (name: string) => `Цена товара ${name}`,
     quantityLabel: (name: string) => `Количество товара ${name}`,
     listPrice: (price: string) => `по прайсу ${price}`,
+    priceNow: (price: string) => `теперь\u00a0${price}`,
+    pricesMoved: (count: number) =>
+      `Цена в\u00a01С изменилась, строк:\u00a0${formatCount(count)}. Заказ стоит по прежней. Возьмите новую или оставьте прежнюю: прежнюю решает РОП.`,
+    pricesTake: "Взять новые",
+    pricesKeep: "Оставить прежние",
+    pricesTaken: (count: number) => `Новые цены взяты, строк:\u00a0${formatCount(count)}.`,
     noneInDeal: "Заказов в\u00a0CRM ещё нет.",
     moreInCard: (total: number) =>
       `Всего заказов: ${formatCount(total)}. Остальные стоят в карточке клиента.`,
@@ -2588,8 +2610,10 @@ export const t = {
     checksOk: "Заказ в пределах условий клиента. После отправки он сразу уйдёт в резерв.",
     checksApproval: "После отправки заказ ждёт решения РОП.",
     checksBlock: "Заказ не уйдёт, пока есть запрет.",
+    checksWaitOk: "Поводов для решения больше нет: заказ в\u00a0пределах условий клиента.",
+    checksWaitApproval: "Проверка на\u00a0сейчас. РОП решает по причинам ниже.",
+    checksWaitBlock: "Согласовать заказ нельзя: есть запрет. РОП возвращает его менеджеру.",
     checksDoneOk: "При отправке заказ прошёл проверку условий клиента.",
-    checksDoneApproval: "При отправке заказ ушёл на решение РОП по причинам ниже.",
     checksApproved: "РОП согласовал заказ. Причины проверки были такие:",
     terms: "Условия клиента",
     noTerms: "РОП ещё не утвердил условия клиента.",
@@ -2813,6 +2837,10 @@ export const t = {
     empty: () => "В заказе нет товаров.",
     product_gone: (item: { lines?: number }) =>
       `Товара больше нет в каталоге, строк:\u00a0${item.lines ?? 0}. Уберите их или добавьте другой товар.`,
+    price_changed: (item: { lines?: number; level?: string }) =>
+      item.level === "block"
+        ? `Цена в\u00a01С изменилась, строк:\u00a0${item.lines ?? 0}. Решите над товарами, какую брать.`
+        : `Цена в\u00a01С изменилась после отправки, строк:\u00a0${item.lines ?? 0}. Заказ уйдёт по\u00a0прежней.`,
     no_price: (item: { lines?: number }) =>
       `Строк без цены:\u00a0${item.lines ?? 0}. Введите цену: такая цена ждёт решения РОП.`,
     no_price_type: (item: { lines?: number }) =>
@@ -2838,6 +2866,7 @@ export const t = {
     string,
     (item: {
       lines?: number;
+      level?: string;
       days?: number;
       allowed?: number;
       debt?: string;
@@ -3506,6 +3535,11 @@ export const t = {
       `На сайте версия ${number}:\u00a0${at}${by ? `, ${by}` : ""}`,
     dirty: "Есть несохранённые правки.",
     unpublished: "Правки, которых нет на сайте:",
+    pricesMoved: (count: number) =>
+      `Цены в\u00a01С изменились после публикации, товаров:\u00a0${formatCount(count)}. Новые уйдут на сайт со следующей публикацией.`,
+    priceMove: (name: string, site: string, now: string) =>
+      `${quoted(name)}: на сайте ${site}, теперь ${now}`,
+    priceMovesMore: (count: number) => `ещё товаров:\u00a0${formatCount(count)}`,
     byAgent: "Последнюю правку черновика сделал агент сайта.",
     problemsMore: (count: number) => `Ещё полей с ошибкой:\u00a0${formatCount(count)}.`,
     problemsHead: "Поля с ошибкой. Предпросмотр и публикация ждут исправления:",
@@ -4297,6 +4331,7 @@ export const t = {
   auditChecks: {
     empty: "нет товаров",
     product_gone: "товара больше нет в\u00a0каталоге",
+    price_changed: "цена в\u00a01С изменилась",
     no_price: "нет цены",
     no_price_type: "не выбран тип цены",
     no_terms: "нет условий клиента",

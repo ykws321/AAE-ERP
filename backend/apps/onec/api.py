@@ -21,6 +21,18 @@ from . import service
 router = Router(tags=["onec"])
 # Раздел «1С» консоли платформы (S63): вход по сессии владельца.
 console_router = Router(tags=["console"])
+# Обмен стоит: признак для экранов, где решают по данным 1С (T62).
+screen_router = Router(tags=["onec"])
+
+
+class LateOut(Schema):
+    since: datetime | None  # None — обмен идёт или 1С ещё не подключали
+
+
+@screen_router.get("/late", response=LateOut)
+@require_section("orders", "products", "prices", "payments", "reports")
+def late(request):
+    return {"since": service.silent_since()}
 
 
 class ConnectorAuth(HttpBearer):

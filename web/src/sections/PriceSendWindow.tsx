@@ -7,7 +7,7 @@ import { problemText, useSearch, PICK } from "../hooks";
 import { t } from "../strings";
 import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
 import { nameText } from "../dialogName";
-import { ErrorLine, Modal, SearchNote, SearchCut } from "../ui";
+import { ErrorLine, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
 
 const API = "/api/v1/prices";
 const p = t.prices;
@@ -64,6 +64,7 @@ export default function PriceSendWindow(props: {
     <Modal title={p.sendTitle} sticky onClose={() => props.onClose(null)}>
       <form className="form card-form price-send" onSubmit={send}>
         <p className="form-hint">{p.sendRule}</p>
+        <OnecLate what="prices" />
         {!client && (
           <>
             <label className="search">

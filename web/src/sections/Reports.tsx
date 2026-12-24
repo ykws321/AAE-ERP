@@ -33,7 +33,7 @@ import {
 import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, ListMore, Reading, SectionHead, Tiles } from "../ui";
+import { Empty, ErrorLine, ListMore, OnecLate, Reading, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
@@ -289,6 +289,7 @@ export default function Reports({ me }: { me: Me }) {
           </button>
         )}
       </SectionHead>
+      <OnecLate what="reports" />
       {setup && setup.panels.length === 0 && <Empty title={r.noPanels} />}
       {setup && panel && (
         <div className="toolbar report-tools">

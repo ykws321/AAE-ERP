@@ -1196,6 +1196,8 @@ export interface OrderLine {
   // Товара нет: склад или отдел продаж (D-148).
   // Товара больше нет в каталоге: строка черновика не сохранится.
   gone?: boolean;
+  // Цена 1С, если она изменилась, пока заказ не ушёл в резерв (T62).
+  price_now?: string | null;
   missing: boolean;
   missing_note: string;
   missing_at: string | null;

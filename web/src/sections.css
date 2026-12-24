@@ -2302,9 +2302,34 @@ p.alert-line {
   background: var(--danger-soft);
   border-radius: var(--r-m);
 }
+/* Цена 1С изменилась, пока черновик лежал: вопрос и 2 ответа рядом. */
+.price-moved {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  margin: 0 0 var(--gap);
+  background: var(--warn-soft);
+  border-radius: var(--r-m);
+}
+.price-moved > p {
+  flex: 1 0 100%;
+  max-width: none;
+  margin: 0;
+  color: var(--warn);
+}
+/* Не беда, а осторожность: данные 1С на экране старые. */
+p.alert-line.warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
 /* В части карточки и в форме строка стоит под полем, к которому относится. */
 :is(.card-part, .form, .free-leads) > p.alert-line {
   margin: 8px 0 0;
+}
+/* Над списком товаров: у списка своя черта сверху, строка на ней не лежит. */
+p.alert-line:has(+ .order-lines) {
+  margin-bottom: var(--gap);
 }
 .checks {
   display: grid;
@@ -5287,6 +5312,15 @@ p.order-cancelled {
 @media (min-width: 861px) {
   .order-lines.read .order-line:not(:has(.order-line-price)) {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* 2 цены (T62): прежняя стоит на линии названия, новая под ней. */
+  .order-lines.read .order-line-price:has(> small) {
+    row-gap: 0;
+    align-content: start;
+    padding-top: 9px;
+  }
+  .order-lines.read .order-line-price > small {
+    flex-basis: 100%;
   }
 }
 /* По этому числу склад собирает заказ. */

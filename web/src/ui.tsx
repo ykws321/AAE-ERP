@@ -16,11 +16,11 @@ import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
-import { formatCount, groupSum } from "./format";
+import { formatCount, formatMoment, groupSum } from "./format";
 import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
-import { MenuCodes, OpenSection, PageHeading } from "./nav";
+import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
 import { useLayer } from "./place";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
@@ -640,6 +640,20 @@ export function SectionLink(props: { section: string; view?: string; name: strin
     <button type="button" className="link" onClick={() => open(props.section, props.view)}>
       {t.shell.openPlace(props.name)}
     </button>
+  );
+}
+
+// Обмен с 1С стоит — экран говорит, чего он из-за этого не знает и что проверить (T62, круг 81).
+// Время среза серой строкой человек не замечал: 6 дней разницы выглядели как сегодня.
+// otherwise — что стоит на этом месте, пока обмен идёт: например, обещание срока.
+export function OnecLate(props: { what: keyof typeof t.onecLate.now; otherwise?: ReactNode }) {
+  const since = useContext(OnecSince);
+  if (!since) return props.otherwise ?? null;
+  return (
+    <p className="alert-line warn num" role="status">
+      {t.onecLate.since(formatMoment(since))} {t.onecLate.now[props.what]}{" "}
+      <SectionLink section="console" view="onec" name={t.menu.console} />
+    </p>
   );
 }
 

@@ -69,6 +69,9 @@ export type SiteSchema = {
 
 export type SiteVersion = { id: number; number: number; note: string; at: string; by: string };
 
+// Цена товара на сайте и цена, которая ушла бы сейчас.
+export type SitePriceMove = { name: string; site: number | null; now: number | null };
+
 export type SiteState = {
   url: string;
   key_set: boolean;
@@ -77,6 +80,8 @@ export type SiteState = {
   draft: SiteContent;
   problems: SiteProblem[];
   unpublished: string[];
+  // Цены 1С, которые изменились после публикации: на сайте стоят прежние (T62, круг 81).
+  prices_moved?: SitePriceMove[];
   draft_at: string | null;
   draft_by: string;
   draft_by_agent: boolean;
@@ -258,6 +263,16 @@ export function priceText(price: number | string | null): string {
   if (price === null || price === "") return s.noPrice;
   const value = Number(price);
   return Number.isFinite(value) ? `${value.toLocaleString("ru-RU")} ₸` : String(price);
+}
+
+// «Мак: на сайте 1 390 ₸, теперь 1 500 ₸». Первые 3 товара, остальные — числом.
+const MOVES_SHOWN = 3;
+export function movesText(rows: SitePriceMove[]): string {
+  const shown = rows
+    .slice(0, MOVES_SHOWN)
+    .map((row) => s.priceMove(row.name, priceText(row.site), priceText(row.now)));
+  const rest = rows.length - MOVES_SHOWN;
+  return `${[...shown, ...(rest > 0 ? [s.priceMovesMore(rest)] : [])].join("; ")}.`;
 }
 
 // Цена товара 1С в списке поиска: за кг, как на сайте. Веса тары нет — цена 1С за её единицу.
