@@ -65,6 +65,10 @@ export const talkedText = (agreed: Agreed) =>
 // Сигнал «Возврат клиента» закрывает результат, а не «Готово» (D-262).
 export const needsOutcome = (task: TaskItem) => task.funnel === "return" && task.kind !== "";
 
+// Задачу об образцах закрывает заявка: записанный отзыв, выдача или отмена (D-309).
+export const needsSample = (task: Pick<TaskItem, "kind">) =>
+  ["sample_feedback", "sample_missing"].includes(task.kind);
+
 // Текст задачи: задача человека хранит свой текст, задача этапа — код этапа своей воронки.
 export function taskText(task: TaskItem): string {
   return task.title || t.dealTasks[`${task.funnel}_${task.kind}`] || task.kind;

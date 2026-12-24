@@ -1,6 +1,6 @@
 """Образцы (S44): заявка из сделки, выдача складом, отзыв, заметка технолога, права."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -9,6 +9,7 @@ from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.catalog.models import Product
 from apps.deals import funnels
+from apps.deals import service as deals_service
 from apps.deals.models import Deal, Task
 from apps.samples.models import SampleRequest
 
@@ -168,7 +169,7 @@ def test_sample_request_rules_and_scope(client, staff, goods):
     export = post_json(client, DEALS, {"name": "Бишкек Нан", "phone": "+996 555 000 001",
                                        "funnel": "export"}).json()  # fmt: skip
     assert ask(client, export["id"], goods).json() == {"error": "sample_funnel"}
-    post_json(client, f"{DEALS}/{deal_id}/lost", {"reason": "price"})
+    Deal.objects.filter(pk=deal_id).update(result=Deal.Result.LOST, closed_at=timezone.now())
     assert ask(client, deal_id, goods).json() == {"error": "deal_closed"}
 
     # Заметку технолога пишет только технолог.
@@ -262,12 +263,13 @@ def test_issue_of_a_closed_deal_and_a_deal_past_samples(client, staff, goods):
     # Этап «Тест» не начинается заново: задача этапа одна.
     assert Task.objects.filter(deal=deal, kind="trial").count() == 1
 
-    # Сделку закрыли до выдачи: сделку система не трогает, заявка выдана.
+    # Сделка закрылась успехом до выдачи: клиент купил, образцы ему ещё нужны. Сделку не трогаем.
     login(client, staff["manager"])
     second = ask(client, deal_id, goods).json()
-    post_json(client, f"{DEALS}/{deal_id}/lost", {"reason": "price"})
+    Deal.objects.filter(pk=deal_id).update(result=Deal.Result.WON, closed_at=timezone.now())
     login(client, staff["store"])
-    assert post_json(client, f"{STOCK}/{second['id']}/issue").json()["status"] == "issued"
+    issued = post_json(client, f"{STOCK}/{second['id']}/issue").json()
+    assert (issued["status"], issued["deal_closed"]) == ("issued", True)
     assert Task.objects.filter(deal=deal, kind=funnels.SAMPLE_FEEDBACK).count() == 1
     assert SampleRequest.objects.get(pk=second["id"]).issued_by == staff["store"]
 
@@ -319,3 +321,241 @@ def test_the_longest_waiting_request_stands_first(client, staff, goods):
     SampleRequest.objects.update(status="done")
     login(client, staff["tech"])
     assert queue(SAMPLES, "done") == ids[::-1]  # история — от новых к старым
+
+
+# ---------- Путь образца целиком (круг 91, D-309) ----------
+
+
+def open_tasks(deal_id, kind) -> list[Task]:
+    return list(Task.objects.filter(deal_id=deal_id, kind=kind, state=Task.State.OPEN))
+
+
+def missing(client, item, product, value=True):
+    return post_json(client, f"{STOCK}/{item['id']}/missing",
+                     {"product_id": product.pk, "missing": value})  # fmt: skip
+
+
+def test_store_says_there_is_no_sample(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    item = ask(client, deal_id, goods).json()
+    assert missing(client, item, goods["glaze"]).status_code == 403  # отмечает склад
+    login(client, staff["store"])
+    seen = missing(client, item, goods["glaze"]).json()
+    assert [line["missing"] for line in seen["lines"]] == [True, False]
+    assert missing(client, item, goods["old"]).json() == {"error": "not_found"}
+    # Менеджер узнаёт сразу: 1 задача на сделку, второе нажатие её не удваивает.
+    missing(client, item, goods["glaze"])
+    missing(client, item, goods["filling"])
+    task = open_tasks(deal_id, funnels.SAMPLE_MISSING)
+    assert [row.assignee for row in task] == [staff["manager"]]
+    assert task[0].due_at - timezone.now() <= timedelta(hours=2)
+    # Нет ничего — выдавать нечего.
+    assert post_json(client, f"{STOCK}/{item['id']}/issue").json() == {"error": "sample_nothing"}
+    # Начинка нашлась: глазури всё ещё нет, задача стоит.
+    missing(client, item, goods["filling"], False)
+    assert len(open_tasks(deal_id, funnels.SAMPLE_MISSING)) == 1
+    # Выдали то, что есть. Клиент глазурь не получил: отметка остаётся, решать больше нечего.
+    issued = post_json(client, f"{STOCK}/{item['id']}/issue").json()
+    assert [line["missing"] for line in issued["lines"]] == [True, False]
+    assert open_tasks(deal_id, funnels.SAMPLE_MISSING) == []
+    assert missing(client, item, goods["glaze"]).json() == {"error": "sample_status"}
+    names = AuditLog.objects.filter(action__in=("samples.missing", "samples.found"))
+    assert [(row.action, row.data["product"]) for row in names.order_by("id")] == [
+        ("samples.missing", "Глазурь белая (5кг)"),
+        ("samples.missing", "Начинка вишня"),
+        ("samples.found", "Начинка вишня"),
+    ]
+
+
+@pytest.mark.parametrize("ends", ["found", "cancel"])
+def test_the_missing_task_goes_with_its_reason(client, staff, goods, ends):
+    deal_id = deal_at_samples(client, staff["manager"])
+    first, second = (ask(client, deal_id, goods).json() for _ in range(2))
+    login(client, staff["store"])
+    missing(client, first, goods["glaze"])
+    missing(client, second, goods["glaze"])
+    # Задачу закрывает заявка, а не «Готово»: иначе склад ждал бы ответа молча.
+    login(client, staff["manager"])
+    task = open_tasks(deal_id, funnels.SAMPLE_MISSING)[0]
+    answer = post_json(client, f"{DEALS}/tasks/{task.pk}/done")
+    assert (answer.status_code, answer.json()) == (422, {"error": "sample_required"})
+    for item, left in ((first, 1), (second, 0)):
+        if ends == "cancel":
+            login(client, staff["manager"])
+            post_json(client, f"{SAMPLES}/{item['id']}/cancel")
+        else:
+            login(client, staff["store"])
+            missing(client, item, goods["glaze"], False)
+        assert len(open_tasks(deal_id, funnels.SAMPLE_MISSING)) == left
+
+
+def test_issue_by_mistake_goes_back(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    first, second = (ask(client, deal_id, goods).json() for _ in range(2))
+    login(client, staff["store"])
+    assert post_json(client, f"{STOCK}/{first['id']}/back").json() == {"error": "sample_status"}
+    for item in (first, second):
+        post_json(client, f"{STOCK}/{item['id']}/issue")
+    # Вторые образцы у клиента: сделка остаётся на тесте, отзыв ждём только о них.
+    back = post_json(client, f"{STOCK}/{first['id']}/back").json()
+    assert (back["status"], back["issued_at"], back["feedback_due"]) == ("requested", None, None)
+    assert SampleRequest.objects.get(pk=first["id"]).issued_by is None
+    assert Deal.objects.get(pk=deal_id).stage == "trial"
+    assert len(open_tasks(deal_id, funnels.SAMPLE_FEEDBACK)) == 1
+    # Не выдавали ничего: сделка возвращается на образцы, у менеджера её задача.
+    post_json(client, f"{STOCK}/{second['id']}/back")
+    deal = Deal.objects.get(pk=deal_id)
+    assert deal.stage == "samples" and open_tasks(deal_id, funnels.SAMPLE_FEEDBACK) == []
+    assert len(open_tasks(deal_id, "samples")) == 1
+    moved = AuditLog.objects.filter(action="deals.stage_changed").order_by("id").last()
+    assert moved.data == {"from": "trial", "to": "samples", "by": "samples"}
+    assert AuditLog.objects.filter(action="samples.taken_back").count() == 2
+    # После отзыва выдачу не снять: образцы у клиента были.
+    post_json(client, f"{STOCK}/{first['id']}/issue")
+    login(client, staff["manager"])
+    post_json(client, f"{SAMPLES}/{first['id']}/answer", {"result": "good"})
+    login(client, staff["store"])
+    assert post_json(client, f"{STOCK}/{first['id']}/back").json() == {"error": "sample_status"}
+
+
+def test_going_back_leaves_a_deal_that_moved_on(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    item = ask(client, deal_id, goods).json()
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{item['id']}/issue")
+    Deal.objects.filter(pk=deal_id).update(stage="terms")
+    post_json(client, f"{STOCK}/{item['id']}/back")
+    assert Deal.objects.get(pk=deal_id).stage == "terms"
+    post_json(client, f"{STOCK}/{item['id']}/issue")
+    Deal.objects.filter(pk=deal_id).update(stage="trial", result=Deal.Result.LOST)
+    post_json(client, f"{STOCK}/{item['id']}/back")
+    assert Deal.objects.get(pk=deal_id).stage == "trial"  # закрытую сделку CRM не двигает
+
+
+def test_refusal_cancels_the_samples_not_yet_given(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    given, waits = (ask(client, deal_id, goods).json() for _ in range(2))
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{given['id']}/issue")
+    login(client, staff["manager"])
+    post_json(client, f"{DEALS}/{deal_id}/lost", {"reason": "price"})
+    login(client, staff["store"])
+    # Склад не готовит образцы тому, кто отказался.
+    assert client.get(STOCK).json()["counts"] == {"requested": 0, "issued": 1}
+    assert client.get(f"{STOCK}/{waits['id']}").json()["status"] == "cancelled"
+    log = AuditLog.objects.get(action="samples.cancelled")
+    assert (log.data, log.object_id) == ({"by": "deal"}, str(waits["id"]))
+    # Выданные остались: отзыв записать можно, но срок уже не горит.
+    login(client, staff["manager"])
+    seen = client.get(f"{SAMPLES}/{given['id']}").json()
+    assert (seen["status"], seen["deal_closed"]) == ("issued", True)
+
+
+def test_feedback_has_a_day_and_can_be_corrected(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    first, second = (ask(client, deal_id, goods).json() for _ in range(2))
+    assert first["feedback_due"] is None and first["deal_closed"] is False
+    login(client, staff["store"])
+    for item in (first, second):
+        post_json(client, f"{STOCK}/{item['id']}/issue")
+    login(client, staff["manager"])
+    row = SampleRequest.objects.get(pk=first["id"])
+    seen = client.get(f"{SAMPLES}/{first['id']}").json()
+    late = datetime.fromisoformat(seen["feedback_due"]) - row.issued_at - timedelta(days=5)
+    assert abs(late) < timedelta(seconds=1)
+    # Отзыв об одной заявке не снимает напоминание о другой.
+    done = post_json(client, f"{SAMPLES}/{first['id']}/answer", {"result": "bad"}).json()
+    assert (done["result"], done["feedback_due"]) == ("bad", None)
+    assert len(open_tasks(deal_id, funnels.SAMPLE_FEEDBACK)) == 1
+    # Менеджер ошибся строкой: исправил, напоминание о второй заявке на месте.
+    fixed = post_json(client, f"{SAMPLES}/{first['id']}/answer",
+                      {"result": "good", "note": "Легла ровно"}).json()  # fmt: skip
+    assert (fixed["status"], fixed["result"], fixed["result_note"]) == (
+        "done",
+        "good",
+        "Легла ровно",
+    )
+    task = open_tasks(deal_id, funnels.SAMPLE_FEEDBACK)
+    assert len(task) == 1
+    # «Готово» без отзыва оставляло заявку ждать вечно.
+    answer = post_json(client, f"{DEALS}/tasks/{task[0].pk}/done")
+    assert answer.json() == {"error": "sample_required"}
+    post_json(client, f"{SAMPLES}/{second['id']}/answer", {"result": "none"})
+    assert open_tasks(deal_id, funnels.SAMPLE_FEEDBACK) == []
+
+
+def test_pieces_are_whole(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    box = product("Коробка", "К-1", unit="шт")
+
+    def send(quantity):
+        lines = [{"product_id": box.pk, "quantity": quantity}]
+        return post_json(client, SAMPLES, {"deal_id": deal_id, "lines": lines})
+
+    assert send("0.5").json() == {"error": "whole_pieces"}
+    assert send("2").status_code == 200
+
+
+def test_store_rereads_one_request(client, staff, goods):
+    """Раздела «Образцы» у склада нет: окно склада перечитывает заявку по своему адресу."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    item = ask(client, deal_id, goods).json()
+    assert client.get(f"{STOCK}/{item['id']}").status_code == 403
+    login(client, staff["store"])
+    assert client.get(f"{STOCK}/{item['id']}").json()["status"] == "requested"
+    assert client.get(f"{STOCK}/999999").json() == {"error": "not_found"}
+
+
+def test_store_does_not_read_the_answer(client, staff, goods):
+    """Список склада показывает 2 вида заявок: адрес 1 заявки не говорит больше списка (D-309)."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    item = ask(client, deal_id, goods).json()
+    SampleRequest.objects.filter(pk=item["id"]).update(tech_note="Хранить в тепле")
+    login(client, staff["store"])
+    assert client.get(f"{STOCK}/{item['id']}").json()["tech_note"] == "Хранить в тепле"
+    post_json(client, f"{STOCK}/{item['id']}/issue")
+    login(client, staff["manager"])
+    answer = {"result": "bad", "note": "Берут у другого поставщика"}
+    assert post_json(client, f"{SAMPLES}/{item['id']}/answer", answer).status_code == 200
+    login(client, staff["store"])
+    seen = client.get(f"{STOCK}/{item['id']}")
+    assert "поставщика" not in seen.content.decode()
+    closed = seen.json()
+    assert closed["status"] == "done"
+    assert [closed[key] for key in ("result", "result_note", "tech_note")] == ["", "", ""]
+
+
+def test_second_request_of_a_deal_in_trial(client, staff, goods):
+    """Сделка уже в тесте: этап не меняется, а задачи второй заявки живут по её состоянию."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    first, second = (ask(client, deal_id, goods).json() for _ in range(2))
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{first['id']}/issue")
+    missing(client, second, goods["glaze"])
+    assert len(open_tasks(deal_id, funnels.SAMPLE_MISSING)) == 1
+    post_json(client, f"{STOCK}/{second['id']}/issue")
+    assert open_tasks(deal_id, funnels.SAMPLE_MISSING) == []
+    # О первых образцах клиент уже сказал: ошибка со вторыми не возвращает сделку назад.
+    login(client, staff["manager"])
+    post_json(client, f"{SAMPLES}/{first['id']}/answer", {"result": "good"})
+    login(client, staff["store"])
+    post_json(client, f"{STOCK}/{second['id']}/back")
+    assert Deal.objects.get(pk=deal_id).stage == "trial"
+
+
+def test_closed_deal_gets_no_missing_task(client, staff, goods):
+    deal_id = deal_at_samples(client, staff["manager"])
+    item = ask(client, deal_id, goods).json()
+    Deal.objects.filter(pk=deal_id).update(result=Deal.Result.WON, closed_at=timezone.now())
+    login(client, staff["store"])
+    assert missing(client, item, goods["glaze"]).status_code == 200
+    assert open_tasks(deal_id, funnels.SAMPLE_MISSING) == []
+
+
+def test_more_requests_wait_than_tasks_stand(client, staff):
+    """Этап меняли вручную, и задач меньше, чем заявок без отзыва: ни одна не снимается зря."""
+    deal_id = deal_at_samples(client, staff["manager"])
+    for _ in range(2):
+        Task.objects.create(deal_id=deal_id, kind=funnels.SAMPLE_FEEDBACK, due_at=timezone.now())
+    deals_service.samples_answered(deal_id, waiting=3, actor=staff["manager"])
+    assert len(open_tasks(deal_id, funnels.SAMPLE_FEEDBACK)) == 2

@@ -168,6 +168,8 @@ def test_leads_without_a_manager_are_seen_and_handed_over(client, staff, work):
         for name in ("аврора", "берёзка")
     )
     old.tasks.update(state="done")  # на лид без менеджера и без задачи смотрит тот же блок
+    # Срок ответа — 15 минут: в 23:50 он уже завтра, и число задач на сегодня менялось бы.
+    new.tasks.update(due_at=timezone.now() - timedelta(minutes=1))
     Rhythm.objects.update(owner=None)
     login(client, staff["m2"])
     assert client.get(f"{DEALS}/my-day").json()["free"] == []  # менеджер чужих сделок не видит
