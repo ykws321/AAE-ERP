@@ -263,7 +263,79 @@ def group_duplicates() -> dict:
     Product.objects.filter(Q(is_active=False) | Q(is_service=True)).exclude(
         duplicate_of=None, main_fixed=False
     ).update(duplicate_of=None, main_fixed=False)
+    _follow_mains()
     return {"duplicate_groups": with_copies, "duplicate_copies": copies}
+
+
+def replaced_by(ids=None) -> dict[int, int]:
+    """Запись, по которой CRM товар больше не продаёт → запись, по которой продаёт (T62).
+
+    Копия ведёт к своей главной записи. Код, который в 1С убрали, — к живой записи с тем же
+    названием и единицей: лишние коды убирают в 1С, а сам товар остаётся. Живой записи нет —
+    товара нет в ответе: он снят с продажи. ids — только эти товары."""
+    rows = Product.objects.filter(is_service=False).exclude(is_active=True, duplicate_of=None)
+    if ids is not None:
+        rows = rows.filter(pk__in=list(ids))
+    rows = list(rows.values_list("pk", "duplicate_of_id", "name_key", "unit"))
+    live = _on_sale().filter(name_key__in={key for _, _, key, _ in rows}).order_by("-pk")
+    mains = {(key, unit): pk for pk, key, unit in live.values_list("pk", "name_key", "unit")}
+    found = {pk: main or mains.get((key, unit)) for pk, main, key, unit in rows}
+    return {pk: main for pk, main in found.items() if main}
+
+
+# Цена и остаток принадлежат коду 1С, а не товару: они за главной записью не идут.
+OF_THE_CODE = (Product, Price, StockLine)
+
+
+def followers():
+    """Таблицы, где записи CRM называют товар: заказы, ожидания, образцы, файлы, замены."""
+    for relation in Product._meta.get_fields(include_hidden=True):
+        if relation.auto_created and not relation.concrete and not relation.many_to_many:
+            if relation.related_model not in OF_THE_CODE:
+                yield relation.related_model, relation.field.name
+
+
+def _follow_mains() -> None:
+    """Главной стала другая запись 1С — записи CRM переходят на неё (T62).
+
+    Иначе резерв, ожидание клиента и замены остаются на прежнем коде: новый заказ видит товар
+    свободным, а о приходе никто не узнаёт. Повтор безвреден: переходит только то, что отстало."""
+    moves = replaced_by()
+    if not moves:
+        return
+    # Эти модули зовут справочник: импорт при вызове.
+    from apps.demand import service as demand
+    from apps.orders import service as orders
+    from apps.pricelists import service as pricelists
+
+    for module in (orders, demand, pricelists):
+        module.join_products(moves)
+    for model, name in followers():
+        _follow(model, name, moves)
+    _refresh_packs()  # фасовка из прайса идёт за связанной строкой
+
+
+def _follow(model, name: str, moves: dict[int, int]) -> None:
+    rows = model.objects.filter(**{f"{name}__in": list(moves)})
+    if model._meta.auto_created:
+        return _follow_links(model, name, rows, moves)
+    behind = defaultdict(list)
+    for pk, old in rows.values_list("pk", f"{name}_id"):
+        behind[moves[old]].append(pk)
+    for main, ids in behind.items():
+        model.objects.filter(pk__in=ids).update(**{name: main})
+
+
+def _follow_links(model, name: str, rows, moves: dict[int, int]) -> None:
+    """Связь «многие ко многим»: у файла или товара уже стоит главная запись — вторая лишняя."""
+    other = next(f.attname for f in model._meta.fields if f.is_relation and f.name != name)
+    for row in rows:
+        main, end = moves[getattr(row, f"{name}_id")], getattr(row, other)
+        same = model is Product.substitutes.through and main == end  # замена самого себя
+        if same or model.objects.filter(**{f"{name}_id": main, other: end}).exists():
+            row.delete()
+        else:
+            model.objects.filter(pk=row.pk).update(**{f"{name}_id": main})
 
 
 def _groups():
@@ -559,17 +631,13 @@ def whole_stock(ids) -> dict[int, Decimal] | None:
 
 
 def _stock_on(ids, stores: Q) -> dict[int, Decimal]:
-    """Сумма строк среза по главным товарам ids и их копиям на складах stores."""
-    ids = list(ids)
+    """Сумма строк среза по главным товарам ids на складах stores: свой код, копии и коды, которые
+    в 1С пометили на удаление вместе с остатком. Товар от пометки со склада не пропал."""
     out = dict.fromkeys(ids, Decimal(0))
-    rows = StockLine.objects.filter(
-        Q(product_id__in=ids) | Q(product__duplicate_of_id__in=ids), stores
-    )
-    for product_id, main_id, quantity in rows.values_list(
-        "product_id", "product__duplicate_of_id", "quantity"
-    ):
-        key = product_id if product_id in out else main_id
-        out[key] += quantity
+    mains = {old: main for old, main in replaced_by().items() if main in out and old not in out}
+    rows = StockLine.objects.filter(stores, product_id__in=[*out, *mains])
+    for product_id, quantity in rows.values_list("product_id", "quantity"):
+        out[mains.get(product_id, product_id)] += quantity
     return out
 
 
@@ -652,9 +720,15 @@ def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Produc
 
 
 def order_products(ids) -> dict[int, Product]:
-    """Товары для строк заказа: активные главные записи без услуг, с ценами всех типов."""
-    rows = _on_sale().filter(pk__in=list(ids)).prefetch_related("prices__price_type")
-    return {product.pk: product for product in rows}
+    """Товары для строк заказа: активные главные записи без услуг, с ценами всех типов.
+
+    Номер прежней записи отдаёт запись, которая её заменила: открытая форма, техкарта и товар
+    сайта помнят старый номер (T62)."""
+    ids = set(ids)
+    moves = replaced_by(ids)
+    rows = _on_sale().filter(pk__in=ids | set(moves.values()))
+    found = {row.pk: row for row in rows.prefetch_related("prices__price_type")}
+    return {pk: found[moves.get(pk, pk)] for pk in ids if moves.get(pk, pk) in found}
 
 
 def product_names(ids) -> dict[int, str]:
@@ -792,8 +866,9 @@ def base_refs(ids, base: str) -> dict[int, str]:
 def ids_by_ref(base: str = Base.MAIN) -> dict[str, int]:
     """Код 1С товара базы → номер главной записи товара (S58): строки продаж 1С идут на 1 товар.
     Товар второй базы — копия главной записи официальной базы (S69, T38)."""
-    rows = Product.objects.filter(base=base).values_list("onec_ref", "pk", "duplicate_of_id")
-    return {ref: main or pk for ref, pk, main in rows}
+    moves = replaced_by()
+    rows = Product.objects.filter(base=base).values_list("onec_ref", "pk")
+    return {ref: moves.get(pk, pk) for ref, pk in rows}
 
 
 # --- Сверка с прайсом Excel (T16, D-106) -----------------------------------------------------
@@ -1011,8 +1086,7 @@ def price_check(status: str = "") -> dict:
         rows = rows.filter(status=status)
     rows = list(rows)
     ids = {pk for row in rows for pk in row.candidates}
-    near = {product.pk: product for product in Product.objects.filter(pk__in=ids)
-            .prefetch_related("prices__price_type")}  # fmt: skip
+    near = order_products(ids)  # снятый с продажи товар связать нельзя: не предлагаем
     who = sheet.uploaded_by if sheet else None
     return {
         "sheet": {"file_name": sheet.file_name, "uploaded_at": sheet.uploaded_at,
@@ -1023,7 +1097,8 @@ def price_check(status: str = "") -> dict:
                   "price": row.price, "price_docs": row.price_docs,
                   "pack": pack_text(row.pack_size, row.pack_unit), "status": row.status,
                   "product": _product_out(row.product) if row.product else None,
-                  "candidates": [_product_out(near[pk]) for pk in row.candidates if pk in near]}
+                  "candidates": [_product_out(product) for product in dict.fromkeys(
+                      near[pk] for pk in row.candidates if pk in near)]}
                  for row in rows],
     }  # fmt: skip
 
@@ -1037,7 +1112,7 @@ def decide_price_row(*, row_id: int, product_id: int | None, user, request=None)
             raise ApiProblem(404, "not_found")
         product = None
         if product_id is not None:
-            product = _on_sale().filter(pk=product_id).first()
+            product = order_products([product_id]).get(product_id)
             if product is None:
                 raise ApiProblem(422, "bad_product")
         PriceLink.objects.update_or_create(

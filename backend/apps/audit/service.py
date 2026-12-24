@@ -3,7 +3,7 @@
 import ipaddress
 
 from django.conf import settings
-from django.db.models import CharField, Q
+from django.db.models import CharField, Max, Q
 from django.db.models.functions import Cast
 
 from apps.accounts.permissions import sections_of
@@ -126,6 +126,17 @@ def marked(actions, model, ids, key: str) -> set[int]:
         data__has_key=key,
     )
     return {int(pk) for pk in rows.values_list("object_id", flat=True)}
+
+
+def last_at(model, ids, rules):
+    """Время последней записи об объектах ids. rules — (код, данные, которые в записи есть)."""
+    fit = Q(pk__in=[])
+    for action, data in rules:
+        fit |= Q(action=action, data__contains=data)
+    rows = AuditLog.objects.filter(
+        fit, object_type=model._meta.label_lower, object_id__in=[str(pk) for pk in ids]
+    )
+    return rows.aggregate(last=Max("created_at"))["last"]
 
 
 def history(obj, limit: int = 100) -> list[AuditLog]:

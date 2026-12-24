@@ -330,6 +330,45 @@ def test_party_from_the_exchange_is_used_before_the_bin(client, key, people, kin
     assert "client_new" not in task
 
 
+def test_a_buyer_deleted_in_1c_gets_no_document(client, key, people, kinds, shop, cafe):  # noqa: F811
+    """Бухгалтер убрал дубль покупателя, а карточка держала его ссылку: накладная шла на него."""
+    from apps.clients import dedup
+    from apps.clients import service as clients
+    from apps.clients.models import Client
+    from apps.ledger import service as ledger
+    from apps.ledger.models import Counterparty
+
+    cafe.bin, cafe.onec_ref = GOOD_BIN, REF
+    cafe.save()
+    assert ledger.buyer_ref(cafe) == REF  # обмен покупателя ещё не принёс: ссылка новая
+    dead = Counterparty.objects.create(onec_ref=REF, name="x", bin=GOOD_BIN, client=cafe)
+    assert ledger.buyer_ref(cafe) == REF
+    Counterparty.objects.filter(pk=dead.pk).update(is_active=False)
+    alive = Counterparty.objects.create(onec_ref=NEW_PARTY, name="x", bin=GOOD_BIN, client=cafe)
+    assert ledger.buyer_ref(cafe) == NEW_PARTY
+    # Живого нет: коннектор найдёт или создаст покупателя по БИН, карточка получит новую ссылку.
+    alive.delete()
+    order = confirmed(client, people, kinds, shop, cafe)
+    press(client, order["id"])
+    task = connector(client, key, TASKS).json()["tasks"][0]
+    assert (task["client"], task["client_new"]["id"]) == ("", cafe.pk)
+    # Пока 1С создавала покупателя, карточку слили с другой: ссылка приходит в общую.
+    common = Client.objects.create(name="Общая", name_key="общая")
+    dedup.merge(common, cafe)
+    connector(client, key, f"{TASKS}/{task['id']}",
+              {"ref": REF, "number": "7", "client": NEW_PARTY})  # fmt: skip
+    common.refresh_from_db()
+    assert common.onec_ref == NEW_PARTY
+    # Запоздалый ответ живую ссылку не меняет, ссылку на удалённого — меняет.
+    assert clients.set_onec_ref(cafe.pk, "late") is False
+    Counterparty.objects.create(onec_ref=NEW_PARTY, name="x")
+    assert clients.set_onec_ref(cafe.pk, "late") is False
+    Counterparty.objects.filter(onec_ref=NEW_PARTY).update(is_active=False)
+    assert clients.set_onec_ref(cafe.pk, "late") is True
+    common.refresh_from_db()
+    assert common.onec_ref == "late"
+
+
 def test_client_with_a_ref_keeps_it_whatever_the_connector_says(client, key, ordered, cafe):  # noqa: F811
     press(client, ordered["id"])
     task = connector(client, key, TASKS).json()["tasks"][0]

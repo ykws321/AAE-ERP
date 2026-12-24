@@ -3044,6 +3044,13 @@ def client_stopped(client_id: int) -> bool:
     return any(openers.stopped(row) for row in rows)
 
 
+def stopped_at(client_id: int) -> datetime | None:
+    """Когда клиент последний раз просил не писать ему. Не просил — None."""
+    rows = Dialog.objects.filter(client_id=client_id, is_personal=False, is_staff=False)
+    asked = Stop.objects.filter(contact__in={openers.contact(row) for row in rows})
+    return asked.aggregate(last=Max("created_at"))["last"]
+
+
 def replied_after(pairs) -> set[int]:
     """Диалоги, где клиент написал после рассылки. pairs — (диалог, время рассылки).
 

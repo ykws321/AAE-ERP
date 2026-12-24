@@ -10,10 +10,12 @@ import { t } from "../strings";
 import type { Client, Deal, Merge } from "../types";
 import { afterMove, problemText, useAgain } from "../hooks";
 import { cardName, freshFacts, nameText } from "../dialogName";
-import { ErrorLine, Modal, Reading } from "../ui";
+import { ErrorLine, Modal, NoteLine, Reading } from "../ui";
+import type { Note } from "../ui";
 import { cardDeals } from "../care";
 import { stageName } from "../deals";
 import ClientForm from "./ClientForm";
+import ClientName from "./ClientName";
 import DealWindow from "./DealWindow";
 import WriteButton from "./WriteButton";
 import PhoneLink from "./PhoneLink";
@@ -55,6 +57,9 @@ export default function ClientCard(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [consentError, setConsentError] = useState("");
+  // Отмена слияния вернула карточку: её акты, факты и заказы у этой больше не стоят.
+  const [note, setNote] = useState<Note>(null);
+  const [split, setSplit] = useState(0);
 
   // Карточки, которые слиты в эту карточку. Ошибка здесь не мешает карточке.
   useEffect(() => {
@@ -145,9 +150,13 @@ export default function ClientCard(props: {
   async function undo(merge: Merge) {
     setBusy(true);
     setError("");
+    setNote(null);
     try {
       await postJson(`/api/v1/clients/merges/${merge.id}/undo`);
       props.onChange(await getJson<Client>(`/api/v1/clients/${client.id}`));
+      setNote({ ok: true, text: t.clients.merges.back(nameText(merge.name)) });
+      setSplit((value) => value + 1);
+      setTurn((value) => value + 1);
     } catch (problem) {
       // Слияние уже отменил другой человек: карточка показывает его сразу.
       const fresh = await afterMove(problem, () => getJson<Client>(`/api/v1/clients/${client.id}`));
@@ -351,7 +360,7 @@ export default function ClientCard(props: {
       )}
       {seesOrders && <OrdersPart clientId={client.id} turn={turn} onOpen={setOrderOpen} />}
       {/* Внесли БИН — карточка связалась с покупателем 1С: оба блока 1С читаются заново. */}
-      {seesOrders && <SalesPart key={`sales-${client.bin}`} clientId={client.id} />}
+      {seesOrders && <SalesPart key={`sales-${client.bin}-${split}`} clientId={client.id} />}
       <CarePart
         me={props.me}
         clientId={client.id}
@@ -366,10 +375,10 @@ export default function ClientCard(props: {
       />
       {/* Лид без БИН: заказов и покупателя 1С у него нет, сверять нечего (T62, круг 73). */}
       {props.me.actions.includes("clients.act") && !(client.lead && !client.bin) && (
-        <ActPart key={`act-${client.bin}`} clientId={client.id} />
+        <ActPart key={`act-${client.bin}-${split}`} clientId={client.id} />
       )}
       {/* Сначала работа с клиентом, потом то, что меняют редко: профиль и согласие (T62). */}
-      <ProfilePart clientId={client.id} canEdit={props.canEdit} />
+      <ProfilePart key={`profile-${split}`} clientId={client.id} canEdit={props.canEdit} />
       <section className="card-part consent-part">
         <h3>{card.consent}</h3>
         <p className="muted">
@@ -409,7 +418,9 @@ export default function ClientCard(props: {
             {merges.map((merge) => (
               <li key={merge.id}>
                 <span>
-                  <b>{merge.name}</b>
+                  <b>
+                    <ClientName id={merge.back ?? null} name={merge.name} />
+                  </b>
                   <small>
                     {[
                       merge.city,
@@ -424,8 +435,11 @@ export default function ClientCard(props: {
                       .filter(Boolean)
                       .join(DOT)}
                   </small>
+                  {props.canUndo && !merge.undone && merge.first && (
+                    <small className="muted">{t.clients.merges.later(nameText(merge.first))}</small>
+                  )}
                 </span>
-                {props.canUndo && !merge.undone && (
+                {props.canUndo && !merge.undone && !merge.first && (
                   <button
                     className="link"
                     type="button"
@@ -441,6 +455,7 @@ export default function ClientCard(props: {
           {props.canUndo && merges.some((merge) => !merge.undone) && (
             <p className="form-hint">{t.clients.merges.hint}</p>
           )}
+          <NoteLine note={note} />
           {error && <ErrorLine text={error} />}
         </section>
       )}

@@ -10,11 +10,14 @@ import itertools
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 
+from django.apps import apps as project
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
-from apps.audit.service import record
+from apps.accounts.permissions import has_action
+from apps.audit.service import last_at, record
 from config.errors import ApiProblem
 from config.text import fold
 from config.undo import need_undo
@@ -201,10 +204,10 @@ def scan(*, actor=None, request=None) -> dict:
 
 
 def _snapshot(client: Client) -> dict:
-    data = model_to_dict(client)
-    data["created_at"] = client.created_at.isoformat()
-    for name in ("last_contact_on", "next_contact_on"):
-        data[name] = data[name].isoformat() if data[name] else None
+    data = {**model_to_dict(client), "created_at": client.created_at}
+    # Дату и время JSON не хранит: карточку с согласием на рассылку слить было нельзя (T62).
+    for name, value in data.items():
+        data[name] = value.isoformat() if hasattr(value, "isoformat") else value
     data["contacts"] = list(client.contacts.values("phone", "kind", "name", "is_primary"))
     data["aliases"] = list(client.aliases.values_list("source_key", flat=True))
     return data
@@ -261,8 +264,10 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
         ClientAlias.objects.bulk_create(
             [ClientAlias(client=kept, source_key=key) for key in keys - known]
         )
-        _settle(absorbed, kept)
+        settled = _settle(absorbed, kept)
         moved = _move_related(absorbed, kept)
+        apart = _move_answers(absorbed, kept)  # после переноса: у общей карточки все менеджеры
+        consent = _settle_consent(kept, absorbed)
         MergeRecord.objects.create(
             kept=kept,
             absorbed_id=absorbed.pk,
@@ -270,7 +275,14 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
             reasons=list(reasons),
             auto=auto,
             merged_by=actor if getattr(actor, "is_authenticated", False) else None,
-            kept_before={**before, "added_lines": added, "moved": moved},
+            kept_before={
+                **before,
+                "added_lines": added,
+                "moved": moved,
+                "settled": settled,
+                "apart": apart,
+                "consent": consent,
+            },
         )
         absorbed_id = absorbed.pk
         mark = {service.REPLACED: True} if service.replaced_managers([absorbed_id]) else {}
@@ -286,19 +298,152 @@ def merge(kept: Client, absorbed: Client, *, reasons=(), auto=False, actor=None,
     return kept
 
 
-def _settle(source: Client, target: Client) -> None:
-    """Строки, которых у клиента только 1 (ритм, условия, профиль, 1 рассылка, 1 ожидание).
-
-    Есть у обеих карточек — модуль-хозяин решает, что остаётся (T62)."""
-    # Эти модули зовут клиентов: импорт при вызове.
+def _hosts() -> dict:
+    """Модули, у которых есть строки «1 на клиента». Они зовут клиентов: импорт при вызове."""
     from apps.agent import profiles
     from apps.campaigns import service as campaigns
     from apps.deals import service as deals
     from apps.demand import service as demand
+    from apps.onec import service as onec
     from apps.orders import service as orders
 
-    for module in (orders, deals, campaigns, demand, profiles):
-        module.join_clients(source.pk, target.pk)
+    return {"orders": orders, "deals": deals, "campaigns": campaigns, "demand": demand,
+            "profiles": profiles, "onec": onec}  # fmt: skip
+
+
+def _settle(source: Client, target: Client) -> dict:
+    """Строки, которых у клиента только 1 (ритм, условия, профиль, 1 рассылка, 1 ожидание).
+
+    Есть у обеих карточек — модуль-хозяин решает, что остаётся (T62). Ответ: что модуль вернёт
+    карточке при отмене слияния (split_clients)."""
+    answers = {name: host.join_clients(source.pk, target.pk) for name, host in _hosts().items()}
+    return {name: data for name, data in answers.items() if data}
+
+
+# Отказ от рассылок: слово «стоп» клиента и отметка сотрудника в карточке.
+REFUSED = (("clients.consent_dropped", {}), ("clients.consent_changed", {"consent": False}))
+NO_CONSENT = {"mailing_consent": False, "mailing_consent_at": None, "mailing_consent_by": None}
+
+
+def _refused_at(card: Client, *others: int) -> list:
+    """Когда клиент отказался от рассылок: «стоп» в диалогах карточки, отметка в ней самой, в
+    карточках others и в тех, что слиты в неё раньше: их записи журнала стоят на их номерах."""
+    from apps.channels import service as channels  # каналы зовут клиентов: импорт при вызове
+
+    older = MergeRecord.objects.filter(kept_id=card.pk, undone_at=None)
+    ids = [card.pk, *others, *older.values_list("absorbed_id", flat=True)]
+    said = [channels.stopped_at(card.pk), last_at(Client, ids, REFUSED)]
+    return [when for when in said if when]
+
+
+def _settle_consent(kept: Client, absorbed: Client) -> list:
+    """Согласие на рассылку: верно последнее слово клиента, на какой бы карточке оно ни стояло.
+
+    Раньше согласие убранной карточки пропадало, а «стоп» на её номере общую не останавливал.
+    Ответ: согласие после слияния — отмена вернёт прежнее, если его никто не менял."""
+    given = [card for card in (kept, absorbed) if card.mailing_consent]
+    if given:
+        last = max(given, key=_agreed_at)
+        # Диалоги обеих карточек уже у общей.
+        refused = any(when > _agreed_at(last) for when in _refused_at(kept, absorbed.pk))
+        values = NO_CONSENT if refused else {name: getattr(last, name) for name in NO_CONSENT}
+        _write_consent(kept, values)
+    return _consent_of(kept)
+
+
+def _split_consent(kept: Client, restored: Client, entry: MergeRecord, **who) -> None:
+    """Отмена слияния: у каждой карточки своё прежнее согласие. Клиент отказался, пока карточка
+    была общей, — отказ верен для обеих; согласие, которое дали позже, остаётся у общей."""
+    before = entry.kept_before
+    now = _consent_of(kept)
+    if now == before["consent"]:
+        _write_consent(kept, {"mailing_consent": before["mailing_consent"],
+                              "mailing_consent_at": before["mailing_consent_at"],
+                              "mailing_consent_by": before["mailing_consent_by"]})  # fmt: skip
+    elif not now[0]:  # отказ мог прийти и с другой общей карточкой: её запись — не здесь
+        _write_consent(restored, NO_CONSENT)
+    common = last_at(Client, [kept.pk], REFUSED)
+    since = [common] if common and common >= entry.created_at else []
+    for card in (kept, restored):
+        card.refresh_from_db()
+        if card.mailing_consent:
+            if any(when > _agreed_at(card) for when in (*since, *_refused_at(card))):
+                _write_consent(card, NO_CONSENT)
+    if since:
+        # Отказ записан на общей карточке. Вернувшаяся его помнит: её прежнее слияние тоже отменят.
+        record("clients.consent_changed", obj=restored, data={"consent": False}, **who)
+
+
+def _agreed_at(card: Client):
+    return card.mailing_consent_at or card.created_at
+
+
+def _write_consent(card: Client, values: dict) -> None:
+    Client.objects.filter(pk=card.pk).update(**values)
+    card.refresh_from_db(fields=list(NO_CONSENT))
+
+
+def _consent_of(client: Client) -> list:
+    moment = client.mailing_consent_at
+    return [client.mailing_consent, moment.isoformat() if moment else None,
+            client.mailing_consent_by_id]  # fmt: skip
+
+
+def _spread(client_id: int, other_id: int, like: ClientPair) -> None:
+    """Ответ «разные» с другой карточки того же клиента. У новой пары 2 менеджера, а отвечал не
+    руководитель — ответ не переносим: такой вопрос решает руководитель (D-204)."""
+    pair = [Client.objects.filter(pk=pk).first() for pk in (client_id, other_id)]
+    if None in pair:
+        return
+    head = like.decided_by is not None and has_action(like.decided_by, "clients.merge")
+    if head or not _two_managers(*pair):
+        _set_apart(client_id, other_id, like)
+
+
+def _set_apart(client_id: int, other_id: int, like: ClientPair) -> None:
+    """Ответ «разные клиенты» о 2 карточках: кто и когда ответил — как в like."""
+    low, high = sorted([client_id, other_id])
+    ClientPair.objects.update_or_create(
+        low_id=low, high_id=high,
+        defaults={"score": like.score, "reasons": like.reasons,
+                  "status": ClientPair.Status.DIFFERENT, "decided_by_id": like.decided_by_id,
+                  "decided_at": like.decided_at},
+    )  # fmt: skip
+
+
+def _answers(client: Client) -> dict[int, ClientPair]:
+    """Карточки, о которых человек сказал «это другой клиент», чем client."""
+    rows = ClientPair.objects.filter(
+        Q(low=client) | Q(high=client), status=ClientPair.Status.DIFFERENT
+    )
+    return {row.high_id if row.low_id == client.pk else row.low_id: row for row in rows}
+
+
+def _move_answers(source: Client, target: Client) -> list[list]:
+    """Ответ «разные» об убранной карточке верен и для общей. База снимала его вместе с карточкой,
+    и CRM потом сама сливала тех, кого человек развёл (T62). Сами ответы хранит запись слияния."""
+    found = {pk: row for pk, row in _answers(source).items() if pk != target.pk}
+    for pk, row in found.items():
+        _spread(target.pk, pk, row)
+    return [
+        [pk, row.decided_by_id, row.decided_at.isoformat() if row.decided_at else None]
+        for pk, row in sorted(found.items())
+    ]
+
+
+def _return_answers(kept: Client, restored: Client, entry: MergeRecord) -> None:
+    """Отмена слияния. Карточка получает свои ответы «разные» и те, что дали общей карточке."""
+    for pk, who, when in (entry.kept_before or {}).get("apart") or []:
+        row = ClientPair(score=1.0, reasons=[], decided_by_id=who, decided_at=when)
+        other = service.joined_to(pk)
+        if other != pk:  # другую карточку слили: пара новая, правило о 2 менеджерах — тоже
+            if other not in (kept.pk, restored.pk):
+                _spread(restored.pk, other, row)
+        elif Client.objects.filter(pk=pk).exists():
+            _set_apart(restored.pk, pk, row)
+    for pk, row in _answers(kept).items():
+        if pk != restored.pk and row.decided_at and row.decided_at >= entry.created_at:
+            _spread(restored.pk, pk, row)
 
 
 def _refresh(*cards: Client) -> None:
@@ -317,6 +462,11 @@ def _relations():
             continue
         if relation.related_model._meta.app_label != "clients":  # свои таблицы ведёт само слияние
             yield relation.related_model, relation.field.name
+    # Акт сверки хранит номер клиента без внешнего ключа: слияние его не видело, и готовый акт
+    # пропадал из карточки и с экрана дня (T62).
+    yield project.get_model("onec", "ActTask"), "client_id"
+    # Прежние слияния убранной карточки: без них их уже не отменить.
+    yield MergeRecord, "kept"
 
 
 def _move_related(source: Client, target: Client, only: dict | None = None) -> dict:
@@ -328,7 +478,7 @@ def _move_related(source: Client, target: Client, only: dict | None = None) -> d
     moved = {}
     for model, name in _relations():
         key = f"{model._meta.label_lower}.{name}"
-        rows = model.objects.filter(**{name: source})
+        rows = model.objects.filter(**{name: source.pk})
         if only is not None:
             rows = rows.filter(pk__in=only.get(key, []))
         ids = list(rows.values_list("pk", flat=True))
@@ -336,7 +486,7 @@ def _move_related(source: Client, target: Client, only: dict | None = None) -> d
             continue
         try:
             with transaction.atomic():
-                model.objects.filter(pk__in=ids).update(**{name: target})
+                model.objects.filter(pk__in=ids).update(**{name: target.pk})
         except IntegrityError:
             # Пример: у обеих карточек открытая сделка в 1 воронке.
             raise ApiProblem(409, "merge_conflict") from None
@@ -345,7 +495,26 @@ def _move_related(source: Client, target: Client, only: dict | None = None) -> d
 
 
 def list_merges(client_id: int) -> list[MergeRecord]:
-    return list(MergeRecord.objects.filter(kept_id=client_id).select_related("merged_by"))
+    """Слияния карточки. У записи first — слияние, которое надо отменить раньше неё, back — номер
+    карточки, которую отмена вернула."""
+    rows = list(MergeRecord.objects.filter(kept_id=client_id).select_related("merged_by"))
+    ids = [row.absorbed_id for row in rows if row.undone_at]
+    alive = set(Client.objects.filter(pk__in=ids).values_list("pk", flat=True))
+    for row in rows:
+        row.first = _carrier(row, rows)
+        row.back = row.absorbed_id if row.undone_at and row.absorbed_id in alive else None
+    return rows
+
+
+def _carrier(entry: MergeRecord, rows: Iterable[MergeRecord]) -> MergeRecord | None:
+    """Слияние, с которым запись entry пришла в эту карточку: её приняла прежняя карточка.
+
+    Отменить entry раньше нельзя: телефоны и поля ушли бы не той карточке."""
+    for row in rows:
+        moved = (row.kept_before or {}).get("moved") or {}
+        if entry.pk in moved.get("clients.mergerecord.kept", []):
+            return row
+    return None
 
 
 def undo(record_id: int, *, actor=None, request=None) -> Client:
@@ -361,14 +530,17 @@ def undo(record_id: int, *, actor=None, request=None) -> Client:
             raise ApiProblem(404, "not_found")
         if entry.undone_at is not None:
             raise ApiProblem(409, "merge_undone")
+        if _carrier(entry, MergeRecord.objects.filter(kept_id=entry.kept_id)):
+            raise ApiProblem(409, "merge_order")
         kept = Client.objects.select_for_update().get(pk=entry.kept_id)
         snapshot = dict(entry.snapshot)
         before = entry.kept_before
-        names = {field.name for field in Client._meta.concrete_fields} - {"id", "created_at"}
+        names = {field.name: field.attname for field in Client._meta.concrete_fields
+                 if field.name not in ("id", "created_at")}  # fmt: skip
         free = not Client.objects.filter(pk=entry.absorbed_id).exists()
         restored = Client(
             id=entry.absorbed_id if free else None,
-            **{name: value for name, value in snapshot.items() if name in names},
+            **{names[name]: value for name, value in snapshot.items() if name in names},
         )
         restored.save(force_insert=True)
         Client.objects.filter(pk=restored.pk).update(created_at=snapshot["created_at"])
@@ -416,23 +588,22 @@ def undo(record_id: int, *, actor=None, request=None) -> Client:
 
         if before and before.get("moved"):
             _move_related(kept, restored, only=before["moved"])
+        for name, data in ((before or {}).get("settled") or {}).items():
+            _hosts()[name].split_clients(restored.pk, data)
+        # С этой строки карточки — разные клиенты: отказ одной на другую уже не действует.
+        who = actor if getattr(actor, "is_authenticated", False) else None
+        entry.undone_at, entry.undone_by = timezone.now(), who
+        entry.save(update_fields=["undone_at", "undone_by"])
+        if before and before.get("consent"):
+            _split_consent(kept, restored, entry, actor=actor, request=request)
         _refresh(kept, restored)
 
-        low, high = sorted([kept.pk, restored.pk])
-        ClientPair.objects.update_or_create(
-            low_id=low,
-            high_id=high,
-            defaults={
-                "score": 1.0,
-                "reasons": entry.reasons,
-                "status": ClientPair.Status.DIFFERENT,
-                "decided_by": actor if getattr(actor, "is_authenticated", False) else None,
-                "decided_at": timezone.now(),
-            },
+        _return_answers(kept, restored, entry)
+        _set_apart(
+            restored.pk,
+            kept.pk,
+            ClientPair(score=1.0, reasons=entry.reasons, decided_by=who, decided_at=timezone.now()),
         )
-        entry.undone_at = timezone.now()
-        entry.undone_by = actor if getattr(actor, "is_authenticated", False) else None
-        entry.save(update_fields=["undone_at", "undone_by"])
     record(
         "clients.merge_undone",
         actor=actor,

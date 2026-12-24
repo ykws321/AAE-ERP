@@ -279,6 +279,7 @@ def test_head_undoes_a_merge(client, make_user):
     assert [(m["id"], m["name"], m["auto"], m["by"], m["undone"]) for m in history] == [
         (entry.id, "ИП Сластена", False, "Алия Рахим", False)
     ]
+    assert history[0]["back"] is None
 
     undone = post_json(client, f"{CLIENTS}/merges/{entry.id}/undo")
     assert undone.status_code == 200, undone.content
@@ -301,12 +302,16 @@ def test_head_undoes_a_merge(client, make_user):
     # Система не спрашивает и не сливает эту пару снова.
     assert ClientPair.objects.get().status == ClientPair.Status.DIFFERENT
     assert post_json(client, f"{PAIRS}/scan").json() == {"merged": 0, "new_questions": 0, "open": 0}
-    assert client.get(f"{CLIENTS}/{kept.id}/merges").json()[0]["undone"] is True
+    after = client.get(f"{CLIENTS}/{kept.id}/merges").json()[0]
+    assert (after["undone"], after["back"]) == (True, gone.id)
     again = post_json(client, f"{CLIENTS}/merges/{entry.id}/undo")
     assert (again.status_code, again.json()) == (409, {"error": "merge_undone"})
     assert post_json(client, f"{CLIENTS}/merges/999999/undo").status_code == 404
     log = AuditLog.objects.get(action="clients.merge_undone")
     assert (log.actor, log.data) == (head, {"restored": gone.id, "merge": entry.id})
+    # Карточку потом удалили: ссылки на неё нет.
+    Client.objects.filter(pk=gone.id).delete()
+    assert client.get(f"{CLIENTS}/{kept.id}/merges").json()[0]["back"] is None
 
 
 def test_manager_sees_the_history_but_does_not_undo(client, make_user):

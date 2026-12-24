@@ -1215,8 +1215,8 @@ MUTATIONS = [
     ),
     (
         "apps/catalog/service.py",
-        "Q(product__duplicate_of_id__in=ids), stores\n",
-        "Q(product__duplicate_of_id__in=ids)\n",
+        "StockLine.objects.filter(stores, product_id__in=[*out, *mains])",
+        "StockLine.objects.filter(product_id__in=[*out, *mains])",
     ),
     ("apps/orders/service.py", "        elif short:", "        elif False:"),
     # Накладная 1С снимает резерв CRM только после среза 1С (A-025).
