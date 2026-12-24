@@ -1,12 +1,13 @@
 """Акт сверки по запросу менеджера (A-031, D-165): кнопка в карточке, задание коннектору, PDF."""
 
 import base64
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from django.utils import timezone
 
 from apps.audit.models import AuditLog
+from apps.clients.models import Client
 from apps.ledger.models import Counterparty
 from apps.onec.models import ActTask
 
@@ -94,8 +95,6 @@ def test_act_needs_a_1c_client_and_a_real_period(client, people, cafe):  # noqa:
 
 
 def test_act_is_for_the_sales_team_and_the_file_only_for_its_client(client, key, people, linked):  # noqa: F811
-    from apps.clients.models import Client
-
     chat.login(client, people["marketer"])  # раздел «Клиенты» есть, акта нет
     assert post_json(client, acts(linked), period()).status_code == 403
     assert client.get(act_state(linked)).status_code == 403
@@ -130,3 +129,59 @@ def test_forgotten_act_is_given_to_the_connector_again(client, key, people, link
     ActTask.objects.filter(pk=act["id"]).update(taken_at=timezone.now() - timedelta(hours=1))
     got = connector(client, key, TASKS).json()["tasks"]
     assert [row["id"] for row in got if row["kind"] == "act"] == [act["id"]]
+
+
+def news(client):
+    return client.get("/api/v1/today").json()["acts"]
+
+
+def test_answer_of_1c_waits_on_the_day_screen_of_the_one_who_asked(client, key, people, linked):  # noqa: F811
+    """Акт приходит через 5–15 минут: карточка закрыта, а клиент акта ждёт (T62)."""
+    chat.login(client, people["manager"])
+    act = post_json(client, acts(linked), period()).json()
+    assert act["fresh"] is False and news(client) == []  # 1С ещё не ответила
+    connector(client, key, TASKS)
+    answer_pdf(client, key, act["id"])
+    row = {"id": act["id"], "client_id": linked.pk, "client": linked.name, "status": "done",
+           "number": "00000000001", "error": ""}  # fmt: skip
+    assert news(client) == [row]
+    assert client.get(act_state(linked)).json()["items"][0]["fresh"] is True
+    assert news(client) == [row]  # чтение карточки строку не убирает: её убирает отметка
+
+    # Другой человек открыл ту же карточку: его строки нет, чужая остаётся.
+    chat.login(client, people["head"])
+    assert news(client) == []
+    assert client.get(act_state(linked)).json()["items"][0]["fresh"] is False
+    assert post_json(client, f"{acts(linked)}/seen").json() == {"seen": True}
+    chat.login(client, people["manager"])
+    assert news(client) == [row]
+
+    # Отметка другого клиента эту строку не трогает.
+    other = Client.objects.create(name="Чужой", name_key="чужой")
+    assert post_json(client, f"{acts(other)}/seen").status_code == 200
+    assert news(client) == [row]
+    # Следующий акт того же клиента ещё в 1С: отметка его не касается, ответ придёт потом.
+    second = post_json(client, acts(linked), period(days=5)).json()
+    assert post_json(client, f"{acts(linked)}/seen").json() == {"seen": True}
+    assert news(client) == []
+    assert client.get(act_state(linked)).json()["items"][1]["fresh"] is False
+    connector(client, key, TASKS)
+    connector(client, key, f"/api/v1/onec/acts/{second['id']}", {"error": "closed_period"})
+    assert [(row["status"], row["error"]) for row in news(client)] == [("failed", "closed_period")]
+    # Через 2 недели строка уже не новость.
+    ActTask.objects.update(done_at=timezone.now() - timedelta(days=15))
+    assert news(client) == []
+
+    chat.login(client, people["marketer"])
+    assert post_json(client, f"{acts(linked)}/seen").status_code == 403
+
+
+def test_act_period_ends_on_the_29th_of_february(client, people, linked, monkeypatch):  # noqa: F811
+    """В обычном году 29 февраля нет: сервер отвечал отказом 500 (T62)."""
+    noon = timezone.make_aware(datetime(2028, 3, 1, 12, 0))
+    monkeypatch.setattr(timezone, "now", lambda: noon)
+    monkeypatch.setattr(timezone, "localdate", lambda *args: date(2028, 3, 1))
+    ask = {"start": "2026-02-27", "end": "2028-02-29"}
+    chat.login(client, people["manager"])
+    assert post_json(client, acts(linked), ask).json() == {"error": "bad_period"}
+    assert post_json(client, acts(linked), {**ask, "start": "2026-02-28"}).status_code == 200

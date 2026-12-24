@@ -1255,7 +1255,8 @@ def dialogs(
     limit: int = PAGE,
 ):
     """Диалоги номеров сотрудника. kind: «leads» — лиды, «clients» — клиенты (S70), «waiting» —
-    клиент ждёт ответа, дольше всех ждёт первый: тот же счёт, что на экране дня (T62).
+    клиент ждёт ответа, дольше всех ждёт первый, «stuck» — сообщение не ушло: те же счёты, что на
+    экране дня (T62).
 
     Лид — диалог без карточки клиента или клиент с открытой сделкой лида, как у агента.
     Личный и служебный диалог не лид и не клиент: фильтр их убирает.
@@ -1266,6 +1267,8 @@ def dialogs(
         rows = rows.filter(channel_id=channel_id)
     if kind == "waiting":
         rows, order = _awaiting_answer(rows), ("last_sent", "id")
+    elif kind == "stuck":
+        rows = rows.filter(pk__in=_stuck_dialogs(user).values("pk"))
     elif kind:
         rows = rows.filter(is_personal=False, is_staff=False)
         lead = Q(client__isnull=True) | Q(client_id__in=deals.lead_client_ids())
@@ -1309,6 +1312,61 @@ def _awaiting_answer(rows):
         )
         .filter(last_direction=Message.Direction.IN)
     )
+
+
+STUCK = (Message.Status.FAILED, Message.Status.UNSURE)
+STUCK_DAYS = 30  # старше — уже история: клиенту ответили иначе или он ушёл
+
+
+def _stuck(rows=None):
+    """Сообщения человека, агента и автосообщения о заказе, которые не ушли (T62): причина
+    приходит через минуты, когда диалог уже закрыт. Рекламы здесь нет: о ней говорит кампания.
+
+    После отказа человек написал клиенту ещё раз, и сообщение ушло — он отказ видел."""
+    later = Message.objects.filter(
+        dialog=OuterRef("dialog"),
+        direction=Message.Direction.OUT,
+        status__in=Message.GONE,
+        sent_at__gt=OuterRef("sent_at"),
+    ).filter(Q(origin=Message.Origin.PHONE) | Q(author__isnull=False))
+    return (
+        (Message.objects.all() if rows is None else rows)
+        .filter(status__in=STUCK, sent_at__gte=timezone.now() - timedelta(days=STUCK_DAYS))
+        .filter(Q(author__isnull=False) | _by_crm())
+        .exclude(Exists(later))
+    )
+
+
+def _by_crm() -> Q:
+    """Написала CRM, а не человек: агент или автосообщение о заказе. Отвечает за них номер."""
+    return Q(origin=Message.Origin.AGENT) | Q(notice=True)
+
+
+def _stuck_dialogs(user):
+    """Диалоги, где сообщение не ушло и повторить его — дело этого человека: он писал сам или
+    отвечает за номер, с которого писала CRM. Кто видит все номера, видит и чужие отказы."""
+    rows = _stuck()
+    if not has_action(user, "chat.all"):
+        rows = rows.filter(Q(author=user) | (_by_crm() & Q(dialog__channel__owner=user)))
+    dialogs = visible_dialogs(user).filter(is_personal=False, is_staff=False)
+    return dialogs.filter(pk__in=rows.values("dialog"))
+
+
+def stuck_count(user) -> int:
+    """В скольких диалогах сообщение не ушло: экран дня. Столько же строк у «Не отправлено»."""
+    return _stuck_dialogs(user).count()
+
+
+def stuck_states(rows) -> dict[int, str]:
+    """Диалог → «failed» или «unsure»: метка строки в списке. 1 запрос на страницу."""
+    found: dict[int, str] = {}
+    # Личный диалог CRM не трогает: повторить сообщение в нём нельзя.
+    ids = [row.pk for row in rows if not row.is_personal]
+    marks = _stuck(Message.objects.filter(dialog__in=ids)).values_list("dialog_id", "status")
+    for dialog_id, status in marks:
+        if found.get(dialog_id) != Message.Status.FAILED:
+            found[dialog_id] = status
+    return found
 
 
 def unanswered(user, *, limit: int = 5) -> dict:
@@ -1682,6 +1740,11 @@ def study_dialog(dialog_id: int) -> tuple[Dialog | None, list[Message]]:
     if dialog is None or dialog.is_personal or dialog.is_staff:
         return None, []
     return dialog, list(dialog.messages.order_by("sent_at", "id"))
+
+
+def failed_messages():
+    """Номера сообщений, которые не ушли, — для условия в запросе другого модуля."""
+    return Message.objects.filter(status=Message.Status.FAILED, deleted="").values("pk")
 
 
 def message_states(ids) -> dict[int, str]:
@@ -2851,12 +2914,13 @@ def mailing_dialogs(channel_id: int, client_ids) -> dict[int, int]:
     return found
 
 
-def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True,
-                 subject: str = "") -> int:  # fmt: skip
+def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True, subject: str = "",
+                 notice: bool = False) -> int:  # fmt: skip
     """Сообщение рассылки или автосообщение встаёт в очередь номера.
 
     Запрет («стоп», пауза номера) — ApiProblem. wait_answer: клиент ждёт ответа менеджера —
-    сообщение ждёт (реклама). Сервисное сообщение о заказе идёт и в этом случае."""
+    сообщение ждёт (реклама). Сервисное сообщение о заказе идёт и в этом случае. notice — не
+    реклама, а сообщение о заказе или товаре клиента: его отказ виден на экране дня."""
     dialog = Dialog.objects.select_related("channel").filter(pk=dialog_id).first()
     if dialog is None:
         raise ApiProblem(404, "not_found")
@@ -2869,7 +2933,7 @@ def send_mailing(dialog_id: int, text: str, *, wait_answer: bool = True,
     mail_box = dialog.channel.kind == Channel.Kind.EMAIL
     extra = {"subject": subject[:255]} if subject and mail_box else {}
     with transaction.atomic():
-        message = _queue(_outgoing(None, dialog, text, opener=True, **extra))
+        message = _queue(_outgoing(None, dialog, text, opener=True, notice=notice, **extra))
     return message.pk
 
 
@@ -2972,6 +3036,12 @@ def client_dialog(client_id: int, channel_id: int | None = None) -> int | None:
         if not openers.stopped(dialog):
             return dialog.pk
     return None
+
+
+def client_stopped(client_id: int) -> bool:
+    """Клиент просил не писать ему: «стоп» стоит хотя бы у 1 его диалога."""
+    rows = Dialog.objects.filter(client_id=client_id, is_personal=False, is_staff=False)
+    return any(openers.stopped(row) for row in rows)
 
 
 def replied_after(pairs) -> set[int]:

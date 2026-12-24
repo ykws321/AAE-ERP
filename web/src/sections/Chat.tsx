@@ -1290,6 +1290,9 @@ export default function Chat({ me, start = FROM_MENU }: { me: Me; start?: ChatSt
                         </i>
                       )}
                       <small>
+                        {dialog.stuck && (
+                          <em className="row-lead stuck">{t.chatStatus[dialog.stuck]}</em>
+                        )}
                         {dialog.lead && <em className="row-lead">{t.chat.lead}</em>}
                         <span
                           className={`cat-dot ${labelClass(dialogLabel(channels?.items ?? [], dialog.channel_id))}`}

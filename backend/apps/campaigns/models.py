@@ -195,7 +195,8 @@ class ChainRun(models.Model):
     started_at = models.DateTimeField()
     step = models.PositiveSmallIntegerField(default=0)
     state = models.CharField(max_length=10, choices=State.choices, default=State.RUNNING)
-    # Что сделал каждый шаг: [{"step": 0, "did": "message", "at": "…", "reason": ""}].
+    # Что сделал каждый шаг: [{"step": 0, "did": "message", "at": "…", "reason": "",
+    # "message": 5}].
     log = models.JSONField(default=list)
     # Последнее сообщение цепочки: 1 рекламное сообщение в 7 дней считает и его.
     last_message_at = models.DateTimeField(null=True, blank=True)

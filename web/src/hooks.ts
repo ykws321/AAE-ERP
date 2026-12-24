@@ -340,16 +340,22 @@ export const CLAIMS_MS = 60_000;
 const CLAIMS_EVENT = "aae-claims";
 export const claimsMoved = () => void window.dispatchEvent(new Event(CLAIMS_EVENT));
 // Списки с претензиями под окном: шаг сделали или вернули — они читают себя заново.
-export function useClaimsMoved(reload: () => void) {
+export const useClaimsMoved = (reload: () => void) => useMoved(CLAIMS_EVENT, reload);
+// Ответ 1С по акту сверки человек увидел в карточке: строка уходит с экрана дня (T62).
+const ACTS_EVENT = "aae-acts";
+export const actsMoved = () => void window.dispatchEvent(new Event(ACTS_EVENT));
+export const useActsMoved = (reload: () => void) => useMoved(ACTS_EVENT, reload);
+
+function useMoved(event: string, reload: () => void) {
   const run = useRef(reload);
   useEffect(() => {
     run.current = reload;
   });
   useEffect(() => {
     const moved = () => run.current();
-    window.addEventListener(CLAIMS_EVENT, moved);
-    return () => window.removeEventListener(CLAIMS_EVENT, moved);
-  }, []);
+    window.addEventListener(event, moved);
+    return () => window.removeEventListener(event, moved);
+  }, [event]);
 }
 export function useClaimsWait(has: boolean): number {
   const [count, setCount] = useState(0);
@@ -504,6 +510,28 @@ export function useStaysAtEnd<T extends HTMLElement>(mark: unknown) {
     };
   }, [mark]);
   return list;
+}
+
+// Человек увидел блок: в длинной карточке он стоит ниже края экрана, и «прочитано» при её открытии
+// было бы неправдой (T62). Срабатывает 1 раз, пока on не сменится.
+export function useOnScreen<T extends HTMLElement>(on: boolean, run: () => void) {
+  const box = useRef<T>(null);
+  const call = useRef(run);
+  useEffect(() => {
+    call.current = run;
+  });
+  useEffect(() => {
+    if (!on || !box.current) return;
+    if (typeof IntersectionObserver === "undefined") return call.current();
+    const watch = new IntersectionObserver((rows) => {
+      if (!rows.some((row) => row.isIntersecting)) return;
+      watch.disconnect();
+      call.current();
+    });
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [on]);
+  return box;
 }
 
 // Строка раскрылась под кнопкой: у нижнего края экрана новое уходило под меню, и казалось, что

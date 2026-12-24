@@ -38,5 +38,18 @@ export function troubleText(trouble: NonNullable<RoleDay["troubles"]>[number]): 
   if (trouble.kind === "disk") return t.roleDay.diskLow(t.chat.size(trouble.free ?? 0));
   if (trouble.kind === "jobs") return t.roleDay.jobsSilent(formatMoment(trouble.at));
   if (trouble.kind === "certificate") return t.roleDay.certificateEnds(formatDate(trouble.at));
+  if (trouble.kind === "site_leads") return t.roleDay.siteSilent(formatMoment(trouble.at));
+  if (trouble.kind === "summary") return t.roleDay.summaryFailed;
+  if (trouble.kind === "job_fails") {
+    const names = (trouble.jobs ?? []).map((kind) => t.jobKinds[kind] ?? kind);
+    return t.roleDay.jobFails(names, formatMoment(trouble.at));
+  }
   return trouble.at ? t.roleDay.backupOld(formatMoment(trouble.at)) : t.roleDay.backupNever;
+}
+
+// Куда ведёт строка: раздел, представление и имя кнопки. Сертификат чинят не в CRM.
+export function troublePlace(kind: string): [section: string, view: string, name: string] | null {
+  if (kind === "certificate") return null;
+  if (kind === "site_leads") return ["site", "leads", t.menu.site];
+  return ["console", kind === "summary" ? "summary" : "health", t.menu.console];
 }

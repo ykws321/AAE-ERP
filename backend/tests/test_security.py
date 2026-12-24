@@ -149,10 +149,10 @@ def test_every_route_needs_a_session_or_a_service_key():
 # Маршрут с номером объекта, который не спрашивает, чей объект: объект общий по решению
 # или вход — ключ службы. Новый маршрут без request.user попадает сюда только с причиной.
 # GET /clients/{client_id} здесь нет: база клиентов общая (D-174), но имя менеджера чужого
-# клиента маршрут отдаёт только тому, кто видит все сделки (test_client_facts).
+# клиента маршрут отдаёт только тому, кто видит все сделки (test_client_facts). Акты сверки
+# (GET …/act-state) тоже общие: сотрудник нужен маршруту, чтобы сказать, видел ли он ответ 1С.
 SHARED = {
     "GET /clients/{client_id}/merges": "база клиентов общая",
-    "GET /clients/{client_id}/act-state": "база клиентов общая; право clients.act",
     "GET /clients/{client_id}/acts/{act_id}/file": "база клиентов общая; право clients.act",
     "GET /agent/clients/{client_id}/profile": "профиль — часть общей карточки клиента",
     "GET /prospects/criteria/{criteria_id}": "поиск компаний общий для отдела",

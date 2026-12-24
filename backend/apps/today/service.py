@@ -15,6 +15,7 @@ from apps.backups import service as backups
 from apps.campaigns import service as campaigns
 from apps.channels import service as channels
 from apps.claims import service as claims
+from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.demand import service as demand
 from apps.jobs import service as jobs
@@ -23,6 +24,7 @@ from apps.orders import service as orders
 from apps.payments import service as payments
 from apps.plans import service as plans
 from apps.reports import service as reports
+from apps.summary import service as summary
 from apps.website import service as website
 from config import certificate
 
@@ -39,19 +41,27 @@ def day(user) -> dict:
     if sales:
         out["dialogs"] = channels.unanswered(user)
         out["drafts"] = agent.ready_drafts(user)
+        out["stuck"] = channels.stuck_count(user)
         # Лист ожидания (S35): товар пришёл, клиенту ещё не сообщили.
         out["arrived"] = demand.arrived_count(user)
         out["asks"] = demand.asks_count(user)
     # Решение по претензии принято, а клиент о нём не знает (D-257).
     if has_action(user, "claims.create"):
         out["answers"] = claims.answers(user)
+    if has_action(user, "clients.act"):
+        out["acts"] = _acts(user)
     money = reports.headline(user)
     if money:
         out["money"] = money
     if has_action(user, "orders.documents"):
         out["exchange"] = onec.exchange_state()
-    if "console" in sections_of(user):
-        out["troubles"] = [*backups.troubles(), *jobs.troubles(), *certificate.troubles()]
+    seen = sections_of(user)
+    if "console" in seen:
+        out["troubles"] = [*backups.troubles(), *jobs.troubles(), *certificate.troubles(),
+                           *summary.troubles()]  # fmt: skip
+    # Заявки с сайта не приходят: это видит и директор, а не только владелец платформы (T62).
+    if "site" in seen:
+        out["troubles"] = [*out.get("troubles", []), *website.troubles()]
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.
     if has_action(user, "payments.check"):
         out["payments"] = payments.attention(user)
@@ -92,3 +102,14 @@ def day(user) -> dict:
         # Лист ожидания: открытые записи и отметки склада «Товара нет» (S35, D-141).
         out["waiting"] = len(demand.waiting_clients(MISSING_DAYS))
     return out
+
+
+def _acts(user) -> list[dict]:
+    """Ответы 1С по актам сверки, которые этот человек просил и ещё не видел."""
+    rows = onec.act_news(user)
+    names = clients.names(row.client_id for row in rows)
+    return [
+        {"id": row.pk, "client_id": row.client_id, "client": names[row.client_id],
+         "status": row.status, "number": row.onec_number, "error": row.error}
+        for row in rows if row.client_id in names
+    ]  # fmt: skip

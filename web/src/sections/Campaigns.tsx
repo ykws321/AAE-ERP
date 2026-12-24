@@ -469,10 +469,13 @@ function CampaignEditor(props: {
 }
 
 function Results({ results, going }: { results: CampaignResults; going: boolean }) {
-  if (results.sent === 0) return <p className="muted">{going ? c.noResults : c.nothingSent}</p>;
+  // Все сообщения не ушли: «результат появится» было бы неправдой (T62).
+  if (results.sent === 0 && !results.lost)
+    return <p className="muted">{going ? c.noResults : c.nothingSent}</p>;
   const shown = METRICS.filter(([key]) => {
     if (key === "control_conversion" || key === "effect") return results.control > 0;
     if (key === "skipped") return results.skipped > 0;
+    if (key === "lost") return (results.lost ?? 0) > 0;
     return true;
   });
   return (
@@ -961,7 +964,7 @@ function AutoMessages({ setup }: { setup: CampaignSetup }) {
               <small className="num">
                 {[
                   row.drafts === null
-                    ? c.autoStats(row.sent, row.skipped, data.days)
+                    ? c.autoStats(row.sent, row.skipped, data.days, row.lost)
                     : c.autoDrafts(row.drafts, data.days),
                   row.ads ? c.autoAds : "",
                   row.channel,

@@ -610,13 +610,21 @@ ACT_YEARS = 2
 ACT_ERRORS = {"client_not_in_onec", "no_organization", "closed_period", "onec_refused"}
 
 
+def _years_before(day: date, years: int) -> date:
+    """Тот же день раньше на years лет. 29 февраля в обычный год — 28-е."""
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:
+        return day.replace(year=day.year - years, day=28)
+
+
 def request_act(client_id: int, client_ref: str, start: date, end: date, *, user,
                 request=None) -> ActTask:  # fmt: skip
     """Задание «акт сверки» для коннектора. Акт уже в работе — отдаёт его, второго нет."""
     today = timezone.localdate()
     if not client_ref:
         raise ApiProblem(422, "client_not_in_onec")
-    if start > end or end > today or start < end.replace(year=end.year - ACT_YEARS):
+    if start > end or end > today or start < _years_before(end, ACT_YEARS):
         raise ApiProblem(422, "bad_period")
     alive = [ActTask.Status.QUEUED, ActTask.Status.TAKEN]
     try:
@@ -637,6 +645,27 @@ ACTS_SHOWN = 5
 def acts_of(client_id: int, limit: int = ACTS_SHOWN) -> list[ActTask]:
     """Последние акты сверки клиента: новые первыми."""
     return list(ActTask.objects.filter(client_id=client_id).order_by("-id")[:limit])
+
+
+ACT_NEWS_DAYS = 14
+
+
+def act_news(user) -> list[ActTask]:
+    """Ответы 1С по актам, которые просил этот человек и ещё не видел: экран дня (T62).
+
+    Акт приходит через 5–15 минут: карточка клиента уже закрыта, а клиент акта ждёт."""
+    since = timezone.now() - timedelta(days=ACT_NEWS_DAYS)
+    return list(_answered_acts(user).filter(done_at__gte=since).order_by("done_at", "id")[:10])
+
+
+def see_acts(user, client_id: int) -> None:
+    """Человек открыл карточку клиента: ответы 1С по его актам он видит."""
+    _answered_acts(user).filter(client_id=client_id).update(seen_at=timezone.now())
+
+
+def _answered_acts(user):
+    ready = (ActTask.Status.DONE, ActTask.Status.FAILED)
+    return ActTask.objects.filter(created_by=user, seen_at=None, status__in=ready)
 
 
 def _take_acts() -> list[dict]:

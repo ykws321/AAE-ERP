@@ -263,6 +263,22 @@ def mark_told(waiting_id: int) -> bool:
     return True
 
 
+def not_told(waiting_id: int) -> bool:
+    """Автосообщение о приходе не ушло (T62): клиент о товаре не знает, запись снова «пришёл»."""
+    with transaction.atomic():
+        row = (
+            Waiting.objects.select_for_update()
+            .filter(pk=waiting_id, state=Waiting.State.DONE, closed_by=None)
+            .first()
+        )
+        if row is None:
+            return False
+        row.state, row.closed_at = Waiting.State.ARRIVED, None
+        row.save(update_fields=["state", "closed_at"])
+    record("demand.waiting_reopened", obj=row, data={"by": "auto_message"})
+    return True
+
+
 # ---------- Упущенный спрос ----------
 
 

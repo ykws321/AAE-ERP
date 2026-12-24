@@ -1136,6 +1136,7 @@ function LeadsPart({ state }: { state: SiteState }) {
   const [again, retry] = useAgain(setError);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
+  const [polled, setPolled] = useState({ at: state.leads_at, error: state.leads_error });
   useEffect(() => {
     getJson<SiteLead[]>(`${API}/leads`)
       .then(setLeads)
@@ -1144,10 +1145,14 @@ function LeadsPart({ state }: { state: SiteState }) {
   const poll = () => {
     setBusy(true);
     setNote(null);
-    postJson<{ new: number; leads: SiteLead[] }>(`${API}/leads/poll`)
+    postJson<{ new: number; leads: SiteLead[]; at: string | null; error: string }>(
+      `${API}/leads/poll`,
+    )
       .then((answer) => {
         setLeads(answer.leads);
-        setNote({ ok: true, text: s.leadsTaken(answer.new) });
+        setPolled({ at: answer.at, error: answer.error });
+        // Сайт не ответил: «Новых заявок нет» было бы неправдой (T62).
+        if (answer.new || !answer.error) setNote({ ok: true, text: s.leadsTaken(answer.new) });
       })
       .catch((problem) => setNote({ ok: false, text: problemText(problem) }))
       .finally(() => setBusy(false));
@@ -1164,17 +1169,13 @@ function LeadsPart({ state }: { state: SiteState }) {
       }
     >
       <NoteLine note={note} />
-      {state.leads_at && (
+      {polled.at && (
         <p className="muted">
-          {s.leadsAt} {formatMoment(state.leads_at)}
-          {state.leads_error && (
-            <>
-              {DOT}
-              {errorText(state.leads_error)}
-            </>
-          )}
+          {s.leadsAt} {formatMoment(polled.at)}
         </p>
       )}
+      {/* Отказ стоял серым в хвосте строки, а до первого ответа сайта не стоял вовсе (T62). */}
+      {polled.error && <ErrorLine text={errorText(polled.error)} />}
       {(error || !leads) && <Reading error={error} onRetry={retry} />}
       {leads && leads.length === 0 && <Empty title={s.leadsEmpty} />}
       <ul className="site-asks">

@@ -521,6 +521,32 @@ def test_results_count_orders_for_14_days_and_the_net_effect(client, people, lin
     assert result["variants"] == []  # 1 текст
 
 
+def test_results_do_not_count_messages_that_did_not_go(people, line, noon):
+    """Номер принял 4 сообщения, 1 не ушло: «Отправлено 4» было неправдой (T62)."""
+    campaign = Campaign.objects.create(name="Проба", segment="all", channel=line, text="Проба",
+                                       status="done", size=4, started_at=noon,
+                                       created_by=people["marketer"])  # fmt: skip
+    for number, status in enumerate(("read", "sent", "unsure", "failed")):
+        client = person(line, f"Проба {number}")
+        dialog = Dialog.objects.get(client=client)
+        message = Message.objects.create(dialog=dialog, remote_id=f"m{number}", direction="out",
+                                         origin="system", text="Проба", status=status,
+                                         sent_at=noon)  # fmt: skip
+        Recipient.objects.create(campaign=campaign, client=client, dialog_id=dialog.pk,
+                                 due_at=noon, state="sent", message_id=message.pk,
+                                 sent_at=noon)  # fmt: skip
+    result = service.results(campaign)
+    assert (result["sent"], result["lost"], result["delivered"]) == (3, 1, Decimal("33.3"))
+    # Число в списке и в окне — то же, что в результате.
+    assert service.out(campaign, people["marketer"])["sent"] == 3
+    assert [row.sent_count for row in service._rows()] == [3]
+    # Не ушло ни одно: делить не на что.
+    Message.objects.filter(remote_id__startswith="m").update(status="failed")
+    result = service.results(campaign)
+    assert (result["sent"], result["lost"], result["delivered"]) == (0, 4, None)
+    assert result["revenue_per_message"] is None
+
+
 def test_net_effect_subtracts_the_control_group(people, line, noon, run):
     campaign = Campaign.objects.create(name="Проба", segment="all", channel=line, text="Проба",
                                        status="done", size=2, control_size=2, started_at=noon,

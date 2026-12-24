@@ -154,6 +154,8 @@ class ActTask(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     taken_at = models.DateTimeField(null=True, blank=True)
     done_at = models.DateTimeField(null=True, blank=True)
+    # Тот, кто просил акт, увидел ответ 1С (T62): до этого он стоит на «Моём дне».
+    seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-id"]

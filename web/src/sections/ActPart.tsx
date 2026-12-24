@@ -4,7 +4,7 @@ import { FileText } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
 import { today } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { actsMoved, problemText, useAgain, useOnScreen } from "../hooks";
 import { t } from "../strings";
 import { windowSaved } from "../typed";
 import type { ClientAct } from "../types";
@@ -67,6 +67,13 @@ export default function ActPart(props: { clientId: number }) {
     }
   }
 
+  // Человек увидел ответ 1С: строка «Акты сверки» уходит с «Моего дня» (T62). Отказ — не беда:
+  // строка останется до следующего раза.
+  const fresh = Boolean(acts?.some((act) => act.fresh));
+  const list = useOnScreen<HTMLUListElement>(fresh, () => {
+    postJson(`${url}/seen`).then(actsMoved, () => undefined);
+  });
+
   const waiting = acts !== null && actWaiting(acts);
   return (
     <section className="card-part act-part">
@@ -106,7 +113,7 @@ export default function ActPart(props: { clientId: number }) {
       {(lost || !acts) && <Reading error={lost} onRetry={retry} />}
       {inOnec && acts && acts.length === 0 && <p className="muted">{a.empty}</p>}
       {acts && acts.length > 0 && (
-        <ul className="act-list">
+        <ul className="act-list" ref={list}>
           {acts.map((act) => (
             <li key={act.id}>
               <span className="num">{actPeriod(act)}</span>

@@ -11,6 +11,7 @@ import io
 import json
 import re
 import secrets
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
@@ -131,7 +132,7 @@ def state(user) -> dict:
         "pushed_at": site.pushed_at,
         "push_error": site.push_error,
         "leads_at": site.leads_at,
-        "leads_error": site.leads_error,
+        "leads_error": _leads_error(site),
         "can_publish": has_action(user, "site.publish"),
         "can_settings": has_action(user, "site.settings"),
         "photos": list(Photo.objects.values_list("sha", flat=True)),
@@ -628,6 +629,40 @@ def take_leads() -> int:
             error = problem.code  # повтор опроса не даёт копию: заявка уже есть по номеру
     Site.objects.filter(pk=site.pk).update(leads_at=timezone.now(), leads_error=error)
     return new
+
+
+def poll_now() -> dict:
+    """Кнопка «Забрать заявки»: новые заявки и причина, если сайт не ответил. Раньше ответом на
+    отказ сайта было «Новых заявок нет» (T62)."""
+    new = take_leads()
+    site = get_site()
+    return {"new": new, "leads": leads(), "at": site.leads_at, "error": _leads_error(site)}
+
+
+def _leads_error(site: Site) -> str:
+    """Почему заявки не приходят. Без адреса или ключа CRM сайт не опрашивает и отказа не пишет:
+    ключ, который перестал читаться, выглядел как тихий день."""
+    if not site.url:
+        return "site_url_missing"
+    return site.leads_error if vault.get("site_key") else "site_key_missing"
+
+
+LEADS_SILENT = timedelta(minutes=30)
+
+
+def troubles() -> list[dict]:
+    """Беда для экрана дня (T62): заявки с сайта не приходят дольше 30 минут. Клиент оставил
+    телефон и ждёт звонка, а «Заявок нет» читалось как тихий день."""
+    site = Site.objects.filter(pk=1).first()
+    if site is None or not site.url:
+        return []
+    # Сайт ещё ни разу не отвечал: беда — только отказ. Отвечал — беда любая тишина: отказ, ключ,
+    # который не читается, служба заданий.
+    if site.leads_at is None:
+        silent = bool(site.leads_error)
+    else:
+        silent = site.leads_at < timezone.now() - LEADS_SILENT
+    return [{"kind": "site_leads", "free": None, "at": site.leads_at}] if silent else []
 
 
 @jobs.handler(LEADS_JOB, every=LEADS_EVERY)

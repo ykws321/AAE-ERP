@@ -10,7 +10,7 @@ from apps.audit.models import AuditLog
 from apps.campaigns import service
 from apps.campaigns.models import Chain, ChainRun
 from apps.channels import service as channels
-from apps.channels.models import Dialog, Message
+from apps.channels.models import Dialog, Message, Stop
 from apps.deals import service as deals
 from apps.deals.models import Deal, Task
 from apps.orders.models import Order
@@ -127,12 +127,44 @@ def test_a_message_the_system_may_not_send_becomes_a_task(people, line, noon, tu
     silent = person(line, "Магазин молчит", wrote=False)  # компания писала, клиент — нет
     no_consent = person(line, "Цех без согласия", consent=False)
     no_price = person(line, "Пекарня без типа цен")
-    rows = [deal(item, people["manager"]) for item in (silent, no_consent, no_price)]
-    assert turn(noon) == ["task", "task", "task"]
+    stopped = person(line, "Кафе «Стоп»")
+    dialog = Dialog.objects.get(client=stopped)
+    Stop.objects.create(contact=dialog.phone, dialog=dialog)
+    rows = [deal(item, people["manager"]) for item in (silent, no_consent, no_price, stopped)]
+    assert turn(noon) == ["task"] * 4
     reasons = [run.log[0]["reason"] for run in ChainRun.objects.order_by("deal_id")]
-    assert reasons == ["no_dialog", "no_consent", "no_price"]  # второго касания нет (D-129)
+    # второго касания нет (D-129)
+    assert reasons == ["no_dialog", "no_consent", "no_price", "client_stopped"]
     assert sent_texts(silent) == [] and sent_texts(no_price) == []
-    assert titles(rows[0])[0].startswith("Напишите клиенту сами (no_dialog): Ваши цены:")
+    # Причина стоит словами: раньше менеджер читал «(no_dialog)» (T62).
+    for row, why in zip(rows, ("он ещё не писал", "согласия", "цен в 1С нет", "просил не писать"),
+                        strict=True):  # fmt: skip
+        title = titles(row)[0]
+        assert why in title and title.endswith("Ваши цены: прайс") and "_" not in title
+    assert titles(rows[3])[0].startswith("Позвоните клиенту")  # просил не писать — не пишем
+
+
+def test_chain_message_that_did_not_go_becomes_a_task(people, line, noon, turn):  # noqa: F811
+    """Номер принял сообщение, а отправить не смог: шаг стоял сделанным, клиент молчал (T62)."""
+    chain([{"day": 0, "if": "always", "do": "message", "text": "Предложение"}])
+    cafe, bar = person(line, "Кафе"), person(line, "Бар")
+    rows = [deal(item, people["manager"]) for item in (cafe, bar)]
+    assert turn(noon) == ["message", "message"]
+    Message.objects.filter(dialog__client=cafe, origin="system").update(status="failed")
+    Message.objects.filter(dialog__client=bar, origin="system").update(status="unsure")
+    for minutes in (5, 10):  # задача 1, хотя обход идёт каждые 5 минут
+        turn(noon + timedelta(minutes=minutes))
+    assert [title.count("не ушло") for title in titles(rows[0])] == [1]
+    assert titles(rows[0])[0].startswith("Напишите клиенту сами.")
+    assert titles(rows[1]) == []  # не подтверждено: могло и дойти
+    # «Стоп» пришёл, пока сообщение стояло в очереди: писать такому клиенту задача не зовёт.
+    dialog = Dialog.objects.get(client=bar)
+    Stop.objects.create(contact=dialog.phone, dialog=dialog)
+    Message.objects.filter(dialog=dialog, origin="system").update(status="failed")
+    turn(noon + timedelta(minutes=15))
+    assert [title.split(":")[0] for title in titles(rows[1])] == ["Позвоните клиенту"]
+    reasons = [run.log[0]["reason"] for run in ChainRun.objects.order_by("deal_id")]
+    assert reasons == ["not_sent", "client_stopped"]
 
 
 def test_branch_goal_stop_and_the_weekly_limit(people, line, noon, turn):  # noqa: F811

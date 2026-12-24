@@ -258,6 +258,8 @@ class Message(models.Model):
     # Тема письма (S25). У сообщения WhatsApp темы нет.
     subject = models.CharField(max_length=255, blank=True)
     text = models.TextField(blank=True)
+    # Сообщение CRM клиенту о его заказе или товаре: не реклама. Не ушло — об этом надо знать (T62).
+    notice = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RECEIVED)
     # Причина состояния «ошибка»: код для экрана.
     fail_code = models.CharField(max_length=40, blank=True)
@@ -318,6 +320,14 @@ class Message(models.Model):
         constraints = [
             # Повтор вебхука не создаёт копию сообщения.
             models.UniqueConstraint(fields=["dialog", "remote_id"], name="channels_message_uniq")
+        ]
+        indexes = [
+            # Сообщения, которые не ушли (T62): их единицы, а экран дня ищет их каждую минуту.
+            models.Index(
+                fields=["dialog"],
+                condition=models.Q(status__in=["failed", "unsure"]),
+                name="channels_message_stuck",
+            )
         ]
 
     def __str__(self):

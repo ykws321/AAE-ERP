@@ -82,7 +82,14 @@ export function quietLists(day: Day): string[] {
 // День без дел у роли без списков: бухгалтер, директор (T62). Под числами экран молчал, и было
 // непонятно, дел нет или они не пришли. У отдела продаж пустые списки называет quietLists.
 export function nothingToday(role: RoleDay, orders: number): boolean {
-  const blocks = [role.sales, role.load, role.funnel, role.missing, role.payments];
+  const blocks = [
+    role.sales,
+    role.load,
+    role.funnel,
+    role.missing,
+    role.payments,
+    role.acts?.length,
+  ];
   // Блок закупа стоит и пустой: он сам говорит «Задач закупа нет».
   return orders === 0 && role.purchases == null && !blocks.some(Boolean);
 }

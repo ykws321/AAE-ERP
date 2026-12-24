@@ -10,6 +10,7 @@ export const STATUSES = ["draft", "approval", "running", "done", "stopped"] as c
 // Метрика результата → вид числа. Чистый эффект — разница конверсий в процентных пунктах.
 export const METRICS: [string, string][] = [
   ["sent", "count"],
+  ["lost", "count"],
   ["pending", "count"],
   ["delivered", "percent"],
   ["read", "percent"],
