@@ -160,3 +160,44 @@ class Setting(models.Model):
 
     def __str__(self):
         return self.key
+
+
+class Handover(models.Model):
+    """Передача работы (S48, D-302): что ушло, кому и как это вернуть.
+
+    away — на время: отпуск, болезнь. Работу возвращает руководитель в любой день. Передачу
+    насовсем возвращает только тот, кто её сделал, и в течение часа: он промахнулся.
+    """
+
+    # Пусто — сделки, у которых менеджера не было.
+    source = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="+"
+    )
+    target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    away = models.BooleanField("на время", default=False)
+    # Последний день отсутствия. Пусто — срок не знают.
+    until = models.DateField("до какого дня", null=True, blank=True)
+    # Номера записей по видам. У задачи — номер и прежний исполнитель.
+    items = models.JSONField(default=dict)
+    made_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    made_at = models.DateTimeField()
+    returned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    returned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "передача работы"
+        verbose_name_plural = "передачи работы"
+        indexes = [
+            models.Index(
+                fields=["source"],
+                condition=Q(away=True, returned_at=None),
+                name="deals_handover_away",
+            )
+        ]
+
+    def __str__(self):
+        return f"передача {self.source_id} → {self.target_id}"

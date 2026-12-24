@@ -71,6 +71,8 @@ def day(user) -> dict:
         # Экран закупщика стоял пустым: что пора заказать, было видно только в «Отчётах» (T62).
         if not sales:
             out["to_buy"] = reports.to_buy(user, TO_BUY)
+    if sales:
+        out["handovers"] = deals.handovers(user)
     if sales and has_action(user, "deals.all"):
         out["load"] = deals.load()
     approvals = {}

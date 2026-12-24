@@ -796,10 +796,14 @@ def alerts(user) -> list[Channel]:
 
 
 def _lead_owner(channel: Channel):
-    """Кто получает новый лид номера. Правило «по очереди» берёт того, кто ждал дольше всех."""
+    """Кто получает новый лид номера. Правило «по очереди» берёт того, кто ждал дольше всех.
+
+    Тот, кто передал работу на время, лидов не получает: клиент ждал бы его из отпуска (D-302)."""
     takers = {person.pk for person in deals.people()}
     if channel.lead_rule == Channel.LeadRule.OWNER:
-        return channel.owner if channel.owner_id in takers else None
+        owner = deals.cover(channel.owner)
+        return owner if owner is not None and owner.pk in takers else None
+    takers -= set(deals.away())
     if channel.lead_rule != Channel.LeadRule.TURN:
         return None
     row = (

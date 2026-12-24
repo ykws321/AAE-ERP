@@ -19,6 +19,15 @@ const workParts = (parts: [string, number][]) =>
     .map(([name, count]) => `${name}:\u00a0${count}.`)
     .join(" ");
 
+const workNames = (work: WorkParts): [string, number][] => [
+  ["Сделок", work.deals],
+  ["Задач", work.tasks],
+  ["Клиентов по ритму", work.rhythm],
+  ["Заказов", work.orders],
+  ["Клиентов ждут товар", work.waiting],
+  ["Заявок на образцы", work.samples],
+];
+
 export const t = {
   company: "AlmatyAgroExport",
   product: "CRM",
@@ -449,6 +458,10 @@ export const t = {
     owner_required: "Выберите ответственного сотрудника.",
     bad_owner: "Этот сотрудник не работает с клиентами.",
     same_owner: "Выберите другого сотрудника: работа уже у этого.",
+    owner_away:
+      "Этот сотрудник в\u00a0отпуске: его работу ведёт другой. Выберите другого человека.",
+    leave_nobody: "Этот сотрудник сейчас не\u00a0работает: передайте работу насовсем.",
+    handover_closed: "Работу уже вернули.",
     bad_funnel: "Такой воронки нет.",
     bad_source: "Такого источника нет.",
     deal_exists: "У клиента уже есть открытая сделка в этой воронке.",
@@ -1250,6 +1263,7 @@ export const t = {
     won: "Успех",
     reassigned: "Сделка передана",
     transferred: "Работа сотрудника передана",
+    returned: "Работа возвращена сотруднику",
     task_added: "Задача поставлена",
     task_done: "Задача сделана",
     task_reopened: "Задача возвращена",
@@ -1375,7 +1389,7 @@ export const t = {
       `Менеджер ${owner} не видит переписку с ${quoted(client)}: его нет на номере ${quoted(number)}. Добавьте его на номер.`,
     chatBlind: (owner: string, number: string, clients: number) =>
       `Менеджер ${owner} не видит переписку с клиентами своих сделок: ${formatCount(clients)}. Добавьте его на номер ${quoted(number)}.`,
-    freeAll: "Передать всех 1 менеджеру",
+    freeAll: "Раздать сразу всех",
     freeMore: (count: number) => `Показать ещё\u00a0${formatCount(count)}`,
     freeSince: (source: string, stage: string, moment: string) =>
       [source, `${stage} с\u00a0${moment}`].filter(Boolean).join(DOT),
@@ -1418,9 +1432,54 @@ export const t = {
     // Передача работы сотрудника (S48): сделки, задачи, клиенты по ритму, открытые заказы.
     transfer: "Передать",
     transferTitle: (name: string) => `Передать работу: ${name}`,
-    transferFree: "Передать сделки без менеджера",
-    transferFreeHint:
-      "Все эти сделки и их задачи уйдут 1 менеджеру. Чтобы раздать их разным людям, выберите менеджера у каждой сделки в «Отделе сегодня».",
+    // Раздача сделок без менеджера (D-303): нескольким людям поровну.
+    spread: "Раздать сделки без менеджера",
+    spreadHint:
+      "Отметьте, кому раздать. CRM делит сделки поровну. Клиента, с которым человек уже работает, получает он.",
+    spreadTo: "Кому раздать",
+    spreadNothing: "Сделок без менеджера уже нет.",
+    spreadEach: (least: number, most: number) =>
+      `Каждому сделок:\u00a0${least === most ? formatCount(least) : `${formatCount(least)}\u2013${formatCount(most)}`}.`,
+    spreadDo: "Раздать",
+    spreadDone: (people: { name: string; deals: number }[]) =>
+      `Роздано сделок. ${people.map((one) => `${one.name}:\u00a0${formatCount(one.deals)}`).join(", ")}.`,
+    spreadClosed: (name: string, count: number) =>
+      `${name} не\u00a0видит переписку. Клиентов:\u00a0${formatCount(count)}.`,
+    // Кому отдать: сколько у человека сделок сейчас. Отпускник работу не берёт.
+    taker: (name: string, deals: number, away: boolean) =>
+      `${name}${DOT}${away ? "в\u00a0отпуске" : `сделок:\u00a0${formatCount(deals)}`}`,
+    takerBlind: (count: number) => `не\u00a0видит переписку, клиентов:\u00a0${formatCount(count)}`,
+    // Передача на время (D-302).
+    leaveKind: "На\u00a0какой срок",
+    leaveKinds: { forever: "Насовсем", leave: "На\u00a0время: отпуск, болезнь" },
+    leaveKindHints: {
+      forever: "Сделки и клиенты остаются у\u00a0нового сотрудника.",
+      leave: "Новые лиды тоже идут тому, кто замещает. Потом работа возвращается 1\u00a0кнопкой.",
+    },
+    leaveUntil: "Последний день отсутствия",
+    leaveUntilHint: "Не\u00a0знаете\u00a0\u2014 оставьте пустым.",
+    // План и бонус идут владельцу заказа: на время отпуска это замещающий (T81).
+    leaveMoney:
+      "План и\u00a0бонус CRM считает тому, кто ведёт заказ. Заказ, закрытый за\u00a0время отпуска, останется у\u00a0замещающего.",
+    leaveOnly:
+      "Открытой работы у\u00a0сотрудника нет. На\u00a0время отпуска новые лиды пойдут замещающему.",
+    leaves: "Отпуска и\u00a0замены",
+    leaveRow: (target: string, since: string, until: string | null) =>
+      [`работу ведёт ${target}`, `с\u00a0${since}`, ...(until ? [`до\u00a0${until}`] : [])].join(
+        DOT,
+      ),
+    leaveOver: (until: string) =>
+      `Отпуск был до\u00a0${until}. Вернулся\u00a0\u2014 верните работу.`,
+    leaveBack: "Вернуть работу",
+    leaveBackOf: (name: string) => `Вернуть работу: ${name}`,
+    leaveBackDone: (name: string, work: WorkParts) =>
+      `Работа снова у\u00a0сотрудника: ${name}. ${workParts(workNames(work))}`.trim(),
+    leaveTarget: (name: string, until: string | null) =>
+      `Вы замещаете: ${name}${until ? `, до\u00a0${until}` : ""}. Сделки, заказы и\u00a0новые лиды этого сотрудника\u00a0\u2014 у\u00a0вас.`,
+    leaveSource: (name: string, until: string | null) =>
+      `Вы в\u00a0отпуске${until ? ` до\u00a0${until}` : ""}. Вашу работу ведёт ${name}. Вернёт её РОП: эта строка стоит и\u00a0у\u00a0него.`,
+    loadAway: "в\u00a0отпуске",
+    loadRest: (count: number) => `заказы, образцы, клиенты:\u00a0${formatCount(count)}`,
     // Части работы: ноль не пишем.
     transferWhat: (work: WorkParts) =>
       workParts([
@@ -1439,15 +1498,8 @@ export const t = {
     transferDo: "Передать работу",
     transferClosed: (count: number) =>
       `Клиентов, чью переписку новый сотрудник не видит: ${formatCount(count)}. Его нет на номере, куда они пишут. Добавьте его на номер.`,
-    transferDone: (work: WorkParts) =>
-      `Передано. ${workParts([
-        ["Сделок", work.deals],
-        ["Задач", work.tasks],
-        ["Клиентов по ритму", work.rhythm],
-        ["Заказов", work.orders],
-        ["Клиентов ждут товар", work.waiting],
-        ["Заявок на образцы", work.samples],
-      ])}`,
+    transferDone: (work: WorkParts) => `Передано. ${workParts(workNames(work))}`.trim(),
+    transferUndone: "Передача отменена: работа там, где была.",
     campaigns: "Кампании ждут утверждения",
     claims: "Претензии ждут решения",
     site: "Сайт ждёт публикации",
@@ -4556,6 +4608,14 @@ export const t = {
     skill: "Скилл",
     function: "Функция",
     circle: "Круг",
+    away: "На\u00a0время",
+    deals: "Сделок",
+    tasks: "Задач",
+    rhythm: "Клиентов по ритму",
+    orders: "Заказов",
+    waiting: "Клиентов ждут товар",
+    samples: "Заявок на образцы",
+    until: "До\u00a0какого дня",
     from: "Откуда",
     to: "Куда",
     review: "Оценка",
@@ -4868,6 +4928,7 @@ export const t = {
     "deals.outcome": "Итог звонка о возврате",
     "deals.reassigned": "Сделка передана",
     "deals.transferred": "Работа сотрудника передана",
+    "deals.returned": "Работа возвращена сотруднику",
     "deals.settings_changed": "Настройки воронок изменены",
     "deals.stage_changed": "Этап сделки изменён",
     "deals.task_added": "Задача добавлена",

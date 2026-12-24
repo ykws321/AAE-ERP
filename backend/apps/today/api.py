@@ -35,6 +35,9 @@ class LoadRow(Schema):
     open: int
     overdue: int
     today: int
+    # Отключённый: заказы, образцы и клиенты, которые остались за ним.
+    rest: int = 0
+    away: bool = False  # в отпуске: его работу ведёт другой
 
 
 class ClaimsWaiting(Schema):
@@ -129,6 +132,16 @@ class ActRow(Schema):
     error: str
 
 
+class HandoverRow(Schema):
+    id: int
+    source: str
+    target: str
+    role: str  # source — моя работа у другого, target — я замещаю, пусто — чужая
+    since: datetime
+    until: date | None
+    over: bool
+
+
 class DayOut(Schema):
     sales: bool
     # Плитки в виде панели «Отчёты»: key, kind, value (деньги приходят строкой).
@@ -157,6 +170,8 @@ class DayOut(Schema):
     # Проверка оплат (T32): строки без отметки и обещания на сегодня.
     payments: int | None = None
     load: list[LoadRow] | None = None
+    # Работа, переданная на время: отпуск, болезнь (D-302).
+    handovers: list[HandoverRow] | None = None
     approvals: Approvals | None = None
     # Месяц без плана (T62, круг 77): тому, кто составляет план.
     plan_missing: date | None = None

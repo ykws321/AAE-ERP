@@ -1,14 +1,17 @@
 import { useContext, useState } from "react";
 import { planView, tilePlace } from "../dayViews";
 import { stageName } from "../deals";
-import { formatCount, formatMoment, monthName, today } from "../format";
+import { postJson } from "../api";
+import { formatCount, formatDate, formatMoment, monthName, today } from "../format";
+import { refusal } from "../hooks";
 import { OpenDialog, OpenSection } from "../nav";
 import { formatMetric } from "../reports";
 import { t } from "../strings";
-import type { RoleDay } from "../types";
+import type { Leave, Moved, RoleDay } from "../types";
 import { nameText } from "../dialogName";
-import { Tiles } from "../ui";
-import { TransferWindow } from "./TransferWindow";
+import { FaultLine, NoteLine, Tiles } from "../ui";
+import type { Fault } from "../ui";
+import { NOBODY, TransferWindow } from "./TransferWindow";
 
 const r = t.roleDay;
 
@@ -286,13 +289,17 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
                       <span>
                         {row.name || t.day.free}
                         {!row.active && <small className="late"> {r.loadOff}</small>}
+                        {row.away && <small className="muted"> {r.loadAway}</small>}
                       </span>
+                      {(row.rest ?? 0) > 0 && (
+                        <small className="muted num">{r.loadRest(row.rest ?? 0)}</small>
+                      )}
                       <button
                         className="link"
                         type="button"
                         onClick={() => setFrom({ ...row, name: row.name || t.day.free })}
                       >
-                        {r.transfer}
+                        {row.user_id === NOBODY ? r.spreadDo : r.transfer}
                       </button>
                     </div>
                   </td>
@@ -315,6 +322,79 @@ function Load({ rows, onChanged }: { rows: NonNullable<RoleDay["load"]>; onChang
           }}
         />
       )}
+    </section>
+  );
+}
+
+// Отпуска и замены (D-302). Руководитель возвращает работу 1 кнопкой, сотрудник видит, кто его
+// замещает или кого замещает он.
+function Leaves(props: { rows: Leave[]; boss: boolean; onChanged: () => void }) {
+  const { rows, boss } = props;
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [fault, setFault] = useState<Fault>(null);
+
+  async function back(row: Leave) {
+    setBusy(true);
+    setFault(null);
+    try {
+      const got = await postJson<Moved>(`/api/v1/deals/handovers/${row.id}/return`);
+      setNote(r.leaveBackDone(row.source, got));
+      props.onChanged();
+    } catch (problem) {
+      setFault(refusal(String(row.id), problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (rows.length === 0 && !note) return null;
+  return (
+    <section className="day-block">
+      <h2>{r.leaves}</h2>
+      {!boss &&
+        rows.map((row) => {
+          const until = row.until && formatDate(row.until);
+          return (
+            <p className="num" key={row.id}>
+              {row.role === "source"
+                ? r.leaveSource(row.target, until)
+                : r.leaveTarget(row.source, until)}
+            </p>
+          );
+        })}
+      {boss && rows.length > 0 && (
+        <ul className="task-list leaves">
+          {rows.map((row) => (
+            <li key={row.id}>
+              <span>
+                <b>{row.source}</b>
+                <small className="num">
+                  {r.leaveRow(
+                    row.target,
+                    formatDate(row.since),
+                    row.until && !row.over ? formatDate(row.until) : null,
+                  )}
+                </small>
+                {row.over && row.until && (
+                  <small className="late num">{r.leaveOver(formatDate(row.until))}</small>
+                )}
+              </span>
+              <button
+                className={row.over ? "primary compact" : "ghost compact"}
+                type="button"
+                aria-label={r.leaveBackOf(row.source)}
+                disabled={busy}
+                onClick={() => void back(row)}
+              >
+                {r.leaveBack}
+              </button>
+              <FaultLine fault={fault} at={String(row.id)} onFresh={props.onChanged} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <NoteLine note={note ? { ok: true, text: note } : null} />
     </section>
   );
 }
@@ -379,6 +459,7 @@ function FunnelBlock({ funnel }: { funnel: NonNullable<RoleDay["funnel"]> }) {
 export function DayBlocks({ day, onChanged }: { day: RoleDay; onChanged: () => void }) {
   return (
     <>
+      <Leaves rows={day.handovers ?? []} boss={!!day.load} onChanged={onChanged} />
       {day.dialogs && (
         <Dialogs dialogs={day.dialogs} drafts={day.drafts ?? 0} stuck={day.stuck ?? 0} />
       )}

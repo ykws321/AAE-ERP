@@ -351,8 +351,11 @@ export type RoleDay = {
         open: number;
         overdue: number;
         today: number;
+        rest?: number; // отключённый: заказы, образцы и клиенты, которые остались за ним
+        away?: boolean; // в отпуске
       }[]
     | null;
+  handovers?: Leave[] | null;
   approvals: {
     campaigns: number | null;
     claims: { count: number; late: number } | null;
@@ -395,9 +398,29 @@ export type WorkOf = {
   orders: number;
   waiting: number;
   samples: number;
+  // Работает ли человек сейчас и кому можно отдать его работу (D-302).
+  active?: boolean;
+  people?: Taker[];
 };
-// Итог передачи: «closed» — клиенты, чью переписку новый сотрудник не видит.
-export type Moved = WorkOf & { closed: number };
+// closed — раздача: сколько клиентов человек не увидит в чате.
+export type Taker = { id: number; name: string; deals: number; away: boolean; closed?: number };
+// Итог передачи: «closed» — клиенты, чью переписку новый сотрудник не видит, handover — запись,
+// по которой работу возвращают.
+export type Moved = WorkOf & { closed: number; handover?: number | null };
+export type Spread = {
+  people: { id: number; name: string; deals: number; closed: number }[];
+  handovers: number[];
+};
+// Работа, переданная на время. role — кто в этой строке я: source — в отпуске, target — замещаю.
+export type Leave = {
+  id: number;
+  source: string;
+  target: string;
+  role: string;
+  since: string;
+  until: string | null;
+  over: boolean;
+};
 
 export type FunnelSettings = {
   stages: { funnel: string; stage: string; default: number | null; minutes: number | null }[];
