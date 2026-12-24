@@ -222,8 +222,21 @@ def names(ids) -> dict[int, str]:
 def get_client(client_id: int) -> Client:
     client = Client.objects.prefetch_related("contacts").filter(id=client_id).first()
     if client is None:
+        # Окно с прежней карточкой открыто: «Запись не найдена» не говорила, что с клиентом (T62).
+        if joined_to(client_id) != client_id:
+            raise ApiProblem(409, "client_merged")
         raise ApiProblem(404, "not_found")
     return client
+
+
+def joined_to(client_id: int) -> int:
+    """Карточка, в которую слили клиента client_id. Не слит — тот же номер.
+
+    1 карточку сливают дальше: запись о прежнем слиянии идёт за ней, цепочки нет."""
+    if Client.objects.filter(pk=client_id).exists():
+        return client_id
+    entry = MergeRecord.objects.filter(absorbed_id=client_id, undone_at=None).first()
+    return entry.kept_id if entry else client_id
 
 
 def mobile_contact(client_id: int, contact_id: int | None = None) -> tuple[Client, Contact]:
@@ -388,11 +401,7 @@ def _check_free(clean: dict, phones: list[dict] | None, own_id: int | None):
 def _after_change(client_id: int, *, actor, request) -> Client:
     """Новый поиск похожих клиентов. Поиск мог слить карточку: тогда отдаём ту, что осталась."""
     dedup.scan(actor=actor, request=request)
-    if not Client.objects.filter(pk=client_id).exists():
-        merged = MergeRecord.objects.filter(absorbed_id=client_id, undone_at=None).first()
-        if merged is not None:
-            client_id = merged.kept_id
-    return get_client(client_id)
+    return get_client(joined_to(client_id))
 
 
 def create_client(data: dict, *, actor, request=None) -> Client:
@@ -421,6 +430,7 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     with transaction.atomic():
         client = Client.objects.select_for_update().filter(pk=client_id).first()
         if client is None:
+            get_client(client_id)  # слитая карточка: свой ответ
             raise ApiProblem(404, "not_found")
         phones = None
         if data.get("contacts") is not None:
@@ -843,6 +853,7 @@ def set_consent(client_id: int, consent: bool, *, actor, request=None) -> Client
     with transaction.atomic():
         client = Client.objects.select_for_update().filter(pk=client_id).first()
         if client is None:
+            get_client(client_id)  # слитая карточка: свой ответ
             raise ApiProblem(404, "not_found")
         if client.mailing_consent == consent:
             return client
@@ -922,8 +933,17 @@ def bin_checked(code: str) -> bool:
 
 
 def set_onec_ref(client_id: int, ref: str) -> bool:
-    """Ссылка 1С клиента, если её ещё нет (S92): контрагент создан или найден по БИН."""
-    return bool(Client.objects.filter(pk=client_id, onec_ref="").update(onec_ref=ref))
+    """Ссылка 1С клиента: контрагент создан или найден по БИН (S92). Задание шло без ссылки —
+    её не было, или прежнего покупателя в 1С удалили. Живую ссылку ответ задания не меняет.
+
+    Пока 1С отвечала, карточку могли слить: ссылка приходит в общую."""
+    from apps.ledger import service as ledger  # продажи зовут клиентов: импорт при вызове
+
+    with transaction.atomic():
+        card = Client.objects.select_for_update().filter(pk=joined_to(client_id)).first()
+        if card is None or (card.onec_ref and not ledger.buyer_deleted(card.onec_ref)):
+            return False
+        return bool(Client.objects.filter(pk=card.pk).update(onec_ref=ref))
 
 
 def fill_bin(client_id: int, code: str) -> bool:

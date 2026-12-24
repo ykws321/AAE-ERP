@@ -594,6 +594,7 @@ p.muted.hint {
   padding: 2px 0;
 }
 .merges + .link,
+.merges + .form-hint,
 .merges + .deal-ends,
 .order-attention + .deal-ends,
 .stage-steps ~ .deal-ends {

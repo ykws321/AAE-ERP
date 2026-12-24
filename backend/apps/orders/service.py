@@ -332,16 +332,23 @@ def set_terms(user, client_id: int, data: dict, *, request=None) -> Terms:
     return terms_of(client.pk)
 
 
-def join_clients(source_id: int, target_id: int) -> None:
+def join_clients(source_id: int, target_id: int) -> dict | None:
     """Слияние карточек: условия есть у обеих. Одинаковые — остаются 1. Разные решает человек:
-    это деньги."""
+    это деньги. Ответ: условия убранной карточки для split_clients."""
     found = Terms.objects.select_for_update().filter(client_id__in=[source_id, target_id])
     rows = {row.client_id: row for row in found}
     if len(rows) < 2:
-        return
-    if _terms_out(rows[source_id]) != _terms_out(rows[target_id]):
+        return None
+    same = _terms_out(rows[source_id])
+    if same != _terms_out(rows[target_id]):
         raise ApiProblem(409, "merge_terms")
     rows[source_id].delete()
+    return same
+
+
+def split_clients(client_id: int, data: dict) -> None:
+    """Отмена слияния: карточка возвращается со своими условиями, а не с предоплатой."""
+    Terms.objects.get_or_create(client_id=client_id, defaults=data)
 
 
 def _terms_out(terms: Terms) -> dict:
@@ -501,8 +508,24 @@ def _total(order: Order):
 # ---------- Проверка ----------
 
 
+def join_products(moves: dict[int, int]) -> None:
+    """Строки открытых заказов переходят на главный код товара: {прежний: главный} (T62).
+
+    Код в строке тоже новый: по прежнему склад в 1С товар не найдёт. Закрытый заказ хранит код,
+    с которым его отгрузили."""
+    rows = Line.objects.filter(
+        product_id__in=list(moves), order__stage__in=OPEN, order__shipped_at=None
+    )
+    rows = list(rows.values_list("pk", "product_id"))
+    mains = catalog.order_products({moves[old] for _, old in rows})
+    for pk, old in rows:
+        main = mains.get(moves[old])
+        if main is not None:
+            Line.objects.filter(pk=pk).update(product=main, code=main.code)
+
+
 def gone_products(lines) -> set[int]:
-    """Товары строк, которых в каталоге больше нет: сняты в 1С или стали копией другой записи."""
+    """Товары строк, которых в каталоге больше нет: сняты в 1С, и записи с тем же названием нет."""
     ids = {line.product_id for line in lines}
     return ids - set(catalog.order_products(ids))
 

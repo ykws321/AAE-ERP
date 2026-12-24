@@ -11,6 +11,7 @@ from datetime import date
 from types import SimpleNamespace
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -101,20 +102,66 @@ def add_waiting(user, data: dict, *, request=None) -> Waiting:
     return row
 
 
-def join_clients(source_id: int, target_id: int) -> None:
+def join_clients(source_id: int, target_id: int) -> list[list[int]]:
     """Слияние карточек: обе ждут 1 товар. Остаётся 1 открытая запись с большим количеством,
-    вторая снята и видна в истории."""
+    вторая снята и видна в истории. Ответ: [снятая, оставшаяся] для split_clients."""
     open_rows = Waiting.objects.filter(state__in=OPEN)
     own = {(row.product_id, row.docs): row for row in open_rows.filter(client_id=target_id)}
+    joined = []
     for row in open_rows.filter(client_id=source_id):
         kept = own.get((row.product_id, row.docs))
+        if kept is not None:
+            _join(row, kept)
+            joined.append([row.pk, kept.pk])
+    return joined
+
+
+def split_clients(client_id: int, data: list[list[int]]) -> None:
+    """Отмена слияния: карточка снова ждёт товар. Общую запись уже закрыли — клиенту сказали."""
+    waits = set(Waiting.objects.filter(state__in=OPEN).values_list("pk", flat=True))
+    for row_id, kept_id in data:
+        row = Waiting.objects.filter(
+            pk=row_id, client_id=client_id, state=Waiting.State.CANCELLED
+        ).first()
+        if row is not None and kept_id in waits:
+            row.state = Waiting.State.ARRIVED if row.arrived_at else Waiting.State.WAITING
+            row.closed_at = None
+            row.save(update_fields=["state", "closed_at"])
+
+
+def _join(row: Waiting, kept: Waiting) -> None:
+    if row.quantity > kept.quantity:
+        Waiting.objects.filter(pk=kept.pk).update(quantity=row.quantity)
+    Waiting.objects.filter(pk=row.pk).update(
+        state=Waiting.State.CANCELLED, closed_at=timezone.now()
+    )
+
+
+def join_products(moves: dict[int, int]) -> None:
+    """Записи на прежнем коде товара переходят на главный: {прежний: главный} (T62).
+
+    Клиент уже ждёт товар на главном коде — остаётся 1 запись. Пара товаров на 2 кодах — 1 пара:
+    ответ человека важнее новой находки. Пара «товар и он сам» уходит."""
+    open_rows = Waiting.objects.filter(state__in=OPEN)
+    for row in open_rows.filter(product_id__in=list(moves)):
+        main = moves[row.product_id]
+        kept = open_rows.filter(client_id=row.client_id, product_id=main, docs=row.docs).first()
         if kept is None:
-            continue
-        if row.quantity > kept.quantity:
-            Waiting.objects.filter(pk=kept.pk).update(quantity=row.quantity)
-        Waiting.objects.filter(pk=row.pk).update(
-            state=Waiting.State.CANCELLED, closed_at=timezone.now()
-        )
+            Waiting.objects.filter(pk=row.pk).update(product=main)
+        else:
+            _join(row, kept)
+    old = list(moves)
+    for pair in Pair.objects.filter(Q(product_id__in=old) | Q(other_id__in=old)).order_by("pk"):
+        ends = {"product_id": moves.get(pair.product_id, pair.product_id),
+                "other_id": moves.get(pair.other_id, pair.other_id)}  # fmt: skip
+        twin = Pair.objects.filter(kind=pair.kind, **ends).first()
+        if twin is not None and twin.state == Pair.State.NEW:
+            twin.delete()
+            twin = None
+        if twin is not None or ends["product_id"] == ends["other_id"]:
+            pair.delete()
+        else:
+            Pair.objects.filter(pk=pair.pk).update(**ends)
 
 
 def open_of(owner_id: int):

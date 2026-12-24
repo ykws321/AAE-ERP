@@ -527,8 +527,18 @@ def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -
 
 
 def buyer_ref(client) -> str:
-    """Покупатель официальной 1С у карточки клиента. Пусто — карточка с 1С не связана."""
-    return client.onec_ref or client_onec_ref(client.pk)
+    """Покупатель официальной 1С у карточки клиента. Пусто — карточка с 1С не связана.
+
+    Покупателя в 1С удалили (дубль убрал бухгалтер) — берём живого: накладная и акт сверки шли
+    на удалённого (T62). Обмен ссылку ещё не видел — она новая, верим ей."""
+    if client.onec_ref and not buyer_deleted(client.onec_ref):
+        return client.onec_ref
+    return client_onec_ref(client.pk)
+
+
+def buyer_deleted(ref: str) -> bool:
+    """Покупателя официальной базы пометили в 1С на удаление или убрали."""
+    return Counterparty.objects.filter(base=Base.MAIN, onec_ref=ref, is_active=False).exists()
 
 
 def sale_client_ids() -> set[int]:

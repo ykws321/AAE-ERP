@@ -465,6 +465,10 @@ class MergeOut(Schema):
     by: str
     reasons: list[str]
     undone: bool
+    # Слияние, которое надо отменить раньше этого: пусто — можно отменять сразу.
+    first: str
+    # Карточка, которую вернула отмена: имя в списке открывает её.
+    back: int | None
 
 
 @router.post("", response=ClientOut)
@@ -501,6 +505,8 @@ def list_merges(request, client_id: int):
             "by": person_name(entry.merged_by),
             "reasons": entry.reasons,
             "undone": entry.undone_at is not None,
+            "first": entry.first.snapshot.get("name", "") if entry.first else "",
+            "back": entry.back,
         }
         for entry in dedup.list_merges(client_id)
     ]
@@ -534,8 +540,10 @@ def update_client(request, client_id: int, body: ClientIn):
 @router.get("/{client_id}", response=ClientOut)
 @require_section("clients")
 def read_client(request, client_id: int):
-    """Карточка клиента. Клиента видит каждая роль с разделом «Клиенты»."""
-    return _client(request.user, service.get_client(client_id))
+    """Карточка клиента. Клиента видит каждая роль с разделом «Клиенты».
+
+    Карточку слили — ответ отдаёт общую: ссылка и открытый список помнят прежний номер."""
+    return _client(request.user, service.get_client(service.joined_to(client_id)))
 
 
 class ActIn(Schema):

@@ -174,6 +174,10 @@ export type Merge = {
   by: string;
   reasons: string[];
   undone: boolean;
+  // Слияние, которое отменяют раньше этого: карточка пришла вместе с ним.
+  first?: string;
+  // Карточка, которую вернула отмена.
+  back?: number | null;
 };
 
 export type DealsMeta = {

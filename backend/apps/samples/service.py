@@ -108,7 +108,7 @@ def create(user, data: dict, *, request=None) -> SampleRequest:
         SampleLine.objects.bulk_create(
             SampleLine(
                 request=item,
-                product_id=product_id,
+                product=products[product_id],
                 quantity=quantity,
                 unit=products[product_id].unit[:20],
             )  # fmt: skip

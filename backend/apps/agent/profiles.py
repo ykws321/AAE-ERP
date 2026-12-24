@@ -77,17 +77,27 @@ def mark(dialog, messages) -> None:
         Profile.objects.filter(pk=profile.pk).update(stale=True)
 
 
-def join_clients(source_id: int, target_id: int) -> None:
+def join_clients(source_id: int, target_id: int) -> list[int]:
     """Слияние карточек: профиль есть у обеих. Факты, которые решил менеджер, переходят,
-    профиль ждёт новой сборки: переписки стало больше."""
+    профиль ждёт новой сборки: переписки стало больше. Ответ: номера фактов для split_clients."""
     found = Profile.objects.filter(client_id__in=[source_id, target_id])
     rows = {row.client_id: row for row in found}
     if len(rows) < 2:
-        return
+        return []
     decided = Fact.objects.filter(profile=rows[source_id]).exclude(state=Fact.State.NEW)
+    ids = list(decided.values_list("pk", flat=True))
     decided.update(profile=rows[target_id])
     rows[source_id].delete()
     Profile.objects.filter(pk=rows[target_id].pk).update(stale=True)
+    return ids
+
+
+def split_clients(client_id: int, data: list[int]) -> None:
+    """Отмена слияния: факты одного клиента не остаются в профиле другого."""
+    profile, _ = Profile.objects.get_or_create(client_id=client_id)
+    facts = Fact.objects.filter(pk__in=data)
+    Profile.objects.filter(facts__in=facts).update(stale=True)
+    facts.update(profile=profile)
 
 
 def _said(message) -> str:

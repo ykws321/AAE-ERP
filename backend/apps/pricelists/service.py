@@ -574,6 +574,32 @@ def archive_industry(user, industry_id: int, *, request=None) -> Industry:
     return row
 
 
+def join_products(moves: dict[int, int]) -> None:
+    """Прежний код товара в шаблонах, индустриях и техкартах меняется на главный:
+    {прежний: главный} (T62). Иначе убранный из прайса товар вернулся бы под другим кодом."""
+
+    def follow(ids: list) -> list:
+        return list(dict.fromkeys(moves.get(pk, pk) for pk in ids))
+
+    # Товар стоял в обоих списках под разными кодами: главнее то же, что при сохранении формы.
+    for row in Industry.objects.all():
+        excluded = follow(row.excluded)
+        products = [pk for pk in follow(row.products) if pk not in excluded]
+        if (products, excluded) != (row.products, row.excluded):
+            Industry.objects.filter(pk=row.pk).update(products=products, excluded=excluded)
+    for row in PriceList.objects.all():
+        added = follow(row.spec.get("added") or [])
+        removed = [pk for pk in follow(row.spec.get("removed") or []) if pk not in added]
+        spec = {**row.spec, "added": added, "removed": removed}
+        if spec != {"added": [], "removed": [], **row.spec}:
+            PriceList.objects.filter(pk=row.pk).update(spec=spec)
+    for row in TechCard.objects.all():
+        lines = [{**line, "product_id": moves.get(line["product_id"], line["product_id"])}
+                 for line in row.lines]  # fmt: skip
+        if lines != row.lines:
+            TechCard.objects.filter(pk=row.pk).update(lines=lines)
+
+
 # ---------- Отправка и история ----------
 
 

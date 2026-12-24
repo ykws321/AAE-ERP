@@ -719,9 +719,7 @@ def test_prepaid_order_paid_early_goes_straight_to_shipment(client, people, kind
 # --- Повтор и частые товары ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("why", ["removed", "copy"])
-def test_draft_names_the_line_whose_product_left_the_catalog(client, people, kinds, shop, cafe,
-                                                             why):  # fmt: skip
+def test_draft_names_the_line_whose_product_left_the_catalog(client, people, kinds, shop, cafe):
     """Отказ «Уберите строку» не говорил какую, а «Отправить» пропускало такой заказ (круг 60)."""
     terms(cafe, kinds["opt"])
     chat.login(client, people["manager"])
@@ -733,8 +731,7 @@ def test_draft_names_the_line_whose_product_left_the_catalog(client, people, kin
     order = change(client, order["id"], {"lines": both}).json()
     assert [line["gone"] for line in order["lines_items"]] == [False, False]
     assert "product_gone" not in codes(order)
-    left = {"is_active": False} if why == "removed" else {"duplicate_of": shop["glaze"]}
-    Product.objects.filter(pk=shop["salt"].pk).update(**left)
+    Product.objects.filter(pk=shop["salt"].pk).update(is_active=False)
     order = client.get(f"{API}/{order['id']}").json()
     assert [line["gone"] for line in order["lines_items"]] == [False, True]
     assert {"code": "product_gone", "lines": 1, "level": "block"} in order["checks"]

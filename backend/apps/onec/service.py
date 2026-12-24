@@ -659,6 +659,16 @@ def request_act(client_id: int, client_ref: str, start: date, end: date, *, user
     return act
 
 
+def join_clients(source_id: int, target_id: int) -> None:
+    """Слияние карточек: акт в работе есть у обеих, а в работе может быть 1. Акт убранной карточки
+    закрыт с причиной: тот, кто его просил, увидит её на экране дня и запросит акт заново."""
+    alive = ActTask.objects.filter(status__in=[ActTask.Status.QUEUED, ActTask.Status.TAKEN])
+    if alive.filter(client_id=target_id).exists():
+        alive.filter(client_id=source_id).update(
+            status=ActTask.Status.FAILED, error="cards_merged", done_at=timezone.now()
+        )
+
+
 ACTS_SHOWN = 5
 
 
