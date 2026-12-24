@@ -65,6 +65,7 @@ class RowOut(Schema):
     reserved_until: datetime | None
     reserve_released: bool
     returned: bool
+    refund_asked: bool = False  # клиент отказался от оплаченного заказа (D-305)
     # Когда и куда везти (T75).
     ship_on: date | None = None
     ship_way: str = ""
@@ -220,6 +221,16 @@ class FileOut(Schema):
     sent_by: str
     sent_at: datetime | None
     state: str
+    outdated: bool = False  # документ 1С на прежний состав заказа (D-304)
+
+
+class CutOut(Schema):
+    """Уменьшение строки (D-304): что было и что стало."""
+
+    product: str
+    was: str
+    now: str
+    unit: str
 
 
 class HistoryOut(Schema):
@@ -228,6 +239,7 @@ class HistoryOut(Schema):
     at: datetime
     times: int = 1  # сколько правок подряд сделал сотрудник
     total: str | None = None  # сумма после правки; роль без цен её не видит
+    cut: CutOut | None = None
 
 
 class OnecSaleOut(Schema):
@@ -239,6 +251,9 @@ class OnecSaleOut(Schema):
     error_text: str
     created_at: datetime
     done_at: datetime | None
+    old: bool = False  # на прежний состав: бухгалтерия исправляет её в 1С (D-304)
+    left: bool = False  # заказ отменён, а накладная в 1С осталась
+    gone: bool = False  # накладную удалили в 1С
 
 
 class OrderOut(RowOut):
@@ -332,6 +347,18 @@ class ShippingIn(Schema):
     ship_on: date | None = None
     way: str
     place: str = ""
+
+
+class AskCancelIn(Schema):
+    asked: bool = True
+    reason: str = ""
+    note: str = ""
+
+
+class ReduceIn(Schema):
+    line_id: int
+    quantity: str
+    wait: bool = False
 
 
 class MissingIn(Schema):
@@ -590,6 +617,15 @@ def cancel(request, order_id: int, body: CancelIn):
     return _out(request, order)
 
 
+@router.post("/{order_id}/ask-cancel", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def ask_cancel(request, order_id: int, body: AskCancelIn):
+    order = service.ask_cancel(request.user, order_id, asked=body.asked, reason=body.reason,
+                               note=body.note, request=request)  # fmt: skip
+    return _out(request, order)
+
+
 @router.post("/{order_id}/shipping", response=OrderOut)
 @require_section("orders")
 @require_action("orders.work")
@@ -656,6 +692,13 @@ def paid(request, order_id: int):
     return _out(request, service.mark_paid(request.user, order_id, request=request))
 
 
+@router.post("/{order_id}/unpaid", response=OrderOut)
+@require_section("orders")
+@require_action("orders.pay")
+def unpaid(request, order_id: int):
+    return _out(request, service.unpay(request.user, order_id, request=request))
+
+
 @router.post("/{order_id}/shipped", response=OrderOut)
 @require_section("orders")
 @require_action("orders.ship_mark")
@@ -679,6 +722,15 @@ def missing(request, order_id: int, body: MissingIn):
     order = service.mark_missing(request.user, order_id, body.line_id, missing=body.missing,
                                  note=body.note, request=request)  # fmt: skip
     return _out(request, order)
+
+
+@router.post("/{order_id}/reduce", response=OrderOut)
+@require_section("orders")
+@require_action("orders.work")
+def reduce(request, order_id: int, body: ReduceIn):
+    """Отгрузить меньше, чем заказали (D-304). Ноль убирает товар из заказа."""
+    return _out(request, service.reduce_line(request.user, order_id, body.line_id, body.quantity,
+                                             wait=body.wait, request=request))  # fmt: skip
 
 
 @router.post("/{order_id}/purchase-ordered", response=OrderOut)

@@ -7,6 +7,8 @@ import type {
   OnecSale,
   Order,
   OrderCheck,
+  OrderEvent,
+  OrderFile,
   OrderLine,
   OrderProduct,
   OrderRow,
@@ -391,6 +393,9 @@ export function checkLevel(checks: { level: string }[]): "block" | "approval" | 
 export function onecSaleText(sale: OnecSale): string {
   const s = t.orders.onecSale;
   const label = s.label[sale.base] ?? s.label.main;
+  if (sale.gone) return s.gone(label, sale.number);
+  if (sale.left) return s.left(label, sale.number);
+  if (sale.old) return s.old(label, sale.number);
   if (sale.status === "done" && sale.posted) return s.posted(label, sale.number);
   if (sale.status === "done" && sale.error_text)
     return s.notPosted(label, sale.number, sale.error_text);
@@ -417,8 +422,56 @@ const ANY_STEPS = ["pack", "ship", "pay"];
 
 // Действия окна: к действиям роли с сервера «Отправить клиенту» на этапе «Документы».
 export function windowActions(order: Pick<Order, "stage" | "actions" | "files">): string[] {
-  const ready = order.stage === "documents" && order.files.some((item) => item.kind !== "order");
-  return ready && order.actions.includes("send") ? ["deliver", ...order.actions] : order.actions;
+  const { actions } = order;
+  const ready = order.stage === "documents" && papersOf(order.files).length > 0;
+  return ready && actions.includes("send") ? ["deliver", ...actions] : actions;
+}
+
+// Что изменилось с тех пор, как сделали документы (D-304). null — документы на нынешний состав.
+export function cutsOf(order: Pick<Order, "files" | "history" | "onec_sale">): OrderEvent[] | null {
+  const old = order.files.filter((item) => item.outdated);
+  const papers = papersOf(order.files);
+  // Новый документ того же вида уже лежит: прежний никого не смутит.
+  const stale = old.filter((item) => !papers.some((paper) => paper.kind === item.kind));
+  if (stale.length === 0 && !order.onec_sale?.old) return null;
+  const since = stale.map((item) => item.added_at).sort()[0] ?? "";
+  return order.history.filter((row) => row.cut && row.at > since).reverse();
+}
+
+// Документы 1С, которые можно отправить клиенту: на прежний состав заказа не годятся (D-304).
+export function papersOf(files: OrderFile[]): OrderFile[] {
+  return files.filter((item) => item.kind !== "order" && !item.outdated);
+}
+
+// Документы сделаны: новый состав заказа их обесценит.
+export function hasPapers(order: Pick<Order, "files" | "onec_sale">): boolean {
+  const made = ["taken", "done"].includes(order.onec_sale?.status ?? "");
+  return made || papersOf(order.files).length > 0;
+}
+
+// Строка заказа с меньшим количеством (D-304): что останется и сколько станет стоить заказ.
+// Не число, больше прежнего или последний товар в ноль — null.
+export function lessPlan(
+  order: Pick<Order, "lines_items" | "total">,
+  line: OrderLine,
+  text: string,
+) {
+  const left = scaled(text, 3);
+  const was = scaled(line.quantity, 3) ?? 0n;
+  if (left === null || left >= was) return null;
+  if (left === 0n && order.lines_items.length === 1) return null;
+  const amount = rounded(left * (scaled(line.price ?? "0", 2) ?? 0n), 3);
+  const pack = line.pack_base ? scaled(line.pack_base, 3) : null;
+  const cut = (scaled(line.amount ?? "0", 2) ?? 0n) - amount;
+  return {
+    left: unscaled(left, 3),
+    rest: unscaled(was - left, 3),
+    none: left === 0n,
+    // Целых упаковок. Пусто — упаковку пришлось бы вскрыть. null — товар без упаковки.
+    packs: pack ? (left % pack === 0n ? String(left / pack) : "") : null,
+    cut: unscaled(cut, 2),
+    total: unscaled((scaled(order.total ?? "0", 2) ?? 0n) - cut, 2),
+  };
 }
 
 // credit — заказ с отсрочкой: деньги придут после отгрузки, и до неё «Оплата получена» главной не
@@ -488,7 +541,7 @@ export function payDraft(order: Order): string {
 // Вид документа 1С, который кладут в заказ первым. Счёт нужен предоплате; у отсрочки и после счёта
 // это накладная.
 export const nextFileKind = (order: Pick<Order, "deferral_days" | "files">): string =>
-  order.deferral_days > 0 || order.files.some((item) => item.kind === "invoice")
+  order.deferral_days > 0 || papersOf(order.files).some((item) => item.kind === "invoice")
     ? "waybill"
     : "invoice";
 

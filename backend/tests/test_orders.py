@@ -689,7 +689,8 @@ def test_cancel_and_return_to_draft_follow_the_stage(client, people, kinds, shop
     chat.login(client, people["manager"])
     paid = client.get(f"{API}/{second['id']}").json()
     assert paid["stage"] == "reserve"
-    assert paid["actions"] == ["extend", "onec_sale", "send", "repeat", "shipping"]
+    assert paid["actions"] == ["ask_cancel", "extend", "reduce", "onec_sale", "send", "repeat",
+                               "shipping"]  # fmt: skip
     assert post_json(client, f"{API}/{second['id']}/cancel", {"reason": "other"}).json() == {
         "error": "bad_stage"
     }  # оплаченный заказ: возврат денег — решение людей, не кнопка отмены
@@ -702,7 +703,8 @@ def test_prepaid_order_paid_early_goes_straight_to_shipment(client, people, kind
     number = order["id"]
     chat.login(client, people["accountant"])
     early = post_json(client, f"{API}/{number}/paid").json()
-    assert (early["stage"], early["actions"]) == ("reserve", ["upload", "onec_sale", "picking"])
+    assert early["stage"] == "reserve"
+    assert early["actions"] == ["upload", "onec_sale", "unpay", "picking"]
     upload(client, number)
     chat.login(client, people["manager"])
     order = post_json(client, f"{API}/{number}/handed").json()

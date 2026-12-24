@@ -250,17 +250,18 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        "        _stage(order, Stage.SHIPMENT)\n"
+        "        _moving(order)\n"
         "        if order.lines.filter(missing=True).exists():\n"
-        '            raise ApiProblem(409, "missing_lines")\n',
-        "        _stage(order, Stage.SHIPMENT)\n",
+        '            raise ApiProblem(409, "missing_lines")\n'
+        "        order.shipped_at",
+        "        _moving(order)\n        order.shipped_at",
     ),
     ("apps/orders/service.py", '"pick": early.filter(packed_at=None),', '"pick": early,'),
     # Заказ стоит в 1 очереди склада, метки дел одинаковые в «Складе» и в «Ждут вас» (D-206).
     (
         "apps/orders/service.py",
-        "early = rows.filter(stage__in=EARLY, shipped_at=None)",
-        "early = rows.filter(stage__in=HELD, shipped_at=None)",
+        "early = live.filter(stage__in=EARLY, shipped_at=None)",
+        "early = live.filter(stage__in=HELD, shipped_at=None)",
     ),
     (
         "apps/orders/service.py",
@@ -1348,8 +1349,8 @@ MUTATIONS = [
     ),
     (
         "apps/orders/service.py",
-        "if order.stage not in (Stage.CLOSED, Stage.SHIPMENT, Stage.PAYMENT):",
-        "if False:",
+        "(not refunded and _unpay_block(actor, order))",
+        "(order.refund_asked_at and not refunded)",
     ),
     (
         "apps/orders/service.py",
@@ -1718,6 +1719,22 @@ MUTATIONS = [
         "apps/orders/service.py",
         "if catalog.by_piece(line.unit) and line.quantity % 1)",
         "if False)",
+    ),
+    # Состав заказа сменился (D-304), отказ от оплаченного заказа (D-305).
+    (
+        "apps/orders/service.py",
+        "        if order.stage in AFTER_DOCUMENTS:",
+        "        if False:",
+    ),
+    (
+        "apps/orders/service.py",
+        '    if order.refund_asked_at:\n        raise ApiProblem(409, "refund_asked")\n',
+        "    pass\n",
+    ),
+    (
+        "apps/orders/service.py",
+        "    order.reserved_until, order.refund_asked_at = None, None\n",
+        "    order.reserved_until = None\n",
     ),
     # Отпуск (D-302): лиды идут мимо отпускника, возврат не трогает чужое. Раздача (D-303).
     (

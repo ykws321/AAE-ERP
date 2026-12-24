@@ -1190,6 +1190,8 @@ export interface OrderRow {
   reserved_until: string | null;
   reserve_released: boolean;
   returned: boolean;
+  // Клиент отказался от оплаченного заказа: ждём возврата денег (D-305).
+  refund_asked?: boolean;
   // Поводы из «Ждут вас». В остальных списках пусто.
   // Когда и куда везти (T75). Способ не назван — пустая строка.
   ship_on: string | null;
@@ -1342,6 +1344,18 @@ export interface OrderFile {
   sent_by: string;
   sent_at: string | null;
   state: string;
+  // Документ 1С на прежний состав заказа (D-304).
+  outdated?: boolean;
+}
+
+export interface OrderEvent {
+  action: string;
+  actor: string;
+  at: string;
+  times?: number;
+  total?: string | null;
+  // Уменьшение строки (D-304): что было и что стало.
+  cut?: { product: string; was: string; now: string; unit: string } | null;
 }
 
 export interface OrderTerms {
@@ -1386,7 +1400,7 @@ export interface Order extends OrderRow {
   // Время среза остатков 1С (S35).
   stock_at: string | null;
   files: OrderFile[];
-  history: { action: string; actor: string; at: string; times?: number; total?: string | null }[];
+  history: OrderEvent[];
   terms: OrderTerms | null;
   // Накладная в 1С (S10): задание коннектору своей базы заказа и его итог; у заказа с
   // документами при 2 базах — и документ второй базы (T43).
@@ -1407,6 +1421,10 @@ export interface OnecSale {
   error_text: string;
   created_at: string;
   done_at: string | null;
+  // На прежний состав заказа. Заказ отменён, а она в 1С осталась. Её удалили в 1С (D-304).
+  old?: boolean;
+  left?: boolean;
+  gone?: boolean;
 }
 
 // Запись журнала действий.

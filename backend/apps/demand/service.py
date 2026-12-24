@@ -84,8 +84,10 @@ def _amount(data: dict, product) -> Decimal:
 # ---------- Лист ожидания ----------
 
 
-def add_waiting(user, data: dict, *, request=None) -> Waiting:
-    """«Сообщить о поступлении». Открытая запись клиента на тот же товар получает новое число."""
+def add_waiting(user, data: dict, *, more=False, request=None) -> Waiting:
+    """«Сообщить о поступлении». Открытая запись клиента на тот же товар получает новое число.
+
+    more — остаток уменьшенного заказа (D-304): он прибавляется к тому, что клиент уже ждёт."""
     _need(user)
     client, order = _source(user, data)
     product = _product(data.get("product_id"))
@@ -104,6 +106,8 @@ def add_waiting(user, data: dict, *, request=None) -> Waiting:
                                          quantity=quantity, unit=product.unit, order=order,
                                          owner=user)  # fmt: skip
         else:
+            if more and not catalog.other_unit(row.unit, product.unit):
+                quantity += row.quantity
             row.quantity, row.unit, row.order = quantity, product.unit, order or row.order
             row.save(update_fields=["quantity", "unit", "order"])
     record("demand.waiting_added", actor=user, request=request, obj=row,

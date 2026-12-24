@@ -106,6 +106,8 @@ class Order(models.Model):
     # проверка оплат: сколько оплачено и сколько клиент ещё должен. Пусто — должен всю сумму.
     paid_sum = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     left_sum = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    # Состав подтверждённого заказа уменьшили (D-304): документы, которые старше, — на прежний.
+    changed_at = models.DateTimeField(null=True, blank=True)
     paid_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -124,6 +126,8 @@ class Order(models.Model):
     closed_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=20, blank=True)
     cancel_note = models.CharField(max_length=255, blank=True)
+    # Оплаченный заказ просят отменить (D-305): заказ стоит, пока бухгалтерия не вернёт деньги.
+    refund_asked_at = models.DateTimeField(null=True, blank=True)
     repeat_of = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

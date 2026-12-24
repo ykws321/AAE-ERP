@@ -43,7 +43,10 @@ const API = "/api/v1/orders";
 const o = t.orders;
 type Tab = "attention" | "mine" | "list" | "board";
 // Поводы, которые говорят о проблеме: красная метка.
-const ALARMS = ["overdue", "ship_late", "reserve_released", "returned", "missing", "onec_failed"];
+const ALARMS = [
+  ...["overdue", "ship_late", "reserve_released", "returned", "missing", "onec_failed"],
+  ...["refund", "drop_waybill", "fix_waybill"],
+];
 
 // Отметки заказа: поводы, резерв, срок оплаты, возврат от РОП.
 // Повод уже назвал беду — отметка о ней же второй раз не нужна.
@@ -64,6 +67,9 @@ export function OrderMarks({ row }: { row: OrderRow }) {
       ))}
       {row.returned && !reasons.includes("returned") && (
         <span className="badge status-refused">{o.returned}</span>
+      )}
+      {row.refund_asked && !reasons.includes("refund") && (
+        <span className="badge status-refused">{o.refundMark}</span>
       )}
       {row.missing > 0 && !reasons.includes("missing") && (
         <span className={`badge ${moving ? "status-active" : "status-refused"}`}>
