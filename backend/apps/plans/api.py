@@ -35,6 +35,7 @@ class GridsOut(Schema):
     people: list[dict[str, Any]]
     can_edit: bool
     can_activate: bool
+    own: bool  # только сетка в работе и свои правила в ней
 
 
 class GridIn(Schema):
@@ -71,6 +72,7 @@ class SimPerson(Schema):
 
 class SimulateOut(Schema):
     months: list[date]
+    no_plan: list[date]  # месяцы без плана, когда у правила есть порог плана: оно даёт 0
     rows: list[SimRow]
     people: list[SimPerson]
     total: dict[str, Decimal]

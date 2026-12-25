@@ -1739,6 +1739,8 @@ export interface BonusGrids {
   people: { id: number; name: string; active?: boolean }[];
   can_edit: boolean;
   can_activate: boolean;
+  // Человек видит только сетку в работе и свои правила в ней.
+  own?: boolean;
 }
 
 export interface BonusPart {
@@ -1751,6 +1753,8 @@ export interface BonusPart {
 
 export interface BonusTest {
   months: string[];
+  // Месяцы без плана: правило с порогом плана даёт в них 0.
+  no_plan?: string[];
   rows: {
     month: string;
     owner_id: number;

@@ -3625,6 +3625,10 @@ export const t = {
     title: "Сетки бонусов",
     hint: "Сетка\u00a0— набор правил бонуса. РОП правит черновик и проверяет его на истории продаж. В работу сетку вводит директор с\u00a01\u00a0числа месяца. Бонус\u00a0— справка: выплату решает человек.",
     readOnly: "Здесь сетку можно только посмотреть.",
+    // Менеджер получает только свои правила (T62, круг 117).
+    readOwn:
+      "Здесь ваши правила бонуса. Их задают РОП и директор. Расчёт\u00a0— справка: выплату решает директор.",
+    noneOwn: "Сетки бонусов в\u00a0работе сейчас нет.",
     none: "Сеток нет. Создайте черновик.",
     noneRead: "Сеток нет: РОП ещё не создал черновик.",
     create: "Новая сетка",
@@ -3639,6 +3643,54 @@ export const t = {
       string
     >,
     sinceText: (status: string, month: string) => `${status} с\u00a0${month}`,
+    unusedText: (month: string) => `Архив: сетку сменили в\u00a0том же месяце, ${month}`,
+    // Правило словами: так его видит тот, кто сетку не правит.
+    ofOwn: {
+      shipped: "своих отгрузок",
+      paid: "своих оплат",
+      revenue_1c: "выручки 1С без НДС по своим клиентам",
+      margin_1c: "маржи 1С по своим клиентам",
+    } as Record<string, string>,
+    ofCompany: {
+      shipped: "отгрузок всей компании",
+      paid: "оплат всей компании",
+      revenue_1c: "выручки 1С без НДС всей компании",
+      margin_1c: "маржи 1С всей компании",
+    } as Record<string, string>,
+    ofClient: {
+      shipped: "отгрузок этому клиенту",
+      paid: "оплат этого клиента",
+      revenue_1c: "выручки 1С без НДС по этому клиенту",
+      margin_1c: "маржи 1С по этому клиенту",
+    } as Record<string, string>,
+    percentText: (rate: string, base: string) => `${rate} от\u00a0${base}`,
+    mineRate: "Это ваша личная ставка.",
+    thresholdText: (sum: string) => `Платит, если сумма базы от\u00a0${sum}\u00a0₸.`,
+    rateText: (name: string, rate: string) => `Личная ставка: ${name}\u00a0— ${rate}`,
+    stepsText: (steps: string) => `За нового клиента: ${steps}`,
+    stepsBase: (base: string) => `Процент считается от\u00a0${base}.`,
+    stepText: {
+      month: (step: number, pay: string) => `${formatCount(step)}\u2011й\u00a0месяц\u00a0— ${pay}`,
+      order: (step: number, pay: string) =>
+        `${formatCount(step)}\u2011я\u00a0покупка\u00a0— ${pay}`,
+    } as Record<string, (step: number, pay: string) => string>,
+    fixedText: {
+      new_client: (sum: string) => `${sum}\u00a0₸ за каждого нового клиента`,
+      order: (sum: string) => `${sum}\u00a0₸ за каждую покупку`,
+    } as Record<string, (sum: string) => string>,
+    settled: "Покупка засчитана в\u00a0день, когда заказ и\u00a0отгружен, и\u00a0оплачен.",
+    gateText: (share: string) => `Платит, если план отгрузок выполнен от\u00a0${share}.`,
+    capText: (sum: string) => `Не больше ${sum}\u00a0₸ в\u00a0месяц.`,
+    whoText: (names: string) => `Кому: ${names}`,
+    faults: {
+      gate: "порог выполнения плана\u00a0— число от 0 до 1000.",
+      rate: "ставка\u00a0— число от 0 до 100, после запятой до 4\u00a0цифр.",
+      steps: "ступеней должно быть от 1 до 12.",
+      step: "ступени пишите через «/»: 25/25/10. Процент\u00a0— от 0 до 100, сумма\u00a0— от 0.",
+      people: "отметьте хотя бы 1\u00a0сотрудника.",
+      sum: (field: string) => `${quoted(field.split(",")[0])}\u00a0— сумма от 0.`,
+    },
+    idle: "Правило пока ничего не платит: впишите ставку, сумму или ступени.",
     rangeText: (status: string, since: string, until: string) =>
       `${status}:\u00a0${since}–${until}`,
     rulesCount: (count: number) => `Правил:\u00a0${formatCount(count)}`,
@@ -3720,13 +3772,16 @@ export const t = {
     running: "Расчёт…",
     person: "Сотрудник",
     month: "Месяц",
-    newGrid: "По этим правилам",
-    current: "По сетке тогда",
-    diff: "Разница",
+    newGrid: "По этим правилам,\u00a0₸",
+    current: "По сетке тогда,\u00a0₸",
+    diff: "Разница,\u00a0₸",
     total: "Итого",
     parts: "Правила",
     all: "Все сотрудники",
     noResult: "За период бонуса нет ни по одной сетке.",
+    noPlan: (months: string) =>
+      `Плана отгрузок не было: ${months}. Правило с\u00a0порогом плана даёт в\u00a0этих месяцах 0.`,
+    stale: "Правила или месяцы изменились после расчёта. Нажмите «Посчитать» ещё раз.",
     personOff: (name: string) => `${name} (отключён)`,
   },
   // Проверка оплат (T32, D-168): отметка оплаты у каждой отгрузки.

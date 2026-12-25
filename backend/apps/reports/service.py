@@ -813,7 +813,14 @@ def _crm_source(start, end) -> dict:
     paid = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
              "doc": ("o", row["id"]), "day": row["paid_on"], "amount": row["total"]}
             for row in orders.paid_between(start, end)]  # fmt: skip
-    return {"rows": {"shipped": shipped, "paid": paid}, "first": first, "seq": seq}
+    # Покупка от оплат засчитана в день, когда заказ стал и отгружен, и оплачен.
+    sent = {row["id"]: row["shipped_on"] for row in history if not row["from_onec"]}
+    settled = [{"owner_id": row["owner_id"], "client": ("c", row["client_id"]),
+                "doc": ("o", row["id"]), "day": max(row["paid_on"], sent[row["id"]]),
+                "amount": row["total"]}
+               for row in orders.paid_between(HISTORY_START, end) if row["id"] in sent]  # fmt: skip
+    return {"rows": {"shipped": shipped, "paid": paid, "settled": settled}, "first": first,
+            "seq": seq}  # fmt: skip
 
 
 def _client_key(client_id, party_id):
@@ -850,7 +857,7 @@ def _bonus_source(start, end, bases: set[str]) -> dict:
     empty = {"rows": {}, "first": {}, "seq": {}}
     crm = _crm_source(start, end) if bases & {"shipped", "paid"} else empty
     onec = _onec_source(start, end) if bases & {"revenue_1c", "margin_1c"} else empty
-    rows = {base: [] for base in bonus_rules.SOURCE}
+    rows = {base: [] for base in (*bonus_rules.SOURCE, "settled")}
     rows.update(crm["rows"])
     rows.update(onec["rows"])
     if "shipped" not in crm["rows"]:  # порог плана всегда смотрит отгрузки CRM
@@ -915,8 +922,11 @@ def simulate_bonus(rules: list[dict], first, last) -> dict:
     people = {row["id"] for row in staff}
     names = {row["id"]: row["name"] for row in staff}
     found, totals = [], defaultdict(lambda: {"bonus": Decimal("0.00"), "current": Decimal("0.00")})
+    gated, no_plan = any(rule["gate"] for rule in rules), []
     for month in months:
         data = _month_data(source, month, min(today, _month_end(month)), people)
+        if gated and not data["targets"]:  # порог плана без плана не пройти: правило даёт 0
+            no_plan.append(month)
         fresh = bonus_rules.month_bonus(rules, data)
         grid = current[month]
         before = bonus_rules.month_bonus(grid["rules"], data) if grid else {}
@@ -941,6 +951,7 @@ def simulate_bonus(rules: list[dict], first, last) -> dict:
     summary.sort(key=lambda row: (-row["bonus"], row["owner"]))
     return {
         "months": months,
+        "no_plan": no_plan,
         "rows": found,
         "people": summary,
         "total": {

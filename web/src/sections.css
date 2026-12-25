@@ -7247,6 +7247,10 @@ small.late,
   align-items: center;
   justify-content: space-between;
 }
+/* Длинный срок сетки переносится сам, а не сталкивает кнопки на новую строку. */
+.bonus-grids li > div:first-child {
+  flex: 1 1 240px;
+}
 .bonus-grids b + .badge {
   margin-left: 8px;
 }
@@ -7277,6 +7281,13 @@ small.late,
 .bonus-grids .bonus-actions,
 .bonus-rule-head {
   margin: 0;
+}
+/* Правило словами и пояснения под полями: строки 1 списком, без пустот между ними. */
+.bonus-rule > * + p {
+  margin: 10px 0 0;
+}
+.bonus-rule > :is(h3, p) + p {
+  margin: 4px 0 0;
 }
 .bonus-rule-head {
   display: flex;
@@ -7339,6 +7350,11 @@ small.late,
   }
   .bonus-months td:last-child {
     font-weight: 400;
+  }
+  /* Подпись в 2 строки не сдвигает своё число: числа строки стоят на 1 уровне. */
+  .bonus-test td[data-label],
+  .card-lines td[data-label] {
+    align-self: end;
   }
   .bonus-test td[data-label]::before,
   .card-lines td[data-label]::before {

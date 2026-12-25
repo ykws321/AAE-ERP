@@ -56,6 +56,16 @@ def _number(value, high: Decimal, code: str) -> Decimal:
     return number
 
 
+def _rate(value) -> Decimal:
+    """Ставка бонуса в процентах, до 4 знаков: 0,125 % молча становилась 0,12 % (T62, круг 117)."""
+    short, rate = _number(value, Decimal(100), "bad_bonus"), Decimal(str(value))
+    if rate == short:
+        return short
+    if rate > 100 or rate != rate.quantize(Decimal("0.0001")):
+        raise ApiProblem(422, "bad_bonus")
+    return rate
+
+
 def _sum(value, high: Decimal, code: str) -> Decimal:
     """Сумма в тенге: «500.000» — разряды с точкой, а не 500 (config.text.cents)."""
     number = _number(value, high, code)
@@ -247,7 +257,7 @@ def _rates(item: dict, staff: set[int]) -> dict[str, Decimal]:
     for key, value in rates.items():
         if not str(key).isdigit() or int(key) not in staff:
             raise _bad_rule()
-        found[str(int(key))] = _number(value, Decimal(100), "bad_bonus")
+        found[str(int(key))] = _rate(value)
     return found
 
 
@@ -270,7 +280,7 @@ def clean_rules(items) -> list[dict]:
                 "cap": _sum(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
         if kind == "percent":
             rule["scope"] = _pick(item, "scope", SCOPES)
-            rule["rate"] = _number(item.get("rate", 0), Decimal(100), "bad_bonus")
+            rule["rate"] = _rate(item.get("rate", 0))
             rule["rates"] = _rates(item, staff)
             rule["threshold"] = _sum(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
         elif kind == "steps":
@@ -279,9 +289,10 @@ def clean_rules(items) -> list[dict]:
             steps = item.get("steps")
             if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
                 raise _bad_rule()
-            high = Decimal(100) if rule["value"] == "percent" else MAX_AMOUNT
-            read = _number if rule["value"] == "percent" else _sum
-            rule["steps"] = [read(step, high, "bad_bonus") for step in steps]
+            share = rule["value"] == "percent"
+            rule["steps"] = [
+                _rate(step) if share else _sum(step, MAX_AMOUNT, "bad_bonus") for step in steps
+            ]
         else:
             rule["event"] = _pick(item, "event", EVENTS)
             rule["amount"] = _sum(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
@@ -345,19 +356,39 @@ def _named(rows) -> set[int]:
     }
 
 
+def _own_rules(rules: list[dict], user) -> list[dict]:
+    """Правила, которые касаются человека: общие и те, где он назван. Личная ставка — только его:
+    чужие ставки менеджер видел под номерами сотрудников (T62, круг 117)."""
+    me = str(user.pk)
+    return [
+        {**rule, "people": [user.pk] if rule["who"] == "people" else [],
+         **({"rates": {key: rate for key, rate in rule["rates"].items() if key == me}}
+            if "rates" in rule else {})}
+        for rule in rules if rule["who"] != "people" or user.pk in rule["people"]
+    ]  # fmt: skip
+
+
 def grids(user) -> dict:
     """Сетки бонусов для окна «Сетки бонусов»: черновики, сетка в работе, архив; права человека.
-    Без права plans.view (менеджер) — только сетка в работе: черновики РОП ему не видны."""
+    Без права plans.view (менеджер) — только сетка в работе и свои правила в ней: черновики РОП и
+    чужие ставки ему не видны. Кто не правит сетки, получает имена только тех, кто назван."""
     rows = Grid.objects.select_related("updated_by", "activated_by")
     editor, starts = has_action(user, "plans.bonus"), has_action(user, "plans.rules")
-    if not has_action(user, "plans.view"):
+    whole = has_action(user, "plans.view")
+    if not whole:
         rows = rows.filter(status=Grid.Status.ACTIVE)
     waits = set(_to_start(user).values_list("pk", flat=True)) if starts else set()
+    found = [{**_grid_out(grid), "waits": grid.pk in waits} for grid in rows]
+    if not whole:
+        found = [{**grid, "rules": _own_rules(grid["rules"], user)} for grid in found]
+    named = _named(rows)
+    people = accounts.staff(named) if editor or whole else []
     return {
-        "grids": [{**_grid_out(grid), "waits": grid.pk in waits} for grid in rows],
-        "people": accounts.staff(_named(rows)) if editor else [],
+        "grids": found,
+        "people": people if editor else [one for one in people if one["id"] in named],
         "can_edit": editor,
         "can_activate": starts,
+        "own": not whole,
     }
 
 
