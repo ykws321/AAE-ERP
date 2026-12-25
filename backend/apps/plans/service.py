@@ -13,6 +13,7 @@ from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from config.edits import need_seen
 from config.errors import ApiProblem
+from config.text import cents
 
 from .models import Grid, Line, Plan
 
@@ -51,6 +52,14 @@ def _number(value, high: Decimal, code: str) -> Decimal:
     except InvalidOperation, ValueError:
         raise ApiProblem(422, code) from None
     if not number.is_finite() or number < 0 or number > high:
+        raise ApiProblem(422, code)
+    return number
+
+
+def _sum(value, high: Decimal, code: str) -> Decimal:
+    """Сумма в тенге: «500.000» — разряды с точкой, а не 500 (config.text.cents)."""
+    number = _number(value, high, code)
+    if not cents(Decimal(str(value))):
         raise ApiProblem(422, code)
     return number
 
@@ -147,7 +156,7 @@ def _clean_lines(items, month) -> list[dict]:
         if key in seen:
             raise ApiProblem(422, "bad_line")
         seen.add(key)
-        target = _number(item.get("target"), MAX_TARGET, "bad_target")
+        target = _sum(item.get("target"), MAX_TARGET, "bad_target")
         if metric == Line.Metric.NEW and target != target.to_integral_value():
             raise ApiProblem(422, "bad_target")
         if target:  # пустая цель — нет цели
@@ -258,12 +267,12 @@ def clean_rules(items) -> list[dict]:
                 "base": _pick(item, "base", BASES), "who": who,
                 "people": _people(item, who, staff),
                 "gate": _number(item.get("gate", 0), MAX_GATE, "bad_bonus"),
-                "cap": _number(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
+                "cap": _sum(item.get("cap", 0), MAX_AMOUNT, "bad_bonus")}  # fmt: skip
         if kind == "percent":
             rule["scope"] = _pick(item, "scope", SCOPES)
             rule["rate"] = _number(item.get("rate", 0), Decimal(100), "bad_bonus")
             rule["rates"] = _rates(item, staff)
-            rule["threshold"] = _number(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
+            rule["threshold"] = _sum(item.get("threshold", 0), MAX_TARGET, "bad_bonus")
         elif kind == "steps":
             rule["unit"] = _pick(item, "unit", UNITS)
             rule["value"] = _pick(item, "value", VALUES)
@@ -271,10 +280,11 @@ def clean_rules(items) -> list[dict]:
             if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
                 raise _bad_rule()
             high = Decimal(100) if rule["value"] == "percent" else MAX_AMOUNT
-            rule["steps"] = [_number(step, high, "bad_bonus") for step in steps]
+            read = _number if rule["value"] == "percent" else _sum
+            rule["steps"] = [read(step, high, "bad_bonus") for step in steps]
         else:
             rule["event"] = _pick(item, "event", EVENTS)
-            rule["amount"] = _number(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
+            rule["amount"] = _sum(item.get("amount", 0), MAX_AMOUNT, "bad_bonus")
         found.append(rule)
     return found
 

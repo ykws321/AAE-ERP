@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, test, vi } from "vitest";
 import {
+  cleanMoney,
   cleanNumber,
   clockOptions,
   fold,
@@ -277,6 +278,56 @@ describe("точка, тире и знак единицы", () => {
       // Текст сообщения клиенту уходит в WhatsApp с обычными пробелами.
       .filter((line) => !/\$\{name\} — \$\{price\}|• Глазурь шоколадная/.test(line));
     expect(bad).toEqual([]);
+  });
+});
+
+// 3 цифры после точки у суммы — разряды: «500.000 тг» записывалось как 500 ₸ (T62, круг 110).
+describe("cleanMoney", () => {
+  test.each([
+    ["500.000", "500000"],
+    ["500,000 тг", "500000"],
+    ["1.234.567", "1234567"],
+    ["1.234.567,50 ₸", "1234567.50"],
+    ["1,234,567.5", "1234567.5"],
+    ["12.500", "12500"],
+    ["12 500,50", "12500.50"],
+    ["12.50", "12.50"],
+    ["0.500", "0.500"], // не разряды: сервер скажет «до 2 знаков»
+    ["1.2.3", "1.2.3"],
+    ["1.500.00", "1.500.00"], // 1 знак и для разрядов, и для тиынов: гадать нельзя
+    ["1.500.0000", "1.500.0000"],
+    ["", ""],
+    ["дорого", "дорого"],
+  ])("«%s» → «%s»", (text, clean) => {
+    expect(cleanMoney(text)).toBe(clean);
+  });
+
+  test("поле суммы показывает, как CRM поняла число", () => {
+    expect(groupSum("500.000")).toBe(formatMoney("500000"));
+    expect(groupSum("12 500 тг")).toBe(formatMoney("12500"));
+    expect(groupSum("1.234.567,5")).toBe(`${formatMoney("1234567")},5`);
+  });
+
+  test("у количества точка — дробь", () => {
+    expect(cleanNumber("1.500")).toBe("1.500");
+  });
+
+  // Новое поле суммы с cleanNumber снова записало бы 500 ₸ вместо 500 тысяч.
+  test("сумму читает только это правило", () => {
+    const files = import.meta.glob("./**/*.{ts,tsx}", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    const wrong =
+      /(?:price|credit_limit|extra_cost|cap|threshold|amount): (?:cleanNumber|orZero)\(|"shipped_sum",\s*target: cleanNumber\(/;
+    const code = Object.entries(files).filter(([path]) => !path.includes(".test."));
+    expect(code.length).toBeGreaterThan(100);
+    expect(wrong.test("sale_price: cleanNumber(draft.sale_price)")).toBe(true);
+    expect(wrong.test('metric: "shipped_sum",\n target: cleanNumber(value)')).toBe(true);
+    expect(code.filter(([, text]) => wrong.test(text)).map(([path]) => path)).toEqual([]);
+    const reads = code.filter(([, text]) => text.includes("cleanMoney(")).map(([path]) => path);
+    expect(reads.length).toBeGreaterThanOrEqual(6);
   });
 });
 

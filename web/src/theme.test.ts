@@ -325,7 +325,15 @@ test("высокий контраст: выбранное, главная кно
   );
   expect(block).toContain(".primary { border: 1px solid ButtonText !important; }");
   expect(block).toContain("dialog { border: 1px solid CanvasText !important; }");
+  // Предупреждение без фона читалось как обычный текст, список выбора терял стрелку (круг 110).
+  expect(block).toMatch(/\.alert-line, [^{]*\.notice-warn[^{]*\{ border: 1px solid CanvasText/);
+  expect(block).toMatch(/select:not[^{]*\{ appearance: auto !important; \}/);
   expect(block).toMatch(
     /\.stage-strip > i, [^{]*\.report-bar-track > i[^{]*\{ forced-color-adjust: none; \}/,
   );
+});
+
+// Браузер красит ссылку сам: синим, а открытую — фиолетовым, и на тёмной теме её не видно (круг 110).
+test("ссылка без своего стиля — цвета CRM", () => {
+  expect(css).toMatch(/:where\(a\) \{\s*color: var\(--accent\);\s*\}/);
 });

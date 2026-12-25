@@ -56,6 +56,12 @@ describe("техкарта клиента", () => {
     });
   });
 
+  it("точка между разрядами суммы: «12.500» — 12 500 ₸, а не 12,5 (круг 110)", () => {
+    const body = cardBody({ ...cardDraft(card), sale_price: "12.500", extra_cost: "1.250" });
+    expect(body).toMatchObject({ sale_price: "12500", extra_cost: "1250" });
+    expect(cardBody({ ...cardDraft(card), units_per_day: "1.500" }).units_per_day).toBe("1.500");
+  });
+
   it("единица 1С сменилась: поле пустое, рядом прежнее число (круг 86)", () => {
     const moved = {
       ...card,

@@ -272,6 +272,12 @@ button {
   cursor: pointer;
 }
 
+/* Ссылка без своего стиля — цвета CRM, а не синяя и фиолетовая браузера: имя фото, которое не
+   открылось, на тёмной теме почти не читалось (T62, круг 110). */
+:where(a) {
+  color: var(--accent);
+}
+
 /* Поле без своего стиля выглядит как поле CRM, а не как серая рамка браузера (T62).
    :where не имеет веса: стиль раздела всегда сильнее. */
 :where(
@@ -378,6 +384,16 @@ input[type="file"]::file-selector-button {
 
   dialog {
     border: 1px solid CanvasText !important;
+  }
+
+  /* Предупреждение держалось на цвете фона: без него строка читалась как обычный текст. */
+  :is(.alert-line, .due-note, .price-moved, .notice-warn, .outbox-wait, .order-checks) {
+    border: 1px solid CanvasText !important;
+  }
+
+  /* Стрелку списка рисует фон, и браузер её снимает: стоит родная стрелка. */
+  select:not([multiple]):not([size]) {
+    appearance: auto !important;
   }
 
   .stage-strip > i,

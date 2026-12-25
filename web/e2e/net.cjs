@@ -15,8 +15,8 @@ const role = email.split("@")[0].replace(/^audit-/, "");
 const DELAY = 1500;
 const WAITS = /Загрузка|Читаю|Собираю|Ищу/;
 const FAILS = /CRM не отвечает|Нет связи/;
-// Счётчик чата и «обмен стоит» спрашивает оболочка в фоне: данных экрана в них нет.
-const SHELL = /\/(chat\/unread|exchange\/late)$/;
+// Счётчики меню, «обмен стоит» и сверку прав спрашивает оболочка в фоне: данных экрана в них нет.
+const SHELL = /\/(me|chat\/unread|claims\/waiting|library\/due|exchange\/late)$/;
 const ROWS =
   "main.page :is(button.row, .chat-row, .deal-card, .order-card, .rows .row button.cell-name, .prospect-row):enabled";
 

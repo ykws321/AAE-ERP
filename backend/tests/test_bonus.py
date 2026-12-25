@@ -176,6 +176,11 @@ def test_bad_rules_are_refused(client, staff, monkeypatch):  # noqa: F811
                 [percent_rule(who="people", people=[nobody])],
                 [percent_rule(rates={str(nobody): "1"})], [percent_rule(scope="team")],
                 [percent_rule(threshold="x")],
+                # «500.000» — это 500 тысяч, а не 500 ₸: сумма с 3 знаками не проходит (D-337).
+                [percent_rule(threshold="500.000")], [percent_rule(cap="500.000")],
+                [{**percent_rule(), "kind": "steps", "unit": "month", "value": "amount",
+                  "steps": ["5.000"]}],
+                [{**percent_rule(), "kind": "fixed", "event": "order", "amount": "5.000"}],
                 [{**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
                   "steps": []}],
                 [{**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
@@ -186,6 +191,14 @@ def test_bad_rules_are_refused(client, staff, monkeypatch):  # noqa: F811
                 [percent_rule()] * 21, ["rule"]):  # fmt: skip
         answer = post(client, f"{URL}/grids", {"name": "Проба", "rules": bad})
         assert (answer.status_code, answer.json()) == (422, {"error": "bad_bonus"}), bad
+    # Те же правила с суммой без лишней точки проходят: отказ выше — именно из-за неё.
+    fine = [percent_rule(threshold="500000", cap="500.50"),
+            {**percent_rule(), "kind": "steps", "unit": "month", "value": "amount",
+             "steps": ["5000"]},
+            {**percent_rule(), "kind": "steps", "unit": "month", "value": "percent",
+             "steps": ["0.125"]},
+            {**percent_rule(), "kind": "fixed", "event": "order", "amount": "5000"}]  # fmt: skip
+    assert len(plans.clean_rules(fine)) == 4
     long = post(client, f"{URL}/grids", {"name": "я" * 121, "rules": []}).json()
     assert long == {"error": "bad_grid_name"}
     assert post(client, f"{URL}/grids", {"name": " ", "rules": []}).json() == {

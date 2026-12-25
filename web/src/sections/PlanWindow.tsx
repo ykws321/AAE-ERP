@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
-import { cleanNumber, formatStamp, monthName } from "../format";
+import { cleanMoney, cleanNumber, formatStamp, monthName } from "../format";
 import { afterMove, freshText, problemText, useAgain } from "../hooks";
 import { formatMetric, planMonths } from "../reports";
 import { t } from "../strings";
@@ -109,12 +109,12 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
   function typedLines(): PlanLine[] {
     const lines: PlanLine[] = [];
     for (const [owner, value] of Object.entries(sums)) {
-      if (cleanNumber(value)) {
+      if (cleanMoney(value)) {
         lines.push({
           owner_id: Number(owner),
           group: "",
           metric: "shipped_sum",
-          target: cleanNumber(value),
+          target: cleanMoney(value),
         });
       }
     }
@@ -129,8 +129,8 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
       }
     }
     for (const [group, value] of Object.entries(groups)) {
-      if (cleanNumber(value))
-        lines.push({ owner_id: null, group, metric: "shipped_sum", target: cleanNumber(value) });
+      if (cleanMoney(value))
+        lines.push({ owner_id: null, group, metric: "shipped_sum", target: cleanMoney(value) });
     }
     return lines;
   }

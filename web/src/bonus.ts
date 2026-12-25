@@ -1,4 +1,4 @@
-import { cleanNumber } from "./format";
+import { cleanMoney, cleanNumber } from "./format";
 import { t } from "./strings";
 import type { BonusGrid, BonusRule } from "./types";
 
@@ -37,6 +37,8 @@ export function orZero(value: string | undefined): string {
   return cleanNumber(value) || "0";
 }
 
+const sumOrZero = (value: string | undefined) => cleanMoney(value) || "0";
+
 // Ступени из поля «25/25/10»: разделитель — «/» или «;».
 export function parseSteps(text: string): string[] {
   return text.split(/[/;]/).map((part) => part.trim());
@@ -51,7 +53,7 @@ export function ruleBody(rule: BonusRule): BonusRule {
     who: rule.who,
     people: rule.who === "people" ? rule.people : [],
     gate: orZero(rule.gate),
-    cap: orZero(rule.cap),
+    cap: sumOrZero(rule.cap),
   };
   if (rule.kind === "percent") {
     const rates = Object.fromEntries(
@@ -62,14 +64,14 @@ export function ruleBody(rule: BonusRule): BonusRule {
       scope: rule.scope,
       rate: orZero(rule.rate),
       rates,
-      threshold: orZero(rule.threshold),
+      threshold: sumOrZero(rule.threshold),
     };
   }
   if (rule.kind === "steps") {
-    const steps = (rule.steps ?? []).map(cleanNumber);
+    const steps = (rule.steps ?? []).map(rule.value === "amount" ? cleanMoney : cleanNumber);
     return { ...body, unit: rule.unit, value: rule.value, steps: steps.filter(Boolean) };
   }
-  return { ...body, event: rule.event, amount: orZero(rule.amount) };
+  return { ...body, event: rule.event, amount: sumOrZero(rule.amount) };
 }
 
 // Число сервера «25.00» в поле — «25»: лишние нули мешают читать ставку.

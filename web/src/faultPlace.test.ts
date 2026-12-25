@@ -114,6 +114,8 @@ describe("сторож места ошибки", () => {
       // «Новый файл стоит на месте прежнего»: строка вверху нового окна, а не у строки списка.
       "Documents.tsx FileEditor",
       "OrderWindow.tsx ActionWindow",
+      // Строку собирает refused(at), а стоит она у кнопки с этим местом (quality.test.ts).
+      "OrderWindow.tsx OrderWindow",
       "PriceIndustries.tsx Hints",
       "Site.tsx ProductForm",
       "WriteButton.tsx WriteButton",

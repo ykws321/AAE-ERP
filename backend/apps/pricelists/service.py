@@ -27,7 +27,7 @@ from apps.printing import service as printing
 from config import files
 from config.edits import need_seen
 from config.errors import ApiProblem
-from config.text import alphabet, number_text
+from config.text import alphabet, cents, number_text
 from config.undo import need_undo
 
 from . import render
@@ -925,12 +925,16 @@ MAX_CARD_UNITS = Decimal("1000000")
 QTY = Decimal("0.001")
 
 
-def _card_number(value, *, high: Decimal, positive: bool, step: Decimal = CENT) -> Decimal:
+def _card_number(
+    value, *, high: Decimal, positive: bool, step: Decimal = CENT, money: bool = False
+) -> Decimal:
     try:
         number = Decimal(str(value).replace(",", ".").replace(" ", ""))
     except InvalidOperation, ValueError:
         raise ApiProblem(422, "bad_card_number") from None
     if not number.is_finite() or number < 0 or number > high or (positive and number == 0):
+        raise ApiProblem(422, "bad_card_number")
+    if money and not cents(number):
         raise ApiProblem(422, "bad_card_number")
     number = number.quantize(step, rounding=ROUND_HALF_UP)
     if positive and number == 0:
@@ -952,7 +956,9 @@ def clean_card(data: dict) -> dict:
         raise ApiProblem(422, "too_long")
     clean = {
         "name": name,
-        "sale_price": _card_number(data.get("sale_price"), high=MAX_CARD_MONEY, positive=True),
+        "sale_price": _card_number(
+            data.get("sale_price"), high=MAX_CARD_MONEY, positive=True, money=True
+        ),
         "units_per_day": _card_number(
             data.get("units_per_day"), high=MAX_CARD_UNITS, positive=True
         ),
@@ -960,7 +966,7 @@ def clean_card(data: dict) -> dict:
             data.get("other_share") or 0, high=Decimal(100), positive=False
         ),
         "extra_cost": _card_number(
-            data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False
+            data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False, money=True
         ),
     }
     price_type_id = data.get("price_type_id")

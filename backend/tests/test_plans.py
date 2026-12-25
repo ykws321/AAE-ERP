@@ -163,6 +163,9 @@ def test_plan_lines_are_checked(client, staff):  # noqa: F811
         "error": "bad_target"}  # fmt: skip
     assert save([{"owner_id": m1, "metric": "shipped_sum", "target": "1e13"}]) == {
         "error": "bad_target"}  # fmt: skip
+    # 5 миллионов с точками между разрядами — не 5 000 ₸ (T62, круг 110).
+    assert save([{"owner_id": m1, "metric": "shipped_sum", "target": "5000.000"}]) == {
+        "error": "bad_target"}  # fmt: skip
     assert save([{"owner_id": m1, "metric": "new_clients", "target": "1.5"}]) == {
         "error": "bad_target"}  # fmt: skip
     now = timezone.now()

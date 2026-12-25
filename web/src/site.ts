@@ -323,10 +323,10 @@ export function changeLabel(path: string): string {
 }
 
 // Число из поля формы: пустое поле — null, остальное проверяет сервер.
-export function numberField(value: string): number | string | null {
+export function numberField(value: string, clean = cleanNumber): number | string | null {
   const text = value.trim();
   if (!text) return null;
-  const found = Number(cleanNumber(text));
+  const found = Number(clean(text));
   return Number.isFinite(found) ? found : text;
 }
 
