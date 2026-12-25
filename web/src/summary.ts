@@ -17,5 +17,8 @@ export const sampleText = (sample: NonNullable<SummaryState["sample"]>, picked: 
   [
     sample.head,
     ...Object.entries(sample.lines).flatMap(([key, line]) => (picked.includes(key) ? [line] : [])),
+    ...(sample.behind && sample.from_onec?.some((key) => picked.includes(key))
+      ? [sample.behind]
+      : []),
     sample.foot,
   ].join("\n");

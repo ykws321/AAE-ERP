@@ -142,8 +142,8 @@ function PayRow(props: {
 }) {
   const { row } = props;
   const [open, setOpen] = useState<"" | "paid" | "waiting">("");
-  const [until, setUntil] = useState(() => shiftDay(today(), 1));
-  const [note, setNote] = useState(row.note);
+  const [until, setUntil] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const box = useReveal<HTMLLIElement>(open);
 
@@ -152,6 +152,15 @@ function PayRow(props: {
     const done = await props.onSave(row, mark);
     setBusy(false);
     if (done) setOpen("");
+  }
+
+  // Обещанный день и заметка — те, что стоят в строке сейчас. Форма предлагала завтра, и правка
+  // заметки молча переносила обещание клиента (T62, круг 122).
+  function openWaiting() {
+    const promised = row.wait_until ?? "";
+    setUntil(promised >= today() ? promised : shiftDay(today(), 1));
+    setNote(row.note);
+    setOpen("waiting");
   }
 
   const who = whoText(row);
@@ -196,7 +205,7 @@ function PayRow(props: {
             className={open === "waiting" ? "primary compact" : "ghost compact"}
             disabled={busy}
             aria-expanded={open === "waiting"}
-            onClick={() => setOpen(open === "waiting" ? "" : "waiting")}
+            onClick={() => (open === "waiting" ? setOpen("") : openWaiting())}
           >
             {p.markWaiting}
           </button>

@@ -3,15 +3,18 @@
 WhatsApp: до 5 сотрудников с учётной записью CRM. Номер получателя вводит владелец платформы.
 Сводка уходит с номера компании через обычную очередь номера: темп номера, «стоп» и пауза
 номера действуют. Переключатель компании выключен: пока он выключен, сводки нет.
-Telegram (S55, D-098) берёт текст сводки отсюда."""
+Telegram (S55, D-098) берёт текст и время сводки отсюда."""
 
 from datetime import time, timedelta
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts import service as accounts
+from apps.accounts.models import Role
+from apps.accounts.permissions import sections_of
 from apps.audit.service import named, record
 from apps.channels import service as channels
 from apps.clients import service as clients
@@ -32,7 +35,13 @@ named(
     seen="console",
 )
 
-MORNING = time(8, 0)
+# Ночью телефон сотрудника молчит: ПК включили поздно — сводки за этот день нет (D-349).
+MORNING, EVENING = time(8, 0), time(20, 0)
+# Обмен с 1С стоит с вечера: утром ПК включили, и он догоняет 1С за минуты. Сводка его ждёт.
+ONEC_WAIT = time(10, 0)
+# Числа, которые CRM берёт из документов 1С.
+FROM_ONEC = {"shipped", "paid", "new_clients", "overdue", "plan"}
+HEADS = (Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER)
 MAX_RECIPIENTS = 5
 SEND = "summary.whatsapp"
 WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -84,11 +93,38 @@ def _head(day) -> str:
     return f"Сводка за {day:%d.%m.%Y}, {WEEKDAYS[day.weekday()]}"
 
 
+def _behind(numbers: dict) -> str:
+    """Строка об остановке обмена. Без неё «Отгружено: 0 ₸» читают как день без продаж."""
+    since = numbers["onec_since"]
+    if since is None:
+        return ""
+    return (f"Обмен с 1С стоит с {timezone.localtime(since):%d.%m.%Y %H:%M}: "
+            "отгрузки, оплаты и долг неполные.")  # fmt: skip
+
+
 def text(day, metrics, numbers: dict | None = None) -> str:
     """Текст сводки за день: строки выбранных чисел в порядке каталога."""
     numbers = reports.morning(day) if numbers is None else numbers
     rows = [LINES[key](numbers) for key in METRICS if key in metrics]
+    if FROM_ONEC & set(metrics) and _behind(numbers):
+        rows.append(_behind(numbers))
     return "\n".join([_head(day), *rows, FOOT])
+
+
+def is_time(now) -> bool:
+    """Сводка уходит с 8:00 до 20:00."""
+    return MORNING <= now.time() < EVENING
+
+
+def must_wait(now, metrics, numbers: dict) -> bool:
+    """Числа 1С за вчера неполные: до 10:00 сводка ждёт обмен, потом уходит со строкой о нём."""
+    stopped = numbers["onec_since"] is not None and bool(FROM_ONEC & set(metrics))
+    return stopped and now.time() < ONEC_WAIT
+
+
+def sees_company(user) -> bool:
+    """Числа компании открыты человеку и в CRM: роль руководителя и раздел «Отчёты» (S97)."""
+    return user.role in HEADS and "reports" in sections_of(user)
 
 
 def _sample() -> dict:
@@ -99,7 +135,16 @@ def _sample() -> dict:
         "head": _head(day),
         "foot": FOOT,
         "lines": {key: LINES[key](numbers) for key in METRICS},
+        "behind": _behind(numbers),
+        "from_onec": sorted(FROM_ONEC),
     }
+
+
+def _people() -> list[dict]:
+    """Кого можно выбрать. sees: видит ли он числа компании в CRM."""
+    rows = accounts.staff()
+    users = get_user_model().objects.in_bulk([row["id"] for row in rows])
+    return [{**row, "sees": sees_company(users[row["id"]])} for row in rows]
 
 
 def _switch() -> Switch:
@@ -118,6 +163,7 @@ def _row(row: Recipient, states: dict) -> dict:
         "user_id": row.user_id,
         "name": row.user.get_full_name() or row.user.email,
         "active": row.user.is_active,
+        "sees": sees_company(row.user),
         "phone": row.phone,
         "metrics": row.metrics,
         "sent_on": row.sent_on,
@@ -135,7 +181,7 @@ def state() -> dict:
         "on": switch.on,
         "channel_id": switch.channel_id,
         "channels": channels.staff_channels(),
-        "people": accounts.staff(),
+        "people": _people(),
         "metrics": list(METRICS),
         "max": MAX_RECIPIENTS,
         "recipients": [_row(row, states) for row in rows],
@@ -210,11 +256,11 @@ def troubles() -> list[dict]:
 
 @jobs.handler(SEND, every=300)
 def morning(payload: dict | None = None) -> None:
-    """Сводка за вчера в 8:00 каждому получателю, 1 раз в день. Отказ номера пишется в строку
+    """Сводка за вчера каждому получателю, 1 раз в день с 8:00. Отказ номера пишется в строку
     получателя: консоль его покажет, следующий проход повторит попытку."""
     switch = _switch()
     now = timezone.localtime()
-    if not switch.on or switch.channel_id is None or now.time() < MORNING:
+    if not switch.on or switch.channel_id is None or not is_time(now):
         return
     today = now.date()
     day = today - timedelta(days=1)
@@ -223,6 +269,8 @@ def morning(payload: dict | None = None) -> None:
         if not row.user.is_active:
             continue
         numbers = reports.morning(day) if numbers is None else numbers
+        if must_wait(now, row.metrics, numbers):
+            continue
         name = row.user.get_full_name() or row.user.email
         try:
             message_id = channels.send_staff(switch.channel_id, row.phone, name,

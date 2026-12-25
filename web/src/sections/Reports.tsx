@@ -12,7 +12,7 @@ import {
   useToday,
 } from "../hooks";
 import { planMonth, tilePlace } from "../dayViews";
-import { OpenSection, useViews, StartView } from "../nav";
+import { OnecSince, OpenSection, useViews, StartView } from "../nav";
 import { useKept } from "../place";
 import { saveFile } from "../papers";
 import { monthName } from "../format";
@@ -304,6 +304,7 @@ export default function Reports({ me }: { me: Me }) {
     }
   }
 
+  const onecSince = useContext(OnecSince);
   const withDocs = setup?.docs_panels.includes(panel) ?? false;
   const dated = !(setup?.undated_panels.includes(panel) ?? false);
   const shown = data && data.panel === panel ? data : null;
@@ -318,7 +319,7 @@ export default function Reports({ me }: { me: Me }) {
         day_from: shown.start,
         day_to: shown.end,
         docs: shown.docs,
-        labels: fileLabels(shown, title, dated, shown.docs),
+        labels: fileLabels(shown, title, dated, shown.docs, onecSince),
       });
       saveFile(file.blob, file.name);
       setError("");

@@ -2,7 +2,8 @@
 
 Подписи файла даёт веб-приложение: тексты экрана лежат только в web/src/strings.ts.
 Ключ подписи: метрика или столбец; "table:<ключ>", "bar:<ключ>"; "item:<полоса>:<ключ>";
-"value:<столбец>:<значение>" для кодов в ячейках; "title", "period", "docs", "panel".
+"value:<столбец>:<значение>" для кодов в ячейках; "title", "period", "docs", "panel";
+"sheet:onec" — оговорка экрана: обмен с 1С стоит, документов после этого времени в файле нет.
 """
 
 from datetime import date, datetime
@@ -117,9 +118,10 @@ def build(panel: dict, labels: dict, *, dated: bool = True) -> bytes:
         period = f"{panel['start']:%d.%m.%Y} – {period}"
     _put(sheet, 2, 1, f"{_label(labels, 'period')}: {period}", "text", {}, "")
     row = 3
-    if labels.get("docs"):
-        _put(sheet, row, 1, labels["docs"], "text", {}, "")
-        row += 1
+    for key in ("docs", "sheet:onec"):
+        if labels.get(key):
+            _put(sheet, row, 1, labels[key], "text", {}, "")
+            row += 1
     row += 1
     for tile in panel["tiles"]:
         _put(sheet, row, 1, _label(labels, tile["key"]), "text", {}, "")

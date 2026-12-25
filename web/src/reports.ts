@@ -172,12 +172,18 @@ export function fileLabels(
   title: string,
   dated: boolean,
   docs: string,
+  // Обмен с 1С стоит с этого времени. Файл пересылают без экрана: оговорка идёт с ним (T62).
+  onecSince: string | null = null,
 ): Record<string, string> {
   const labels: Record<string, string> = {
     title,
     period: dated ? t.reports.period : t.reports.onDay,
   };
   if (docs) labels.docs = `${t.reports.docs}: ${t.orderDocs[docs] ?? docs}`;
+  if (onecSince) {
+    const { since, now } = t.onecLate;
+    labels["sheet:onec"] = `${since(formatStamp(onecSince))} ${now.reports}`;
+  }
   for (const tile of data.tiles) {
     labels[tile.key] = headLabel(tile.key);
     if ((tile.kind === "state" || tile.kind === "plan") && tile.value !== null) {
