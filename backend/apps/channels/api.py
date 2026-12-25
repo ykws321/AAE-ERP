@@ -627,11 +627,17 @@ def unread(request):
     return {"dialogs": service.waiting_dialogs(request.user)}
 
 
+class NumberOut(Schema):
+    id: int
+    title: str
+
+
 class RecipientOut(Schema):
     id: int
     phone: str
     name: str
     is_primary: bool
+    numbers: list[NumberOut] = []  # с человеком ещё не писали: с какого номера начать
 
 
 @router.get("/recipients", response=list[RecipientOut])
@@ -639,7 +645,7 @@ class RecipientOut(Schema):
 @require_action("chat.work")
 def recipients(request, client_id: int):
     """Люди клиента, которым можно отправить файл. Окно отправки называет получателя."""
-    return service.recipients(client_id)
+    return service.recipients(request.user, client_id)
 
 
 @router.post("/dialogs", response=ReachOut)

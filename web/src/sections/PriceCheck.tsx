@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Search as SearchIcon, Upload } from "lucide-react";
 import { getJson, postJson, upload } from "../api";
+import { says } from "../find";
 import { DOT, formatMoney, formatStamp } from "../format";
 import { pickProducts, problemText, useAgain, usePhone, useSearch, PICK } from "../hooks";
 import { useKept } from "../place";
@@ -21,6 +22,7 @@ import {
   SearchCut,
 } from "../ui";
 import type { Fault } from "../ui";
+import { offerUndo } from "../undo";
 
 const API = "/api/v1/products/price-check";
 const c = t.priceCheck;
@@ -149,11 +151,11 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
   const phone = usePhone();
   const [data, setData] = useState<Check | null>(null);
   const [status, setStatus] = useKept<string>("check.status", "question");
+  const [text, setText] = useKept("check.text", "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
   const [fault, setFault] = useState<Fault>(null);
-  const [note, setNote] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
   const [turn, setTurn] = useState(0);
@@ -176,7 +178,6 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
   async function send(file: File) {
     setBusy(true);
     setFault(null);
-    setNote("");
     try {
       await upload<Check>(API, file);
       setTurn((value) => value + 1);
@@ -192,12 +193,21 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
   async function decide(row: CheckRow, productId: number | null) {
     setBusy(true);
     setFault(null);
-    setNote("");
+    const fresh = () => {
+      setTurn((value) => value + 1);
+      onChanged();
+    };
+    // Строка уходит из вопросов: «Вернуть» отдаёт прежний ответ человека или то, что нашла CRM.
+    const human = row.status === "linked" || row.status === "absent";
+    const back = () =>
+      human
+        ? postJson(`${API}/${row.id}`, { product_id: row.product?.id ?? null })
+        : postJson(`${API}/${row.id}/reopen`);
     try {
       await postJson(`${API}/${row.id}`, { product_id: productId });
-      setTurn((value) => value + 1);
-      setNote(c.done);
-      onChanged();
+      const told = productId === null ? t.undo.priceAbsent : t.undo.priceLinked;
+      offerUndo(told(row.name), back, fresh);
+      fresh();
     } catch (problem) {
       setFault({ at: String(row.id), text: problemText(problem) });
     } finally {
@@ -206,6 +216,8 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
   }
 
   const counts = data?.counts ?? {};
+  // Строк в прайсе 176: нужную ищут по названию или рубрике, все они уже на экране.
+  const rows = (data?.rows ?? []).filter((row) => says(`${row.group} ${row.name}`, text));
   const shown = COUNTS.filter((key) => ALWAYS.includes(key) || (counts[key] ?? 0) > 0);
   const value = (key: (typeof COUNTS)[number]) =>
     key === "pack_share" ? formatMetric("percent", String(counts[key])) : countText(counts[key]);
@@ -236,6 +248,18 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
           </button>
         </HeadAction>
         {/* Выбирать строки не из чего, пока прайс не загружен. */}
+        {data?.sheet && (
+          <label className="search">
+            <SearchIcon aria-hidden="true" />
+            <input
+              type="search"
+              placeholder={c.find}
+              aria-label={c.find}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+        )}
         {data?.sheet && (
           <label className="field check-filter">
             <span>{c.filter}</span>
@@ -279,15 +303,11 @@ export default function PriceCheck({ onChanged }: { onChanged: () => void }) {
       )}
       {data && error && <ErrorLine text={error} onRetry={retry} />}
       <FaultLine fault={fault} at="file" />
-      {note && (
-        <p className="muted" role="status">
-          {note}
-        </p>
-      )}
       {data?.sheet && data.rows.length === 0 && <p className="muted">{c.empty}</p>}
-      {data && data.rows.length > 0 && (
+      {data && data.rows.length > 0 && rows.length === 0 && <p className="muted">{c.notFound}</p>}
+      {rows.length > 0 && (
         <ul className="check-rows" aria-busy={busy}>
-          {data.rows.map((row) => (
+          {rows.map((row) => (
             <RowCard
               key={row.id}
               row={row}

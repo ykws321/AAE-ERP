@@ -570,10 +570,12 @@ class ActIn(Schema):
 
     start: date
     end: date
+    buyer_id: int | None = None  # ТОО или ИП, когда у клиента 2 покупателя 1С (D-331)
 
 
 class ActOut(Schema):
     id: int
+    buyer: str = ""  # на кого акт, когда у клиента 2 покупателя 1С
     start: date
     end: date
     status: str
@@ -585,17 +587,25 @@ class ActOut(Schema):
     fresh: bool = False
 
 
-def _act(act, user) -> dict:
-    return {"id": act.pk, "start": act.start, "end": act.end, "status": act.status,
+def _act(act, user, names: dict[str, str] | None = None) -> dict:
+    return {"id": act.pk, "buyer": (names or {}).get(act.client_ref, ""),
+            "start": act.start, "end": act.end, "status": act.status,
             "number": act.onec_number, "error": act.error, "created_at": act.created_at,
             "done_at": act.done_at,
             "fresh": bool(act.done_at) and act.seen_at is None and act.created_by_id == user.pk
             }  # fmt: skip
 
 
+class ActBuyer(Schema):
+    id: int
+    name: str
+    bin: str
+
+
 class ActsOut(Schema):
     in_onec: bool  # покупатель 1С у карточки есть: без него 1С акт не сделает
     items: list[ActOut]
+    buyers: list[ActBuyer] = []  # пусто — покупатель 1, выбирать не из кого
 
 
 class ActsSeen(Schema):
@@ -608,10 +618,18 @@ class ActsSeen(Schema):
 def list_acts(request, client_id: int):
     """Последние акты сверки клиента (A-031) и связь карточки с покупателем 1С."""
     client = service.get_client(client_id)
+    buyers = _act_buyers(client_id)
+    names = {buyer.onec_ref: buyer.name for buyer in buyers}
     return {
         "in_onec": bool(ledger.buyer_ref(client)),
-        "items": [_act(act, request.user) for act in onec.acts_of(client_id)],
+        "items": [_act(act, request.user, names) for act in onec.acts_of(client_id)],
+        "buyers": [{"id": row.pk, "name": row.name, "bin": row.bin} for row in buyers],
     }
+
+
+def _act_buyers(client_id: int) -> list:
+    found = ledger.buyers_of(client_id)
+    return found if len(found) > 1 else []
 
 
 @router.post("/{client_id}/acts", response=ActOut)
@@ -620,10 +638,16 @@ def list_acts(request, client_id: int):
 def request_act(request, client_id: int, body: ActIn):
     """Акт сверки за период: коннектор 1С печатает форму 1С и кладёт PDF в карточку."""
     client = service.get_client(client_id)
-    ref = ledger.buyer_ref(client)
+    ref, names = ledger.buyer_ref(client), {}
+    if buyers := _act_buyers(client_id):
+        # Акт сверяет 1 юрлицо: на какое, говорит человек (D-331).
+        buyer = next((row for row in buyers if row.pk == body.buyer_id), None)
+        if buyer is None:
+            raise ApiProblem(422, "choose_buyer")
+        ref, names = buyer.onec_ref, {row.onec_ref: row.name for row in buyers}
     act = onec.request_act(client_id, ref, body.start, body.end, user=request.user,
                            request=request)  # fmt: skip
-    return _act(act, request.user)
+    return _act(act, request.user, names)
 
 
 @router.post("/{client_id}/acts/seen", response=ActsSeen)

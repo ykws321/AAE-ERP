@@ -172,6 +172,30 @@ def test_person_decides_and_the_decision_survives_a_new_sheet(client, goods, kee
     assert client.get(URL, {"status": "wrong"}).json() == {"error": "bad_status"}
 
 
+def test_a_wrong_decision_goes_back_to_what_the_crm_found(client, goods, keeper):
+    """«Вернуть» (T62, круг 107): строка уходила из вопросов, и похожие товары терялись."""
+    before = rows_of(upload(client, book([*ROWS, [6, "мраморная говядина", 9000]])).json())
+
+    def post(path, body=None):
+        return client.post(f"{URL}/{path}", body or {}, content_type="application/json")
+
+    for name, wrong in (("начинка фр.абрикос серии Оптима (28кг)", goods["jam"].pk),
+                        ("мраморная говядина", None),
+                        ("каркаде Нигерия (25кг)", None)):  # fmt: skip
+        row = before[name]
+        assert post(row["id"], {"product_id": wrong}).json() != row
+        assert post(f"{row['id']}/reopen").json() == row  # вопрос с похожими или пара CRM
+    # Строка стоит в прайсе 2 раза: возвращаются обе. Следующий прайс решения не помнит.
+    assert set(PriceRow.objects.filter(name="мраморная говядина").values_list(
+        "status", flat=True)) == {"question"}  # fmt: skip
+    assert PriceLink.objects.count() == 0
+    # Фасовка из прайса уходит с ошибочного товара и возвращается своему.
+    assert not Product.objects.get(pk=goods["jam"].pk).pack_from_price
+    assert Product.objects.get(pk=goods["hibiscus"].pk).pack_size == D(25)
+    assert AuditLog.objects.filter(action="catalog.price_row_reopened").count() == 3
+    assert post("999999/reopen").status_code == 404
+
+
 def test_rebuild_from_1c_keeps_the_pack_from_the_price(client, goods, keeper):
     upload(client, book(ROWS))
     raw = {"Ref_Key": "ref-4", "Description": "Каркаде Нигерия", "Code": "4", "IsFolder": False,

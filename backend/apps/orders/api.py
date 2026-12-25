@@ -266,6 +266,16 @@ class OnecSaleOut(Schema):
     gone: bool = False  # накладную удалили в 1С
 
 
+class OnecBuyerOut(Schema):
+    """Покупатель 1С клиента (D-331): picked — выбран в заказе, last — в прошлом заказе."""
+
+    id: int
+    name: str
+    bin: str
+    picked: bool
+    last: bool
+
+
 class BoxMoveOut(Schema):
     code: str
     name: str
@@ -351,12 +361,23 @@ class OrderOut(RowOut):
     onec_sale: OnecSaleOut | None = None
     onec_sale_second: OnecSaleOut | None = None
     onec_bill: OnecSaleOut | None = None  # счёт на оплату (T88)
+    onec_buyers: list[OnecBuyerOut] = []  # ТОО и ИП клиента: выбрать, на кого документы (D-331)
     # Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
     places: list[str] = []
     quality: QualityOut | None = None
     waits: list[OrderWaitOut] = []
     actions: list[str]
     skipped: int = 0
+
+
+class OnecBuyerIn(Schema):
+    buyer_id: int
+
+
+class OnecPaperIn(Schema):
+    """Счёт или накладная в 1С: на кого, если человек выбрал в том же окне (D-331)."""
+
+    buyer_id: int | None = None
 
 
 class CreateIn(Schema):
@@ -396,6 +417,7 @@ class SendIn(Schema):
     file_id: int | None = None
     caption: str = ""
     contact_id: int | None = None
+    channel_id: int | None = None  # с какого номера, если с человеком ещё не писали
 
 
 class QualityAskIn(Schema):
@@ -406,6 +428,7 @@ class QualitySendIn(Schema):
     file_ids: list[int] = Field(max_length=10)
     caption: str = ""
     contact_id: int | None = None
+    channel_id: int | None = None  # с какого номера, если с человеком ещё не писали
 
 
 class SeenOut(Schema):
@@ -780,24 +803,35 @@ def see_quality(request, order_id: int):
 def send_quality(request, order_id: int, body: QualitySendIn):
     order = service.send_quality(request.user, order_id, file_ids=body.file_ids,
                                  caption=body.caption, contact_id=body.contact_id,
-                                 request=request)  # fmt: skip
+                                 channel_id=body.channel_id, request=request)  # fmt: skip
     return _out(request, order)
 
 
 @router.post("/{order_id}/onec-bill", response=OrderOut)
 @require_section("orders")
 @require_action("orders.onec_sale")
-def onec_bill(request, order_id: int):
+def onec_bill(request, order_id: int, body: OnecPaperIn | None = None):
     """Счёт на оплату в 1С (T88): задание коннектору; 1С создаёт документ и печатает форму."""
-    return _out(request, service.onec_bill(request.user, order_id, request=request))
+    return _out(request, service.onec_bill(request.user, order_id, body and body.buyer_id,
+                                           request=request))  # fmt: skip
+
+
+@router.post("/{order_id}/onec-buyer", response=OrderOut)
+@require_section("orders")
+@require_action("orders.onec_sale")
+def onec_buyer(request, order_id: int, body: OnecBuyerIn):
+    """На кого 1С выписывает счёт и накладную, когда у клиента 2 покупателя 1С (D-331)."""
+    return _out(request, service.onec_buyer(request.user, order_id, body.buyer_id,
+                                            request=request))  # fmt: skip
 
 
 @router.post("/{order_id}/onec-sale", response=OrderOut)
 @require_section("orders")
 @require_action("orders.onec_sale")
-def onec_sale(request, order_id: int):
+def onec_sale(request, order_id: int, body: OnecPaperIn | None = None):
     """Накладная в 1С (S10): задание коннектору; 1С получает непроведённый документ."""
-    return _out(request, service.onec_sale(request.user, order_id, request=request))
+    return _out(request, service.onec_sale(request.user, order_id, body and body.buyer_id,
+                                           request=request))  # fmt: skip
 
 
 @router.post("/{order_id}/send", response=OrderOut)
@@ -805,7 +839,8 @@ def onec_sale(request, order_id: int):
 @require_action("orders.work")
 def send(request, order_id: int, body: SendIn):
     item = service.send(request.user, order_id, file_id=body.file_id, caption=body.caption,
-                        contact_id=body.contact_id, request=request)  # fmt: skip
+                        contact_id=body.contact_id, channel_id=body.channel_id,
+                        request=request)  # fmt: skip
     return _out(request, item.order)
 
 

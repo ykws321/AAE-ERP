@@ -532,7 +532,16 @@ export type ChatChannels = { items: ChatChannel[]; people: ChatPerson[]; rules: 
 export type ChatStart = { id: number | null; text: string; kind: string };
 
 // Человек клиента, которому можно отправить файл.
-export type Recipient = { id: number; phone: string; name: string; is_primary: boolean };
+export type Recipient = {
+  id: number;
+  phone: string;
+  name: string;
+  is_primary: boolean;
+  // С человеком ещё не писали, а номеров у сотрудника 2 и больше: с какого начать.
+  numbers?: { id: number; title: string }[];
+};
+// Кому и с какого номера уйдёт файл: поля запроса отправки.
+export type Addressee = { contact_id: number | null; channel_id?: number };
 
 export type ChatDialog = {
   id: number;
@@ -1484,6 +1493,9 @@ export interface Order extends OrderRow {
   onec_sale_second?: OnecSale | null;
   // Счёт на оплату в 1С (T88). Складу он не виден.
   onec_bill?: OnecSale | null;
+  // У клиента 2 покупателя 1С и больше, ТОО и ИП: на кого документы (D-331). Пусто — выбирать не
+  // из кого. picked — выбран в этом заказе, last — в прошлом.
+  onec_buyers?: { id: number; name: string; bin: string; picked: boolean; last: boolean }[];
   // Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
   places: string[];
   // Документы о качестве товаров (D-310). null — у заказа их нет или роли они не нужны.
@@ -2171,6 +2183,7 @@ export type ClientAct = {
   created_at: string;
   done_at: string | null;
   fresh?: boolean; // ответ 1С пришёл, а тот, кто просил акт, его ещё не видел (T62)
+  buyer?: string; // юрлицо акта, если у клиента их 2 и больше (D-331)
 };
 
 // Продажи 1С клиента за всё время (S06).

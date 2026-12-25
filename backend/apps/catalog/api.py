@@ -320,3 +320,10 @@ def decide_price_row(request, row_id: int, body: DecideIn):
     """Человек связывает строку прайса с товаром 1С или отвечает «нет в 1С»."""
     return service.decide_price_row(row_id=row_id, product_id=body.product_id,
                                     user=request.user, request=request)  # fmt: skip
+
+
+@router.post("/price-check/{row_id}/reopen", response=CheckRow)
+@require_section("catalog_queue")
+def reopen_price_row(request, row_id: int):
+    """Человек снял своё решение по строке прайса: «Вернуть»."""
+    return service.reopen_price_row(row_id=row_id, user=request.user, request=request)

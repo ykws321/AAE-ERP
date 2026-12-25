@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.accounts.models import Role
 from apps.audit.models import AuditLog
 from apps.catalog import service as catalog
-from apps.channels.models import Dialog, Message
+from apps.channels.models import Channel, Dialog, Member, Message
 from apps.clients.models import Client
 from apps.library import service as library
 from apps.library.models import LibraryFile, Wanted
@@ -158,6 +158,19 @@ def test_manager_sends_the_papers_from_the_order(client, people, placed, shop, g
     Dialog.objects.update(client=Client.objects.create(name="Другое кафе", name_key="другое кафе"))
     marks = {row["id"]: bool(row["sent_at"]) for row in view(client, placed)["quality"]["files"]}
     assert marks == {first.pk: False, second.pk: False}
+
+
+def test_papers_go_from_the_chosen_number(client, people, placed, shop, gw):  # noqa: F811
+    make_line(people["manager"])
+    extra = Channel.objects.create(code="wa9", title="Второй", state="working", mode="send",
+                                   owner=people["manager"])  # fmt: skip
+    Member.objects.create(channel=extra, user=people["manager"])
+    Dialog.objects.all().delete()  # с клиентом ещё не писали
+    body = {"file_ids": [paper("Декларация", shop["glaze"]).pk]}
+    assert step(client, placed, "quality/send", body).json() == {"error": "choose_number"}
+    answer = step(client, placed, "quality/send", {**body, "channel_id": extra.pk})
+    assert answer.status_code == 200, answer.json()
+    assert Message.objects.get().dialog.channel == extra
 
 
 def test_a_lost_file_sends_nothing(client, people, placed, shop, gw, settings):  # noqa: F811

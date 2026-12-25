@@ -44,6 +44,7 @@ EMPTY = "00000000-0000-0000-0000-000000000000"  # пустая ссылка 1С
 GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 BIN = re.compile(r"^[0-9]{12}$")
 PARTY = "Catalog_Контрагенты"
+SOLE_TRADER = "ИндивидуальныйПредпринимательАдвокатЧастныйНотариус"  # отметка «ИП» у физлица
 CONTRACTS = "Catalog_ДоговорыКонтрагентов"
 # Виды договора, с которыми 1С проводит реализацию. Договор покупателя — первым.
 CONTRACT_KINDS = ("СПокупателем", "Прочее")
@@ -361,10 +362,15 @@ def ensure_client(onec, task: dict, *, log=print) -> tuple[str, bool]:
         log(f"  Задание {task['id']}: контрагент найден по БИН")
         return same[0], True
     name = " ".join(str(new.get("name") or "").split()) or code
-    created = onec.post_json(odata_path(PARTY, {"$format": "json"}), {
+    # 5-я цифра: у БИН — вид юрлица, 4–6; у ИИН — десятки дня рождения, 0–3 (D-331).
+    sole = code[4] in "0123"
+    body = {
         "Description": name[:100], "НаименованиеПолное": name[:1000],
-        "ИдентификационныйКодЛичности": code, "ЮрФизЛицо": "ЮрЛицо",
-        "Комментарий": f"Создан CRM {marker(task['id'])}"})  # fmt: skip
+        "ИдентификационныйКодЛичности": code, "ЮрФизЛицо": "ФизЛицо" if sole else "ЮрЛицо",
+        "Комментарий": f"Создан CRM {marker(task['id'])}"}  # fmt: skip
+    if sole and name.upper().startswith("ИП "):
+        body[SOLE_TRADER] = True
+    created = onec.post_json(odata_path(PARTY, {"$format": "json"}), body)
     log(f"  Задание {task['id']}: создан контрагент «{name[:100]}»")
     return created["Ref_Key"], True
 

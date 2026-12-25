@@ -21,6 +21,7 @@ import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { fileLook } from "./links";
 import { useLeave } from "./motion";
+import { useMenuKeys } from "./menuKeys";
 import { copyText } from "./messages";
 import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
 import { cardLink, useLayer } from "./place";
@@ -298,8 +299,8 @@ export function ActionBar(props: { main?: Action; items: Action[]; busy: boolean
 
 // Всплывающее меню у кнопки: меню профиля, группа «Управление» (S62). У колонки разделов стоит
 // справа от кнопки, в остальных местах — под ней или над ней: соседние кнопки видны (T62).
-// Не выходит за край экрана. Закрывается по Esc, по нажатию вне меню и после выбора пункта.
-// Фокус идёт на первый пункт, после закрытия — обратно на кнопку.
+// Не выходит за край экрана. Закрывается по нажатию вне меню, после выбора пункта и с
+// клавиатуры (menuKeys).
 export function Flyout(props: {
   anchor: HTMLElement | null;
   label: string;
@@ -332,8 +333,9 @@ export function Flyout(props: {
       const last = window.innerWidth - width - 8;
       setPlace({ left: Math.max(8, Math.min(left, last)), top: Math.max(8, top) });
     }
-    menu.querySelector<HTMLElement>("button, a")?.focus();
   }, [anchor]);
+  // До места меню скрыто, а скрытому пункту браузер фокус не даёт.
+  useMenuKeys(box, () => anchor, onClose, place !== null);
 
   useEffect(() => {
     function away(event: PointerEvent) {
@@ -341,19 +343,8 @@ export function Flyout(props: {
       if (box.current?.contains(target) || anchor?.contains(target)) return;
       onClose();
     }
-    function key(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      // Esc закрывает только меню: окно под ним остаётся.
-      event.preventDefault();
-      onClose();
-      anchor?.focus();
-    }
     document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", key);
-    };
+    return () => document.removeEventListener("pointerdown", away);
   }, [anchor, onClose]);
 
   // Меню стоит в конце страницы, а не внутри колонки: колонка представлений и стекло

@@ -92,8 +92,8 @@ describe("окна CRM", () => {
     expect(ownNotes('<p className="muted" role="status">\n  {note}\n</p>')).toBe(1);
     expect(ownNotes('<p role="status">{s.saved}</p>')).toBe(1);
     expect(ownNotes('<p className="alert-line" role="status">\n  {t.off}\n</p>')).toBe(0);
-    // Объявление над лентой чата; итог поиска пар и загрузки файла стоит сразу под своей кнопкой.
-    const near = ["./sections/Chat.tsx", "./sections/Pairs.tsx", "./sections/PriceCheck.tsx"];
+    // Объявление над лентой чата; итог поиска пар стоит сразу под своей кнопкой.
+    const near = ["./sections/Chat.tsx", "./sections/Pairs.tsx"];
     expect(all.filter(([, text]) => ownNotes(text) > 0).map(([name]) => name)).toEqual(near);
   });
 

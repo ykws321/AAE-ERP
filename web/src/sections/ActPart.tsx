@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { FileText } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
-import { today } from "../format";
+import { DOT, today } from "../format";
 import { actsMoved, problemText, useAgain, useOnScreen } from "../hooks";
 import { fileLook } from "../links";
 import { t } from "../strings";
@@ -12,6 +12,7 @@ import type { ClientAct } from "../types";
 import { ErrorLine, OnecLate, Reading } from "../ui";
 
 const a = t.clients.acts;
+type Buyer = { id: number; name: string; bin: string };
 // Акт в работе: экран спрашивает сервер раз в 20 секунд, коннектор ходит раз в 5 минут.
 const EVERY_MS = 20000;
 // Предел сервера: onec.acts_of.
@@ -24,6 +25,9 @@ export default function ActPart(props: { clientId: number }) {
   const [acts, setActs] = useState<ClientAct[] | null>(null);
   // Покупателя 1С у карточки нет — форма отказывала бы после нажатия (T62, круг 76).
   const [inOnec, setInOnec] = useState(true);
+  // ТОО и ИП у 1 клиента: акт сверяет 1 юрлицо, его называет человек (D-331).
+  const [buyers, setBuyers] = useState<Buyer[]>([]);
+  const [buyer, setBuyer] = useState("");
   const [period, setPeriod] = useState(() => defaultPeriod(today()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,11 +38,12 @@ export default function ActPart(props: { clientId: number }) {
   useEffect(() => {
     let active = true;
     const load = () =>
-      getJson<{ in_onec: boolean; items: ClientAct[] }>(state)
+      getJson<{ in_onec: boolean; items: ClientAct[]; buyers?: Buyer[] }>(state)
         .then((data) => {
           if (!active) return;
           setActs(data.items);
           setInOnec(data.in_onec);
+          setBuyers(data.buyers ?? []);
           setLost("");
         })
         .catch((problem) => active && setLost(problemText(problem)));
@@ -58,7 +63,10 @@ export default function ActPart(props: { clientId: number }) {
     setBusy(true);
     setError("");
     try {
-      const act = await postJson<ClientAct>(url, period);
+      const act = await postJson<ClientAct>(url, {
+        ...period,
+        ...(buyers.length > 0 && { buyer_id: Number(buyer) }),
+      });
       setActs((rows) => [act, ...(rows ?? []).filter((row) => row.id !== act.id)]);
       windowSaved(form);
     } catch (problem) {
@@ -82,6 +90,19 @@ export default function ActPart(props: { clientId: number }) {
       {!inOnec && <p className="muted">{a.notInOnec}</p>}
       {inOnec && (
         <form className="act-form" onSubmit={ask}>
+          {buyers.length > 0 && (
+            <label className="field act-buyer">
+              <span>{a.buyer}</span>
+              <select required value={buyer} onChange={(event) => setBuyer(event.target.value)}>
+                <option value="">{a.buyerNone}</option>
+                {buyers.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {[row.name, row.bin].filter(Boolean).join(DOT)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="day-field">
             <span>{a.start}</span>
             <input
@@ -118,6 +139,7 @@ export default function ActPart(props: { clientId: number }) {
           {acts.map((act) => (
             <li key={act.id}>
               <span className="num">{actPeriod(act)}</span>
+              {act.buyer && <b>{act.buyer}</b>}
               <span className={act.status === "failed" ? "act-failed" : "muted"}>
                 {actStatus(act)}
               </span>

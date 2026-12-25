@@ -479,6 +479,10 @@ export function onecBillText(
 }
 
 // Счёт в пути: звать к накладной раньше оплаты незачем.
+// У клиента 2 покупателя 1С и больше, а на кого документы, ещё не сказали (D-331).
+export const needsBuyer = (order: Pick<Order, "onec_buyers">): boolean =>
+  (order.onec_buyers ?? []).length > 0 && !order.onec_buyers?.some((row) => row.picked);
+
 export const billOnTheWay = (order: Pick<Order, "onec_bill">): boolean =>
   ["queued", "taken"].includes(order.onec_bill?.status ?? "");
 
@@ -527,7 +531,8 @@ export function windowActions(order: Pick<Order, "stage" | "actions" | "files">)
   return ready && actions.includes("send") ? ["deliver", ...actions] : actions;
 }
 
-// Что изменилось с тех пор, как сделали документы (D-304). null — документы на нынешний состав.
+const BUYER_SET = "orders.onec_buyer_set";
+// Что изменилось с тех пор, как сделали документы (D-304): состав или покупатель 1С (D-331). null — документы на нынешний состав.
 export function cutsOf(order: Pick<Order, "files" | "history" | "onec_sale">): OrderEvent[] | null {
   const old = order.files.filter((item) => item.outdated);
   const papers = papersOf(order.files);
@@ -535,7 +540,10 @@ export function cutsOf(order: Pick<Order, "files" | "history" | "onec_sale">): O
   const stale = old.filter((item) => !papers.some((paper) => paper.kind === item.kind));
   if (stale.length === 0 && !order.onec_sale?.old) return null;
   const since = stale.map((item) => item.added_at).sort()[0] ?? "";
-  return order.history.filter((row) => row.cut && row.at > since).reverse();
+  // Покупателя меняли 3 раза — говорит последний выбор.
+  const buyer = order.history.find((row) => row.action === BUYER_SET);
+  const said = (row: OrderEvent) => row.cut || row === buyer;
+  return order.history.filter((row) => said(row) && row.at > since).reverse();
 }
 
 // Что сказать кладовщику о коробке, собранной до изменения или отмены заказа (D-307), и о листе
@@ -709,10 +717,10 @@ export const nextFileKind = (order: Pick<Order, "deferral_days" | "files">): str
     ? "waybill"
     : "invoice";
 
-// Имя документа заказа с его видом. Имя из 1С уже начинается с вида: «Накладная 0004767.pdf».
+// Имя документа заказа с его видом. Имя из 1С вид уже называет: «Расходная накладная 4774.pdf».
 export function fileTitle(file: { kind: string; name: string }): string {
   const kind = t.orderFileKinds[file.kind] ?? file.kind;
-  const named = file.name.toLowerCase().startsWith(kind.toLowerCase());
+  const named = file.name.toLowerCase().includes(kind.toLowerCase());
   return named ? file.name : `${kind}: ${file.name}`;
 }
 

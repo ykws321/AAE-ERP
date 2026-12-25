@@ -6,7 +6,7 @@ import { DOT, formatMoment } from "../format";
 import { validLine } from "../library";
 import { fileLook } from "../links";
 import { t } from "../strings";
-import type { Order, QualityFile } from "../types";
+import type { Addressee, Order, QualityFile } from "../types";
 import RecipientField from "./RecipientField";
 
 const q = t.orders.quality;
@@ -139,7 +139,7 @@ export function QualityForm(props: {
     const fresh = files.filter((file) => !file.sent_at);
     return new Set((fresh.length > 0 ? fresh : files).slice(0, MAX_FILES).map((file) => file.id));
   });
-  const [person, setPerson] = useState<number | null>(null);
+  const [person, setPerson] = useState<Addressee>({ contact_id: null });
   const [note, setNote] = useState("");
   const toggle = (id: number) => {
     const next = new Set(picked);
@@ -182,7 +182,7 @@ export function QualityForm(props: {
           className="primary compact"
           type="button"
           disabled={props.busy || picked.size === 0}
-          onClick={() => props.onSend({ file_ids: [...picked], caption: note, contact_id: person })}
+          onClick={() => props.onSend({ file_ids: [...picked], caption: note, ...person })}
         >
           <Send aria-hidden="true" />
           {q.send}

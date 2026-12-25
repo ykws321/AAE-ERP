@@ -1894,9 +1894,14 @@ def reply_after(message: Message) -> Message | None:
     )
 
 
+def _reach_options(user):
+    """Номера сотрудника, с которых можно начать новый контакт."""
+    return visible_channels(user).filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+
+
 def _reach_channel(user, channel_id: int | None) -> Channel:
     """Номер для нового контакта: номер сотрудника с отправкой из системы."""
-    options = visible_channels(user).filter(kind=Channel.Kind.WHATSAPP, mode=Channel.Mode.SEND)
+    options = _reach_options(user)
     if channel_id is not None:
         channel = options.filter(pk=channel_id).first()
         if channel is None:
@@ -1919,8 +1924,32 @@ def follow_phones(client_id: int, phones: list[str]) -> int:
     return rows.exclude(client_id=client_id).update(client_id=client_id)
 
 
-def recipients(client_id: int):
-    return clients.recipients(client_id)
+def _with_phone(phone: str):
+    """Адрес телефона карточки в WhatsApp и диалоги с ним на всех номерах компании."""
+    digits = CARD_PHONE.fullmatch(phone)
+    if digits is None:
+        raise ApiProblem(422, "no_mobile_phone")
+    chat_id = f"{digits.group(1)}@s.whatsapp.net"
+    return chat_id, Dialog.objects.filter(Q(phone=phone) | Q(chat_id=chat_id))
+
+
+def recipients(user, client_id: int) -> list[dict]:
+    """Кому из людей клиента уйдёт файл. numbers — номера на выбор: с человеком ещё не писали, а
+    номеров у сотрудника 2 и больше. Без выбора reach отвечает choose_number, а выбрать было
+    негде: окна отправки файла о номере не спрашивали."""
+    options = [{"id": row.pk, "title": row.title} for row in _reach_options(user).order_by("id")]
+    rows = []
+    for person in clients.recipients(client_id):
+        fresh = (len(options) > 1 and CARD_PHONE.fullmatch(person.phone)
+                 and not _with_phone(person.phone)[1].exists())  # fmt: skip
+        rows.append({
+            "id": person.pk,
+            "phone": person.phone,
+            "name": person.name,
+            "is_primary": person.is_primary,
+            "numbers": options if fresh else [],
+        })  # fmt: skip
+    return rows
 
 
 def contact_label(dialog: Dialog) -> str:
@@ -1953,15 +1982,15 @@ def reach(user, client_id: int, *, contact_id=None, channel_id=None, request=Non
     на номере сотрудника. Лимитов переписки нет (D-062): мешают только «стоп» и пауза номера.
     """
     client, contact = clients.mobile_contact(client_id, contact_id)
-    digits = CARD_PHONE.fullmatch(contact.phone)
-    if digits is None:
-        raise ApiProblem(422, "no_mobile_phone")
-    chat_id = f"{digits.group(1)}@s.whatsapp.net"
-    known = Dialog.objects.filter(Q(phone=contact.phone) | Q(chat_id=chat_id))
+    chat_id, known = _with_phone(contact.phone)
+    # Клиент пишет на 2 номера: из личного диалога и с номера «только чтение» сообщение не уйдёт
+    # никогда, даже если там писали последними. Номер без связи — на время: выбор прежний.
+    deaf = Q(is_personal=True) | ~Q(channel__mode=Channel.Mode.SEND)
     mine = (
         known.filter(channel__in=visible_channels(user))
         .select_related("channel", "client")
-        .order_by(F("last_at").desc(nulls_last=True), "-id")
+        .annotate(deaf=deaf)
+        .order_by("deaf", F("last_at").desc(nulls_last=True), "-id")
         .first()
     )
     if mine is not None:

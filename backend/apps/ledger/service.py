@@ -559,7 +559,9 @@ def client_onec_ref(client_id: int, base: str = Base.MAIN, same_ref: str = "") -
     rows = Counterparty.objects.filter(base=base, is_active=True).order_by("pk")
     own = rows.filter(client_id=client_id)
     same_bin = own.exclude(bin="").filter(bin=F("client__bin"))
-    found = (same_bin.first() or own.first() or Counterparty()).onec_ref
+    # Во второй базе документ идёт на того же покупателя, что и в официальной.
+    twin = own.filter(onec_ref=same_ref) if same_ref else own.none()
+    found = (twin.first() or same_bin.first() or own.first() or Counterparty()).onec_ref
     if not found and same_ref:
         found = rows.filter(onec_ref=same_ref).values_list("onec_ref", flat=True).first()
     return found or ""
@@ -573,6 +575,27 @@ def buyer_ref(client) -> str:
     if client.onec_ref and not buyer_deleted(client.onec_ref):
         return client.onec_ref
     return client_onec_ref(client.pk)
+
+
+def buyers_of(client_id: int, base: str = Base.MAIN) -> list[Counterparty]:
+    """Живые покупатели базы 1С у карточки: ТОО и ИП одного клиента — 2 покупателя. Записи 1С с
+    одним БИН — 1 покупатель."""
+    rows = Counterparty.objects.filter(base=base, client_id=client_id, is_active=True)
+    found: dict[str, Counterparty] = {}
+    for row in rows.order_by("pk"):
+        found.setdefault(row.bin or f"#{row.pk}", row)
+    return list(found.values())
+
+
+def picked_buyer(client_id: int, base: str, buyer_id: int | None) -> Counterparty | None:
+    """Покупатель, которого назвал человек, в базе base: он сам, запись с той же ссылкой или с тем
+    же БИН. Покупателя убрали или отвязали от карточки — выбора нет."""
+    pick = Counterparty.objects.filter(pk=buyer_id, client_id=client_id, is_active=True).first()
+    if pick is None or pick.base == base:
+        return pick
+    rows = Counterparty.objects.filter(base=base, client_id=client_id, is_active=True)
+    same = rows.filter(onec_ref=pick.onec_ref).first()
+    return same or (rows.filter(bin=pick.bin).order_by("pk").first() if pick.bin else None)
 
 
 def buyer_deleted(ref: str) -> bool:

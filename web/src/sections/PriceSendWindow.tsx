@@ -5,7 +5,7 @@ import { getJson, postJson } from "../api";
 import { DOT, formatDate, today } from "../format";
 import { problemText, useSearch, PICK } from "../hooks";
 import { t } from "../strings";
-import type { PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
+import type { Addressee, PriceClient, PriceSending, PriceSetup, PriceSpec } from "../types";
 import { nameText } from "../dialogName";
 import { ErrorLine, Modal, OnecLate, SearchCut, SearchNote } from "../ui";
 import RecipientField from "./RecipientField";
@@ -26,7 +26,7 @@ export default function PriceSendWindow(props: {
   const [text, setText] = useState("");
   const search = useSearch(text, (q) => getJson<PriceClient[]>(`${API}/clients`, { q }));
   const [client, setClient] = useState<PriceClient | null>(null);
-  const [person, setPerson] = useState<number | null>(null);
+  const [person, setPerson] = useState<Addressee>({ contact_id: null });
   const [format, setFormat] = useState<"pdf" | "xlsx">("pdf");
   const [caption, setCaption] = useState(() =>
     p.defaultCaption(props.title, formatDate(props.priceDate ?? today())),
@@ -52,7 +52,7 @@ export default function PriceSendWindow(props: {
         title: props.title,
         format,
         client_id: client.id,
-        contact_id: person,
+        ...person,
         caption,
         list_id: props.listId,
       });
@@ -109,7 +109,7 @@ export default function PriceSendWindow(props: {
               type="button"
               onClick={() => {
                 setClient(null);
-                setPerson(null);
+                setPerson({ contact_id: null });
               }}
             >
               {p.otherClient}
