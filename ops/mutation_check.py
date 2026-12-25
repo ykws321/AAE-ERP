@@ -1630,7 +1630,7 @@ MUTATIONS = [
     ("apps/agent/rules.py", '    if re.search(PROMISE, low):\n        return "money"\n', ""),
     ("apps/agent/rules.py", r'r"скидк\w*|скидочк\w*|уступ', 'r"уступ'),
     ("apps/agent/rules.py", r"|бесплатн\w*|", "|"),
-    ("apps/agent/rules.py", r'|тегін\b"', '"'),
+    ("apps/agent/rules.py", r'|тегин\b"', '"'),
     (
         "apps/agent/prompt.py",
         'lambda found: found.group(1) + "＃", text or "")\n',

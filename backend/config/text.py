@@ -42,6 +42,12 @@ def fold(text) -> str:
     return str(text or "").lower().translate(_FOLD)
 
 
+def alphabet(text) -> tuple[str, str]:
+    """Ключ сортировки списка на экране: «Ә» стоит у «А», а не после «Я», регистр не важен.
+    Списки из базы так сортирует она сама."""
+    return fold(text), str(text or "")
+
+
 @CharField.register_lookup
 @TextField.register_lookup
 class Folded(Contains):

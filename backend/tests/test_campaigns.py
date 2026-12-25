@@ -11,6 +11,7 @@ from apps.audit.models import AuditLog
 from apps.campaigns import service
 from apps.campaigns.models import Campaign, Recipient
 from apps.channels.models import Channel, Dialog, Message, Stop
+from apps.clients import service as clients
 from apps.clients.models import Client, Contact
 from apps.orders.models import Order
 
@@ -94,9 +95,14 @@ def test_audience_needs_consent_a_dialog_where_client_wrote_and_no_stop(client, 
     assert (city["segment"], city["no_consent"], city["recipients"]) == (5, 1, 1)
     elsewhere = post_json(client, f"{URL}/preview", body(line, segment="city", city="Шымкент"))
     assert elsewhere.json()["recipients"] == 0
-    assert post_json(client, f"{URL}/preview", body(line, segment="city")).json() == {
-        "error": "city_required"
-    }  # fmt: skip
+    # От «г.» и «—» имени города не остаётся: рассылка не берёт всех клиентов без города.
+    Client.objects.filter(name="Проба да").update(city="")
+    for blank in (None, "  ", "г.", "—", "Город"):
+        asked = body(line, segment="city", **({} if blank is None else {"city": blank}))
+        assert post_json(client, f"{URL}/preview", asked).json() == {"error": "city_required"}, (
+            blank
+        )
+        assert clients.in_city(blank or "") == set(), blank
     assert post_json(client, f"{URL}/preview", body(line, segment="vip")).json() == {
         "error": "bad_segment"
     }  # fmt: skip

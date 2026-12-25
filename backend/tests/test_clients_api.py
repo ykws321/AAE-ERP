@@ -417,6 +417,35 @@ def test_manager_of_the_file_is_a_person_of_the_crm(client, head, make_user):
         "Дана Ким", None, "Последний контакт: 31.02.2026")  # fmt: skip
 
 
+def test_file_and_crm_may_spell_kazakh_letters_differently(client, head, make_user):
+    """Файл набирали русскими буквами: «Асем» — это Әсем из CRM, а «Нан уйи» — «Нан Үйі»,
+    о котором загрузка предупреждает (T62, круг 108)."""
+    asem = make_user("asem@aae.kz", role=Role.MANAGER, first_name="Әсем", last_name="Ким")
+    old = Client.objects.create(name="Нан Үйі", name_key="нан үйі", city="Алматы",
+                                manager_name="Асем")  # fmt: skip
+    book = {"Алматы": [
+        ["Название", "Телефон", "Менеджер"],
+        ["Нан уйи", "87010000021", "Асем"],
+        ["Таңғы нан", "87010000022", None],
+        ["ТАНГЫ НАН", "87010000023", None],
+        ["Нан", "87010000024", None],
+        ["Кофе Үйі", "87010000025", None],
+    ]}  # fmt: skip
+    Client.objects.create(name="Кофе уйи", name_key="кофе уйи", city="алматы")
+    rows = upload(client, book).json()["rows"]
+    found = {row["parsed"]["name"]: (row["action"], row["parsed"]["manager"], row["problems"])
+             for row in rows}  # fmt: skip
+    assert found == {
+        "Нан уйи": ("new", "Әсем Ким", ["possible_duplicate"]),
+        "Таңғы нан": ("new", "", []),
+        "ТАНГЫ НАН": ("new", "", ["possible_duplicate"]),
+        "Нан": ("new", "", []),
+        "Кофе Үйі": ("new", "", ["possible_duplicate"]),
+    }
+    # Список клиентов Әсем берёт и карточку, где её имя набрали русскими буквами.
+    assert service.managed_ids(asem.pk) == [old.pk]
+
+
 def test_import_says_what_it_merged(client, head):
     """Загрузка ищет одинаковых и сливает их: окно молчало, и клиент «пропадал» (T62, круг 77)."""
     for name in ("Астра", "Астра Плюс"):

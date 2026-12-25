@@ -254,6 +254,12 @@ test("строка клиента называет того, кого искал
   expect(note(clientFound(row, "директор айна"))).toBe(other);
   expect(note(clientFound(row, "8 700 000 44"))).toBe(other);
   expect(note(clientFound(row, "+7 700 000 44"))).toBe(other);
+  // «Әсем» нашли по «асем»: сервер казахские буквы не различает, и строка называет её же.
+  const kazakh = {
+    ...row,
+    contacts: [...row.contacts.slice(0, 1), { ...row.contacts[1], name: "Әсем" }],
+  };
+  expect(note(clientFound(kazakh, "асем"))).toBe(other.replace("Айна, директор", "Әсем"));
   // Человек назван одним словом из двух; 4 цифры; чужой номер, похожий после замены «8» на «7».
   for (const text of ["проба", "проба айна", "445", "10000044", ""])
     expect(note(clientFound(row, text)), text).toBe("+7 700 000 00 01 · Алматы · Айгерим");

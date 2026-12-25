@@ -5,7 +5,7 @@ import { askFirst } from "../ask";
 import { GoView, useViews, useStartView } from "../nav";
 import { getJson, isChanged, postFile, postJson } from "../api";
 import type { Me } from "../api";
-import { DOT, fold, formatCount, formatDate } from "../format";
+import { DOT, formatCount, formatDate, says } from "../format";
 import { problemText, SLOW_PULSE_MS, useAgain, useDebounced, usePulse } from "../hooks";
 import {
   addProduct,
@@ -45,7 +45,7 @@ function GroupPicker(props: {
   onChange: (groups: string[]) => void;
 }) {
   const [text, setText] = useState("");
-  const shown = props.groups.filter((group) => fold(group.name).includes(fold(text.trim())));
+  const shown = props.groups.filter((group) => says(group.name, text));
   return (
     <details className="price-groups">
       <summary>{props.chosen.length ? p.groupsChosen(props.chosen.length) : p.allGroups}</summary>

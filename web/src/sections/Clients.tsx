@@ -311,7 +311,11 @@ export default function Clients({ me }: { me: Me }) {
                     </span>
                     <span className="cell-city">{client.city}</span>
                     <span className="cell-phone num">
-                      {phone ? formatPhone(phone.phone) : <i>{t.clients.noPhone}</i>}
+                      {phone ? (
+                        formatPhone(phone.phone).replaceAll(" ", "\u00a0")
+                      ) : (
+                        <i>{t.clients.noPhone}</i>
+                      )}
                       {client.contacts.length > 1 && (
                         <small>{t.clients.morePhones(client.contacts.length - 1)}</small>
                       )}

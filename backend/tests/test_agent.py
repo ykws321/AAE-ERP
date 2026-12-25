@@ -9,7 +9,7 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import Role
-from apps.agent import llm, prompt, rules, service
+from apps.agent import llm, prompt, rules, runner, service
 from apps.agent.models import Draft, Policy
 from apps.audit.models import AuditLog
 from apps.channels.models import Channel, Dialog, Member, Message
@@ -204,6 +204,64 @@ def test_human_topics_go_to_the_manager_without_the_model(client, world, model, 
     assert model.calls == [] and Draft.objects.get().tokens_out == 0
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("Жеңілдік бар ма?", "money"),
+        ("Женилдик бар ма", "money"),
+        ("Арзан болмай ма", "money"),
+        ("Қарызға бересіз бе", "money"),
+        ("карызга бересиз бе", "money"),
+        ("Ақшаны қайтарыңыз", "money"),
+        ("акшаны кайтарыныз", "money"),
+        ("Бөліп төлеуге бола ма", "money"),
+        ("болип толеуге бола ма", "money"),
+        ("Кейін төлесем бола ма", "money"),
+        ("Алдын ала төлем керек пе", "money"),
+        ("Құжатсыз бола ма", "documents"),
+        ("кужатсыз бола ма", "documents"),
+        ("накладнойсыз берiнiзшi", "documents"),
+        ("Чексіз алайын", "documents"),
+        ("Шотсыз бола ма", "documents"),
+        ("келисимшартсыз алайык", "documents"),
+        ("НДС-сіз қанша", "documents"),
+        ("Сіз ботсыз ба?", "asks_bot"),
+        ("сиз ботпысыз", "asks_bot"),
+        ("Ботпа?", "asks_bot"),
+        ("Бұл робот па", "asks_bot"),
+        ("Сіз роботсыз ба", "asks_bot"),
+        ("Сіз бот емессіз бе", "asks_bot"),
+        ("сиз адаммысыз", "asks_bot"),
+        ("Тірі адам жауап берсін", "asks_bot"),
+        ("Сіз адамсыз ба", "asks_bot"),
+        ("Тірі адам бар ма", "asks_bot"),
+        ("Менеджермен сөйлескім келеді", "asks_human"),
+        ("менеджер керек", "asks_human"),
+        ("Менеджер маған керек", "asks_human"),
+        ("Менеджерге қосыңыз", "asks_human"),
+        ("директорды шакырыныз", "asks_human"),
+        ("Адаммен сойлесейин", "asks_human"),
+        ("Шағымым бар", "complaint"),
+        ("шагымым бар", "complaint"),
+        ("Тауарда ақау бар", "complaint"),
+        ("Мерзімі өтіп кеткен", "complaint"),
+        ("Ұн бұзылған", "complaint"),
+        ("Наннын бети когерип кетти", "complaint"),
+    ],
+)
+def test_kazakh_topics_go_to_the_manager_in_any_letters(text, reason):
+    """Клиент пишет по-казахски и русскими буквами: «кужатсыз», «женилдик» (T62, круг 108).
+    Агент отвечал на такое сам: правило знало слово только с казахскими буквами."""
+    assert rules.handoff_reason(text) == reason
+
+
+def test_kazakh_question_about_the_price_takes_the_price_skill():
+    for text in ("Бағасы қандай", "багасы кандай", "Қанша тұрады", "канша турады", "Сколько стоит"):
+        assert runner.asks_price(text), text
+    for text in ("Кунжут бар ма", "Сәлеметсіз бе"):
+        assert not runner.asks_price(text), text
+
+
 def test_a_sticker_is_not_a_question_to_the_model(client, world, model):
     Policy.objects.update_or_create(pk=1, defaults={"drafts_on": True})
     say(world, "Стикер")
@@ -227,6 +285,12 @@ def test_ordinary_questions_do_not_trigger_the_rules():
         "Как долго ждать доставку?",
         "Подолгу ждём машину, поторопите водителя",
         "Нужен сосуд для глазури",
+        "Мука II сорта есть?",  # римская цифра — не «ии»
+        "Сәлеметсіз бе, кунжут бар ма?",
+        "Маған 5 қап ұн керек",
+        "Жеткізу қанша күн?",
+        "Жауап қайтарыңызшы",  # «ответьте», а не «верните»
+        "Много работ, перезвоню",
     )
     for text in calm:
         assert rules.handoff_reason(text) == "", text

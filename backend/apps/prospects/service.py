@@ -143,8 +143,9 @@ def evaluate(row: dict, version: CriteriaVersion) -> tuple[int, bool, list[str]]
     WhatsApp — 10 (только телефон — 5). Пустое поле файла не проверяется, кроме WhatsApp.
     """
     reasons = []
-    cities = [city.casefold() for city in _words(version.cities)]
-    if cities and row["city"].casefold() not in cities:
+    cities = [clients.city_name(city) for city in _words(version.cities)]
+    place = clients.city_name(row["city"])
+    if cities and (not place or place not in cities):
         reasons.append("city")
     rubrics = [word.casefold() for word in _words(version.rubrics)]
     where = f"{row['rubric']} {row['name']}".casefold()
@@ -186,7 +187,7 @@ def import_file(user, criteria_id: int, name: str, data: bytes, *, city: str = "
     city = " ".join(str(city or "").split())[:80]
     counts = {"rows": len(rows), "added": 0, "again": 0, "in_base": 0, "fit": 0}
     for row in rows:
-        row["city"] = row["city"] or city
+        row["city"] = clients.city_name(row["city"] or city)[:80]
         row["phone"] = clients.phone_of(row["phone"], row["city"])
         row["whatsapp"] = clients.phone_of(row["whatsapp"], row["city"])
         key = clients.name_key(row["name"])
@@ -229,7 +230,7 @@ def listing(criteria_id: int, *, state: str = "", fit: str = "", q: str = "",
         rows = rows.filter(fit=False)
     text = one_line(q)
     if text:
-        found = clients.named(text) | Q(city__folded=text)
+        found = clients.named(text) | Q(city__folded=text) | Q(city=clients.city_name(text) or None)
         for field in ("rubric", "address"):
             found |= all_words(field, text)
         # «@sweet.life» на карточке — имя в Instagram, в базе оно без знака «@».

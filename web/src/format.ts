@@ -205,6 +205,13 @@ const RUSSIAN = "агкноуухиеи";
 export const fold = (text: string) =>
   text.toLowerCase().replace(/[әғқңөұүһіёi]/g, (letter) => RUSSIAN[KAZAKH.indexOf(letter)]);
 
+// Поиск на экране: в value есть каждое слово запроса, в любом порядке. Пустой запрос подходит всем.
+export function says(value: string, text: string): boolean {
+  const own = fold(value);
+  const words = fold(text).split(/\s+/).filter(Boolean);
+  return words.every((word) => own.includes(word));
+}
+
 // Имя и фамилия сотрудника. Имени нет — пустая строка.
 export const fullName = (who: { first_name: string; last_name: string }) =>
   [who.first_name, who.last_name].filter(Boolean).join(" ");

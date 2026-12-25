@@ -109,7 +109,7 @@ def _target(data: dict) -> dict:
               "group_without": ""}  # fmt: skip
     if segment == "city":
         target["city"] = " ".join(str(data.get("city") or "").split())
-        if not target["city"]:
+        if not clients.city_name(target["city"]):
             raise ApiProblem(422, "city_required")
     if segment in ("product", "waitlist") and data.get("product_id") is not None:
         if not catalog.known_ids({data["product_id"]}):

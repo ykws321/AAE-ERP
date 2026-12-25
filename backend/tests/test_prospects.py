@@ -17,7 +17,8 @@ from apps.channels.models import Channel, Member, Message
 from apps.clients.models import Client, Contact
 from apps.deals.models import Deal
 from apps.orders.models import Order
-from apps.prospects.models import Prospect
+from apps.prospects import service as prospects
+from apps.prospects.models import CriteriaVersion, Prospect
 
 from .conftest import do_login, post_json
 
@@ -138,6 +139,28 @@ def test_2gis_file_is_read_scored_and_checked_against_the_base(client, people, l
     login(client, people["marketer"])
     assert len(found(client, listed["criteria"])) == 5
     assert AuditLog.objects.filter(action="prospects.imported").count() == 1
+
+
+def test_the_city_may_be_written_in_kazakh(client, people, listed):
+    """«Қарағанды» в критериях, «караганды» у файла: это Караганда, и клиент базы узнан."""
+    rules = {**RULES, "name": "Проба 2", "cities": "Қарағанды"}
+    criteria = post_json(client, f"{URL}/criteria", rules).json()["id"]
+    file = SimpleUploadedFile("Караганда.xlsx", book())
+    answer = client.post(f"{URL}/criteria/{criteria}/import", {"file": file, "city": "караганды"})
+    assert answer.json() == listed["counts"]
+    rows = found(client, criteria)
+    assert {row["city"] for row in rows.values()} == {"Караганда"}
+    assert found(client, criteria, q="Қарағанды") == rows
+    # Город критериев «—» пуст: компания без города под него не подходит.
+    row = {"name": "Проба", "city": "", "rubric": "", "rating": None, "reviews": None,
+           "followers": None, "branches": None, "whatsapp": "", "phone": ""}  # fmt: skip
+    assert "city" in prospects.evaluate(row, CriteriaVersion(cities="—"))[2]
+    # Компанию загрузили раньше, с казахским именем города: новая версия критериев её узнаёт.
+    Prospect.objects.filter(criteria=criteria).update(city="Қарағанды")
+    again = {**rules, "cities": "Караганда", "note": "Город по-русски"}
+    post_json(client, f"{URL}/criteria/{criteria}", again)
+    assert set(found(client, criteria, fit="yes")) == {
+        "Кондитерская Мёд", "Пекарня Вторая", "Кондитерская Наша"}  # fmt: skip
 
 
 def test_bad_file_says_why(client, people, listed):

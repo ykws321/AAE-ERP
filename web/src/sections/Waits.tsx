@@ -6,11 +6,11 @@ import { nameText } from "../dialogName";
 import {
   DOT,
   cleanNumber,
-  fold,
   formatCount,
   formatMoment,
   momentFact,
   plainNumber,
+  says,
 } from "../format";
 import { problemText, refusal, useAgain } from "../hooks";
 import { useKept } from "../place";
@@ -239,11 +239,9 @@ export function WaitsTab(props: {
   const { rows, error, retry } = useWaits("/all", props.turn);
   const [text, setText] = useKept("orders.waits", "");
   if (!rows) return <Reading error={error} onRetry={retry} />;
-  const words = fold(text).split(" ").filter(Boolean);
-  const found = rows.filter((row) => {
-    const own = fold(`${nameText(row.client)} ${row.product} ${row.owner ?? ""}`);
-    return words.every((word) => own.includes(word));
-  });
+  const found = rows.filter((row) =>
+    says(`${nameText(row.client)} ${row.product} ${row.owner ?? ""}`, text),
+  );
   return (
     <>
       {error && <ErrorLine text={error} onRetry={retry} />}

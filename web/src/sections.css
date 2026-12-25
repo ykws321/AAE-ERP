@@ -3163,8 +3163,9 @@ p.qr-done {
     line-height: 1.2;
     text-align: center;
   }
+  /* Длинный город переносится: «Усть-Каменогорск» отрезал у номера последние цифры. */
   .rows.clients .row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
   }
   .rows.clients .cell-status {
     grid-row: 1;
@@ -3172,7 +3173,12 @@ p.qr-done {
     justify-self: end;
   }
   .rows.clients .cell-phone {
+    display: flex;
+    flex-wrap: wrap;
     grid-column: 1;
+    column-gap: 8px;
+    align-items: baseline;
+    white-space: normal;
   }
   .rows.clients .cell-city {
     grid-row: 2;
@@ -3183,7 +3189,6 @@ p.qr-done {
   }
   .rows.clients .cell-phone small {
     display: inline;
-    margin-left: 8px;
   }
   .rows.clients .cell-date,
   .rows.clients .cell-manager {
@@ -7312,6 +7317,13 @@ small.late,
     content: attr(data-label);
   }
 }
+/* 320 px: 3 суммы в ряд шире карточки, и название товара теряло последние буквы (круг 108). */
+@media (max-width: 340px) {
+  .bonus-test tr,
+  .card-lines tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 
 /* Сверка с прайсом Excel (T16): строка прайса, её товар 1С, похожие товары, поиск. */
 .check-rows {
@@ -7393,6 +7405,7 @@ small.late,
 /* Экономика клиента (S61): техкарта — заголовок, числа, строки наших товаров. */
 .price-cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--gap) * 1.5);
   padding: 0;
   margin: 0 0 var(--gap);

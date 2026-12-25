@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
-import { DOT, fold, formatCount, formatMoment } from "../format";
+import { DOT, formatCount, formatMoment, says } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { toggleId } from "../messages";
 import { t } from "../strings";
@@ -83,7 +83,6 @@ function IndustryEditor(props: {
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const needle = fold(filter.trim());
   // Рубрики больше нет в 1С: строка остаётся, пока человек её не снимет и не сохранит.
   const gone = (start?.gone_groups ?? []).map((group) => ({ name: group, count: 0 }));
   const lost = start ? goneText(start) : "";
@@ -153,7 +152,7 @@ function IndustryEditor(props: {
           </label>
           <ul className="price-group-list">
             {[...gone, ...props.setup.groups]
-              .filter((group) => fold(group.name).includes(needle))
+              .filter((group) => says(group.name, filter))
               .map((group) => (
                 <li key={group.name}>
                   <label className="check">

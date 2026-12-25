@@ -12,7 +12,7 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
-from config.text import ascii_digits, file_text, number_text
+from config.text import ascii_digits, file_text, fold, number_text
 
 MAX_ROWS = 20_000
 MAX_SCAN = 200_000  # столько строк книги читаем, вместе с пустыми
@@ -45,12 +45,21 @@ SYNONYMS = {
     "manager": ["исполнитель", "менеджер", "ответственный"],
     "email": ["email", "e mail", "почта", "электронная почта"],
 }  # fmt: skip
+# Ключ — без казахских букв: «Қарағанды» и «Караганда» — 1 город (T62, круг 108).
 CITIES = {
     "алматы": "Алматы", "алма ата": "Алматы", "алмата": "Алматы",
     "астана": "Астана", "нур султан": "Астана", "нурсултан": "Астана",
     "шымкент": "Шымкент", "чимкент": "Шымкент",
     "караганда": "Караганда", "караганды": "Караганда",
-    "актобе": "Актобе", "актюбинск": "Актобе",
+    "актобе": "Актобе", "актюбинск": "Актобе", "атырау": "Атырау", "актау": "Актау",
+    "костанай": "Костанай", "кустанай": "Костанай", "кокшетау": "Кокшетау",
+    "петропавловск": "Петропавловск", "петропавл": "Петропавловск", "павлодар": "Павлодар",
+    "кызылорда": "Кызылорда", "кзылорда": "Кызылорда", "тараз": "Тараз", "семей": "Семей",
+    "талдыкорган": "Талдыкорган", "туркестан": "Туркестан", "туркистан": "Туркестан",
+    "уральск": "Уральск", "орал": "Уральск", "жезказган": "Жезказган", "рудный": "Рудный",
+    "темиртау": "Темиртау", "экибастуз": "Экибастуз", "екибастуз": "Экибастуз",
+    "щучинск": "Щучинск", "конаев": "Конаев", "капчагай": "Конаев", "капшагай": "Конаев",
+    "каскелен": "Каскелен", "жанаозен": "Жанаозен",
     "усть каменогорск": "Усть-Каменогорск", "оскемен": "Усть-Каменогорск",
     "бишкек": "Бишкек",
 }  # fmt: skip
@@ -358,7 +367,7 @@ def phone_from_digits(digits: str, plus: bool, city: str) -> tuple[str, str] | N
     elif len(digits) == 10 and digits[0] in "79" and not plus:
         national = digits
     elif 5 <= len(digits) <= 7 and not plus:
-        code = CITY_CODES.get(city, "")
+        code = CITY_CODES.get(normalize_city(city), "")
         if len(code) + len(digits) != 10:
             return None
         return "+7" + code + digits, "landline"
@@ -474,8 +483,8 @@ def name_key(name: str) -> str:
 
 
 def normalize_city(text: str) -> str:
-    stripped = re.sub(r"^\s*(г\.|город|с\.|село|пос\.)\s*", "", text.strip(), flags=re.I)
-    key = clean(stripped)
+    stripped = re.sub(r"^\s*(г\.|город\b|с\.|село\b|пос\.)\s*", "", text.strip(), flags=re.I)
+    key = fold(clean(stripped))
     if not key:
         return ""
     return CITIES.get(key, " ".join(word[:1].upper() + word[1:] for word in stripped.split()))
@@ -661,19 +670,22 @@ def plan(
     Пара строки: телефон, затем БИН. Строка без телефона и БИН сливается только
     с такой же строкой (отпечаток). Одинаковое название не сливает клиентов:
     2 пекарни с названием «Пекарня» — 2 клиента. Такая строка получает метку twin.
+    Название сравнивается без казахских букв: «Нан уйи» похож на «Нан Үйі».
     Владелец клиента — пара («db», id клиента) или («file», место строки).
     """
     phone_owner = {phone: ("db", client_id) for phone, client_id in by_phone.items()}
     bin_owner = {value: ("db", client_id) for value, client_id in by_bin.items()}
     print_owner = {value: ("db", client_id) for value, client_id in by_print.items()}
-    key_owner = {key: ("db", client_id) for key, client_id in by_key.items()}
+    key_owner = {
+        (fold(name), fold(city)): ("db", client_id) for (name, city), client_id in by_key.items()
+    }
     steps: dict[int, Step] = {}
 
     for place, row in rows:
         if row.problems == ["empty"]:
             steps[place] = Step("skip")
             continue
-        key = (row.key, row.city)
+        key = (fold(row.key), fold(row.city))
         owner, matched_by = None, ""
         for number in row.numbers:
             if number in phone_owner:

@@ -16,7 +16,7 @@ from apps.audit.service import EVERYONE, named, record
 from apps.printing.service import pack_text
 from config.bases import Base
 from config.errors import ApiProblem
-from config.text import all_words
+from config.text import all_words, alphabet
 
 from .models import (
     Price,
@@ -830,7 +830,7 @@ def groups_of(ids) -> dict[int, str]:
 def group_names() -> list[str]:
     """Группы 1С активных товаров: выбор «белого пятна» в разделе «Кампании»."""
     rows = Product.objects.filter(is_active=True, is_service=False).exclude(group_name="")
-    return sorted(set(rows.values_list("group_name", flat=True)))
+    return sorted(set(rows.values_list("group_name", flat=True)), key=alphabet)
 
 
 def group_products(group: str) -> set[int]:

@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.accounts.models import Role
 from apps.agent.models import Run
 from apps.catalog import service as catalog
-from apps.catalog.models import Product
+from apps.catalog.models import PriceType, Product
 from apps.channels.models import Channel, Dialog, Message
 from apps.clients import dedup
 from apps.clients import service as clients
@@ -17,6 +17,8 @@ from apps.clients.models import Client, Contact
 from apps.library import service as library
 from apps.library.models import LibraryFile
 from apps.orders.models import Order
+from apps.pricelists import service as pricelists
+from apps.pricelists.models import Industry
 from config.text import all_words
 
 from .conftest import do_login, post_json
@@ -132,6 +134,52 @@ def test_russian_name_is_found_by_kazakh_letters_and_city_and_contact_too(client
         assert total(text) == 0, text
 
 
+def test_a_city_is_the_same_in_both_languages(client, base):
+    """Карточку завели с «Қарағанды»: клиент стоит в Караганде, и его находят оба имени."""
+    card = {"name": "Проба города", "city": "Қарағанды",
+            "contacts": [{"phone": "41-22-33", "name": ""}]}  # fmt: skip
+    answer = post_json(client, f"{V1}/clients", card)
+    assert answer.status_code == 200, answer.content
+    made = Client.objects.get(name="Проба города")
+    assert (made.city, Contact.objects.get(client=made).phone) == ("Караганда", "+77212412233")
+    for text in ("Қарағанды", "караганды", "Караганда", "караган"):
+        assert client.get(f"{V1}/clients", {"q": text}).json()["total"] == 1, text
+    for text in ("Қарағанды", "караганда"):
+        assert clients.in_city(text) == {made.pk}, text
+
+
+# Круг 108: списки стоят по алфавиту. Код сортировал по номеру буквы: «Өскемен» и «астана» вставали
+# после «Я».
+MIXED = ["Яна", "Өскемен", "алматы", "Астана", "Қарағанды", "Орал", "Ақтау", "Караганда"]
+IN_ORDER = ["Ақтау", "алматы", "Астана", "Караганда", "Қарағанды", "Орал", "Өскемен", "Яна"]
+
+
+def test_lists_stand_in_the_order_of_the_alphabet(client, make_user):
+    head = make_user(role=Role.SALES_HEAD)
+    do_login(client)
+    kind = PriceType.objects.create(onec_ref="pt-1", name="Опт", currency="KZT")
+    for at, name in enumerate(MIXED):
+        Client.objects.create(name=name, name_key=clients.name_key(name), city=name)
+        goods(f"Проба {name}", f"П-{at}")
+        Product.objects.filter(code=f"П-{at}").update(group_name=name)
+        Industry.objects.create(name=f"Проба {name}", keywords=f"проба {name}")
+    assert clients.cities() == IN_ORDER
+    assert catalog.group_names() == IN_ORDER
+    setup = client.get(f"{V1}/prices/setup").json()
+    assert [row["name"] for row in setup["groups"]] == IN_ORDER
+    spec = {"industries": [], "groups": [], "price_types": [kind.pk], "hide_empty": False}
+    made = Industry.objects.filter(name__startswith="Проба").order_by("pk")
+    ours = list(made.values_list("pk", flat=True))
+    for sort in ("group", "name"):
+        raw = pricelists.clean_spec({**spec, "sort": sort, "industries": ours[:5]}, user=head)
+        assert pricelists.build(raw)["industries"] == [
+            f"Проба {name}" for name in IN_ORDER if name in MIXED[:5]
+        ]
+        raw = pricelists.clean_spec({**spec, "sort": sort}, user=head)
+        names = [row["name"] for row in pricelists.build(raw)["items"]]
+        assert names == [f"Проба {name}" for name in IN_ORDER], sort
+
+
 # Круг 59: то же правило у товаров, файлов и поиска похожих клиентов.
 def goods(name, code):
     key, now = catalog.name_key(name), timezone.now()
@@ -188,8 +236,9 @@ def test_the_same_kazakh_name_becomes_a_question(db):
     assert pair_of("Нан үйі", "ТОО «Нан уйи»") == 1
 
 
-def test_the_same_city_in_other_letters_is_the_same_city(db):
-    assert pair_of("Достық нан", "Достык нан", ("Қостанай", "Костанай")) == 1
+@pytest.mark.parametrize("city", [("Қостанай", "Костанай"), ("Қарағанды", "Караганда")])
+def test_the_same_city_in_other_letters_is_the_same_city(db, city):
+    assert pair_of("Достық нан", "Достык нан", city) == 1
 
 
 def test_other_names_and_cities_are_not_a_question(db):
@@ -202,5 +251,12 @@ def test_found_company_is_known_by_russian_letters(db):
     made = Client.objects.create(name=name, name_key=clients.name_key(name), city="Қостанай")
     known = lambda key, city: clients.known_client([], key=clients.name_key(key), city=city)  # noqa: E731
     assert known("Нан уйи", "костанай") == made
+    Client.objects.filter(pk=made.pk).update(city="Караганда")
+    assert known("Нан уйи", "Қарағанды") == made
+    Client.objects.filter(pk=made.pk).update(city="Қарағанды")  # карточка до круга 108
+    assert known("Нан уйи", "караганда") == made
+    Client.objects.filter(pk=made.pk).update(city="")
+    assert known("Нан уйи", "г.") is None  # города нет у обоих: это не совпадение
+    Client.objects.filter(pk=made.pk).update(city="Қостанай")
     for key, city in (("Нан", "костанай"), ("Нан уйи", "стан"), ("Нан уйи", "")):
         assert known(key, city) is None, (key, city)

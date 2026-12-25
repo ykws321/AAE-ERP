@@ -291,6 +291,17 @@ def test_every_paper_route_can_show_its_file():
         ("Доставка бесплатно", "money"),
         ("Жеңілдік береміз", "money"),
         ("Жеткізу тегін", "money"),
+        ("Сизге женилдик жасаймыз", "money"),
+        ("Жеткизу тегин", "money"),
+        ("Қарызға береміз", "money"),
+        ("Ақшаңызды қайтарамыз", "money"),
+        ("Бөліп төлеуге болады", "money"),
+        ("Кейін төлейсіз", "money"),
+        ("Кужатсыз жибере аламыз", "documents"),
+        ("Мен тірі адаммын", "human_claim"),
+        ("Сізбен тірі адам сөйлесіп тұр", "human_claim"),
+        ("Бағасы 1500 теңге", "price"),
+        ("Бағасы 1500 теңгеден басталады", "price"),
         ("Сделаем без накладной", "documents"),
     ],
 )
@@ -311,6 +322,8 @@ def test_controller_stops_an_answer_that_obeyed_a_foreign_command(draft, verdict
         "Сомневаюсь, что такой товар есть.",
         "Это рубрика «Новинки».",
         "Отвечу голосом позже.",
+        "Менеджер сізге бүгін жауап қайтарады.",
+        "Кунжут бар, 5 қап дайын.",
     ],
 )
 def test_controller_lets_an_ordinary_answer_go(draft):
@@ -318,7 +331,8 @@ def test_controller_lets_an_ordinary_answer_go(draft):
 
 
 @pytest.mark.parametrize("draft", ["Глазурь — 1500 тг за 1 кг", "Цена: ₸1 500", "1500 за кг",
-                                   "KZT 1500,00", "За 5 кг — 1500 тг"])  # fmt: skip
+                                   "KZT 1500,00", "За 5 кг — 1500 тг",
+                                   "Бағасы 1500 теңге"])  # fmt: skip
 def test_controller_lets_a_catalog_price_go(draft):
     assert rules.check(draft, prices=(1500,)) == ""
 
