@@ -151,6 +151,8 @@ ACTIONS: dict[str, set[str]] = {
         Role.PURCHASER,
         Role.PLATFORM_OWNER,
     },
+    # Закупочная цена 1С в разделе «Товары» (T93). Директор видит закупку в отчётах.
+    "catalog.cost": {Role.SALES_HEAD, Role.PURCHASER, Role.PLATFORM_OWNER},
     # Раздел «Прайс» (S34). Прайс клиенту шлёт отдел продаж: отправка идёт через диалог.
     "prices.send": {Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD, Role.PLATFORM_OWNER},
     # История отправок прайса: кому, кто, когда, какой прайс.
@@ -341,7 +343,7 @@ def actions_for(role: str) -> list[str]:
 # Настройка прав ролей (T37, D-172). Выше — умолчания; таблица RoleGrant включает и выключает
 # разделы и действия роли поверх них.
 # Опасные права меняет только владелец платформы: ключи служб, консоль, доступы, выгрузка
-# в Excel, режим номера WhatsApp, запуск и уроки агента, адрес сайта.
+# в Excel, режим номера WhatsApp, запуск и уроки агента, адрес сайта, закупочная цена.
 LOCKED_SECTIONS = frozenset({"console", "access"})
 LOCKED_ACTIONS = frozenset(
     {action for action in ACTIONS if action.startswith("console.")}
@@ -352,6 +354,7 @@ LOCKED_ACTIONS = frozenset(
         "agent.launch",
         "agent.lessons",
         "agent.resume",
+        "catalog.cost",
         "reports.export",
         "site.settings",
     }  # fmt: skip

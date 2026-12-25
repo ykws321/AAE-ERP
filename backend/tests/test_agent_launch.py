@@ -443,7 +443,7 @@ def test_prices_come_only_from_the_catalog(client, world, model, clock, gw):
     product = Product.objects.create(onec_ref="p1", name="Глазурь шоколадная (5кг)",
                                      name_key="глазурь шоколадная 5кг", unit="кг", pack_size=5,
                                      pack_unit="кг", synced_at=timezone.now())  # fmt: skip
-    kind = PriceType.objects.create(onec_ref="t1", name="Опт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Опт")
     Price.objects.create(product=product, price_type=kind, value=Decimal("1500"),
                          period=timezone.localdate())  # fmt: skip
     say("Здравствуйте")

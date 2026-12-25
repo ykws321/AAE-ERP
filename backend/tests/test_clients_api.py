@@ -105,6 +105,7 @@ def test_me_lists_the_import_action_for_the_sales_head(client, head):
         "agent.stop",
         "campaigns.approve",
         "campaigns.work",
+        "catalog.cost",
         "catalog.substitutes",
         "chat.all",
         "chat.numbers",

@@ -100,7 +100,7 @@ def test_personal_price_draft_once_a_month_and_each_client_gets_own_prices(peopl
     assert service.event_round(noon + timedelta(days=1)) == []  # 1 в месяц
     draft = Campaign.objects.get(origin="personal_price")
     assert "{прайс}" in draft.text
-    kind = PriceType.objects.create(onec_ref="t1", name="Опт")
+    kind = PriceType.objects.create(use="sale", onec_ref="t1", name="Опт")
     glaze, cocoa, syrup = product("Глазурь 5 кг"), product("Какао 1 кг"), product("Сироп 1 л")
     for item, value in ((glaze, 12000), (cocoa, 5000), (syrup, 3000)):
         Price.objects.create(product=item, price_type=kind, value=value, period=date(2026, 12, 1))

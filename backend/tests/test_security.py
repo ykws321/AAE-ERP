@@ -163,6 +163,7 @@ SHARED = {
     "GET /chat/library/{file_id}/file": "база знаний общая",
     "GET /library/{file_id}/file": "база знаний общая",
     "GET /agent/skills/{skill_id}": "скиллы агента общие",
+    "POST /console/onec/price-types/{price_type_id}": "консоль: только владелец платформы",
     "POST /console/onec/tokens/{token_id}/off": "консоль: только владелец платформы",
     "POST /console/onec/warehouses/{warehouse_id}": "консоль: только владелец платформы",
     "POST /onec/tasks/{task_id}": "коннектор 1С по ключу; база ключа проверяется",

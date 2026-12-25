@@ -157,7 +157,7 @@ IN_ORDER = ["Ақтау", "алматы", "Астана", "Караганда", 
 def test_lists_stand_in_the_order_of_the_alphabet(client, make_user):
     head = make_user(role=Role.SALES_HEAD)
     do_login(client)
-    kind = PriceType.objects.create(onec_ref="pt-1", name="Опт", currency="KZT")
+    kind = PriceType.objects.create(use="sale", onec_ref="pt-1", name="Опт", currency="KZT")
     for at, name in enumerate(MIXED):
         Client.objects.create(name=name, name_key=clients.name_key(name), city=name)
         goods(f"Проба {name}", f"П-{at}")

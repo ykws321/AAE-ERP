@@ -41,7 +41,7 @@ def base(db):
         "salt": Product.objects.create(onec_ref="r1", code="1", name="Соль", name_key="соль",
                                        group_name="Сырьё", unit="кг",
                                        synced_at=timezone.now()),
-        "kind": PriceType.objects.create(onec_ref="pt", name="Опт", currency="KZT"),
+        "kind": PriceType.objects.create(use="sale", onec_ref="pt", name="Опт", currency="KZT"),
         "line": Channel.objects.create(code="wa1", title="Проба", state="working", mode="send"),
     }  # fmt: skip
 

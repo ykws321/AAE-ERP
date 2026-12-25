@@ -43,9 +43,13 @@ def people(make_user):
 @pytest.fixture
 def kinds(db):
     return {
-        "retail": PriceType.objects.create(onec_ref="pt-1", name="Розница", currency="KZT"),
-        "opt": PriceType.objects.create(onec_ref="pt-2", name="Опт", currency="KZT"),
-        "old": PriceType.objects.create(onec_ref="pt-3", name="Старая", is_active=False),
+        "retail": PriceType.objects.create(
+            use="sale", onec_ref="pt-1", name="Розница", currency="KZT"
+        ),
+        "opt": PriceType.objects.create(use="sale", onec_ref="pt-2", name="Опт", currency="KZT"),
+        "old": PriceType.objects.create(
+            use="sale", onec_ref="pt-3", name="Старая", is_active=False
+        ),
     }
 
 

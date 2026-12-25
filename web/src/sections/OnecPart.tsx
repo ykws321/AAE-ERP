@@ -194,7 +194,7 @@ export default function OnecPart() {
     };
   }, [turn]);
 
-  async function save(at: string, body?: { docs: OnecWarehouse["docs"] }) {
+  async function save(at: string, body?: { docs: OnecWarehouse["docs"] } | { use: string }) {
     setBusy(true);
     try {
       setData(await postJson<OnecOverview>(`${API}/${at}`, body));
@@ -272,6 +272,39 @@ export default function OnecPart() {
                     </select>
                   )}
                   <FaultLine fault={fault} at={`warehouses/${store.id}`} />
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section className="console-block">
+            <h2>{o.priceTypes}</h2>
+            <p className="muted">{o.priceTypesHint}</p>
+            {(data.price_types ?? []).length === 0 && <p className="muted">{o.noPriceTypes}</p>}
+            <ul className="keys">
+              {(data.price_types ?? []).map((kind) => (
+                <li key={kind.id}>
+                  <div>
+                    <b>{kind.name}</b>
+                    <small className="num">{o.priceCount(kind.prices)}</small>
+                  </div>
+                  <select
+                    aria-label={kind.name}
+                    value={kind.use}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void save(`price-types/${kind.id}`, { use: event.target.value })
+                    }
+                  >
+                    {/* Снять выбор нельзя: «закрыт» и есть «Закупочный». */}
+                    {(kind.use ? (["sale", "cost"] as const) : (["", "sale", "cost"] as const)).map(
+                      (value) => (
+                        <option key={value} value={value}>
+                          {o.priceUses[value]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  <FaultLine fault={fault} at={`price-types/${kind.id}`} />
                 </li>
               ))}
             </ul>

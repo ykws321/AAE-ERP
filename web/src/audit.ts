@@ -171,6 +171,7 @@ const KEY_WORDS: Record<string, Record<string, string>[]> = {
   problem: [t.errors],
   lead_rule: [t.chatRules],
   docs: [t.orderDocs, t.termsDocs],
+  price_use: [t.console.onec.priceUses],
   way: [t.orderWays],
   topic: [t.lessonTopics],
   effort: [t.agent.efforts],
