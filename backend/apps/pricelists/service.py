@@ -947,7 +947,11 @@ MAX_CARD_LINES = 30
 MAX_CARD_NAME = 120
 MAX_CARD_MONEY = Decimal("100000000")
 MAX_CARD_UNITS = Decimal("1000000")
+MAX_BATCH = 100_000  # изделий в 1 рецепте
 QTY = Decimal("0.001")
+# Расход в рецепте — до 1 мг: специй на булочку идёт 0,4 г. До граммов CRM округляла молча, и
+# 1,4 г в себестоимости стали 1 г (T62, круг 116).
+RECIPE_QTY = Decimal("0.000001")
 
 
 def _card_number(
@@ -972,8 +976,8 @@ def _whole(value) -> bool:
 
 
 def clean_card(data: dict) -> dict:
-    """Проверка техкарты: название, цена изделия, выпуск в день, прочие расходы, сырьё не от нас,
-    тип цен 1С, индустрия и строки наших товаров с расходом на 1 изделие."""
+    """Проверка техкарты: название, цена изделия, выпуск в день, прочие расходы, на сколько изделий
+    рецепт, сырьё не от нас, тип цен 1С, индустрия и строки наших товаров с расходом на рецепт."""
     name = " ".join(str(data.get("name") or "").split())
     if not name:
         raise ApiProblem(422, "card_name_required")
@@ -994,6 +998,10 @@ def clean_card(data: dict) -> dict:
             data.get("extra_cost") or 0, high=MAX_CARD_MONEY, positive=False, money=True
         ),
     }
+    batch = data.get("batch", 1)
+    if not _whole(batch) or not 1 <= batch <= MAX_BATCH:
+        raise ApiProblem(422, "bad_card_number")
+    clean["batch"] = batch
     price_type_id = data.get("price_type_id")
     if price_type_id is not None:
         if not _whole(price_type_id) or catalog.get_price_type(price_type_id) is None:
@@ -1015,8 +1023,8 @@ def clean_card(data: dict) -> dict:
     for item in raw:
         if not isinstance(item, dict) or not _whole(item.get("product_id")):
             raise ApiProblem(422, "bad_card_number")
-        qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=QTY)
-        lines.append({"product_id": item["product_id"], "qty": str(qty),
+        qty = _card_number(item.get("qty"), high=MAX_CARD_UNITS, positive=True, step=RECIPE_QTY)
+        lines.append({"product_id": item["product_id"], "qty": f"{qty.normalize():f}",
                       "unit": str(item.get("unit") or "")[:20]})  # fmt: skip
     ids = [line["product_id"] for line in lines]
     if len(set(ids)) != len(ids):
@@ -1042,16 +1050,18 @@ def _card_type(card: TechCard):
 
 
 def card_economics(card: TechCard, products: dict, kind) -> dict:
-    """Экономика изделия клиента. Себестоимость 1 изделия = Σ расход × цена 1С + сырьё не от
-    нас. Маржа = цена − себестоимость − прочие расходы. Месяц = выпуск в день × 30,4. Строка без
-    цены 1С в себестоимость не входит и помечена: итог тогда неполный."""
+    """Экономика изделия клиента. Себестоимость 1 изделия = (Σ расход × цена 1С + сырьё не от
+    нас) ÷ изделий в рецепте. Маржа = цена − себестоимость − прочие расходы. Месяц = выпуск в
+    день × 30,4. Строка без цены 1С в себестоимость не входит и помечена: итог тогда неполный."""
     per_month = card.units_per_day * MONTH_DAYS
-    cost = card.extra_cost
+    extra = (Decimal(card.extra_cost) / card.batch).quantize(CENT, ROUND_HALF_UP)
+    cost = extra
     ours = Decimal(0)
     missing = 0
     lines = []
     for line in card.lines:
-        qty = Decimal(line["qty"])
+        recipe = Decimal(line["qty"])
+        qty = recipe / card.batch
         product = products.get(line["product_id"])
         price, (divisor, unit) = None, (Decimal(1), "")
         if product is not None:
@@ -1078,7 +1088,8 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
                 "gone": product is None,
                 "unit": was if moved else unit,
                 "unit_now": unit if moved else None,
-                "qty": qty,
+                "qty": recipe,
+                "unit_qty": qty.quantize(RECIPE_QTY, ROUND_HALF_UP),
                 "price": None if price is None else price.quantize(CENT, ROUND_HALF_UP),
                 "cost": line_cost,
                 "month_qty": (qty * per_month).quantize(QTY, ROUND_HALF_UP),
@@ -1092,6 +1103,7 @@ def card_economics(card: TechCard, products: dict, kind) -> dict:
         "lines": lines,
         "missing": missing,
         "unit_cost": cost,
+        "unit_extra": extra,
         "unit_other": other,
         "unit_margin": margin,
         "margin_share": (margin * 100 / card.sale_price).quantize(Decimal("0.1"), ROUND_HALF_UP),
@@ -1125,6 +1137,7 @@ def card_view(card: TechCard, products: dict, kind, counts: dict[str, int]) -> d
         "sale_price": card.sale_price,
         "units_per_day": card.units_per_day,
         "other_share": card.other_share,
+        "batch": card.batch,
         "extra_cost": card.extra_cost,
         "price_type_id": card.price_type_id,
         "updated_at": card.updated_at,

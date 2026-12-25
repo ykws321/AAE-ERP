@@ -176,11 +176,18 @@ test("техкарта: товар со сменившейся единицей 
   const fields = [...document.querySelectorAll<HTMLInputElement>(".price-card-lines input")];
   expect(fields.map((field) => field.value)).toEqual(["", "0,02"]);
   // «Было» стоит под названием: в столбце единицы 32 px оно заходило на крестик.
-  const under = () => [...document.querySelectorAll(".price-card-name small")].map((one) => one.textContent); // prettier-ignore
+  const under = () => [...document.querySelectorAll(".price-card-name .late-line")].map((one) => one.textContent); // prettier-ignore
   expect(under()).toEqual([t.priceCards.was("0,02\u00a0шт")]);
   expect(document.querySelector(".price-card-lines li > small")!.textContent).toBe("кг");
   await type(fields[0], "0,5");
   expect(under()).toEqual([]);
+  // Рецепт на 40 изделий: под каждой строкой — сколько выходит на 1, граммами (круг 116).
+  const batch = document.querySelector<HTMLInputElement>('.price-part input[type="number"]')!;
+  expect([batch.value, batch.min, batch.required]).toEqual(["1", "1", true]);
+  await type(batch, "40");
+  const per = [...document.querySelectorAll(".price-card-name .num")].map((one) => one.textContent);
+  expect(per).toEqual(["12,5\u00a0г", "0,0005\u00a0шт"].map(t.priceCards.perItem));
+  expect(document.querySelector(".price-card")!.textContent).not.toContain("рецепте");
 });
 
 test("цвет предупреждения в строке заказа не перебит серым", () => {

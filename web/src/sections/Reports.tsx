@@ -15,8 +15,10 @@ import { planMonth, tilePlace } from "../dayViews";
 import { OpenSection, useViews, StartView } from "../nav";
 import { useKept } from "../place";
 import { saveFile } from "../papers";
+import { monthName } from "../format";
 import {
   asCards,
+  blankCell,
   cellText,
   clientOf,
   fileLabels,
@@ -125,7 +127,12 @@ function Table({ table, exported }: { table: ReportTable; exported: boolean }) {
                 {table.columns.map((column) => (
                   <td
                     key={column.key}
-                    className={TEXT_KINDS.has(column.kind) ? "" : "num"}
+                    className={[
+                      TEXT_KINDS.has(column.kind) ? "" : "num",
+                      blankCell(table.key, row[column.key]) ? "blank" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     data-title={headLabel(column.key)}
                   >
                     <Cell column={column} row={row} />
@@ -153,7 +160,38 @@ const PANEL_HINTS: Record<string, string> = {
   reconcile: r.reconcileHint,
 };
 
-// Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
+// Числа панели плитками. Число из другого раздела открывает свой список (D-200).
+function TileSet({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
+  const openSection = useContext(OpenSection);
+  return (
+    <Tiles>
+      {tiles.map((tile) => {
+        const body = (
+          <>
+            <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
+            <b className="num">{formatTile(tile.kind, tile.value)}</b>
+          </>
+        );
+        const place = tilePlace(tile.key, me.menu, me.actions);
+        return place && place[0] !== "reports" ? (
+          <button
+            className="stat-tile"
+            type="button"
+            key={tile.key}
+            onClick={() => openSection(...place)}
+          >
+            {body}
+          </button>
+        ) : (
+          <div className="stat-tile" key={tile.key}>
+            {body}
+          </div>
+        );
+      })}
+    </Tiles>
+  );
+}
+
 // Клиент без деятельности стоит в «Рынке» без сегмента: отчёт говорит почему и ведёт к карточкам
 // (T62, круг 115).
 function NoSegment({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
@@ -173,8 +211,12 @@ function NoSegment({ tiles, me }: { tiles: ReportPanel["tiles"]; me: Me }) {
   );
 }
 
+// План и бонус считаются за месяц, а остальные «Мои показатели» — за выбранный период. Рядом «Этот
+// год» и бонус за декабрь читались как 1 период (T62, круг 116).
+const MONTHLY = new Set(["plan_sum", "completion", "bonus"]);
+
+// Раздел «Отчёты»: панели по ролям — представления; период и режим документов — фильтры.
 export default function Reports({ me }: { me: Me }) {
-  const openSection = useContext(OpenSection);
   const [setup, setSetup] = useState<ReportSetup | null>(null);
   // Панель, которую назвали адрес страницы или плитка дня.
   const start = useContext(StartView);
@@ -285,6 +327,11 @@ export default function Reports({ me }: { me: Me }) {
     }
   }
   const empty = shown !== null && nothingIn(shown);
+  const mine = shown?.panel === "mine";
+  const monthly = mine ? shown.tiles.filter((tile) => MONTHLY.has(tile.key)) : [];
+  const tables = shown?.tables.map((table) => (
+    <Table key={table.key} table={table} exported={setup?.export ?? false} />
+  ));
   return (
     <>
       <SectionHead
@@ -370,32 +417,29 @@ export default function Reports({ me }: { me: Me }) {
       )}
       {shown && (
         <>
-          <Tiles>
-            {shown.tiles.map((tile) => {
-              const body = (
-                <>
-                  <span>{t.reportMetrics[tile.key] ?? tile.key}</span>
-                  <b className="num">{formatTile(tile.kind, tile.value)}</b>
-                </>
-              );
-              // Число из другого раздела открывает свой список (D-200).
-              const place = tilePlace(tile.key, me.menu, me.actions);
-              return place && place[0] !== "reports" ? (
-                <button
-                  className="stat-tile"
-                  type="button"
-                  key={tile.key}
-                  onClick={() => openSection(...place)}
-                >
-                  {body}
-                </button>
-              ) : (
-                <div className="stat-tile" key={tile.key}>
-                  {body}
-                </div>
-              );
-            })}
-          </Tiles>
+          {mine ? (
+            <>
+              <section className="report-part">
+                <h2>{r.mineMonth(monthName(shown.end))}</h2>
+                <TileSet tiles={monthly.filter((tile) => tile.value !== null)} me={me} />
+                {/* Прочерк не говорил, чего нет: плана, сетки или данных. */}
+                {monthly
+                  .filter((tile) => tile.value === null && r.mineNone[tile.key])
+                  .map((tile) => (
+                    <p className="muted hint" key={tile.key}>
+                      {r.mineNone[tile.key]}
+                    </p>
+                  ))}
+              </section>
+              {tables}
+              <section className="report-part">
+                <h2>{r.minePeriod}</h2>
+                <TileSet tiles={shown.tiles.filter((tile) => !MONTHLY.has(tile.key))} me={me} />
+              </section>
+            </>
+          ) : (
+            <TileSet tiles={shown.tiles} me={me} />
+          )}
           {empty && (
             <p className="muted">
               {dated ? r.noData : r.noDataYet}{" "}
@@ -409,9 +453,7 @@ export default function Reports({ me }: { me: Me }) {
           {shown.panel === "market" && <NoSegment tiles={shown.tiles} me={me} />}
           {shown.panel === "forecast" && <ForecastAnalysisBlock />}
           {!empty && shown.bars.map((bar) => <Bars key={bar.key} bar={bar} />)}
-          {shown.tables.map((table) => (
-            <Table key={table.key} table={table} exported={setup?.export ?? false} />
-          ))}
+          {!mine && tables}
         </>
       )}
     </>
