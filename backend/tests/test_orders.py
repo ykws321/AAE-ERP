@@ -535,7 +535,7 @@ def test_prepaid_order_goes_documents_payment_shipment_and_closes(client, people
     assert len(list(stored.rglob("*.*"))) == 1  # только копия заказа: отказ не оставил файл
     order = upload(client, number).json()
     assert order["stage"] == "documents"
-    assert order["actions"] == ["upload", "onec_sale", "pay", "picking"]
+    assert order["actions"] == ["upload", "onec_bill", "onec_sale", "pay", "picking"]
     assert len(list(stored.rglob("*.*"))) == 2
     invoice = next(item for item in order["files"] if item["kind"] == "invoice")
     log = AuditLog.objects.get(action="orders.document_added")
@@ -710,10 +710,13 @@ def test_reserve_expires_and_the_manager_extends_it(client, people, kinds, shop,
     assert other.reserve_released_at is None  # оплаченный заказ резерв не теряет
     assert AuditLog.objects.filter(action="orders.reserve_released").count() == 1
     rows = client.get(f"{API}/attention").json()
-    assert [(row["id"], row["reasons"]) for row in rows] == [(number, ["reserve_released"])]
+    assert [(row["id"], row["reasons"]) for row in rows] == [
+        (number, ["make_documents", "reserve_released"])
+    ]
     order = post_json(client, f"{API}/{number}/reserve").json()
     assert order["reserved_until"] and order["reserve_released"] is False
-    assert client.get(f"{API}/attention").json() == []
+    rows = client.get(f"{API}/attention").json()
+    assert [row["reasons"] for row in rows] == [["make_documents"]]
     Order.objects.filter(pk=number).update(reserved_until=None, reserve_released_at=timezone.now())
     post_json(client, f"{API}/{number}/draft")
     again = post_json(client, f"{API}/{number}/submit").json()

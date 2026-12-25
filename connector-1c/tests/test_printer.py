@@ -62,8 +62,11 @@ class FakeCom:
         com = self
 
         class Manager:
+            def __init__(self, name):
+                self.name = name
+
             def ПолучитьСсылку(self, uid):
-                com.calls.append(("ref", uid))
+                com.calls.append(("ref", self.name, uid))
                 return Ref(com.missing)
 
         class Print:
@@ -71,7 +74,8 @@ class FakeCom:
                 com.calls.append(("forms", manager, names, len(objects)))
                 return Made(com.collection)
 
-        self.Документы = type("Docs", (), {"РеализацияТоваровУслуг": Manager()})()
+        names = ("РеализацияТоваровУслуг", "СчетНаОплатуПокупателю")
+        self.Документы = type("Docs", (), {name: Manager(name) for name in names})()
         self.УправлениеПечатью = Print()
         self.ТипФайлаТабличногоДокумента = type("Kinds", (), {"PDF": "PDF"})()
 
@@ -89,10 +93,19 @@ class PrinterPdf(unittest.TestCase):
         self.assertEqual(data, b"%PDF-1.4 form")
         self.assertEqual(empty.saved, [])
         self.assertFalse(Path(filled.saved[0]).exists())
-        self.assertIs(filled.АвтоМасштаб, True)  # З-2 шире листа: 1 страница, а не 2
+        self.assertIs(filled.АвтоМасштаб, True)  # форма шире листа — 1 страница, а не 2
         # Как окно печати 1С. Менеджер документа напрямую оставлял рамки пустых подписей (T87).
-        self.assertIn(("forms", "Документ.РеализацияТоваровУслуг", "НакладнаяЗ2", 1), com.calls)
-        self.assertIn(("ref", ("УникальныйИдентификатор", REF)), com.calls)
+        self.assertIn(("forms", "Документ.РеализацияТоваровУслуг", "РасходнаяНакладная", 1),
+                      com.calls)  # fmt: skip
+        self.assertIn(("ref", "РеализацияТоваровУслуг", ("УникальныйИдентификатор", REF)),
+                      com.calls)  # fmt: skip
+
+    def test_bill_is_printed_by_its_own_document_and_form(self):
+        com = FakeCom([Sheet(24)])
+        printer.Printer(com).pdf(REF, "bill")
+        self.assertEqual(com.calls, [
+            ("ref", "СчетНаОплатуПокупателю", ("УникальныйИдентификатор", REF)),
+            ("forms", "Документ.СчетНаОплатуПокупателю", "СчетЗаказНаОплату", 1)])  # fmt: skip
 
     def test_no_form_missing_document_and_bad_ref_are_errors(self):
         with self.assertRaises(ValueError):
@@ -176,17 +189,18 @@ class FakeCrm:
 
 class FakePrinter:
     def __init__(self, fail=None):
-        self.fail, self.refs = fail, []
+        self.fail, self.refs, self.docs = fail, [], []
 
-    def pdf(self, ref):
+    def pdf(self, ref, doc="sale"):
         self.refs.append(ref)
+        self.docs.append(doc)
         if self.fail:
             raise ValueError(self.fail)
         return b"%PDF-1.4 x"
 
 
-def print_task(task_id=5, number="00000004765"):
-    return {"id": task_id, "kind": "print", "ref": REF, "number": number}
+def print_task(task_id=5, number="00000004765", **extra):
+    return {"id": task_id, "kind": "print", "ref": REF, "number": number, **extra}
 
 
 class RunPrint(unittest.TestCase):
@@ -198,8 +212,13 @@ class RunPrint(unittest.TestCase):
     def test_form_goes_to_the_task_file_route(self):
         posts = self.run_writes([print_task()], FakePrinter())
         self.assertEqual(posts, [("tasks/5/file", {
-            "name": "Накладная 00000004765.pdf",
+            "name": "Расходная накладная 4765.pdf",
             "data": base64.b64encode(b"%PDF-1.4 x").decode()})])  # fmt: skip
+
+    def test_bill_form_has_its_own_name(self):
+        machine = FakePrinter()
+        posts = self.run_writes([print_task(number="15", doc="bill")], machine)
+        self.assertEqual((posts[0][1]["name"], machine.docs), ("Счёт на оплату 15.pdf", ["bill"]))
 
     def test_without_printer_or_with_a_failure_nothing_is_sent_and_the_rest_go_on(self):
         self.assertEqual(self.run_writes([print_task()], None), [])
@@ -207,9 +226,14 @@ class RunPrint(unittest.TestCase):
         posts = self.run_writes([print_task(5), print_task(6)], failing)
         self.assertEqual((posts, failing.refs), ([], [REF, REF]))
 
+    def test_file_name_has_the_number_as_on_the_paper(self):
+        numbers = ("00000004772", "АЛ00-000123", "000")
+        self.assertEqual([writer.paper_name("Акт", n) for n in numbers],
+                         ["Акт 4772.pdf", "Акт АЛ00-000123.pdf", "Акт 0.pdf"])  # fmt: skip
+
     def test_number_cannot_break_the_file_name(self):
         posts = self.run_writes([print_task(number=r"../..\x 7")], FakePrinter())
-        self.assertEqual(posts[0][1]["name"], "Накладная x7.pdf")
+        self.assertEqual(posts[0][1]["name"], "Расходная накладная x7.pdf")
 
 
 if __name__ == "__main__":

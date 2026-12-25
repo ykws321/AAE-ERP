@@ -163,6 +163,7 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
             <b>{nameText(row.client_name)}</b>
             <OrderMarks row={row} />
             {row.waybill && <small className="num">{t.payments.waybill(row.waybill)}</small>}
+            {row.bill && <small className="num">{t.payments.bill(row.bill)}</small>}
             {/* Номер заказа на телефоне и в узкой рабочей области: столбца «№» там нет. */}
             <small className="row-number num">
               {o.title(row.id)}

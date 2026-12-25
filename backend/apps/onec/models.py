@@ -69,8 +69,19 @@ class SyncRun(models.Model):
         return self.run
 
 
+class DocTasks(models.Manager):
+    """Задания 1 вида документа: счёт не считается накладной ни в резерве, ни в сверке (T88)."""
+
+    def __init__(self, doc: str):
+        super().__init__()
+        self.doc = doc
+
+    def get_queryset(self):
+        return super().get_queryset().filter(doc=self.doc)
+
+
 class WriteTask(models.Model):
-    """Задание записи в 1С (S10, D-121): накладная из заказа CRM.
+    """Задание записи в 1С (S10, D-121): накладная или счёт на оплату (T88) из заказа CRM.
 
     CRM кладёт задание. Коннектор на ПК с 1С берёт его, создаёт в 1С непроведённый документ
     и шлёт ответ. Документ проводит бухгалтерия.
@@ -84,7 +95,12 @@ class WriteTask(models.Model):
         DONE = "done", "создан в 1С"
         FAILED = "failed", "ошибка 1С"
 
+    class Doc(models.TextChoices):
+        SALE = "sale", "накладная"
+        BILL = "bill", "счёт на оплату"
+
     order_id = models.PositiveIntegerField(db_index=True)
+    doc = models.CharField(max_length=4, choices=Doc.choices, default=Doc.SALE)
     base = models.CharField("база 1С", max_length=10, choices=Base.choices, default=Base.MAIN)
     # Печатную форму в заказ даёт своя база заказа (T43): с документами — официальная.
     print_form = models.BooleanField(default=True)
@@ -110,15 +126,25 @@ class WriteTask(models.Model):
     reprint_at = models.DateTimeField(null=True, blank=True)
     old_files = models.JSONField(default=list, blank=True)
 
+    objects = models.Manager()
+    sales = DocTasks("sale")
+    bills = DocTasks("bill")
+
     class Meta:
         ordering = ["-id"]
-        # 1 живое задание на заказ в каждой базе: 2 нажатия разом не дают 2 документа в 1С.
+        # 1 живое задание на заказ в каждой базе: 2 нажатия разом не дают 2 документа в 1С. Счёт
+        # на прежний состав остаётся в 1С, а клиенту нужен новый: созданный счёт место не держит.
         constraints = [
             models.UniqueConstraint(
                 fields=["order_id", "base"],
-                condition=models.Q(status__in=["queued", "taken", "done"]),
+                condition=models.Q(doc="sale", status__in=["queued", "taken", "done"]),
                 name="onec_writetask_one_alive",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["order_id", "base"],
+                condition=models.Q(doc="bill", status__in=["queued", "taken"]),
+                name="onec_writetask_one_bill",
+            ),
         ]
         verbose_name = "задание записи в 1С"
         verbose_name_plural = "задания записи в 1С"

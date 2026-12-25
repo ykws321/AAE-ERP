@@ -241,7 +241,7 @@ def test_every_paper_route_can_show_its_file():
     papers = {"/orders/{order_id}/files/{file_id}", "/orders/{order_id}/quality-file/{file_id}",
               "/orders/{order_id}/picking", "/orders/{order_id}/copy",
               "/clients/{client_id}/acts/{act_id}/file", "/library/{file_id}/file",
-              "/prices/history/{sending_id}/file"}  # fmt: skip
+              "/prices/history/{sending_id}/file", "/chat/media/{message_id}"}  # fmt: skip
     seen = {}
     for prefix, router in api._routers:
         for path, item in router.path_operations.items():

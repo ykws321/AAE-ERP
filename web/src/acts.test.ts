@@ -17,9 +17,7 @@ const act = (status: ClientAct["status"], extra: Partial<ClientAct> = {}): Clien
 describe("акт сверки", () => {
   it("называет состояние и причину ошибки 1С словами", () => {
     expect(actStatus(act("queued"))).toBe("ждёт обмена с\u00a01С");
-    expect(actStatus(act("done", { number: "00000000001" }))).toBe(
-      "готов, №\u00a000000000001 в\u00a01С",
-    );
+    expect(actStatus(act("done", { number: "00000000001" }))).toBe("готов, №\u00a01 в\u00a01С");
     expect(actStatus(act("failed", { error: "closed_period" }))).toBe(
       "не сформирован: период в\u00a01С закрыт",
     );

@@ -299,7 +299,7 @@ describe("накладная в 1С (S10)", () => {
     expect(onecSaleText(sale({}))).toContain("ждёт обмена");
     expect(onecSaleText(sale({ status: "taken" }))).toContain("создаёт");
     expect(onecSaleText(sale({ status: "done", number: "00000004762" }))).toBe(
-      "Накладная в\u00a01С №\u00a000000004762: создана, ждёт проведения бухгалтерией",
+      "Накладная в\u00a01С №\u00a04762: создана, ждёт проведения бухгалтерией",
     );
   });
 

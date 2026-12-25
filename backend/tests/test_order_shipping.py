@@ -156,7 +156,7 @@ def test_warehouse_goes_by_the_day(client, people, cafe, today):  # noqa: F811
     assert [row["id"] for row in rows] == [soon, free_old]
     chat.login(client, people["manager"])
     reasons = {row["id"]: row["reasons"] for row in client.get(f"{API}/attention").json()}
-    assert reasons[late] == ["ship_late"]
+    assert reasons[late] == ["make_documents", "ship_late"]
     assert "ship_late" not in reasons.get(soon, []) + reasons.get(gone, [])
     # Торопит тот, кто ведёт заказ: в «Ждут вас» у РОП чужих просрочек отгрузки нет.
     chat.login(client, people["head"])

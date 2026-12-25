@@ -57,7 +57,7 @@ class RunAct(unittest.TestCase):
         acts = FakeActs()
         posts = run([act_task()], acts)
         self.assertEqual(posts, [("acts/3", {
-            "number": "00000000007", "name": "Акт сверки 00000000007.pdf",
+            "number": "00000000007", "name": "Акт сверки 7.pdf",
             "data": base64.b64encode(b"%PDF-1.4 act").decode()})])  # fmt: skip
         self.assertEqual(acts.calls, [(CLIENT, datetime.date(2026, 1, 1),
                                        datetime.date(2026, 12, 4), "[crm-act-3]")])  # fmt: skip

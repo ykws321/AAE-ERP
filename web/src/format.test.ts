@@ -10,6 +10,7 @@ import {
   momentFact,
   formatMoney,
   formatStamp,
+  onecNumber,
   fromLocalInput,
   formatPack,
   formatQty,
@@ -25,6 +26,7 @@ import {
   today,
   toMapping,
 } from "./format";
+import { t } from "./strings";
 
 describe("formatPhone", () => {
   it("groups a Kazakhstan number", () => {
@@ -424,4 +426,17 @@ describe("название в кавычках", () => {
     expect(Object.keys(files).length).toBeGreaterThan(40);
     expect(Object.values(files).flatMap(bare)).toEqual([]);
   });
+});
+
+test("номер документа 1С — как на бумаге, без нулей впереди", () => {
+  expect(["00000004772", "0", "000", "АЛ00-000123", "4772", ""].map(onecNumber)).toEqual([
+    ...["4772", "0", "0", "АЛ00-000123", "4772", ""],
+  ]);
+  const { onecSale: s, onecBill: b } = t.orders;
+  const n = "00000004772";
+  const texts = [s.done("Н", n), s.posted("Н", n), s.notPosted("Н", n, "р"), s.old("Н", n)];
+  texts.push(s.left("Н", n), s.gone("Н", n), b.done(n), b.lost(n), b.old(n));
+  texts.push(t.payments.waybill(n), t.payments.bill(n), t.payments.found(n));
+  texts.push(t.payments.onecPay(n, "", "", ""), t.clients.acts.status.done(n));
+  expect(texts.filter((text) => !/(?<!\d)4772/.test(text))).toEqual([]);
 });

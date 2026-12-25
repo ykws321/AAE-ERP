@@ -66,6 +66,11 @@ const routes: Record<string, (query: Query) => unknown> = {
     counts: { draft: net.total },
   }),
   "/clients": () => ({ items: rows(), total: net.total, cities: [], statuses: [] }),
+  "/prices/history": () => ({
+    items: rows().map((one) => ({ ...one, state: "queued", format: "pdf", rows: 1, sent_at: AT })),
+    total: net.total,
+  }),
+  "/library/wanted": () => rows().map((one) => ({ product: one, code: "1", asks: [] })),
   "/products": () => ({
     items: rows().map((one) => ({ ...one, code: "1", unit: "кг", ...bare })),
     ...{ total: net.total, price_types: [], synced_at: null, stock_at: null },
@@ -152,6 +157,15 @@ const SCREENS: [string, Load, string, string, string][] = [
   ["Клиенты", () => import("./sections/Clients"), "list", "/clients", ".row"],
   ["Товары", () => import("./sections/Products"), "list", "/products", ".row"],
   ["Воронка", () => import("./sections/Funnel"), "board", "/deals/board", ".deal-card"],
+  // Прайс «в очереди» и просьба о документе ждали повторного входа (T62, круг 102).
+  ["Отправки", () => import("./sections/PriceHistory"), "", "/prices/history", ".price-sent"],
+  [
+    "Документы, ждут клиенты",
+    () => import("./sections/QualityAsks"),
+    "",
+    "/library/wanted",
+    ".quality-asks li",
+  ],
 ];
 
 test.each(SCREENS)("%s: новое встаёт само через минуту", async (_, load, view, path, item) => {
@@ -170,6 +184,7 @@ test.each(SCREENS)("%s: новое встаёт само через минуту
   net.broken = true;
   await later(PULSE_MS);
   expect(shown()).toBeGreaterThan(seen);
+  expect(document.querySelector("p.error")).not.toBeNull();
   net.broken = false;
   await later(PULSE_MS);
   expect(document.querySelector("p.error")).toBeNull();

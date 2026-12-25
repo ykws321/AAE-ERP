@@ -5,7 +5,8 @@
 2. Проверка: система проверяет цену, условия, отсрочку, лимит и просрочку.
    Нарушение правила отправляет заказ на согласование РОП (limits.md, пункт 6).
 3. Резерв: система держит товар 3 дня без оплаты или отгрузки.
-4. Документы: CRM готовит накладную в 1С, бухгалтерия проводит её и кладёт файл в заказ (S10).
+4. Документы: 1С по кнопке заказа создаёт счёт (T88) и накладную (S10), файл ложится в заказ сам.
+   Накладную проводит бухгалтерия.
 5–6. Оплата и отгрузка: порядок зависит от условий. Предоплата: оплата, потом отгрузка.
    Отсрочка: отгрузка, потом оплата в срок.
 7. Закрыт: заказ отгружен и оплачен.
@@ -157,6 +158,7 @@ ACTIONS = (
     "extend",
     "reduce",
     "upload",
+    "onec_bill",
     "onec_sale",
     "send",
     "handed",
@@ -1417,10 +1419,11 @@ def reduce_line(user, order_id: int, line_id: int, quantity, *, wait: bool = Fal
         order.save()
         lines = list(order.lines.select_related("product").order_by("position"))
         library.drop_asks(order.pk, keep=[row.product_id for row in lines])
+        # Задание коннектор ещё не взял: накладная и счёт создадутся сразу на новый состав.
         for base, _ in _sale_bases(order):
-            task = onec.sale_task(order.pk, base)
-            if task is not None and task.status == "queued":
-                onec.renew_sale(order.pk, base, _sale_payload(order, lines, base))
+            waiting = onec.waiting(order.pk, base)
+            if waiting.exists():
+                waiting.update(payload=_sale_payload(order, lines, base))
         onec.stop_print(order.pk)
     record("orders.line_reduced", actor=user, request=request, obj=order,
            data={"code": line.code, "product": line.name, "was": str(was), "now": str(left),
@@ -1490,6 +1493,23 @@ def _sale_out(order: Order, base: str) -> dict | None:
     )
     gone = task.status == "done" and onec.is_deleted(task)
     return {**row, "old": not gone and _old_waybill(order, task), "left": left, "gone": gone}
+
+
+def _old_bill(order: Order, task) -> bool:
+    """Счёт создан на прежний состав (T88): клиенту нужен новый, а этот остаётся в 1С."""
+    if task.file_id is None:  # состав сменили, пока 1С печатала: форму прежнего счёта не ждём
+        return not task.print_form
+    item = order.files.filter(pk=task.file_id).first()
+    return item is None or _outdated(order, item)
+
+
+def _bill_out(order: Order) -> dict | None:
+    """Счёт на оплату 1С в карточке заказа (T88): old — на прежний состав заказа."""
+    task = onec.bill_task(order.pk, _own_base(order))
+    row = onec.sale_view(task)
+    if row is None:
+        return None
+    return {**row, "old": task.status == "done" and _old_bill(order, task)}
 
 
 def extend_reserve(user, order_id: int, *, request=None) -> Order:
@@ -1599,7 +1619,7 @@ def _attach(order: Order, *, kind: str, name: str, path: str, mime: str, data: b
 
 
 def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
-    """Печатная форма накладной из 1С в заказ (S90, A-043): файл «накладная» от коннектора.
+    """Печатная форма документа 1С в заказ (S90, A-043): накладная или счёт от коннектора.
 
     Повтор задания печати отдаёт уже записанный файл, исправленная накладная кладёт новый.
     Только PDF."""
@@ -1615,14 +1635,16 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
             if task.file_id and task.reprint_at is None:
                 files.remove(path)
                 return File.objects.get(pk=task.file_id)
-            item = _attach(order, kind=File.Kind.WAYBILL, name=name, path=path, mime=mime,
-                           data=data, user=None)  # fmt: skip
+            kind = File.Kind.INVOICE if task.doc == "bill" else File.Kind.WAYBILL
+            item = _attach(order, kind=kind, name=name, path=path, mime=mime, data=data,
+                           user=None)  # fmt: skip
             onec.set_print_file(task, item.pk)
     except Exception:
         files.remove(path)
         raise
     record("orders.onec_file_added", obj=order, data={
-        "file": item.pk, "task": task.pk, "token": token.name, "size": len(data)})  # fmt: skip
+        "file": item.pk, "kind": item.kind, "task": task.pk, "token": token.name,
+        "size": len(data)})  # fmt: skip
     return item
 
 
@@ -1700,18 +1722,35 @@ def _sales_to_queue(order: Order) -> list[tuple[str, bool]]:
     ]
 
 
-def _may_onec_sale(user, order: Order, work: bool) -> bool:
-    """Кнопка «Создать накладную в 1С» (S10, T43): подтверждённый заказ.
-
-    Менеджер — по своему заказу; бухгалтерия — по любому. 1 документ на заказ в каждой базе:
-    кнопка есть, пока в одной из баз заказа документа нет (задания не было или 1С отказала)."""
+def _may_onec(user, order: Order, work: bool) -> bool:
+    """Документ 1С по подтверждённому заказу: менеджер — по своему, бухгалтерия — по любому."""
     if not has_action(user, "orders.onec_sale"):
         return False
-    if order.stage not in HELD or order.shipped_at or order.refund_asked_at:
+    if order.stage not in HELD or order.refund_asked_at:
         return False
-    if not (work or has_action(user, "orders.documents")):
+    return work or has_action(user, "orders.documents")
+
+
+def _may_onec_sale(user, order: Order, work: bool) -> bool:
+    """Кнопка «Создать накладную в 1С» (S10, T43): товар ещё не отгружен.
+
+    1 документ на заказ в каждой базе: кнопка есть, пока в одной из баз заказа документа нет
+    (задания не было или 1С отказала)."""
+    if order.shipped_at or not _may_onec(user, order, work):
         return False
     return bool(_sales_to_queue(order))
+
+
+def _may_onec_bill(user, order: Order, work: bool) -> bool:
+    """Кнопка «Создать счёт в 1С» (T88): клиент ещё не заплатил. Счёт — в своей базе заказа.
+
+    Новый счёт — когда прежнего нет, 1С отказала или состав заказа с тех пор сменился."""
+    if order.paid_at or not _may_onec(user, order, work) or not _sale_bases(order):
+        return False
+    task = onec.bill_task(order.pk, _own_base(order))
+    if task is None or task.status == "failed":
+        return True
+    return task.status == "done" and _old_bill(order, task)
 
 
 def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
@@ -1738,7 +1777,7 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
         "order": order.pk,
         "client": ref,
         "comment": f"CRM заказ №{order.pk}",
-        # З-2 печатает имя в графе «Ответственный за поставку» (T87). Почта вместо имени не идёт.
+        # Счёт и З-2 печатают это имя: исполнитель, ответственный (T87). Почта вместо имени не идёт.
         "manager": order.owner.get_full_name() if order.owner else "",
         # Режим на момент нажатия (A-022): True — коннектор проводит документ.
         "post": onec_post(),
@@ -1756,6 +1795,32 @@ def _sale_payload(order: Order, lines: list[Line], base: str) -> dict:
     return payload
 
 
+def _paper_lines(order: Order) -> list[Line]:
+    """Строки заказа, с которыми 1С создаст документ: они есть, с ценой и в единице 1С."""
+    lines = list(order.lines.select_related("product").order_by("position"))
+    if not lines:
+        raise ApiProblem(422, "empty_order")
+    if any(line.price is None for line in lines):
+        raise ApiProblem(422, "line_without_price")
+    # Документ 1С берёт её нынешнюю единицу: «100 кг» стало бы «100 шт» (T62).
+    if new_units(lines):
+        raise ApiProblem(422, "unit_changed")
+    return lines
+
+
+def onec_bill(user, order_id: int, request=None) -> Order:
+    """Задание коннектору: счёт на оплату в своей базе заказа (T88). 1С создаёт документ и
+    печатает его, готовый файл ложится в заказ. Проводок у счёта нет."""
+    with transaction.atomic():
+        order = get_order(user, order_id, lock=True)
+        if not _may_onec_bill(user, order, _may_work(user, order)):
+            raise ApiProblem(409, "onec_bill_not_allowed")
+        base = _own_base(order)
+        payload = {**_sale_payload(order, _paper_lines(order), base), "post": False}
+        onec.queue_bill(order_id=order.pk, payload=payload, user=user, request=request, base=base)
+    return order
+
+
 def onec_sale(user, order_id: int, request=None) -> Order:
     """Задания коннекторам: непроведённая реализация в 1С по строкам заказа (S10, D-121) — в
     каждой базе заказа, где документа ещё нет (T43). Все задания или ни одного."""
@@ -1764,14 +1829,7 @@ def onec_sale(user, order_id: int, request=None) -> Order:
         order = get_order(user, order_id, lock=True)
         if not _may_onec_sale(user, order, _may_work(user, order)):
             raise ApiProblem(409, "onec_sale_not_allowed")
-        lines = list(order.lines.select_related("product").order_by("position"))
-        if not lines:
-            raise ApiProblem(422, "empty_order")
-        if any(line.price is None for line in lines):
-            raise ApiProblem(422, "line_without_price")
-        # Документ 1С берёт её нынешнюю единицу: «100 кг» стало бы «100 шт» (T62).
-        if new_units(lines):
-            raise ApiProblem(422, "unit_changed")
+        lines = _paper_lines(order)
         wanted = [(base, print_form, _sale_payload(order, lines, base))
                   for base, print_form in _sales_to_queue(order)]  # fmt: skip
         for base, print_form, payload in wanted:
@@ -2498,8 +2556,11 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     text = one_line(q)
     # Накладная 1С с набранным номером: строка заказа называет её, иначе непонятно, что нашлось.
     waybills = onec.numbered(text) if text else {}
+    prices = sees_prices(user)
+    # Клиент платит «по счёту № 15»: по этому номеру бухгалтер находит заказ (T88).
+    bills = onec.numbered(text, "bill") if text and prices else {}
     if text:
-        rows = rows.filter(_like(text, user) | Q(pk__in=waybills))
+        rows = rows.filter(_like(text, user) | Q(pk__in=[*waybills, *bills]))
     counts = {
         row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}
         for row in rows.values("stage").annotate(count=Count("id"), sum=Sum("total"))
@@ -2512,12 +2573,18 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     page = list(
         _counted(rows.select_related("client", "owner")).order_by("-id")[offset : offset + limit]
     )
-    prices = sees_prices(user)
     if not prices:
         counts = {key: {**value, "sum": None} for key, value in counts.items()}
     page = list(page)
     _mark_supply(page)
-    items = [{**row_out(row, prices=prices), "waybill": waybills.get(row.pk, "")} for row in page]
+    items = [
+        {
+            **row_out(row, prices=prices),
+            "waybill": waybills.get(row.pk, ""),
+            "bill": bills.get(row.pk, ""),
+        }
+        for row in page
+    ]
     return {"total": total, "counts": counts, "items": items}
 
 
@@ -2601,9 +2668,12 @@ def attention(user) -> list[dict]:
         mine = rows.filter(owner=user)
         add("returned", mine.filter(stage=Stage.DRAFT).exclude(approval_note=""))
         add("missing", mine.filter(_has_missing(), stage__in=HELD, shipped_at=None))
-    # 1С отказала через минуты после нажатия: человек уже ушёл из заказа и ждал накладную (T62).
+    # 1С отказала через минуты после нажатия: человек уже ушёл из заказа и ждал документ (T62).
+    refused = rows.none()
     if has_action(user, "orders.onec_sale"):
-        refused = rows.filter(pk__in=onec.refused_sales(), stage__in=HELD, shipped_at=None)
+        sales = Q(pk__in=onec.refused_sales(), shipped_at=None)
+        bills = Q(pk__in=onec.refused_bills(), paid_at=None)
+        refused = rows.filter(sales | bills, stage__in=HELD)
         if not has_action(user, "orders.documents"):
             refused = refused.filter(owner=user)
         add("onec_failed", refused)
@@ -2620,8 +2690,15 @@ def attention(user) -> list[dict]:
         add("draft", rows.filter(owner=user, stage=Stage.DRAFT, approval_note=""))
     if has_action(user, "orders.approve"):
         add("approve", rows.filter(stage=Stage.CHECK))
-    if has_action(user, "orders.documents"):
-        waits = rows.filter(stage=Stage.RESERVE)
+    if has_action(user, "orders.documents") or has_action(user, "orders.onec_sale"):
+        # Документ, который 1С делает сейчас, придёт сам: второй раз за него не берутся.
+        waits = rows.filter(stage=Stage.RESERVE).exclude(pk__in=onec.busy_orders())
+        waits = waits.exclude(pk__in=refused.values("pk"))  # «1С не создала документ» — о том же
+        if not has_action(user, "orders.documents"):  # менеджер: свой заказ, где кнопка есть (T88)
+            # Товара нет — сначала решают, что с ним: состав ещё сменится.
+            waits = waits.filter(owner=user).exclude(_has_missing())
+            if not catalog.two_bases():
+                waits = waits.exclude(docs=Order.Docs.WITHOUT)
         # Накладная в 1С есть, но на прежний состав: новую CRM не создаст, эту правит бухгалтерия.
         old = _old_waybills(waits)
         add("make_documents", waits.exclude(pk__in=old))
@@ -2882,6 +2959,8 @@ def allowed(user, order: Order) -> list[str]:
         can.add("upload")
     if _may_onec_sale(user, order, work):
         can.add("onec_sale")
+    if _may_onec_bill(user, order, work):
+        can.add("onec_bill")
     if work and stage != Stage.CANCELLED:
         can.add("send")
     if work and stage == Stage.DOCUMENTS:
@@ -3098,6 +3177,8 @@ def view(user, order: Order) -> dict:
         "onec_sale_second": (
             _sale_out(order, Base.SECOND) if order.docs == Order.Docs.WITH else None
         ),
+        # Счёт на оплату (T88). Складу он не виден, как и файл счёта.
+        "onec_bill": _bill_out(order) if prices else None,
         "places": _places(user, order) if "shipping" in actions else [],
         "quality": _quality(user, order, lines),
         "actions": actions,

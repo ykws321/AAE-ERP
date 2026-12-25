@@ -439,12 +439,61 @@ export function onecSaleText(sale: OnecSale): string {
   return s[sale.status](label);
 }
 
+const IDLE = ["draft", "cancelled", "closed"];
+const LATE_FORM = 15 * 60_000;
+
+// Счёт на оплату в 1С (T88): что с ним, пока готовый файл не лёг в заказ. Файл лежит, клиент
+// заплатил или заказ отменён — сказать о счёте нечего, строка пустая.
+export function onecBillText(
+  order: Pick<Order, "stage" | "files" | "paid_at" | "onec_bill">,
+): string {
+  const { onec_bill: bill } = order;
+  const b = t.orders.onecBill;
+  if (!bill || order.paid_at || IDLE.includes(order.stage)) return "";
+  if (bill.status === "queued" || bill.status === "taken") return b[bill.status];
+  if (bill.status === "failed") {
+    const s = t.orders.onecSale.reasons;
+    return b.failed(b.reasons[bill.error] ?? s[bill.error] ?? s.onec_refused);
+  }
+  const papers = order.files.filter((file) => file.kind === "invoice");
+  if (bill.old) return papers.length > 0 ? "" : b.old(bill.number);
+  if (papers.some((file) => !file.outdated)) return "";
+  // Форму печатает ПК с 1С. Нет её дольше 3 обменов — человек кладёт файл сам.
+  const late = bill.done_at !== null && Date.now() - Date.parse(bill.done_at) > LATE_FORM;
+  return late ? b.lost(bill.number) : b.done(bill.number);
+}
+
+// Счёт в пути: звать к накладной раньше оплаты незачем.
+export const billOnTheWay = (order: Pick<Order, "onec_bill">): boolean =>
+  ["queued", "taken"].includes(order.onec_bill?.status ?? "");
+
+// Окно ждёт чужую работу: файл ещё уходит клиенту, коннектор не создал накладную или счёт или
+// создал, а форма в заказ не легла.
+export function awaitsWork(
+  order: Pick<
+    Order,
+    "stage" | "files" | "paid_at" | "onec_sale" | "onec_sale_second" | "onec_bill"
+  >,
+): boolean {
+  if (order.files.some((file) => ["queued", "pending"].includes(file.state))) return true;
+  if (IDLE.includes(order.stage)) return false;
+  const bill = order.onec_bill;
+  if (onecBillText(order) && bill?.status !== "failed" && !bill?.old) return true;
+  const sales = [order.onec_sale, order.onec_sale_second].filter((sale) => sale != null);
+  const paper = order.files.some((file) => file.kind === "waybill" && !file.outdated);
+  return sales.some(
+    ({ status, gone }) =>
+      status === "queued" || status === "taken" || (status === "done" && !gone && !paper),
+  );
+}
+
 // Главное действие окна заказа (T62): шаг, который двигает этап. Нет права на шаг этапа —
 // первое из складских и денежных действий роли. Нет и их — главного действия нет.
 const STAGE_STEPS: Record<string, string[]> = {
   draft: ["submit"],
   check: ["approve"],
-  reserve: ["upload", "onec_sale"],
+  // Предоплата: клиент платит по счёту. Отсрочка: товар едет с накладной (T88).
+  reserve: ["upload", "onec_bill", "onec_sale"],
   // «Менеджер отправляет документы клиенту»: сначала сама отправка, «Документы у клиента» — для
   // бумаги с водителем. На телефоне отправка стояла в самом низу окна (T62, круг 73).
   documents: ["deliver", "handed"],
@@ -453,6 +502,7 @@ const STAGE_STEPS: Record<string, string[]> = {
   shipment: ["pack", "ship"],
   cancelled: ["apart"],
 };
+const CREDIT_RESERVE = ["upload", "onec_sale", "onec_bill"];
 const ANY_STEPS = ["pack", "ship", "pay"];
 
 // Действия окна: к действиям роли с сервера «Отправить клиенту» на этапе «Документы».
@@ -523,8 +573,10 @@ export function papersOf(files: OrderFile[]): OrderFile[] {
 }
 
 // Документы сделаны: новый состав заказа их обесценит.
-export function hasPapers(order: Pick<Order, "files" | "onec_sale">): boolean {
-  const made = ["taken", "done"].includes(order.onec_sale?.status ?? "");
+export function hasPapers(order: Pick<Order, "files" | "onec_sale" | "onec_bill">): boolean {
+  const made = [order.onec_sale, order.onec_bill].some((paper) =>
+    ["taken", "done"].includes(paper?.status ?? ""),
+  );
   return made || papersOf(order.files).length > 0;
 }
 
@@ -557,7 +609,8 @@ export function lessPlan(
 // бывает. Бухгалтер видел её зелёной в день сборки (T62, круг 74).
 export function mainAction(stage: string, actions: string[], credit = false): string | null {
   const later = ANY_STEPS.filter((step) => !credit || step !== "pay");
-  const steps = [...(STAGE_STEPS[stage] ?? []), ...later];
+  const own = credit && stage === "reserve" ? CREDIT_RESERVE : (STAGE_STEPS[stage] ?? []);
+  const steps = [...own, ...later];
   return steps.find((step) => actions.includes(step)) ?? null;
 }
 

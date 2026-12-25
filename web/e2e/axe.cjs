@@ -36,6 +36,13 @@ const SKIP = {
   let passed = 0;
   async function check(name) {
     await page.waitForTimeout(900);
+    // Строка появляется плавно: цвет, измеренный посреди появления, — ложная находка (круг 102).
+    await page.waitForFunction(() =>
+      document.getAnimations().every((one) => {
+        const endless = one.effect?.getComputedTiming().endTime === Infinity;
+        return endless || one.playState !== "running";
+      }),
+    );
     if (!(await page.evaluate(() => "axe" in window))) await page.evaluate(source);
     const result = await page.evaluate(
       ([values, rules]) => window.axe.run(document, { runOnly: { type: "tag", values }, rules }),

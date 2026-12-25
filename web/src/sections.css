@@ -2503,6 +2503,10 @@ p.alert-line.warn {
 :is(.card-part, .form, .free-leads) > p.alert-line {
   margin: 8px 0 0;
 }
+/* Список под строкой её не касается: «Накладная создана», «обмен стоит» и файлы заказа. */
+.card-part > p + .merges {
+  margin-top: 8px;
+}
 /* Над списком товаров: у списка своя черта сверху, строка на ней не лежит. */
 p.alert-line:has(+ .order-lines) {
   margin-bottom: var(--gap);

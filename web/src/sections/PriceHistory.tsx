@@ -2,7 +2,7 @@ import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { getJson } from "../api";
 import type { Me } from "../api";
 import { DOT, formatMoment } from "../format";
-import { useList } from "../hooks";
+import { useList, usePulse } from "../hooks";
 import { fileLook } from "../links";
 import { useKept } from "../place";
 import { stateBadge } from "../prices";
@@ -21,6 +21,8 @@ export default function PriceHistory({ me }: { me: Me }) {
     (offset) => getJson<Page>(`${API}/history`, { mine: mine ? "true" : undefined, offset }),
     String(mine),
   );
+  // «В очереди» сменяется на «отправлен» или «ошибка» без повторного входа (T62, круг 102).
+  usePulse(list.reload);
   const total = list.data?.total ?? 0;
 
   return (

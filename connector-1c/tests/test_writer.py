@@ -104,7 +104,7 @@ class FakeOneC:
                           if contracts is None else list(contracts))  # fmt: skip
         self.bins, self.bin_filter_ignored = dict(bins or {}), bin_filter_ignored
         self.base_contract, self.users = base_contract, users
-        self.refuse, self.created, self.paths = refuse, [], []
+        self.refuse, self.created, self.paths, self.entities = refuse, [], [], []
         self.parties, self.new_contracts = [], []
         self.posted, self.refuse_post = [], None
 
@@ -177,14 +177,15 @@ class FakeOneC:
             self.contracts.append({"Ref_Key": NEW_CONTRACT, "Owner": body["Owner_Key"],
                                    "ВидДоговора": body["ВидДоговора"]})  # fmt: skip
             return {"Ref_Key": NEW_CONTRACT}
-        assert name == writer.SALE, name
+        assert name in writer.DOCS.values(), name
+        self.entities.append(name)
         self.created.append(body)
         return {"Ref_Key": "11111111-2222-3333-4444-555555555555", "Number": "00000004762"}
 
 
 class WriteSale(unittest.TestCase):
     def write(self, onec, **extra):
-        return writer.write_sale(onec, task(**extra), now=NOW, log=lambda *_: None)
+        return writer.write_document(onec, task(**extra), now=NOW, log=lambda *_: None)
 
     def test_creates_an_unposted_document_with_the_sample_contract(self):
         onec = FakeOneC()
@@ -316,7 +317,7 @@ class NewClient(unittest.TestCase):
 
     def write(self, onec, task_id=7, **extra):
         body = task(id=task_id, client="", client_new={"bin": BIN, "name": " ТОО  Ромашка "})
-        return writer.write_sale(onec, {**body, **extra}, now=NOW, log=lambda *_: None)
+        return writer.write_document(onec, {**body, **extra}, now=NOW, log=lambda *_: None)
 
     def test_new_client_gets_a_party_a_contract_and_the_document(self):
         onec = FakeOneC(samples=[sample(client=OTHER)], contracts=())
@@ -366,7 +367,7 @@ class NewClient(unittest.TestCase):
             self.assertEqual((onec.paths, onec.parties), ([], []))
 
     def test_known_client_result_has_no_client_field(self):
-        self.assertNotIn("client", writer.write_sale(FakeOneC(), task(), now=NOW,
+        self.assertNotIn("client", writer.write_document(FakeOneC(), task(), now=NOW,
                                                      log=lambda *_: None))  # fmt: skip
 
 
@@ -377,7 +378,7 @@ class Contract(unittest.TestCase):
         rows = [{"Ref_Key": f"{n}0000000-ee57-11f1-9c1a-b047e9c3b29c", "Owner": CLIENT,
                  "ВидДоговора": kind} for n, kind in enumerate(kinds, start=1)]  # fmt: skip
         onec = FakeOneC(samples=[sample(client=OTHER)], contracts=rows)
-        writer.write_sale(onec, task(), now=NOW, log=lambda *_: None)
+        writer.write_document(onec, task(), now=NOW, log=lambda *_: None)
         return onec.created[0]["ДоговорКонтрагента_Key"][:1], onec.new_contracts
 
     def test_buyer_contract_wins_then_other_then_a_new_one(self):
@@ -403,7 +404,7 @@ class ClosedPeriod(unittest.TestCase):
     """S91 (A-034): документ на дату не позже даты запрета 1С не создаётся."""
 
     def write(self, onec, guard, **extra):
-        return writer.write_sale(onec, task(**extra), now=NOW, log=lambda *_: None, guard=guard)
+        return writer.write_document(onec, task(**extra), now=NOW, log=lambda *_: None, guard=guard)
 
     def test_date_inside_the_closed_period_is_refused_before_any_write(self):
         for until in (NOW.date(), NOW.date() + timedelta(days=3)):
@@ -433,7 +434,7 @@ class PostMode(unittest.TestCase):
     """Режим «CRM проводит» (A-022): документ проводится сразу; отказ — без проведения."""
 
     def write(self, onec, **extra):
-        return writer.write_sale(onec, task(post=True, **extra), now=NOW, log=lambda *_: None)
+        return writer.write_document(onec, task(post=True, **extra), now=NOW, log=lambda *_: None)
 
     def test_new_document_is_posted(self):
         onec = FakeOneC()
@@ -460,17 +461,123 @@ class PostMode(unittest.TestCase):
 
     def test_draft_mode_never_posts(self):
         onec = FakeOneC()
-        writer.write_sale(onec, task(), now=NOW, log=lambda *_: None)
+        writer.write_document(onec, task(), now=NOW, log=lambda *_: None)
         self.assertEqual(onec.posted, [])
 
 
+BANK = "77777777-ee57-11f1-9c1a-b047e9c3b29c"
+BANK_LAST = "66666666-ee57-11f1-9c1a-b047e9c3b29c"
+EMPTY = "00000000-0000-0000-0000-000000000000"
+
+
+class BillOneC(FakeOneC):
+    """1С со счетами на оплату: прошлые счета, карточка организации и ответы «нет в публикации»."""
+
+    def __init__(self, *, bills=(), main=BANK, hidden=(), status=404, **extra):
+        super().__init__(**extra)
+        self.bills, self.main, self.hidden, self.status = list(bills), main, hidden, status
+
+    def get_json(self, path):
+        name, _, query = path.partition("?")
+        name, query = urllib.parse.unquote(name), urllib.parse.unquote(query)
+        if name in self.hidden:
+            raise agent.Stop(f"1С ответила кодом {self.status}", status=self.status)
+        if name == writer.BILL:
+            self.paths.append((name, query))
+            tagged = "Комментарий" in query
+            rows = [row for row in self.bills if (row.get("client", CLIENT) in query) or not tagged]
+            return {"value": rows if tagged else rows[:1]}, 0.01
+        if name == writer.COMPANIES:
+            self.paths.append((name, query))
+            return {"value": [{"Ref_Key": "o", "ОсновнойБанковскийСчет_Key": self.main}]}, 0.01
+        return super().get_json(path)
+
+
+class WriteBill(unittest.TestCase):
+    """Счёт на оплату (T88): документ своего вида, банк компании, отказы не роняют обмен."""
+
+    def write(self, onec, **extra):
+        return writer.write_document(onec, task(kind="bill", **extra), now=NOW,
+                                     log=lambda *_: None)  # fmt: skip
+
+    def test_bill_goes_to_its_own_document_with_its_own_fields(self):
+        onec = BillOneC()
+        done = self.write(onec, manager="Анна Пак")
+        doc = onec.created[0]
+        self.assertEqual((onec.entities, done["posted"]), ([writer.BILL], False))
+        self.assertEqual(set(doc) - set(writer.BILL_HEAD), {
+            "Товары", "СтруктурнаяЕдиница", "СтруктурнаяЕдиница_Type", "КодНазначенияПлатежа",
+        })  # fmt: skip
+        self.assertLessEqual(set(doc["Товары"][0]), set(writer.BILL_LINE))
+        self.assertEqual((doc["Контрагент_Key"], doc["СуммаДокумента"], doc["Комментарий"]),
+                         (CLIENT, 26500.0, "CRM заказ №41 [crm-task-7]"))  # fmt: skip
+        first = doc["Товары"][0]
+        self.assertEqual((first["Количество"], first["Цена"], first["Сумма"], first["СуммаНДС"]),
+                         (26.0, 1000.0, 26000.0, 2785.71))  # fmt: skip
+
+    def test_bank_is_the_main_account_of_the_company(self):
+        last = {"СтруктурнаяЕдиница": BANK_LAST, "СтруктурнаяЕдиница_Type": writer.BANK_TYPE,
+                "КодНазначенияПлатежа": "710"}  # fmt: skip
+        onec = BillOneC(bills=[last])
+        self.write(onec)
+        doc = onec.created[0]
+        self.assertEqual((doc["СтруктурнаяЕдиница"], doc["СтруктурнаяЕдиница_Type"],
+                          doc["КодНазначенияПлатежа"]),
+                         (BANK, writer.BANK_TYPE, "710"))  # fmt: skip
+
+    def test_without_the_main_account_the_bank_of_the_last_bill_is_used(self):
+        last = {"СтруктурнаяЕдиница": BANK_LAST, "СтруктурнаяЕдиница_Type": writer.BANK_TYPE}
+        onec = BillOneC(bills=[last], main=EMPTY)
+        self.write(onec)
+        self.assertEqual(onec.created[0]["СтруктурнаяЕдиница"], BANK_LAST)
+
+    def test_no_account_at_all_is_a_refusal(self):
+        cash = {"СтруктурнаяЕдиница": BANK_LAST,
+                "СтруктурнаяЕдиница_Type": "StandardODATA.Catalog_Кассы"}  # fmt: skip
+        for bills in ([], [cash]):
+            onec = BillOneC(bills=bills, main=EMPTY)
+            with self.assertRaises(writer.Refused) as caught:
+                self.write(onec)
+            self.assertEqual((caught.exception.code, onec.created), ("no_bank_account", []))
+
+    def test_repeat_of_the_task_finds_its_bill(self):
+        mine = {"Ref_Key": "r", "Number": "15", "Posted": False, "DeletionMark": False,
+                "Комментарий": "CRM заказ №41 [crm-task-7]"}  # fmt: skip
+        onec = BillOneC(bills=[mine])
+        self.assertEqual(self.write(onec), {"ref": "r", "number": "15", "posted": False})
+        self.assertEqual(onec.created, [])
+
+    def test_a_waybill_of_the_same_task_number_is_not_the_bill(self):
+        waybill = {"Ref_Key": "w", "Number": "9", "Комментарий": "[crm-task-7]"}
+        onec = BillOneC(found=[waybill])
+        self.assertNotEqual(self.write(onec)["ref"], "w")
+        self.assertEqual(len(onec.created), 1)
+
+    def test_unpublished_object_refuses_the_bill_and_the_exchange_goes_on(self):
+        for name in (writer.BILL, writer.COMPANIES):
+            for status in (400, 404):
+                onec = BillOneC(hidden=(name,), status=status)
+                crm = FakeCrm([task(id=1, kind="bill"), task(id=2)])
+                writer.run_writes(onec, crm, log=lambda *_: None)
+                self.assertEqual(crm.posts[0][1]["error"], "bill_not_published")
+                self.assertIn(name, crm.posts[0][1]["text"])
+                self.assertIn("ref", crm.posts[1][1])
+
+    def test_lost_connection_is_not_a_refusal(self):
+        onec = BillOneC(hidden=(writer.BILL,), status=0)
+        crm = FakeCrm([task(kind="bill")])
+        with self.assertRaises(agent.Stop):
+            writer.run_writes(onec, crm, log=lambda *_: None)
+        self.assertEqual(crm.posts, [])
+
+
 class FakeCrm:
-    def __init__(self, tasks):
-        self.tasks, self.posts = tasks, []
+    def __init__(self, tasks, more=()):
+        self.passes, self.posts = [tasks, *more], []
 
     def get(self, path):
         assert path == "tasks"
-        return {"tasks": self.tasks}
+        return {"tasks": self.passes.pop(0)}
 
     def post(self, path, body):
         self.posts.append((path, body))
@@ -487,6 +594,27 @@ class RunWrites(unittest.TestCase):
         self.assertEqual(crm.posts[1], ("tasks/2", {"ref": "11111111-2222-3333-4444-555555555555",
                                                     "number": "00000004762",
                                                     "posted": False}))  # fmt: skip
+
+    def test_new_document_is_printed_in_the_same_run(self):
+        class Machine:
+            def closed_until(self):
+                return None
+
+            def pdf(self, ref, doc):
+                return f"%PDF {ref} {doc}".encode()
+
+        paper = {"id": 1, "kind": "print", "doc": "bill", "ref": "R", "number": "15"}
+        crm = FakeCrm([task(id=1, kind="bill")], more=[[paper]])
+        count = writer.run_writes(BillOneC(), crm, log=lambda *_: None, printer=Machine())
+        self.assertEqual((count, [path for path, _ in crm.posts]), (2, ["tasks/1", "tasks/1/file"]))
+        self.assertEqual(crm.posts[1][1]["name"], "Счёт на оплату 15.pdf")
+
+    def test_nothing_new_or_no_printer_asks_the_crm_once(self):
+        refused = [task(id=1, client=OTHER)]
+        for tasks, printer in ((refused, object()), ([task(id=2)], None)):
+            crm = FakeCrm(tasks)  # второй запрос заданий упал бы: ответов больше нет
+            writer.run_writes(FakeOneC(), crm, log=lambda *_: None, printer=printer)
+            self.assertEqual(len(crm.posts), 1)
 
 
 class LookSale(unittest.TestCase):
