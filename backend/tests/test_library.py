@@ -103,6 +103,7 @@ def test_documents_section_uploads_edits_and_archives(client, people, settings, 
     for body, code in (
         ({"title": "  "}, "file_title_required"),
         ({"valid_until": "завтра"}, "bad_date"),
+        ({"valid_until": "0202-01-05"}, "bad_date"),
         ({"product_ids": [999999]}, "not_found"),
         ({"kind": "secret"}, "bad_file_kind"),
     ):

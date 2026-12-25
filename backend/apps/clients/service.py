@@ -12,6 +12,7 @@ from apps.accounts import service as accounts
 from apps.accounts.permissions import has_action
 from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
+from config.clock import read_day
 from config.errors import ApiProblem
 from config.text import all_words, alphabet, ascii_digits, fold, number_text, one_line, phone_like
 
@@ -367,10 +368,7 @@ def _clean_card(data: dict) -> dict:
             continue
         value = data[name]
         if name == "next_contact_on":
-            try:
-                clean[name] = date.fromisoformat(value) if value else None
-            except TypeError, ValueError:
-                raise ApiProblem(422, "bad_date") from None
+            clean[name] = read_day(value) if value else None
             continue
         text = str(value or "")
         text = text.strip() if name == "note" else one_line(text)

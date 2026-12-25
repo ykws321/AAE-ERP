@@ -12,6 +12,7 @@ from apps.accounts.permissions import require_action, require_section
 from apps.channels import service as channels
 from apps.clients import service as clients
 from config import files
+from config.clock import Day
 
 from . import service
 
@@ -450,7 +451,7 @@ class ApartIn(Schema):
 
 
 class ShippingIn(Schema):
-    ship_on: date | None = None
+    ship_on: Day | None = None
     way: str
     place: str = ""
 

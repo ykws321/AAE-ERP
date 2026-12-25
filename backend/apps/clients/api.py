@@ -16,6 +16,7 @@ from apps.deals import service as deals
 from apps.ledger import service as ledger
 from apps.onec import service as onec
 from config import files
+from config.clock import Day
 from config.errors import ApiProblem
 
 from . import dedup, importer, service
@@ -568,8 +569,8 @@ def read_client(request, client_id: int):
 class ActIn(Schema):
     """Период акта сверки (A-031)."""
 
-    start: date
-    end: date
+    start: Day
+    end: Day
     buyer_id: int | None = None  # ТОО или ИП, когда у клиента 2 покупателя 1С (D-331)
 
 

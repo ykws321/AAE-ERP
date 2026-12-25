@@ -1,5 +1,5 @@
 import { askFirst } from "../ask";
-import { DOT, formatDate } from "../format";
+import { DAY_FIRST, DAY_LAST, DOT, formatDate } from "../format";
 import { useCallback, useContext, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -239,7 +239,13 @@ function FileEditor(props: {
           <div className="pair">
             <label className="field">
               {l.validUntil}
-              <input type="date" value={valid} onChange={(event) => setValid(event.target.value)} />
+              <input
+                type="date"
+                min={DAY_FIRST}
+                max={DAY_LAST}
+                value={valid}
+                onChange={(event) => setValid(event.target.value)}
+              />
               {!due && <span className="form-hint">{l.validHint}</span>}
             </label>
             <TextField label={l.note} value={note} onChange={setNote} />

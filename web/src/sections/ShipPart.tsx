@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Check, Truck } from "lucide-react";
-import { DOT, today } from "../format";
+import { DOT, shiftDay, today } from "../format";
 import { placeHref } from "../links";
 import { shipDay, shipLate, shipPlace } from "../orders";
 import { t } from "../strings";
@@ -62,6 +62,7 @@ export function ShipForm(props: {
           type="date"
           // Прежний день мог пройти: форма его показывает, а новый — от сегодня.
           min={order.ship_on && order.ship_on < today() ? order.ship_on : today()}
+          max={shiftDay(today(), 180)}
           value={day}
           onChange={(event) => setDay(event.target.value)}
         />

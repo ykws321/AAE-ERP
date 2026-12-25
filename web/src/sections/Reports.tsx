@@ -33,7 +33,7 @@ import {
 import type { Preset, ReportRow } from "../reports";
 import { t } from "../strings";
 import type { ReportBar, ReportPanel, ReportSetup, ReportTable } from "../types";
-import { Empty, ErrorLine, ListMore, OnecLate, Reading, SectionHead, Tiles } from "../ui";
+import { DayField, Empty, ErrorLine, ListMore, OnecLate, Reading, SectionHead, Tiles } from "../ui";
 import BonusGrids from "./BonusGrids";
 import ClientName from "./ClientName";
 import ForecastAnalysisBlock from "./ForecastAnalysis";
@@ -308,14 +308,8 @@ export default function Reports({ me }: { me: Me }) {
           )}
           {dated && preset === "custom" && (
             <div className="day-range">
-              <label className="day-field">
-                <span>{r.dayFrom}</span>
-                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-              </label>
-              <label className="day-field">
-                <span>{r.dayTo}</span>
-                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-              </label>
+              <DayField label={r.dayFrom} value={from} max={to} onChange={setFrom} />
+              <DayField label={r.dayTo} value={to} min={from} onChange={setTo} />
             </div>
           )}
           {withDocs && (

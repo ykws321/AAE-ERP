@@ -200,9 +200,9 @@ def test_manager_closes_a_signal_with_1_of_3_results(client, staff, signal):
     for body, code in (
         ({"outcome": "maybe"}, "bad_outcome"),
         ({"outcome": "will_order"}, "bad_date"),
-        ({"outcome": "will_order", "on": "2020-01-01"}, "bad_date"),
+        ({"outcome": "will_order", "on": "2020-01-01"}, "bad_return_date"),
         ({"outcome": "postpone", "on": (timezone.localdate() + timedelta(days=181)).isoformat()},
-         "bad_date"),
+         "bad_return_date"),
         ({"outcome": "left"}, "bad_reason"),
     ):  # fmt: skip
         assert post_json(client, url, body).json() == {"error": code}, body

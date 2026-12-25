@@ -10,7 +10,7 @@ import { t } from "../strings";
 import type { Me } from "../api";
 import { useKept } from "../place";
 import type { PayCheck, PayChecks } from "../types";
-import { Empty, ErrorLine, FaultLine, OnecLate, SectionHead } from "../ui";
+import { DayField, Empty, ErrorLine, FaultLine, OnecLate, SectionHead } from "../ui";
 import type { Fault } from "../ui";
 import ClientName from "./ClientName";
 import OrderName from "./OrderName";
@@ -103,18 +103,14 @@ export default function Payments(props: { me: Me }) {
       <OnecLate what="payments" />
       {scope === "day" && (
         <div className="pay-bar">
-          <label className="day-field">
-            <span>{p.day}</span>
-            <input
-              type="date"
-              value={day}
-              max={shiftDay(now, 1)}
-              onChange={(event) => {
-                const next = event.target.value;
-                if (next) setPicked(next === now ? "" : next);
-              }}
-            />
-          </label>
+          <DayField
+            label={p.day}
+            value={day}
+            max={shiftDay(now, 1)}
+            onChange={(next) => {
+              if (next) setPicked(next === now ? "" : next);
+            }}
+          />
           {counts && <p className="muted num">{p.counts(counts.new, counts.due, counts.paid)}</p>}
         </div>
       )}

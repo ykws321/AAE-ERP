@@ -8,6 +8,7 @@ from ninja import Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
 from apps.reports import service as reports
+from config.clock import Day, read_day
 from config.errors import ApiProblem
 
 from . import service
@@ -42,13 +43,13 @@ class GridIn(Schema):
 
 
 class ActivateIn(Schema):
-    since: date
+    since: Day
 
 
 class SimulateIn(Schema):
     rules: list[Any]
-    month_from: date
-    month_to: date
+    month_from: Day
+    month_to: Day
 
 
 class SimRow(Schema):
@@ -104,8 +105,8 @@ class PlanIn(Schema):
 
 def _month(text: str) -> date:
     try:
-        return date.fromisoformat(text)
-    except ValueError:
+        return read_day(text)
+    except ApiProblem:
         raise ApiProblem(422, "bad_month") from None
 
 

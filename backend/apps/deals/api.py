@@ -7,6 +7,7 @@ from django.utils import timezone
 from ninja import Query, Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
+from config.clock import Day
 
 from . import funnels, service
 from .models import Task
@@ -573,7 +574,7 @@ class WorkOut(Schema):
 class TransferIn(Schema):
     to_id: int
     on_leave: bool = False
-    until: date | None = None
+    until: Day | None = None
 
 
 class SpreadIn(Schema):

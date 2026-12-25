@@ -16,7 +16,7 @@ import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
-import { formatCount, formatMoment, groupSum } from "./format";
+import { DAY_FIRST, DAY_LAST, formatCount, formatMoment, groupSum, wholeDay } from "./format";
 import { Guard } from "./Guard";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
@@ -707,7 +707,9 @@ export function NoteLine({ note }: { note: Note }) {
   );
 }
 
-// Поле суммы: пока человек не печатает, разряды разделены — «5 000 000», а не «5000000».
+// Поле суммы: разряды разделены — «5 000 000», а не «5000000». Вход в поле текст не меняет: пробелы
+// убирались, выделение пропадало, и Tab с набором «7000000» давал 50 000 007 000 000 (T62, круг 111).
+// Печатает человек — стоит то, что он набрал; ушёл из поля — разряды расставлены заново.
 export function MoneyInput({
   value,
   onChange,
@@ -716,17 +718,23 @@ export function MoneyInput({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState<string | null>(null);
+  const plain = (text: string) => text.replace(/\s/g, "");
   return (
     <input
       className="num"
       inputMode="decimal"
       autoComplete="off"
       {...rest}
-      value={typing ? value : groupSum(value)}
-      onFocus={() => setTyping(true)}
-      onBlur={() => setTyping(false)}
-      onChange={(event) => onChange(event.target.value)}
+      // Экран поставил своё число (сохранил, отменил) — видно его, а не набранное раньше.
+      value={typed !== null && plain(typed) === value ? typed : groupSum(value)}
+      onBlur={() => setTyped(null)}
+      // Для человека сумма — 1 слово, а браузер выделял 3 цифры между пробелами.
+      onDoubleClick={(event) => event.currentTarget.select()}
+      onChange={(event) => {
+        setTyped(event.target.value);
+        onChange(plain(event.target.value));
+      }}
     />
   );
 }
@@ -828,6 +836,39 @@ export function SearchCut({ search, limit }: { search: Searched<unknown>; limit:
 }
 
 // Поле пароля с кнопкой «показать». Человек видит, что он ввёл.
+// Дата периода: список читается сразу, без кнопки. Пока человек печатает, поле держит его цифры:
+// журнал спрашивал данные на каждой цифре года, а «Оплаты» сбивали месяц — 12.01 вставало как
+// 12.12 (T62, круг 111). Наверх идёт целая дата или пустое поле, недописанная — нет.
+export function DayField(props: {
+  label: string;
+  value: string;
+  onChange: (day: string) => void;
+  min?: string;
+  max?: string;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <label className="day-field">
+      <span>{props.label}</span>
+      <input
+        type="date"
+        min={props.min || DAY_FIRST}
+        max={props.max || DAY_LAST}
+        value={typed ?? props.value}
+        onChange={(event) => {
+          const day = event.target.value;
+          setTyped(day);
+          if (day ? wholeDay(day) : !event.target.validity.badInput) props.onChange(day);
+        }}
+        onBlur={(event) => {
+          setTyped(null);
+          event.target.value = props.value;
+        }}
+      />
+    </label>
+  );
+}
+
 export function PasswordField(props: {
   label: string;
   value: string;
@@ -871,6 +912,9 @@ export function TextField(props: {
   // Клавиатура телефона: цифры для БИН, адрес для сайта.
   inputMode?: "numeric" | "url";
   required?: boolean;
+  // Границы даты.
+  min?: string;
+  max?: string;
   hint?: string;
 }) {
   return (
@@ -878,6 +922,8 @@ export function TextField(props: {
       {props.label}
       <input
         type={props.type ?? "text"}
+        min={props.min}
+        max={props.max}
         autoComplete={props.autoComplete ?? "off"}
         inputMode={props.inputMode}
         required={props.required}

@@ -20,6 +20,7 @@ from apps.audit.service import named, record
 from apps.catalog import service as catalog
 from apps.channels import service as channels
 from apps.jobs import service as jobs
+from config.clock import read_day
 from config.errors import ApiProblem
 from config.text import one_line
 
@@ -171,10 +172,7 @@ def _clean_changes(changes: dict) -> dict:
             if len(value) > MAX_NOTE:
                 raise ApiProblem(422, "too_long")
         elif key == "valid_until":
-            try:
-                value = date.fromisoformat(value) if value else None
-            except TypeError, ValueError:
-                raise ApiProblem(422, "bad_date") from None
+            value = read_day(value) if value else None
         else:
             ids = list(dict.fromkeys(int(item) for item in (value or [])))
             if len(ids) > MAX_PRODUCTS:
