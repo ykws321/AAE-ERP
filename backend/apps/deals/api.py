@@ -351,7 +351,7 @@ def _full(deal, user) -> dict:
         "waits": service.waits(deal),
         **service.next_stages(user, deal),
         "missing": service.missing(deal),
-        "facts": deal.facts,
+        "facts": service.facts_of(deal),
         "lost_note": deal.lost_note,
         "client_waits": service.client_waits(user, deal),
         "closed_chat": service.closed_chat(user, deal),

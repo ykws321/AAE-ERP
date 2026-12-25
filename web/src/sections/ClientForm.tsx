@@ -1,13 +1,13 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { ApiError, getJson, postJson } from "../api";
 import { nameText } from "../dialogName";
 import { problemText } from "../hooks";
 import { t } from "../strings";
-import type { Client, ClientPage } from "../types";
+import type { Client, ClientPage, UnfilledPage } from "../types";
 import { DAY_LAST, today } from "../format";
-import { ErrorLine, Modal, TextField } from "../ui";
+import { ErrorLine, Modal, TextField, WordList } from "../ui";
 
 const STATUSES = ["", "in_progress", "waiting", "active", "refused"];
 // Поля формы в том же виде, в котором их ждёт сервер.
@@ -85,6 +85,22 @@ export default function ClientForm(props: {
   const [phones, setPhones] = useState(() => phonesOf(client));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Города и индустрии CRM: слово из списка сразу относит клиента к региону и сегменту. Без них
+  // форма работает как раньше.
+  const [words, setWords] = useState<Partial<UnfilledPage>>({});
+  const cities = useId();
+  const activities = useId();
+  useEffect(() => {
+    let active = true;
+    getJson<UnfilledPage>("/api/v1/clients/unfilled", { limit: 1 })
+      .then((page) => {
+        if (active) setWords(page);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const set = (name: FieldName) => (value: string) =>
     setValues((old) => ({ ...old, [name]: value }));
 
@@ -131,10 +147,17 @@ export default function ClientForm(props: {
       sticky
       onClose={() => props.onClose(null)}
     >
+      <WordList id={cities} words={words.cities ?? []} />
+      <WordList id={activities} words={words.activities ?? []} />
       <form className="form card-form" onSubmit={save}>
         <div className="pair">
           <TextField label={form.name} required value={values.name} onChange={set("name")} />
-          <TextField label={t.clients.columns.city} value={values.city} onChange={set("city")} />
+          <TextField
+            label={t.clients.columns.city}
+            value={values.city}
+            onChange={set("city")}
+            list={cities}
+          />
         </div>
         <div className="pair">
           <TextField
@@ -207,7 +230,12 @@ export default function ClientForm(props: {
           </button>
         </fieldset>
         <div className="pair">
-          <TextField label={card.activity} value={values.activity} onChange={set("activity")} />
+          <TextField
+            label={card.activity}
+            value={values.activity}
+            onChange={set("activity")}
+            list={activities}
+          />
           <TextField
             label={card.manager}
             value={values.manager_name}

@@ -15,6 +15,7 @@ from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.ledger import service as ledger
 from apps.onec import service as onec
+from apps.pricelists import service as pricelists
 from config import files
 from config.clock import Day
 from config.errors import ApiProblem
@@ -363,6 +364,31 @@ def reopen_pair(request, pair_id: int):
     head = has_action(request.user, "clients.merge")
     dedup.reopen(pair_id, head=head, actor=request.user, request=request)
     return {"ok": True}
+
+
+class UnfilledPage(Schema):
+    """Карточки без города или деятельности и слова для подсказки в полях (T62, круг 115)."""
+
+    total: int
+    cities: list[str]
+    activities: list[str]
+    items: list[ClientOut]
+
+
+@router.get("/unfilled", response=UnfilledPage)
+@require_section("clients")
+@require_action("clients.edit")
+def list_unfilled(request, limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    """Менеджер заполняет своих клиентов, руководитель — всех."""
+    owner = None if has_action(request.user, "deals.all") else request.user.pk
+    rows, total = service.unfilled(owner, limit=limit, offset=offset)
+    facts = _facts(request.user, rows)
+    return {
+        "total": total,
+        "cities": service.cities(),
+        "activities": pricelists.industry_names(),
+        "items": [_client(request.user, row, facts) for row in rows],
+    }
 
 
 class BuyerCardOut(Schema):

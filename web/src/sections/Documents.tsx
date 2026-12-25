@@ -516,7 +516,7 @@ export default function Documents({ me }: { me: Me }) {
             <NoteLine note={{ ok: true, text: l.uploaded(added.done) }} />
           )}
           {added && added.done > 0 && added.bare && !bare && (
-            <p className="after-note">
+            <p className="muted hint">
               {l.bare.after}{" "}
               <button className="link" type="button" onClick={() => setView("bare")}>
                 {l.bare.open}

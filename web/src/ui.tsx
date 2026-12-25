@@ -924,6 +924,17 @@ export function PasswordField(props: {
   );
 }
 
+// Слова для подсказки: поле называет их через list. Своё слово тоже можно набрать.
+export function WordList({ id, words }: { id: string; words: string[] }) {
+  return (
+    <datalist id={id}>
+      {words.map((word) => (
+        <option key={word} value={word} />
+      ))}
+    </datalist>
+  );
+}
+
 export function TextField(props: {
   label: string;
   value: string;
@@ -937,12 +948,15 @@ export function TextField(props: {
   min?: string;
   max?: string;
   hint?: string;
+  // Имя списка подсказок WordList.
+  list?: string;
 }) {
   return (
     <label className="field">
       {props.label}
       <input
         type={props.type ?? "text"}
+        list={props.list}
         min={props.min}
         max={props.max}
         autoComplete={props.autoComplete ?? "off"}

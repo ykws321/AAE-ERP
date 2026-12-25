@@ -79,16 +79,20 @@ def stems(text: str) -> list[str]:
     return [key for key in (catalog.name_key(part) for part in str(text).split(",")) if key]
 
 
-def matches(words: list[str], key: str) -> bool:
-    """Слово без пробела — начало любого слова текста. Слово с пробелом — часть текста целиком."""
-    if not key:
-        return False
+def hits(words: list[str], key: str) -> list[str]:
+    """Какие слова индустрии есть в тексте. Слово без пробела — начало любого слова текста.
+    Слово с пробелом — часть текста целиком."""
     parts = key.split()
     padded = f" {key} "
-    return any(
-        f" {word}" in padded if " " in word else any(part.startswith(word) for part in parts)
+    return [
+        word
         for word in words
-    )
+        if (f" {word}" in padded if " " in word else any(part.startswith(word) for part in parts))
+    ]
+
+
+def matches(words: list[str], key: str) -> bool:
+    return bool(hits(words, key))
 
 
 def _industry_rule(industry: Industry) -> dict:
@@ -902,16 +906,37 @@ def reopen_hint(user, *, group: str, request=None) -> dict:
     return hints_view()
 
 
+def _segment(rules: list[tuple[str, str, list[str]]], text) -> str:
+    """Индустрия текста. Первой идёт та, что названа целиком, затем — у кого совпало больше букв,
+    затем — чьё слово стоит в её списке раньше: «кондитер» есть и у производства, и у домашних."""
+    key = catalog.name_key(str(text or ""))
+    best, segment = None, ""
+    for name, own, words in rules:
+        found = hits(words, key)
+        if key and own == key:
+            return name
+        if found:
+            rank = (sum(len(word) for word in found), -words.index(found[0]))
+            if best is None or rank > best:
+                best, segment = rank, name
+    return segment
+
+
 def client_segments(rows) -> dict[int, str]:
-    """Сегмент клиента (S60): первая по названию индустрия, чьё слово есть в деятельности или
-    названии клиента. Нет такой индустрии — пустая строка."""
+    """Сегмент клиента (S60): индустрия, чьи слова есть в его деятельности, а без неё — в названии.
+    Нет такой индустрии — пустая строка."""
     live = Industry.objects.filter(archived_at=None).order_by("name")
-    rules = [(industry.name, stems(industry.keywords)) for industry in live]
-    found = {}
-    for row in rows:
-        key = catalog.name_key(f"{row.get('activity') or ''} {row.get('name') or ''}")
-        found[row["id"]] = next((name for name, words in rules if matches(words, key)), "")
-    return found
+    rules = [(row.name, catalog.name_key(row.name), stems(row.keywords)) for row in live]
+    return {
+        row["id"]: _segment(rules, row.get("activity")) or _segment(rules, row.get("name"))
+        for row in rows
+    }
+
+
+def industry_names() -> list[str]:
+    """Индустрии для подсказки в поле «Деятельность»: имя из списка всегда даёт свой сегмент."""
+    return list(Industry.objects.filter(archived_at=None).order_by("name")
+                .values_list("name", flat=True))  # fmt: skip
 
 
 # ---------- Экономика клиента: техкарты (S61, D-107) ----------

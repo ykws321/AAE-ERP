@@ -176,6 +176,7 @@ describe("сторож места ошибки", () => {
       "./sections/Sessions.tsx",
       "./sections/Site.tsx",
       "./sections/SummaryBlock.tsx",
+      "./sections/Unfilled.tsx",
       "./sections/Waits.tsx",
     ]);
     expect(users.flatMap(([file, text]) => silent(text).map((at) => file + at))).toEqual([]);
