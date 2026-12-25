@@ -132,8 +132,17 @@ describe("число и единица", () => {
           line,
         ),
       );
+  // Число и любое слово: «— 1» оставалось в конце строки, «файл на город» уходил ниже (круг 112).
+  const torn = (text: string) =>
+    text
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .filter((line) => /(?<![\d\w.,:«№/-])\d{1,3} [а-яё]{3,}/.test(line.split(/[;,{] \/\/ /)[0]));
 
   it("в текстах экрана стоит неразрывный пробел", () => {
+    expect(torn('"Выгрузка — 1 файл на город"')).toHaveLength(1);
+    expect(torn('"Выгрузка — 1\\u00a0файл на город"')).toHaveLength(0);
+    expect(torn(source)).toEqual([]);
     expect(loose("`порог ${days} дн.`")).toHaveLength(1);
     expect(loose('"за 30 дней"')).toHaveLength(1);
     expect(loose('"за 30\\u00a0дней"')).toHaveLength(0);

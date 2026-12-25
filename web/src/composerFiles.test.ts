@@ -133,6 +133,9 @@ test("чужой вид файла: причина видна, годный фа
   expect(errors.at(-1)).toBe(errorText("attachment_type"));
   await paste([new File(["y"], "второй.png")]);
   expect(errors.at(-1)).toBe("");
+  // Фото iPhone — фото, просто не того вида: CRM говорит, что с ним сделать (круг 112).
+  await drag(field(), "drop", [new File(["x"], "IMG_2041.HEIC"), png()]);
+  expect(errors.at(-1)).toBe(errorText("photo_heic"));
 });
 
 test("файл мимо диалога, в правку и в Instagram: браузер его не открывает", async () => {

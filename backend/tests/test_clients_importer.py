@@ -11,6 +11,7 @@ from openpyxl import Workbook
 
 from apps.clients import importer
 from apps.clients.importer import Parsed, extract, plan
+from config.errors import ApiProblem
 
 HEADER = [
     "№",
@@ -324,7 +325,7 @@ def test_csv_in_windows_encoding_with_semicolons():
     ],
 )
 def test_bad_files(data, name, code):
-    with pytest.raises(importer.TableError) as caught:
+    with pytest.raises((importer.TableError, ApiProblem)) as caught:
         importer.read_book(data, name)
     assert caught.value.code == code
 

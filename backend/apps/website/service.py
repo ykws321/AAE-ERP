@@ -30,7 +30,7 @@ from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.printing import service as printing
 from apps.vault import service as vault
-from config import net
+from config import files, net
 from config.edits import need_seen
 from config.errors import ApiProblem
 
@@ -379,6 +379,8 @@ def upload_photo(user, data: bytes, *, request=None) -> dict:
         raise ApiProblem(422, "file_required")
     if len(data) > MAX_PHOTO:
         raise ApiProblem(422, "photo_too_large")
+    if files.is_heic("", data):
+        raise ApiProblem(422, "photo_heic")
     try:
         image = Image.open(io.BytesIO(data))
         if image.format not in PHOTO_FORMATS:

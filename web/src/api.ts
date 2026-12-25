@@ -326,6 +326,13 @@ export async function upload<T>(
   fields: Record<string, string> = {},
 ): Promise<T> {
   if (file.size > UPLOAD_MAX) throw new ApiError(413, "file_too_big");
+  // Файл поправили в Excel после выбора: браузер его больше не отдаёт, и отказ выглядел как
+  // обрыв связи — «проверьте сеть», сколько ни нажимай (T62, круг 112).
+  try {
+    await file.slice(0, 1).arrayBuffer();
+  } catch {
+    throw new ApiError(422, "file_changed");
+  }
   const form = new FormData();
   form.append("file", file);
   for (const [name, value] of Object.entries(fields)) form.append(name, value);

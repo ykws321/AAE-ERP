@@ -26,6 +26,7 @@ from apps.clients import service as clients
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.vault import service as vault
+from config import files
 from config.errors import ApiProblem
 from config.text import all_words, one_line, phone_like, storable
 
@@ -870,6 +871,8 @@ def check_upload(name: str, data: bytes, *, images_only: bool = False) -> tuple[
     """
     name = Path(str(name or "")).name[:255]
     mime = UPLOADS.get(Path(name).suffix.lower())
+    if files.is_heic(name, data):
+        raise ApiProblem(422, "photo_heic")
     if images_only and not (mime or "").startswith("image/"):
         raise ApiProblem(422, "photo_bad")
     if mime is None:

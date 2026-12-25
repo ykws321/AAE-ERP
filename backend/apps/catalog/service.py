@@ -1,7 +1,6 @@
 """Товары и цены: сборка из сырого слоя 1С и поиск. Другие модули зовут только этот файл."""
 
 import difflib
-import io
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -14,6 +13,7 @@ from django.utils import timezone
 
 from apps.audit.service import EVERYONE, named, record
 from apps.printing.service import pack_text
+from config import tables
 from config.bases import Base
 from config.errors import ApiProblem
 from config.text import all_words, alphabet
@@ -949,16 +949,10 @@ def _at(values, index):
 
 def read_price_sheet(data: bytes) -> list[dict]:
     """Строки прайса Excel: группа (строка без товара), название, цены, фасовка из названия."""
-    from openpyxl import load_workbook
-
-    try:
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as problem:  # любой сбой чтения значит плохой файл
-        raise ApiProblem(422, "bad_file") from problem
     found, header = [], False
-    for sheet in book.worksheets:
+    for _name, rows in tables.excel(data):
         columns, group = None, ""
-        for values in sheet.iter_rows(values_only=True):
+        for values in rows:
             cells = [_text(value) for value in values]
             if columns is None:
                 columns = _price_columns(cells)

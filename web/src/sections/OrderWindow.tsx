@@ -120,6 +120,7 @@ import {
   ActionBar,
   ErrorLine,
   FaultLine,
+  FilePick,
   GoneProduct,
   KeptOption,
   Modal,
@@ -2116,11 +2117,7 @@ function ActionWindow(props: {
             </label>
             <label className="field">
               <span>{o.uploadFile}</span>
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
+              <FilePick accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" onPick={setFile} />
             </label>
             {failed}
             <div className="actions">
