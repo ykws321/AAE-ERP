@@ -13,6 +13,11 @@ from . import catalog, learning, profiles, service, skillset
 router = Router(tags=["agent"])
 
 
+class PriceKind(Schema):
+    id: int
+    name: str
+
+
 class PolicyOut(Schema):
     drafts_on: bool
     intro: str
@@ -27,6 +32,8 @@ class PolicyOut(Schema):
     wait_minutes: int
     handoff_text: str
     prices_on: bool
+    price_type_id: int | None
+    price_types: list[PriceKind]
 
 
 class PolicyIn(Schema):
@@ -128,12 +135,14 @@ class HoursIn(Schema):
     wait_minutes: int | None = None
     handoff_text: str | None = Field(None, max_length=1000)
     prices_on: bool | None = None
+    price_type_id: int | None = None
 
 
 class StateOut(Schema):
     stopped: bool
     stopped_at: datetime | None
     stopped_by: str
+    blocked: str
     learn: int
     draft: int
     auto: int
@@ -223,6 +232,7 @@ class RunOut(Schema):
     dialog_id: int
     who: str
     client_text: str
+    client_kind: str
     text: str
     note: str
     human_text: str
@@ -314,6 +324,7 @@ def _run(run) -> dict:
         "dialog_id": dialog.pk,
         "who": _who(dialog),
         "client_text": run.message.text or run.message.transcript,
+        "client_kind": run.message.kind,
         "text": run.text,
         "note": run.note,
         "human_text": run.human_text,

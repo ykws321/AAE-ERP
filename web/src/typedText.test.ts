@@ -66,10 +66,14 @@ it("записали, отменили или вернули прежнее — 
   expect(text()).toBe("с сервера");
 });
 
-it("3 формы на странице хранят текст так", () => {
-  for (const code of [agentCode, consoleCode, siteCode]) {
-    expect(code.match(/= useTypedText\(/g)).toHaveLength(1);
-    // После записи набранное забывают.
-    expect(code).toMatch(/set(Text|Intro)\(null\)/);
-  }
+it("4 текста на странице хранятся так, а после записи набранное забывают", () => {
+  const count = (code: string) => [
+    code.match(/= useTypedText\(/g)?.length,
+    new Set(code.match(/set(Text|Intro|Handoff)\(null\)/g)).size,
+  ];
+  expect([agentCode, consoleCode, siteCode].map(count)).toEqual([
+    [1, 1],
+    [2, 2],
+    [1, 1],
+  ]);
 });

@@ -1347,6 +1347,16 @@ def _awaiting_answer(rows):
     )
 
 
+def unheard(message_ids) -> set[int]:
+    """Диалоги, где на сообщение клиента из списка никто не ответил и человек его не открыл."""
+    reply = Message.objects.filter(
+        dialog=OuterRef("dialog"), direction=Message.Direction.OUT, sent_at__gte=OuterRef("sent_at")
+    ).exclude(status=Message.Status.FAILED)
+    rows = Message.objects.filter(pk__in=message_ids, dialog__unread__gt=0,
+                                  dialog__is_personal=False, dialog__is_staff=False)  # fmt: skip
+    return set(rows.filter(~Exists(reply)).values_list("dialog_id", flat=True))
+
+
 STUCK = (Message.Status.FAILED, Message.Status.UNSURE)
 STUCK_DAYS = 30  # старше — уже история: клиенту ответили иначе или он ушёл
 

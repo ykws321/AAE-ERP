@@ -249,7 +249,8 @@ def test_sales_head_sees_approvals_agent_and_missing_demand(client, staff, goods
         "campaigns": 2, "claims": {"count": 3, "late": 2}, "site": None, "plan": None,
         "grids": None,
     }  # fmt: skip
-    assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1, "paused": 0, "lessons": 0}
+    assert day["agent"] == {"sent": 2, "handoffs": 2, "drafts": 1, "paused": 0, "lessons": 0,
+                            "failed": 0, "failed_reason": ""}  # fmt: skip
     top = [(row["name"], row["clients"], row["lines"]) for row in day["missing"]]
     assert top == [("Глазурь белая", 2, 2), ("Дрожжи", 1, 3)]
     assert day["missing_days"] == 30

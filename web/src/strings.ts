@@ -1681,6 +1681,13 @@ export const t = {
     agentSent: "Агент ответил сам",
     agentHandoffs: "Агент передал людям",
     agentDrafts: "Агент дал черновики",
+    agentFailed: "Агент не смог ответить",
+    agentFailedNotes: {
+      agent_limit: "кончился лимит запросов на\u00a0день",
+      ai_key_missing: "нет ключа модели\u00a0ИИ",
+      ai_key_rejected: "служба не\u00a0приняла ключ модели\u00a0ИИ",
+    } as Record<string, string>,
+    agentFailedNote: "клиенты ждут, причина в\u00a0журнале агента",
     agentPaused: "Агент встал на паузу",
     agentPausedNote: "не работает, ждёт решения",
     agentLessons: "Уроки агента ждут решения",
@@ -2093,6 +2100,10 @@ export const t = {
     handoffHint: "Агент пишет его клиенту, когда передаёт диалог человеку.",
     prices: "Агент называет цены из каталога",
     pricesHint: "Только цену из карточки товара. Другую сумму контролёр не пропускает.",
+    priceType: "Цена для клиента без условий",
+    priceTypeNone: "Не называть: ответит менеджер",
+    priceTypeHint:
+      "Клиенту с\u00a0условиями агент называет цену его типа. Остальным\u00a0— цену типа, который выбран здесь.",
   },
   agentPage: {
     stop: "Стоп",
@@ -2111,6 +2122,8 @@ export const t = {
     },
     stopped: (when: string, who: string) =>
       who ? `Агент остановлен ${when}\u00a0· ${who}.` : `Агент остановлен ${when}.`,
+    // Дальше стоит причина из t.errors.
+    silent: "Агент сейчас не\u00a0отвечает.",
     working: (learn: number, draft: number, auto: number) =>
       `Работают: обучение ${formatCount(learn)}, черновики ${formatCount(draft)}, сам ${formatCount(auto)}.`,
     tabs: {
@@ -4103,6 +4116,9 @@ export const t = {
       `На сайте версия ${number}:\u00a0${at}${by ? `, ${by}` : ""}`,
     dirty: "Есть несохранённые правки.",
     unpublished: "Правки, которых нет на сайте:",
+    noContacts:
+      "У\u00a0сайта нет телефона, WhatsApp и\u00a0почты: покупатель может только оставить заявку.",
+    toContacts: "Заполнить контакты",
     pricesMoved: (count: number) =>
       `Цены в\u00a01С изменились после публикации, товаров:\u00a0${formatCount(count)}. Новые уйдут на сайт со следующей публикацией.`,
     priceMove: (name: string, site: string, now: string) =>

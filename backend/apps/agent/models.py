@@ -36,6 +36,8 @@ class Policy(models.Model):
     )
     # Агент называет цену из каталога. Совет проекта: после 4 недель черновиков без ошибок.
     prices_on = models.BooleanField("агент называет цены", default=False)
+    # Тип цен для клиента без своих условий. Пусто — цену такому клиенту назовёт менеджер (D-347).
+    price_type_id = models.PositiveIntegerField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

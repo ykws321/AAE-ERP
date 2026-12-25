@@ -16,7 +16,7 @@ const site = {
   version: null,
   unpublished: [],
   problems: [],
-  draft: {},
+  draft: { contacts: {} },
   schema: { limits: {} },
   can_settings: false,
 };

@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from apps.accounts.permissions import has_action
 from apps.audit.service import named, record
+from apps.catalog import service as products
 from apps.channels import service as channels
 from apps.clients import service as clients
 from apps.deals import service as deals
@@ -62,6 +63,8 @@ def policy_view() -> dict:
         "wait_minutes": policy.wait_minutes,
         "handoff_text": policy.handoff_text,
         "prices_on": policy.prices_on,
+        "price_type_id": policy.price_type_id,
+        "price_types": [{"id": row.pk, "name": row.name} for row in products.price_types()],
     }
 
 
@@ -412,13 +415,20 @@ def resume_all(user, *, request=None) -> dict:
 
 
 def agent_state(user) -> dict:
-    """Строка состояния агента для шапки экрана."""
+    """Строка состояния агента для шапки экрана. blocked — почему работающие запуски молчат:
+    нет ключа модели или кончился лимит запросов на день."""
     policy = get_policy()
+    blocked = ""
+    if not vault.get("ai_key"):
+        blocked = "ai_key_missing"
+    elif runner.calls_today() >= policy.daily_limit:
+        blocked = "agent_limit"
     working = Launch.objects.filter(state=Launch.State.ON)
     return {
         "stopped": policy.stopped_at is not None,
         "stopped_at": policy.stopped_at,
         "stopped_by": _person(policy.stopped_by),
+        "blocked": blocked,
         "learn": working.filter(function=Launch.Function.LEARN).count(),
         "draft": working.filter(function=Launch.Function.DRAFT).count(),
         "auto": working.filter(function=Launch.Function.AUTO).count(),
@@ -532,14 +542,24 @@ def day_counts(user) -> dict:
     """Агент сегодня: сам ответил клиенту, передал человеку, дал черновик менеджеру.
 
     paused — запуски, которые встали на паузу сами: клиентам агент уже не отвечает, а CRM об этом
-    молчала (T62, круг 77). lessons — уроки, которые ждут этого человека.
+    молчала (T62, круг 77). lessons — уроки, которые ждут этого человека. failed — клиенты, которым
+    агент не смог ответить и которых никто не открыл: кончился лимит, нет ключа, служба модели ИИ
+    молчит. Запуск при этом «работает», и никто не знал, что агент стоит (T62, круг 120).
 
     Запуск «обучение» клиенту не пишет и людям не передаёт: его ответы не в счёт.
     """
     runs = Run.objects.filter(created_at__gte=clock.day_start()).exclude(
         function=Launch.Function.LEARN
     )
+    week = timezone.now() - timedelta(days=7)
+    lost = Run.objects.filter(status=Run.Status.FAILED, created_at__gte=week).exclude(
+        function=Launch.Function.LEARN
+    )
+    unheard = channels.unheard(lost.values("message"))
+    last = lost.filter(dialog__in=unheard).order_by("-id").values_list("reason", flat=True).first()
     return {
+        "failed": len(unheard),
+        "failed_reason": last or "",
         "sent": runs.filter(status=Run.Status.SENT).count(),
         "handoffs": runs.filter(status__in=HANDED).count(),
         "drafts": runs.filter(status=Run.Status.DRAFT).count(),
@@ -759,6 +779,11 @@ def set_hours(changes: dict, *, actor, request=None) -> dict:
                 policy.handoff_text = done["handoff_text"] = text
         if changes.get("prices_on") is not None and bool(changes["prices_on"]) != policy.prices_on:
             policy.prices_on = done["prices_on"] = bool(changes["prices_on"])
+        if "price_type_id" in changes and changes["price_type_id"] != policy.price_type_id:
+            kind = changes["price_type_id"]
+            if kind is not None and products.get_price_type(kind) is None:
+                raise ApiProblem(422, "bad_price_type")
+            policy.price_type_id = done["price_type_id"] = kind
         if done:
             policy.updated_by = actor
             policy.save()

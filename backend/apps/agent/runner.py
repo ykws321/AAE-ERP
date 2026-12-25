@@ -17,6 +17,7 @@ from apps.channels import service as channels
 from apps.deals import service as deals
 from apps.jobs import service as jobs
 from apps.library import service as library
+from apps.orders import service as orders
 from apps.vault import service as vault
 from config import clock, net
 from config.errors import ApiProblem
@@ -151,6 +152,17 @@ def variant(launch: Launch) -> tuple[tuple, object]:
     return tuple(own), launch.probe
 
 
+def price_type_of(dialog, policy: Policy) -> int | None:
+    """Тип цен, по которому агент называет цену: из условий клиента, без них — из настройки агента.
+    Нет ни того, ни другого — цену назовёт менеджер (D-347). Тип из условий убрали из 1С — тоже:
+    общая цена была бы не той, о которой договорились."""
+    if not policy.prices_on:
+        return None
+    terms = orders.terms_of(dialog.client_id) if dialog.client_id else None
+    own = terms.price_type_id if terms else None
+    return own or policy.price_type_id
+
+
 def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: bool,
               engine_of: tuple[str, str] | None = None, own: tuple = (),
               probe=None):  # fmt: skip
@@ -160,9 +172,9 @@ def _generate(dialog, message, skill: str, policy: Policy, intro: str, send: boo
     allowed = ()
     said = channels.said(message)
     if skill in ("product", "price"):
-        prices = policy.prices_on and skill == "price"
-        found = products.match_products(said, prices=prices)
-        allowed = tuple(value for card in found for value in card.get("цены", {}).values())
+        kind = price_type_of(dialog, policy) if skill == "price" else None
+        found = products.match_products(said, price_type_id=kind)
+        allowed = tuple(card["цена в тенге"] for card in found if "цена в тенге" in card)
     rules = channels.reply_rules(dialog)
     # Канал не примет файл (Instagram, D-123): агенту файлы не предлагаются.
     offered = offer_files(said) if rules["files"] else []

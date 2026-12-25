@@ -411,6 +411,9 @@ export type RoleDay = {
     drafts: number;
     paused: number;
     lessons: number;
+    // Клиенты без ответа: агент не смог, человек диалог не открыл. Причина — код ошибки.
+    failed?: number;
+    failed_reason?: string;
   } | null;
   missing: { product_id: number; name: string; clients: number; lines: number }[] | null;
   missing_days: number | null;
@@ -698,12 +701,17 @@ export type AgentPolicy = {
   wait_minutes: number;
   handoff_text: string;
   prices_on: boolean;
+  // Тип цен для клиента без условий (D-347): пусто — цену назовёт менеджер.
+  price_type_id?: number | null;
+  price_types?: { id: number; name: string }[];
 };
 
 export type AgentState = {
   stopped: boolean;
   stopped_at: string | null;
   stopped_by: string;
+  // Почему работающие запуски молчат: нет ключа модели, кончился лимит.
+  blocked?: string;
   learn: number;
   draft: number;
   auto: number;
@@ -827,6 +835,8 @@ export type AgentRun = {
   dialog_id: number;
   who: string;
   client_text: string;
+  // Вид сообщения клиента: у фото и голосового текста нет.
+  client_kind?: string;
   text: string;
   note: string;
   human_text: string;
