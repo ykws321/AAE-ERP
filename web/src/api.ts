@@ -58,26 +58,56 @@ async function linkAlive(limit: number): Promise<boolean> {
   }
 }
 
-async function ask(path: string, init: RequestInit = {}): Promise<Response> {
+// Запись в данные CRM. Вход и замок ничего не создают, предпросмотр и расчёт только читают.
+type Call = RequestInit & { reads?: boolean; file?: boolean };
+const READS = /^\/api\/auth\/|\/(preview|simulate|suggest)(\?|$)/;
+const isWrite = (path: string, init: Call) =>
+  init.method === "POST" && !init.reads && !READS.test(path);
+
+// Ответ целиком. Тело приходит отдельно от заголовков, и связь рвётся посреди него: «200» без тела
+// закрывал запись как удавшуюся, а половина списка висела вечной «Загрузкой…» (T62, круг 109).
+type Answer = { response: Response; data: unknown };
+
+async function bodyOf(response: Response, file = false): Promise<unknown> {
+  if (file && response.ok) return response.blob();
+  try {
+    return await response.json();
+  } catch (problem) {
+    if ((problem as Error).name === "SyntaxError") return undefined; // не JSON, но пришло целиком
+    throw problem;
+  }
+}
+
+async function ask(path: string, init: Call = {}): Promise<Answer> {
   const stop = new AbortController();
-  const limit = init.body instanceof FormData ? PROBE_FILE_MS : PROBE_MS;
+  let limit = init.body instanceof FormData ? PROBE_FILE_MS : PROBE_MS;
   let over = false;
   let timer: ReturnType<typeof setTimeout>;
   const watch = () => {
     timer = setTimeout(async () => {
-      const alive = await linkAlive(limit);
+      const given = limit;
+      const alive = await linkAlive(given);
       if (over) return;
-      if (alive) watch();
+      if (alive || given !== limit) watch();
       else stop.abort();
     }, HUSH_MS);
   };
   watch();
   try {
-    return await fetch(path, { credentials: "same-origin", ...init, signal: stop.signal });
+    const response = await fetch(path, {
+      credentials: "same-origin",
+      ...init,
+      signal: stop.signal,
+    });
+    limit = PROBE_FILE_MS; // большой список занимает канал так же, как файл
+    const data = await bodyOf(response, init.file);
+    // «Успех» без данных CRM: ответила страница роутера или прокси.
+    if (response.ok && data === undefined && response.status !== 204) throw new Error("not ours");
+    return { response, data };
   } catch {
-    if (!stop.signal.aborted) throw new ApiError(0, "server_error");
-    // Запись могла дойти, пока ответ терялся: повторять её вслепую нельзя.
-    throw new ApiError(0, init.method === "POST" ? "no_answer_write" : "no_answer");
+    // Запись могла дойти, пока ответ терялся: связь замолчала или оборвалась — всё равно.
+    if (isWrite(path, init)) throw new ApiError(0, "no_answer_write");
+    throw new ApiError(0, stop.signal.aborted ? "no_answer" : "server_error");
   } finally {
     over = true;
     clearTimeout(timer!);
@@ -88,26 +118,76 @@ async function ensureCsrf(): Promise<void> {
   if (!csrfToken()) await ask("/api/auth/csrf");
 }
 
-async function errorCode(response: Response): Promise<string> {
-  try {
-    const body: unknown = await response.json();
-    if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
-      return body.error;
-    }
-  } catch {
-    // Ответ не содержит JSON. Код ошибки ниже.
+function errorCode(body: unknown): string {
+  if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+    return body.error;
   }
   return "server_error";
 }
 
-async function send(path: string, init: RequestInit): Promise<Response> {
+// Ответ на запись потерялся (T62, круг 109): заказ мог уже стоять в базе, а человек нажимает ещё
+// раз. Та же запись уходит с прежним ключом, и сервер не делает её второй раз (D-334).
+// Ключ несут только адреса, где повтор создаёт ещё 1 запись. Шаг записи («Собран», «Оплачен»)
+// повторять можно: сервер видит, что он сделан. С ключом он бы не прошёл заново после отмены.
+// Каждый новый адрес сервера относят к 1 из 2 групп: backend/tests/test_once.py.
+// prettier-ignore
+const CREATES = [
+  "/acts", "/campaigns", "/cards", "/chains", "/claims", "/clients", "/copy", "/criteria",
+  "/deals", "/demand/lost", "/dialogs", "/files", "/forward", "/grids", "/imports", "/industries",
+  "/launches", "/library", "/lists", "/order", "/orders", "/photos", "/profile/facts", "/samples",
+  "/send", "/send-contact", "/send-file", "/send-library", "/send-voice", "/skills", "/tasks",
+  "/to-note", "/users", "/versions", "/waiting",
+];
+const UNSURE_MS = 10 * 60_000;
+type Unsure = { path: string; body: string; key: string; at: number };
+let unsure: Unsure[] = [];
+
+function bodyMark(body: RequestInit["body"]): string {
+  if (!(body instanceof FormData)) return String(body);
+  const parts = [...body].map(([name, value]) =>
+    value instanceof File ? `${name}=${value.name}:${value.size}` : `${name}=${value}`,
+  );
+  return parts.join("\n");
+}
+
+async function create(path: string, init: Call): Promise<Answer> {
+  const body = bodyMark(init.body);
+  const same = (row: Unsure) => row.path === path && row.body === body;
+  unsure = unsure.filter((row) => Date.now() - row.at < UNSURE_MS);
+  const key = unsure.find(same)?.key ?? crypto.randomUUID();
+  const settle = (known: boolean, done = false) => {
+    // Другая запись по этому адресу прошла: человек пошёл дальше, старая больше не повтор.
+    // Файлы уходят по нескольку сразу: один другому не ответ.
+    const further = done && !(init.body instanceof FormData);
+    unsure = unsure.filter((row) => !same(row) && !(further && row.path === path));
+    if (!known) unsure.push({ path, body, key, at: Date.now() });
+  };
+  try {
+    const answer = await ask(path, { ...init, headers: { ...init.headers, "X-Once": key } });
+    const { status, ok } = answer.response;
+    const running = status === 409 && errorCode(answer.data) === "still_running";
+    settle(!running && !GATEWAY.includes(status), ok);
+    return answer;
+  } catch (problem) {
+    settle(false);
+    throw problem;
+  }
+}
+
+async function send(path: string, init: Call): Promise<Answer> {
   if (init.method === "POST") {
     await ensureCsrf();
     init.headers = { ...init.headers, "X-CSRFToken": csrfToken() };
   }
-  const response = await ask(path, init);
+  const writes = isWrite(path, init);
+  const creates = writes && CREATES.some((end) => path.endsWith(end));
+  const answer = await (creates ? create(path, init) : ask(path, init));
+  const { response } = answer;
   if (!response.ok) {
-    const code = await errorCode(response);
+    let code = errorCode(answer.data);
+    if (writes && code === "server_error" && GATEWAY.includes(response.status)) {
+      code = "no_answer_write"; // CRM перезапускалась: запись могла пройти до этого
+    }
     // Сервер закрыл экран (S95): блокировка после простоя или вход закрыт с другого устройства.
     if (!path.startsWith("/api/auth/") && (response.status === 423 || code === "unauthorized")) {
       window.dispatchEvent(new CustomEvent<SessionEnd>(SESSION_END, { detail: sessionEnd(code) }));
@@ -118,7 +198,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     if (code === "view_over") viewChanged();
     throw new ApiError(response.status, code);
   }
-  return response;
+  return answer;
 }
 
 // Сервер отказал в праве: экран сверяет, что человеку открыто сейчас (T62, круг 106).
@@ -174,10 +254,15 @@ export async function endView(): Promise<void> {
   await post("/api/auth/view/end");
 }
 
-function post(path: string, body: object = {}, seen?: string | null): Promise<Response> {
+function post(
+  path: string,
+  body: object = {},
+  seen?: string | null,
+  kind: Pick<Call, "reads" | "file"> = {},
+): Promise<Answer> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (seen !== undefined) headers["X-Seen"] = seen ?? "none";
-  return send(path, { method: "POST", headers, body: JSON.stringify(body) });
+  return send(path, { method: "POST", headers, body: JSON.stringify(body), ...kind });
 }
 
 // Связь моргнула или CRM перезапускается (T62): чтение повторяется само, 2 раза.
@@ -211,8 +296,7 @@ export async function getJson<T>(path: string, params: Params = {}): Promise<T> 
   }
   const text = query.toString();
   const address = text ? `${path}?${text}` : path;
-  const response = await patient(() => send(address, { method: "GET" }));
-  return (await response.json()) as T;
+  return (await patient(() => send(address, { method: "GET" }))).data as T;
 }
 
 // seen — время правки записи, которую человек видит: updated_at. Запись целиком (строки заказа, цели
@@ -223,7 +307,7 @@ export async function postJson<T>(
   body: object = {},
   seen?: string | null,
 ): Promise<T> {
-  return (await (await post(path, body, seen)).json()) as T;
+  return (await post(path, body, seen)).data as T;
 }
 
 // Пока человек правил, запись изменил кто-то другой: сервер отказал и ничего не стёр.
@@ -245,23 +329,23 @@ export async function upload<T>(
   const form = new FormData();
   form.append("file", file);
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
-  return (await (await send(path, { method: "POST", body: form })).json()) as T;
+  return (await send(path, { method: "POST", body: form })).data as T;
 }
 
 // Файл с сервера по POST: прайс в PDF или Excel. Имя файла берётся из заголовка ответа.
 export async function postFile(path: string, body: object): Promise<ServerFile> {
-  return fileIn(await post(path, body));
+  return fileIn(await post(path, body, undefined, { reads: true, file: true }));
 }
 
 // Готовый файл: накладная, фото, акт. Окно файла в приложении на iPhone (D-324).
 export async function getFile(path: string): Promise<ServerFile> {
-  return fileIn(await patient(() => send(path, { method: "GET" })));
+  return fileIn(await patient(() => send(path, { method: "GET", file: true })));
 }
 
 type ServerFile = { blob: Blob; name: string };
 
-const fileIn = async (response: Response): Promise<ServerFile> => ({
-  blob: await response.blob(),
+const fileIn = ({ response, data }: Answer): ServerFile => ({
+  blob: data as Blob,
   name: fileName(response.headers.get("Content-Disposition") ?? ""),
 });
 
@@ -281,27 +365,26 @@ export function fileName(header: string): string {
 
 export async function fetchMe(): Promise<Me | SessionEnd> {
   return patient(async () => {
-    const response = await ask("/api/v1/me");
+    const { response, data } = await ask("/api/v1/me");
     if (response.status === 401) return "anonymous";
     if (response.status === 423) return "locked";
     if (!response.ok) {
       throw new ApiError(response.status, "server_error");
     }
-    return (await response.json()) as Me;
+    return data as Me;
   });
 }
 
 export async function login(email: string, password: string): Promise<LoginStep> {
-  const response = await post("/api/auth/login", { email, password });
-  const step = (await response.json()) as LoginStep;
+  const step = (await post("/api/auth/login", { email, password })).data as LoginStep;
   if (step.email) tellTabs(SESSION_KEY); // со вторым фактором вход ещё впереди
   return step;
 }
 
 export async function loginCode(code: string): Promise<Me> {
-  const response = await post("/api/auth/login/code", { code });
+  const { data } = await post("/api/auth/login/code", { code });
   tellTabs(SESSION_KEY);
-  return (await response.json()) as Me;
+  return data as Me;
 }
 
 // Экран блокировки (S95): чем открыть и чей это вход.
@@ -331,8 +414,7 @@ export type SetupState = { needed: boolean; code: boolean };
 
 // Нужен ли экран первого запуска: в системе ещё нет пользователей.
 export async function fetchSetup(): Promise<SetupState> {
-  const response = await send("/api/auth/setup-state", { method: "GET" });
-  return (await response.json()) as SetupState;
+  return (await send("/api/auth/setup-state", { method: "GET" })).data as SetupState;
 }
 
 export async function setup(email: string, password: string, code: string): Promise<Me> {

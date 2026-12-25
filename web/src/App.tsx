@@ -1,4 +1,12 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent } from "react";
 import {
   Bot,
@@ -99,6 +107,7 @@ import {
 } from "./place";
 import type { Card, Place } from "./place";
 import { findable } from "./find";
+import { Guard } from "./Guard";
 import { canWrite, rightsNews } from "./rights";
 import type { RightsNews } from "./rights";
 import type { Go } from "./find";
@@ -147,7 +156,16 @@ import {
   saveRailOpen,
 } from "./shell";
 import type { RailEntry } from "./shell";
-import { AskHost, ErrorLine, Flyout, Modal, PageTitle, PasswordField } from "./ui";
+import {
+  AskHost,
+  ErrorLine,
+  Fell,
+  Flyout,
+  Modal,
+  PageTitle,
+  PasswordField,
+  WindowGuard,
+} from "./ui";
 import { UndoBar } from "./UndoBar";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -189,7 +207,23 @@ type State =
 
 const START_MS = 15_000;
 
+// Упал сам каркас или экран входа: меню нет, остаётся начать заново. Адрес забываем: виноватым мог
+// быть он.
 export default function App() {
+  return (
+    <Guard
+      fallen={(cause) => (
+        <div className="center">
+          <Fell text={t.fell.page} cause={cause} again={reopen} button={t.fell.restart} />
+        </div>
+      )}
+    >
+      <Root />
+    </Guard>
+  );
+}
+
+function Root() {
   const [state, setState] = useState<State>({ kind: "loading" });
   // CRM не ответила при открытии: вкладка пробует сама. В приложении на телефоне нет кнопки
   // «Обновить», и человек остался бы на этом экране (T62).
@@ -855,6 +889,19 @@ function RailItems(props: {
   );
 }
 
+// На месте упавшего раздела: меню и колонка представлений работают, соседнее представление может
+// открыться (T62, круг 109).
+function FallenSection(props: { cause: string; onShow: () => void; again: () => void }) {
+  const { onShow } = props;
+  useLayoutEffect(onShow, [onShow]);
+  return (
+    <>
+      <PageTitle />
+      <Fell text={t.fell.section} cause={props.cause} again={props.again} />
+    </>
+  );
+}
+
 // Запись по ссылке: заказ, клиент, сделка или претензия поверх раздела (T73, D-315). Права
 // проверяет сервер: чужую запись окно не покажет и скажет почему.
 function LinkedCard(props: {
@@ -885,8 +932,19 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const [section, setSection] = useState(startPlace?.section ?? me.menu[0] ?? "");
   const [views, putViews] = useState<SectionViews | null>(null);
   // Представления нет в списке сотрудника (адрес чужой или право сняли) — открываем первое.
+  // Последний список раздела и куда человек в нём шёл. Упавший раздел свой список снимает, а
+  // человеку он нужен (Guard).
+  const standing = useRef<SectionViews | null>(null);
+  const turnTo = useCallback(
+    (view: string) => {
+      if (standing.current) standing.current = { ...standing.current, current: view };
+      views?.pick(view);
+    },
+    [views],
+  );
   const setViews = useCallback((next: SectionViews | null) => {
     putViews(next);
+    if (next) standing.current = next;
     if (next && next.items.length > 0 && !next.items.some((item) => item.key === next.current))
       next.pick(next.items[0].key);
   }, []);
@@ -923,6 +981,18 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   }, []);
   // Запись закрыли: окно и список под ней читают себя заново.
   const cardClosed = () => setCardTurn((value) => value + 1);
+  const closeOrder = () => {
+    setOrderOpen(null);
+    cardClosed();
+  };
+  const closeLinked = () => {
+    setLinked(null);
+    cardClosed();
+  };
+  const closeClient = () => {
+    setClientOpen(null);
+    cardClosed();
+  };
   // На телефоне прокручивается каркас, на компьютере — страница.
   const shell = useRef<HTMLDivElement>(null);
   const leaveHere = useCallback(
@@ -961,11 +1031,13 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       setChatStart(null);
       setStartView(view ?? null);
       closeCards();
-      if (code !== section) putViews(null);
-      else if (view) views?.pick(view);
+      if (code !== section) {
+        putViews(null);
+        standing.current = null;
+      } else if (view) turnTo(view);
       setSection(code);
     },
-    [section, views, closeCards],
+    [section, turnTo, closeCards],
   );
   useEffect(() => {
     if (known.current === first) return;
@@ -991,6 +1063,18 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     },
     [leaveHere, show, section, views],
   );
+
+  // Упавший раздел открывается заново: на том же представлении или на соседнем. Диалог забываем:
+  // раздел мог упасть на нём.
+  const reopenSection = useCallback((view?: string) => {
+    setChatStart(null);
+    setStartView(view ?? null);
+    setListTurn((value) => value + 1);
+  }, []);
+  const showStanding = useCallback(() => {
+    const last = standing.current;
+    putViews(last && { ...last, pick: reopenSection });
+  }, [reopenSection]);
 
   const goFound = (go: Go, text: string) => {
     setWord(text);
@@ -1027,7 +1111,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
     if (key === views?.current) return;
     leaveHere();
     byHand.current = true;
-    views?.pick(key);
+    turnTo(key);
   };
   const latestPick = useRef(pickView);
   useEffect(() => {
@@ -1061,7 +1145,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       const card = next?.card ? takeCard() : null;
       if (code === section) {
         const other = Boolean(view && views && view !== views.current);
-        if (other) views?.pick(view);
+        if (other) turnTo(view);
         if (card) openLinked(card);
         return other || card !== null;
       }
@@ -1262,81 +1346,85 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
                                       {error}
                                     </p>
                                   )}
-                                  {section === "clients" && <Clients me={me} />}
-                                  {section === "products" && <Products me={me} />}
-                                  {section === "access" && <Access />}
-                                  {section === "catalog_queue" && <CatalogQueue />}
-                                  {section === "my_day" && <MyDay me={me} />}
-                                  {section === "chat" && (
-                                    <TellUnread.Provider value={tellUnread}>
-                                      <Chat
-                                        key={chatTurn}
-                                        me={me}
-                                        start={
-                                          chatStart ?? { id: null, text: "", kind: startView ?? "" }
-                                        }
+                                  <Guard
+                                    fallen={(cause) => (
+                                      <FallenSection
+                                        cause={cause}
+                                        onShow={showStanding}
+                                        again={() => reopenSection(standing.current?.current)}
                                       />
-                                    </TellUnread.Provider>
-                                  )}
-                                  {section === "console" && <Console />}
-                                  {section === "agent" && <Agent />}
-                                  {section === "documents" && <Documents me={me} />}
-                                  {section === "prices" && <Prices me={me} />}
-                                  {section === "orders" && <Orders me={me} />}
-                                  {section === "payments" && <Payments me={me} />}
-                                  {section === "audit" && <Audit me={me} />}
-                                  {section === "stock" && <Stock me={me} />}
-                                  {section === "reports" && <Reports me={me} />}
-                                  {section === "campaigns" && <Campaigns />}
-                                  {section === "site" && <Site />}
-                                  {section === "samples" && <Samples me={me} />}
-                                  {section === "claims" && <Claims me={me} />}
-                                  {section && !BUILT.includes(section) && (
-                                    <>
-                                      <PageTitle />
-                                      <p>{t.sectionInWork}</p>
-                                    </>
-                                  )}
-                                  {!section && <p>{t.noSections}</p>}
+                                    )}
+                                  >
+                                    {section === "clients" && <Clients me={me} />}
+                                    {section === "products" && <Products me={me} />}
+                                    {section === "access" && <Access />}
+                                    {section === "catalog_queue" && <CatalogQueue />}
+                                    {section === "my_day" && <MyDay me={me} />}
+                                    {section === "chat" && (
+                                      <TellUnread.Provider value={tellUnread}>
+                                        <Chat
+                                          key={chatTurn}
+                                          me={me}
+                                          start={
+                                            chatStart ?? {
+                                              id: null,
+                                              text: "",
+                                              kind: startView ?? "",
+                                            }
+                                          }
+                                        />
+                                      </TellUnread.Provider>
+                                    )}
+                                    {section === "console" && <Console />}
+                                    {section === "agent" && <Agent />}
+                                    {section === "documents" && <Documents me={me} />}
+                                    {section === "prices" && <Prices me={me} />}
+                                    {section === "orders" && <Orders me={me} />}
+                                    {section === "payments" && <Payments me={me} />}
+                                    {section === "audit" && <Audit me={me} />}
+                                    {section === "stock" && <Stock me={me} />}
+                                    {section === "reports" && <Reports me={me} />}
+                                    {section === "campaigns" && <Campaigns />}
+                                    {section === "site" && <Site />}
+                                    {section === "samples" && <Samples me={me} />}
+                                    {section === "claims" && <Claims me={me} />}
+                                    {section && !BUILT.includes(section) && (
+                                      <>
+                                        <PageTitle />
+                                        <p>{t.sectionInWork}</p>
+                                      </>
+                                    )}
+                                    {!section && <p>{t.noSections}</p>}
+                                  </Guard>
                                 </main>
                               </StartView.Provider>
                             </ViewsSlot.Provider>
                           </GoView.Provider>
                         </OpenOrder.Provider>
                         {orderOpen !== null && (
-                          <OrderWindow
-                            key={orderOpen}
-                            me={me}
-                            orderId={orderOpen}
-                            onOpen={setOrderOpen}
-                            onClose={() => {
-                              setOrderOpen(null);
-                              cardClosed();
-                            }}
-                          />
+                          <WindowGuard key={orderOpen} onClose={closeOrder}>
+                            <OrderWindow
+                              me={me}
+                              orderId={orderOpen}
+                              onOpen={setOrderOpen}
+                              onClose={closeOrder}
+                            />
+                          </WindowGuard>
                         )}
                         {linked && (
-                          <LinkedCard
-                            key={linked.turn}
-                            me={me}
-                            card={linked.card}
-                            onOrder={(id) => openLinked({ kind: "order", id })}
-                            onClose={() => {
-                              setLinked(null);
-                              cardClosed();
-                            }}
-                          />
+                          <WindowGuard key={`linked-${linked.turn}`} onClose={closeLinked}>
+                            <LinkedCard
+                              me={me}
+                              card={linked.card}
+                              onOrder={(id) => openLinked({ kind: "order", id })}
+                              onClose={closeLinked}
+                            />
+                          </WindowGuard>
                         )}
                         {clientOpen !== null && (
-                          <ClientWindow
-                            key={`client-${clientOpen}`}
-                            me={me}
-                            clientId={clientOpen}
-                            onClose={() => {
-                              setClientOpen(null);
-                              cardClosed();
-                            }}
-                          />
+                          <WindowGuard key={`client-${clientOpen}`} onClose={closeClient}>
+                            <ClientWindow me={me} clientId={clientOpen} onClose={closeClient} />
+                          </WindowGuard>
                         )}
                       </OpenClient.Provider>
                     </OpenSection.Provider>
@@ -1369,14 +1457,16 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
               )}
             </nav>
             {finding && (
-              <FindWindow
-                menu={me.menu}
-                icons={ICONS}
-                start={word}
-                sums={["orders.work", "orders.all"].some((code) => me.actions.includes(code))}
-                onGo={goFound}
-                onClose={() => setFinding(false)}
-              />
+              <WindowGuard onClose={() => setFinding(false)}>
+                <FindWindow
+                  menu={me.menu}
+                  icons={ICONS}
+                  start={word}
+                  sums={["orders.work", "orders.all"].some((code) => me.actions.includes(code))}
+                  onGo={goFound}
+                  onClose={() => setFinding(false)}
+                />
+              </WindowGuard>
             )}
             {more && (
               <Modal title={t.shell.moreTitle} onClose={() => setMore(false)}>
@@ -1401,12 +1491,14 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
               </Modal>
             )}
             {profile && (
-              <Profile
-                me={me}
-                onClose={() => setProfile(false)}
-                onEmail={(email) => setMe({ ...me, email })}
-                onMe={setMe}
-              />
+              <WindowGuard onClose={() => setProfile(false)}>
+                <Profile
+                  me={me}
+                  onClose={() => setProfile(false)}
+                  onEmail={(email) => setMe({ ...me, email })}
+                  onMe={setMe}
+                />
+              </WindowGuard>
             )}
           </div>
         </OnecSince.Provider>

@@ -17,6 +17,7 @@ import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
 import { formatCount, formatMoment, groupSum } from "./format";
+import { Guard } from "./Guard";
 import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { fileLook } from "./links";
@@ -482,7 +483,11 @@ export function Modal(props: {
           <X aria-hidden="true" />
         </button>
       </header>
-      <div className="modal-body">{props.children}</div>
+      <div className="modal-body">
+        <Guard fallen={(cause, again) => <Fell text={t.fell.window} cause={cause} again={again} />}>
+          {props.children}
+        </Guard>
+      </div>
     </dialog>
   );
 }
@@ -744,6 +749,33 @@ export function ErrorLine(props: {
         </button>
       )}
     </p>
+  );
+}
+
+// Что стоит на месте упавшего (Guard): ошибка, путь дальше и причина на снимок экрана.
+export function Fell(props: { text: string; cause: string; again: () => void; button?: string }) {
+  return (
+    <div className="fell">
+      <ErrorLine text={props.text} onRetry={props.again} retryText={props.button} />
+      <p className="muted">
+        <small>{t.fell.cause(props.cause)}</small>
+      </p>
+    </div>
+  );
+}
+
+// Окно поверх раздела упало целиком: раздел под ним работает, крестик его закрывает.
+export function WindowGuard(props: { onClose: () => void; children: ReactNode }) {
+  return (
+    <Guard
+      fallen={(cause, again) => (
+        <Modal title={t.fell.windowTitle} onClose={props.onClose}>
+          <Fell text={t.fell.window} cause={cause} again={again} />
+        </Modal>
+      )}
+    >
+      {props.children}
+    </Guard>
   );
 }
 

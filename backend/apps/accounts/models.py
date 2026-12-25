@@ -182,3 +182,23 @@ class LoginSession(models.Model):
 
     def __str__(self):
         return f"{self.user_id}:{self.device}"
+
+
+class OnceKey(models.Model):
+    """Ключ записи: повтор после обрыва связи не делает её второй раз (T62, D-334).
+
+    Строка есть — запись сделана: сервер ответил успехом.
+    answer — ответ первого нажатия для повтора, не дольше суток (accounts/once.py)."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=36)
+    answer = models.TextField(blank=True)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        verbose_name = "ключ записи"
+        verbose_name_plural = "ключи записей"
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="once_key_of_user")]
+
+    def __str__(self):
+        return f"{self.user_id}:{self.key}"

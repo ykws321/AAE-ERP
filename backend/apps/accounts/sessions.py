@@ -17,7 +17,7 @@ from django.utils import timezone
 from apps.audit.service import client_ip, record
 from config.errors import ApiProblem
 
-from . import viewing
+from . import once, viewing
 from .models import LoginSession
 
 KEY = "login_session"
@@ -51,6 +51,7 @@ def _opened(sender, request, user, **kwargs) -> None:
     """Вход: новая строка. Старые строки человека убираются: таблица не растёт без предела."""
     now = timezone.now()
     LoginSession.objects.filter(user=user, active_at__lt=now - timedelta(days=KEEP_DAYS)).delete()
+    once.forget_old()
     row = LoginSession.objects.create(
         user=user,
         device=device_name(request.META.get("HTTP_USER_AGENT", ""))[:80],

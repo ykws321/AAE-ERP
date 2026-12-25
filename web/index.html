@@ -20,7 +20,20 @@
   </head>
   <body>
     <noscript>CRM работает с JavaScript. Включите его в браузере.</noscript>
-    <div id="root"></div>
+    <!-- Скрипт не пришёл или браузер его не понял: страница была белой и молчала (T62, круг 109).
+         Текст виден через 8 секунд (App.css), приложение при запуске убирает его само. -->
+    <div id="root">
+      <div class="center start-late">
+        <div>
+          <p>CRM не открылась. Проверьте связь и нажмите «Открыть снова».</p>
+          <p>
+            Телефон или браузер старый? На iPhone нужна iOS&nbsp;16.4 или новее, на Android
+            и&nbsp;компьютере нужен Chrome&nbsp;111 или новее.
+          </p>
+          <a class="link" href="/">Открыть снова</a>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

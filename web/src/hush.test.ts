@@ -1,7 +1,7 @@
 // Телефон вышел из сети офиса (T62, круг 58): адрес CRM молчит. Раньше экран держал «Загрузка…» и
 // выключенную кнопку, пока браузер не сдавался сам, — минутами.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ApiError, fetchMe, getJson, postJson, upload } from "./api";
+import { ApiError, fetchMe, getFile, getJson, postJson, upload } from "./api";
 import { isNoLink } from "./outbox";
 import { errorText } from "./strings";
 
@@ -56,7 +56,7 @@ test("запись: тот же срок, но слова другие — он�
   const seen = follow(postJson("/api/v1/clients", { name: "Проба" }));
   await pass(10_000);
   expect((seen.now as ApiError).code).toBe("no_answer_write");
-  expect(errorText("no_answer_write")).toContain("могло записаться");
+  expect(errorText("no_answer_write")).toContain("нажмите ещё раз");
   expect(isNoLink(seen.now)).toBe(true); // отметка кладовщика ляжет в очередь
   expect(asked.filter((path) => path !== PROBE)).toEqual(["/api/v1/clients"]);
 });
@@ -96,6 +96,64 @@ test("ответ пришёл, пока шла проверка связи: он
   expect(seen.now).toEqual({ items: [] });
   await pass(10_000);
   expect(signal?.aborted).toBe(false);
+});
+
+// Заголовки пришли сразу, тело замолчало на середине (T62, круг 109).
+function half(status = 200): Response {
+  let tell: (problem: Error) => void = () => {};
+  const body = new Promise((_, fail) => (tell = fail));
+  const answer = { ok: status < 400, status, headers: new Headers() };
+  halves.push(() => tell(new DOMException("", "AbortError")));
+  return { ...answer, json: () => body, blob: () => body } as unknown as Response;
+}
+let halves: (() => void)[] = [];
+const cutHalves = (init: RequestInit) =>
+  init.signal?.addEventListener("abort", () => halves.forEach((stop) => stop()));
+
+test.each([
+  ["список", () => getJson("/api/v1/orders"), "no_answer"],
+  ["накладная", () => getFile("/api/v1/orders/5/files/1"), "no_answer"],
+  ["запись", () => postJson("/api/v1/orders", { client_id: 7 }), "no_answer_write"],
+])("связь пропала посреди ответа (%s): экран говорит об этом", async (_, call, code) => {
+  halves = [];
+  const quiet = globalThis.fetch;
+  vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => {
+    if (path !== PROBE) cutHalves(init);
+    return quiet(path, init);
+  });
+  replies = (path) => (path === PROBE ? null : half());
+  const seen = follow(call());
+  await pass(35_900); // большой список занимает канал: проверка связи ждёт, как у файла
+  expect(seen.now).toBe("ждём");
+  await pass(100);
+  expect((seen.now as ApiError).code).toBe(code);
+  await pass(60_000);
+  expect(asked.filter((path) => path !== PROBE)).toHaveLength(1);
+});
+
+test("проверка началась до заголовков, а тело уже идёт: ответ не отменяется", async () => {
+  let head: (answer: Response) => void = () => {};
+  let tail: (body: unknown) => void = () => {};
+  let fall: (problem: Error) => void = () => {};
+  const late = new Promise<Response>((ready) => (head = ready));
+  const body = new Promise((ready, fail) => {
+    tail = ready;
+    fall = fail;
+  });
+  vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) =>
+    path === PROBE
+      ? new Promise((_, fail) =>
+          init.signal?.addEventListener("abort", () => fail(new Error("тихо"))),
+        )
+      : (init.signal?.addEventListener("abort", () => fall(new Error("отменён"))), late),
+  );
+  const seen = follow(getJson("/api/v1/orders"));
+  await pass(9000); // проверка идёт с 6-й секунды, её предел — 10-я
+  head({ ok: true, status: 200, json: () => body } as unknown as Response);
+  await pass(8000);
+  tail({ items: [1] });
+  await pass(0);
+  expect(seen.now).toEqual({ items: [1] });
 });
 
 test("файл занимает канал: проверка ждёт 30 секунд, а не 4", async () => {

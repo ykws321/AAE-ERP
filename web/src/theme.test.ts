@@ -3,6 +3,7 @@
 import { describe, expect, test } from "vitest";
 import css from "./theme.css?raw";
 import page from "../index.html?raw";
+import config from "../vite.config.ts?raw";
 import manifest from "../public/manifest.webmanifest?raw";
 import appCss from "./App.css?raw";
 import sectionsCss from "./sections.css?raw";
@@ -171,6 +172,24 @@ test("index.html грузит theme.js до приложения, без вст�
   expect(boot).toBeLessThan(page.indexOf("</head>"));
   // Политика содержимого (ops/Caddyfile) запрещает встроенный скрипт: у каждого тега есть src.
   for (const [tag] of page.matchAll(/<script[^>]*>/g)) expect(tag).toMatch(/ src="/);
+});
+
+test("CRM не запустилась: страница говорит об этом без скрипта (T62, круг 109)", () => {
+  const box = page.slice(page.indexOf('<div id="root">'), page.indexOf("/src/main.tsx"));
+  expect(box).toContain('class="center start-late"');
+  expect(box).toContain('<a class="link" href="/">Открыть снова</a>');
+  // Версии в тексте — те, под которые собирают CRM.
+  const target = config.match(/target: \[([^\]]+)\]/)![1];
+  const from = (name: string) => target.match(new RegExp(`"${name}([\\d.]+)"`))![1];
+  expect(box).toContain(`iOS&nbsp;${from("ios")} или новее`);
+  expect(box).toContain(`Chrome&nbsp;${from("chrome")} или новее`);
+  expect(from("ios")).toBe(from("safari"));
+  // Обычный запуск короче: первые секунды текста не видно, потом он виден сам.
+  expect(appCss).toMatch(
+    /\.start-late \{[^}]*animation: start-late 1ms var\(--start-late\) backwards;/,
+  );
+  expect(appCss).toMatch(/@keyframes start-late \{\s*from \{\s*visibility: hidden;\s*\}\s*\}/);
+  expect(css).toMatch(/--start-late: 8000ms;/);
 });
 
 test("метка 2 — спокойный синий: тон синего, не яркий (владелец, 3 декабря 2026)", () => {
