@@ -168,3 +168,34 @@ def test_files_made_at_the_same_time_keep_their_own_text():
     with ThreadPoolExecutor(12) as pool:
         for at, text in pool.map(make, range(1, 13)):
             assert text.count(f"сорт {at * 1111}") == (3 if at % 2 else 8), at
+
+
+def test_signs_the_font_has_not_do_not_become_boxes():
+    """Имя из WhatsApp — «Айгуль 🌸»: в копии заказа на его месте стоял пустой квадрат (T62)."""
+    for raw, seen in {
+        "Айгуль 🌸 Кафе": "Айгуль Кафе",
+        "🔥 ТОО «Қазақ нан» ✅": "ТОО «Қазақ нан»",
+        "𝓐𝓲𝓷𝓾𝓻": "Ainur",
+        "𝖠𝗂𝗇𝗎𝗋": "Ainur",  # эти буквы есть только в обычном шрифте, в жирном их нет
+        "№ 5 — 1 000 ₸, 25 °C": "№ 5 — 1 000 ₸, 25 °C",
+        "Мука  в/с": "Мука  в/с",  # всё есть в шрифте — текст не трогаем
+        "食品 Мука 🙂": "食品 Мука",  # буквы остаются: видно, что напечатано не всё
+        "🌸": "🌸",
+    }.items():
+        assert printing.drawn(raw) == seen, raw
+    import pypdf
+
+    names = {"client": "Айгуль 🌸 Кафе", "manager": "Дана 🙂"}
+    for make in (order_files.order_pdf, order_files.picking_pdf):
+        text = pages(make(paper(1, **names)))[0]
+        assert "Клиент: Айгуль Кафе" in text and "🌸" not in text and "\x00" not in text
+    data = price_files.pdf(price([], 1, name="Какао 🍫 порошок") | {"title": "Прайс 🎄"})
+    assert "Какао порошок" in pages(data)[0] and "🎄" not in pages(data)[0]
+    # То же имя стоит внизу страницы и на вкладке браузера.
+    assert pypdf.PdfReader(io.BytesIO(data)).metadata.title == "Прайс"
+
+
+def test_lines_of_a_note_do_not_run_together():
+    """Заметка складу в 2 строки: «1 мешок» и «2 ведра» печатались одной строкой (T62)."""
+    text = pages(order_files.picking_pdf(paper(1, note="1 мешок\n🙂 2 ведра <целых>")))[0]
+    assert "Заметка: 1 мешок\n2 ведра <целых>" in text

@@ -77,12 +77,18 @@ def all_words(field: str, text: str) -> Q:
     return found
 
 
+# Управляющие знаки. Excel их не принимает: 1 такой знак в имени ронял весь отчёт (T62, круг 111).
+# Перенос строки Word (0B) и страницы (0C) становится переносом строки, остальные не нужны никому.
+CONTROL = {**dict.fromkeys(set(range(0x20)) - {0x09, 0x0A, 0x0D}), 0x0B: "\n", 0x0C: "\n"}
+
+
 def storable(value):
-    """То же значение без знаков, которые Postgres не хранит: нулевой байт и половина эмодзи.
+    """То же значение без знаков, которые не хранит Postgres (нулевой байт, половина эмодзи) или
+    не принимает Excel (управляющие).
 
     1 такое письмо останавливало чтение ящика: запись падала, место чтения не сдвигалось (T62)."""
     if isinstance(value, str):
-        return value.replace("\0", "").encode("utf-8", "replace").decode()
+        return value.translate(CONTROL).encode("utf-8", "replace").decode()
     if isinstance(value, dict):
         return {key: storable(item) for key, item in value.items()}
     if isinstance(value, list):

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { workSum } from "../deals";
-import { today } from "../format";
+import { DAY_LAST, today } from "../format";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import type { Moved, Spread, WorkOf } from "../types";
@@ -192,6 +192,7 @@ export function TransferWindow(props: {
                   <input
                     type="date"
                     min={today()}
+                    max={DAY_LAST}
                     value={until}
                     onChange={(event) => setUntil(event.target.value)}
                   />

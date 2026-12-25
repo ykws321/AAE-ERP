@@ -39,6 +39,15 @@ export function today(now: Date = new Date()): string {
   return companyClock(now).toISOString().slice(0, 10);
 }
 
+// Границы даты, которую вводит человек; те же держит сервер (config/clock.py). С ними браузер
+// берёт в год 4 цифры, а не 6.
+export const DAY_FIRST = "2000-01-01";
+export const DAY_LAST = "2099-12-31";
+
+// Дата набрана целиком. По пути к «2026» поле отдаёт годы 0002, 0020 и 0202 (T62, круг 111).
+export const wholeDay = (day: string): boolean =>
+  day.length === 10 && day >= DAY_FIRST && day <= DAY_LAST;
+
 // День YYYY-MM-DD через days дней от day.
 export function shiftDay(day: string, days: number): string {
   const [year, month, date] = day.split("-").map(Number);

@@ -6,6 +6,7 @@ import { nameText } from "../dialogName";
 import { problemText } from "../hooks";
 import { t } from "../strings";
 import type { Client, ClientPage } from "../types";
+import { DAY_LAST, today } from "../format";
 import { ErrorLine, Modal, TextField } from "../ui";
 
 const STATUSES = ["", "in_progress", "waiting", "active", "refused"];
@@ -220,6 +221,9 @@ export default function ClientForm(props: {
           <TextField
             label={card.nextContact}
             type="date"
+            // Прежняя дата могла пройти: форма её показывает, а новая — от сегодня.
+            min={[client?.next_contact_on ?? "", today()].filter(Boolean).sort()[0]}
+            max={DAY_LAST}
             value={values.next_contact_on}
             onChange={set("next_contact_on")}
           />

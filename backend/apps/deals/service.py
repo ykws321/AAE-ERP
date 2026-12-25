@@ -48,6 +48,8 @@ User = get_user_model()
 # Роли, за которыми закрепляют сделку.
 OWNER_ROLES = (Role.MANAGER, Role.TEAM_LEAD, Role.SALES_HEAD)
 LIST_LIMIT = 50
+TASK_DAYS = 730  # срок задачи человек ставит от сегодня и не дальше 2 лет
+RETURN_DAYS = 180  # «заказ будет» и «отложить» — не дальше полугода
 # Компания написала первой: столько дней ждём ответа клиента, потом решает менеджер (D-259).
 CLIENT_DAYS = 3
 # Клиент отказался и пишет снова: раньше этого срока «жаль, спасибо» — ещё не новый лид (D-313).
@@ -797,7 +799,13 @@ def _parse_due(value) -> datetime:
         due = datetime.fromisoformat(str(value))
     except ValueError:
         raise ApiProblem(422, "bad_date") from None
-    return timezone.make_aware(due) if timezone.is_naive(due) else due
+    clock.real_day(due.date())
+    due = timezone.make_aware(due) if timezone.is_naive(due) else due
+    # Срок «вчера» — описка: в январе год часто остаётся прошлым, и дело сразу просрочено.
+    today = clock.day_start()
+    if not today <= due < today + timedelta(days=TASK_DAYS):
+        raise ApiProblem(422, "bad_due")
+    return due
 
 
 def add_task(user, deal_id: int, title: str, due_at, *, request=None) -> Task:
@@ -1787,13 +1795,9 @@ def order_placed(client_id: int, *, by: str = "order") -> Deal | None:
 
 
 def _day(value) -> date:
-    try:
-        day = date.fromisoformat(str(value))
-    except ValueError:
-        raise ApiProblem(422, "bad_date") from None
-    today = timezone.localdate()
-    if not today <= day <= today + timedelta(days=180):
-        raise ApiProblem(422, "bad_date")
+    day, today = clock.read_day(value), timezone.localdate()
+    if not today <= day <= today + timedelta(days=RETURN_DAYS):
+        raise ApiProblem(422, "bad_return_date")
     return day
 
 

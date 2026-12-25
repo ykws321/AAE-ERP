@@ -414,6 +414,17 @@ def test_letter_with_a_long_number_and_a_file_is_stored(client, staff, box):
     assert Message.objects.filter(remote_id=f"{number}#1", kind="file").exists()
 
 
+def test_no_control_sign_reaches_the_base_or_breaks_excel():
+    """1 знак «07» в имени клиента ронял выгрузку всего отчёта (T62, круг 111)."""
+    from openpyxl import Workbook
+
+    every = "".join(chr(code) for code in range(0x20))
+    clean = storable(f"Мука{every}соль")
+    assert clean == "Мука\t\n\n\n\rсоль"  # перенос строки Word и страницы — это перенос строки
+    Workbook().active.append([clean])
+    assert storable({"name": "Кафе\x07 Арай"}) == {"name": "Кафе Арай"}
+
+
 def test_storable_keeps_everything_but_the_signs_postgres_refuses():
     row = {"text": "Цена\0 5\n🙂", "half": "\ud83d", "list": ["а\0", 1, None], "data": b"\0"}
     assert storable(row) == {"text": "Цена 5\n🙂", "half": "?", "list": ["а", 1, None],

@@ -97,6 +97,7 @@ def test_wide_digits_become_plain_digits(client, manager):
         ({"email": "нет почты"}, 422, "bad_email"),
         ({"status": "vip"}, 422, "bad_status"),
         ({"next_contact_on": "05.12.2026"}, 422, "bad_date"),
+        ({"next_contact_on": "0026-12-05"}, 422, "bad_date"),
         ({"contacts": [{"phone": "позвонить позже"}]}, 422, "bad_phone"),
         ({"contacts": [{"phone": "8701"}]}, 422, "bad_phone"),
         # Номер и лишние цифры в 1 поле: система не угадывает, что имел в виду человек.

@@ -1,13 +1,14 @@
 """Раздел «Журнал действий»: записи с фильтрами и список сотрудников журнала."""
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import datetime
 
 from django.db.models import F, Q
 from ninja import Query, Router, Schema
 
 from apps.accounts.models import Role
 from apps.accounts.permissions import require_section
+from config.clock import Day
 from config.text import alphabet, record_number
 
 from . import service
@@ -92,8 +93,8 @@ class AuditFilter(Schema):
     q: str = ""
     # Коды действий, чьи русские подписи подошли под q: слова действий знает только экран.
     actions: str = ""
-    day_from: date | None = None
-    day_to: date | None = None
+    day_from: Day | None = None
+    day_to: Day | None = None
 
 
 def _ids(value) -> list[int]:

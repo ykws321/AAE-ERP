@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { FileText } from "lucide-react";
 import { getJson, postJson } from "../api";
 import { actPeriod, actStatus, actWaiting, defaultPeriod } from "../acts";
-import { DOT, today } from "../format";
+import { DAY_FIRST, DOT, today } from "../format";
 import { actsMoved, problemText, useAgain, useOnScreen } from "../hooks";
 import { fileLook } from "../links";
 import { t } from "../strings";
@@ -109,6 +109,7 @@ export default function ActPart(props: { clientId: number }) {
               type="date"
               required
               value={period.start}
+              min={DAY_FIRST}
               max={period.end}
               onChange={(event) => setPeriod({ ...period, start: event.target.value })}
             />

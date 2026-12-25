@@ -21,7 +21,7 @@ import { OpenClient, OpenDialog, OpenOrder, useViews, useStartView } from "../na
 import { seenValue, useKept, useSeen } from "../place";
 import { t } from "../strings";
 import type { AuditPerson, AuditRow } from "../types";
-import { Empty, Reading, SectionHead } from "../ui";
+import { DayField, Empty, Reading, SectionHead } from "../ui";
 import { ofView } from "../viewPage";
 
 const API = "/api/v1/audit";
@@ -213,24 +213,8 @@ export default function Audit({ me }: { me: Me }) {
         )}
         {/* Период — 1 выбор: обе даты переносятся на новую строку вместе. */}
         <div className="day-range">
-          <label className="day-field">
-            <span>{a.dayFrom}</span>
-            <input
-              type="date"
-              value={dayFrom}
-              max={dayTo || undefined}
-              onChange={(event) => setDayFrom(event.target.value)}
-            />
-          </label>
-          <label className="day-field">
-            <span>{a.dayTo}</span>
-            <input
-              type="date"
-              value={dayTo}
-              min={dayFrom || undefined}
-              onChange={(event) => setDayTo(event.target.value)}
-            />
-          </label>
+          <DayField label={a.dayFrom} value={dayFrom} max={dayTo} onChange={setDayFrom} />
+          <DayField label={a.dayTo} value={dayTo} min={dayFrom} onChange={setDayTo} />
         </div>
       </div>
       {(error || rows === null) && <Reading error={error} onRetry={retry} />}

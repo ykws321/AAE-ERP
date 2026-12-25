@@ -46,7 +46,6 @@ def test_setup_creates_the_platform_owner_and_logs_in(client, db):
     ("body", "status", "code"),
     [
         ({"email": "not-a-mail", "password": NEW_PASSWORD}, 422, "bad_email"),
-        ({"email": "ykws321@gmail.com\b", "password": NEW_PASSWORD}, 422, "bad_email"),
         ({"email": OWNER, "password": "short"}, 422, "weak_password"),
         ({"email": OWNER, "password": "1234567890123"}, 422, "weak_password"),
         ({"email": OWNER, "password": "owner@example.kz"}, 422, "weak_password"),
@@ -59,6 +58,16 @@ def test_bad_setup_is_refused(client, db, body, status, code):
     response = post_json(client, SETUP, body)
     assert (response.status_code, response.json()) == (status, {"error": code})
     assert User.objects.count() == 0
+
+
+def test_a_control_character_never_reaches_the_owner_address(client, db):
+    """Знак вставки из консоли глазами не виден: с ним адрес записан, а войти с ним нельзя.
+    Раньше CRM отказывала, с круга 111 T62 знак убирает разбор запроса."""
+    response = post_json(client, SETUP, {"email": f"{OWNER}\b", "password": NEW_PASSWORD})
+    assert (response.status_code, response.json()["email"]) == (200, OWNER)
+    assert User.objects.get().email == OWNER
+    client.logout()
+    assert do_login(client, email=OWNER, password=NEW_PASSWORD).status_code == 200
 
 
 def test_setup_needs_a_csrf_token(db):

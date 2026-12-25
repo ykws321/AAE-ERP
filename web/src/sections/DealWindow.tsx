@@ -484,6 +484,8 @@ export default function DealWindow(props: {
               <input
                 type="datetime-local"
                 required
+                min={`${today()}T00:00`}
+                max={`${shiftDay(today(), 729)}T23:59`}
                 value={due}
                 onChange={(event) => setDue(event.target.value)}
               />
@@ -703,6 +705,7 @@ function ReturnPart(props: {
               <input
                 type="date"
                 min={tomorrow}
+                max={shiftDay(tomorrow, 179)}
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
               />

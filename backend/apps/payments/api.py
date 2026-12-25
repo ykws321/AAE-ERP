@@ -6,6 +6,7 @@ from decimal import Decimal
 from ninja import Router, Schema
 
 from apps.accounts.permissions import require_action, require_section
+from config.clock import Day
 
 from . import service
 
@@ -54,13 +55,13 @@ class ChecksOut(Schema):
 class MarkIn(Schema):
     state: str
     method: str = ""
-    wait_until: date | None = None
+    wait_until: Day | None = None
     note: str | None = None  # нет — заметка прежняя
 
 
 @router.get("/checks", response=ChecksOut)
 @require_section("payments")
-def checks(request, day: date | None = None, scope: str = "day"):
+def checks(request, day: Day | None = None, scope: str = "day"):
     """Проверка оплат на день: перенесённые строки, затем отгрузки дня."""
     return service.checks(request.user, day=day, scope=scope)
 

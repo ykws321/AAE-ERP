@@ -12,7 +12,7 @@ import {
   shownRule,
   withKind,
 } from "../bonus";
-import { DOT, formatMoney } from "../format";
+import { DAY_FIRST, DAY_LAST, DOT, formatMoney } from "../format";
 import { freshText, problemText, useAgain } from "../hooks";
 import { useStep } from "../place";
 import { t } from "../strings";
@@ -343,6 +343,7 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
           <input
             type="month"
             value={from}
+            min={DAY_FIRST.slice(0, 7)}
             max={to}
             onChange={(event) => setFrom(event.target.value)}
           />
@@ -352,6 +353,7 @@ function TestBlock(props: { rules: BonusRule[]; today: string }) {
           <input
             type="month"
             value={to}
+            min={from}
             max={month}
             onChange={(event) => setTo(event.target.value)}
           />
@@ -706,6 +708,7 @@ export default function BonusGrids(props: { today: string; onClose: (changed: bo
                   type="month"
                   value={since}
                   min={props.today.slice(0, 7)}
+                  max={DAY_LAST.slice(0, 7)}
                   onChange={(event) => setSince(event.target.value)}
                 />
               </label>
