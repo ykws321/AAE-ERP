@@ -20,6 +20,7 @@ class ChannelOut(Schema):
 class PersonOut(Schema):
     id: int
     name: str
+    sees: bool
 
 
 class RecipientOut(Schema):
@@ -27,6 +28,7 @@ class RecipientOut(Schema):
     user_id: int
     name: str
     active: bool
+    sees: bool
     phone: str
     metrics: list[str]
     sent_on: date | None
@@ -38,6 +40,8 @@ class SampleOut(Schema):
     head: str
     lines: dict[str, str]
     foot: str
+    behind: str
+    from_onec: list[str]
 
 
 class StateOut(Schema):

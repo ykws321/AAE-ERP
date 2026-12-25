@@ -1639,6 +1639,8 @@ export interface SummaryRecipient {
   user_id: number;
   name: string;
   active: boolean;
+  // Видит ли человек числа компании в CRM. Прежний сервер поля не отдаёт.
+  sees?: boolean;
   phone: string;
   metrics: string[];
   sent_on: string | null;
@@ -1650,12 +1652,19 @@ export interface SummaryState {
   on: boolean;
   channel_id: number | null;
   channels: { id: number; title: string; working: boolean }[];
-  people: { id: number; name: string }[];
+  people: { id: number; name: string; sees?: boolean }[];
   metrics: string[];
   max: number;
   recipients: SummaryRecipient[];
   // Сводка за вчера по частям: пример в форме. Старый ответ сервера его не знает.
-  sample?: { head: string; lines: Record<string, string>; foot: string };
+  // behind: строка об остановке обмена, from_onec: числа, к которым она относится.
+  sample?: {
+    head: string;
+    lines: Record<string, string>;
+    foot: string;
+    behind?: string;
+    from_onec?: string[];
+  };
 }
 
 export interface TelegramOwn {

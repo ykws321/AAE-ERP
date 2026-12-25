@@ -8,8 +8,6 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.models import Role
-from apps.accounts.permissions import sections_of
 from apps.audit.service import record
 from apps.jobs import service as jobs
 from apps.reports import service as reports
@@ -21,8 +19,6 @@ from . import bot
 from .models import Link, Switch
 
 TOKEN = "telegram_bot_token"
-# Сводку получают руководители: РОП, директор, владелец платформы.
-ROLES = (Role.SALES_HEAD, Role.DIRECTOR, Role.PLATFORM_OWNER)
 CODE_MINUTES = 15
 POLL = "telegram.updates"
 SEND = "telegram.morning"
@@ -82,24 +78,19 @@ def set_on(user, on: bool, *, request=None) -> dict:
     return state()
 
 
-def _allowed(user) -> bool:
-    """Сводка — числа отчётов: роль руководителя и раздел «Отчёты» (S97)."""
-    return user.role in ROLES and "reports" in sections_of(user)
-
-
 def own(user) -> dict:
     """Профиль: можно ли привязать Telegram и что привязано."""
     link = Link.objects.filter(user=user).first()
     return {
         "on": is_on(),
-        "allowed": _allowed(user),
+        "allowed": summary.sees_company(user),
         "linked": bool(link and link.chat_id),
         "morning": link.morning if link else True,
     }
 
 
 def _need(user) -> None:
-    if not _allowed(user):
+    if not summary.sees_company(user):
         raise ApiProblem(403, "forbidden")
     if not is_on():
         raise ApiProblem(409, "telegram_off")
@@ -201,16 +192,18 @@ def morning(payload: dict | None = None) -> None:
     набором чисел. Числа считаются 1 раз на проход."""
     token = vault.get(TOKEN)
     now = timezone.localtime()
-    if not is_on() or not token or now.time() < summary.MORNING:
+    if not is_on() or not token or not summary.is_time(now):
         return
     today = now.date()
     day = today - timedelta(days=1)
     links = Link.objects.select_related("user").exclude(chat_id="").filter(morning=True)
     numbers = None
     for link in links.exclude(sent_on=today).order_by("pk"):  # порядок рассылки — постоянный
-        if not link.user.is_active or not _allowed(link.user):
+        if not link.user.is_active or not summary.sees_company(link.user):
             continue
         numbers = reports.morning(day) if numbers is None else numbers
+        if summary.must_wait(now, link.metrics, numbers):
+            continue
         try:
             _send(token, link.chat_id, summary.text(day, link.metrics, numbers))
         except bot.BotError as problem:

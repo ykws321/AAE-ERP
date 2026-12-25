@@ -129,9 +129,9 @@ MUTATIONS = [
     ),
     ("apps/reports/service.py", '    if "reports" not in sections_of(user):', "    if False:"),
     (
-        "apps/telegram/service.py",
-        'return user.role in ROLES and "reports" in sections_of(user)',
-        "return user.role in ROLES",
+        "apps/summary/service.py",
+        'return user.role in HEADS and "reports" in sections_of(user)',
+        "return user.role in HEADS",
     ),
     (
         "apps/accounts/service.py",
@@ -912,8 +912,8 @@ MUTATIONS = [
     ),
     (
         "apps/telegram/service.py",
-        "    if not is_on() or not token or now.time() < summary.MORNING:",
-        "    if not token or now.time() < summary.MORNING:",
+        "    if not is_on() or not token or not summary.is_time(now):",
+        "    if not token or not summary.is_time(now):",
     ),
     # Маржа 1С (S58, D-103): выручка без НДС, проведённый документ, окно, связь по БИН.
     # Прогноз месяца (D-104): база по вчера.
@@ -1020,8 +1020,8 @@ MUTATIONS = [
     ),
     (
         "apps/summary/service.py",
-        "    if not switch.on or switch.channel_id is None or now.time() < MORNING:",
-        "    if switch.channel_id is None or now.time() < MORNING:",
+        "    if not switch.on or switch.channel_id is None or not is_time(now):",
+        "    if switch.channel_id is None or not is_time(now):",
     ),
     (
         "apps/summary/service.py",

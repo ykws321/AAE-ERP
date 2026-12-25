@@ -7,7 +7,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.accounts.models import Role
+from apps.accounts.models import Role, SectionOff
 from apps.agent import runner
 from apps.agent import service as agent
 from apps.audit.models import AuditLog
@@ -15,6 +15,7 @@ from apps.channels import service as channels
 from apps.channels.models import Channel, Dialog, Message, Stop
 from apps.clients.models import Client, Contact
 from apps.deals.models import Deal
+from apps.onec.models import SyncRun
 from apps.orders.models import Order
 from apps.plans.models import Line, Plan
 from apps.summary import service
@@ -187,6 +188,83 @@ def test_morning_summary_from_company_number(staff, line, gw, monkeypatch):  # n
     moment["now"] = timezone.make_aware(datetime(2026, 12, 3, 8, 5))
     service.morning({})
     assert len(summaries()) == 4 and Dialog.objects.filter(is_staff=True).count() == 2
+
+
+def exchange(finished):
+    """Последний прогон 1С закончен в это время."""
+    SyncRun.objects.all().delete()
+    SyncRun.objects.create(run="r1")
+    SyncRun.objects.update(started_at=finished, finished_at=finished)
+
+
+def test_stopped_exchange_is_named_and_waited_for(staff, line, gw, monkeypatch):  # noqa: F811
+    """Обмен с 1С стоял с вечера, и «Отгружено: 0 ₸» читалось как день без продаж (T62)."""
+    recipient(staff, "head", HEAD_PHONE, ["leads", "dialogs"])
+    recipient(staff, "director", DIRECTOR_PHONE)
+    turn_on(line)
+    exchange(timezone.make_aware(datetime(2026, 12, 1, 17, 30)))
+    moment = {"now": timezone.make_aware(datetime(2026, 12, 2, 8, 5))}
+    clock(monkeypatch, moment)
+    service.morning({})
+    [head] = summaries()  # лиды и обращения от 1С не зависят: ждать нечего
+    assert head.dialog.phone == HEAD_PHONE and "Обмен" not in head.text
+    moment["now"] = timezone.make_aware(datetime(2026, 12, 2, 9, 59))
+    service.morning({})
+    assert len(summaries()) == 1
+    assert service.troubles() == []  # сводка ждёт, это не отказ
+    moment["now"] = timezone.make_aware(datetime(2026, 12, 2, 10, 0))
+    service.morning({})
+    director = summaries()[1]
+    assert director.text.splitlines()[-2:] == [
+        "Обмен с 1С стоит с 01.12.2026 17:30: отгрузки, оплаты и долг неполные.",
+        "Подробно — «Отчёты» в CRM.",
+    ]
+
+
+def test_exchange_that_caught_up_says_nothing(staff, line, gw, monkeypatch):  # noqa: F811
+    recipient(staff, "director", DIRECTOR_PHONE)
+    turn_on(line)
+    exchange(timezone.make_aware(datetime(2026, 12, 1, 23, 59)))
+    moment = {"now": timezone.make_aware(datetime(2026, 12, 2, 8, 20))}
+    clock(monkeypatch, moment)
+    service.morning({})
+    assert summaries() == []
+    # Обмен прошёл после полуночи и снова встал: вчерашний день CRM знает целиком.
+    exchange(timezone.make_aware(datetime(2026, 12, 2, 0, 0)))
+    service.morning({})
+    [director] = summaries()
+    assert "Отгружено: 0\u00a0₸" in director.text and "Обмен" not in director.text
+
+
+def test_no_summary_at_night(staff, line, gw, monkeypatch):  # noqa: F811
+    """ПК включили вечером, и сводка уходила людям ночью (T62)."""
+    recipient(staff, "director", DIRECTOR_PHONE)
+    turn_on(line)
+    moment = {"now": timezone.make_aware(datetime(2026, 12, 2, 20, 0))}
+    clock(monkeypatch, moment)
+    service.morning({})
+    assert summaries() == [] and Recipient.objects.get().sent_on is None
+    moment["now"] = timezone.make_aware(datetime(2026, 12, 2, 19, 59))
+    service.morning({})
+    assert len(summaries()) == 1
+
+
+def test_console_names_people_who_do_not_see_company_numbers(client, staff, line):  # noqa: F811
+    """Сводку получает любой сотрудник (D-100). Консоль говорит, кому эти числа в CRM закрыты."""
+    recipient(staff, "m1", HEAD_PHONE)
+    recipient(staff, "director", DIRECTOR_PHONE)
+    chat.login(client, staff["boss"])
+
+    def seen(part, key):
+        return {row[key]: row["sees"] for row in client.get(STATE).json()[part]}
+
+    m1, director = staff["m1"].pk, staff["director"].pk
+    assert seen("recipients", "user_id") == {m1: False, director: True}
+    people = seen("people", "id")
+    assert (people[m1], people[director], people[staff["head"].pk]) == (False, True, True)
+    SectionOff.objects.create(user=staff["director"], code="reports")
+    assert seen("recipients", "user_id") == {m1: False, director: False}
+    assert client.get(STATE).json()["sample"]["behind"] == ""
 
 
 def test_plan_line_follows_the_plan(staff, line, monkeypatch):  # noqa: F811

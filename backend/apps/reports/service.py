@@ -1594,7 +1594,10 @@ def make_analysis(user, *, request=None) -> dict:
 
 def morning(day) -> dict:
     """Числа утренней сводки за день (S55, S56): отгрузки, оплаты, лиды, новые клиенты,
-    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога."""
+    обращения, просроченный долг на сегодня и план месяца по этот день. Числа — из каталога.
+
+    onec_since: обмен с 1С встал раньше конца этого дня, и часть его продаж CRM не знает."""
+    since = onec.silent_since()
     shipped = orders.shipped_between(day, day)
     paid = orders.paid_between(day, day)
     facts = _month_facts(day)
@@ -1613,6 +1616,7 @@ def morning(day) -> dict:
         "plan_sum": target or None,
         "plan_fact": fact,
         "plan_completion": m.completion(fact, target),
+        "onec_since": since if since and timezone.localdate(since) <= day else None,
     }
 
 
