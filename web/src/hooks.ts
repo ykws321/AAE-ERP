@@ -27,6 +27,24 @@ export function problemText(problem: unknown): string {
   return errorText(moved ? "order_stage" : problem.code);
 }
 
+// Запись не открылась. Чужую и удалённую сервер не различает: слова говорят об обеих (T73).
+export function cardFault(problem: unknown, notYours: string = t.errors.not_found): string {
+  const code = problem instanceof ApiError ? problem.code : "";
+  if (code === "forbidden") return t.cardLink.noAccess;
+  return code === "not_found" ? notYours : problemText(problem);
+}
+
+// Ответ, который повтор не изменит: кнопка «Повторить» рядом с ним обещала бы другой.
+const FINAL: string[] = [
+  t.cardLink.noAccess,
+  t.errors.not_found,
+  t.errors.client_merged,
+  t.orders.notYours,
+  t.deals.notYours,
+  t.claims.notYours,
+];
+export const isFinal = (text: string) => FINAL.includes(text);
+
 // Отказы «этот шаг уже сделан»: пока окно стояло открытым, его сделал другой человек или другая
 // вкладка (T62, D-213).
 const STEP_GONE = [
@@ -273,19 +291,24 @@ export function useList<Item, Data extends Page<Item>>(
 }
 
 // Экран очереди узнаёт о новом сам (D-211): раз в минуту, при возврате во вкладку и когда
-// появилась сеть. Открыто окно или человек печатает — экран под рукой не меняется.
+// появилась сеть. Открыто окно или человек печатает — экран под рукой не меняется. Закрыли запись,
+// открытую поверх раздела (заказ по ссылке, карточка клиента), — строка в списке уже другая (T73).
 export const PULSE_MS = 60_000;
 // Отчёт считается дольше очереди и нужен реже: раз в 10 минут.
 export const SLOW_PULSE_MS = 600_000;
+const free = () => !document.hidden && navigator.onLine && !handsBusy();
 export function usePulse(refresh: () => void, every = PULSE_MS) {
   const latest = useRef(refresh);
   useEffect(() => {
     latest.current = refresh;
   });
+  useCardClosed(() => {
+    if (every === PULSE_MS && free()) latest.current();
+  });
   useEffect(() => {
     let last = Date.now();
     const beat = () => {
-      if (document.hidden || !navigator.onLine || handsBusy()) return;
+      if (!free()) return;
       last = Date.now();
       latest.current();
     };

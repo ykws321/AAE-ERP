@@ -109,6 +109,11 @@ WAREHOUSES = ("Catalog_Склады", "Catalog_Склады", ["Ref_Key"],
               ["Ref_Key", "DeletionMark", "Code", "Description"], None)  # fmt: skip
 STOCK = "AccountingRegister_Типовой_Остатки"
 STOCK_ACCOUNTS = ("1310", "1320", "1330")
+# Долг покупателей (T71, D-316): тот же срез по счетам расчётов, что у акта сверки, субконто 1 —
+# контрагент. Аванс (3510) стоит в 1С с минусом и уменьшает долг. Тестовая база: 1 833 строки
+# за 0,3 с. Строка пропала из среза — клиент в расчёте.
+DEBTS = "AccountingRegister_Типовой_Долги"
+DEBT_ACCOUNTS = printer.ACT_ACCOUNTS
 GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -127,7 +132,7 @@ def odata_path(path: str, query: dict, safe: str = "/()") -> str:
     return urllib.parse.quote(path, safe=safe) + "?" + tail
 
 
-def stock_path(accounts: list[str]) -> str:
+def balance_path(accounts: list[str]) -> str:
     """Адрес среза остатков по счетам. Ключ счёта — GUID; кавычка в условии удвоена."""
     for key in accounts:
         if not GUID.match(key):
@@ -155,40 +160,57 @@ def stock_records(rows: list[dict]) -> list[dict]:
     return [{"key": key, "data": data} for key, data in out.items()]
 
 
-def read_stock(get_json, sink, *, sleep=None, log=print) -> list[str]:
-    """Склады и остатки товаров целиком. Отдаёт сущности, прочитанные целиком.
+def debt_records(rows: list[dict]) -> list[dict]:
+    """Строки среза → записи «контрагент — сальдо». Договоры и счета контрагента складываются."""
+    out: dict[str, dict] = {}
+    for item in rows:
+        if not str(item.get("ExtDimension1_Type", "")).endswith("Catalog_Контрагенты"):
+            continue
+        key = item["ExtDimension1"]
+        record = out.setdefault(key, {"Контрагент_Key": key, "Сумма": 0})
+        record["Сумма"] = round(record["Сумма"] + (item.get("СуммаBalance") or 0), 2)
+    return [{"key": key, "data": data} for key, data in out.items()]
 
-    В плане счетов нет счетов товаров — остатки не читаются, журнал называет причину."""
+
+def read_balance(get_json, sink, entity, codes, records_of, what, *, log=print) -> list[str]:
+    """Срез регистра «Типовой» по счетам codes целиком. Отдаёт сущности, прочитанные целиком.
+
+    В плане счетов нет этих счетов — срез не читается, журнал называет причину."""
+    where = " or ".join(f"Code eq '{code}'" for code in codes)
+    data, _ = get_json(
+        odata_path(
+            "ChartOfAccounts_Типовой",
+            {"$format": "json", "$select": "Ref_Key,Code", "$filter": where},
+        )
+    )
+    accounts = sorted(row["Ref_Key"] for row in data.get("value", []))
+    if not accounts:
+        log(f"  {what}: в плане счетов 1С нет счетов {', '.join(codes)}. {what} не прочитаны.")
+        return []
+    data, seconds = get_json(balance_path(accounts))
+    if seconds > SLOW_SECONDS:
+        raise Stop(
+            f"1С ответила за {seconds:.1f} с. Предел {SLOW_SECONDS:.0f} с. Чтение остановлено."
+        )
+    records = records_of(data.get("value", []))
+    log(f"  {entity}: записи {len(records)}, {seconds:.2f} с")
+    for start in range(0, len(records), PAGE):
+        sink(entity, records[start : start + PAGE], "")
+    return [entity]
+
+
+def read_stock(get_json, sink, *, sleep=None, log=print) -> list[str]:
+    """Склады, остатки товаров и долги покупателей целиком: они меняются за день."""
     sleep = sleep or time.sleep
     entity, path, key_fields, fields, _ = WAREHOUSES
     for records in read_entity(get_json, path, key_fields, fields, sleep=sleep, log=log):
         sink(entity, records, "")
     done = [entity]
     sleep(PAUSE_SECONDS)
-    codes = " or ".join(f"Code eq '{code}'" for code in STOCK_ACCOUNTS)
-    data, _ = get_json(
-        odata_path(
-            "ChartOfAccounts_Типовой",
-            {"$format": "json", "$select": "Ref_Key,Code", "$filter": codes},
-        )
-    )
-    accounts = sorted(row["Ref_Key"] for row in data.get("value", []))
-    if not accounts:
-        log(
-            f"  Остатки: в плане счетов 1С нет счетов {', '.join(STOCK_ACCOUNTS)}."
-            " Остатки не прочитаны."
-        )
-        return done
-    data, seconds = get_json(stock_path(accounts))
-    if seconds > SLOW_SECONDS:
-        raise Stop(
-            f"1С ответила за {seconds:.1f} с. Предел {SLOW_SECONDS:.0f} с. Чтение остановлено."
-        )
-    records = stock_records(data.get("value", []))
-    log(f"  {STOCK}: записи {len(records)}, {seconds:.2f} с")
-    for start in range(0, len(records), PAGE):
-        sink(STOCK, records[start : start + PAGE], "")
-    return [*done, STOCK]
+    done += read_balance(get_json, sink, STOCK, STOCK_ACCOUNTS, stock_records, "Остатки", log=log)
+    sleep(PAUSE_SECONDS)
+    done += read_balance(get_json, sink, DEBTS, DEBT_ACCOUNTS, debt_records, "Долги", log=log)
+    return done
 
 
 def page_path(path: str, fields: list[str], order: list[str], skip: int, where: str = "") -> str:

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson } from "../api";
 import type { Me } from "../api";
-import { problemText, useAgain } from "../hooks";
+import { cardFault, useAgain } from "../hooks";
 import type { Client } from "../types";
 import { Reading } from "../ui";
 import ClientCard from "./ClientCard";
@@ -21,7 +21,7 @@ export default function ClientWindow(props: { me: Me; clientId: number; onClose:
         setClient(data);
         setError("");
       })
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setError(cardFault(problem)));
     return () => {
       active = false;
     };
@@ -31,6 +31,7 @@ export default function ClientWindow(props: { me: Me; clientId: number; onClose:
     <ClientCard
       me={me}
       client={client}
+      card={{ kind: "client", id: clientId }}
       reading={<Reading error={error} onRetry={retry} />}
       canEdit={me.actions.includes("clients.edit")}
       canUndo={me.actions.includes("clients.merge")}

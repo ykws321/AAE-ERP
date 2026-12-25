@@ -19,6 +19,7 @@ import {
 import {
   afterMove,
   freshText,
+  cardFault,
   problemText,
   useAgain,
   useCardClosed,
@@ -92,7 +93,7 @@ export default function DealWindow(props: {
         if (active) show(data);
       })
       .catch((problem) => {
-        if (active) setError(problemText(problem));
+        if (active) setError(cardFault(problem, t.deals.notYours));
       });
     return () => {
       active = false;
@@ -158,7 +159,7 @@ export default function DealWindow(props: {
   const close = () => props.onClose(changed);
   if (!deal) {
     return (
-      <Modal title={t.deals.window} wide onClose={close}>
+      <Modal title={t.deals.window} card={{ kind: "deal", id: props.dealId }} wide onClose={close}>
         <Reading error={error} onRetry={retry} />
       </Modal>
     );
@@ -255,7 +256,12 @@ export default function DealWindow(props: {
   );
 
   return (
-    <Modal title={nameText(deal.client)} wide onClose={close}>
+    <Modal
+      title={nameText(deal.client)}
+      card={{ kind: "deal", id: props.dealId }}
+      wide
+      onClose={close}
+    >
       <p className="card-line">
         <span className="badge">{t.dealFunnels[deal.funnel] ?? deal.funnel}</span>
         {deal.source && <span className="badge">{t.dealSources[deal.source] ?? deal.source}</span>}

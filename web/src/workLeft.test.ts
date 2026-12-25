@@ -117,7 +117,7 @@ it("shows the open work as soon as the employee is unticked and hands it over", 
   });
   await click([...document.querySelectorAll<HTMLElement>("button.primary")].at(-1));
   expect(asked).toContain('POST /api/v1/deals/work/7/transfer {"to_id":8}');
-  await click([...document.querySelectorAll<HTMLElement>(".modal-head button")].at(-1));
+  await click([...document.querySelectorAll<HTMLElement>(".modal-head button:last-of-type")].at(-1));
   expect(text()).not.toContain(t.access.workLeft); // передали — строка ушла, окно сотрудника на месте
   expect(working()).toBeTruthy();
 });

@@ -20,7 +20,7 @@ async function back() {
 }
 function go(section: string, view = "", moved = true) {
   m.writePlace({ section, view }, moved);
-  screen = window.location.hash;
+  screen = m.placeHash({ section, view });
 }
 
 beforeEach(async () => {
@@ -54,6 +54,25 @@ describe("адрес", () => {
     );
     for (const wrong of ["", "#", "#/", "#clients", "#/clients/risk/7", "#/Клиенты", "#/a b"])
       expect(m.readPlace(wrong)).toBeNull();
+  });
+
+  test("запись в адресе — вид и номер, без имени и телефона (T73)", () => {
+    const order = { kind: "order", id: 325 } as const;
+    const place = { section: "orders", view: "list", card: order };
+    expect(m.readPlace("#/orders/list/order-325")).toEqual(place);
+    expect(m.placeHash(place)).toBe("#/orders/list/order-325");
+    expect(m.readPlace("#/clients/client-7")).toEqual({
+      ...{ section: "clients", view: "", card: { kind: "client", id: 7 } },
+    });
+    // Ссылка ведёт в раздел записи: коллега открывает её не с того места, где стоял я.
+    window.history.replaceState(null, "", "/?a=1#/my_day/all");
+    const start = `${window.location.origin}/#/`;
+    expect(m.cardLink(order)).toBe(`${start}orders/order-325`);
+    expect(m.cardLink({ kind: "client", id: 7 })).toBe(`${start}clients/client-7`);
+    expect(m.cardLink({ kind: "deal", id: 5 })).toBe(`${start}clients/deal-5`);
+    expect(m.cardLink({ kind: "claim", id: 3 })).toBe(`${start}claims/claim-3`);
+    const wrong = ["order-0", "order-07", "order-1234567890", "order-", "order-7/8", "user-7"];
+    for (const card of wrong) expect(m.readPlace(`#/orders/list/${card}`)).toBeNull();
   });
 
   test("переход человека — новая запись, уточнение раздела — та же", () => {
@@ -140,6 +159,256 @@ describe("«Назад»", () => {
     expect(visits).toEqual([]);
     await back();
     expect(visits).toEqual(["#/my_day/all"]);
+  });
+});
+
+// Открытая запись стоит в адресе (T73, D-315): её ссылку отправляют коллеге.
+describe("запись в адресе", () => {
+  const order = { kind: "order", id: 325 } as const;
+  const client = { kind: "client", id: 7 } as const;
+  const hash = () => window.location.hash;
+  // Каркас открывает запись, которую назвал адрес: окно встаёт поверх места.
+  const opened: string[] = [];
+  const shellOpens = () => {
+    stop?.();
+    stop = m.watchBack((place) => {
+      const card = place?.card ? m.takeCard() : null;
+      const next = place ? m.placeHash({ ...place, card: undefined }) : "";
+      const other = next !== screen;
+      screen = next;
+      if (other) visits.push(next);
+      if (card) {
+        opened.push(`${card.kind}-${card.id}`);
+        m.openLayer(() => undefined, card);
+      }
+      return other || card !== null;
+    });
+  };
+  beforeEach(() => {
+    opened.length = 0;
+    shellOpens();
+    go("orders", "list");
+  });
+
+  test("окно ставит номер в адрес, крестик и «Назад» убирают", async () => {
+    const close = m.openLayer(() => undefined, order);
+    expect(hash()).toBe("#/orders/list/order-325");
+    close();
+    expect(hash()).toBe("#/orders/list");
+    m.openLayer(() => undefined, order);
+    await back();
+    expect([hash(), opened, visits]).toEqual(["#/orders/list", [], []]);
+  });
+
+  test("вопрос поверх заказа адрес не меняет, карточка клиента — меняет и возвращает", async () => {
+    m.openLayer(() => undefined, order);
+    const ask = m.openLayer(() => undefined);
+    expect(hash()).toBe("#/orders/list/order-325");
+    ask();
+    const card = m.openLayer(() => undefined, client);
+    expect(hash()).toBe("#/orders/list/client-7");
+    card();
+    expect(hash()).toBe("#/orders/list/order-325");
+    m.openLayer(() => undefined, client);
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list/order-325", []]);
+  });
+
+  test("раздел уточнил представление под окном: запись остаётся в адресе", () => {
+    m.openLayer(() => undefined, order);
+    go("orders", "mine", false);
+    expect(hash()).toBe("#/orders/mine/order-325");
+  });
+
+  test("«Вперёд» открывает запись снова, «Назад» её закрывает", async () => {
+    m.openLayer(() => undefined, order);
+    await back();
+    window.history.forward();
+    await settle();
+    expect([hash(), opened]).toEqual(["#/orders/list/order-325", ["order-325"]]);
+    await back();
+    expect([hash(), opened.length, visits]).toEqual(["#/orders/list", 1, []]);
+    await back();
+    expect(visits).toEqual(["#/my_day/all"]);
+  });
+
+  test("меню окна заняло свою запись, окно закрыли крестиком: «Назад» его не открывает", async () => {
+    const close = m.openLayer(() => undefined, order);
+    m.openLayer(() => undefined)();
+    close();
+    expect(hash()).toBe("#/orders/list");
+    await back();
+    expect([opened, visits]).toEqual([[], ["#/my_day/all"]]);
+  });
+
+  test("из закрытого заказа ушли в другой раздел: «Назад» ведёт к списку без записи", async () => {
+    const close = m.openLayer(() => undefined, order);
+    m.openLayer(() => undefined)();
+    close();
+    go("claims", "work");
+    await back();
+    expect([hash(), opened, visits]).toEqual(["#/orders/list", [], ["#/orders/list"]]);
+  });
+
+  test("запись закрытого окна занял другой заказ: его «Вперёд» открывает", async () => {
+    const close = m.openLayer(() => undefined, client);
+    m.openLayer(() => undefined)();
+    close();
+    await back();
+    go("orders", "list");
+    m.openLayer(() => undefined, order);
+    await back();
+    window.history.forward();
+    await settle();
+    expect(opened).toEqual(["order-325"]);
+  });
+
+  test("ссылку вставили в открытую CRM: окна закрылись, запись открыта в своём разделе", async () => {
+    const close = vi.fn();
+    m.openLayer(close, order);
+    window.location.hash = "#/clients/client-7";
+    await settle();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect([hash(), opened, visits]).toEqual(["#/clients/client-7", ["client-7"], ["#/clients"]]);
+    await back();
+    expect(hash()).toBe("#/clients");
+  });
+
+  test("та же ссылка ещё раз открывает запись, а не закрывает её", async () => {
+    m.openLayer(() => undefined, order);
+    window.location.hash = "#/orders/order-325";
+    await settle();
+    expect(opened).toEqual(["order-325"]);
+  });
+
+  test("обновление страницы: запись на месте, «Назад» закрывает её 1 раз", async () => {
+    m.openLayer(() => undefined, order);
+    m.openLayer(() => undefined); // вопрос: его запись помнит тот же заказ
+    stop?.();
+    vi.resetModules();
+    m = await import("./place");
+    shellOpens();
+    expect(m.takeCard()).toEqual(order);
+    expect(hash()).toBe("#/orders/list");
+    const before = window.history.length;
+    m.openLayer(() => undefined, order);
+    go("orders", "list", false);
+    expect([hash(), window.history.length]).toEqual(["#/orders/list/order-325", before]);
+    await back();
+    expect([hash(), opened]).toEqual(["#/orders/list", []]);
+    await back();
+    expect(visits).toEqual(["#/my_day/all"]);
+  });
+
+  test.each([client, { kind: "order", id: 326 } as const, { kind: "client", id: 325 } as const])(
+    "обновление страницы на %o поверх заказа: «Назад» возвращает заказ",
+    async (top) => {
+      m.openLayer(() => undefined, order);
+      m.openLayer(() => undefined, top);
+      stop?.();
+      vi.resetModules();
+      m = await import("./place");
+      shellOpens();
+      expect(m.takeCard()).toEqual(top);
+      m.openLayer(() => undefined, top);
+      go("orders", "list", false);
+      await back();
+      expect([hash(), opened]).toEqual(["#/orders/list/order-325", ["order-325"]]);
+      await back();
+      expect([hash(), opened.length]).toEqual(["#/orders/list", 1]);
+    },
+  );
+
+  test("обновили страницу, закрыли заказ крестиком: «Назад» его не открывает", async () => {
+    m.openLayer(() => undefined, order);
+    m.openLayer(() => undefined)(); // меню окна закрыто, его запись помнит тот же заказ
+    stop?.();
+    vi.resetModules();
+    m = await import("./place");
+    shellOpens();
+    m.openLayer(() => undefined, m.takeCard()!)();
+    expect(hash()).toBe("#/orders/list");
+    await back();
+    expect([opened, visits]).toEqual([[], ["#/my_day/all"]]);
+  });
+
+  test("одну запись закрыли, следующую открыли на её месте: «Вперёд» открывает следующую", async () => {
+    m.openLayer(() => undefined, order)();
+    m.openLayer(() => undefined, client);
+    await back();
+    window.history.forward();
+    await settle();
+    expect(opened).toEqual(["client-7"]);
+  });
+
+  test("ту же запись закрыли крестиком раньше: «Вперёд» всё равно её открывает", async () => {
+    m.openLayer(() => undefined, order)();
+    go("claims", "work");
+    m.openLayer(() => undefined, order);
+    await back();
+    window.history.forward();
+    await settle();
+    expect(opened).toEqual(["order-325"]);
+  });
+
+  test("окно показало другую запись: адрес называет её", async () => {
+    const root = createRoot(document.createElement("div"));
+    const show = (id: number) => act(async () => root.render(createElement(Window, { id })));
+    function Window({ id }: { id: number }) {
+      m.useLayer(true, () => undefined, 0, { kind: "order", id });
+      return null;
+    }
+    await show(1);
+    expect(hash()).toBe("#/orders/list/order-1");
+    await show(2);
+    expect(hash()).toBe("#/orders/list/order-2");
+    await act(async () => root.unmount());
+    expect(hash()).toBe("#/orders/list");
+  });
+
+  test("ту же запись открыли снова после крестика: «Вперёд» её открывает", async () => {
+    m.openLayer(() => undefined, order)();
+    m.openLayer(() => undefined, order);
+    await back();
+    window.history.forward();
+    await settle();
+    expect(opened).toEqual(["order-325"]);
+  });
+
+  describe("пока экран заблокирован, нажали «Вперёд»", () => {
+    beforeEach(async () => {
+      go("claims", "work");
+      await back();
+      stop?.();
+      window.history.forward();
+      await settle();
+      expect(hash()).toBe("#/claims/work");
+      shellOpens();
+      screen = "#/claims/work";
+    });
+
+    test("после входа «Назад» закрывает окно", async () => {
+      const close = vi.fn();
+      m.openLayer(close, client);
+      await back();
+      expect([hash(), close.mock.calls.length]).toEqual(["#/claims/work", 1]);
+    });
+
+    test("после входа место помнит прокрутку", async () => {
+      m.leavePlace(70);
+      go("chat");
+      await back();
+      expect([hash(), m.seenTop()]).toEqual(["#/claims/work", 70]);
+    });
+  });
+
+  test("экран заблокирован: адрес помнит запись, вход её вернёт", () => {
+    const close = m.openLayer(() => undefined, order);
+    stop?.();
+    close();
+    expect(hash()).toBe("#/orders/list/order-325");
+    expect(m.takeCard()).toEqual(order);
+    expect(m.takeCard()).toBeNull();
   });
 });
 

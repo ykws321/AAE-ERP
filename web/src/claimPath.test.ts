@@ -362,7 +362,7 @@ test("«Мой день»: ответ клиенту и задача прете�
   expect(answer.textContent).toContain("Мак");
   await act(async () => answer.click());
   expect(titles()).toEqual(["Претензия № 4"]);
-  await act(async () => document.querySelector<HTMLButtonElement>(".modal-head button")!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>(".modal-head button:last-of-type")!.click());
   const own = rows.find((item) => !item.textContent!.includes(t.claims.decisions.return))!;
   await act(async () => own.click());
   expect(titles()).toEqual(["Претензия № 4"]);

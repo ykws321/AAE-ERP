@@ -119,6 +119,9 @@ CHECKS = {
     "stock_short": "approval",
     # Складам 1С не задан режим документов: остаток не считается (S35, D-113).
     "stock_no_modes": "info",
+    # По 1С клиент должен больше, чем по заказам CRM: старый долг или продажа мимо CRM (T71).
+    # Заказ он не держит: держать ли, решает владелец (D-316).
+    "onec_debt": "info",
 }
 CANCEL_REASONS = ("client_refused", "no_product", "price", "duplicate", "mistake", "other")
 DOC_KINDS = (File.Kind.INVOICE, File.Kind.WAYBILL, File.Kind.OTHER)
@@ -403,12 +406,20 @@ def left_of(order: Order) -> Decimal:
 
 
 def debt(client_id: int, *, exclude: int | None = None) -> dict:
-    """Долг и просрочка клиента по заказам CRM. Долг из 1С CRM не читает (T71)."""
+    """Долг и просрочка клиента по заказам CRM. Долг по 1С — onec_debt (T71)."""
     rows = _unpaid(client_id, exclude=exclude)
     late = rows.filter(due_on__lt=timezone.localdate())
     total = sum(map(left_of, rows), Decimal(0))
     late_sum = sum(map(left_of, late), Decimal(0))
     return {"debt": total, "overdue": late_sum, "overdue_orders": late.count()}
+
+
+def onec_debt(client_id: int) -> dict:
+    """Долг клиента по 1С (T71, D-316): сальдо каждой базы и время, на которое оно верно.
+    Минус — аванс клиента. 1С о долге молчит — пусто."""
+    found = ledger.debts([client_id]).get(client_id, {})
+    return {"onec_debt": found.get(Base.MAIN), "onec_debt_second": found.get(Base.SECOND),
+            "onec_debt_at": onec.last_read_at() if found else None}  # fmt: skip
 
 
 # ---------- Строки и цены ----------
@@ -643,6 +654,12 @@ def run_checks(order: Order) -> list[dict]:
     if owed["overdue_orders"]:
         found.append({"code": "overdue", "orders": owed["overdue_orders"],
                       "sum": str(owed["overdue"])})  # fmt: skip
+    book = onec_debt(order.client_id)
+    sums = [value for value in (book["onec_debt"], book["onec_debt_second"]) if value is not None]
+    if sums and max(sums) > owed["debt"]:
+        read_at = book["onec_debt_at"]
+        found.append({"code": "onec_debt", "sum": str(max(sums)),
+                      "at": read_at.isoformat() if read_at else None})  # fmt: skip
     if lines:
         # Остаток 1С (S03) минус резерв других заказов (S35). Среза нет — склад подтвердит сборку.
         state = catalog.stock_state()
@@ -2539,6 +2556,7 @@ def client_summary(user, client_id: int) -> dict:
         "client_name": client.name,
         "terms": terms_view(terms),
         **owed,
+        **onec_debt(client.pk),
         "free_limit": free,
         "orders": [row_out(row) for row in last],
         # Сколько всего: экран показывает последние и раскрывает остальные (T62, круг 66).

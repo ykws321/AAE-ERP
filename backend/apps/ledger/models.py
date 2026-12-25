@@ -25,6 +25,9 @@ class Counterparty(models.Model):
         "clients.Client", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     is_active = models.BooleanField(default=True)
+    # Сальдо расчётов в 1С (T71): плюс — покупатель должен, минус — его аванс. 1С долгов не
+    # прислала — пусто: это не «должен 0».
+    owed = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
     # Ответ человека сильнее БИН: обмен с 1С связь не снимает.
     decision = models.CharField(max_length=4, choices=Decision.choices, blank=True, default="")
     decided_by = models.ForeignKey(

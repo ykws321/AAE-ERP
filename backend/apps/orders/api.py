@@ -153,6 +153,10 @@ class ClientOrdersOut(Schema):
     debt: Decimal
     overdue: Decimal
     overdue_orders: int
+    # Сальдо расчётов в каждой базе 1С (T71): минус — аванс клиента, None — 1С о нём молчит.
+    onec_debt: Decimal | None
+    onec_debt_second: Decimal | None
+    onec_debt_at: datetime | None
     # Лимит минус долг; условий клиента нет — None (A-035).
     free_limit: Decimal | None
     orders: list[RowOut]

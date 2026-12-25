@@ -9,7 +9,7 @@ import { ApiError } from "./api";
 import type { Me } from "./api";
 import App from "./App";
 import { CardTurn, OpenClient } from "./nav";
-import { mainAction, windowActions } from "./orders";
+import { mainAction, money, windowActions } from "./orders";
 import Chat from "./sections/Chat";
 import ClientCard from "./sections/ClientCard";
 import DealWindow from "./sections/DealWindow";
@@ -550,6 +550,19 @@ describe("окно заказа", () => {
     expect(main()).toBe(t.orders.actions.pay);
     await press(t.orders.actions.upload);
     expect(kind().value).toBe("invoice");
+  });
+
+  test("окно решения РОП: поводы и долг по 1С, без других фактов", async () => {
+    const debt = check("onec_debt", "info", { sum: "2500.00" });
+    const checks = [check("no_terms", "approval"), debt, check("stock_unknown", "info")];
+    net.reads["/orders/7"] = order({ actions: ["approve"], checks });
+    await open(me(["orders.terms"]));
+    await press(t.orders.decideTitle);
+    const facts = [...document.querySelectorAll(".order-facts li")].map((li) => li.textContent);
+    expect(facts).toEqual([
+      t.orderChecks.no_terms({}),
+      t.orderChecks.onec_debt({ sum: money("2500.00") }),
+    ]);
   });
 
   test("РОП видит, где задать условия клиента", async () => {

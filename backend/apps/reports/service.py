@@ -24,6 +24,7 @@ from apps.payments import service as payments
 from apps.plans import service as plans
 from apps.pricelists import service as pricelists
 from apps.printing import service as printing
+from config.bases import Base
 from config.errors import ApiProblem
 
 from . import bonus as bonus_rules
@@ -254,6 +255,37 @@ def _sales(start, end, docs) -> dict:
     }
 
 
+def _onec_debts(debts) -> list[dict]:
+    """Клиенты, которые должны по 1С (T71): рядом — долг по заказам CRM. Разница — старый долг,
+    продажа мимо CRM или оплата, которую CRM ещё не видит. Аванс клиента — не долг: без строки."""
+    book = {client: sums for client, sums in ledger.debts().items() if max(sums.values()) > 0}
+    if not book:
+        return []
+    own: dict[int, Decimal] = defaultdict(Decimal)
+    for row in debts:
+        own[row["client_id"]] += row["total"]
+    names = clients.names(book)
+    owners = {**deals.client_owners(book), **orders.client_owners(book)}
+    people = {row["id"]: row["name"] for row in accounts.staff()}
+    second = any(Base.SECOND in sums for sums in book.values())
+    rows = [
+        {"client": names.get(client, ""), "client_id": client,
+         "owner": people.get(owners.get(client), ""), "crm_debt": own[client],
+         "onec_debt": sums.get(Base.MAIN),
+         **({"onec_debt_second": sums.get(Base.SECOND)} if second else {})}
+        for client, sums in book.items()
+    ]  # fmt: skip
+    rows.sort(key=lambda row: (-max(book[row["client_id"]].values()), row["client"]))
+    columns = [
+        "client",
+        "owner",
+        "crm_debt",
+        "onec_debt",
+        *(["onec_debt_second"] if second else []),
+    ]
+    return [{"key": "onec_debts", "columns": _columns(*columns), "rows": rows}]
+
+
 def _debts(docs) -> dict:
     today = timezone.localdate()
     debts = orders.open_debts(docs=docs)
@@ -274,15 +306,15 @@ def _debts(docs) -> dict:
     for row in debts:
         by_client[row["client_id"]].append(row)
     # client_id в строке любой таблицы: имя клиента на экране открывает его карточку (T62).
-    clients = []
+    rows_by_client = []
     for client_id, part in by_client.items():
         ages = m.debt_ages(part, today)
-        clients.append({"client": part[0]["client"], "client_id": client_id,
+        rows_by_client.append({"client": part[0]["client"], "client_id": client_id,
                         "owner": part[0]["owner"] or "",
                         "debt_orders": len(part), "debt": m.shipped_sum(part),
                         "overdue": m.overdue(part, today),
                         **{f"age_{age}": value for age, value in ages.items()}})  # fmt: skip
-    clients.sort(key=lambda row: (-row["debt"], row["client"]))
+    rows_by_client.sort(key=lambda row: (-row["debt"], row["client"]))
     ages = m.debt_ages(debts, today)
     return {
         "tiles": [
@@ -312,8 +344,10 @@ def _debts(docs) -> dict:
                     "overdue",
                     *(f"age_{age}" for age in m.DEBT_AGES),
                 ),
-                "rows": clients,
+                "rows": rows_by_client,
             },
+            # 1С не делит долг на «с документами» и «без»: с отбором таблицы нет.
+            *([] if docs else _onec_debts(debts)),
         ],  # fmt: skip
         "bars": [
             {

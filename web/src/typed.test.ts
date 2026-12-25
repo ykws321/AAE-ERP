@@ -41,7 +41,7 @@ const put = (box: HTMLInputElement | HTMLTextAreaElement, value: string) =>
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const cross = () =>
-  act(async () => document.querySelector<HTMLElement>(".modal-head button")!.click());
+  act(async () => document.querySelector<HTMLElement>(".modal-head button:last-of-type")!.click());
 const escape = async () => {
   const event = new Event("cancel", { cancelable: true });
   await act(async () => void document.querySelector("dialog")!.dispatchEvent(event));

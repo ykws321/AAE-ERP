@@ -66,7 +66,7 @@ test("ответ: шаг — «да», «Назад» и крестик — «н
   for (const [pick, answer] of [
     [() => button("Удалить"), true],
     [() => button(t.back), false],
-    [() => document.querySelector<HTMLElement>(".modal-head button")!, false],
+    [() => document.querySelector<HTMLElement>(".modal-head button:last-of-type")!, false],
   ] as const) {
     said.mockClear();
     await ask(drop);

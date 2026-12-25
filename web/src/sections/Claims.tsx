@@ -8,6 +8,7 @@ import {
   afterMove,
   claimsMoved,
   freshText,
+  cardFault,
   problemText,
   useAgain,
   useClaimsMoved,
@@ -255,7 +256,7 @@ export function ClaimWindow(props: {
     let active = true;
     getJson<Claim>(`${API}/${props.claimId}`)
       .then((data) => active && setItem(data))
-      .catch((problem) => active && setError(problemText(problem)));
+      .catch((problem) => active && setError(cardFault(problem, c.notYours)));
     return () => {
       active = false;
     };
@@ -358,7 +359,12 @@ export function ClaimWindow(props: {
     );
 
   return (
-    <Modal title={c.title(props.claimId)} onClose={() => props.onClose(changed)} wide>
+    <Modal
+      title={c.title(props.claimId)}
+      card={{ kind: "claim", id: props.claimId }}
+      onClose={() => props.onClose(changed)}
+      wide
+    >
       {!item && <Reading error={error} onRetry={retry} />}
       {item && (
         <>

@@ -56,8 +56,8 @@ class AddressTest(unittest.TestCase):
     def test_every_entity_path_is_ascii(self):
         onec = FakeOneC({})
         agent.run_read(onec, lambda *page: None, sleep=lambda s: None, log=lambda t: None)
-        # Сущности, склады и план счетов; счетов товаров нет — среза остатков нет (S03).
-        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES) + 2)
+        # Сущности, склады и план счетов — для остатков и для долгов. Счетов нет — нет и среза.
+        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES) + 3)
         self.assertTrue(all(path.isascii() for path in onec.paths))
 
     def test_window_reads_documents_from_a_day(self):
@@ -215,21 +215,34 @@ def balance(product, store, quantity, amount, *, kind="Catalog_Номенкла�
             "КоличествоBalance": quantity, "СуммаBalance": amount}  # fmt: skip
 
 
-class StockOneC(FakeOneC):
-    """1С в памяти со срезом остатков регистра «Типовой» (S03)."""
+DEBT_ACCOUNT = "0b1c2d3e-0000-11e4-80c2-0cc47a000121"
 
-    def __init__(self, rows, accounts=(ACCOUNT,), seconds=0.1):
+
+def owed(party, amount, *, kind="Catalog_Контрагенты"):
+    return {**balance(party, "contract-1", 0, amount, kind=kind, account=DEBT_ACCOUNT),
+            "ExtDimension2_Type": "StandardODATA.Catalog_ДоговорыКонтрагентов"}  # fmt: skip
+
+
+class StockOneC(FakeOneC):
+    """1С в памяти со срезами регистра «Типовой»: остатки (S03) и долги покупателей (T71)."""
+
+    def __init__(self, rows, accounts=(ACCOUNT,), seconds=0.1, debts=None):
         super().__init__({"ChartOfAccounts_Типовой": [{"Ref_Key": key, "Code": "1330"}
                                                       for key in accounts],
                           "Catalog_Склады": [{"Ref_Key": "s1", "Description": "Склад"}]},
                          seconds)  # fmt: skip
         self.rows = rows
+        self.debts = debts
 
     def get_json(self, path):
-        name = agent.urllib.parse.unquote(path.partition("?")[0])
+        name, _, query = agent.urllib.parse.unquote(path).partition("?")
+        if name == "ChartOfAccounts_Типовой" and "1210" in query:
+            self.paths.append(path)
+            found = [] if self.debts is None else [{"Ref_Key": DEBT_ACCOUNT, "Code": "1210"}]
+            return {"value": found}, self.seconds
         if name.startswith("AccountingRegister_Типовой/Balance("):
             self.paths.append(path)
-            return {"value": self.rows}, self.seconds
+            return {"value": self.debts if DEBT_ACCOUNT in name else self.rows}, self.seconds
         return super().get_json(path)
 
 
@@ -243,11 +256,11 @@ class StockTest(unittest.TestCase):
         return done, pages, lines
 
     def test_path_is_ascii_and_the_condition_doubles_quotes(self):
-        path = agent.stock_path([ACCOUNT])
+        path = agent.balance_path([ACCOUNT])
         self.assertTrue(path.isascii())
         self.assertIn(f"Balance(AccountCondition='Account_Key%20eq%20guid''{ACCOUNT}''')?", path)
         with self.assertRaises(agent.Stop):
-            agent.stock_path(["1330' or 1 eq 1"])
+            agent.balance_path(["1330' or 1 eq 1"])
 
     def test_parties_are_summed_and_other_subconto_skipped(self):
         records = agent.stock_records([
@@ -272,6 +285,34 @@ class StockTest(unittest.TestCase):
         self.assertEqual(done, ["Catalog_Склады"])
         self.assertFalse(any(entity == agent.STOCK for entity, *_ in pages))
         self.assertTrue(any("нет счетов 1310, 1320, 1330" in line for line in lines))
+
+    def test_debts_of_buyers_are_read_whole_and_an_advance_makes_them_less(self):
+        """T71: договоры покупателя складываются, аванс (минус) уменьшает долг, чужое субконто
+        мимо. Нулевое сальдо остаётся записью: клиент в расчёте, а не «неизвестно»."""
+        debts = [owed("c1", 1500.4), owed("c1", 200.2), owed("c1", -700), owed("c2", -65750),
+                 owed("c3", 10), owed("c3", -10), owed("e1", 99, kind="Catalog_ФизическиеЛица"),
+                 *(owed(f"many-{n}", 1) for n in range(500))]  # fmt: skip
+        done, pages, lines = self.read(StockOneC([balance("p1", "s1", 1, 1)], debts=debts))
+        self.assertEqual(done, ["Catalog_Склады", agent.STOCK, agent.DEBTS])
+        sent = [records for entity, records, _ in pages if entity == agent.DEBTS]
+        self.assertEqual([len(records) for records in sent], [500, 3])
+        self.assertEqual(sent[0][:3], [
+            {"key": "c1", "data": {"Контрагент_Key": "c1", "Сумма": 1000.6}},
+            {"key": "c2", "data": {"Контрагент_Key": "c2", "Сумма": -65750}},
+            {"key": "c3", "data": {"Контрагент_Key": "c3", "Сумма": 0}},
+        ])  # fmt: skip
+        self.assertIn(f"  {agent.DEBTS}: записи 503, 0.10 с", lines)
+
+    def test_no_debt_accounts_is_said_and_stock_is_still_read(self):
+        done, pages, lines = self.read(StockOneC([balance("p1", "s1", 1, 1)]))
+        self.assertEqual(done, ["Catalog_Склады", agent.STOCK])
+        said = "  Долги: в плане счетов 1С нет счетов 1210, 3510. Долги не прочитаны."
+        self.assertIn(said, lines)
+
+    def test_no_stock_accounts_do_not_hide_the_debts(self):
+        done, _, lines = self.read(StockOneC([], accounts=(), debts=[owed("c1", 5)]))
+        self.assertEqual(done, ["Catalog_Склады", agent.DEBTS])
+        self.assertTrue(any("Остатки не прочитаны." in line for line in lines))
 
     def test_slow_stock_answer_stops_the_read(self):
         with self.assertRaises(agent.Stop) as caught:

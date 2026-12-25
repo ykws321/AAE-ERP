@@ -174,7 +174,7 @@ const typed = async (value: string, next: string) => {
 const cross = async () => {
   const ask = vi.fn(async () => false);
   setAsker(ask);
-  await act(async () => document.querySelector<HTMLElement>("dialog .modal-head button")!.click());
+  await act(async () => document.querySelector<HTMLElement>("dialog .modal-head button:last-of-type")!.click());
   return ask.mock.calls.length;
 };
 

@@ -11,17 +11,19 @@ import {
 } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CircleHelp, Ellipsis, Eye, EyeOff, X } from "lucide-react";
+import { CircleHelp, Ellipsis, Eye, EyeOff, Link, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { splitActions } from "./actions";
 import { askFirst, setAsker } from "./ask";
 import type { Question } from "./ask";
 import { formatCount, formatMoment, groupSum } from "./format";
-import { LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
+import { isFinal, LIST_MAX, usePhone, usePickedInView, useRoom } from "./hooks";
 import type { Searched } from "./hooks";
 import { useLeave } from "./motion";
+import { copyText } from "./messages";
 import { MenuCodes, OnecSince, OpenSection, PageHeading } from "./nav";
-import { useLayer } from "./place";
+import { cardLink, useLayer } from "./place";
+import type { Card } from "./place";
 import { t } from "./strings";
 import { tileColumns } from "./tiles";
 import { forgetWindow, hasTyped, noteField } from "./typed";
@@ -388,6 +390,8 @@ export function Modal(props: {
   // Окно-вопрос: уже остальных.
   ask?: boolean;
   sticky?: boolean;
+  // Запись, которую показывает окно: стоит в адресе страницы, ссылку отправляют коллеге (T73).
+  card?: Card;
   // Окно, которое сохраняет само: закрытие ждёт ответ. false — не сохранилось, окно остаётся.
   beforeClose?: () => Promise<boolean>;
   children: ReactNode;
@@ -404,6 +408,7 @@ export function Modal(props: {
       void leave();
     },
     stayed,
+    props.card,
   );
   useEffect(() => {
     const dialog = box.current;
@@ -473,6 +478,7 @@ export function Modal(props: {
     >
       <header className="modal-head">
         <h2 id={heading}>{props.title}</h2>
+        {props.card && <CardLink card={props.card} />}
         <button
           className="icon-button"
           type="button"
@@ -485,6 +491,39 @@ export function Modal(props: {
       </header>
       <div className="modal-body">{props.children}</div>
     </dialog>
+  );
+}
+
+const SAID_MS = 4000;
+
+// «Ссылка для коллеги» в шапке окна: в приложении на телефоне строки адреса нет (T73).
+function CardLink({ card }: { card: Card }) {
+  const [said, setSaid] = useState("");
+  // «Скопировано» уходит само. Ссылка, которую человек копирует рукой, остаётся.
+  useEffect(() => {
+    if (said !== t.cardLink.done) return;
+    const timer = window.setTimeout(() => setSaid(""), SAID_MS);
+    return () => window.clearTimeout(timer);
+  }, [said]);
+  async function copy() {
+    const link = cardLink(card);
+    setSaid((await copyText(link)) ? t.cardLink.done : t.cardLink.failed(link));
+  }
+  return (
+    <>
+      <button
+        className="icon-button"
+        type="button"
+        aria-label={t.cardLink.copy}
+        title={t.cardLink.copy}
+        onClick={() => void copy()}
+      >
+        <Link aria-hidden="true" />
+      </button>
+      <span className="card-link-said" role="status">
+        {said}
+      </span>
+    </>
   );
 }
 
@@ -735,7 +774,7 @@ export function FaultLine(props: { fault: Fault; at: string; onFresh?: () => voi
 // Данных ещё нет: идёт чтение или оно не удалось. Без «Повторить» человек на телефоне закрывал
 // окно и открывал его снова (T62, круг 39).
 export function Reading({ error, onRetry }: { error: string; onRetry?: () => void }) {
-  if (error) return <ErrorLine text={error} onRetry={onRetry} />;
+  if (error) return <ErrorLine text={error} onRetry={isFinal(error) ? undefined : onRetry} />;
   return <p className="muted loading">{t.loading}</p>;
 }
 

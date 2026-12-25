@@ -8,6 +8,7 @@ from django.utils import timezone
 from apps.channels.models import Message
 from apps.clients.models import Client
 from apps.deals.models import Deal, Rhythm
+from apps.ledger.models import Counterparty
 from apps.orders.models import Order
 from apps.reports import metrics as m
 
@@ -192,6 +193,55 @@ def test_panels_follow_roles_and_count_the_system_data(client, staff, gw, settin
     assert get(client, "sales", day_from="2026-12-01", day_to="2026-11-01").json() == {
         "error": "bad_period"
     }  # fmt: skip
+
+
+def test_debts_panel_names_who_owes_by_1c(client, staff):  # noqa: F811
+    """T71: старый долг и продажи мимо CRM стоят рядом с долгом по заказам CRM."""
+    cafe, bakery = shop(staff)
+    chat.login(client, staff["boss"])
+
+    def table(**query):
+        found = get(client, "debts", **query).json()["tables"]
+        return next((item for item in found if item["key"] == "onec_debts"), None)
+
+    def buyer(ref, who, owed, base="main"):
+        Counterparty.objects.create(base=base, onec_ref=ref, name=ref, client=who, owed=owed)
+
+    assert table() is None
+    fresh = Client.objects.create(name="Покупает мимо CRM", name_key="покупает мимо crm")
+    paid = Client.objects.create(name="Аванс", name_key="аванс")
+    buyer("b-1", paid, Decimal(-100))
+    buyer("b-2", None, Decimal(9000))  # покупатель без карточки
+    even = Client.objects.create(name="В расчёте", name_key="в расчёте")
+    buyer("b-0", even, Decimal(0))
+    assert table() is None  # должников с карточкой нет
+    buyer("b-3", bakery, Decimal(700))
+    buyer("b-4", fresh, Decimal(2500))
+    # Заказов в CRM нет: менеджер — по сделке.
+    Deal.objects.create(client=fresh, funnel="new_client", stage="new", owner=staff["m2"],
+                        source="whatsapp", stage_at=at(DAY))  # fmt: skip
+    found = table()
+    assert [column["key"] for column in found["columns"]] == [
+        "client", "owner", "crm_debt", "onec_debt"]  # fmt: skip
+    assert {column["kind"] for column in found["columns"][2:]} == {"money"}
+    manager, other = (staff[key].get_full_name() or staff[key].email for key in ("m1", "m2"))
+    assert found["rows"] == [
+        {"client": "Покупает мимо CRM", "client_id": fresh.pk, "owner": other, "crm_debt": "0",
+         "onec_debt": "2500.00"},
+        {"client": "Проба пекарня", "client_id": bakery.pk, "owner": manager, "crm_debt": "500.00",
+         "onec_debt": "700.00"},
+    ]  # fmt: skip
+    assert table(docs="with") is None and table(docs="without") is None
+    # Вторая база стоит своей колонкой: базы не складываются.
+    buyer("b-5", cafe, Decimal(2600), base="second")
+    buyer("b-6", cafe, Decimal(-5))  # в официальной базе аванс, во второй долг: строка нужна
+    found = table()
+    assert [column["key"] for column in found["columns"]][-1] == "onec_debt_second"
+    assert [(row["client_id"], row["crm_debt"], row["onec_debt"], row["onec_debt_second"])
+            for row in found["rows"]] == [
+        (cafe.pk, "1300.00", "-5.00", "2600.00"), (fresh.pk, "0", "2500.00", None),
+        (bakery.pk, "500.00", "700.00", None)]  # fmt: skip
+    assert found["rows"][0]["owner"] == manager  # сделки нет: менеджер — по заказу
 
 
 def test_chat_panel_measures_first_reply(client, staff, gw):  # noqa: F811

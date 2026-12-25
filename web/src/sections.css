@@ -1374,6 +1374,7 @@ p.error-line {
   animation: veil-out var(--exit) var(--ease-in) both;
 }
 .modal-head {
+  position: relative;
   display: flex;
   gap: 12px;
   align-items: center;
@@ -1381,11 +1382,30 @@ p.error-line {
   padding: 18px 16px 12px 24px;
 }
 .modal-head h2 {
+  flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   font-size: var(--t-xl);
   line-height: 1.2;
   overflow-wrap: anywhere;
+}
+/* «Ссылка скопирована»: слова висят под шапкой и строки окна не двигают (T73). */
+.card-link-said {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 16px;
+  z-index: 3;
+  max-width: min(360px, calc(100% - 32px));
+  padding: 8px 12px;
+  font-size: var(--t-s);
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--raise-shadow);
+}
+.card-link-said:empty {
+  display: none;
 }
 .modal-body {
   --modal-end: 24px;
@@ -5826,8 +5846,11 @@ p.order-debt {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
-  align-items: center;
+  align-items: baseline;
   margin: 8px 0;
+}
+p.order-debt .muted {
+  margin: 0;
 }
 
 /* Свойства рядом с работой: при прокрутке длинного заказа клиент и условия остаются на виду. */
