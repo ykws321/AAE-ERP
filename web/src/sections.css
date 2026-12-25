@@ -97,6 +97,11 @@
   background: none;
   border: 0;
 }
+/* Телефон, почту и адрес выделяют мышью и копируют. Вне окна браузер не начинает выделение на
+   ссылке, пока ей этого не разрешили (T62, круг 113). */
+a.link[draggable="false"] {
+  user-select: text;
+}
 @media (hover: hover) {
   .link:hover {
     text-decoration-color: currentcolor;

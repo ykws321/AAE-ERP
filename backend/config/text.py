@@ -128,9 +128,24 @@ def number_text(text: str, longest: int = LONGEST_NUMBER) -> str | None:
     return digits if len(digits) == len(clean) else None
 
 
+# Имя записи на экране и на бумаге: «Заказ № 327 · ТОО «Нан»», «Накладная 1С № 85-162», «Оплата по
+# счёту № 15 от 25.12.2026». Берётся номер. «Детсад № 5 Алматы» — имя клиента, а не номер.
+RECORD = re.compile(
+    r"(?:\b(?:заказ(?:а|у)?|сч[её]т(?:а|у)?|накладн(?:ая|ой|ую)|претензи(?:я|и|ю))\s"
+    r"(?:1[сc]\s)?(?:№\s?)?|№\s?)([^\s№]+)(?:\s(?:·|от)\s.*)?$",
+    re.IGNORECASE,
+)
+
+
+def record_code(text) -> str:
+    """Номер из скопированного имени записи (T62, круг 113). Имени записи в тексте нет — «»."""
+    found = RECORD.search(one_line(text))
+    return found[1] if found else ""
+
+
 def record_number(text: str) -> str | None:
     """Номер записи, как его набирают и копируют с экрана: «327», «№ 327», «Заказ № 327»."""
-    return number_text(re.sub(r"^\D*№\s*", "", str(text or "")))
+    return number_text(record_code(text) or text)
 
 
 # Точка или запятая между разрядами суммы: «1.234.567,50». На экране — cleanMoney (format.ts).
