@@ -5,7 +5,7 @@
 import pytest
 from django.utils import timezone
 
-from apps.accounts.models import Role
+from apps.accounts.models import Role, RoleGrant
 from apps.audit.models import AuditLog
 from apps.clients import service as clients
 from apps.clients.models import Client, Contact
@@ -69,6 +69,23 @@ def test_word_written_in_the_card_stays(client, lead):
     card.refresh_from_db()
     assert card.activity == "Сеть кофеен"
     assert AuditLog.objects.filter(action="clients.updated").count() == 2
+
+
+def test_deal_answer_does_not_replace_the_word_from_the_card(client, lead):
+    """Сделка показывает слово карточки. Поправили его в сделке — карточка остаётся как была."""
+    Client.objects.update(activity="Ресторан")
+    assert facts(client, lead, production="Пекарня")["production"] == "Пекарня"
+    assert Client.objects.get().activity == "Ресторан"
+    assert not AuditLog.objects.filter(action="clients.updated").exists()
+
+
+def test_deal_fills_the_card_only_with_the_right_to_edit_it(client, lead):
+    """Роли оставили сделки, а правку карточек закрыли: ответ остаётся в сделке."""
+    RoleGrant.objects.create(
+        role=Role.MANAGER, kind=RoleGrant.Kind.ACTION, code="clients.edit", allowed=False
+    )
+    assert facts(client, lead, production="Пекарня")["production"] == "Пекарня"
+    assert Client.objects.get().activity == ""
 
 
 def test_deal_does_not_ask_what_the_card_knows(client, lead):

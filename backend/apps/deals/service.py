@@ -299,7 +299,8 @@ def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     with transaction.atomic():
         deal = get_deal(user, deal_id, lock=True)
         _open(deal)
-        changed, was = [], facts_of(deal)
+        # Прежний ответ этой сделки. Слово из карточки сюда не входит: его написал человек.
+        changed, was, told = [], facts_of(deal), deal.facts.get(BUSINESS, "")
         for name in funnels.FACTS:
             if name not in facts:
                 continue
@@ -314,8 +315,9 @@ def set_facts(user, deal_id: int, facts: dict, *, request=None) -> Deal:
     if changed:
         record("deals.facts_changed", actor=user, request=request, obj=deal,
                data={"fields": changed})  # fmt: skip
-    if BUSINESS in changed:
-        clients.learn_activity(deal.client_id, deal.facts[BUSINESS], was=was.get(BUSINESS, ""),
+    # Карточку меняет только тот, кому можно её править: права роли РОП настраивает сам (S97).
+    if BUSINESS in changed and has_action(user, "clients.edit"):
+        clients.learn_activity(deal.client_id, deal.facts[BUSINESS], was=told,
                                actor=user, request=request)  # fmt: skip
     return deal
 
