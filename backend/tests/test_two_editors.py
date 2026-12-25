@@ -10,11 +10,13 @@ from apps.campaigns.models import AutoMessage, Campaign
 from apps.catalog.models import PriceType, Product
 from apps.channels.models import Channel
 from apps.clients.models import Client
+from apps.library import service as library
+from apps.library.models import LibraryFile
 from apps.orders.models import Order, Terms
 from apps.plans.models import Grid, Plan
 from apps.pricelists.models import Industry, PriceList, TechCard
 from apps.website.models import Site, Version
-from config.edits import need_seen, stamp
+from config.edits import merged, need_seen, stamp
 from config.errors import ApiProblem
 
 from .conftest import do_login, post_json
@@ -207,6 +209,95 @@ def test_a_step_applies_to_what_the_person_sees(boss, base, site):  # noqa: F811
         answer = save(boss, step, body, seen=version())
         assert answer.status_code == 200, (step, answer.json())
         assert done(), step
+
+
+def test_merged_changes_only_what_the_person_changed():
+    """Список: было [1, 2, 3]. Человек убрал 2 и добавил 5, коллега за это время убрал 3 и
+    добавил 4 (D-351). Без «было» пишет старая вкладка: список заменяет прежний целиком."""
+    assert merged([1, 2, 4], [3, 1, 5], [1, 2, 3]) == [1, 5, 4]
+    assert merged([1, 2, 4], [3, 1, 5, 1]) == [3, 1, 5]
+    assert merged([1, 2], [], [1, 2]) == []
+    assert merged([1, 2], [3], []) == [3, 1, 2]
+    assert merged([1, 3], [3, 1], [1]) == [3, 1]  # оба добавили 1 и то же
+
+
+def phones_of(pk):
+    rows = Client.objects.get(pk=pk).contacts.all()
+    return [(row.phone[-2:], row.name, row.is_primary) for row in rows]
+
+
+def test_client_phones_added_by_somebody_else_stay(boss, base):
+    """Форма карточки открыта, коллега добавил телефон: запись формы его не стирает (D-351)."""
+    path, pk = f"/clients/{base['client'].pk}", base["client"].pk
+    one, two, new, other = ({"phone": f"+7701000009{n}", "name": ""} for n in range(1, 5))
+    was = [one, two]
+    save(boss, path, {"contacts": was})
+    save(boss, path, {"contacts": [one, {**two, "name": "Бухгалтер"}, other], "contacts_was": was})
+    # Первая форма: второй телефон убрать не просили, подпись его не трогали, добавили третий.
+    body = {"contacts": [one, two, new], "contacts_was": was}
+    assert save(boss, path, body).status_code == 200
+    assert phones_of(pk) == [
+        ("91", "", True), ("92", "Бухгалтер", False), ("94", "", False), ("93", "", False)
+    ]  # fmt: skip
+    # Коллега назвал основным другой телефон, форма основной не меняла: выбор коллеги цел.
+    save(boss, path, {"contacts": [other, one, two, new]})
+    body = {"contacts": [{**one, "name": "Директор"}, two, new, other],
+            "contacts_was": [one, two, new, other]}  # fmt: skip
+    save(boss, path, body)
+    assert phones_of(pk)[0] == ("94", "", True)
+    assert ("91", "Директор", False) in phones_of(pk)
+    # Основной меняет сам человек: его слово последнее.
+    seen = [other, one, two, new]
+    save(boss, path, {"contacts": [two, other, one, new], "contacts_was": seen})
+    assert phones_of(pk)[0][0] == "92"
+    # Убрал телефон: он уходит. Телефон, который за это время убрал коллега, не возвращается.
+    Client.objects.get(pk=pk).contacts.filter(phone=new["phone"]).delete()
+    save(boss, path, {"contacts": [two, one, new], "contacts_was": [two, other, one, new]})
+    assert sorted(row[0] for row in phones_of(pk)) == ["91", "92"]
+    # Старая вкладка пишет список целиком, как раньше.
+    save(boss, path, {"contacts": [one]})
+    assert phones_of(pk) == [("91", "", True)]
+    # Форма открылась без телефонов, первым номер вписал коллега: основной — его.
+    save(boss, path, {"contacts": [two], "contacts_was": []})
+    assert phones_of(pk) == [("91", "", True), ("92", "", False)]
+
+
+def test_products_of_a_file_added_by_somebody_else_stay(boss, base, monkeypatch):
+    salt = base["salt"]
+    names = ("Сахар", "Мука")
+    sugar, flour = (
+        Product.objects.create(onec_ref=f"r-{n}", code=n, name=n, name_key=n.lower(), unit="кг",
+                               group_name="Сырьё", synced_at=timezone.now())
+        for n in names
+    )  # fmt: skip
+    item = LibraryFile.objects.create(title="Сертификат", kind="quality", mime="application/pdf",
+                                      size=1, path="x")  # fmt: skip
+    item.products.set([salt, sugar])  # сахар добавил коллега, форма видела только соль
+    body = {"product_ids": [salt.pk, flour.pk], "products_was": [salt.pk]}
+    assert save(boss, f"/library/{item.pk}", body).status_code == 200
+    assert set(item.products.all()) == {salt, sugar, flour}
+    # Предел считается по итогу, вместе с чужими товарами.
+    monkeypatch.setattr(library, "MAX_PRODUCTS", 2)
+    body = {"product_ids": [salt.pk], "products_was": []}
+    assert save(boss, f"/library/{item.pk}", body).json() == {"error": "too_many_products"}
+    save(boss, f"/library/{item.pk}", {"product_ids": [salt.pk]})
+    assert set(item.products.all()) == {salt}
+
+
+def test_people_of_a_number_added_by_somebody_else_stay(boss, base, make_user):
+    one, two, new = (make_user(email=f"m{n}@example.kz", role=Role.MANAGER) for n in range(3))
+    line = base["line"]
+    path = f"/chat/channels/{line.pk}"
+    save(boss, path, {"member_ids": [one.pk, two.pk]})  # второго добавил коллега
+    body = {"member_ids": [one.pk, new.pk], "members_was": [one.pk]}
+    assert save(boss, path, body).status_code == 200
+    people = lambda: set(line.members.values_list("user_id", flat=True))  # noqa: E731
+    assert people() == {one.pk, two.pk, new.pk}
+    # Коллега, которого форма не видела, уволен: правка номера всё равно записывается.
+    type(two).objects.filter(pk=two.pk).update(is_active=False)
+    body = {"member_ids": [one.pk], "members_was": [one.pk, new.pk]}
+    assert save(boss, path, body).status_code == 200
+    assert people() == {one.pk, two.pk}
 
 
 def test_stamp_is_the_text_the_api_gives(boss, base, rf):

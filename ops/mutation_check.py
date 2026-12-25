@@ -1256,8 +1256,19 @@ MUTATIONS = [
         "stock[line.product_id][1] < line.quantity]",
         "stock[line.product_id][1] <= line.quantity]",
     ),
-    ("apps/catalog/service.py", "filter(pk__in=ids).exclude(pk=product.pk)", "filter(pk__in=ids)"),
-    ("apps/catalog/service.py", "    if len(ids) > SUBSTITUTES_MAX:", "    if False:"),
+    (
+        "apps/catalog/service.py",
+        "filter(pk__in=added).exclude(pk=product.pk)",
+        "filter(pk__in=added)",
+    ),
+    (
+        "apps/catalog/service.py",
+        "        if _on_sale().filter(pk__in=after).count() > SUBSTITUTES_MAX:",
+        "        if False:",
+    ),
+    # Список внутри записи: чужое добавленное остаётся, чужое убранное не возвращается (D-351).
+    ("config/edits.py", "if item in have or item not in seen]", "]"),
+    ("config/edits.py", "if item not in seen and item not in asked]", "if False]"),
     (
         "apps/demand/service.py",
         "        if have <= 0 or (not other and have < row.quantity):\n",

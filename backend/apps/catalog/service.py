@@ -15,6 +15,7 @@ from apps.audit.service import EVERYONE, named, record
 from apps.printing.service import pack_text
 from config import tables
 from config.bases import Base
+from config.edits import merged
 from config.errors import ApiProblem
 from config.text import all_words, alphabet
 
@@ -703,22 +704,25 @@ def substitutes(ids) -> dict[int, list[Product]]:
     return dict(found)
 
 
-def set_substitutes(product_id: int, ids, *, actor, request=None) -> list[Product]:
-    """Закуп задаёт замены товара вручную. Замена — активная главная запись, не сам товар."""
-    ids = list(dict.fromkeys(ids))
-    if len(ids) > SUBSTITUTES_MAX:
-        raise ApiProblem(422, "too_many_substitutes")
+def set_substitutes(product_id: int, ids, *, was=None, actor, request=None) -> list[Product]:
+    """Закуп задаёт замены товара вручную. Замена — активная главная запись, не сам товар.
+    was — список, который человек видел: меняется только разница с ним. То, что добавил коллега,
+    и замена, которую временно отключили в 1С, остаются (D-351). None — заменить целиком."""
     with transaction.atomic():
         product = _on_sale().select_for_update().filter(pk=product_id).first()
         if product is None:
             raise ApiProblem(404, "not_found")
-        found = _on_sale().filter(pk__in=ids).exclude(pk=product.pk)
-        if found.count() != len(ids):
+        before = set(product.substitutes.values_list("pk", flat=True))
+        after = set(merged(before, ids, was))
+        added = after - before
+        if _on_sale().filter(pk__in=added).exclude(pk=product.pk).count() != len(added):
             raise ApiProblem(422, "bad_substitute")
-        before = sorted(product.substitutes.values_list("pk", flat=True))
-        product.substitutes.set(ids)
+        # Отключённую замену человек не видит: в пределе её нет.
+        if _on_sale().filter(pk__in=after).count() > SUBSTITUTES_MAX:
+            raise ApiProblem(422, "too_many_substitutes")
+        product.substitutes.set(after)
     record("catalog.substitutes_set", actor=actor, request=request, obj=product,
-           data={"before": before, "after": sorted(ids)})  # fmt: skip
+           data={"before": sorted(before), "after": sorted(after)})  # fmt: skip
     return substitutes([product.pk]).get(product.pk, [])
 
 

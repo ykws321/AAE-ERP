@@ -31,7 +31,7 @@ const workNames = (work: WorkParts): [string, number][] => [
 // Человек уходит, а набранное не записано: окно и шаг внутри окна теряют одно и то же.
 const personAway = (name: string) => `${name}${DOT}в\u00a0отпуске`;
 const lostTyped = {
-  text: "То, что вы ввели, не сохранится.",
+  text: "Изменения не сохранятся.",
   yes: "Закрыть без сохранения",
   danger: true,
 };

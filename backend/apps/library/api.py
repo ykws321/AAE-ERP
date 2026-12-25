@@ -75,6 +75,8 @@ class FileIn(Schema):
     note: str | None = Field(None, max_length=2000)
     valid_until: str | None = None
     product_ids: list[int] | None = Field(None, max_length=200)
+    # Товары, которые видела форма: сервер меняет только разницу с ними (D-351).
+    products_was: list[int] | None = Field(None, max_length=200)
 
 
 class ArchiveIn(Schema):

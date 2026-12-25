@@ -83,6 +83,9 @@ export default function ClientForm(props: {
   const card = t.clients.card;
   const [values, setValues] = useState(() => valuesOf(client, props.draft));
   const [phones, setPhones] = useState(() => phonesOf(client));
+  // Карточка при открытии: правку сверяем с тем, что человек видел. Со свежей карточкой чужая
+  // правка сошла бы за его собственную и вернулась бы к прежнему значению (D-351).
+  const [opened] = useState(() => ({ values: valuesOf(client), phones: phonesOf(client) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Города и индустрии CRM: слово из списка сразу относит клиента к региону и сегменту. Без них
@@ -110,14 +113,16 @@ export default function ClientForm(props: {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const before = valuesOf(client);
     const body: Record<string, unknown> = {};
     for (const name of FIELDS) {
-      if (!client || values[name] !== before[name])
+      if (!client || values[name] !== opened.values[name])
         body[name] = values[name] || (name === "next_contact_on" ? null : "");
     }
-    if (!client || !samePhones(phones, phonesOf(client)))
-      body.contacts = phones.filter((row) => row.phone.trim());
+    const filled = (rows: Phone[]) => rows.filter((row) => row.phone.trim());
+    if (!client || !samePhones(phones, opened.phones)) {
+      body.contacts = filled(phones);
+      if (client) body.contacts_was = filled(opened.phones);
+    }
     if (client && Object.keys(body).length === 0) {
       props.onClose(null);
       return;

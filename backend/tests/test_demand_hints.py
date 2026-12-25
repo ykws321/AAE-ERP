@@ -136,6 +136,20 @@ def test_accepted_swap_becomes_a_substitute(client, people, goods):  # noqa: F81
     assert run_pairs() == {}  # принятую пару система снова не предлагает
 
 
+def test_pair_answer_keeps_a_substitute_switched_off_in_onec(client, people, goods):  # noqa: F811
+    """Принятая пара и «Вернуть» меняют 1 замену: отключённая в 1С остаётся (D-351)."""
+    cocoa, sugar = goods["Какао"], goods["Сахар"]
+    cocoa.substitutes.add(sugar)
+    type(sugar).objects.filter(pk=sugar.pk).update(is_active=False)
+    pair = moved(goods)
+    chat.login(client, people["head"])
+    names = lambda: set(cocoa.substitutes.values_list("name", flat=True))  # noqa: E731
+    assert post_json(client, f"{API}/pairs/{pair.pk}", {"accept": True}).status_code == 200
+    assert names() == {"Кокос", "Сахар"}
+    assert post_json(client, f"{API}/pairs/{pair.pk}/reopen", {}).status_code == 200
+    assert names() == {"Сахар"}
+
+
 def test_rejected_pair_never_returns_and_stale_one_leaves(client, people, goods):  # noqa: F811
     pair = moved(goods)
     chat.login(client, people["head"])

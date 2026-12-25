@@ -13,6 +13,7 @@ from apps.accounts.permissions import has_action
 from apps.audit.service import marked, named, record
 from apps.jobs import service as jobs
 from config.clock import read_day
+from config.edits import merged
 from config.errors import ApiProblem
 from config.text import all_words, alphabet, ascii_digits, fold, number_text, one_line, phone_like
 
@@ -465,6 +466,28 @@ def create_client(data: dict, *, actor, request=None) -> Client:
     return _after_change(client.pk, actor=actor, request=request)
 
 
+def _join_phones(client: Client, phones: list[dict], was: list[dict] | None) -> list[dict]:
+    """Телефоны после правки формы. Коллега или слияние карточек добавили телефон, пока форма
+    была открыта: он остаётся, как и чужая подпись и выбор основного (D-351)."""
+    if was is None:
+        return phones
+    have = {contact.phone: contact for contact in client.contacts.all()}
+    mine = {item["phone"]: item for item in phones}
+    seen = {item["phone"]: item["name"] for item in was}
+    keep = merged(have, mine, seen)
+    main = next((phone for phone, contact in have.items() if contact.is_primary), None)
+    # Первый телефон в форме тот же, что при открытии (или его не было): основной не меняли.
+    if main in keep and (not was or keep[0] == was[0]["phone"]):
+        keep.sort(key=lambda phone: phone != main)
+    found = []
+    for phone in keep:
+        contact, item = have.get(phone), mine.get(phone)
+        if contact and (item is None or item["name"] == seen.get(phone)):
+            item = {"phone": phone, "kind": contact.kind, "name": contact.name}
+        found.append(item)
+    return found
+
+
 def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
     """Правка карточки. В запросе только те поля, которые человек меняет."""
     clean = _clean_card(data)
@@ -475,7 +498,10 @@ def update_client(client_id: int, data: dict, *, actor, request=None) -> Client:
             raise ApiProblem(404, "not_found")
         phones = None
         if data.get("contacts") is not None:
-            phones = _clean_phones(data["contacts"], clean.get("city", client.city))
+            city = clean.get("city", client.city)
+            was = data.get("contacts_was")
+            phones = _join_phones(client, _clean_phones(data["contacts"], city),
+                                  None if was is None else _clean_phones(was, city))  # fmt: skip
         _check_free(clean, phones, client.pk)
         changed = [name for name, value in clean.items() if getattr(client, name) != value]
         replaced = "manager_name" in changed and bool(client.manager_name)

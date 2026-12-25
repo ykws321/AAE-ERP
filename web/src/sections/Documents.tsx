@@ -181,6 +181,12 @@ function FileEditor(props: {
     product_ids: file.products.map((row) => row.id),
   };
 
+  // products_was — товары, которые видело окно: добавленный коллегой товар запись не уберёт (D-351).
+  const changes = () => {
+    const part = onlyChanged(body, kept);
+    return part.product_ids ? { ...part, products_was: kept.product_ids } : part;
+  };
+
   function take(row: ProductRef) {
     setProducts([...products, { id: row.id, name: row.name }]);
     setQuery("");
@@ -190,14 +196,14 @@ function FileEditor(props: {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    void run(() => postJson(`${API}/${file.id}`, onlyChanged(body, kept)));
+    void run(() => postJson(`${API}/${file.id}`, changes()));
   }
 
   async function toggleArchive() {
     if (!file.archived && !(await askFirst(l.archiveAsk))) return;
     // Правки карточки пишутся вместе с архивом, а не пропадают (D-210).
     void run(async () => {
-      if (!same(body, kept)) await postJson(`${API}/${file.id}`, onlyChanged(body, kept));
+      if (!same(body, kept)) await postJson(`${API}/${file.id}`, changes());
       await postJson(`${API}/${file.id}/archive`, { archived: !file.archived });
     });
   }
@@ -207,7 +213,7 @@ function FileEditor(props: {
     setError("");
     try {
       // Правки карточки переходят к новому файлу, а не пропадают (D-210).
-      if (!same(body, kept)) await postJson(`${API}/${file.id}`, onlyChanged(body, kept));
+      if (!same(body, kept)) await postJson(`${API}/${file.id}`, changes());
       props.onReplaced(await upload<LibraryFile>(`${API}/${file.id}/replace`, next));
     } catch (problem) {
       setError(problemText(problem));
@@ -221,7 +227,7 @@ function FileEditor(props: {
   const picked = new Set(products.map((row) => row.id));
   const offer = search.rows.filter((row) => !picked.has(row.id));
   return (
-    <Modal title={l.edit} onClose={() => props.onClose(false)} wide>
+    <Modal title={l.edit} onClose={() => props.onClose(false)} wide unsaved={!same(body, kept)}>
       <form className="form" onSubmit={save}>
         {props.fresh && <NoteLine note={{ ok: true, text: props.fresh }} />}
         {due && file.valid_until && (

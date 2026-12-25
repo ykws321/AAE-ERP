@@ -40,6 +40,7 @@ import {
 } from "../hooks";
 import { GoView, useViews, useStartView, StartView } from "../nav";
 import { t } from "../strings";
+import { same } from "../typed";
 import type {
   AutoMessage,
   AutoMessageList,
@@ -1086,7 +1087,13 @@ function ChainEditor(props: {
   }
 
   return (
-    <Modal title={name || c.chainNew} wide sticky onClose={() => props.onClose(null)}>
+    <Modal
+      title={name || c.chainNew}
+      wide
+      sticky
+      onClose={() => props.onClose(null)}
+      unsaved={!same(steps, props.chain.steps)}
+    >
       <form className="form campaign-form" onSubmit={save}>
         <label className="field">
           {c.chainName}

@@ -150,6 +150,8 @@ class ChannelPatch(Schema):
     title: str | None = Field(None, max_length=200)
     owner_id: int | None = None
     member_ids: list[int] | None = None
+    # Сотрудники, которых видела форма: сервер меняет только разницу с ними (D-351).
+    members_was: list[int] | None = None
     lead_rule: str | None = None
     mode: str | None = None
     gap_seconds: int | None = None

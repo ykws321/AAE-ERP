@@ -80,7 +80,7 @@ export default function PriceWindow(props: {
     ),
   ];
   return (
-    <Modal title={t.chat.priceTitle} onClose={props.onClose} wide>
+    <Modal title={t.chat.priceTitle} onClose={props.onClose} wide unsaved={picked.length > 0}>
       <div className="form">
         <p className="form-hint">{t.chat.priceHint}</p>
         <div className="toolbar price-tools">

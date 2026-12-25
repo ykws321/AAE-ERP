@@ -102,6 +102,9 @@ it("saves the number without the employee who is gone", async () => {
   await click(document.querySelector<HTMLElement>("dialog button[type=submit]"));
   expect(posts).toHaveLength(1);
   expect(posts[0].body).toMatchObject({ owner_id: null, member_ids: [1] });
+  // Отключённый был в списке при открытии: сервер уберёт его, а добавленного коллегой — нет.
+  expect(posts[0].body.members_was).toEqual(expect.arrayContaining([1]));
+  expect(posts[0].body.members_was).toHaveLength(2);
 });
 
 it("explains the manual rule for new leads (T62, round 74)", async () => {
