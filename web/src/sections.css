@@ -6794,6 +6794,9 @@ button.stat-tile > span:first-child::after {
     font-weight: 600;
     text-align: left;
   }
+  .report-table.cards td.blank {
+    display: none;
+  }
   .report-table.cards td:first-child::before {
     content: none;
   }

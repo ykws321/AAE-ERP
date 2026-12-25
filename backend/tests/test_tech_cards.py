@@ -125,7 +125,7 @@ def test_card_stops_counting_when_the_measure_changed(shop, kinds):  # noqa: F81
     bag = item("Проба мука", "Проба Бакалея", "P-31", price, unit="шт")
     raw = {"product_id": bag.pk, "qty": "0.02"}
     lines = service.clean_card(good(shop, lines=[raw]))["lines"]
-    assert lines == [{"product_id": bag.pk, "qty": "0.020", "unit": "шт"}]
+    assert lines == [{"product_id": bag.pk, "qty": "0.02", "unit": "шт"}]
     card = make_card(shop, lines=lines)
     row = economics(card)["lines"][0]
     assert (row["cost"], row["unit"], row["unit_now"]) == (D("250.00"), "шт", None)
@@ -162,7 +162,7 @@ def test_clean_card_reads_numbers_and_refuses_bad_input(shop, kinds):  # noqa: F
     clean = service.clean_card(good(shop))
     assert (clean["name"], clean["sale_price"], clean["extra_cost"], clean["lines"]) == (
         "Проба торт", D("1500.50"), D("0.00"),
-        [{"product_id": shop["glaze"].pk, "qty": "0.500", "unit": ""}])  # fmt: skip
+        [{"product_id": shop["glaze"].pk, "qty": "0.5", "unit": ""}])  # fmt: skip
     glaze, copy = shop["glaze"].pk, shop["copy"].pk
     bakery = Industry.objects.create(name="Проба пекарни", archived_at="2026-01-01T00:00:00Z")
     cases = {
@@ -187,7 +187,7 @@ def test_clean_card_reads_numbers_and_refuses_bad_input(shop, kinds):  # noqa: F
         assert problem(good(shop, **{field: value})) == "bad_card_number", (field, value)
     # 3 знака нельзя только сумме: выпуск в день и доля — дробные числа (T62, круг 110).
     assert service.clean_card(good(shop, units_per_day="0.333"))["units_per_day"] == D("0.33")
-    assert problem(good(shop, lines=[{"product_id": glaze, "qty": "0.0004"}])) == (
+    assert problem(good(shop, lines=[{"product_id": glaze, "qty": "0.0000004"}])) == (
         "bad_card_number")  # fmt: skip
     assert problem(good(shop, lines=[{"product_id": True, "qty": "1"}])) == "bad_card_number"
     assert problem(good(shop, industry_id=True)) == "industry_not_found"
@@ -253,3 +253,57 @@ def test_a_product_off_sale_keeps_its_name_in_the_card(shop, kinds):  # noqa: F8
         (shop["glaze"].name, False, False),
         (shop["filling"].name, True, True),
     ]
+
+
+# ---------- Рецепт: на сколько изделий и с какой точностью (T62, круг 116) ----------
+
+
+def test_grams_of_spice_are_not_rounded(shop, kinds):  # noqa: F811
+    """1,4 г на булочку становились 1 г, а 0,4 г CRM не принимала: «расход больше нуля»."""
+    glaze, filling = shop["glaze"].pk, shop["filling"].pk
+    clean = service.clean_card(
+        good(
+            shop,
+            lines=[
+                {"product_id": glaze, "qty": "0,0014"},
+                {"product_id": filling, "qty": "0.0004"},
+            ],
+        )
+    )
+    assert [line["qty"] for line in clean["lines"]] == ["0.0014", "0.0004"]
+    found = economics(make_card(shop, lines=clean["lines"], price_type_id=kinds["retail"].pk))
+    row = found["lines"][0]
+    # Глазурь 1000 ₸ за кг × 0,0014 = 1,40 ₸; за месяц 0,0014 × 304 = 0,426 кг.
+    assert (row["unit_qty"], row["cost"], row["month_qty"]) == (
+        D("0.001400"), D("1.40"), D("0.426"))  # fmt: skip
+
+
+def test_recipe_for_a_batch_gives_the_same_item(shop, kinds):  # noqa: F811
+    retail = kinds["retail"].pk
+    single = economics(make_card(shop, price_type_id=retail))
+    batch = economics(make_card(
+        shop, price_type_id=retail, batch=40, extra_cost=D("2000"),
+        lines=[{"product_id": shop["glaze"].pk, "qty": "20"},
+               {"product_id": shop["filling"].pk, "qty": "12"}]))  # fmt: skip
+    for name in ("unit_cost", "unit_margin", "margin_share", "month_profit", "month_ours"):
+        assert batch[name] == single[name], name
+    assert (batch["unit_extra"], single["unit_extra"]) == (D("50.00"), D("50.00"))
+    row = batch["lines"][0]
+    assert (row["qty"], row["unit_qty"], row["cost"]) == (D("20"), D("0.500000"), D("500.00"))
+    assert row["month_qty"] == single["lines"][0]["month_qty"] == D("152.000")
+
+
+def test_size_of_the_recipe_is_a_whole_number(client, shop, make_user):  # noqa: F811
+    for bad in (0, -1, 100_001, True, "10", 1.5, None):
+        assert problem(good(shop, batch=bad)) == "bad_card_number", bad
+    assert service.clean_card(good(shop))["batch"] == 1
+    assert service.clean_card(good(shop, batch=100_000))["batch"] == 100_000
+    # Круглый расход пишем цифрами: «2E+1» поле окна не прочитает.
+    [line] = service.clean_card(good(shop, lines=[{"product_id": shop["glaze"].pk, "qty": "20"}]))[
+        "lines"
+    ]
+    assert line["qty"] == "20"
+    chat.login(client, make_user(email="mark@example.kz", role=Role.MARKETER))
+    [row] = post_json(client, API, good(shop, batch=50)).json()["items"]
+    assert (row["batch"], row["extra_cost"], row["unit_extra"]) == (50, "0.00", "0.00")
+    assert (row["lines"][0]["qty"], row["lines"][0]["unit_qty"]) == ("0.5", "0.010000")

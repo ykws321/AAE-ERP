@@ -227,3 +227,10 @@ export function orderIds(key: string, value: unknown): number[] | null {
     .map((part) => Number(part.trim()));
   return ids.every((id) => Number.isInteger(id) && id > 0) ? ids : null;
 }
+
+// Пустая ячейка: у итога бонуса нет ни базы, ни ставки, у строки нет пометки. На телефоне, где
+// строка — карточка, такие подписи не пишем (T62, круг 116). Прочерк в других отчётах значит «нет
+// данных» и остаётся.
+export function blankCell(table: string, value: unknown): boolean {
+  return value === "" || (value === null && table === "bonus");
+}

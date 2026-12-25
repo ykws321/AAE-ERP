@@ -329,6 +329,7 @@ class CardIn(Schema):
     sale_price: str = ""
     units_per_day: str = ""
     other_share: str = "0"
+    batch: int = 1
     extra_cost: str = "0"
     price_type_id: int | None = None
     lines: list[CardLineIn] = []
@@ -338,7 +339,8 @@ class CardLineOut(Schema):
     product_id: int
     name: str
     unit: str
-    qty: Decimal
+    qty: Decimal  # на весь рецепт
+    unit_qty: Decimal  # на 1 изделие
     price: Decimal | None
     cost: Decimal | None
     month_qty: Decimal
@@ -355,6 +357,7 @@ class CardOut(Schema):
     sale_price: Decimal
     units_per_day: Decimal
     other_share: Decimal
+    batch: int
     extra_cost: Decimal
     price_type_id: int | None
     price_type: str | None
@@ -362,6 +365,7 @@ class CardOut(Schema):
     lines: list[CardLineOut]
     missing: int
     unit_cost: Decimal
+    unit_extra: Decimal
     unit_other: Decimal
     unit_margin: Decimal
     margin_share: Decimal

@@ -27,6 +27,6 @@ test("сторож видит поле без required", () => {
 
 test("пустое число не сохраняется нулём", () => {
   const all = Object.values(files).join("\n");
-  expect(all.match(/type="number"/g)).toHaveLength(18);
+  expect(all.match(/type="number"/g)).toHaveLength(19);
   expect(silent(all).sort()).toEqual([...BLANK].sort());
 });

@@ -1049,6 +1049,7 @@ export interface PriceCardLine {
   name: string;
   unit: string;
   qty: string;
+  unit_qty?: string;
   price: string | null;
   cost: string | null;
   month_qty: string;
@@ -1067,6 +1068,8 @@ export interface PriceCard {
   sale_price: string;
   units_per_day: string;
   other_share: string;
+  // На сколько изделий рецепт: расход строк и extra_cost — на весь рецепт, unit_… — на 1 изделие.
+  batch?: number;
   extra_cost: string;
   price_type_id: number | null;
   price_type: string | null;
@@ -1074,6 +1077,7 @@ export interface PriceCard {
   lines: PriceCardLine[];
   missing: number;
   unit_cost: string;
+  unit_extra?: string;
   unit_other: string;
   unit_margin: string;
   margin_share: string;
@@ -1090,13 +1094,14 @@ export interface PriceCards {
   can_edit: boolean;
 }
 
-// Поля окна техкарты: числа — текст поля, строки — товар с расходом на 1 изделие.
+// Поля окна техкарты: числа — текст поля, строки — товар с расходом на весь рецепт.
 export interface CardDraft {
   name: string;
   industry_id: number | null;
   sale_price: string;
   units_per_day: string;
   other_share: string;
+  batch: string;
   extra_cost: string;
   price_type_id: number | null;
   lines: { product_id: number; name: string; unit: string; qty: string; was?: string }[];
