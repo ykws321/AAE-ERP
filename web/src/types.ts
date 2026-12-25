@@ -241,7 +241,15 @@ export type LostDeals = {
   deals: (Deal & { lost_note: string })[];
 };
 
-export type DealEvent = { action: string; at: string; by: string; data: Record<string, unknown> };
+export type DealEvent = {
+  action: string;
+  at: string;
+  by: string;
+  data: Record<string, unknown>;
+  // Кому передали сделку: "" — никому. Какую задачу поставили, сделали или вернули.
+  whom?: string;
+  task?: { title: string; kind: string } | null;
+};
 
 export type DealFull = Deal & {
   // Этапы, на которые сделку можно перевести сейчас.
@@ -1218,6 +1226,8 @@ export interface OrderRow {
   ship_on: string | null;
   ship_way: "" | "delivery" | "pickup";
   ship_to: string;
+  // Накладная 1С, по номеру которой нашли этот заказ (T62, круг 100).
+  waybill?: string;
   reasons: string[];
 }
 
@@ -2192,6 +2202,8 @@ export type PayCheck = {
   checked_by: string;
   checked_at: string | null;
   carried: boolean;
+  // Товар вернули весь, денег не было: отмечать нечего (D-317).
+  nothing_due?: boolean;
 };
 
 export type PayChecks = {

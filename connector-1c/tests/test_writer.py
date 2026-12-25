@@ -414,6 +414,52 @@ class RunWrites(unittest.TestCase):
                                                     "posted": False}))  # fmt: skip
 
 
+class LookSale(unittest.TestCase):
+    """Накладная, которую бухгалтерия исправляет в 1С (T82): состав уходит в CRM."""
+
+    REF = "c958d2af-ee5a-11f1-9c1a-b047e9c3b29c"
+
+    def look(self, doc, ref=REF):
+        paths = []
+
+        class Onec:
+            def get_json(self, path):
+                paths.append(urllib.parse.unquote(path))
+                return {"value": [] if doc is None else [doc]}, 0.1
+
+        crm = FakeCrm([{"id": 5, "kind": "look", "ref": ref}, task(id=6, client="нет")])
+        writer.run_writes(Onec(), crm, log=lambda *_: None)
+        self.assertEqual(crm.posts[-1][0], "tasks/6")  # следующее задание не ждёт
+        return paths[0] if paths else "", crm.posts[:-1]
+
+    def test_lines_go_in_base_units(self):
+        """Бухгалтер набрал 2 мешка по 25 кг: для CRM это 50 кг по цене за кг."""
+        doc = {"Ref_Key": self.REF, "DeletionMark": False, "Товары": [
+            {"Номенклатура_Key": GOOD_A, "Количество": 2, "Коэффициент": 25, "Цена": 25150},
+            {"Номенклатура_Key": GOOD_B, "Количество": 1.5, "Цена": 333.33}],
+            "Услуги": []}  # fmt: skip
+        path, posts = self.look(doc)
+        self.assertIn(f"Ref_Key eq guid'{self.REF}'", path)
+        self.assertEqual(posts, [("tasks/5/look", {"gone": False, "lines": [
+            {"product": GOOD_A, "quantity": "50", "price": "1006.00"},
+            {"product": GOOD_B, "quantity": "1.5", "price": "333.33"}]})])  # fmt: skip
+
+    def test_a_service_is_a_line_too(self):
+        doc = {"Ref_Key": self.REF, "Товары": None,
+               "Услуги": [{"Номенклатура_Key": GOOD_B, "Количество": 1, "Цена": 5000}]}  # fmt: skip
+        self.assertEqual(self.look(doc)[1][0][1]["lines"],
+                         [{"product": GOOD_B, "quantity": "1", "price": "5000.00"}])  # fmt: skip
+
+    def test_deleted_or_lost_document_is_gone(self):
+        for doc in (None, {"Ref_Key": self.REF, "DeletionMark": True, "Товары": []}):
+            self.assertEqual(self.look(doc)[1], [("tasks/5/look", {"gone": True})])
+
+    def test_a_strange_ref_never_reaches_1c(self):
+        path, posts = self.look({}, ref="x' or 1 eq 1 or Ref_Key eq guid'")
+        self.assertEqual(posts, [])
+        self.assertNotIn("1 eq 1", path)
+
+
 class AgentPost(unittest.TestCase):
     def test_1c_error_text_reaches_the_refusal(self):
         onec = agent.OneC("http://localhost/InfoBase/odata/standard.odata", "u", "p")

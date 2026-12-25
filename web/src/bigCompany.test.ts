@@ -136,6 +136,8 @@ test("примечание есть у каждого подбора", () => {
   expect(using.length).toBeGreaterThanOrEqual(10);
   const silent = using
     .filter(([, code]) => !code.includes("<SearchCut search={search} limit"))
+    // Общий поиск говорит это у каждой группы: «Показать все: 40».
+    .filter(([, code]) => !code.includes("group.total > group.items.length"))
     .map(([name]) => name);
   expect(silent).toEqual([]);
 });

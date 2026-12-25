@@ -6,8 +6,11 @@ const FIELDS =
   'input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select, textarea';
 
 // На компьютере окно, которое начинается с поля, сразу ждёт ввод. Иначе фокус у самого окна:
-// Esc и Tab работают, рамка вокруг крестика не стоит. На телефоне поле открыло бы клавиатуру.
+// Esc и Tab работают, рамка вокруг крестика не стоит. На телефоне поле открыло бы клавиатуру:
+// её просит только окно поиска, где кроме набора делать нечего (data-type).
 export function startFocus(dialog: HTMLElement, mouse = hasMouse()): HTMLElement {
+  const typed = dialog.querySelector<HTMLElement>("[data-type]");
+  if (typed) return typed;
   if (!mouse) return dialog;
   // Окно действия лежит внутри окна заказа: берётся только своя часть, без крестика и шапки.
   const body = dialog.querySelector(":scope > .modal-body");

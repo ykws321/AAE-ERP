@@ -144,6 +144,39 @@ describe("вид окна не зависит от места, откуда ег
     expect(pageOnly(":where(.page, .modal) p {\n")).toEqual([]);
   });
 
+  // Имя строки таблицы прилипает (z-index 2): оно ложилось поверх кнопок окна (круг 98).
+  it("полоса кнопок окна лежит выше прилипших ячеек таблицы", () => {
+    const layer = (selector: string) => {
+      const at = styles.indexOf(`\n${selector} {\n  position: sticky`);
+      const found = /z-index: (\d+)/.exec(styles.slice(at, styles.indexOf("}", at)));
+      expect(at, selector).toBeGreaterThan(-1);
+      return Number(found?.[1]);
+    };
+    const cells = [...styles.matchAll(/^ *\.report-table[^{]*\{[^}]*z-index: (\d+)/gm)];
+    const top = Math.max(...cells.map((rule) => Number(rule[1])));
+    expect(cells.length).toBeGreaterThan(1);
+    expect(layer(".modal .actions")).toBeGreaterThan(top);
+    expect(layer(".order-actions")).toBeGreaterThan(top);
+  });
+
+  // Кнопка Excel стоит справа от подсказки, а предупреждение об обмене — уже под ней (круг 98).
+  it("предупреждение раздела встаёт под кнопкой, а не рядом с ней", () => {
+    const rule = /\.section-head:has\(\.slim\) ~ ([^{]*)\{\s*clear: right/.exec(styles);
+    expect(rule?.[1]).toContain(".alert-line");
+    expect(rule?.[1]).toContain(".error");
+  });
+
+  // «Черновик не отправлен» стоял рядом с «вернулся от РОП» (круг 98).
+  it("метки пишутся с заглавной буквы", () => {
+    const [rule] = /^\.badge::first-letter \{[^}]*\}/m.exec(styles) ?? [""];
+    expect(rule).toContain("text-transform: uppercase");
+    // Первая буква есть только у блока: метка-строка или flex осталась бы с маленькой.
+    const bad = [...styles.matchAll(/^ *([^{}\n]*\.badge(?:[.:][\w-]+)*) \{([^}]*)\}/gm)].filter(
+      ([, , body]) => /display: (inline|flex|inline-flex|grid)\b(?!-block)/.test(body),
+    );
+    expect(bad.map((item) => item[1].trim())).toEqual([]);
+  });
+
   // Абзац уже раздела: фон прилипшей ошибки кончался на 62 знаках, рядом торчал текст под ней.
   it("прилипшая ошибка закрывает всю ширину раздела", () => {
     const [rule] = /^\.page > p\.error \{[^}]*\}/m.exec(styles) ?? [""];

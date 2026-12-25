@@ -2151,6 +2151,14 @@ def test_feed_pages_search_and_read_mark(client, staff, gw):
         assert found(query) == ["Серик"], query
     assert found("8 555 66") == [] and found("301 555 66 77") == []
     assert found("") == ["Серик", "Айгуль"]  # новые диалоги сверху
+    # «Это Айна, директор»: так человека зовёт карточка, и строка диалога это показывает (круг 100).
+    cafe = Client.objects.create(name="Кафе", name_key="кафе")
+    Contact.objects.create(client=cafe, phone="+77015556677", name="Айна, директор")
+    assert found("айна") == []  # диалог ещё без карточки: этой подписи в нём нет
+    Dialog.objects.filter(chat_id="77015556677@s.whatsapp.net").update(client=cafe)
+    Contact.objects.create(client=cafe, phone="+77015556688", name="Марат, склад")
+    assert found("директор айна") == ["Серик"]
+    assert found("марат") == []  # это другой телефон карточки, диалога с ним нет
     assert post_json(client, f"{CHAT}/dialogs/{dialog.pk}/read").json()["unread"] == 0
     assert Dialog.objects.get(pk=dialog.pk).unread == 0
 

@@ -14,9 +14,10 @@
 from datetime import datetime, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from apps.accounts.permissions import has_action
+from apps.accounts.permissions import has_action, sections_of
 from apps.accounts.service import person_name
 from apps.audit.service import named, record
 from apps.catalog import service as catalog
@@ -26,7 +27,7 @@ from apps.deals import service as deals
 from apps.orders import service as orders
 from config import files
 from config.errors import ApiProblem
-from config.text import note_text
+from config.text import note_text, one_line, record_number
 from config.undo import need_undo
 
 from .models import Claim, ClaimPhoto
@@ -336,13 +337,27 @@ def _view(rows, view: str):
     return rows.filter(deal__result="open", deal__stage=view)
 
 
-def listing(user, *, view: str = "accepted", client_id: int | None = None, offset: int = 0,
-            limit: int = PAGE):  # fmt: skip
+def _like(text: str, user) -> Q:
+    """Претензия по тому, что видно в её строке: номер, клиент, товар. И по телефону клиента —
+    тому, кому открыты клиенты: склад и технолог телефонов не видят (как в заказах)."""
+    found = clients.named(text, "deal__client__") | catalog.titled(text, "product__")
+    number = record_number(text)
+    if number:
+        found |= Q(pk=int(number))
+    phone = clients.with_phone(text) if "clients" in sections_of(user) else None
+    return found if phone is None else found | Q(deal__client__in=phone)
+
+
+def listing(user, *, view: str = "accepted", client_id: int | None = None, q: str = "",
+            offset: int = 0, limit: int = PAGE):  # fmt: skip
     """Претензии по этапу и счётчики этапов. С client_id — претензии этого клиента.
-    Вид all — все этапы и закрытые: карточка клиента."""
+    Вид all — все этапы и закрытые: карточка клиента и общий поиск."""
     rows = visible(user)
     if client_id is not None:
         rows = rows.filter(deal__client_id=client_id)
+    text = one_line(q)
+    if text:
+        rows = rows.filter(_like(text, user))
     if view not in (*VIEWS, "all"):
         raise ApiProblem(422, "claim_view")
     counts = {key: _view(rows, key).count() for key in VIEWS}

@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Min, Q
+from django.db.models import BooleanField, Case, F, Min, Q, When
 from django.utils import timezone
 
 from apps.accounts.permissions import has_action
@@ -388,12 +388,17 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
     now = timezone.now()
     due = max(row.total - returned, ZERO)
     new = [pay for pay in strong if pay["ref"] not in row.seen]
+    # Раньше эти же оплаты были частью: возврат или новая сумма накладной сделали их полными.
+    # Полную оплату, которую снял человек, CRM так не вернёт.
+    part = max(row.total - row.returned, ZERO) - row.onec_paid > CENT or bool(
+        order and order["paid_sum"]
+    )
     # Подсказка по сумме приходит только к открытой строке: её остаток равен оплате (link).
     changed = {"onec_paid": paid, "returned": returned, "hint": hint,
                "seen": sorted(set(row.seen) | {pay["ref"] for pay in strong})}  # fmt: skip
     auto = 0
-    if row.state != Check.State.PAID and new and paid >= due - CENT:
-        changed.update(state=Check.State.PAID, method=METHOD_OF[new[0]["kind"]],
+    if row.state != Check.State.PAID and strong and (new or part) and paid >= due - CENT:
+        changed.update(state=Check.State.PAID, method=METHOD_OF[(new or strong)[0]["kind"]],
                        source=Check.Source.ONEC, wait_until=None, checked_by=None,
                        checked_at=now)  # fmt: skip
         auto = 1
@@ -411,8 +416,11 @@ def _apply(row: Check, order: dict | None, paid: Decimal, strong: list[dict], hi
         row.save()
     if order:
         _tell_left(row, order, due)
+        whole = returned > ZERO and due < CENT
+        if not auto and not order["paid"] and order["goods_back"] != whole:
+            orders.set_goods_back(row.order_id, whole=whole)
     if auto:
-        refs = [pay["ref"] for pay in new]
+        refs = [pay["ref"] for pay in new or strong]
         record("payments.auto_paid", obj=row, data={"payments": refs, "sum": str(paid)})
         if row.order_id:
             orders.set_paid(row.order_id, paid=True, source="onec")
@@ -456,6 +464,13 @@ def _scoped(user):
     return _visible(user).filter(gone=False)
 
 
+def _nothing_due() -> Q:
+    """Товар вернули весь, а денег не было (D-317): отмечать нечего. Отметка человека остаётся
+    в строке: отменят возврат — строка вернётся с ней."""
+    whole = Q(returned__gt=ZERO) & Q(returned__gt=F("total") - CENT)
+    return whole & Q(onec_paid__lt=CENT) & ~Q(state=Check.State.PAID)
+
+
 def _need_check(user) -> None:
     if not has_action(user, "payments.check"):
         raise ApiProblem(403, "forbidden")
@@ -465,7 +480,7 @@ def counts(user, day: date | None = None) -> dict:
     """Счётчики проверки на день: без отметки (до дня включительно), ждём на этот день и раньше,
     не оплачено, оплачено за день."""
     day = day or timezone.localdate()
-    rows = _scoped(user)
+    rows = _scoped(user).exclude(_nothing_due())
     return {
         "new": rows.filter(state=Check.State.NEW, day__lte=day).count(),
         "due": rows.filter(state=Check.State.WAITING, wait_until__lte=day).count(),
@@ -481,16 +496,18 @@ def attention(user) -> int:
     return found["new"] + found["due"]
 
 
+def _rows(rows):
+    """Строки проверки для экрана: люди, клиент и «платить нечего»."""
+    flag = Case(When(_nothing_due(), then=True), default=False, output_field=BooleanField())
+    return rows.select_related("client", "owner", "checked_by").annotate(nothing_due=flag)
+
+
 def order_payment(user, order_id: int) -> dict:
     """Окно заказа (T35): отметка проверки оплат и оплаты 1С, которые CRM нашла для заказа, —
     рядом с «Отметить оплату». Право на заказ — как в разделе «Заказы»: чужой заказ — 404."""
     _need_check(user)
     orders.get_order(user, order_id)
-    row = (
-        Check.objects.filter(key=f"o:{order_id}", gone=False)
-        .select_related("client", "owner", "checked_by")
-        .first()
-    )
+    row = _rows(Check.objects.filter(key=f"o:{order_id}", gone=False)).first()
     if row is None:
         return {"check": None, "payments": []}
     return {"check": _out(row, {order_id}), "payments": ledger.payments_by_refs(row.seen)}
@@ -503,7 +520,7 @@ def _late_order(row: Check) -> tuple:
 
 def _day_order(row: Check) -> tuple:
     """Отгрузки дня: сначала без отметки, среди них — с подсказкой по сумме."""
-    return (row.state != Check.State.NEW, not row.hint, row.pk)
+    return (row.nothing_due or row.state != Check.State.NEW, not row.hint, row.pk)
 
 
 def checks(user, *, day: date | None = None, scope: str = "day") -> dict:
@@ -512,9 +529,10 @@ def checks(user, *, day: date | None = None, scope: str = "day") -> dict:
     if scope not in SCOPES:
         raise ApiProblem(422, "bad_view")
     day = day or timezone.localdate()
-    rows = _scoped(user).select_related("client", "owner", "checked_by")
+    rows = _rows(_scoped(user))
+    owed = rows.filter(nothing_due=False)
     if scope == "day":
-        late = rows.filter(day__lt=day).filter(
+        late = owed.filter(day__lt=day).filter(
             Q(state=Check.State.NEW) | Q(state=Check.State.WAITING, wait_until__lte=day)
         )
         first = sorted(late, key=_late_order)
@@ -522,7 +540,7 @@ def checks(user, *, day: date | None = None, scope: str = "day") -> dict:
         shown = [(row, True) for row in first] + [(row, False) for row in rest]
     else:
         state = Check.State.WAITING if scope == "waiting" else Check.State.UNPAID
-        listed = rows.filter(state=state).order_by("wait_until", "day", "pk")
+        listed = owed.filter(state=state).order_by("wait_until", "day", "pk")
         shown = [(row, False) for row in listed]
     known = _openable(user, [row for row, _ in shown])
     return {
@@ -553,7 +571,7 @@ def _out(row: Check, known: set[int], *, carried: bool = False) -> dict:
         "wait_until": row.wait_until, "note": row.note, "onec_paid": row.onec_paid,
         "returned": row.returned,
         "hint": row.hint, "owner": _person(row.owner), "checked_by": _person(row.checked_by),
-        "checked_at": row.checked_at, "carried": carried,
+        "checked_at": row.checked_at, "carried": carried, "nothing_due": row.nothing_due,
     }  # fmt: skip
 
 
@@ -581,6 +599,8 @@ def mark(user, check_id: int, *, state: str, method: str = "", wait_until: date 
         row = _scoped(user).select_for_update().filter(pk=check_id).first()
         if row is None:
             raise ApiProblem(404, "not_found")
+        if Check.objects.filter(_nothing_due(), pk=row.pk).exists():
+            raise ApiProblem(409, "goods_back")  # старая вкладка: товар вернули весь (D-317)
         if state != Check.State.PAID and row.order_id:
             # Оплата 1С, а не её сумма: оплата в валюте и доля 0 тенге тоже не ошибка сотрудника.
             block = orders.unpay_block(user, row.order_id, confirmed=bool(row.seen))
@@ -601,4 +621,5 @@ def mark(user, check_id: int, *, state: str, method: str = "", wait_until: date 
     record("payments.checked", actor=user, request=request, obj=row,
            data={"state": state, "before": before, "method": row.method,
                  "wait_until": str(row.wait_until or "")})  # fmt: skip
+    row = _rows(Check.objects.filter(pk=row.pk)).get()
     return _out(row, _openable(user, [row]))

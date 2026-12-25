@@ -166,6 +166,7 @@ SHARED = {
     "POST /console/onec/warehouses/{warehouse_id}": "консоль: только владелец платформы",
     "POST /onec/tasks/{task_id}": "коннектор 1С по ключу; база ключа проверяется",
     "POST /onec/tasks/{task_id}/file": "коннектор 1С по ключу",
+    "POST /onec/tasks/{task_id}/look": "коннектор 1С по ключу; база ключа проверяется",
     "POST /onec/acts/{act_id}": "коннектор 1С по ключу",
 }
 

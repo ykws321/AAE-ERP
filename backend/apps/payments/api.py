@@ -33,6 +33,7 @@ class CheckOut(Schema):
     checked_by: str
     checked_at: datetime | None
     carried: bool
+    nothing_due: bool  # товар вернули весь, денег не было: отмечать нечего (D-317)
 
 
 class CountsOut(Schema):

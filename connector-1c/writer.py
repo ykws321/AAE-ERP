@@ -292,6 +292,12 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
         if task.get("kind") == "act":
             _act(crm, task, printer, log)
             continue
+        if task.get("kind") == "look":
+            try:
+                crm.post(f"tasks/{int(task['id'])}/look", look_sale(onec, task, log=log))
+            except Refused as problem:
+                log(f"  Задание {task['id']}: накладная не прочитана — {problem.text}")
+            continue
         if task.get("kind") != "sale":
             continue
         try:
@@ -302,6 +308,30 @@ def run_writes(onec, crm, *, log=print, printer=None) -> int:
             continue
         crm.post(f"tasks/{int(task['id'])}", result)
     return len(tasks)
+
+
+def look_sale(onec, task: dict, *, log=print) -> dict:
+    """Накладная, которую бухгалтерия исправляет или удаляет (T82, D-319): что в ней сейчас.
+
+    Количество — в базовой единице, как в CRM. Строка услуги тоже идёт в состав: накладная с
+    услугой — уже не та, что заказ."""
+    from agent import odata_path
+
+    data, _ = onec.get_json(odata_path(SALE, {
+        "$format": "json", "$select": "Ref_Key,DeletionMark,Товары,Услуги",
+        "$filter": f"Ref_Key eq guid'{guid(task['ref'], 'Документ')}'"}))  # fmt: skip
+    doc = next(iter(data.get("value", [])), None)
+    if doc is None or doc.get("DeletionMark"):
+        log(f"  Задание {task['id']}: накладная в 1С удалена")
+        return {"gone": True}
+    lines = []
+    for row in [*(doc.get("Товары") or []), *(doc.get("Услуги") or [])]:
+        rate = Decimal(str(row.get("Коэффициент") or 1))
+        quantity, price = (Decimal(str(row.get(name) or 0)) for name in ("Количество", "Цена"))
+        price = (price / rate).quantize(CENT, rounding=ROUND_HALF_UP)
+        lines.append({"product": row.get("Номенклатура_Key") or "",
+                      "quantity": str(quantity * rate), "price": str(price)})  # fmt: skip
+    return {"gone": False, "lines": lines}
 
 
 def _act(crm, task: dict, printer, log) -> None:

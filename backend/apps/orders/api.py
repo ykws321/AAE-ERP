@@ -72,6 +72,8 @@ class RowOut(Schema):
     ship_on: date | None = None
     ship_way: str = ""
     ship_to: str = ""
+    # Накладная 1С, по номеру которой нашли этот заказ. В других списках пусто.
+    waybill: str = ""
     reasons: list[str]
 
 

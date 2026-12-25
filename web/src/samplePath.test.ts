@@ -205,11 +205,11 @@ test("сделка закрыта: совета про заказ нет", async
 });
 
 test("из заявки открывают её сделку, а в окне самой сделки ссылки нет", async () => {
-  const seen: number[] = [];
-  await open({}, manager, { onDeal: (id: number) => seen.push(id) });
-  await press(s.openDeal);
-  expect(seen).toEqual([5]);
-  await open({ deal_id: null }, manager, { onDeal: () => undefined, key: 2 });
+  await open({}, manager, { openDeal: true });
+  expect(labels()).toContain(s.openDeal);
+  await open({}, manager, { key: 2 });
+  expect(labels()).not.toContain(s.openDeal);
+  await open({ deal_id: null }, manager, { openDeal: true, key: 3 });
   expect(labels()).not.toContain(s.openDeal);
 });
 
@@ -300,7 +300,7 @@ test("«Мой день»: задача об образцах открывает
   expect(asked).toContain("/api/v1/deals/5");
 });
 
-test("раздел «Образцы»: заявка закрывается, открывается её сделка", async () => {
+test("раздел «Образцы»: сделка открывается поверх заявки", async () => {
   reads["/api/v1/samples"] = { items: [base], counts: { requested: 1 }, total: 1 };
   reads["/api/v1/samples/6"] = base;
   const { default: Samples } = await import("./sections/Samples");
@@ -308,7 +308,7 @@ test("раздел «Образцы»: заявка закрывается, от
   await act(async () => document.querySelector<HTMLElement>(".deal-card")!.click());
   await press(s.openDeal);
   expect(asked).toContain("/api/v1/deals/5");
-  expect(text()).not.toContain(s.title(6));
+  expect(text()).toContain(s.title(6));
   // Технолог сделок не видит: ссылки у него нет.
   await act(async () => root.unmount());
   document.body.innerHTML = "";
@@ -349,12 +349,15 @@ test("карточка клиента: из заявки открывается 
   await act(async () => document.querySelector<HTMLElement>(".merges button")!.click());
   await press(s.openDeal);
   expect(asked).toContain("/api/v1/deals/5");
-  // Окно 1: сделка вместо заявки. Сама заявка стоит в сделке карточкой.
+  // Закрыли сделку — на экране заявка, из которой её открыли, затем карточка (T62, круг 100).
   const titles = () => [...document.querySelectorAll("dialog h2")].map((item) => item.textContent);
-  expect(titles()).not.toContain(s.title(6));
-  // Закрыли сделку — на экране карточка клиента, а не прежняя заявка.
-  const top = [...document.querySelectorAll("dialog")].at(-1)!;
-  await act(async () => void top.dispatchEvent(new Event("close")));
-  expect(titles()).toHaveLength(1);
-  expect(titles()).not.toContain(s.title(6));
+  const close = async () => {
+    const top = [...document.querySelectorAll("dialog")].at(-1)!;
+    await act(async () => void top.dispatchEvent(new Event("close")));
+  };
+  expect(titles()).toEqual([s.title(6), "Проба"]);
+  await close();
+  expect(titles()).toEqual([s.title(6)]);
+  await close();
+  expect(titles()).toEqual(["Проба"]);
 });

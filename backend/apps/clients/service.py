@@ -156,6 +156,12 @@ def with_phone(text: str):
     return None if match is None else Contact.objects.filter(match).values("client")
 
 
+def signed(text: str) -> Exists:
+    """Условие для строк с client и phone: у телефона в карточке клиента такая подпись."""
+    mine = Contact.objects.filter(client=OuterRef("client"), phone=OuterRef("phone"))
+    return Exists(mine.filter(all_words("name", text)))
+
+
 # Подбор клиента в заказе и прайсе: первые строки. То же число — PICK в web/src/hooks.ts.
 PICK_ROWS = 8
 
@@ -173,7 +179,7 @@ def search_clients(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Client], int]:
-    """Клиенты по названию, контакту, городу, менеджеру карточки, БИН или телефону. Отдаёт
+    """Клиенты по названию, людям карточки, городу, менеджеру, БИН, телефону или почте. Отдаёт
     страницу и общее число.
 
     leads — подзапрос id лидов (модуль сделок). only_leads: True — только лиды, False — без лидов.
@@ -193,7 +199,10 @@ def search_clients(
     if text:
         digits = ascii_digits(text)
         condition = named(text) | all_words("contact_person", text) | Q(city__folded=text)
-        condition |= all_words("manager_name", text)
+        # «Это Айна, директор»: подпись стоит у телефона, а не в карточке (T62, круг 100).
+        condition |= all_words("manager_name", text) | all_words("contacts__name", text)
+        if "@" in text:
+            condition |= Q(email__icontains=text)
         phone = phone_like("contacts__phone", text)
         if phone is not None:
             condition |= phone | Q(bin__startswith=digits)

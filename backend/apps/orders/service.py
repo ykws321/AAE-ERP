@@ -43,7 +43,7 @@ from config import files
 from config.bases import Base
 from config.edits import need_seen, stamp
 from config.errors import ApiProblem
-from config.text import note_text, one_line, record_number
+from config.text import all_words, money_text, note_text, one_line, record_number
 
 from . import render
 from .models import File, Line, Order, OrderSetting, Terms
@@ -844,6 +844,7 @@ def _pay_row(order: Order) -> dict:
         "left_sum": order.left_sum,
         "paid_by_id": order.paid_by_id,
         "cancelled": order.stage == Stage.CANCELLED,
+        "goods_back": order.stage == Stage.CLOSED and order.paid_at is None,
     }
 
 
@@ -1433,6 +1434,8 @@ def _old_waybill(order: Order, task) -> bool:
     if order.changed_at is None or order.stage == Stage.CANCELLED or task.status != "done":
         return False
     fresh = order.files.filter(kind=File.Kind.WAYBILL, added_at__gte=order.changed_at)
+    if task.base != _own_base(order):  # форму своей базы положила CRM: о второй она не говорит
+        fresh = fresh.exclude(added_by=None)
     if fresh.exists():
         return False
     lines = list(order.lines.select_related("product").order_by("position"))
@@ -1571,7 +1574,8 @@ def _attach(order: Order, *, kind: str, name: str, path: str, mime: str, data: b
 def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
     """Печатная форма накладной из 1С в заказ (S90, A-043): файл «накладная» от коннектора.
 
-    Повтор задания печати отдаёт уже записанный файл. Только PDF."""
+    Повтор задания печати отдаёт уже записанный файл, исправленная накладная кладёт новый.
+    Только PDF."""
     if not data.startswith(b"%PDF-"):
         raise ApiProblem(422, "attachment_type")
     name, mime = channels.check_upload(name, data)
@@ -1581,7 +1585,7 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
             rows = Order.objects.select_for_update()
             order = rows.filter(pk=onec.print_order(task_id)).first()
             task = onec.print_task(task_id, token)
-            if task.file_id:
+            if task.file_id and task.reprint_at is None:
                 files.remove(path)
                 return File.objects.get(pk=task.file_id)
             item = _attach(order, kind=File.Kind.WAYBILL, name=name, path=path, mime=mime,
@@ -1593,6 +1597,53 @@ def onec_file(token, task_id: int, *, name: str, data: bytes) -> File:
     record("orders.onec_file_added", obj=order, data={
         "file": item.pk, "task": task.pk, "token": token.name, "size": len(data)})  # fmt: skip
     return item
+
+
+# Столько накладных коннектор смотрит в 1С за 1 запуск: каждая — 1 запрос.
+LOOKS = 20
+
+
+def onec_looks(base: str) -> list[dict]:
+    """Накладные базы, которые бухгалтерия исправляет или удаляет (T82): коннектор смотрит их
+    каждый запуск, пока состав не совпадёт с заказом или документ не удалят."""
+    since = timezone.now() - timedelta(days=RECONCILE_DAYS)
+    dead = Order.objects.filter(stage=Stage.CANCELLED, stage_at__gte=since)
+    rows = {order.pk: order for order in Order.objects.filter(stage__in=HELD).exclude(
+        changed_at=None)}  # fmt: skip
+    found = onec.alive_sales([*rows, *dead.values_list("pk", flat=True)])
+    wanted = [
+        task
+        for pk, tasks in found.items()
+        for task in tasks
+        if task.base == base and (pk not in rows or _old_waybill(rows[pk], task))
+    ]
+    wanted.sort(key=lambda task: -task.pk)
+    return [{"id": task.pk, "kind": "look", "ref": task.onec_ref} for task in wanted[:LOOKS]]
+
+
+def onec_looked(token, task_id: int, *, gone: bool, lines: list[dict]) -> bool:
+    """Что стоит в накладной 1С сейчас (T82). True — её исправили под нынешний состав заказа:
+    в «Нужен документ» её больше нет, а новую форму коннектор напечатает следующим запуском."""
+    with transaction.atomic():
+        rows = Order.objects.select_for_update()
+        order = rows.filter(pk=onec.print_order(task_id)).first()
+        task = onec.look_task(task_id, token)
+        if gone:
+            onec.sale_deleted(task)
+            return False
+        if order is None or not _old_waybill(order, task):
+            return False
+        try:
+            now = _sale_payload(order, list(order.lines.order_by("position")), task.base)["lines"]
+        except ApiProblem:  # связь с 1С пропала: сверить не с чем
+            return False
+        if _composition(now) != _composition(lines):
+            return False
+        onec.sale_fixed(task, now, print_form=task.base == _own_base(order))
+    record("orders.onec_sale_fixed", obj=order, data={
+        "task": task.pk, "number": task.onec_number, "base": task.base,
+        "token": token.name})  # fmt: skip
+    return True
 
 
 def _own_base(order: Order) -> str:
@@ -2005,6 +2056,27 @@ def set_left(order_id: int, *, paid: Decimal, left: Decimal | None) -> None:
     Order.objects.filter(pk=order_id).update(paid_sum=paid, left_sum=left)
 
 
+def set_goods_back(order_id: int, *, whole: bool) -> bool:
+    """Товар вернули весь (D-317): платить нечего, CRM закрывает отгруженный заказ без отметки
+    оплаты. Возврат в 1С отменили или уменьшили — заказ снова ждёт оплату. Отдаёт True, если
+    заказ изменился. Сделку «Первый заказ» такое закрытие не выигрывает: продажи не осталось."""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().filter(pk=order_id).first()
+        if order is None or order.paid_at is not None:
+            return False
+        if whole and order.stage == Stage.PAYMENT and order.shipped_at is not None:
+            _close(order)
+        elif not whole and order.stage == Stage.CLOSED:
+            _enter(order, Stage.PAYMENT)
+            order.closed_at = None
+        else:
+            return False
+        order.save()
+    record("orders.goods_back" if whole else "orders.goods_kept", obj=order,
+           data={"total": str(order.total)})  # fmt: skip
+    return True
+
+
 def mark_shipped(user, order_id: int, *, note: str = "", request=None) -> Order:
     """Кладовщик отмечает отгрузку. Отсрочка: срок оплаты = сегодня + дни отсрочки.
 
@@ -2295,9 +2367,14 @@ def _has_missing():
 
 
 def _like(text: str, user) -> Q:
-    """Заказ по тому, что видно в его строке: клиент, номер, менеджер. И по телефону клиента —
-    тому, кому открыты клиенты: склад телефонов не видит и подобрать их поиском не может."""
+    """Заказ по тому, что видно в его строке: клиент, номер, менеджер, адрес доставки, сумма или
+    остаток долга. И по телефону клиента — тому, кому открыты клиенты: склад не видит ни
+    телефонов, ни сумм и подобрать их поиском не может."""
     found = clients.named(text, "client__") | staff_named(text, "owner__")
+    found |= all_words("ship_to", text)
+    amount = money_text(text) if sees_prices(user) else None
+    if amount:  # «пришло 423 550, чей это заказ?» (T62, круг 100)
+        found |= Q(total=amount) | Q(left_sum=amount)
     number = record_number(text)
     if number:
         found |= Q(pk=int(number))
@@ -2322,7 +2399,7 @@ def stock_queue(user, *, view: str = "pick", q: str = "", limit: int = LIST_LIMI
     rows = visible(user)
     text = one_line(q)
     if text:
-        rows = rows.filter(_like(text, user))
+        rows = rows.filter(_like(text, user) | Q(pk__in=onec.numbered(text)))
     # Отмену оплаченного заказа уже попросили (D-305): собирать и везти его не надо.
     live = rows.filter(refund_asked_at=None)
     early = live.filter(stage__in=EARLY, shipped_at=None)
@@ -2379,8 +2456,10 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
     if client_id is not None:
         rows = rows.filter(client_id=client_id)
     text = one_line(q)
+    # Накладная 1С с набранным номером: строка заказа называет её, иначе непонятно, что нашлось.
+    waybills = onec.numbered(text) if text else {}
     if text:
-        rows = rows.filter(_like(text, user))
+        rows = rows.filter(_like(text, user) | Q(pk__in=waybills))
     counts = {
         row["stage"]: {"count": row["count"], "sum": row["sum"] or Decimal(0)}
         for row in rows.values("stage").annotate(count=Count("id"), sum=Sum("total"))
@@ -2398,7 +2477,7 @@ def search(user, *, stage: str = "", q: str = "", client_id: int | None = None,
         counts = {key: {**value, "sum": None} for key, value in counts.items()}
     page = list(page)
     _mark_supply(page)
-    items = [row_out(row, prices=prices) for row in page]
+    items = [{**row_out(row, prices=prices), "waybill": waybills.get(row.pk, "")} for row in page]
     return {"total": total, "counts": counts, "items": items}
 
 
@@ -2496,7 +2575,7 @@ def attention(user) -> list[dict]:
             "drop_waybill",
             gone.filter(pk__in=list(onec.alive_sales(gone.values_list("pk", flat=True)))),
         )
-        add("fix_waybill", rows.filter(pk__in=_old_waybills(rows.filter(stage=Stage.RESERVE))))
+        add("fix_waybill", rows.filter(pk__in=_old_waybills(rows.filter(stage__in=HELD))))
     if has_action(user, "orders.work"):
         add("draft", rows.filter(owner=user, stage=Stage.DRAFT, approval_note=""))
     if has_action(user, "orders.approve"):
@@ -2897,9 +2976,9 @@ def view(user, order: Order) -> dict:
     states = channels.message_states([item.message_id for item in files])
     prices = sees_prices(user)
     lines = list(order.lines.select_related("purchase_ordered_by"))
-    stock = (
-        stock_view(lines, order.docs, exclude=order.pk) if lines and not order.shipped_at else {}
-    )
+    # Товар уехал или не уедет: сколько его на складе, этому заказу уже не важно.
+    waits = lines and not order.shipped_at and order.stage != Stage.CANCELLED
+    stock = stock_view(lines, order.docs, exclude=order.pk) if waits else {}
     swaps = _swaps(order, lines, stock)
     received = _receipts(lines)
     gone = gone_products(lines) if order.stage == Stage.DRAFT else frozenset()

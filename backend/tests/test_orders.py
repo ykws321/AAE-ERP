@@ -1369,6 +1369,12 @@ def test_stock_minus_reserve_of_other_orders_decides_the_second_order(client, pe
                                                      "packs": "1"}]}).json()  # fmt: skip
     assert order["lines_items"][0]["free"] == "60.000" and codes(order) == []
 
+    # Уехал или отменён: остаток склада этому заказу ни к чему (круг 98).
+    Order.objects.filter(pk=fourth["id"]).update(stage="cancelled")
+    for gone in (first["id"], fourth["id"]):
+        line = client.get(f"{API}/{gone}").json()["lines_items"][0]
+        assert (line["stock"], line["free"]) == (None, None)
+
     # Заказ «без документов» видит только склад своего режима; резерв «с документами» ему не мешает.
     other = new_order(client, cafe)
     order = change(client, other["id"], {"docs": "without", "lines": [

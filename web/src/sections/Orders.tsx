@@ -12,7 +12,7 @@ import {
   money,
   OPEN_STAGES,
   payLate,
-  payLeft,
+  leftMark,
   payNothing,
   resetOrdersSetup,
   seesSums,
@@ -86,8 +86,9 @@ export function OrderMarks({ row }: { row: OrderRow }) {
       {row.reserve_released && !reasons.includes("reserve_released") && (
         <span className="badge status-refused">{o.reserveReleased}</span>
       )}
-      {payLeft(row) && <span className="badge num">{o.payLeft(payLeft(row))}</span>}
-      {row.due_on && row.stage === "payment" && !payNothing(row) && (
+      {leftMark(row) && <span className="badge num">{leftMark(row)}</span>}
+      {/* Склад сумм не видит, значит, и о возврате не знает: срок оплаты ему не говорим. */}
+      {row.due_on && row.total !== null && row.stage === "payment" && !payNothing(row) && (
         <span className={late ? "badge status-refused num" : "badge num"}>
           {o.dueOn(formatDate(row.due_on))}
         </span>
@@ -161,6 +162,7 @@ function Rows({ items, onOpen }: { items: OrderRow[]; onOpen: (id: number) => vo
           <span>
             <b>{nameText(row.client_name)}</b>
             <OrderMarks row={row} />
+            {row.waybill && <small className="num">{t.payments.waybill(row.waybill)}</small>}
             {/* Номер заказа на телефоне и в узкой рабочей области: столбца «№» там нет. */}
             <small className="row-number num">
               {o.title(row.id)}

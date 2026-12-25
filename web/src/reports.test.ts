@@ -60,6 +60,10 @@ describe("число метрики", () => {
 
   it("пишет часы, дату и состояние обмена", () => {
     expect(formatMetric("hours", "1.5")).toBe("1,5\u00a0ч");
+    // «160,3 ч» в уме делили на 24 (круг 98).
+    expect(formatMetric("hours", "47.9")).toBe("47,9\u00a0ч");
+    expect(formatMetric("hours", "48")).toBe("2\u00a0дн.");
+    expect(formatMetric("hours", "160.3")).toBe("6\u00a0дн.");
     expect(formatMetric("date", "2026-05-14")).toBe("14.05.2026");
     expect(formatMetric("state", "late")).toBe("Остановлен");
     expect(formatMetric("state", "unknown")).toBe("unknown");
@@ -148,6 +152,10 @@ describe("подписи панели", () => {
     expect(formatMetric("plan", "approval")).toBe("Ждёт директора");
     expect(cellText("skill", "text", "price")).toBe("Цена и наличие");
     expect(monthName("2026-11-01")).toMatch(/^ноябрь 2026/);
+    // Буква класса стоит со словами (круг 98).
+    expect(itemLabel("abc", "A")).toBe("A\u00a0— первые 80\u00a0% суммы");
+    expect(itemLabel("xyz", "Z")).toBe("Z\u00a0— покупают от случая к\u00a0случаю");
+    expect(itemLabel("abc", "D")).toBe("D");
     expect(itemLabel("debt_ages", "0_30")).toBe("0–30\u00a0дней");
   });
 

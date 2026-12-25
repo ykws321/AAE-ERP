@@ -59,19 +59,29 @@ type Seen = { top: number; values: Map<string, unknown> };
 const seen = new Map<number, Seen>();
 const live = new Map<string, unknown>();
 
+// Список просят открыть с названными отборами (общий поиск, T62, круг 100). Остальные отборы — как
+// в новом списке: прошлый город спрятал бы найденное.
+let asked: Record<string, unknown> | null = null;
+export function askList(values: Record<string, unknown>): void {
+  asked = values;
+}
+
 // Человек уходит с места. Зовут до смены экрана: после неё прокрутки уже нет.
 export function leavePlace(top: number): void {
+  asked = null;
   seen.set(home, { top, values: new Map(live) });
 }
 
 // Сессия закончилась: войти может другой человек. Прошлые слова поиска ему не видны.
 export function forgetSeen(): void {
   seen.clear();
+  asked = null;
 }
 
 export const seenTop = (): number => seen.get(home)?.top ?? 0;
 
 export function seenValue<T>(name: string, first: T): T {
+  if (asked) return name in asked ? (asked[name] as T) : first;
   const values = seen.get(home)?.values;
   return values?.has(name) ? (values.get(name) as T) : first;
 }

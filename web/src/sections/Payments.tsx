@@ -5,7 +5,7 @@ import { useViews, useStartView } from "../nav";
 import { formatDate, shiftDay, today } from "../format";
 import { problemText, usePulse, useReveal, useToday } from "../hooks";
 import { money } from "../orders";
-import { METHODS, onecText, stateText, whoText } from "../paycheck";
+import { METHODS, onecText, stateText, stateTone, whoText } from "../paycheck";
 import { t } from "../strings";
 import type { Me } from "../api";
 import { useKept } from "../place";
@@ -161,7 +161,7 @@ function PayRow(props: {
   const who = whoText(row);
   const onec = onecText(row);
   return (
-    <li className={`pay-row state-${row.state}`} ref={box}>
+    <li className={`pay-row state-${stateTone(row)}`} ref={box}>
       <div className="pay-head">
         <b>{row.client ? <ClientName id={row.client_id} name={row.client} /> : "—"}</b>
         <span className="num">{money(row.total)}</span>
@@ -175,16 +175,16 @@ function PayRow(props: {
           ))}
         {row.number && <span>{p.waybill(row.number)}</span>}
         <span className="num">{formatDate(row.day)}</span>
-        {row.carried && <span className="badge">{p.carried(formatDate(row.day))}</span>}
+        {row.carried && <span className="badge">{p.carried}</span>}
       </div>
       <div className="pay-state">
-        <span className={`badge pay-${row.state}`}>{stateText(row)}</span>
+        <span className={`badge pay-${stateTone(row)}`}>{stateText(row)}</span>
         {who && <small>{who}</small>}
       </div>
       {onec && <small className="num">{onec}</small>}
       {row.hint && row.state !== "paid" && <p className="pay-hint">{p.found(row.hint)}</p>}
       {row.note && <small>{row.note}</small>}
-      {props.canMark && (
+      {props.canMark && !row.nothing_due && (
         <div className="pay-actions">
           <button
             type="button"

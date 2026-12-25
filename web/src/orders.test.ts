@@ -385,7 +385,9 @@ test("клиент должен не всю сумму: окно, список �
   expect(payLate(nothing)).toBe(false);
   expect(plain(payParts(nothing))).toBe("Возврат или скидка в 1С 62 000 ₸, осталось 0 ₸.");
   expect(stageHint(nothing)).toBe(t.orders.payNothing);
-  expect(stageHint({ ...nothing, stage: "closed" })).toBe(t.orderStageHints.closed);
+  // Заказ закрыла CRM по возврату (D-317): «отгружен и оплачен» было бы неправдой.
+  expect(stageHint({ ...nothing, stage: "closed" })).toBe(t.orders.closedBack);
+  expect(stageHint({ ...whole, stage: "closed" })).toBe(t.orderStageHints.closed);
   expect([payLeft({}), payLeft({ left_sum: null })]).toEqual(["", ""]);
   expect([payLeft(order), payLeft(nothing)].map(plain)).toEqual(["20 000 ₸", "0 ₸"]);
 });

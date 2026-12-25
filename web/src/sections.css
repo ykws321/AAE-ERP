@@ -1061,6 +1061,18 @@ p.error-line {
 .search input {
   padding-left: 42px;
 }
+/* Крестик «Стереть»: браузер рисует свой, синий на светлой теме (T62, круг 100). */
+input[type="search"]::-webkit-search-cancel-button {
+  width: 12px;
+  height: 12px;
+  margin-left: 8px;
+  cursor: pointer;
+  background:
+    linear-gradient(45deg, transparent 45%, var(--ink-2) 45% 55%, transparent 55%),
+    linear-gradient(-45deg, transparent 45%, var(--ink-2) 45% 55%, transparent 55%);
+  -webkit-appearance: none;
+  appearance: none;
+}
 .toolbar select,
 .keys select {
   width: auto;
@@ -1291,6 +1303,10 @@ p.error-line {
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
+}
+/* Метки рядом пишутся одинаково: «Черновик не отправлен» и «Вернулся от РОП» (круг 98). */
+.badge::first-letter {
+  text-transform: uppercase;
 }
 .badge.status-active,
 .badge.action-new {
@@ -2881,7 +2897,7 @@ p.qr-done {
   .section-head:has(.slim):not(:has(.head-actions :is(button, a):not(.slim))) .head-actions {
     width: auto;
   }
-  .section-head:has(.slim) ~ :not(p, .page-hint) {
+  .section-head:has(.slim) ~ :is(:not(p, .page-hint), .alert-line, .error) {
     clear: right;
   }
   .page-hint button {
@@ -3259,7 +3275,7 @@ p.qr-done {
 .modal .actions {
   position: sticky;
   bottom: calc(-1 * var(--modal-end));
-  z-index: 1;
+  z-index: 3; /* выше прилипших шапки и имени таблицы */
   padding: 12px var(--modal-side) var(--modal-end);
   margin: 0 calc(-1 * var(--modal-side)) calc(-1 * var(--modal-end));
   background: var(--surface);
@@ -5403,6 +5419,43 @@ p.order-cancelled {
     grid-row: span 2;
   }
 }
+/* Окно «Найти»: группы разделов идут 1 списком, прокручивается само окно (T62, круг 100). */
+/* Высота не зависит от ответа: иначе поле прыгает под рукой, пока человек печатает. */
+.find {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-height: min(520px, 60dvh);
+}
+/* Телефон: клавиатура закрывает нижнюю половину экрана, поэтому поле стоит у верха. */
+@media (max-width: 860px) {
+  .find {
+    min-height: 70dvh;
+  }
+}
+.find h3 {
+  margin: 0 0 4px;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.find .order-found {
+  max-height: none;
+  padding: 0;
+  margin: 0 -10px;
+  overflow: visible;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.find-hints {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  color: var(--ink-2);
+  list-style: none;
+}
 .order-frequent {
   display: flex;
   flex-wrap: wrap;
@@ -5701,7 +5754,7 @@ p.order-note.ship-line.late {
 .order-actions {
   position: sticky;
   bottom: calc(-1 * var(--modal-end));
-  z-index: 1;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

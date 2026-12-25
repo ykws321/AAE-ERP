@@ -215,10 +215,7 @@ export default function ClientCard(props: {
       <SampleWindow
         me={props.me}
         sampleId={sampleOpen}
-        onDeal={(id) => {
-          setSampleOpen(null);
-          setDealOpen(id);
-        }}
+        openDeal
         onClose={() => {
           setSampleOpen(null);
           setTurn((value) => value + 1);

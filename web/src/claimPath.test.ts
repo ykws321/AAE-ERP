@@ -237,14 +237,34 @@ test("менеджер сообщает клиенту решение и мож�
   await act(async () => root.render(createElement(App)));
   await act(async () => document.querySelector<HTMLButtonElement>(".deal-card")!.click());
   expect(text()).toContain(t.claims.tellHint);
+  // «Закрыта» рядом с шагом «Сообщите клиенту» — ещё не конец: это видно в шапке окна.
+  const head = () => document.querySelector("dialog .card-line")!.textContent;
+  expect(head()).toContain(t.claims.untold);
   const before = net.gets.filter(([path]) => path === "/claims/waiting").length;
   await press(t.claims.told);
   expect(net.posts).toEqual([["/claims/4/told", {}]]);
   expect(text()).not.toContain(t.claims.tellHint);
+  expect(head()).not.toContain(t.claims.untold);
   // Число в меню читается сразу, а не через минуту.
   expect(net.gets.filter(([path]) => path === "/claims/waiting").length).toBe(before + 1);
   await press(t.undo.back);
   expect(net.posts.at(-1)).toEqual(["/claims/4/told", { done: false }]);
+});
+
+test.each<[keyof typeof t.claims.hints, string]>([
+  ["accepted", "claims.create"],
+  ["check", "claims.check"],
+  ["decision", "claims.decide"],
+  ["execution", "claims.execute"],
+])("претензия «%s»: у кого шага нет, тот видит, чей он", async (status, right) => {
+  const open = async (actions: string[]) => {
+    net.reads["/claims/4"] = claim({ status });
+    const props = { key: actions.join(), me: me(actions), claimId: 4, onClose: none };
+    await show(createElement(ClaimWindow, props));
+    return document.body.textContent!.includes(t.claims.hints[status]);
+  };
+  expect(await open(["chat.work"])).toBe(true);
+  expect(await open(["chat.work", right])).toBe(false);
 });
 
 test("РОП видит, кто сообщит клиенту. Кто с клиентами не говорит — вопроса не видит", async () => {
@@ -362,7 +382,9 @@ test("«Мой день»: ответ клиенту и задача прете�
   expect(answer.textContent).toContain("Мак");
   await act(async () => answer.click());
   expect(titles()).toEqual(["Претензия № 4"]);
-  await act(async () => document.querySelector<HTMLButtonElement>(".modal-head button:last-of-type")!.click());
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>(".modal-head button:last-of-type")!.click(),
+  );
   const own = rows.find((item) => !item.textContent!.includes(t.claims.decisions.return))!;
   await act(async () => own.click());
   expect(titles()).toEqual(["Претензия № 4"]);

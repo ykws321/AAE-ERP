@@ -18,7 +18,8 @@ from apps.channels.models import Channel, Dialog, Stop
 from apps.clients import dedup
 from apps.clients import service as clients
 from apps.clients.models import Client, ClientPair, Contact, MergeRecord
-from apps.deals.models import Deal, Rhythm
+from apps.deals.models import Deal, Rhythm, Task
+from apps.demand import service as demand
 from apps.demand.models import Lost, Waiting
 from apps.ledger.models import Counterparty
 from apps.onec import service as onec
@@ -381,6 +382,64 @@ def test_undo_does_not_ask_again_about_a_product_the_client_knows_of(pair, flour
     dedup.undo(MergeRecord.objects.get().pk)
     extra.refresh_from_db()
     assert extra.state == "cancelled"
+
+
+def task_of(client):
+    deal = Deal.objects.create(client=client, funnel="new_client", stage="new",
+                               stage_at=timezone.now())  # fmt: skip
+    return Task.objects.create(deal=deal, title="Товар пришёл", due_at=timezone.now())
+
+
+def test_a_merged_client_is_called_once_about_the_product(pair, flour):
+    """Товар пришёл для обеих карточек: остаётся 1 запись и 1 задача «Товар пришёл» (круг 99)."""
+    kept, gone = pair
+    now = timezone.now()
+    amount = {"product": flour, "docs": "with", "state": "arrived", "arrived_at": now}
+    own = Waiting.objects.create(client=kept, quantity=5, task=task_of(kept), **amount)
+    done = Deal.objects.get(client=kept)
+    done.result, done.closed_at = "won", now  # открытая сделка в 1 воронке — только у 1 карточки
+    done.save()
+    extra = Waiting.objects.create(client=gone, quantity=8, task=task_of(gone), **amount)
+    dedup.merge(kept, gone)
+    states = dict(Task.objects.values_list("pk", "state"))
+    assert states == {own.task_id: "open", extra.task_id: "cancelled"}
+    dedup.undo(MergeRecord.objects.get().pk)
+    states = dict(Task.objects.values_list("pk", "state"))
+    assert states == {own.task_id: "open", extra.task_id: "open"}
+    rows = dict(Waiting.objects.values_list("pk", "quantity"))
+    assert rows == {own.pk: 5, extra.pk: 8}  # и число у каждой карточки своё
+
+
+def test_an_arrival_of_the_other_card_is_not_lost(pair, flour):
+    """Товар пришёл только для второй карточки. Её запись снята, а сказать клиенту надо."""
+    kept, gone = pair
+    amount = {"product": flour, "docs": "with", "quantity": 5}
+    own = Waiting.objects.create(client=kept, **amount)
+    came = timezone.now() - timedelta(hours=2)
+    extra = Waiting.objects.create(client=gone, state="arrived", arrived_at=came,
+                                   task=task_of(gone), **amount)  # fmt: skip
+    dedup.merge(kept, gone)
+    own.refresh_from_db()
+    assert (own.state, own.arrived_at, own.task_id) == ("arrived", came, extra.task_id)
+    assert Task.objects.get().state == "open"
+    Waiting.objects.filter(pk=own.pk).update(quantity=12)  # клиент попросил больше
+    dedup.undo(MergeRecord.objects.get().pk)
+    own.refresh_from_db()
+    assert own.quantity == 12
+    extra.refresh_from_db()
+    assert (own.state, own.arrived_at, own.task_id) == ("waiting", None, None)
+    assert (extra.state, extra.task_id) == ("arrived", Task.objects.get().pk)
+
+
+def test_a_merge_made_before_keeps_its_short_record(pair, flour):
+    """Слияние прошлой версии хранит только 2 номера записей: отмена работает и с ним."""
+    kept, gone = pair
+    amount = {"product": flour, "docs": "with"}
+    own = Waiting.objects.create(client=kept, quantity=5, **amount)
+    extra = Waiting.objects.create(client=gone, quantity=9, state="cancelled", **amount)
+    demand.split_clients(gone.pk, [[extra.pk, own.pk]])
+    assert dict(Waiting.objects.values_list("pk", "state")) == {
+        own.pk: "waiting", extra.pk: "waiting"}  # fmt: skip
 
 
 def agreed(row, days, user=None):

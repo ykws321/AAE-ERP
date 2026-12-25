@@ -40,6 +40,9 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
         parts: open.length
           ? [...top.querySelectorAll("h3,dt")].slice(0, 4).map((part) => part.textContent)
           : [],
+        rows: /ещё/i.test(document.querySelector("main.page")?.textContent ?? "")
+          ? document.querySelectorAll("main.page button").length
+          : 0,
         unfolded: document.querySelectorAll("main.page [aria-expanded=true]").length,
       });
     });
@@ -122,6 +125,8 @@ const CARD = "(^| )(order-card|deal-card|row)( |$)";
         bad.push(`${place} «${one.text}»: экран не изменился`);
         continue;
       }
+      // «Показать ещё 77» добавляет строки в тот же список: возвращаться некуда.
+      if (JSON.parse(after).rows > JSON.parse(before).rows && /ещё/i.test(one.text)) continue;
       const { windows, title, unfolded } = JSON.parse(after);
       if (unfolded > JSON.parse(before).unfolded) {
         await press(false, one.index);

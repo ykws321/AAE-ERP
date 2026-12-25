@@ -1480,6 +1480,19 @@ def timeline(deal: Deal) -> list:
     return history(deal)
 
 
+def told_in(deal: Deal, rows) -> tuple[dict, dict]:
+    """Люди и задачи, которых называют записи истории: {номер: сотрудник}, {номер: задача}.
+
+    «to» у передачи — номер сотрудника, у нового этапа — код этапа."""
+    ids = {row.data.get("to") for row in rows if row.action == "deals.reassigned"} - {None}
+    numbers = {row.data.get("task") for row in rows} - {None}
+    tasks = deal.tasks.filter(pk__in=numbers).values("pk", "title", "kind")
+    return (
+        User.objects.in_bulk(ids),
+        {task["pk"]: {"title": task["title"], "kind": task["kind"]} for task in tasks},
+    )
+
+
 def tasks_of(deal: Deal) -> list[Task]:
     """Открытые задачи сделки и 5 последних закрытых."""
     rows = deal.tasks.select_related("assignee")

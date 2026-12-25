@@ -70,7 +70,12 @@ export function formatMetric(kind: string, value: unknown): string {
   if (kind === "percent") return `${formatMoney(oneDigit(text)).replace(/,(\d)0$/, ",$1")} %`;
   if (kind === "days") return t.reports.days(formatMoney(text).replace(/,(\d)0$/, ",$1"));
   if (kind === "minutes") return t.reports.minutes(formatMoney(text).replace(/,(\d)0$/, ",$1"));
-  if (kind === "hours") return t.reports.hours(formatMoney(text).replace(/,(\d)0$/, ",$1"));
+  if (kind === "hours") {
+    // «160,3 ч» в уме делят на 24: от 2 суток срок стоит в днях (круг 98).
+    const days = Math.floor(Number(text) / 24);
+    if (days >= 2) return t.reports.days(formatCount(days));
+    return t.reports.hours(formatMoney(text).replace(/,(\d)0$/, ",$1"));
+  }
   if (kind === "date") return text.split("-").reverse().join(".");
   if (kind === "datetime") return formatStamp(text) || text;
   if (kind === "state") return t.exchangeStates[text] ?? text;
@@ -109,7 +114,7 @@ export function itemLabel(bar: string, key: string): string {
   if (bar === "rhythm") return t.rhythmStatus[key] ?? key;
   if (bar === "sources") return t.dealSources[key] ?? key;
   if (bar === "groups") return groupLabel(key);
-  return key;
+  return t.reports.classes[`${bar}_${key}`] ?? key;
 }
 
 function groupLabel(key: string): string {

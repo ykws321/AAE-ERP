@@ -105,6 +105,10 @@ class WriteTask(models.Model):
     done_at = models.DateTimeField(null=True, blank=True)
     # Печатная форма документа в заказе (S90): файл заказа модуля orders.
     file_id = models.BigIntegerField(null=True, blank=True)
+    # Накладную исправили в 1С под новый состав заказа (T82): когда CRM попросила новую форму.
+    # Прежние формы этого же документа помнит old_files: резерв они тоже не снимают.
+    reprint_at = models.DateTimeField(null=True, blank=True)
+    old_files = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-id"]

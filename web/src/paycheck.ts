@@ -19,6 +19,7 @@ export const METHODS = [
 
 // Отметка строки: «Оплачено · Kaspi QR», «Ждём до 08.12.2026», «Не проверено».
 export function stateText(row: PayCheck): string {
+  if (row.nothing_due) return p.goodsBack;
   const state = p.states[row.state] ?? row.state;
   if (row.state === "paid" && row.method)
     return `${state}\u00a0· ${p.methods[row.method] ?? row.method}`;
@@ -27,8 +28,12 @@ export function stateText(row: PayCheck): string {
   return state;
 }
 
+// Цвет строки и метки: возвращённый товар не зовёт отмечать, даже если оплату обещали.
+export const stateTone = (row: PayCheck): string => (row.nothing_due ? "back" : row.state);
+
 // Кто поставил отметку: CRM сама — по источнику, человек — имя и время.
 export function whoText(row: PayCheck): string {
+  if (row.nothing_due) return p.nothingDue;
   if (row.state === "new") return "";
   if (row.source && row.source !== "person") return p.sources[row.source] ?? "";
   if (!row.checked_by) return "";

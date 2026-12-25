@@ -606,7 +606,8 @@ def test_goods_that_came_back_are_not_a_debt(client, people, cafe):  # noqa: F81
     assert Check.objects.get(order_id=row.pk).hint == "PAY-SUM"
     today = timezone.localdate()
     found = {item["order"]: item["pay_number"] for item in payments.view(today, today)["waiting"]}
-    assert found == {row.pk: "PAY-SUM", whole.pk: "", cheap.pk: "", dear.pk: ""}
+    # Товар заказа whole вернули весь: он закрыт и оплаты не ждёт (D-317).
+    assert found == {row.pk: "PAY-SUM", cheap.pk: "", dear.pk: ""}
     whole_debt.delete()
     # Кассир отметил наличные, потом снял отметку: возврат из долга не выпал и без обмена с 1С.
     check = Check.objects.get(order_id=row.pk)
@@ -624,6 +625,164 @@ def test_goods_that_came_back_are_not_a_debt(client, people, cafe):  # noqa: F81
     paid("pay-r", party, "8000", sales=[("sale-r", "8000")])
     assert payments.sync()["auto_paid"] == 1  # заплатил всё, кроме возвращённого
     assert Order.objects.get(pk=row.pk).stage == Stage.CLOSED
+
+
+def test_everything_came_back_closes_the_order_without_a_payment(client, people, cafe):  # noqa: F811
+    """Товар вернули весь (D-317): отмечать нечего, заказ закрывает CRM. Возврат отменили —
+    заказ и отметка сотрудника вернулись на место."""
+    me, party, boss = people["manager"], ledger_party(cafe), people["accountant"]
+    row, near = order(cafe, me, "700"), order(cafe, me, "500")
+    done(row, "sale-all")
+    done(near, "sale-near")
+    sale("sale-all", party, "700")
+    sale("sale-near", party, "500")
+    gift = make("s:gift", cafe, me, "new", days=0, total="0")  # накладная на 0 ₸ — не возврат
+
+    def exchange():
+        payments.sync()
+        Check.objects.filter(pk=gift.pk).update(gone=False)
+
+    exchange()
+    check = Check.objects.get(order_id=row.pk)
+    until = timezone.localdate()
+    payments.mark(boss, check.pk, state="waiting", wait_until=until, note="Обещал")
+    before = payments.counts(boss)
+    assert (before["new"], before["due"], before["waiting"]) == (2, 1, 1)
+
+    back("back-near", party, "499.98", "sale-near")  # 2 тиына остались — вернули не всё
+    gone = back("back-all", party, "700", "sale-all")
+    exchange()
+    order_row = Order.objects.get(pk=row.pk)
+    assert (order_row.stage, order_row.paid_at) == (Stage.CLOSED, None)
+    assert order_row.closed_at is not None
+    assert Order.objects.get(pk=near.pk).stage == Stage.PAYMENT
+    after = payments.counts(boss)
+    assert (after["new"], after["due"], after["waiting"]) == (2, 0, 0)
+    chat.login(client, boss)
+    day = client.get(URL).json()["rows"]
+    assert {one["order_id"]: one["nothing_due"] for one in day} == {
+        row.pk: True, near.pk: False, None: False}  # fmt: skip
+    assert day[-1]["order_id"] == row.pk  # отмечать нечего: строка внизу дня
+    assert client.get(f"{URL}?scope=waiting").json()["rows"] == []
+    late = client.get(f"{URL}?day={until + timedelta(days=1)}").json()["rows"]
+    assert row.pk not in {one["order_id"] for one in late}  # назавтра не переносится
+    window = client.get(f"/api/v1/payments/order/{row.pk}").json()["check"]
+    assert window["nothing_due"] is True
+    late_tab = post_json(client, f"{URL}/{check.pk}", {"state": "paid", "method": "cash"})
+    assert (late_tab.status_code, late_tab.json()) == (409, {"error": "goods_back"})
+    chat.login(client, me)
+    card = client.get(f"/api/v1/orders/{row.pk}").json()
+    assert (card["stage"], card["left_sum"]) == ("closed", "0.00")
+    assert "pay" not in card["actions"]
+    told = AuditLog.objects.filter(object_id=str(row.pk), action__startswith="orders.goods")
+    assert payments.sync()["auto_paid"] == 0
+    assert [one.action for one in told] == ["orders.goods_back"]  # повторный обмен молчит
+
+    gone.delete()
+    payments.sync()
+    order_row.refresh_from_db()
+    assert (order_row.stage, order_row.closed_at) == (Stage.PAYMENT, None)
+    assert order_row.left_sum is None
+    assert payments.counts(boss)["due"] == 1  # обещание клиента не потерялось
+    assert Check.objects.get(pk=check.pk).note == "Обещал"
+    assert [one.action for one in told.order_by("id")] == ["orders.goods_back", "orders.goods_kept"]
+
+
+def test_whole_return_leaves_paid_and_not_shipped_orders_alone(people, cafe):  # noqa: F811
+    """Оплаченный заказ возврат не трогает: деньги клиенту возвращает бухгалтерия."""
+    me = people["manager"]
+    paid_one = order(cafe, me, "700", stage=Stage.CLOSED)
+    now = timezone.now()
+    Order.objects.filter(pk=paid_one.pk).update(paid_at=now, closed_at=now)
+    assert order_service.set_goods_back(paid_one.pk, whole=False) is False
+    assert Order.objects.get(pk=paid_one.pk).stage == Stage.CLOSED
+    early = order(cafe, me, "700", stage=Stage.PAYMENT)
+    Order.objects.filter(pk=early.pk).update(shipped_at=None)
+    assert order_service.set_goods_back(early.pk, whole=True) is False
+    assert Order.objects.get(pk=early.pk).stage == Stage.PAYMENT
+    held = order(cafe, me, "700", stage=Stage.RESERVE)
+    assert order_service.set_goods_back(held.pk, whole=True) is False
+    assert order_service.set_goods_back(held.pk, whole=False) is False
+    assert order_service.set_goods_back(0, whole=True) is False
+    free = order(cafe, me, "0")  # подарок на 0 ₸: платить нечего, но товар никто не вернул
+    payments.sync()
+    assert Order.objects.get(pk=free.pk).stage == Stage.PAYMENT
+
+
+def test_part_paid_then_the_rest_came_back(people, cafe, cashier):  # noqa: F811
+    """Клиент оплатил 60 из 100 и вернул товар на 40: долга нет, CRM видит это сама (D-317)."""
+    me, party = people["manager"], ledger_party(cafe)
+    row, lone = order(cafe, me, "100"), sale("sale-lone", party, "100", days=1)
+    done(row, "sale-p")
+    sale("sale-p", party, "100")
+    for ref in ("p", "lone"):
+        paid(f"pay-{ref}", party, "60", sales=[(f"sale-{ref}", "60")])
+    assert payments.sync()["auto_paid"] == 0
+    back("back-p", party, "40", "sale-p")
+    back("back-lone", party, "40", lone.onec_ref)
+    assert payments.sync()["auto_paid"] == 2
+    assert state(f"o:{row.pk}") == ("paid", "bank", "onec")
+    assert state("s:sale-lone") == ("paid", "bank", "onec")
+    assert Order.objects.get(pk=row.pk).stage == Stage.CLOSED
+    marks = AuditLog.objects.filter(action="payments.auto_paid").values_list("data", flat=True)
+    assert sorted(mark["payments"] for mark in marks) == [["pay-lone"], ["pay-p"]]
+    # Оплатил часть, а вернул всё: заказ оплачен, лишнее — переплата. «Без оплаты» — неправда.
+    most = order(cafe, me, "100")
+    done(most, "sale-most")
+    sale("sale-most", party, "100")
+    paid("pay-most", party, "30", sales=[("sale-most", "30")])
+    payments.sync()
+    back("back-most", party, "100", "sale-most")
+    assert payments.sync()["auto_paid"] == 1
+    assert Order.objects.get(pk=most.pk).paid_at is not None
+    assert not AuditLog.objects.filter(action="orders.goods_back").exists()
+    # Полную оплату снял человек: новый возврат её не вернёт.
+    check = Check.objects.get(key="s:sale-lone")
+    payments.mark(people["accountant"], check.pk, state="unpaid")
+    back("back-lone-2", party, "10", lone.onec_ref)
+    assert payments.sync()["auto_paid"] == 0
+    assert state("s:sale-lone")[0] == "unpaid"
+
+
+def test_cheaper_waybill_makes_the_part_a_whole(people, cafe):  # noqa: F811
+    """Клиент оплатил 60 из 100, бухгалтер исправил накладную на 60: долга нет (D-317)."""
+    me, party = people["manager"], ledger_party(cafe)
+    row = order(cafe, me, "100")
+    done(row, "sale-less")
+    bill = sale("sale-less", party, "100")
+    paid("pay-less", party, "60", sales=[("sale-less", "60")])
+    assert payments.sync()["auto_paid"] == 0
+    bill.total = Decimal(60)
+    bill.save()
+    assert payments.sync()["auto_paid"] == 1
+    assert state(f"o:{row.pk}") == ("paid", "bank", "onec")
+
+
+def test_whole_return_hides_only_the_rows_without_money(client, people, cafe):  # noqa: F811
+    """Товар вернули, а деньги клиента у нас: строка зовёт бухгалтера дальше. Строка, где
+    отмечать нечего, стоит в дне последней."""
+    me, party, boss = people["manager"], ledger_party(cafe), people["accountant"]
+    empty, open_one = order(cafe, me, "300"), order(cafe, me, "400")
+    money, cash = order(cafe, me, "500"), order(cafe, me, "600")
+    for row in (empty, open_one, money, cash):
+        done(row, f"sale-{row.pk}")
+        sale(f"sale-{row.pk}", party, str(row.total))
+    paid("pay-money", party, "500", sales=[(f"sale-{money.pk}", "500")])
+    payments.sync()
+    rows = {check.order_id: check for check in Check.objects.all()}
+    payments.mark(boss, rows[money.pk].pk, state="unpaid")
+    payments.mark(boss, rows[cash.pk].pk, state="paid", method="cash")
+    for row in (empty, money, cash):
+        back(f"back-{row.pk}", party, str(row.total), f"sale-{row.pk}")
+    payments.sync()
+    chat.login(client, boss)
+    day = client.get(URL).json()["rows"]
+    seen = {one["order_id"]: (one["state"], one["nothing_due"]) for one in day}
+    assert seen == {empty.pk: ("new", True), open_one.pk: ("new", False),
+                    money.pk: ("unpaid", False), cash.pk: ("paid", False)}  # fmt: skip
+    assert day[0]["order_id"] == open_one.pk
+    listed = client.get(f"{URL}?scope=unpaid").json()["rows"]
+    assert [one["order_id"] for one in listed] == [money.pk]
 
 
 def test_one_payment_for_every_open_order_is_a_hint(people, cafe):  # noqa: F811

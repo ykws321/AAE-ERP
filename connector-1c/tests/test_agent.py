@@ -68,6 +68,8 @@ class AddressTest(unittest.TestCase):
         )  # fmt: skip
         dated = [entity for entity, *_, day in agent.ENTITIES if day]
         self.assertEqual(windows, {entity: "2026-10-01" for entity in dated})  # 62 дня назад
+        # Каждая сущность прочитана 1 раз: окно 1 документа не читает остальные.
+        self.assertEqual(len(onec.paths), 1 + len(agent.ENTITIES) + 3)
         self.assertEqual(
             done, [*(entity for entity, *_, day in agent.ENTITIES if not day), "Catalog_Склады"]
         )
@@ -501,7 +503,11 @@ class ChangeOneC(FakeOneC):
         rows = self.tables.get(agent.urllib.parse.unquote(name), [])
         if "$filter" in pairs:
             wanted = set(re.findall(r"guid'([^']+)'", pairs["$filter"]))
-            rows = [row for row in rows if row["Ref_Key"] in wanted]
+            since = re.search(r"^(\w+) ge datetime'([^']+)'$", pairs["$filter"])
+            if since:
+                rows = [row for row in rows if row[since[1]] >= since[2]]
+            else:
+                rows = [row for row in rows if row["Ref_Key"] in wanted]
         if "$select" in pairs:
             fields = pairs["$select"].split(",")
             rows = [{field: row[field] for field in fields if field in row} for row in rows]
@@ -627,15 +633,15 @@ class ChangesMainTest(unittest.TestCase):
             # Днём через 7 дней: обычный запуск ждал бы вечера для документов.
             code, out, _ = self.run_main(["--changes"], env=env, now="2026-12-09 11:00")
         self.assertEqual(code, 0)
-        self.assertNotIn("полное чтение пройдёт", out)  # документы этот режим не читает
+        self.assertNotIn("полное чтение пройдёт", out)  # целиком документы этот режим не читает
         sent = [(body["entity"], [record["key"] for record in body["records"]])
                 for path, body in calls if path == "ingest"]  # fmt: skip
         self.assertEqual(sent, [("Catalog_Номенклатура", [guid(1)])])
         finish = calls[-1][1]
         self.assertEqual(calls[-1][0], "finish")
         # Целиком в режиме изменений — только склады (и остатки, если есть счета товаров).
-        self.assertEqual((finish["run"], finish["complete"], finish["windows"]),
-                         (calls[0][1]["run"], ["Catalog_Склады"], {}))  # fmt: skip
+        self.assertEqual((finish["run"], finish["complete"]),
+                         (calls[0][1]["run"], ["Catalog_Склады"]))  # fmt: skip
         # Нагрузка на 1С за прогон (S63): каждый запрос посчитан, время — из ответов 1С.
         self.assertEqual(finish["read"], {
             "mode": "changes", "requests": len(self.onec.paths) - before,
@@ -646,6 +652,61 @@ class ChangesMainTest(unittest.TestCase):
         self.assertEqual(state["versions"]["Catalog_Номенклатура"][guid(1)], "v2")
         self.assertEqual(state["last_changes"], calls[0][1]["run"])
         self.assertNotIn("crm-key", out)
+
+    def changes(self, now="2026-12-15 11:00"):
+        """Запуск изменений: что ушло в CRM, итог прогона и текст ошибок."""
+        Path(self.state).write_text(json.dumps({"full_read_done": True}), encoding="utf-8")
+        calls = []
+
+        class FakeCrm:
+            def __init__(self, url, token, ca_file=""):
+                pass
+
+            def post(self, path, body):
+                calls.append((path, body))
+                return {}
+
+            def get(self, path):
+                return {"tasks": []}
+
+        env = {**self.env, "CRM_URL": "http://crm.test", "CRM_TOKEN": "crm-key"}
+        with mock.patch.object(agent, "Crm", FakeCrm):
+            code, _, err = self.run_main(["--changes"], env=env, now=now)
+        sent = {body["entity"]: [record["key"] for record in body["records"]]
+                for path, body in calls if path == "ingest"}  # fmt: skip
+        return code, sent, dict(calls)["finish"], err
+
+    def test_changes_read_documents_of_the_last_days(self):
+        """Оплата, проводка и возврат видны в CRM днём (D-318), а не после ночного чтения."""
+        pay, sale = "Document_ПлатежноеПоручениеВходящее", "Document_РеализацияТоваровУслуг"
+        self.onec = ChangeOneC({
+            pay: [{"Ref_Key": guid(1), "Date": "2026-12-15T10:20:00"}],
+            sale: [{"Ref_Key": guid(2), "Date": "2026-12-04T23:59:59"},
+                   {"Ref_Key": guid(3), "Date": "2026-12-05T00:00:00"}],
+        })  # fmt: skip
+        code, sent, finish, _ = self.changes()
+        self.assertEqual((code, sent), (0, {pay: [guid(1)], sale: [guid(3)]}))
+        dated = [entity for entity, *_, day in agent.ENTITIES if day]
+        self.assertEqual(len(dated), 7)
+        self.assertEqual(finish["windows"], dict.fromkeys(dated, "2026-12-05"))
+        self.assertEqual(finish["complete"], ["Catalog_Склады"])
+
+    def test_slow_documents_do_not_stop_goods_and_stock(self):
+        """1С отдала документы медленно: товары и остатки доходят, документы ждут ночи."""
+        self.onec = ChangeOneC({"Catalog_Склады": [{"Ref_Key": guid(7)}]})
+        original = self.onec.get_json
+
+        def slow(path):
+            data, seconds = original(path)
+            name = agent.urllib.parse.unquote(path)
+            return data, (9.0 if name.startswith("Document_Возврат") else seconds)
+
+        self.onec.get_json = slow
+        code, sent, finish, err = self.changes()
+        self.assertEqual((code, sent), (0, {"Catalog_Склады": [guid(7)]}))
+        # Прочитано не всё: ни один документ CRM удалённым не считает.
+        self.assertEqual((finish["complete"], finish["windows"]), (["Catalog_Склады"], {}))
+        self.assertIn("придут ночью", err)
 
 
 if __name__ == "__main__":
