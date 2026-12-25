@@ -25,7 +25,14 @@ import {
   useList,
   useSearch,
 } from "../hooks";
-import { FILE_TYPES, KIND_ICONS, LIBRARY_KINDS as KINDS, validLine } from "../library";
+import {
+  FILE_TYPES,
+  KIND_ICONS,
+  LIBRARY_KINDS as KINDS,
+  needsProduct,
+  productWords,
+  validLine,
+} from "../library";
 import { opensInTab } from "../links";
 import { useKept } from "../place";
 import { t } from "../strings";
@@ -48,10 +55,21 @@ import QualityAsks from "./QualityAsks";
 const API = "/api/v1/library";
 const l = t.library;
 
-// Размер, отправки и чтение текста: строки над карточкой файла.
+// Размер, отправки и чтение текста: строки над карточкой файла. Фото видно сразу: имя «IMG_1007» не
+// говорит, что это за товар (T62, круг 114). Текста в фото нет, и строки о нём тоже.
 function FileLines({ file }: { file: LibraryFile }) {
+  const [lost, setLost] = useState(false);
+  const photo = file.mime.startsWith("image/");
   return (
     <>
+      {photo && !lost && (
+        <img
+          className="file-photo"
+          src={`${API}/${file.id}/file?view=1`}
+          alt={file.title}
+          onError={() => setLost(true)}
+        />
+      )}
       <p className="form-hint num">
         {file.name}
         {DOT}
@@ -59,7 +77,7 @@ function FileLines({ file }: { file: LibraryFile }) {
         {DOT}
         {l.sent(file.sent)}
       </p>
-      <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>
+      {!photo && <p className="form-hint num">{l.text(file.text_state, file.text_chars)}</p>}
     </>
   );
 }
@@ -117,9 +135,11 @@ function FileCard({ file, onClose }: { file: LibraryFile; onClose: () => void })
 
 // Правка файла базы: название, вид, заметка, срок, товары, архив.
 // fresh — файл только что встал на место прежнего или закрыл просьбу: осталось внести его срок.
+// more — файлы разбирают подряд: после записи откроется следующий.
 function FileEditor(props: {
   file: LibraryFile;
   fresh: string;
+  more: boolean;
   onClose: (changed: boolean) => void;
   onReplaced: (file: LibraryFile) => void;
 }) {
@@ -130,7 +150,7 @@ function FileEditor(props: {
   const [note, setNote] = useState(file.note);
   const [valid, setValid] = useState(file.valid_until ?? "");
   const [products, setProducts] = useState(file.products);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(needsProduct(file) ? productWords(file.title) : "");
   const search = useSearch<ProductRef>(query, pickProducts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -159,6 +179,13 @@ function FileEditor(props: {
     valid_until: file.valid_until ?? null,
     product_ids: file.products.map((row) => row.id),
   };
+
+  function take(row: ProductRef) {
+    setProducts([...products, { id: row.id, name: row.name }]);
+    setQuery("");
+    // «IMG_1007» не говорит ничего: файл получает имя товара. Своё название не меняется.
+    if (title === file.title && needsProduct(file) && !productWords(title)) setTitle(row.name);
+  }
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -287,10 +314,7 @@ function FileEditor(props: {
                     key={row.id}
                     className="ghost compact"
                     type="button"
-                    onClick={() => {
-                      setProducts([...products, { id: row.id, name: row.name }]);
-                      setQuery("");
-                    }}
+                    onClick={() => take(row)}
                   >
                     {row.name}
                   </button>
@@ -304,7 +328,7 @@ function FileEditor(props: {
         <ActionBar
           busy={busy}
           fault={error}
-          main={{ label: l.save, submit: true, disabled: !title.trim() }}
+          main={{ label: props.more ? l.saveNext : l.save, submit: true, disabled: !title.trim() }}
           items={[
             fileLink(file),
             ...(due || file.archived ? [] : [swap]),
@@ -332,7 +356,9 @@ export default function Documents({ me }: { me: Me }) {
   const due = view === "due" && canEdit;
   // «Ждут клиенты» (D-310): документы, которых нет в базе, а менеджеры их просят.
   const wanted = view === "wanted" && canEdit;
-  const { files: waiting, papers } = useContext(Waits);
+  // «Без товара»: после загрузки пачкой видно, что ещё не разобрано (T62, круг 114).
+  const bare = view === "bare" && canEdit;
+  const { files: waiting, papers, bare: loose } = useContext(Waits);
   useViews(
     [
       { key: "active", label: l.active },
@@ -340,6 +366,7 @@ export default function Documents({ me }: { me: Me }) {
         ? [
             { key: "wanted", label: l.asks.view, count: papers, alarm: papers > 0 },
             { key: "due", label: l.due, count: waiting, alarm: waiting > 0 },
+            { key: "bare", label: l.bare.view, count: loose },
           ]
         : []),
       { key: "archive", label: l.archive },
@@ -353,7 +380,9 @@ export default function Documents({ me }: { me: Me }) {
   const closeKinds = useCallback(() => setKindMenu(null), []);
   const [open, setOpen] = useState<LibraryFile | null>(null);
   const [fresh, setFresh] = useState("");
-  const [added, setAdded] = useState<{ done: number; failed: string[] } | null>(null);
+  const [added, setAdded] = useState<{ done: number; failed: string[]; bare: boolean } | null>(
+    null,
+  );
   const [busy, setBusy] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const list = useList<LibraryFile, LibraryPage>(
@@ -361,8 +390,9 @@ export default function Documents({ me }: { me: Me }) {
       getJson<LibraryPage>(API, {
         ...{ q: query, kind, archived: String(archived), offset },
         ...(due ? { due: "true" } : {}),
+        ...(bare ? { bare: "true" } : {}),
       }),
-    `${query}|${kind}|${archived}|${due}`,
+    `${query}|${kind}|${archived}|${due}|${bare}`,
   );
   useDayTurn(list.reload); // «срок истёк» считается от сегодня
   const total = list.data?.total ?? 0;
@@ -386,15 +416,19 @@ export default function Documents({ me }: { me: Me }) {
         failed.push(l.failed(file.name, problemText(problem)));
       }
     }
-    setAdded({ done, failed });
+    setAdded({ done, failed, bare: needsProduct({ kind: newKind, products: [] }) });
     setBusy("");
-    list.reload();
+    moved();
   }
+
+  // Файлы без товара разбирают подряд: следующий — тот, что стоит в списке ниже.
+  const row = list.items.findIndex((file) => file.id === open?.id);
+  const after = bare && row >= 0 ? (list.items[row + 1] ?? list.items[row - 1] ?? null) : null;
 
   return (
     <>
-      <SectionHead hint={wanted ? l.asks.hint : due ? l.dueHint : l.hint}>
-        {canEdit && !archived && !due && !wanted && (
+      <SectionHead hint={wanted ? l.asks.hint : due ? l.dueHint : bare ? l.bare.hint : l.hint}>
+        {canEdit && !archived && !due && !wanted && !bare && (
           <>
             <button
               className="primary with-icon"
@@ -478,8 +512,16 @@ export default function Documents({ me }: { me: Me }) {
             {list.data && <span className="count num">{l.count(total)}</span>}
           </div>
           {/* Отказ стоял в зелёной полосе после «Загружено файлов: 0» и читался как успех (T62). */}
-          {added && added.done > 0 && (
+          {added && added.done > 0 && !bare && (
             <NoteLine note={{ ok: true, text: l.uploaded(added.done) }} />
+          )}
+          {added && added.done > 0 && added.bare && !bare && (
+            <p className="after-note">
+              {l.bare.after}{" "}
+              <button className="link" type="button" onClick={() => setView("bare")}>
+                {l.bare.open}
+              </button>
+            </p>
           )}
           {added?.failed.map((line, index) => (
             <ErrorLine key={`${index}|${line}`} text={line} acted />
@@ -487,8 +529,8 @@ export default function Documents({ me }: { me: Me }) {
           {list.error && <ErrorLine text={list.error} onRetry={list.reload} />}
           {list.data && total === 0 && !query && !kind && (
             <Empty
-              title={due ? l.dueEmpty : archived ? l.emptyArchive : l.empty}
-              hint={!archived && !due && canEdit ? l.emptyHint : undefined}
+              title={due ? l.dueEmpty : bare ? l.bare.empty : archived ? l.emptyArchive : l.empty}
+              hint={!archived && !due && !bare && canEdit ? l.emptyHint : undefined}
             />
           )}
           {list.data && total === 0 && (query || kind) && <Empty title={l.nothing} />}
@@ -505,7 +547,11 @@ export default function Documents({ me }: { me: Me }) {
                         <small>
                           {[
                             t.libraryKinds[file.kind],
-                            t.shortList(file.products.map((row) => row.name)),
+                            needsProduct(file)
+                              ? l.bare.none
+                              : t.shortList(file.products.map((row) => row.name)),
+                            // Без срока CRM не предупредит, что документ пора менять.
+                            file.kind === "quality" && !file.valid_until && l.noTerm,
                             file.note,
                           ]
                             .filter(Boolean)
@@ -546,8 +592,9 @@ export default function Documents({ me }: { me: Me }) {
           key={open.id}
           file={open}
           fresh={fresh}
+          more={after !== null}
           onClose={(changed) => {
-            setOpen(null);
+            setOpen(changed ? after : null);
             setFresh("");
             if (changed) moved();
           }}

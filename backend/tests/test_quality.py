@@ -195,7 +195,7 @@ def test_the_ask_reaches_the_technologist(client, people, placed, shop):  # noqa
     assert client.get("/api/v1/today").json()["papers"] == []
 
     chat.login(client, people["tech"])
-    assert client.get(f"{LIB}/due").json() == {"count": 0, "asked": 2}
+    assert client.get(f"{LIB}/due").json() == {"count": 0, "asked": 2, "bare": 0}
     rows = client.get(f"{LIB}/wanted").json()
     assert [(row["product"]["name"], row["code"]) for row in rows] == [
         ("Проба глазурь (13кг)", "P-1"), ("Проба соль", "P-2"),
@@ -238,7 +238,7 @@ def test_the_technologist_refuses_with_a_reason(client, people, placed, shop):  
     assert post_json(client, url, {"note": "  "}).json() == {"error": "note_required"}
     assert post_json(client, url, {"note": "я" * 301}).json() == {"error": "too_long"}
     reason = "Поставщик пришлёт в январе"
-    assert post_json(client, url, {"note": reason}).json() == {"count": 0, "asked": 0}
+    assert post_json(client, url, {"note": reason}).json() == {"count": 0, "asked": 0, "bare": 0}
     assert post_json(client, url, {"note": reason}).json() == {"error": "already_answered"}
     log = AuditLog.objects.get(action="library.refused")
     assert (log.data, log.object_id) == ({"reason": reason, "count": 1}, str(shop["salt"].pk))

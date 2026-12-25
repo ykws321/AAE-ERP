@@ -1180,7 +1180,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
   const keepsFiles = me.menu.includes("documents") && me.actions.includes("library.edit");
   const files = useFilesDue(!me.viewed && keepsFiles);
   const waits = useMemo(
-    () => ({ claims, files: files.count, papers: files.asked }),
+    () => ({ claims, files: files.count, papers: files.asked, bare: files.bare }),
     [claims, files],
   );
   const onecSince = useOnecSince(ONEC_SECTIONS.some((code) => me.menu.includes(code)));

@@ -444,16 +444,14 @@ export const FILES_MS = 5 * 60_000;
 const FILES_EVENT = "aae-files";
 export const filesMoved = () => void window.dispatchEvent(new Event(FILES_EVENT));
 // asked — документы, которых ждут клиенты: просьба из заказа (D-310).
-export type FilesDue = { count: number; asked: number };
-const NO_FILES: FilesDue = { count: 0, asked: 0 };
+// bare — сертификаты и фото, у которых не указан товар (T62, круг 114).
+export type FilesDue = { count: number; asked: number; bare: number };
+const NO_FILES: FilesDue = { count: 0, asked: 0, bare: 0 };
 export function useFilesDue(has: boolean): FilesDue {
   const [due, setDue] = useState(NO_FILES);
   const load = useCallback(
     () =>
-      getJson<{ count: number; asked?: number }>("/api/v1/library/due").then((data) => ({
-        count: data.count,
-        asked: data.asked ?? 0,
-      })),
+      getJson<Partial<FilesDue>>("/api/v1/library/due").then((data) => ({ ...NO_FILES, ...data })),
     [],
   );
   useCounter(has, load, FILES_MS, setDue, FILES_EVENT);
