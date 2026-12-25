@@ -83,6 +83,7 @@ class LostIn(Schema):
     quantity: str
     reason: str
     docs: str = ""
+    drop_waits: bool = False  # клиент товара больше не ждёт (D-327)
 
 
 class LostOut(Schema):

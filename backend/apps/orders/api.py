@@ -304,6 +304,13 @@ class QualityOut(Schema):
     fresh: bool  # на просьбу ответили, а менеджер заказа ответа ещё не видел
 
 
+class OrderWaitOut(Schema):
+    id: int
+    product: str
+    quantity: Decimal
+    unit: str
+
+
 class OrderOut(RowOut):
     updated_at: datetime
     client_city: str
@@ -346,6 +353,7 @@ class OrderOut(RowOut):
     # Прежние адреса клиента — подсказка тому, кто меняет отгрузку.
     places: list[str] = []
     quality: QualityOut | None = None
+    waits: list[OrderWaitOut] = []
     actions: list[str]
     skipped: int = 0
 
@@ -380,6 +388,7 @@ class DecideIn(Schema):
 class CancelIn(Schema):
     reason: str
     note: str = ""
+    drop_waits: bool = False  # клиент и товара больше не ждёт (D-327)
 
 
 class SendIn(Schema):
@@ -426,6 +435,7 @@ class AskCancelIn(Schema):
     asked: bool = True
     reason: str = ""
     note: str = ""
+    drop_waits: bool = False
 
 
 class ReduceIn(Schema):
@@ -680,7 +690,8 @@ def to_draft(request, order_id: int):
 @require_section("orders")
 @require_action("orders.work")
 def cancel(request, order_id: int, body: CancelIn):
-    order = service.cancel(request.user, order_id, body.reason, body.note, request=request)
+    order = service.cancel(request.user, order_id, body.reason, body.note,
+                           drop_waits=body.drop_waits, request=request)  # fmt: skip
     return _out(request, order)
 
 
@@ -689,7 +700,8 @@ def cancel(request, order_id: int, body: CancelIn):
 @require_action("orders.work")
 def ask_cancel(request, order_id: int, body: AskCancelIn):
     order = service.ask_cancel(request.user, order_id, asked=body.asked, reason=body.reason,
-                               note=body.note, request=request)  # fmt: skip
+                               note=body.note, drop_waits=body.drop_waits,
+                               request=request)  # fmt: skip
     return _out(request, order)
 
 

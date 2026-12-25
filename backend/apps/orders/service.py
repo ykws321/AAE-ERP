@@ -1304,8 +1304,12 @@ def to_draft(user, order_id: int, *, request=None) -> Order:
     return order
 
 
-def cancel(user, order_id: int, reason: str, note: str = "", *, request=None) -> Order:
-    """Отмена до оплаты и отгрузки. Возврат после отгрузки идёт через рекламацию."""
+def cancel(user, order_id: int, reason: str, note: str = "", *, drop_waits: bool = False,
+           request=None) -> Order:  # fmt: skip
+    """Отмена до оплаты и отгрузки. Возврат после отгрузки идёт через рекламацию.
+    drop_waits — клиент и товара больше не ждёт (D-327): без этого CRM звала бы его к приходу."""
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     if reason not in CANCEL_REASONS:
         raise ApiProblem(422, "bad_reason")
     note = note_text(note, MAX_CANCEL_NOTE)
@@ -1317,6 +1321,8 @@ def cancel(user, order_id: int, reason: str, note: str = "", *, request=None) ->
             raise ApiProblem(409, "bad_stage")
         order.cancel_reason, order.cancel_note = reason, note
         before = _drop(order)
+        if drop_waits:
+            demand.refused(user, at=timezone.now(), request=request, order_id=order.pk)
     record("orders.cancelled", actor=user, request=request, obj=order,
            data={"from": before, "reason": reason})  # fmt: skip
     return order
@@ -1336,12 +1342,14 @@ def _drop(order: Order) -> str:
 
 
 def ask_cancel(user, order_id: int, *, asked: bool = True, reason: str = "", note: str = "",
-               request=None) -> Order:  # fmt: skip
+               drop_waits: bool = False, request=None) -> Order:  # fmt: skip
     """Клиент отказался от оплаченного заказа (D-305).
 
     Деньги клиента у компании, и сразу отменить такой заказ нельзя. Менеджер просит отмену, заказ
     встаёт у бухгалтерии: «Верните деньги клиенту». Снятая оплата отменяет заказ сама (set_paid).
-    asked=False — клиент передумал: заказ идёт дальше с того же места."""
+    asked=False — клиент передумал: заказ идёт дальше с того же места. drop_waits — как в cancel."""
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     if asked and reason not in CANCEL_REASONS:
         raise ApiProblem(422, "bad_reason")
     note = note_text(note, MAX_CANCEL_NOTE)
@@ -1355,7 +1363,11 @@ def ask_cancel(user, order_id: int, *, asked: bool = True, reason: str = "", not
             _moving(order)
         elif not order.refund_asked_at:
             return order  # просьбы уже нет: менять нечего
-        order.refund_asked_at = timezone.now() if asked else None
+        before, order.refund_asked_at = order.refund_asked_at, timezone.now() if asked else None
+        if not asked:
+            demand.refusal_undone(user, at=before, request=request, order_id=order.pk)
+        elif drop_waits:
+            demand.refused(user, at=order.refund_asked_at, request=request, order_id=order.pk)
         order.cancel_reason, order.cancel_note = (reason, note) if asked else ("", "")
         order.save()
     data = {"reason": reason, "total": str(order.total)} if asked else {}
@@ -3091,6 +3103,8 @@ def _reasons(order: Order) -> list[dict]:
 
 
 def view(user, order: Order) -> dict:
+    from apps.demand import service as demand  # спрос зовёт заказы: импорт при вызове
+
     files = list(_papers(user, order).select_related("added_by", "sent_by"))
     states = channels.message_states([item.message_id for item in files])
     prices = sees_prices(user)
@@ -3181,6 +3195,10 @@ def view(user, order: Order) -> dict:
         "onec_bill": _bill_out(order) if prices else None,
         "places": _places(user, order) if "shipping" in actions else [],
         "quality": _quality(user, order, lines),
+        # Чего клиент ждёт по этому заказу: об этом спрашивает окно отмены (D-327).
+        "waits": demand.waits_of(user, order_id=order.pk)
+        if {"cancel", "ask_cancel"} & {*actions}
+        else [],
         "actions": actions,
     }
 

@@ -547,8 +547,20 @@ def _not_claim(deal: Deal):
         raise ApiProblem(409, "claim_deal")
 
 
-def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None) -> Deal:
-    """Отказ. Система требует причину из списка. Образцы, которые склад ещё не выдал, отменяются."""
+def client_waits(user, deal: Deal) -> list[dict]:
+    """Чего клиент ждёт: отказ в сделке спрашивает, ждёт ли он дальше (D-327)."""
+    from apps.demand import service as demand
+
+    if deal.result != Deal.Result.OPEN or deal.funnel == funnels.CLAIM_FUNNEL:
+        return []
+    return demand.waits_of(user, client_id=deal.client_id)
+
+
+def close_lost(user, deal_id: int, reason: str, note: str = "", *, drop_waits: bool = False,
+               request=None) -> Deal:  # fmt: skip
+    """Отказ. Система требует причину из списка. Образцы, которые склад ещё не выдал, отменяются.
+    drop_waits — клиент и товара больше не ждёт (D-327)."""
+    from apps.demand import service as demand
     from apps.samples import service as samples
 
     if reason not in funnels.LOST_REASONS:
@@ -564,6 +576,8 @@ def close_lost(user, deal_id: int, reason: str, note: str = "", *, request=None)
         _close(deal, Deal.Result.LOST)
         deal.save()
         samples.deal_lost(deal.pk, actor=user, request=request)
+        if drop_waits:
+            demand.refused(user, at=deal.closed_at, request=request, client_id=deal.client_id)
     record("deals.lost", actor=user, request=request, obj=deal,
            data={"stage": deal.stage, "reason": reason})  # fmt: skip
     return deal
@@ -583,8 +597,9 @@ def can_return(deal: Deal) -> bool:
 def reopen_deal(user, deal_id: int, *, request=None) -> Deal:
     """Отказ нажали по ошибке или клиент передумал: сделка снова идёт с того же этапа (D-313).
 
-    Возвращается и то, что снял отказ: задачи человека и заявки на образцы.
+    Возвращается и то, что снял отказ: задачи человека, заявки на образцы и лист ожидания.
     """
+    from apps.demand import service as demand
     from apps.orders import service as orders
     from apps.samples import service as samples
 
@@ -604,6 +619,7 @@ def reopen_deal(user, deal_id: int, *, request=None) -> Deal:
         _enter(deal, deal.stage, actor=user)
         deal.save()
         samples.deal_back(deal.pk, since, actor=user, request=request)
+        demand.refusal_undone(user, at=since, request=request, client_id=deal.client_id)
     record("deals.reopened", actor=user, request=request, obj=deal, data={"stage": deal.stage})
     if deal.funnel == "new_client" and orders.clients_in_work().filter(client=deal.client).exists():
         _first_order(deal.client_id)  # заказ уже подтверждён: просить «Оформить» его нечего
@@ -1782,7 +1798,7 @@ def _day(value) -> date:
 
 
 def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "",
-                   note: str = "", request=None) -> Deal:  # fmt: skip
+                   note: str = "", drop_waits: bool = False, request=None) -> Deal:  # fmt: skip
     """Результат сигнала: «заказ будет» к дате, «отложить до даты», «клиент ушёл» с причиной."""
     if outcome not in funnels.OUTCOMES:
         raise ApiProblem(422, "bad_outcome")
@@ -1790,7 +1806,7 @@ def return_outcome(user, deal_id: int, outcome: str, *, on=None, reason: str = "
     if probe.funnel != "return":
         raise ApiProblem(422, "bad_funnel")
     if outcome == "left":
-        return close_lost(user, deal_id, reason, note, request=request)
+        return close_lost(user, deal_id, reason, note, drop_waits=drop_waits, request=request)
     day = _day(on)
     due = timezone.make_aware(datetime.combine(day, time(10, 0)))
     with transaction.atomic():

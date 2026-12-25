@@ -5775,6 +5775,14 @@ p.order-note.ship-line.late {
   color: var(--ink-2);
   list-style: none;
 }
+/* Вопрос отказа «ждёт ли клиент товар дальше» — 1 блок, а не 4 поля формы (D-327). */
+.wait-question {
+  display: grid;
+  gap: 4px;
+}
+.wait-question > :is(p, .order-facts, .check) {
+  margin: 0;
+}
 /* Строка действий доходит до края окна: под ней не видно обрывков текста. */
 .order-actions {
   position: sticky;

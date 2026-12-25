@@ -306,3 +306,18 @@ export function useLayer(on: boolean, close: Close, stayed = 0, card?: Card): vo
     [on, stayed, kind, id],
   );
 }
+
+// Шаг внутри окна: «Назад» ведёт к прошлому шагу, как кнопка на экране, а не закрывает всё окно
+// (T62, круг 104). leave отвечает, ушёл ли человек: набранное он мог оставить.
+export function useStep(on: boolean, leave: () => boolean | Promise<boolean>): void {
+  const [stayed, setStayed] = useState(0);
+  useLayer(
+    on,
+    () => {
+      void Promise.resolve(leave()).then((left) => {
+        if (!left) setStayed((value) => value + 1);
+      });
+    },
+    stayed,
+  );
+}

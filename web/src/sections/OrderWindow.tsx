@@ -109,6 +109,7 @@ import type {
   OrderProduct,
   OrdersSetup,
   OrderSubstitute,
+  ClientWait,
   WaitingItem,
 } from "../types";
 import { nameText } from "../dialogName";
@@ -129,6 +130,7 @@ import { UndoRow } from "../UndoBar";
 import type { Fault } from "../ui";
 import type { Action } from "../ui";
 import { Companions, LineDemand, LostWindow } from "./Demand";
+import { useWaitQuestion } from "./waitQuestion";
 import OrderPay from "./OrderPay";
 import { ClaimStart, ClaimWindow } from "./Claims";
 import ClientName from "./ClientName";
@@ -332,6 +334,8 @@ function DraftEditor(props: {
   onSaved: (order: Order) => void;
   // Заказ изменили в другом окне: окно берёт свежий состав.
   onChanged: (order: Order, why: string) => void;
+  // Лист ожидания сменился здесь: окно отмены спрашивает о тех же записях (D-327).
+  onWaits: (change: (rows: ClientWait[]) => ClientWait[]) => void;
   // failed: чем кончилось последнее сохранение. Текст отказа стоит в полосе действий окна.
   registerFlush: (flush: () => Promise<boolean>, failed: string) => void;
 }) {
@@ -534,10 +538,19 @@ function DraftEditor(props: {
         quantity: item.quantity,
       });
       setWaiting((rows) => [row, ...rows.filter((other) => other.id !== row.id)]);
+      props.onWaits((rows) => [...rows.filter((other) => other.id !== row.id), row]);
     } catch (problem) {
       setFault({ at: String(item.product_id), text: problemText(problem) });
     }
     setDemandBusy(false);
+  }
+
+  const waitOf = (id: number | null) =>
+    waiting.find((entry) => entry.product_id === id && entry.docs === order.docs);
+
+  function forget(row: WaitingItem) {
+    setWaiting((rows) => rows.filter((other) => other.id !== row.id));
+    props.onWaits((rows) => rows.filter((other) => other.id !== row.id));
   }
 
   // Клиент передумал ждать: раньше запись снималась только в день прихода.
@@ -546,12 +559,16 @@ function DraftEditor(props: {
     setFault(null);
     try {
       await postJson(`/api/v1/demand/waiting/${row.id}/cancel`);
-      setWaiting((rows) => rows.filter((other) => other.id !== row.id));
+      forget(row);
     } catch (problem) {
       setFault({ at: String(row.product_id), text: problemText(problem) });
     }
     setDemandBusy(false);
   }
+
+  // Запись товара, от которого клиент отказался. Чужую снимает её менеджер.
+  const lostRow = lost ? waitOf(lost.product_id) : undefined;
+  const lostWait = lostRow?.can_close === false ? undefined : lostRow;
 
   const kind = props.setup.price_types.find((row) => row.id === fields.price_type_id);
   // Строка возвращается на своё место. Товар добавили снова — возвращать нечего.
@@ -713,9 +730,7 @@ function DraftEditor(props: {
             const amount = lineAmount(row);
             const item = order.lines_items.find((saved) => saved.product_id === row.product_id);
             const stock = stockText(item, row.unit);
-            const asked = waiting.find(
-              (entry) => entry.product_id === row.product_id && entry.docs === order.docs,
-            );
+            const asked = waitOf(row.product_id);
             return (
               <Fragment key={row.product_id}>
                 {removed?.index === index && back && <li className="order-line-back">{back}</li>}
@@ -857,9 +872,11 @@ function DraftEditor(props: {
         <LostWindow
           orderId={order.id}
           item={lost}
+          wait={lostWait}
           onClose={() => setLost(null)}
-          onDone={() => {
+          onDone={(over) => {
             change(lines.filter((line) => line.product_id !== lost.product_id));
+            if (over && lostWait) forget(lostWait);
             setLost(null);
           }}
         />
@@ -1260,6 +1277,11 @@ export default function OrderWindow(props: {
     setOrder(saved);
     setError("");
   }, []);
+  const onWaits = useCallback(
+    (change: (rows: ClientWait[]) => ClientWait[]) =>
+      setOrder((now) => now && { ...now, waits: change(now.waits ?? []) }),
+    [],
+  );
   // Время правки заказа, который видит человек: с ним уходят запись и отправка (D-236).
   const seenRef = useRef("");
   const [take, setTake] = useState(0);
@@ -1599,6 +1621,7 @@ export default function OrderWindow(props: {
                   seenRef={seenRef}
                   onSaved={onSaved}
                   onChanged={onChanged}
+                  onWaits={onWaits}
                   registerFlush={registerFlush}
                 />
               ) : (
@@ -1915,6 +1938,7 @@ function ActionWindow(props: {
   const openClient = useContext(OpenClient);
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("client_refused");
+  const asks = useWaitQuestion(reason, order.waits ?? [], o.cancelWaits);
   const [fileKind, setFileKind] = useState(() => nextFileKind(order));
   const [file, setFile] = useState<File | null>(null);
   const documents = papersOf(order.files);
@@ -2012,6 +2036,7 @@ function ActionWindow(props: {
                 onChange={(event) => setNote(event.target.value)}
               />
             </label>
+            {asks.block}
             {failed}
             <div className="actions">
               <button
@@ -2019,7 +2044,10 @@ function ActionWindow(props: {
                 type="button"
                 disabled={props.busy}
                 onClick={() =>
-                  void props.onRun(kind === "cancel" ? "/cancel" : "/ask-cancel", { reason, note })
+                  void props.onRun(kind === "cancel" ? "/cancel" : "/ask-cancel", {
+                    ...{ reason, note },
+                    ...asks.body,
+                  })
                 }
               >
                 <Ban aria-hidden="true" />

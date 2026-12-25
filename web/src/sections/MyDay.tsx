@@ -148,6 +148,8 @@ export default function MyDay({ me }: { me: Me }) {
 
   // Списки сделок и задач — у отдела продаж. Флаг даёт сервер вместе с блоками роли.
   const sales = role?.sales ?? false;
+  // Экран директора — числа компании, у остальных числа на телефоне стоят после дел.
+  const money = !sales && !!role?.funnel;
   const [size, more] = useSize(scope);
   useEffect(() => {
     if (!sales) return;
@@ -317,6 +319,25 @@ export default function MyDay({ me }: { me: Me }) {
   const reading = !role || (sales && !day) || (seesOrders && !waitingOrders);
   const buys = me.role === "purchaser";
 
+  // Директор на телефоне: заказ ждёт его решения и стоит выше денег компании, а не под воронкой.
+  const ahead = all && phone && money;
+  const waitsMe = shown("orders") && seesOrders && orders.length > 0 && (
+    <section className="day-block">
+      <h2>
+        {t.day.orders}
+        <span className="num">{formatCount(orders.length)}</span>
+      </h2>
+      {orders.slice(0, ORDERS_SHOWN).map((row) => (
+        <OrderCard key={row.id} row={row} onOpen={() => setOrder(row.id)} />
+      ))}
+      {orders.length > ORDERS_SHOWN && (
+        <button className="link num day-more" type="button" onClick={() => openSection("orders")}>
+          {t.day.ordersMore(orders.length - ORDERS_SHOWN)}
+        </button>
+      )}
+    </section>
+  );
+
   return (
     <>
       <SectionHead>
@@ -377,6 +398,9 @@ export default function MyDay({ me }: { me: Me }) {
         </p>
       )}
       {all && role && !phone && <DayTiles day={role} menu={me.menu} />}
+      {all && role && phone && <DayTiles day={role} menu={me.menu} part="waits" />}
+      {ahead && waitsMe && <div className="day-grid">{waitsMe}</div>}
+      {all && role && phone && money && <DayTiles day={role} menu={me.menu} part="numbers" />}
       <div className="day-grid">
         {shown("deals") && sales && day && (day.totals.free > 0 || blind) && (
           <FreeLeads
@@ -485,26 +509,7 @@ export default function MyDay({ me }: { me: Me }) {
           <SupplyBlock turn={turn} onChanged={reload} />
         )}
         {all && role?.to_buy && <BuyBlock buy={role.to_buy} />}
-        {shown("orders") && seesOrders && orders.length > 0 && (
-          <section className="day-block">
-            <h2>
-              {t.day.orders}
-              <span className="num">{formatCount(orders.length)}</span>
-            </h2>
-            {orders.slice(0, ORDERS_SHOWN).map((row) => (
-              <OrderCard key={row.id} row={row} onOpen={() => setOrder(row.id)} />
-            ))}
-            {orders.length > ORDERS_SHOWN && (
-              <button
-                className="link num day-more"
-                type="button"
-                onClick={() => openSection("orders")}
-              >
-                {t.day.ordersMore(orders.length - ORDERS_SHOWN)}
-              </button>
-            )}
-          </section>
-        )}
+        {!ahead && waitsMe}
         {sales && day && (
           <>
             {shown("deals") && deals("terms", t.day.terms, t.day.termsHint, true)}
@@ -521,7 +526,7 @@ export default function MyDay({ me }: { me: Me }) {
       {!reading && !failed && role && nothingToday(role, orders.length) && (
         <Empty title={t.day.nothing} hint={t.day.nothingHint} />
       )}
-      {all && role && phone && <DayTiles day={role} menu={me.menu} />}
+      {all && role && phone && !money && <DayTiles day={role} menu={me.menu} part="numbers" />}
       {/* В карточке клиента акты стоят далеко внизу: здесь они сразу перед глазами. */}
       {actsOf && (
         <Modal title={nameText(actsOf.client)} onClose={() => setActsOf(null)}>

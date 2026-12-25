@@ -35,6 +35,7 @@ import {
 import type { Fault } from "../ui";
 import OrderName from "./OrderName";
 import { WaitFields } from "./Waits";
+import { useWaitQuestion } from "./waitQuestion";
 
 // Замены, лист ожидания и упущенный спрос (S35, D-141; вкладка «Товары и документы»).
 const API = "/api/v1/demand";
@@ -120,11 +121,15 @@ export function LineDemand(props: {
 export function LostWindow(props: {
   orderId: number;
   item: OrderLine;
+  // Запись листа ожидания об этом товаре, если человек может её снять.
+  wait: WaitingItem | undefined;
   onClose: () => void;
-  onDone: () => void;
+  // over — клиент товара больше не ждёт: запись снята вместе с отказом.
+  onDone: (over: boolean) => void;
 }) {
   const { item } = props;
   const [reason, setReason] = useState("no_stock");
+  const asks = useWaitQuestion(reason, props.wait ? [props.wait] : []);
   const [quantity, setQuantity] = useState(plainNumber(item.quantity, false));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -139,8 +144,9 @@ export function LostWindow(props: {
         product_id: item.product_id,
         quantity: cleanNumber(quantity),
         reason,
+        ...asks.body,
       });
-      props.onDone();
+      props.onDone(asks.over);
     } catch (problem) {
       setError(problemText(problem));
       setBusy(false);
@@ -170,6 +176,7 @@ export function LostWindow(props: {
             onChange={(event) => setQuantity(event.target.value)}
           />
         </label>
+        {asks.block}
         {error && <ErrorLine text={error} />}
         <div className="actions">
           <button className="primary compact" type="submit" disabled={busy}>

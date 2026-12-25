@@ -414,3 +414,17 @@ test("плитка «Сайт ждёт публикации» есть, пока
   await act(async () => document.querySelector<HTMLElement>("button")!.click());
   expect(opened).toEqual([["site", "main"]]);
 });
+
+// Претензий 0, а плитка директора писала «все в сроке»: считать было нечего (T62, круг 104).
+test("плитка «Претензии ждут решения»: «все в сроке» — только когда претензии есть", async () => {
+  const { DayTiles } = await import("./sections/RoleDay");
+  const said = async (count: number, late: number) => {
+    const day = { approvals: { campaigns: null, claims: { count, late }, site: null } } as never;
+    await show(createElement(DayTiles, { day, menu: ["claims"] }));
+    return page();
+  };
+  const fine = t.roleDay.inTime.replaceAll("\u00a0", " ");
+  expect((await said(0, 0)).replaceAll("\u00a0", " ")).not.toContain(fine);
+  expect((await said(2, 0)).replaceAll("\u00a0", " ")).toContain(fine);
+  expect((await said(2, 1)).replaceAll("\u00a0", " ")).not.toContain(fine);
+});

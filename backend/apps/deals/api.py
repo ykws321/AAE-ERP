@@ -113,6 +113,13 @@ class LostOut(Schema):
     deals: list[LostDeal]
 
 
+class ClientWaitOut(Schema):
+    id: int
+    product: str
+    quantity: Decimal
+    unit: str
+
+
 class DealFull(DealOut):
     # Отказ ещё можно снять. Прошлый отказ этого клиента: на чём расстались (D-313).
     can_return: bool
@@ -129,6 +136,7 @@ class DealFull(DealOut):
     missing: list[str]
     facts: dict
     lost_note: str
+    client_waits: list[ClientWaitOut] = []
     # Ответственный не видит переписку с клиентом: название номера или пустая строка.
     closed_chat: str | None
     tasks: list[TaskOut]
@@ -203,6 +211,7 @@ class OutcomeIn(Schema):
     on: str | None = None
     reason: str = ""
     note: str = ""
+    drop_waits: bool = False
 
 
 class ColumnOut(Schema):
@@ -245,6 +254,7 @@ class FactsIn(Schema):
 class LostIn(Schema):
     reason: str
     note: str = ""
+    drop_waits: bool = False  # клиент и товара больше не ждёт (D-327)
 
 
 class OwnerIn(Schema):
@@ -342,6 +352,7 @@ def _full(deal, user) -> dict:
         "missing": service.missing(deal),
         "facts": deal.facts,
         "lost_note": deal.lost_note,
+        "client_waits": service.client_waits(user, deal),
         "closed_chat": service.closed_chat(user, deal),
         "tasks": _tasks(service.tasks_of(deal), user),
         "events": _events(deal),
@@ -507,7 +518,8 @@ def set_facts(request, deal_id: int, body: FactsIn):
 @require_section("clients")
 @require_action("deals.work")
 def lost(request, deal_id: int, body: LostIn):
-    deal = service.close_lost(request.user, deal_id, body.reason, body.note, request=request)
+    deal = service.close_lost(request.user, deal_id, body.reason, body.note,
+                              drop_waits=body.drop_waits, request=request)  # fmt: skip
     return _full(deal, request.user)
 
 
@@ -532,7 +544,8 @@ def won(request, deal_id: int):
 def outcome(request, deal_id: int, body: OutcomeIn):
     """Результат сигнала «Возврат клиента»: заказ будет, отложить, клиент ушёл."""
     deal = service.return_outcome(request.user, deal_id, body.outcome, on=body.on,
-                                  reason=body.reason, note=body.note, request=request)  # fmt: skip
+                                  reason=body.reason, note=body.note,
+                                  drop_waits=body.drop_waits, request=request)  # fmt: skip
     return _full(service.get_deal(request.user, deal.pk), request.user)
 
 

@@ -69,6 +69,23 @@ export function tilePlace(key: string, menu: string[]): [string, string] | null 
   return place && menu.includes(place[0]) ? place : null;
 }
 
+// Плитки, где ждут решения этого человека: на телефоне они стоят первыми (T62, круг 104).
+// Ноль ждать не может: он остаётся среди чисел.
+export function tilesThatWait(day: RoleDay): string[] {
+  const { approvals: asked, agent } = day;
+  const waits: [string, unknown][] = [
+    ["campaigns", asked?.campaigns],
+    ["claims", asked?.claims?.count],
+    ["site", asked?.site],
+    ["plan", asked?.plan],
+    ["grids", asked?.grids],
+    ["plan_missing", day.plan_missing],
+    ["agent_paused", agent?.paused],
+    ["agent_lessons", agent?.lessons],
+  ];
+  return waits.filter(([, count]) => Boolean(count)).map(([key]) => key);
+}
+
 // Списки дня, где сейчас пусто: их имена стоят 1 строкой под делами (T62).
 export function quietLists(day: Day): string[] {
   const lists: [string, unknown[]][] = [

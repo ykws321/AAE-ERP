@@ -123,6 +123,59 @@ test("ошибочный отказ снимают в окне сделки", as
   expect(closed).toHaveBeenCalledWith(true);
 });
 
+const waits = [{ id: 40, product: "Соль", quantity: "52.000", unit: "кг" }];
+const reason = async (code: string) => {
+  const field = [...document.querySelectorAll("select")].find((item) =>
+    item.closest("label")?.textContent?.startsWith(d.lostReason),
+  )!;
+  await act(async () => {
+    field.value = code;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+};
+const over = () => document.querySelector<HTMLInputElement>("label.check input");
+
+test("отказ в сделке спрашивает, ждёт ли клиент товар дальше (T62, круг 104, D-327)", async () => {
+  net.reads["/deals/5"] = deal({ client_waits: waits });
+  await open();
+  await press(d.lost);
+  expect(page()).toContain(plain(t.demand.waitsNow));
+  expect(page()).toContain(plain(t.demand.arrivedLine("Соль", "52", "кг")));
+  expect(over()!.checked).toBe(false); // причины ещё нет
+  await reason("price");
+  expect(over()!.checked).toBe(true);
+  net.answer = () => lost();
+  await press(d.confirmLost);
+  expect(net.posts).toEqual([["/deals/5/lost", { reason: "price", note: "", drop_waits: true }]]);
+});
+
+test("клиент ничего не ждёт — отказ вопроса не задаёт", async () => {
+  await open();
+  await press(d.lost);
+  await reason("price");
+  expect(over()).toBeNull();
+  net.answer = () => lost();
+  await press(d.confirmLost);
+  expect(net.posts).toEqual([["/deals/5/lost", { reason: "price", note: "" }]]);
+});
+
+test("«Клиент ушёл» задаёт тот же вопрос, другие результаты — нет", async () => {
+  const shown = deal({ funnel: "return", stage: "signal", client_waits: waits });
+  net.reads["/deals/5"] = shown;
+  net.answer = () => shown;
+  await open();
+  expect(over()).toBeNull();
+  await press(t.rhythm.save);
+  expect(net.posts.at(-1)![1]).not.toHaveProperty("drop_waits");
+  await open();
+  await press(t.dealOutcomes.left);
+  await reason("price");
+  await act(async () => over()!.click()); // клиент ушёл, но о товаре просил сообщить
+  await press(t.rhythm.save);
+  const body = { outcome: "left", on: null, reason: "price", note: "", drop_waits: false };
+  expect(net.posts.at(-1)).toEqual(["/deals/5/outcome", body]);
+});
+
 test("отказ сервера снять отказ стоит у кнопки", async () => {
   net.reads["/deals/5"] = lost({ can_return: true });
   await open();

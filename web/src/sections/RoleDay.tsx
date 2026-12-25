@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { planView, tilePlace } from "../dayViews";
+import { planView, tilePlace, tilesThatWait } from "../dayViews";
 import { stageName } from "../deals";
 import { postJson } from "../api";
 import { formatCount, formatDate, formatMoment, monthName, today } from "../format";
@@ -56,7 +56,9 @@ function moneyTiles(day: RoleDay, menu: string[]) {
 }
 
 // Плитки роли: деньги, обмен с 1С, согласования, риски, агент (вкладка «Роли и экраны»).
-export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
+// part — телефон показывает дела и числа отдельно: дела стоят первыми (T62, круг 104).
+export function DayTiles(props: { day: RoleDay; menu: string[]; part?: "waits" | "numbers" }) {
+  const { day, menu, part } = props;
   const tiles = moneyTiles(day, menu);
   if (day.exchange) {
     const { state, at, base } = day.exchange;
@@ -91,7 +93,7 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
         key="claims"
         label={r.claims}
         value={claims.count}
-        note={claims.late > 0 ? r.claimsLate(claims.late) : r.inTime}
+        note={claims.late > 0 ? r.claimsLate(claims.late) : claims.count > 0 ? r.inTime : ""}
         late={claims.late > 0}
         place={tilePlace("claims", menu)}
       />,
@@ -187,8 +189,12 @@ export function DayTiles({ day, menu }: { day: RoleDay; menu: string[] }) {
       <Tile key="drafts" label={r.agentDrafts} value={drafts} note={r.today} place={place} />,
     );
   }
-  if (tiles.length === 0) return null;
-  return <Tiles kind="day-tiles">{tiles}</Tiles>;
+  const waits = tilesThatWait(day);
+  const shown = part
+    ? tiles.filter((tile) => waits.includes(String(tile.key)) === (part === "waits"))
+    : tiles;
+  if (shown.length === 0) return null;
+  return <Tiles kind="day-tiles">{shown}</Tiles>;
 }
 
 // Диалоги, где клиент ждёт ответа, и черновики агента: блок менеджера.

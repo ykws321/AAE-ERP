@@ -5,6 +5,7 @@ import { DOT, formatCount, formatPhone, fromMapping, toMapping } from "../format
 import { t } from "../strings";
 import type { ImportData } from "../types";
 import { problemText } from "../hooks";
+import { useStep } from "../place";
 import { FaultLine, Modal } from "../ui";
 import type { Fault } from "../ui";
 
@@ -33,6 +34,14 @@ export default function ImportWizard({
   const { merged = 0, pairs = 0 } = data?.stats.result ?? {};
   // Загрузка и создаёт клиентов, и дополняет: кнопка считает обоих (T62, круг 77).
   const clients = data ? data.stats.new + data.stats.merge_existing : 0;
+
+  const toColumns = () => {
+    if (busy) return false;
+    setStep(1);
+    return true;
+  };
+  // «Назад» телефона закрывал всю загрузку, а не возвращал к колонкам (T62, круг 104).
+  useStep(step === 2 && !done, toColumns);
 
   // Новый шаг начинается с начала окна, а не с места кнопки прошлого шага.
   useEffect(() => {
@@ -255,7 +264,7 @@ export default function ImportWizard({
           <p className="muted num">{t.imports.sample(data.rows.length, data.stats.rows)}</p>
           <FaultLine fault={fault} at="step" />
           <div className="actions">
-            <button className="ghost" type="button" disabled={busy} onClick={() => setStep(1)}>
+            <button className="ghost" type="button" disabled={busy} onClick={toColumns}>
               {t.back}
             </button>
             <button
