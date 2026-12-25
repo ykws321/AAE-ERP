@@ -7,7 +7,7 @@ import { today } from "./format";
 import { CardTurn } from "./nav";
 import { seenValue, useSeen } from "./place";
 import { errorText, t } from "./strings";
-import { typedNow } from "./typed";
+import { dropWork, keepWork, keptWork, typedNow } from "./typed";
 import type { ProductRef } from "./types";
 import type { Fault } from "./ui";
 
@@ -95,6 +95,19 @@ export function refusal(at: string, problem: unknown): NonNullable<Fault> {
 }
 
 // Повтор чтения по кнопке: ошибка уходит сразу, again в зависимостях эффекта читает заново.
+// Текст формы на странице, а не в окне: ушёл в другой раздел и вернулся — набранное на месте
+// (D-345). null — забыть набранное: записали или отменили.
+export function useTypedText(name: string, saved: string): [string, (text: string | null) => void] {
+  const [typed, setTyped] = useState<string | null>(() => keptWork<string>(name) ?? null);
+  function put(text: string | null) {
+    const next = text === saved ? null : text;
+    setTyped(next);
+    if (next === null) dropWork(name);
+    else keepWork(name, next, true);
+  }
+  return [typed ?? saved, put];
+}
+
 export function useAgain(setError: (text: string) => void): [number, () => void] {
   const [again, setAgain] = useState(0);
   const retry = () => {

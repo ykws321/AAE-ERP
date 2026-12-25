@@ -113,7 +113,8 @@ def test_head_sets_plan_and_director_approves(client, staff):  # noqa: F811
     assert plan["groups"] == ["Глазурь"] and plan["updated_by"]
     assert post(client, f"{URL}/{MONTH}/approve").json() == {"error": "forbidden"}
     event = AuditLog.objects.get(action="plans.saved")
-    assert event.data == {"month": MONTH, "lines": 3}
+    # Сумма целей людей; цель группы — другой разрез тех же продаж, в сумму она не входит.
+    assert event.data == {"month": MONTH, "lines": 3, "total_was": "0.00", "total": "1000.00"}
 
     chat.login(client, staff["director"])
     seen = client.get(f"{URL}/{MONTH}").json()
@@ -121,15 +122,17 @@ def test_head_sets_plan_and_director_approves(client, staff):  # noqa: F811
     assert post(client, f"{URL}/{MONTH}", {"lines": []}).json() == {"error": "forbidden"}
     done = post(client, f"{URL}/{MONTH}/approve").json()
     assert done["status"] == "approved" and done["approved_by"] and not done["can_approve"]
-    assert AuditLog.objects.get(action="plans.approved").data == {"month": MONTH}
+    assert AuditLog.objects.get(action="plans.approved").data == {
+        "month": MONTH,
+        "total": "1000.00",
+    }
     assert post(client, f"{URL}/{MONTH}/approve").json() == {"error": "bad_status"}
     assert post(client, f"{URL}/2026-12-01/approve").json() == {"error": "not_found"}
 
     chat.login(client, staff["head"])
     again = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff, "2000")}).json()
     # Любая правка снова ждёт директора.
-    assert again["status"] == "approval" and again["approved_by"] == ""
-    assert Plan.objects.get().approved_at is None
+    assert again["status"] == "approval" and not again["can_approve"]
 
     # Цели всех продавцов менеджер не видит: свой план — в «Мои показатели».
     chat.login(client, staff["m1"])
@@ -213,6 +216,136 @@ def test_plan_with_a_group_gone_from_1c_is_still_saved(client, staff):  # noqa: 
     assert post(client, f"{URL}/{MONTH}", {"lines": [glaze]}).json() == {"error": "bad_line"}
 
 
+def test_the_same_goals_keep_the_approval(client, staff):  # noqa: F811
+    """«Сохранить план» без правок снимало утверждение: план снова ждал директора (круг 119)."""
+    chat.login(client, staff["head"])
+    post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)})
+    chat.login(client, staff["director"])
+    post(client, f"{URL}/{MONTH}/approve")
+    chat.login(client, staff["head"])
+    at = Plan.objects.get().updated_at
+    # Порядок строк другой, а цели те же.
+    same = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)[::-1]}).json()
+    assert same["status"] == "approved" and same["approved_by"]
+    assert Plan.objects.get().updated_at == at
+    assert AuditLog.objects.filter(action="plans.saved").count() == 1
+
+
+def test_edit_waits_and_the_approved_goals_stay_in_force(client, staff):  # noqa: F811
+    """Правка РОП сразу меняла план и порог бонуса, хотя директор её не видел (D-346)."""
+    chat.login(client, staff["head"])
+    draft = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)}).json()
+    assert draft["approved_lines"] is None  # плана ещё никто не утверждал: другого нет
+    month, m1 = date.fromisoformat(MONTH), staff["m1"].pk
+    assert plans.targets(month)["status"] == "approval"
+    assert plans.targets(month)["people"][m1]["shipped_sum"] == 1000
+    chat.login(client, staff["director"])
+    assert post(client, f"{URL}/{MONTH}/approve").json()["approved_lines"] is None
+
+    chat.login(client, staff["head"])
+    edit = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff, "400")}).json()
+    assert edit["status"] == "approval" and edit["approved_by"]
+    was = {(row["owner_id"], row["metric"]): row["target"] for row in edit["approved_lines"]}
+    assert was == {(m1, "shipped_sum"): "1000.00", (m1, "new_clients"): "2.00"}
+    kept = plans.targets(month)
+    assert kept["status"] == "changed" and kept["people"][m1]["shipped_sum"] == 1000
+    # РОП видит, что правка ждёт, а менеджер — свой утверждённый план.
+    period = {"day_from": "2026-11-01", "day_to": "2026-11-30"}
+
+    def tiles(panel):
+        rows = client.get(f"/api/v1/reports/{panel}", period).json()["tiles"]
+        return {tile["key"]: tile["value"] for tile in rows}
+
+    assert (tiles("plan")["plan_status"], tiles("plan")["plan_sum"]) == ("changed", "1000.00")
+    chat.login(client, staff["m1"])
+    assert (tiles("mine")["plan_status"], tiles("mine")["plan_sum"]) == ("approved", "1000.00")
+    chat.login(client, staff["head"])
+    assert AuditLog.objects.filter(action="plans.saved").latest("id").data == {
+        "month": MONTH, "lines": 2, "total_was": "1000.00", "total": "400.00"}  # fmt: skip
+    # Вернул утверждённые цели — директору решать нечего.
+    back = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)}).json()
+    assert back["status"] == "approved" and back["approved_lines"] is None
+
+    post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff, "400")})
+    chat.login(client, staff["director"])
+    post(client, f"{URL}/{MONTH}/approve")
+    assert plans.targets(month)["status"] == "approved"
+    assert plans.targets(month)["people"][m1]["shipped_sum"] == 400
+    # Следующая правка сравнивается с последним утверждением, а не с первым.
+    chat.login(client, staff["head"])
+    third = post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff, "900")}).json()
+    assert [row["target"] for row in third["approved_lines"]] == ["400.00", "2.00"]
+
+
+def test_goal_taken_from_a_gone_seller_stays_visible(client, staff):  # noqa: F811
+    """РОП убрал цель ушедшего: директор видит, чью цель убрали, а РОП может её вернуть (D-346)."""
+    product("G", "Глазурь")
+    glaze = {"group": "Глазурь", "metric": "shipped_sum", "target": "500"}
+    second = {"owner_id": staff["m2"].pk, "metric": "shipped_sum", "target": "700"}
+    chat.login(client, staff["head"])
+    post(client, f"{URL}/{MONTH}", {"lines": [*people_lines(staff), second, glaze]})
+    chat.login(client, staff["director"])
+    post(client, f"{URL}/{MONTH}/approve")
+    staff["m1"].is_active = False
+    staff["m1"].save()
+    Product.objects.update(group_name="Глазури")
+    chat.login(client, staff["head"])
+    edit = post(client, f"{URL}/{MONTH}", {"lines": [second]}).json()
+    assert {row["name"]: row["active"] for row in edit["people"]}["Тимур"] is False
+    back = post(client, f"{URL}/{MONTH}", {"lines": [*people_lines(staff), second, glaze]})
+    assert back.status_code == 200 and back.json()["status"] == "approved"
+
+
+def test_plan_without_goals_does_not_wait_for_the_director(client, staff):  # noqa: F811
+    chat.login(client, staff["head"])
+    empty = [{"owner_id": staff["m1"].pk, "metric": "shipped_sum", "target": "0"}]
+    for lines in ([], empty):
+        assert post(client, f"{URL}/{MONTH}", {"lines": lines}).json() == {"error": "plan_empty"}
+    assert not Plan.objects.exists() and plans.waiting() is None
+    # План поставили не на тот месяц: пока его никто не утвердил, он убирается.
+    post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)})
+    gone = post(client, f"{URL}/{MONTH}", {"lines": empty}).json()
+    assert gone["status"] == "none" and gone["updated_at"] is None and not Plan.objects.exists()
+    event = AuditLog.objects.get(action="plans.removed")
+    assert event.data == {"month": MONTH, "total_was": "1000.00", "total": "0.00"}
+    assert event.object_id and AuditLog.objects.filter(action="plans.saved").count() == 1
+    # Утверждённый план пустым не станет.
+    post(client, f"{URL}/{MONTH}", {"lines": people_lines(staff)})
+    chat.login(client, staff["director"])
+    post(client, f"{URL}/{MONTH}/approve")
+    chat.login(client, staff["head"])
+    assert post(client, f"{URL}/{MONTH}", {"lines": []}).json() == {"error": "plan_empty"}
+    assert Plan.objects.get().lines.count() == 2
+
+
+def test_plan_shows_the_result_of_the_month_before(client, staff, monkeypatch):  # noqa: F811
+    glaze, plain = product("G", "Глазурь"), product("P", "Мак", "")
+    cafe = Client.objects.create(name="Проба кафе", name_key="проба кафе")
+    bakery = Client.objects.create(name="Проба пекарня", name_key="проба пекарня")
+    m1, m2 = staff["m1"], staff["m2"]
+    order(cafe, m1, shipped=date(2026, 10, 1), items=[(glaze, "600", None, None)])
+    order(cafe, m1, shipped=date(2026, 10, 31), items=[(plain, "50", None, None)])
+    order(bakery, m2, shipped=date(2026, 9, 30), items=[(glaze, "7", None, None)])
+    order(bakery, m2, shipped=date(2026, 10, 5), items=[(glaze, "300", None, None)])
+    order(bakery, None, shipped=date(2026, 10, 6), items=[(glaze, "10", None, None)])
+    order(bakery, m2, shipped=DAY, items=[(glaze, "999", None, None)])  # ноябрь
+    chat.login(client, staff["head"])
+    last = client.get(f"{URL}/{MONTH}").json()["last"]
+    assert last["month"] == "2026-10-01"
+    people = {row["owner_id"]: (row["shipped_sum"], row["new_clients"])
+              for row in last["rows"] if not row["group"]}  # fmt: skip
+    # Клиент без менеджера и товар без группы ничьей строкой не стоят.
+    assert people == {m1.pk: ("650.00", 1), m2.pk: ("300.00", 0)}
+    groups = {row["group"]: row["shipped_sum"] for row in last["rows"] if row["group"]}
+    assert groups == {"Глазурь": "910.00"}
+    # Месяц впереди: прошлый для него ещё не начался.
+    monkeypatch.setattr(timezone, "localdate", lambda *args: date(2026, 11, 30))
+    assert client.get(f"{URL}/2027-01-01").json()["last"] == {"month": "2026-12-01", "rows": []}
+    # Идущий месяц — по сегодня: завтрашней отгрузки ещё нет.
+    monkeypatch.setattr(timezone, "localdate", lambda *args: DAY - timedelta(days=1))
+    assert client.get(f"{URL}/2026-12-01").json()["last"]["rows"] == []
+
+
 # --- Выполнение плана -------------------------------------------------------------------------
 
 
@@ -266,6 +399,9 @@ def test_plan_panel_and_own_bonus(client, staff, monkeypatch):  # noqa: F811
     mine = client.get("/api/v1/reports/mine", period).json()
     tiles = {tile["key"]: tile["value"] for tile in mine["tiles"]}
     assert (tiles["plan_sum"], tiles["completion"], tiles["bonus"]) == ("1000.00", "80.0", "120.00")
+    # Свою цель по новым клиентам менеджер не видел нигде (T62, круг 119).
+    assert (tiles["plan_status"], tiles["plan_new"], tiles["new_clients"]) == (
+        "approval", "2.00", 1)  # fmt: skip
     rows = {row["part"]: row for row in mine["tables"][0]["rows"]}
     assert (rows["Доля отгрузок"]["base"], rows["Доля отгрузок"]["rate"]) == ("800.00", "1.00")
     assert (rows["Доля оплат"]["base"], rows["За нового клиента"]["new_count"]) == ("600.00", 1)
@@ -273,6 +409,7 @@ def test_plan_panel_and_own_bonus(client, staff, monkeypatch):  # noqa: F811
 
     chat.login(client, staff["m2"])
     mine = client.get("/api/v1/reports/mine", period).json()
+    assert not {tile["key"] for tile in mine["tiles"]} & {"plan_status", "plan_new", "new_clients"}
     rows = {row["part"]: row for row in mine["tables"][0]["rows"]}
     # Плана у Алии нет: порог плана не пройден — 0 и пометка «gate» у каждого правила.
     assert (rows["Доля оплат"]["amount"], rows["Доля оплат"]["bonus_note"]) == ("0.00", "gate")

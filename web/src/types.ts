@@ -1667,6 +1667,13 @@ export interface PlanView {
   lines: PlanLine[];
   // Цели прошлого месяца: ими начинают новый план (T62, круг 77).
   before: PlanLine[];
+  // Утверждённые цели, пока правка ждёт директора; правки нет — null (D-346).
+  approved_lines?: PlanLine[] | null;
+  // Итог прошлого месяца по людям и группам (T62, круг 119).
+  last?: {
+    month: string;
+    rows: { owner_id: number | null; group: string; shipped_sum: string; new_clients: number }[];
+  };
   people: { id: number; name: string; active?: boolean }[];
   groups: string[];
   updated_by: string;

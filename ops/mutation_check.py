@@ -1118,7 +1118,11 @@ MUTATIONS = [
         '    rows = rows.order_by("-since", "-id")',
     ),
     # План и бонус (S53): правка ждёт директора, порог бонуса, права на план.
-    ("apps/plans/service.py", "        plan.status = Plan.Status.APPROVAL\n", ""),
+    (
+        "apps/plans/service.py",
+        "        plan.status = Plan.Status.APPROVED if back else Plan.Status.APPROVAL\n",
+        "",
+    ),
     (
         "apps/reports/bonus.py",
         '    return data["own_shipped"].get(person, ZERO) * 100 / target < rule["gate"]',

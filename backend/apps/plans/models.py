@@ -23,6 +23,8 @@ class Plan(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    # Цели, которые утвердил директор. Правка РОП ждёт решения, а расчёт идёт по ним (D-346).
+    approved_lines = models.JSONField("утверждённые цели", null=True, blank=True)
 
     class Meta:
         verbose_name = "план месяца"

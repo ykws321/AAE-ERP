@@ -198,6 +198,12 @@ export function monthName(month: string): string {
   });
 }
 
+// «Ноябрь» — подпись строки, где год ясен из окна.
+export function monthWord(month: string): string {
+  const word = monthName(month).split(" ")[0];
+  return word[0].toUpperCase() + word.slice(1);
+}
+
 // Дробное число по-русски: 2.456 и 1 знак → «2,5», 12 → «12». Нет числа — «—».
 export function formatDecimal(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";

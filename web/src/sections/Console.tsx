@@ -4,7 +4,7 @@ import { askFirst } from "../ask";
 import { getJson, postJson } from "../api";
 import { backupBadge, backupLine, backupProblem } from "../backups";
 import { DOT, clockOptions, formatMoment, formatStamp } from "../format";
-import { problemText, useAgain } from "../hooks";
+import { problemText, useAgain, useTypedText } from "../hooks";
 import { t } from "../strings";
 import type {
   AgentPolicy,
@@ -200,7 +200,7 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
 function AgentBlock({ turn }: { turn: number }) {
   const [policy, setPolicy] = useState<AgentPolicy | null>(null);
   const [on, setOn] = useState(false);
-  const [intro, setIntro] = useState("");
+  const [intro, setIntro] = useTypedText("agent.intro", policy?.intro ?? "");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [limit, setLimit] = useState("");
@@ -212,7 +212,6 @@ function AgentBlock({ turn }: { turn: number }) {
   function fill(data: AgentPolicy) {
     setPolicy(data);
     setOn(data.drafts_on);
-    setIntro(data.intro);
     setModel(data.model);
     setEffort(data.effort);
     setLimit(String(data.daily_limit));
@@ -235,6 +234,7 @@ function AgentBlock({ turn }: { turn: number }) {
     try {
       const body = { drafts_on: on, intro, model, effort, daily_limit: Number(limit) || 0 };
       fill(await postJson<AgentPolicy>("/api/v1/agent/policy", body));
+      setIntro(null);
       setError("");
       setNote(t.agent.saved);
     } catch (problem) {

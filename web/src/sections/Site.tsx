@@ -16,7 +16,7 @@ import {
 import { askFirst } from "../ask";
 import { getJson, isChanged, postJson, upload } from "../api";
 import { DOT, cleanMoney, cleanNumber, formatMoment, plainNumber } from "../format";
-import { problemText, useAgain, useReveal } from "../hooks";
+import { problemText, useAgain, useReveal, useTypedText } from "../hooks";
 import { useViews, useStartView } from "../nav";
 import {
   changeLabel,
@@ -1023,7 +1023,7 @@ function AgentPart({
   canPublish: boolean;
   onAnswer: (answer: SiteAskAnswer) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useTypedText("site.ask", "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [again, retry] = useAgain(setError);
@@ -1039,7 +1039,7 @@ function AgentPart({
     setError("");
     postJson<SiteAskAnswer>(`${API}/ask`, { text })
       .then((answer) => {
-        setText("");
+        setText(null);
         onAnswer(answer);
         // Отказ стоит под своим полем, а не в шапке раздела (T62, круг 45).
         if (answer.ask.state === "refused") {

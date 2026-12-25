@@ -195,7 +195,7 @@ const PLACE_WORDS: Record<string, Record<string, string>[]> = {
   ],
   "agent.status": [t.agentRuns],
 };
-const MONEY = new Set(["total", "sum", "credit_limit"]);
+const MONEY = new Set(["total", "total_was", "sum", "credit_limit"]);
 const SPANS = new Set(["hours", "mailing_pause"]); // «от» и «до» 1 настройки
 const WEEK = new Set(["send_days", "work_days"]); // дни недели цифрами: «12345»
 const AMOUNTS = new Set(["free", "quantity", "left"]);
@@ -213,7 +213,7 @@ function word(action: string, key: string, code: string): string | undefined {
 }
 
 // Поля записи по порядку чтения. База отдаёт их по длине имени: «Стало» шло раньше «Было».
-const FIRST = new Set(["before", "was", "old", "from", "start"]);
+const FIRST = new Set(["before", "was", "total_was", "old", "from", "start"]);
 export function detailRows(data: object | null): [string, unknown][] {
   const rows = Object.entries(data ?? {});
   return [...rows.filter(([key]) => FIRST.has(key)), ...rows.filter(([key]) => !FIRST.has(key))];

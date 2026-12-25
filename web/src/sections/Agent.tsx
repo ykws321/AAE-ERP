@@ -7,7 +7,7 @@ import { useViews, useStartView } from "../nav";
 import { getJson, postJson } from "../api";
 import { nameText } from "../dialogName";
 import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
-import { problemText, useAgain, useDayTurn, useDebounced, useList } from "../hooks";
+import { problemText, useAgain, useDayTurn, useDebounced, useList, useTypedText } from "../hooks";
 import { OpenDialog } from "../nav";
 import { useKept } from "../place";
 import { errorText, t } from "../strings";
@@ -1133,8 +1133,8 @@ function LessonCard(props: {
   onChange: (lesson: AgentLesson) => void;
 }) {
   const { lesson } = props;
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(lesson.text);
+  const [text, setText] = useTypedText(`lesson:${lesson.id}`, lesson.text);
+  const [editing, setEditing] = useState(text !== lesson.text);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1142,6 +1142,7 @@ function LessonCard(props: {
     setBusy(true);
     try {
       props.onChange(await postJson<AgentLesson>(`${API}/lessons/${lesson.id}`, body));
+      setText(null);
       setEditing(false);
       setError("");
     } catch (problem) {
@@ -1195,7 +1196,10 @@ function LessonCard(props: {
               className="ghost compact"
               type="button"
               disabled={busy}
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                setText(null);
+                setEditing(false);
+              }}
             >
               {l.cancel}
             </button>
@@ -1247,10 +1251,7 @@ function LessonCard(props: {
             className="ghost compact with-icon"
             type="button"
             disabled={busy}
-            onClick={() => {
-              setText(lesson.text);
-              setEditing(true);
-            }}
+            onClick={() => setEditing(true)}
           >
             <Pencil aria-hidden="true" />
             {l.edit}
