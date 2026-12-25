@@ -51,6 +51,7 @@ KEYS = {
     "price_type_id": "catalog.pricetype",
     "library.file": "library.libraryfile",
     "orders.file": "orders.file",
+    "plans.from": "plans.grid",
     "prices.list": "pricelists.pricelist",
     "prices.industries": "pricelists.industry",
     "agent.launch": "agent.launch",

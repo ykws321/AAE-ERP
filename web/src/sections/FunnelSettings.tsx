@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "../api";
 import { cleanNumber } from "../format";
-import { stageName } from "../deals";
+import { splitTerm, stageName, termText } from "../deals";
 import { problemText, useAgain } from "../hooks";
 import { t } from "../strings";
 import { onlyChanged, windowSaved } from "../typed";
@@ -16,14 +16,6 @@ const UNITS: [string, number][] = [
   ["days", 1440],
 ];
 
-// Срок в минутах → число и единица: 1440 → 1 дн., 90 → 90 мин.
-function split(minutes: number | null): { value: string; unit: string } {
-  if (minutes === null) return { value: "", unit: "days" };
-  if (minutes % 1440 === 0) return { value: String(minutes / 1440), unit: "days" };
-  if (minutes % 60 === 0) return { value: String(minutes / 60), unit: "hours" };
-  return { value: String(minutes), unit: "minutes" };
-}
-
 // «1,5» дня — 2160 минут. Пустое поле — без срока.
 function join(value: string, unit: string): number | null {
   const size = UNITS.find(([code]) => code === unit)?.[1] ?? 1;
@@ -32,13 +24,7 @@ function join(value: string, unit: string): number | null {
 }
 
 // В поле срока — цифры и 1 запятая. Раньше запятая пропадала, и «1,5» становилось «15» (T62).
-const termText = (text: string) => text.replace(/[^\d.,]/g, "").replace(/([.,]\d*)[.,]/g, "$1");
-
-function label(minutes: number | null): string {
-  if (minutes === null) return s.noDeadline;
-  const part = split(minutes);
-  return `${part.value} ${s.units[part.unit]}`;
-}
+const onlyTerm = (text: string) => text.replace(/[^\d.,]/g, "").replace(/([.,]\d*)[.,]/g, "$1");
 
 // Дробь пишем с запятой, как во всей CRM: «1,5». Сервер получает точку.
 const shown = (value: number | string) => String(value).replace(".", ",");
@@ -53,6 +39,12 @@ function rhythmHint(data: Settings, key: string): string {
 
 type Row = { funnel: string; stage: string; default: number | null; value: string; unit: string };
 
+// Этап вместе с воронкой: «Предложение» и «Квалификация» есть в нескольких.
+const placeOf = (row: { funnel: string; stage: string }): [string, string] => [
+  t.dealFunnels[row.funnel] ?? row.funnel,
+  stageName(row.funnel, row.stage),
+];
+
 const STAGE_MAX = 90 * 1440; // предел сервера: deals.MAX_STAGE_MINUTES
 
 // Что не так и в каком поле. «Проверьте поле» не помогало: полей в окне больше 30 (T62).
@@ -60,7 +52,7 @@ function fault(rows: Row[], rhythm: Record<string, string>, limits: Settings["li
   for (const row of rows) {
     const minutes = join(row.value, row.unit);
     const bad = minutes === null ? row.value !== "" : minutes < 1 || minutes > STAGE_MAX;
-    if (bad) return s.badStage(stageName(row.funnel, row.stage));
+    if (bad) return s.badStage(...placeOf(row));
   }
   for (const [key, [low, high]] of Object.entries(limits ?? {})) {
     const value = Number(cleanNumber(rhythm[key]) || NaN);
@@ -85,7 +77,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
 
   function show(next: Settings) {
     setData(next);
-    setRows(next.stages.map((row) => ({ ...row, ...split(row.minutes) })));
+    setRows(next.stages.map((row) => ({ ...row, ...splitTerm(row.minutes) })));
     setRhythm(rhythmOf(next));
   }
 
@@ -108,7 +100,10 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
     setDone("");
     try {
       // Уходят только изменённые строки: срок, который в это время сменил другой, цел (D-236).
-      const was = data.stages.map((row) => join(split(row.minutes).value, split(row.minutes).unit));
+      const was = data.stages.map(({ minutes }) => {
+        const { value, unit } = splitTerm(minutes);
+        return join(value, unit);
+      });
       const stages = rows.map((row) => ({
         funnel: row.funnel,
         stage: row.stage,
@@ -152,20 +147,20 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                     <label className="settings-row" key={`${row.funnel}-${row.stage}`}>
                       <span>
                         {stageName(row.funnel, row.stage)}
-                        <small>{s.defaultValue(label(row.default))}</small>
+                        <small>{s.defaultValue(termText(row.default))}</small>
                       </span>
                       <input
                         className="num"
                         inputMode="decimal"
                         disabled={!edit}
                         placeholder={s.noDeadline}
-                        aria-label={`${s.minutes}: ${stageName(row.funnel, row.stage)}`}
+                        aria-label={s.termOf(...placeOf(row))}
                         value={row.value}
                         onChange={(event) =>
                           setRows(
                             rows.map((item, at) =>
                               at === index
-                                ? { ...item, value: termText(event.target.value) }
+                                ? { ...item, value: onlyTerm(event.target.value) }
                                 : item,
                             ),
                           )
@@ -173,7 +168,7 @@ export default function FunnelSettings({ onClose }: { onClose: () => void }) {
                       />
                       <select
                         disabled={!edit}
-                        aria-label={s.minutes}
+                        aria-label={s.unitOf(...placeOf(row))}
                         value={row.unit}
                         onChange={(event) =>
                           setRows(

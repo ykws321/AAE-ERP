@@ -222,7 +222,9 @@ function Dialogs({
           </button>
         </p>
       )}
-      {dialogs.count === 0 && <p className="muted">{r.dialogsNone}</p>}
+      {dialogs.count === 0 && (
+        <p className="muted">{dialogs.no_number ? r.noNumber : r.dialogsNone}</p>
+      )}
       {dialogs.late > 0 && (
         <p className="late-line num">{r.dialogsLate(dialogs.late, dialogs.norm_minutes)}</p>
       )}

@@ -18,6 +18,7 @@ from apps.clients.models import Client
 from apps.deals.models import Deal, Task
 from apps.orders.models import Order
 from apps.payments.models import Check
+from apps.plans.models import Grid
 from apps.samples.models import SampleRequest
 
 from .conftest import do_login
@@ -218,6 +219,8 @@ def test_journal_calls_records_by_name(client, make_user):
     record("catalog.substitutes_set", obj=glaze, data={"before": [], "after": [glaze.pk, 10**6]})
     record("orders.terms_changed", data={"before": None, "after": {"client": cafe.pk, "docs": ""}})
     record("clients.merged", data={"absorbed": 10**6, "auto": True})
+    grid = Grid.objects.create(name="Сетка декабря")
+    record("plans.grid_copied", obj=grid, data={"from": grid.pk})
 
     rows = rows_of(client)
     named = {action: (row["object_name"], row["names"]) for action, row in rows.items()}
@@ -233,6 +236,7 @@ def test_journal_calls_records_by_name(client, make_user):
         "catalog.substitutes_set": ("Глазурь белая", {"after": "Глазурь белая, 1000000"}),
         "orders.terms_changed": ("", {"after.client": "Кафе «Арай»"}),
         "clients.merged": ("", {}),
+        "plans.grid_copied": ("Сетка декабря", {"from": "Сетка декабря"}),
     }
     # Сами данные записи не меняются: журнал хранит номер.
     assert rows["deals.created"]["data"]["client"] == cafe.pk

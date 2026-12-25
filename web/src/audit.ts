@@ -9,6 +9,7 @@ import {
   formatPhone,
   monthName,
 } from "./format";
+import { stageName, stageWords, termText } from "./deals";
 import { t } from "./strings";
 import type { AuditPerson, AuditRow } from "./types";
 
@@ -50,13 +51,24 @@ export function auditViews(menu: string[]): string[] {
 // Номера этих записей человек видит на экранах. Номер клиента или сделки ему ничего не говорит.
 const NUMBERED = new Set(["orders.order", "claims.claim", "samples.samplerequest"]);
 
+// Задание коннектору: его номер похож на номер документа 1С, а это не он. Запись называет заказ
+// или клиента, для которого документ.
+const ONEC = new Set(["onec.writetask", "onec.acttask"]);
+type Asked = Pick<AuditRow, "object_type" | "object_id" | "object_name"> &
+  Partial<Pick<AuditRow, "data" | "names">>;
+
+function askedFor(row: Asked): string {
+  const order = row.data?.order;
+  if (order) return t.audit.object(t.auditObjects["orders.order"], String(order));
+  return row.names?.client ?? "";
+}
+
 // Объект записи: «Заказ № 12 · Кафе «Арай»», «Клиент · Кафе «Арай»» (D-238). Имени нет — номер.
 // Вид без подписи остаётся кодом.
-export function objectText(
-  row: Pick<AuditRow, "object_type" | "object_id" | "object_name">,
-): string {
+export function objectText(row: Asked): string {
   if (!row.object_type) return "";
   const kind = t.auditObjects[row.object_type] ?? row.object_type;
+  if (ONEC.has(row.object_type)) return [kind, askedFor(row)].filter(Boolean).join(DOT);
   const own = row.object_name ?? "";
   // Диалог без имени назван номером: пишем его так же, как в «Сообщениях». Столбец узкий, а
   // последние цифры номера не уходят на новую строку.
@@ -93,11 +105,17 @@ const TARGETS: Record<string, "order" | "client" | "dialog"> = {
   "channels.dialog": "dialog",
 };
 
+// Подпись ссылки: из записи о документе 1С открывается заказ или клиент, а не документ.
+export function targetText(row: Asked): string {
+  return (ONEC.has(row.object_type) && askedFor(row)) || objectText(row);
+}
+
 export function objectTarget(
-  row: Pick<AuditRow, "object_type" | "object_id">,
+  row: Pick<AuditRow, "object_type" | "object_id"> & Partial<Pick<AuditRow, "data">>,
 ): ["order" | "client" | "dialog", number] | null {
-  const kind = TARGETS[row.object_type];
-  const id = Number(row.object_id);
+  const onec = ONEC.has(row.object_type);
+  const kind = onec ? (row.data?.order ? "order" : "client") : TARGETS[row.object_type];
+  const id = Number(onec ? (row.data?.order ?? row.data?.client) : row.object_id);
   return kind && Number.isInteger(id) && id > 0 ? [kind, id] : null;
 }
 
@@ -109,6 +127,7 @@ const CODED = new Set(
 );
 // Код читается по модулю записи: «return» — воронка у сделок и событие запуска у цепочек.
 const WORDS: Record<string, Record<string, string>[]> = {
+  auth: [t.auditLogin],
   account: [t.roles],
   access: [t.roles],
   user: [t.roles],
@@ -119,6 +138,7 @@ const WORDS: Record<string, Record<string, string>[]> = {
     t.agentStates,
     t.lessonStates,
     t.factStates,
+    t.auditDrafts,
   ],
   campaigns: [
     t.campaigns.chainTriggers,
@@ -127,12 +147,12 @@ const WORDS: Record<string, Record<string, string>[]> = {
     t.campaigns.autoKinds,
   ],
   chat: [t.chatStates, t.chatKinds],
-  claims: [t.claims.status, t.claims.decisions],
+  claims: [t.claims.status, t.claims.decisions, t.claims.sources],
   clients: [t.clientStatus],
-  deals: [t.dealStages, t.dealFunnels, t.dealSources, t.dealReasons, t.dealOutcomes],
+  deals: [t.dealStages, t.dealFunnels, t.dealSources, t.dealReasons, t.dealOutcomes, stageWords],
   demand: [t.demand.reasons, t.demand.pairKinds, t.waits.ends],
   library: [t.libraryKinds],
-  orders: [t.orderStages, t.orderFileKinds],
+  orders: [t.orderStages, t.orderFileKinds, t.orderCancel, t.auditPaid],
   payments: [t.payments.states, t.payments.methods],
   prospects: [t.prospects.states, t.prospects.reasons],
   samples: [t.samples.status, t.samples.results],
@@ -154,6 +174,10 @@ const KEY_WORDS: Record<string, Record<string, string>[]> = {
   docs: [t.orderDocs, t.termsDocs],
   way: [t.orderWays],
   topic: [t.lessonTopics],
+  effort: [t.agent.efforts],
+  factor: [t.auditLogin],
+  format: [t.auditFormats],
+  base: [t.console.onec.bases],
   skill: [t.agentSkills],
   review: [t.agentReviews],
   mode: [t.auditModes],
@@ -166,9 +190,17 @@ const KEY_WORDS: Record<string, Record<string, string>[]> = {
 const PLACE_WORDS: Record<string, Record<string, string>[]> = {
   "console.name": [t.secretNames],
   "access.code": [t.menu, t.rightNames],
+  "chat.mode": [t.chatModes],
+  "site.layout": [
+    Object.fromEntries(Object.entries(t.site.layouts).map(([code, item]) => [code, item.name])),
+  ],
   "agent.status": [t.agentRuns],
 };
 const MONEY = new Set(["total", "sum", "credit_limit"]);
+const SPANS = new Set(["hours", "mailing_pause"]); // «от» и «до» 1 настройки
+const WEEK = new Set(["send_days", "work_days"]); // дни недели цифрами: «12345»
+const AMOUNTS = new Set(["free", "quantity", "left"]);
+const QUANTITY = /^-?\d+\.\d{3}$/; // «50.000» — это 50: количество хранит 3 знака
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function word(action: string, key: string, code: string): string | undefined {
@@ -181,10 +213,24 @@ function word(action: string, key: string, code: string): string | undefined {
   return lists.find((list) => Object.hasOwn(list, code))?.[code];
 }
 
+// Поля записи по порядку чтения. База отдаёт их по длине имени: «Стало» шло раньше «Было».
+const FIRST = new Set(["before", "was", "old", "from", "start"]);
+export function detailRows(data: object | null): [string, unknown][] {
+  const rows = Object.entries(data ?? {});
+  return [...rows.filter(([key]) => FIRST.has(key)), ...rows.filter(([key]) => !FIRST.has(key))];
+}
+
 // Подпись поля. «on» у ритма клиента — день, у остальных — «да» и «нет». «skipped» у обмена
 // с 1С — «данные те же», у повтора заказа — сколько строк не вошло.
-export function detailLabel(key: string, item: unknown): string {
+export function detailLabel(key: string, item: unknown, action = ""): string {
   if (key === "skipped" && item === true) return t.audit.unchanged;
+  const place = t.auditPlaces[`${action.split(".")[0]}.${key}`];
+  if (place) return place;
+  // «Настройки воронок»: ключ несёт воронку и этап — «stage:growth:offer», — или параметр ритма.
+  const [kind, first, stage] = key.split(":");
+  if (kind === "stage" && stage)
+    return t.funnelSettings.termOf(t.dealFunnels[first] ?? first, stageName(first, stage));
+  if (kind === "rhythm" && first) return t.rhythmFields[first] ?? first;
   const name = key === "on" && typeof item === "string" ? "day" : key;
   return t.auditFields[name] ?? name;
 }
@@ -199,13 +245,19 @@ export function detailText(
   path = key,
 ): string {
   if (Object.hasOwn(names, path)) return word(action, key, names[path]) ?? names[path];
+  // Срок этапа журнал хранит в минутах: 7200 — это «5 дн.», пусто — «без срока».
+  if (path.startsWith("stage:") && (item === null || typeof item === "number"))
+    return termText(item);
+  if (SPANS.has(key) && Array.isArray(item) && item.length === 2) return item.join("–");
+  // Ссылки оплат 1С человеку не говорят ничего: важно, сколько оплат.
+  if (key === "payments" && Array.isArray(item)) return String(item.length);
   if (Array.isArray(item) && item.length > 0) {
     return item.map((part) => detailText(action, key, part)).join(", ");
   }
   if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-    const parts = Object.entries(item).map(([inner, value]) =>
+    const parts = detailRows(item).map(([inner, value]) =>
       t.audit.part(
-        detailLabel(inner, value),
+        detailLabel(inner, value, action),
         detailText(action, inner, value, names, `${path}.${inner}`),
       ),
     );
@@ -214,12 +266,15 @@ export function detailText(
   if (typeof item === "string") {
     const known = word(action, key, item);
     if (known) return known;
+    if (WEEK.has(key) && /^[1-7]+$/.test(item))
+      return [...item].map((day) => t.chat.weekDays[Number(day) - 1]).join(", ");
+    if (path.startsWith("rhythm:") && Number(item)) return formatDecimal(Number(item), 1);
     if (DAY.test(item)) return key === "month" ? monthName(item) : formatDate(item);
     if (MONEY.has(key) && /^-?\d+(\.\d+)?$/.test(item)) return `${formatMoney(item)}\u00a0₸`;
-    if (["free", "quantity", "left"].includes(key)) return plainNumber(item);
+    if (QUANTITY.test(item) || AMOUNTS.has(key)) return plainNumber(item);
   }
   if (typeof item === "number") {
-    if (key === "size") return t.chat.size(item);
+    if (key === "size" && !action.startsWith("campaigns.")) return t.chat.size(item);
     if (!Number.isInteger(item)) return formatDecimal(item, 2);
   }
   return fieldValue(item);

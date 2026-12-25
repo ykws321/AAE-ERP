@@ -379,7 +379,7 @@ def _set_mailing_rules(channel: Channel, changes: dict, actor) -> dict:
              for name in ("mailing_pause_from", "mailing_pause_to")]  # fmt: skip
     if pause != [channel.mailing_pause_from, channel.mailing_pause_to]:
         if not low <= pause[0] <= pause[1] <= high:
-            raise ApiProblem(422, "bad_tempo")
+            raise ApiProblem(422, "bad_interval")
         channel.mailing_pause_from, channel.mailing_pause_to = pause
         done["mailing_pause"] = pause
     hours = openers.parse_hours(channel, changes.get("hours_from"), changes.get("hours_to"))
@@ -1401,13 +1401,14 @@ def stuck_states(rows) -> dict[int, str]:
 
 def unanswered(user, *, limit: int = 5) -> dict:
     """Кто ждёт ответа, для экрана дня. late — сколько из них ждут дольше нормы. items — кто ждёт
-    дольше всех."""
+    дольше всех. no_number — человек не видит ни 1 номера: ноль не значит «всем ответили»."""
     rows = _awaiting_answer(visible_dialogs(user).select_related("client"))
     edge = timezone.now() - timedelta(minutes=ANSWER_NORM_MINUTES)
     return {
         "count": rows.count(),
         "late": rows.filter(last_sent__lt=edge).count(),
         "norm_minutes": ANSWER_NORM_MINUTES,
+        "no_number": not visible_channels(user).exists(),
         "items": [
             {
                 "dialog_id": row.pk,
@@ -1981,7 +1982,7 @@ def reach(user, client_id: int, *, contact_id=None, channel_id=None, request=Non
     if created:
         # Журнал называет, кто начал контакт: первое сообщение идёт клиенту из карточки.
         record("chat.dialog_started", actor=user, request=request, obj=dialog,
-               data={"client": client.pk, "channel": channel.code})  # fmt: skip
+               data={"client": client.pk, "channel": channel.pk})  # fmt: skip
     return dialog, created
 
 

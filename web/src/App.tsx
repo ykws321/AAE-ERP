@@ -99,7 +99,7 @@ import {
 import type { Card, Place } from "./place";
 import { findable } from "./find";
 import type { Go } from "./find";
-import { forgetTyped, watchLeaving } from "./typed";
+import { forgetTyped, typedNow, watchLeaving } from "./typed";
 import Access from "./sections/Access";
 import Agent from "./sections/Agent";
 import Audit from "./sections/Audit";
@@ -180,7 +180,7 @@ type State =
   | { kind: "loading" }
   | { kind: "failed" }
   | { kind: "anonymous" }
-  | { kind: "locked" }
+  | { kind: "locked"; typed?: boolean }
   | { kind: "setup"; code: boolean }
   | { kind: "user"; me: Me };
 
@@ -230,7 +230,13 @@ export default function App() {
   useEffect(() => {
     const end = (event: Event) => {
       const kind = (event as CustomEvent<SessionEnd>).detail;
-      setState((now) => (now.kind === "user" || now.kind === "locked" ? { kind } : now));
+      // Окно под замком не держим: данные уходят с экрана. О набранном в нём говорим вслух.
+      const typed = typedNow();
+      setState((now) => {
+        if (now.kind === "locked" && kind === "locked") return now;
+        if (now.kind !== "user" && now.kind !== "locked") return now;
+        return kind === "locked" ? { kind, typed } : { kind };
+      });
     };
     window.addEventListener(SESSION_END, end);
     return () => window.removeEventListener(SESSION_END, end);
@@ -293,6 +299,7 @@ export default function App() {
       {state.kind === "anonymous" && <LoginForm onLogin={(me) => setState({ kind: "user", me })} />}
       {state.kind === "locked" && (
         <LockScreen
+          typed={state.typed ?? false}
           onOpen={(me) => setState({ kind: "user", me })}
           onLogout={() => {
             void logout().finally(() => setState({ kind: "anonymous" }));
@@ -468,7 +475,7 @@ function LoginForm({ onLogin }: { onLogin: (me: Me) => void }) {
 }
 
 // Экран блокировки (S95): данных под ним нет. Открывает код приложения, без него — пароль.
-function LockScreen(props: { onOpen: (me: Me) => void; onLogout: () => void }) {
+function LockScreen(props: { typed: boolean; onOpen: (me: Me) => void; onLogout: () => void }) {
   const [lock, setLock] = useState<LockState | null>(null);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
@@ -526,6 +533,7 @@ function LockScreen(props: { onOpen: (me: Me) => void; onLogout: () => void }) {
             <p className="muted">
               {lock.factor === "code" ? t.lock.hintCode : t.lock.hintPassword}
             </p>
+            {props.typed && <p className="alert-line warn">{t.lock.typed}</p>}
             {lock.factor === "code" ? (
               <CodeField value={secret} onChange={setSecret} />
             ) : (

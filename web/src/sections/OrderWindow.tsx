@@ -54,6 +54,7 @@ import {
   addLine,
   baseQuantity,
   checkLevel,
+  blockText,
   checkText,
   decides,
   billOnTheWay,
@@ -1376,11 +1377,17 @@ export default function OrderWindow(props: {
         const read = () => getJson<Order>(`${API}/${props.orderId}`);
         // Черновик изменили в другом окне: отправку человек решает по свежему составу.
         const recut = problem instanceof ApiError && problem.code === "lines_changed";
+        const barred = problem instanceof ApiError && problem.code === "order_blocked";
         const changed = recut || isChanged(problem) ? await read().catch(() => null) : null;
         const fresh = changed ?? (await afterMove(problem, read));
         if (changed) onChanged(changed, recut ? t.errors.lines_changed : o.changedElsewhere);
         else if (fresh) onChanged(fresh, t.stepGone);
-        else setError(problemText(problem));
+        else if (barred) {
+          // Запрет мог появиться, пока человек собирал заказ: причину берём из свежей проверки.
+          const now = await read().catch(() => order);
+          if (now) adopt(now);
+          setError(blockText(now?.checks ?? []));
+        } else setError(problemText(problem));
       }
     } finally {
       setBusy(false);

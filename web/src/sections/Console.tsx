@@ -274,6 +274,7 @@ function AgentBlock({ turn }: { turn: number }) {
                 type="number"
                 min={1}
                 max={5000}
+                required
                 value={limit}
                 onChange={(event) => setLimit(event.target.value)}
               />

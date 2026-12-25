@@ -566,7 +566,10 @@ def test_waiting_dialogs_are_the_ones_of_the_day_screen(client, staff, gw):
     assert ([row["id"] for row in page["items"]], page["total"]) == ([first.pk, last.pk], 2)
     day = service.unanswered(staff["m1"])
     assert [row["dialog_id"] for row in day["items"]] == [first.pk, last.pk]
-    assert day["count"] == page["total"]
+    assert (day["count"], day["no_number"]) == (page["total"], False)
+    # Новичка ещё не добавили на номер: 0 у него — не «всем ответили».
+    newcomer = service.unanswered(staff["m2"])
+    assert (newcomer["count"], newcomer["no_number"]) == (0, True)
     found = client.get(f"{CHAT}/dialogs", {"kind": "waiting", "q": last.phone}).json()
     assert [row["id"] for row in found["items"]] == [last.pk]
 
@@ -2604,9 +2607,9 @@ def test_head_sets_the_mailing_limits(client, staff, gw):
     bad({"mailing_known_limit": 0}, "bad_known_limit")
     bad({"mailing_known_limit": 501}, "bad_known_limit")
     assert post_json(client, url, {"mailing_known_limit": 500}).json()["mailing_known_limit"] == 500
-    bad({"mailing_pause_from": 0}, "bad_tempo")
-    bad({"mailing_pause_from": 9}, "bad_tempo")  # «от» больше «до»
-    bad({"mailing_pause_to": 61}, "bad_tempo")
+    bad({"mailing_pause_from": 0}, "bad_interval")
+    bad({"mailing_pause_from": 9}, "bad_interval")  # «от» больше «до»
+    bad({"mailing_pause_to": 61}, "bad_interval")
     assert (
         post_json(client, url, {"mailing_pause_from": 1, "mailing_pause_to": 60}).status_code == 200
     )
@@ -2974,7 +2977,7 @@ def test_employee_writes_to_a_client_from_the_card(client, staff, gw, clock):
     )  # fmt: skip
     assert (dialog.title, dialog.client) == ("Данияр", card)
     log = AuditLog.objects.get(action="chat.dialog_started")
-    assert log.data == {"client": card.pk, "channel": channel.code} and log.actor == staff["m1"]
+    assert log.data == {"client": card.pk, "channel": channel.pk} and log.actor == staff["m1"]
     assert log.object_id == str(dialog.pk)
     # Повтор открывает тот же диалог: записи в журнале нет.
     assert reach(client_id=card.pk) == (200, {"dialog_id": dialog.pk, "created": False})
@@ -3076,7 +3079,7 @@ def test_new_contact_goes_from_a_sending_number_of_the_employee(
     assert (status, data["created"]) == (200, True)
     assert Dialog.objects.get(pk=data["dialog_id"]).channel == other
     log = AuditLog.objects.get(action="chat.dialog_started")
-    assert log.data == {"client": card.pk, "channel": other.code} and log.actor == staff["head"]
+    assert log.data == {"client": card.pk, "channel": other.pk} and log.actor == staff["head"]
 
     # 2 сотрудника нажали «Написать» в одну секунду: диалог 1, запись в журнале 1.
     twin = Client.objects.create(name="ИП Близнец", name_key="близнец")

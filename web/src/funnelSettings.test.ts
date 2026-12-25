@@ -55,9 +55,9 @@ const text = (css: string) => document.querySelector(css)?.textContent ?? "";
 
 const name = (key: string) => t.rhythmFields[key];
 test.each([
-  [0, "0", s.badStage(stageName("new_client", "new"))],
-  [0, "129601", s.badStage(stageName("new_client", "new"))],
-  [0, ",", s.badStage(stageName("new_client", "new"))],
+  [0, "0", s.badStage(t.dealFunnels.new_client, stageName("new_client", "new"))],
+  [0, "129601", s.badStage(t.dealFunnels.new_client, stageName("new_client", "new"))],
+  [0, ",", s.badStage(t.dealFunnels.new_client, stageName("new_client", "new"))],
   [1, "3,1", s.badRhythm(name("factor"), "1", "3")],
   [1, "1,55", s.badRhythm(name("factor"), "1", "3")],
   [2, "0", s.badRhythm(name("min_days"), "1", "60")],
@@ -134,4 +134,18 @@ test("под полем стоят обычное значение и преде
   await put(1, "2");
   await save();
   expect(net.posts).toHaveLength(1);
+});
+
+test("этап «Предложение» есть в 3 воронках: поле, единица и отказ называют свою", async () => {
+  const offer = (funnel: string) => ({ funnel, stage: "offer", default: 15, minutes: 15 });
+  net.data = { ...net.data, stages: ["new_client", "growth", "export"].map(offer) };
+  await open();
+  const names = [...document.querySelectorAll(".settings-funnel [aria-label]")].map((x) =>
+    x.getAttribute("aria-label"),
+  );
+  expect(names).toHaveLength(6);
+  expect(new Set(names).size).toBe(6);
+  await put(1, "0");
+  await save();
+  expect(text(".error")).toContain("«Развитие клиента», срок этапа «Предложение»");
 });
