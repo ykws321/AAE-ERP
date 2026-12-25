@@ -19,6 +19,9 @@ MINUTES = 60  # просмотр кончается сам: забытое ок�
 KEEP_DAYS = 365
 SHOWN = 20
 READ = ("GET", "HEAD", "OPTIONS")
+# Расчёт по составу из тела запроса: ничего не пишет и никуда не шлёт. Предпросмотра сайта здесь
+# нет: он отправляет черновик на сайт, а транзакция READ ONLY чужую службу не остановит.
+COUNTS = ("/api/v1/prices/preview", "/api/v1/campaigns/preview")
 # Профиль сотрудника — его личное: входы, Telegram, код. В просмотре он закрыт и на чтение.
 CLOSED = "/api/v1/account/"
 
@@ -85,7 +88,8 @@ def respond(request, login: LoginSession, get_response):
     if _over(login.view):
         finish(login, request=request)
         return JsonResponse({"error": "view_over"}, status=409)
-    if request.method not in READ or request.path.startswith(CLOSED):
+    reads = request.method in READ or (request.method == "POST" and request.path in COUNTS)
+    if not reads or request.path.startswith(CLOSED):
         return _refuse()
     viewer, target = login.view.viewer, login.view.target
     request.user = target

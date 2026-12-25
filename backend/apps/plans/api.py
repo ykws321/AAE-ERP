@@ -26,6 +26,7 @@ class GridOut(Schema):
     updated_at: datetime | None
     activated_by: str
     activated_at: datetime | None
+    waits: bool = False  # ждёт, что этот человек введёт сетку в работу
 
 
 class GridsOut(Schema):

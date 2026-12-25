@@ -391,7 +391,7 @@ def my_day(
     scope: str = Query("mine", pattern="^(mine|all)$"),
     limit: int = Query(service.LIST_LIMIT, ge=1, le=500),
 ):
-    """Списки дня. Раздел «Мой день» видят роли, у которых есть и раздел «Клиенты»."""
+    """Списки дня. Без раздела «Клиенты» экран их не просит: today отвечает sales = нет."""
     day = service.my_day(request.user, scope, limit)
     rhythm = service.rhythm_lists(request.user, scope, limit)
     return {

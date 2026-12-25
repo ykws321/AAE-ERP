@@ -19,7 +19,14 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 MUTATIONS = [
     ("apps/channels/api.py", "@not_in_view\n", ""),
     # «Смотреть как» (S96): запись закрыта и по методу, и базой; право живое, срок конечен.
-    ("apps/accounts/viewing.py", "request.method not in READ or ", ""),
+    ("apps/accounts/viewing.py", "if not reads or request", "if request"),
+    ("apps/accounts/viewing.py", " and request.path in COUNTS)", ")"),
+    ("apps/accounts/viewing.py", 'request.method == "POST" and request.path', "request.path"),
+    (
+        "apps/accounts/viewing.py",
+        '"/api/v1/campaigns/preview")',
+        '"/api/v1/campaigns/preview", "/api/v1/site/preview")',
+    ),
     ("apps/accounts/viewing.py", " or request.path.startswith(CLOSED):", ":"),
     ("apps/accounts/viewing.py", 'cursor.execute("SET TRANSACTION READ ONLY")', "pass"),
     (

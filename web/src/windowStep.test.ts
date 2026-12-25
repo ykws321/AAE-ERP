@@ -17,6 +17,7 @@ import { t } from "./strings";
 const net = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>,
   hold: null as Promise<unknown> | null,
+  posts: [] as unknown[][],
 }));
 vi.mock("./api", async (load) => {
   const read = (path: string) => Promise.resolve(net.reads[path.replace("/api/v1", "")]);
@@ -24,7 +25,10 @@ vi.mock("./api", async (load) => {
     ...(await load<typeof import("./api")>()),
     getJson: read,
     upload: read,
-    postJson: (path: string) => net.hold ?? read(path),
+    postJson: (path: string, body?: object) => {
+      net.posts.push([path.replace("/api/v1", ""), body]);
+      return net.hold ?? read(path);
+    },
   };
 });
 
@@ -55,6 +59,7 @@ beforeEach(() => {
   asked.mockClear();
   answer = true;
   net.hold = null;
+  net.posts = [];
   setAsker(async (item) => {
     asked(item.title);
     return answer;
@@ -162,4 +167,51 @@ test("загрузка идёт — «Назад» её не бросает, а 
   await act(async () => finish(new Error("нет связи")));
   await back();
   expect(button(t.imports.check)).toBeTruthy();
+});
+
+// ---------- Список сеток: какая ждёт директора (T62, круг 105) ----------
+
+test("черновик, который ждёт ввода, помечен, и его кнопка — главная", async () => {
+  const grids = [
+    { ...grid, waits: true },
+    { ...grid, id: 4, name: "Прошлая", status: "archive" },
+  ];
+  net.reads["/plans/grids"] = { grids, people: [], can_edit: true, can_activate: true };
+  await show(BonusGrids, { today: "2026-12-25" });
+  const cards = [...document.querySelectorAll(".bonus-grids li")];
+  expect(cards.map((card) => card.textContent!.includes(t.bonus.waits))).toEqual([true, false]);
+  const main = [...document.querySelectorAll("button.primary")].map((item) => item.textContent);
+  expect(main).toEqual([t.bonus.open]);
+});
+
+test("ничего не ждёт — главная кнопка «Новая сетка»", async () => {
+  net.reads["/plans/grids"] = { grids: [grid], people: [], can_edit: true, can_activate: false };
+  await show(BonusGrids, { today: "2026-12-25" });
+  const main = [...document.querySelectorAll("button.primary")].map((item) => item.textContent);
+  expect(main).toEqual([t.bonus.create]);
+});
+
+test("ввод сетки в работу спрашивает: прежняя уйдёт в архив, назад пути нет", async () => {
+  const grids = [
+    { ...grid, waits: true },
+    { ...grid, id: 4, name: "Прошлая", status: "active", since: "2026-11-01" },
+  ];
+  net.reads["/plans/grids"] = { grids, people: [], can_edit: true, can_activate: true };
+  net.reads["/plans/grids/3"] = { ...grid, updated_at: "v2" };
+  net.reads["/plans/grids/3/activate"] = { ...grid, status: "active", since: "2026-12-01" };
+  await show(BonusGrids, { today: "2026-12-25" });
+  await press(t.bonus.open);
+  answer = false;
+  await press(t.bonus.activate);
+  expect(asked.mock.calls).toEqual([[t.bonus.startAsk("Сетка", "12.2026", "Прошлая").title]]);
+  expect(net.posts).toEqual([]);
+  answer = true;
+  await press(t.bonus.activate);
+  expect(net.posts.map(([path]) => path)).toEqual(["/plans/grids/3", "/plans/grids/3/activate"]);
+  expect(net.posts[1][1]).toEqual({ since: "2026-12-01" });
+});
+
+test("вопрос о сетке называет прежнюю, а без неё об архиве молчит", () => {
+  expect(t.bonus.startAsk("Январь", "01.2027", "Декабрь").text).toContain("«Декабрь» уйдёт");
+  expect(t.bonus.startAsk("Январь", "01.2027", "").text).not.toContain("архив");
 });

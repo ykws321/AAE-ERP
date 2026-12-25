@@ -412,7 +412,7 @@ export default function MyDay({ me }: { me: Me }) {
           />
         )}
         {all && role && <DayBlocks day={role} onChanged={reload} />}
-        {all && sales && (role?.arrived ?? 0) > 0 && (
+        {all && (role?.arrived ?? 0) > 0 && (
           <ArrivedBlock turn={turn} canWrite={canWrite(me)} onOpen={setOrder} onChanged={reload} />
         )}
         {all && role?.answers && role.answers.length > 0 && (
@@ -483,7 +483,7 @@ export default function MyDay({ me }: { me: Me }) {
             </ul>
           </section>
         )}
-        {all && sales && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
+        {all && (role?.asks ?? 0) > 0 && <AskBlock turn={turn} onChanged={reload} />}
         {all && (role?.payments ?? 0) > 0 && (
           <section className="day-block">
             <h2>

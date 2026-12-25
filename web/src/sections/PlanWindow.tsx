@@ -197,7 +197,7 @@ function PlanForm(props: { month: string; onChanged: () => void }) {
           )}
         </div>
       )}
-      {data && !edit && <p className="muted">{p.readOnly}</p>}
+      {data && !edit && !data.can_approve && <p className="muted">{p.readOnly}</p>}
       {data && (
         <div className="settings-grid">
           <section className="card-part">

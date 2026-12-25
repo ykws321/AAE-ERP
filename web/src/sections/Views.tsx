@@ -32,7 +32,7 @@ export function ViewBand({ me }: { me: Me }) {
     <div className="top-band" role="status">
       <Eye aria-hidden="true" />
       <p>
-        <b>{s.band(name)}</b>
+        <b>{name}</b>
         <small>{error || s.bandHint(t.roles[me.role] ?? me.role)}</small>
       </p>
       <button className="ghost compact" type="button" disabled={busy} onClick={() => void finish()}>

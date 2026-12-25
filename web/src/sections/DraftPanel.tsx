@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Bot, Mic, Square } from "lucide-react";
-import { getJson, postJson, upload } from "../api";
+import { ApiError, getJson, postJson, upload } from "../api";
 import { problemText } from "../hooks";
 import { quoted } from "../format";
 import { copyText } from "../messages";
@@ -54,10 +54,12 @@ export default function DraftPanel(props: {
         box.draft && box.draft.message_id === waitingId ? box : postJson<Box>(url, {}),
       )
       .then((box) => active && setResult({ id: waitingId, draft: box.draft, error: "" }))
-      .catch(
-        (problem) =>
-          active && setResult({ id: waitingId, draft: null, error: problemText(problem) }),
-      );
+      .catch((problem) => {
+        // Просмотр чужого экрана: черновика ещё нет, а просить агента смотрящий не может.
+        const quiet = problem instanceof ApiError && problem.code === "view_only";
+        if (active)
+          setResult({ id: waitingId, draft: null, error: quiet ? "" : problemText(problem) });
+      });
     return () => {
       active = false;
     };

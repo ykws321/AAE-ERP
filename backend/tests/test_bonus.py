@@ -242,6 +242,28 @@ def test_head_drafts_and_director_puts_the_grid_to_work(client, staff, monkeypat
         "error": "forbidden"}  # fmt: skip
 
 
+def test_the_list_marks_the_grid_that_waits_for_the_director(client, staff, monkeypatch):  # noqa: F811
+    """Плитка дня говорит «Сетка бонусов ждёт ввода: 1», а в списке черновик РОП ничем не отличался
+    от остальных (T62, круг 105). Правило у плитки и списка одно."""
+    today(monkeypatch)
+    chat.login(client, staff["head"])
+    body = {"name": "Январь", "rules": [rule("percent", rate="3")]}
+    made = post(client, f"{URL}/grids", body).json()["id"]
+    post(client, f"{URL}/grids", {"name": "Пустая", "rules": []})
+
+    def waits():
+        rows = client.get(f"{URL}/grids").json()["grids"]
+        return [row["id"] for row in rows if row["waits"]]
+
+    assert waits() == []  # РОП в работу не вводит
+    chat.login(client, staff["director"])
+    assert waits() == [made]
+    assert plans.grids_waiting(staff["director"]) == 1
+    # Директор сохранил черновик сам: он его видел, ждать нечего.
+    assert post(client, f"{URL}/grids/{made}", body).status_code == 200
+    assert (waits(), plans.grids_waiting(staff["director"])) == ([], 0)
+
+
 def test_grid_stays_editable_after_its_employee_is_gone(client, staff, monkeypatch):  # noqa: F811
     """Сетка называет человека поимённо и личной ставкой. Его отключили — сетку можно менять,
     его видно, и его можно убрать (T62, круг 59)."""

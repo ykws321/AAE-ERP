@@ -90,6 +90,18 @@ test("компьютер директора: заказы стоят на пре
   expect(seen).toEqual([sum, site, stage, t.day.payments, t.day.orders]);
 });
 
+// «1 разделов изменилось» и «1 заказов не оплачено» (T62, круг 105): слово в родительном падеже
+// первым словом подписи верно только для 5 и больше.
+test("подпись под числом читается при любом числе", () => {
+  const { siteNote, inTime, moneyNotes, riskNote, agentPausedNote, agentLessonsNote } = t.roleDay;
+  const notes = [siteNote, inTime, riskNote, agentPausedNote, agentLessonsNote];
+  const all = [...notes, ...Object.values(moneyNotes)];
+  expect(all).toHaveLength(11);
+  const many = /^(?:все|[а-яё]+(?:ов|ев|ей))(?![а-яё])/;
+  expect(["разделов изменилось", "все в сроке"].every((note) => many.test(note))).toBe(true);
+  expect(all.filter((note) => many.test(note.replaceAll("\u00a0", " ")))).toEqual([]);
+});
+
 test("компьютер: порядок плиток прежний, деньги первыми", async () => {
   phone = false;
   const seen = await order(role({ funnel }), [stage, claims, risk, sum, grids, site]);

@@ -339,22 +339,27 @@ def grids(user) -> dict:
     """Сетки бонусов для окна «Сетки бонусов»: черновики, сетка в работе, архив; права человека.
     Без права plans.view (менеджер) — только сетка в работе: черновики РОП ему не видны."""
     rows = Grid.objects.select_related("updated_by", "activated_by")
-    editor = has_action(user, "plans.bonus")
+    editor, starts = has_action(user, "plans.bonus"), has_action(user, "plans.rules")
     if not has_action(user, "plans.view"):
         rows = rows.filter(status=Grid.Status.ACTIVE)
+    waits = set(_to_start(user).values_list("pk", flat=True)) if starts else set()
     return {
-        "grids": [_grid_out(grid) for grid in rows],
+        "grids": [{**_grid_out(grid), "waits": grid.pk in waits} for grid in rows],
         "people": accounts.staff(_named(rows)) if editor else [],
         "can_edit": editor,
-        "can_activate": has_action(user, "plans.rules"),
+        "can_activate": starts,
     }
 
 
-def grids_waiting(user) -> int:
+def _to_start(user):
     """Черновики сетки, которые сохранил другой человек: РОП проверил сетку, а в работу её вводит
     директор. Пустой черновик ждать нечего (T62, круг 78)."""
     rows = Grid.objects.filter(status=Grid.Status.DRAFT).exclude(rules=[])
-    return rows.exclude(updated_by=user).count()
+    return rows.exclude(updated_by=user)
+
+
+def grids_waiting(user) -> int:
+    return _to_start(user).count()
 
 
 def _grid(grid_id: int, *, lock=False) -> Grid:

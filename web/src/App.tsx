@@ -1112,7 +1112,7 @@ function Shell(props: { me: Me; newer: string; onRenew: () => void; onLogout: ()
       <Waits.Provider value={waits}>
         <OnecSince.Provider value={onecSince}>
           {/* Проверка оплат (T32): напоминание раз в час вне раздела. В чужом экране его нет:
-          там стоит полоса «Вы смотрите как …», и отметить оплату всё равно нельзя.
+          там стоит полоса «Вы смотрите экран …», и отметить оплату всё равно нельзя.
           Полоса 1: новая версия CRM важнее, оплаты напомнят о себе после обновления. */}
           {!me.viewed && newer && <NewVersion build={newer} />}
           {!me.viewed && !newer && canCheck && (

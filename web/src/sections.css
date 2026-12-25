@@ -7202,6 +7202,9 @@ small.late,
   align-items: center;
   justify-content: space-between;
 }
+.bonus-grids b + .badge {
+  margin-left: 8px;
+}
 .bonus-grids li p {
   margin: 4px 0 0;
 }
