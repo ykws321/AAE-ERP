@@ -84,8 +84,9 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
   const [to, setTo] = useState(policy.work_to);
   const [days, setDays] = useState(policy.work_days);
   const [wait, setWait] = useState(String(policy.wait_minutes));
-  const [handoff, setHandoff] = useState(policy.handoff_text);
+  const [handoff, setHandoff] = useTypedText("agent.handoff", policy.handoff_text);
   const [prices, setPrices] = useState(policy.prices_on);
+  const [kind, setKind] = useState(String(policy.price_type_id ?? ""));
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -106,8 +107,10 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
         wait_minutes: Number(wait),
         handoff_text: handoff,
         prices_on: prices,
+        price_type_id: kind ? Number(kind) : null,
       };
       props.onSaved(await postJson<AgentPolicy>("/api/v1/agent/hours", body));
+      setHandoff(null);
       setError("");
       setNote(t.agent.saved);
     } catch (problem) {
@@ -185,6 +188,22 @@ function WorkHours(props: { policy: AgentPolicy; onSaved: (policy: AgentPolicy) 
         {t.agent.prices}
       </label>
       <p className="form-hint">{t.agent.pricesHint}</p>
+      {prices && (
+        <>
+          <label className="field">
+            {t.agent.priceType}
+            <select value={kind} onChange={(event) => setKind(event.target.value)}>
+              <option value="">{t.agent.priceTypeNone}</option>
+              {(policy.price_types ?? []).map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="form-hint">{t.agent.priceTypeHint}</p>
+        </>
+      )}
       {error && <ErrorLine text={error} />}
       <div className="actions">
         <button className="primary compact" type="submit" disabled={busy}>

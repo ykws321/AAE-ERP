@@ -482,21 +482,19 @@ def match_ids(text: str) -> tuple[list[int], bool]:
     return [product.pk for product, count in found if count == best], best >= len(words) > 0
 
 
-def match_products(text: str, *, limit: int = 6, prices: bool = False) -> list[dict]:
+def match_products(text: str, *, limit: int = 6, price_type_id: int | None = None) -> list[dict]:
     """Товары для ответа агента по словам сообщения клиента. Больше совпавших слов — выше.
-    prices: в ответе цены по типам цен."""
+    price_type_id: тип цен клиента — в ответе цена этого типа, если она в тенге (D-347)."""
     result = []
     for product, _ in _by_words(text)[:limit]:
         card = {"товар": product.name, "единица": product.unit}
         if product.pack_size:
             card["фасовка"] = pack_text(product.pack_size, product.pack_unit)
-        if prices:
-            card["цены"] = {
-                row.price_type.name: float(row.value)
-                # Поздняя цена типа идёт последней и остаётся в словаре.
-                for row in product.prices.select_related("price_type").order_by("period", "id")
-                if row.price_type.is_active
-            }
+        if price_type_id is not None:
+            rows = product.prices.filter(price_type_id=price_type_id, price_type__is_active=True)
+            price = rows.select_related("price_type").first()
+            if price and (price.currency or price.price_type.currency) in ("", "KZT"):
+                card["цена в тенге"] = float(price.value)
         result.append(card)
     return result
 

@@ -1302,7 +1302,16 @@ export function SettingsPart({
   );
 }
 
-function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; draft: SiteContent }) {
+// Сайт без телефона, WhatsApp и почты: в меню «Контакты», а внизу пусто (T62, круг 120).
+const REACH = ["phone", "whatsapp", "email"];
+
+function Status(props: {
+  state: SiteState;
+  dirty: boolean;
+  draft: SiteContent;
+  onContacts: (() => void) | null;
+}) {
+  const { state, dirty, draft, onContacts } = props;
   const moves = state.prices_moved ?? [];
   return (
     <div className="site-status" role="status">
@@ -1315,6 +1324,16 @@ function Status({ state, dirty, draft }: { state: SiteState; dirty: boolean; dra
       {!dirty && state.unpublished.length > 0 && (
         <p className="site-warn">
           {s.unpublished} {state.unpublished.map((part) => s.parts[part] ?? part).join(", ")}
+        </p>
+      )}
+      {!REACH.some((key) => draft.contacts[key]?.trim()) && (
+        <p className="site-warn">
+          {s.noContacts}{" "}
+          {onContacts && (
+            <button className="link" type="button" onClick={onContacts}>
+              {s.toContacts}
+            </button>
+          )}
         </p>
       )}
       {moves.length > 0 && (
@@ -1504,7 +1523,12 @@ export default function Site() {
           </button>
         )}
       </SectionHead>
-      <Status state={state} dirty={dirty} draft={draft} />
+      <Status
+        state={state}
+        dirty={dirty}
+        draft={draft}
+        onContacts={view === "main" ? null : () => setView("main")}
+      />
       {!state.can_publish && canSave && <p className="muted hint">{s.publishBy}</p>}
       <NoteLine note={note} />
       {links && (

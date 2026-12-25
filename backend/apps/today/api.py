@@ -73,6 +73,8 @@ class AgentDay(Schema):
     drafts: int
     paused: int = 0
     lessons: int = 0
+    failed: int = 0
+    failed_reason: str = ""
 
 
 class MissingRow(Schema):

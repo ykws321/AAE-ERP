@@ -42,6 +42,7 @@ const TILE_PLACES: Record<string, [section: string, view: string, action?: strin
   sent: ["agent", "journal"],
   handoffs: ["agent", "journal"],
   drafts: ["agent", "journal"],
+  agent_failed: ["agent", "journal"],
   agent_paused: ["agent", "launches"],
   agent_lessons: ["agent", "learning"],
   grids: ["reports", "grids"],
@@ -87,6 +88,7 @@ export function tilesThatWait(day: RoleDay): string[] {
     ["plan", asked?.plan],
     ["grids", asked?.grids],
     ["plan_missing", day.plan_missing],
+    ["agent_failed", agent?.failed],
     ["agent_paused", agent?.paused],
     ["agent_lessons", agent?.lessons],
   ];

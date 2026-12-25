@@ -7938,6 +7938,10 @@ select:not([multiple]):not([size]) {
   font-weight: 600;
   color: var(--warn);
 }
+/* 2 предупреждения подряд не сливаются в 1 абзац (T62, круг 120). */
+.site-warn + .site-warn {
+  margin-top: 4px;
+}
 .site-problems {
   padding: 12px 14px;
   margin-top: 8px;

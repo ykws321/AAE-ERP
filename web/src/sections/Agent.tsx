@@ -10,7 +10,7 @@ import { DOT, formatCount, formatDate, formatMoment, quoted } from "../format";
 import { problemText, useAgain, useDayTurn, useDebounced, useList, useTypedText } from "../hooks";
 import { OpenDialog } from "../nav";
 import { useKept } from "../place";
-import { errorText, t } from "../strings";
+import { errorText, lastLine, t } from "../strings";
 import { onlyChanged } from "../typed";
 import type {
   AgentCost,
@@ -140,10 +140,19 @@ function StateLine({ state }: { state: AgentState }) {
         {p.stopped(formatMoment(state.stopped_at), state.stopped_by)}
       </p>
     );
+  const working = state.learn + state.draft + state.auto > 0;
   return (
-    <p className="muted num agent-state" role="status">
-      {p.working(state.learn, state.draft, state.auto)}
-    </p>
+    <>
+      <p className="muted num agent-state" role="status">
+        {p.working(state.learn, state.draft, state.auto)}
+      </p>
+      {/* Запуск «Работает», а отвечать нечем: раньше раздел об этом молчал (T62, круг 120). */}
+      {working && state.blocked && (
+        <p className="alert-line" role="status">
+          {p.silent} {errorText(state.blocked)}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -852,7 +861,7 @@ function RunCard(props: { run: AgentRun; onReviewed: (run: AgentRun) => void }) 
       </header>
       <dl>
         <dt>{p.client}</dt>
-        <dd>{run.client_text}</dd>
+        <dd>{lastLine(run.client_text, run.client_kind ?? "")}</dd>
         <dt>{p.answer}</dt>
         <dd>{run.text || p.noAnswer}</dd>
         {run.status === "sent" && (

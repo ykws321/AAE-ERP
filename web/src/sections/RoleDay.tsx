@@ -160,7 +160,19 @@ export function DayTiles(props: { day: RoleDay; menu: string[]; part?: "waits" |
   }
   if (day.agent) {
     const place = tilePlace("sent", menu);
-    const { sent, handoffs, drafts, paused, lessons } = day.agent;
+    const { sent, handoffs, drafts, paused, lessons, failed = 0, failed_reason } = day.agent;
+    // Запуск «работает», а клиенты без ответа: нет ключа, кончился лимит (T62, круг 120).
+    if (failed > 0)
+      tiles.push(
+        <Tile
+          key="agent_failed"
+          label={r.agentFailed}
+          value={failed}
+          note={r.agentFailedNotes[failed_reason ?? ""] ?? r.agentFailedNote}
+          late
+          place={tilePlace("agent_failed", menu)}
+        />,
+      );
     // Агент замолчал сам или урок ждёт владельца: раньше CRM об этом не говорила (T62, круг 77).
     if (paused > 0)
       tiles.push(

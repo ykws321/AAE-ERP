@@ -118,11 +118,11 @@ test("ждут решения только плитки, где есть что 
   const asked = { campaigns: 1, claims: { count: 2, late: 0 }, site: 1, plan: "2027-01", grids: 1 };
   const all = role({
     ...{ approvals: asked, plan_missing: "2027-01-01" },
-    agent: { ...quiet, paused: 1, lessons: 4 },
+    agent: { ...quiet, failed: 2, failed_reason: "agent_limit", paused: 1, lessons: 4 },
   });
   expect(tilesThatWait(all)).toEqual([
     ...["campaigns", "claims", "site", "plan", "grids", "plan_missing"],
-    ...["agent_paused", "agent_lessons"],
+    ...["agent_failed", "agent_paused", "agent_lessons"],
   ]);
 });
 
